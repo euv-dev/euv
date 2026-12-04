@@ -84,7 +84,40 @@ impl NativeGpuDriver {
             last_gpu_exec_ns: 0,
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             scratch_primitives: Vec::new(),
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            pbr_scene_resources: MetalPbrSceneResources {
+                pipelines: probed.scene_pbr_pipelines,
+                ..MetalPbrSceneResources::default()
+            },
             fallback,
+        }
+    }
+
+    /// Returns the number of hardware-compiled PBR scene pipeline variants (`sky`, `opaque`, `skinned`, `alpha_blend`) ready on this driver (`0..=4`).
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Count of ready `DirectGpuScenePass::PbrScene` hardware pipelines.
+    #[must_use]
+    pub fn pbr_scene_pipeline_ready_count(&self) -> usize {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            let Self {
+                pbr_scene_resources,
+                ..
+            } = self;
+            let mut count: usize = 0;
+            for &handle in pbr_scene_resources.pipelines.iter().take(4) {
+                if handle != 0 {
+                    count += 1;
+                }
+            }
+            count
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        {
+            let _: &Self = self;
+            0
         }
     }
 
@@ -350,8 +383,32 @@ impl Drop for NativeGpuDriver {
             staging_buffer_handle,
             staging_contents_ptr,
             staging_buffer_capacity,
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            pbr_scene_resources,
             ..
         } = self;
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            for handle in pbr_scene_resources.pipelines.iter_mut() {
+                release_native_gpu_object(*handle);
+                *handle = 0;
+            }
+            release_native_gpu_object(pbr_scene_resources.vert_buf);
+            release_native_gpu_object(pbr_scene_resources.idx_buf);
+            release_native_gpu_object(pbr_scene_resources.skin_buf);
+            release_native_gpu_object(pbr_scene_resources.morph_delta_buf);
+            for slot_idx in 0..GPU_DRIVER_RING_SLOTS {
+                release_native_gpu_object(pbr_scene_resources.inst_bufs[slot_idx]);
+                release_native_gpu_object(pbr_scene_resources.mat_bufs[slot_idx]);
+                release_native_gpu_object(pbr_scene_resources.bone_bufs[slot_idx]);
+                release_native_gpu_object(pbr_scene_resources.morph_w_bufs[slot_idx]);
+                release_native_gpu_object(pbr_scene_resources.light_bufs[slot_idx]);
+            }
+            for (_, tex) in pbr_scene_resources.textures.drain() {
+                release_native_gpu_object(tex.view_handle);
+                release_native_gpu_object(tex.tex_handle);
+            }
+        }
         for slot in ring_slots.iter_mut() {
             let cmd: usize = slot.get_in_flight_cmd_buffer();
             if cmd != 0 {

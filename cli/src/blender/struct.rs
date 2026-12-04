@@ -231,7 +231,10 @@ pub struct BlenderImportConfig {
     pub(crate) input: PathBuf,
     /// Output directory receiving the imported `.glb`, manifest, and optional `.euv3d`.
     pub(crate) out_dir: PathBuf,
-    /// Optional explicit Blender binary override for `.blend` files.
+    /// Whether to invoke headless Blender CLI export instead of the default pure-Rust `.blend` importer.
+    #[get(type(copy))]
+    pub(crate) use_blender_cli: bool,
+    /// Optional explicit Blender binary override when `use_blender_cli` is enabled.
     pub(crate) blender_bin: Option<PathBuf>,
     /// Whether to also compile an optimized `.euv3d` archive into `out_dir`.
     #[get(type(copy))]
@@ -282,7 +285,10 @@ pub struct BlenderBakeConfig {
     pub(crate) input: PathBuf,
     /// Destination `.euv3d` output file path.
     pub(crate) out_file: PathBuf,
-    /// Optional explicit Blender binary override for `.blend` files.
+    /// Whether to invoke headless Blender CLI export instead of the default pure-Rust `.blend` importer.
+    #[get(type(copy))]
+    pub(crate) use_blender_cli: bool,
+    /// Optional explicit Blender binary override when `use_blender_cli` is enabled.
     pub(crate) blender_bin: Option<PathBuf>,
     /// Number of Garland-Heckbert QEM LOD levels (`1..=4`).
     #[get(type(copy))]
@@ -406,7 +412,10 @@ pub struct BlenderWatchConfig {
     /// Live-Link server bind port (`9877` default; `0` ephemeral).
     #[get(type(copy))]
     pub(crate) port: u16,
-    /// Optional explicit Blender binary override for `.blend` sources.
+    /// Whether to invoke headless Blender CLI export instead of the default pure-Rust `.blend` importer.
+    #[get(type(copy))]
+    pub(crate) use_blender_cli: bool,
+    /// Optional explicit Blender binary override when `use_blender_cli` is enabled.
     pub(crate) blender_bin: Option<PathBuf>,
     /// Polling cadence in milliseconds.
     #[get(type(copy))]
@@ -417,6 +426,140 @@ pub struct BlenderWatchConfig {
     /// Run a single watch/bake + server check pass then exit cleanly.
     #[get(type(copy))]
     pub(crate) once: bool,
+}
+
+/// Configuration for `euv blender cook` producing a quantized `.euv3d` v2 archive.
+#[derive(Clone, Data, Debug, Eq, PartialEq)]
+pub struct BlenderCookConfig {
+    /// Source `.blend`, `.glb`, `.gltf`, `.obj`, or `.euv3d` file path.
+    pub(crate) input: PathBuf,
+    /// Destination `.euv3d` v2 output file path.
+    pub(crate) out_file: PathBuf,
+    /// Whether to invoke headless Blender CLI export instead of the default pure-Rust `.blend` importer.
+    #[get(type(copy))]
+    pub(crate) use_blender_cli: bool,
+    /// Optional explicit Blender binary override when `use_blender_cli` is enabled.
+    pub(crate) blender_bin: Option<PathBuf>,
+    /// Number of Garland-Heckbert QEM LOD levels (`1..=4`).
+    #[get(type(copy))]
+    pub(crate) lods: usize,
+    /// Whether to generate quantized 64-triangle meshlets with normal cones.
+    #[get(type(copy))]
+    pub(crate) build_meshlets: bool,
+    /// Whether to pre-bake local SIMD BVH4 acceleration trees.
+    #[get(type(copy))]
+    pub(crate) bake_bvh4: bool,
+    /// Return a dry-run execution plan without writing output.
+    #[get(type(copy))]
+    pub(crate) plan: bool,
+}
+
+/// Machine-readable report produced by `euv blender cook`.
+#[derive(Clone, Data, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct BlenderCookReport {
+    /// Source asset path.
+    pub(crate) input_path: String,
+    /// Detected source format.
+    #[get(type(copy))]
+    pub(crate) input_format: BlenderAssetFormat,
+    /// Written `.euv3d` v2 output file path.
+    pub(crate) out_file: String,
+    /// Emitted `.euv3d` binary format version (`2`).
+    #[get(type(copy))]
+    pub(crate) format_version: u32,
+    /// Input file size in bytes.
+    #[get(type(copy))]
+    pub(crate) input_bytes: u64,
+    /// Cooked `.euv3d` v2 archive size in bytes.
+    #[get(type(copy))]
+    pub(crate) output_bytes: u64,
+    /// Configured QEM LOD levels.
+    #[get(type(copy))]
+    pub(crate) lod_levels: usize,
+    /// Whether quantized meshlets were enabled.
+    #[get(type(copy))]
+    pub(crate) meshlets_enabled: bool,
+    /// Whether pre-baked SIMD BVH4 trees were enabled.
+    #[get(type(copy))]
+    pub(crate) bvh4_enabled: bool,
+    /// Contiguous mip-tail section byte length (`32x32..1x1` mip-tails upfront).
+    #[get(type(copy))]
+    pub(crate) mip_tail_bytes: u64,
+    /// Verified CRC32 checksum of the `.euv3d` payload.
+    #[get(type(copy))]
+    pub(crate) content_crc32: u32,
+    /// Verified FNV-1a 64-bit content digest of the `.euv3d` payload.
+    #[get(type(copy))]
+    pub(crate) digest_fnv1a: u64,
+    /// Total section entries written into the `.euv3d` table.
+    #[get(type(copy))]
+    pub(crate) section_count: usize,
+    /// Imported scene inventory summary.
+    pub(crate) scene: Option<BlenderSceneSummary>,
+    /// Planned commands when `--plan` is set.
+    pub(crate) planned_command: Vec<String>,
+    /// Elapsed wall-clock cook time in milliseconds.
+    #[get(type(copy))]
+    pub(crate) elapsed_ms: u64,
+}
+
+/// Summary of one asset entry packed into an `.euvpak` bundle.
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct BlenderPackEntryReport {
+    /// Virtual path stored inside the `.euvpak` archive.
+    pub(crate) virtual_path: String,
+    /// Original source filesystem path.
+    pub(crate) source_path: String,
+    /// Normalized 64-bit FNV-1a lookup hash inside `.euvpak`.
+    #[get(type(copy))]
+    pub(crate) path_hash: u64,
+    /// Stored entry payload size in bytes.
+    #[get(type(copy))]
+    pub(crate) entry_bytes: u64,
+    /// Contiguous mip-tail payload bytes promoted into the superblock for this entry.
+    #[get(type(copy))]
+    pub(crate) mip_tail_bytes: u64,
+}
+
+/// Configuration for `euv blender pack` bundling assets into an `.euvpak` archive.
+#[derive(Clone, Data, Debug, Eq, PartialEq)]
+pub struct BlenderPackConfig {
+    /// Source asset files (`.blend`, `.glb`, `.gltf`, `.obj`, `.euv3d`, or raw binary assets).
+    pub(crate) inputs: Vec<PathBuf>,
+    /// Destination `.euvpak` output archive path.
+    pub(crate) out_file: PathBuf,
+    /// Whether to invoke headless Blender CLI export instead of the default pure-Rust `.blend` importer.
+    #[get(type(copy))]
+    pub(crate) use_blender_cli: bool,
+    /// Optional explicit Blender binary override when `use_blender_cli` is enabled.
+    pub(crate) blender_bin: Option<PathBuf>,
+    /// QEM LOD depth when cooking 3D scenes into `.euv3d` v2 entries (`1..=4`).
+    #[get(type(copy))]
+    pub(crate) lods: usize,
+    /// Whether to request payload compression on `.euvpak` entries.
+    #[get(type(copy))]
+    pub(crate) compress: bool,
+}
+
+/// Machine-readable report produced by `euv blender pack`.
+#[derive(Clone, Data, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct BlenderPackReport {
+    /// Written `.euvpak` output file path.
+    pub(crate) out_file: String,
+    /// Total `.euvpak` archive size in bytes.
+    #[get(type(copy))]
+    pub(crate) output_bytes: u64,
+    /// Total indexed entries stored inside the `.euvpak` archive (including mip-tail superblock entries).
+    #[get(type(copy))]
+    pub(crate) entry_count: usize,
+    /// Total contiguous mip-tail superblock byte length at the front of the `.euvpak` archive.
+    #[get(type(copy))]
+    pub(crate) mip_tail_superblock_bytes: u64,
+    /// Per-input asset summary records.
+    pub(crate) entries: Vec<BlenderPackEntryReport>,
+    /// Elapsed wall-clock pack duration in milliseconds.
+    #[get(type(copy))]
+    pub(crate) elapsed_ms: u64,
 }
 
 /// Machine-readable report produced by `euv blender watch --once` or startup diagnostics.

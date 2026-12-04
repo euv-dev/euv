@@ -139,12 +139,595 @@ fn read_gltf_scalar_u32(bytes: &[u8], offset: usize, comp_type: u32) -> Result<u
     }
 }
 
-/// Resolves a `bufferViews[view_idx]` byte slice and optional `byteStride`.
+/// Un-zigzags an 8-bit meshopt signed delta back to a wrapping unsigned byte delta.
+///
+/// # Arguments
+///
+/// - `u8` - Zigzag-encoded byte.
+///
+/// # Returns
+///
+/// - `u8` - Wrapping signed delta as `u8`.
+#[must_use]
+fn meshopt_unzigzag8(val: u8) -> u8 {
+    ((val & 1).wrapping_neg()) ^ (val >> 1)
+}
+
+/// Un-zigzags a 32-bit meshopt signed delta back to a wrapping `u32`.
+///
+/// # Arguments
+///
+/// - `u32` - Zigzag-encoded 32-bit integer.
+///
+/// # Returns
+///
+/// - `u32` - Wrapping signed delta as `u32`.
+#[must_use]
+fn meshopt_unzigzag32(val: u32) -> u32 {
+    ((val & 1).wrapping_neg()) ^ (val >> 1)
+}
+
+/// Reads an unsigned LEB128 varint from `data` advancing `cursor`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Compressed stream slice.
+/// - `&mut usize` - Mutable cursor position.
+///
+/// # Returns
+///
+/// - `Result<u32, String>` - Decoded 32-bit integer or error.
+fn meshopt_read_varint(data: &[u8], cursor: &mut usize) -> Result<u32, String> {
+    let mut acc: u32 = 0;
+    let mut shift: u32 = 0;
+    for _ in 0..5 {
+        if *cursor >= data.len() {
+            return Err(ERR_GLTF_MESHOPT.to_string());
+        }
+        let byte_val: u8 = data[*cursor];
+        *cursor += 1;
+        acc |= u32::from(byte_val & 0x7f) << shift;
+        if (byte_val & 0x80) == 0 {
+            return Ok(acc);
+        }
+        shift += 7;
+    }
+    Err(ERR_GLTF_MESHOPT.to_string())
+}
+
+/// Decodes a `meshopt` v0 vertex attribute stream (`EXT_meshopt_compression` `ATTRIBUTES` mode).
+///
+/// # Arguments
+///
+/// - `&[u8]` - Compressed vertex buffer slice.
+/// - `usize` - Number of vertices (`count`).
+/// - `usize` - Stride per vertex in bytes (`byteStride`, `4..=256`, multiple of 4).
+///
+/// # Returns
+///
+/// - `Result<Vec<u8>, String>` - Decompressed vertex buffer of exact length `count * stride`.
+pub fn decode_meshopt_vertex_buffer(
+    data: &[u8],
+    count: usize,
+    stride: usize,
+) -> Result<Vec<u8>, String> {
+    let bad_stride: bool = stride == 0 || stride > 256;
+    if bad_stride || !stride.is_multiple_of(4) {
+        return Err(ERR_GLTF_MESHOPT.to_string());
+    }
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    if data.len() < 1 + stride {
+        return Err(ERR_GLTF_MESHOPT.to_string());
+    }
+    let header: u8 = data[0];
+    if (header & 0xf0) != 0xa0 || (header & 0x0f) > 1 {
+        return Err(ERR_GLTF_MESHOPT.to_string());
+    }
+    let payload_end: usize = data.len() - stride;
+    let mut last_vertex: Vec<u8> = data[payload_end..].to_vec();
+    let mut cursor: usize = 1;
+    let raw_block: usize = (8192 / stride) & !15usize;
+    let block_size: usize = raw_block.clamp(16, 256);
+    let mut out: Vec<u8> = vec![0u8; count.saturating_mul(stride)];
+    let mut vertex_offset: usize = 0;
+    while vertex_offset < count {
+        let block_count: usize = (count - vertex_offset).min(block_size);
+        let group_count: usize = block_count.div_ceil(16);
+        let ctrl_bytes: usize = group_count.div_ceil(4);
+        for k in 0..stride {
+            if cursor + ctrl_bytes > payload_end {
+                return Err(ERR_GLTF_MESHOPT.to_string());
+            }
+            let ctrl: &[u8] = &data[cursor..(cursor + ctrl_bytes)];
+            cursor += ctrl_bytes;
+            let mut last_byte: u8 = last_vertex[k];
+            let mut decoded_in_block: usize = 0;
+            for g in 0..group_count {
+                let bits: u8 = (ctrl[g >> 2] >> ((g & 3) * 2)) & 0x03;
+                let mut deltas: [u8; 16] = [0u8; 16];
+                match bits {
+                    0 => {}
+                    1 => {
+                        if cursor + 4 > payload_end {
+                            return Err(ERR_GLTF_MESHOPT.to_string());
+                        }
+                        for b_idx in 0..4 {
+                            let packed: u8 = data[cursor + b_idx];
+                            deltas[b_idx * 4] = (packed >> 6) & 0x03;
+                            deltas[b_idx * 4 + 1] = (packed >> 4) & 0x03;
+                            deltas[b_idx * 4 + 2] = (packed >> 2) & 0x03;
+                            deltas[b_idx * 4 + 3] = packed & 0x03;
+                        }
+                        cursor += 4;
+                    }
+                    2 => {
+                        if cursor + 8 > payload_end {
+                            return Err(ERR_GLTF_MESHOPT.to_string());
+                        }
+                        for b_idx in 0..8 {
+                            let packed: u8 = data[cursor + b_idx];
+                            deltas[b_idx * 2] = packed >> 4;
+                            deltas[b_idx * 2 + 1] = packed & 0x0f;
+                        }
+                        cursor += 8;
+                    }
+                    _ => {
+                        if cursor + 16 > payload_end {
+                            return Err(ERR_GLTF_MESHOPT.to_string());
+                        }
+                        deltas.copy_from_slice(&data[cursor..(cursor + 16)]);
+                        cursor += 16;
+                    }
+                }
+                let take_n: usize = (block_count - decoded_in_block).min(16);
+                for delta_val in deltas.iter().take(take_n) {
+                    let next_byte: u8 = last_byte.wrapping_add(meshopt_unzigzag8(*delta_val));
+                    out[(vertex_offset + decoded_in_block) * stride + k] = next_byte;
+                    last_byte = next_byte;
+                    decoded_in_block += 1;
+                }
+            }
+            last_vertex[k] = last_byte;
+        }
+        vertex_offset += block_count;
+    }
+    Ok(out)
+}
+
+/// Decodes a `meshopt` index triangle stream (`EXT_meshopt_compression` `TRIANGLES` mode).
+///
+/// # Arguments
+///
+/// - `&[u8]` - Compressed triangle index stream.
+/// - `usize` - Total index count (must be a multiple of `3`).
+/// - `usize` - Output index stride (`2` for `u16` or `4` for `u32`).
+///
+/// # Returns
+///
+/// - `Result<Vec<u8>, String>` - Decompressed little-endian index buffer bytes.
+pub fn decode_meshopt_index_buffer(
+    data: &[u8],
+    index_count: usize,
+    index_size: usize,
+) -> Result<Vec<u8>, String> {
+    if !index_count.is_multiple_of(3) || (index_size != 2 && index_size != 4) {
+        return Err(ERR_GLTF_MESHOPT.to_string());
+    }
+    if index_count == 0 {
+        return Ok(Vec::new());
+    }
+    let tri_count: usize = index_count / 3;
+    if data.len() < 1 + tri_count + 16 {
+        return Err(ERR_GLTF_MESHOPT.to_string());
+    }
+    let header: u8 = data[0];
+    if (header & 0xf0) != 0xe0 || (header & 0x0f) > 1 {
+        return Err(ERR_GLTF_MESHOPT.to_string());
+    }
+    let code_stream: &[u8] = &data[1..(1 + tri_count)];
+    let data_end: usize = data.len() - 16;
+    let codeaux_table: &[u8] = &data[data_end..];
+    let mut cursor: usize = 1 + tri_count;
+    let mut edge_fifo: [(u32, u32); 16] = [(0, 0); 16];
+    let mut edge_off: usize = 0;
+    let mut vert_fifo: [u32; 16] = [0; 16];
+    let mut vert_off: usize = 0;
+    let mut next_vert: u32 = 0;
+    let mut last_vert: u32 = 0;
+    let mut out: Vec<u8> = Vec::with_capacity(index_count.saturating_mul(index_size));
+    let decode_idx: fn(&[u8], &mut usize, &mut u32, &mut u32) -> Result<u32, String> =
+        |buf: &[u8], pos: &mut usize, next: &mut u32, last: &mut u32| -> Result<u32, String> {
+            let v: u32 = meshopt_read_varint(buf, pos)?;
+            if v == 0 {
+                let res: u32 = *next;
+                *next = next.wrapping_add(1);
+                Ok(res)
+            } else {
+                let d: u32 = meshopt_unzigzag32(v - 1);
+                *last = last.wrapping_add(d);
+                Ok(*last)
+            }
+        };
+    for &code in code_stream.iter() {
+        let fea: usize = usize::from(code >> 4);
+        let fec: usize = usize::from(code & 0x0f);
+        let (a, b, c): (u32, u32, u32) = if fea < 15 {
+            let (ea, eb): (u32, u32) = edge_fifo[(edge_off.wrapping_sub(1 + fea)) & 15];
+            let cv: u32 = if fec == 0 {
+                let res: u32 = next_vert;
+                next_vert = next_vert.wrapping_add(1);
+                vert_fifo[vert_off] = res;
+                vert_off = (vert_off + 1) & 15;
+                res
+            } else if fec < 15 {
+                vert_fifo[(vert_off.wrapping_sub(fec)) & 15]
+            } else {
+                let res: u32 = decode_idx(
+                    &data[..data_end],
+                    &mut cursor,
+                    &mut next_vert,
+                    &mut last_vert,
+                )?;
+                vert_fifo[vert_off] = res;
+                vert_off = (vert_off + 1) & 15;
+                res
+            };
+            edge_fifo[edge_off] = (cv, eb);
+            edge_off = (edge_off + 1) & 15;
+            edge_fifo[edge_off] = (ea, cv);
+            edge_off = (edge_off + 1) & 15;
+            (ea, eb, cv)
+        } else {
+            let codeaux: u8 = if fec < 15 {
+                codeaux_table[fec]
+            } else {
+                if cursor >= data_end {
+                    return Err(ERR_GLTF_MESHOPT.to_string());
+                }
+                let raw: u8 = data[cursor];
+                cursor += 1;
+                raw
+            };
+            let (av, bv, cv): (u32, u32, u32) = if fec == 15 && codeaux == 0 {
+                let a0: u32 = decode_idx(
+                    &data[..data_end],
+                    &mut cursor,
+                    &mut next_vert,
+                    &mut last_vert,
+                )?;
+                let b0: u32 = decode_idx(
+                    &data[..data_end],
+                    &mut cursor,
+                    &mut next_vert,
+                    &mut last_vert,
+                )?;
+                let c0: u32 = decode_idx(
+                    &data[..data_end],
+                    &mut cursor,
+                    &mut next_vert,
+                    &mut last_vert,
+                )?;
+                (a0, b0, c0)
+            } else {
+                let feb: u32 = u32::from(codeaux >> 4);
+                let fec_lo: u32 = u32::from(codeaux & 0x0f);
+                let a0: u32 = next_vert;
+                next_vert = next_vert.wrapping_add(1);
+                let b0: u32 = if feb == 0 {
+                    let res: u32 = next_vert;
+                    next_vert = next_vert.wrapping_add(1);
+                    res
+                } else if feb < 15 {
+                    a0.wrapping_sub(feb)
+                } else {
+                    decode_idx(
+                        &data[..data_end],
+                        &mut cursor,
+                        &mut next_vert,
+                        &mut last_vert,
+                    )?
+                };
+                let c0: u32 = if fec_lo == 0 {
+                    let res: u32 = next_vert;
+                    next_vert = next_vert.wrapping_add(1);
+                    res
+                } else if fec_lo < 15 {
+                    a0.wrapping_sub(fec_lo)
+                } else {
+                    decode_idx(
+                        &data[..data_end],
+                        &mut cursor,
+                        &mut next_vert,
+                        &mut last_vert,
+                    )?
+                };
+                (a0, b0, c0)
+            };
+            vert_fifo[vert_off] = av;
+            vert_off = (vert_off + 1) & 15;
+            vert_fifo[vert_off] = bv;
+            vert_off = (vert_off + 1) & 15;
+            vert_fifo[vert_off] = cv;
+            vert_off = (vert_off + 1) & 15;
+            edge_fifo[edge_off] = (bv, av);
+            edge_off = (edge_off + 1) & 15;
+            edge_fifo[edge_off] = (cv, bv);
+            edge_off = (edge_off + 1) & 15;
+            edge_fifo[edge_off] = (av, cv);
+            edge_off = (edge_off + 1) & 15;
+            (av, bv, cv)
+        };
+        for idx_val in [a, b, c] {
+            if index_size == 2 {
+                out.extend_from_slice(&(idx_val as u16).to_le_bytes());
+            } else {
+                out.extend_from_slice(&idx_val.to_le_bytes());
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Decodes a `meshopt` index sequence stream (`EXT_meshopt_compression` `INDICES` mode).
+///
+/// # Arguments
+///
+/// - `&[u8]` - Compressed index sequence bytes.
+/// - `usize` - Total index count.
+/// - `usize` - Output index stride (`2` or `4` bytes).
+///
+/// # Returns
+///
+/// - `Result<Vec<u8>, String>` - Decompressed little-endian index buffer bytes.
+pub fn decode_meshopt_index_sequence(
+    data: &[u8],
+    index_count: usize,
+    index_size: usize,
+) -> Result<Vec<u8>, String> {
+    if index_size != 2 && index_size != 4 {
+        return Err(ERR_GLTF_MESHOPT.to_string());
+    }
+    if index_count == 0 {
+        return Ok(Vec::new());
+    }
+    if data.len() < 5 {
+        return Err(ERR_GLTF_MESHOPT.to_string());
+    }
+    let header: u8 = data[0];
+    if (header & 0xf0) != 0xd0 || (header & 0x0f) > 1 {
+        return Err(ERR_GLTF_MESHOPT.to_string());
+    }
+    let payload_end: usize = data.len() - 4;
+    let baseline: u32 = u32::from_le_bytes([
+        data[payload_end],
+        data[payload_end + 1],
+        data[payload_end + 2],
+        data[payload_end + 3],
+    ]);
+    let mut cursor: usize = 1;
+    let mut last: [u32; 2] = [baseline, baseline];
+    let mut out: Vec<u8> = Vec::with_capacity(index_count.saturating_mul(index_size));
+    for _ in 0..index_count {
+        let v: u32 = meshopt_read_varint(&data[..payload_end], &mut cursor)?;
+        let lane: usize = (v & 1) as usize;
+        let delta: u32 = meshopt_unzigzag32(v >> 1);
+        last[lane] = last[lane].wrapping_add(delta);
+        if index_size == 2 {
+            out.extend_from_slice(&(last[lane] as u16).to_le_bytes());
+        } else {
+            out.extend_from_slice(&last[lane].to_le_bytes());
+        }
+    }
+    Ok(out)
+}
+
+/// Applies the `EXT_meshopt_compression` `OCTAHEDRAL` post-decode filter in-place (4-byte `i8x4` or 8-byte `i16x4`).
+///
+/// # Arguments
+///
+/// - `&mut [u8]` - Decompressed attribute buffer.
+/// - `usize` - Element count.
+/// - `usize` - Byte stride (`4` or `8`).
+fn apply_meshopt_filter_octahedral(buf: &mut [u8], count: usize, stride: usize) {
+    if stride == 4 {
+        for idx in 0..count {
+            let base: usize = idx * 4;
+            if base + 4 > buf.len() {
+                break;
+            }
+            let x: f32 = f32::from(buf[base] as i8);
+            let y: f32 = f32::from(buf[base + 1] as i8);
+            let one: f32 = f32::from(buf[base + 2] as i8);
+            let z: f32 = one - x.abs() - y.abs();
+            let t: f32 = (-z).max(0.0);
+            let nx: f32 = x + if x >= 0.0 { -t } else { t };
+            let ny: f32 = y + if y >= 0.0 { -t } else { t };
+            let len: f32 = (nx * nx + ny * ny + z * z).sqrt().max(1e-6);
+            let scale: f32 = 127.0 / len;
+            buf[base] = (nx * scale).round().clamp(-127.0, 127.0) as i8 as u8;
+            buf[base + 1] = (ny * scale).round().clamp(-127.0, 127.0) as i8 as u8;
+            buf[base + 2] = (z * scale).round().clamp(-127.0, 127.0) as i8 as u8;
+        }
+    } else if stride == 8 {
+        for idx in 0..count {
+            let base: usize = idx * 8;
+            if base + 8 > buf.len() {
+                break;
+            }
+            let x: f32 = f32::from(i16::from_le_bytes([buf[base], buf[base + 1]]));
+            let y: f32 = f32::from(i16::from_le_bytes([buf[base + 2], buf[base + 3]]));
+            let one: f32 = f32::from(i16::from_le_bytes([buf[base + 4], buf[base + 5]]));
+            let z: f32 = one - x.abs() - y.abs();
+            let t: f32 = (-z).max(0.0);
+            let nx: f32 = x + if x >= 0.0 { -t } else { t };
+            let ny: f32 = y + if y >= 0.0 { -t } else { t };
+            let len: f32 = (nx * nx + ny * ny + z * z).sqrt().max(1e-6);
+            let scale: f32 = 32_767.0 / len;
+            let qx: i16 = (nx * scale).round().clamp(-32_767.0, 32_767.0) as i16;
+            let qy: i16 = (ny * scale).round().clamp(-32_767.0, 32_767.0) as i16;
+            let qz: i16 = (z * scale).round().clamp(-32_767.0, 32_767.0) as i16;
+            buf[base..(base + 2)].copy_from_slice(&qx.to_le_bytes());
+            buf[(base + 2)..(base + 4)].copy_from_slice(&qy.to_le_bytes());
+            buf[(base + 4)..(base + 6)].copy_from_slice(&qz.to_le_bytes());
+        }
+    }
+}
+
+/// Applies the `EXT_meshopt_compression` `QUATERNION` post-decode filter in-place (`i16x4`, stride `8`).
+///
+/// # Arguments
+///
+/// - `&mut [u8]` - Decompressed quaternion attribute buffer.
+/// - `usize` - Element count.
+fn apply_meshopt_filter_quaternion(buf: &mut [u8], count: usize) {
+    let inv_sqrt2: f32 = 1.0 / SQRT_2;
+    for idx in 0..count {
+        let base: usize = idx * 8;
+        if base + 8 > buf.len() {
+            break;
+        }
+        let i0: i16 = i16::from_le_bytes([buf[base], buf[base + 1]]);
+        let i1: i16 = i16::from_le_bytes([buf[base + 2], buf[base + 3]]);
+        let i2: i16 = i16::from_le_bytes([buf[base + 4], buf[base + 5]]);
+        let i3: i16 = i16::from_le_bytes([buf[base + 6], buf[base + 7]]);
+        let max_comp: usize = (i3 & 3) as usize;
+        let denom: f32 = f32::from((i3 >> 2).max(1));
+        let scale: f32 = inv_sqrt2 / denom;
+        let x: f32 = f32::from(i0) * scale;
+        let y: f32 = f32::from(i1) * scale;
+        let z: f32 = f32::from(i2) * scale;
+        let w: f32 = (1.0 - x * x - y * y - z * z).max(0.0).sqrt();
+        let vals: [f32; 4] = [x, y, z, w];
+        let mut out_q: [i16; 4] = [0; 4];
+        for (lane, slot) in out_q.iter_mut().enumerate() {
+            let src_idx: usize = (lane + 3 - max_comp) & 3;
+            *slot = (vals[src_idx] * 32_767.0)
+                .round()
+                .clamp(-32_767.0, 32_767.0) as i16;
+        }
+        for (lane, qv) in out_q.iter().enumerate() {
+            buf[(base + lane * 2)..(base + lane * 2 + 2)].copy_from_slice(&qv.to_le_bytes());
+        }
+    }
+}
+
+/// Applies the `EXT_meshopt_compression` `EXPONENTIAL` post-decode filter in-place (`stride % 4 == 0`).
+///
+/// # Arguments
+///
+/// - `&mut [u8]` - Decompressed exponential-encoded float buffer.
+/// - `usize` - Element count.
+/// - `usize` - Byte stride (multiple of 4).
+fn apply_meshopt_filter_exponential(buf: &mut [u8], count: usize, stride: usize) {
+    let lanes: usize = count.saturating_mul(stride / 4);
+    for idx in 0..lanes {
+        let base: usize = idx * 4;
+        if base + 4 > buf.len() {
+            break;
+        }
+        let packed: u32 =
+            u32::from_le_bytes([buf[base], buf[base + 1], buf[base + 2], buf[base + 3]]);
+        let exp: i32 = (packed as i32) >> 24;
+        let mantissa: i32 = ((packed << 8) as i32) >> 8;
+        let val: f32 = (mantissa as f32) * 2.0f32.powi(exp);
+        buf[base..(base + 4)].copy_from_slice(&val.to_le_bytes());
+    }
+}
+
+/// Pre-decodes all `bufferViews` carrying `extensions.EXT_meshopt_compression` into uncompressed byte slices.
 ///
 /// # Arguments
 ///
 /// - `&Value` - Root glTF JSON object.
-/// - `&'a [Vec<u8>]` - Loaded raw buffer blobs.
+/// - `&[Cow<'_, [u8]>]` - Loaded raw buffer slices (zero-copy for GLB binary chunk).
+///
+/// # Returns
+///
+/// - `Result<HashMap<usize, Vec<u8>>, String>` - Map from `bufferView` index to decompressed payload.
+fn decode_meshopt_buffer_views(
+    root: &Value,
+    buffers: &[Cow<'_, [u8]>],
+) -> Result<HashMap<usize, Vec<u8>>, String> {
+    let mut decoded: HashMap<usize, Vec<u8>> = HashMap::new();
+    let Some(views) = root.get(KEY_BUFFER_VIEWS).and_then(Value::as_array) else {
+        return Ok(decoded);
+    };
+    for (view_idx, view) in views.iter().enumerate() {
+        let Some(ext) = view
+            .get(KEY_EXTENSIONS)
+            .and_then(|e: &Value| e.get(GLTF_EXT_MESHOPT))
+        else {
+            continue;
+        };
+        let buf_idx: usize = ext
+            .get(KEY_BUFFER)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| ERR_GLTF_MESHOPT.to_string())? as usize;
+        let byte_offset: usize = ext
+            .get(KEY_BYTE_OFFSET)
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize;
+        let byte_length: usize = ext
+            .get(KEY_BYTE_LENGTH)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| ERR_GLTF_MESHOPT.to_string())? as usize;
+        let byte_stride: usize = ext
+            .get(KEY_BYTE_STRIDE)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| ERR_GLTF_MESHOPT.to_string())? as usize;
+        let count: usize = ext
+            .get(KEY_COUNT)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| ERR_GLTF_MESHOPT.to_string())? as usize;
+        let mode: &str = ext
+            .get(KEY_MODE)
+            .and_then(Value::as_str)
+            .ok_or_else(|| ERR_GLTF_MESHOPT.to_string())?;
+        let raw_buf: &[u8] = buffers
+            .get(buf_idx)
+            .map(Cow::as_ref)
+            .ok_or_else(|| ERR_GLTF_MESHOPT.to_string())?;
+        let end: usize = byte_offset.saturating_add(byte_length);
+        if end > raw_buf.len() {
+            return Err(ERR_GLTF_MESHOPT.to_string());
+        }
+        let compressed: &[u8] = &raw_buf[byte_offset..end];
+        let mut raw_out: Vec<u8> = match mode {
+            MESHOPT_MODE_ATTRIBUTES => {
+                decode_meshopt_vertex_buffer(compressed, count, byte_stride)?
+            }
+            MESHOPT_MODE_TRIANGLES => decode_meshopt_index_buffer(compressed, count, byte_stride)?,
+            MESHOPT_MODE_INDICES => decode_meshopt_index_sequence(compressed, count, byte_stride)?,
+            _ => return Err(ERR_GLTF_MESHOPT.to_string()),
+        };
+        if let Some(filter) = ext.get(KEY_FILTER).and_then(Value::as_str) {
+            match filter {
+                MESHOPT_FILTER_OCTAHEDRAL => {
+                    apply_meshopt_filter_octahedral(&mut raw_out, count, byte_stride);
+                }
+                MESHOPT_FILTER_QUATERNION if byte_stride == 8 => {
+                    apply_meshopt_filter_quaternion(&mut raw_out, count);
+                }
+                MESHOPT_FILTER_EXPONENTIAL if byte_stride.is_multiple_of(4) => {
+                    apply_meshopt_filter_exponential(&mut raw_out, count, byte_stride);
+                }
+                _ => {}
+            }
+        }
+        let _: Option<Vec<u8>> = decoded.insert(view_idx, raw_out);
+    }
+    Ok(decoded)
+}
+
+/// Resolves a `bufferViews[view_idx]` byte slice (using zero-copy slices or pre-decoded `EXT_meshopt_compression` data) and optional `byteStride`.
+///
+/// # Arguments
+///
+/// - `&Value` - Root glTF JSON object.
+/// - `&'a [Cow<'a, [u8]>]` - Loaded raw buffer slices.
+/// - `&'a HashMap<usize, Vec<u8>>` - Pre-decoded `EXT_meshopt_compression` buffer view map.
 /// - `usize` - Index into `bufferViews`.
 ///
 /// # Returns
@@ -152,7 +735,8 @@ fn read_gltf_scalar_u32(bytes: &[u8], offset: usize, comp_type: u32) -> Result<u
 /// - `Result<(&'a [u8], Option<usize>), String>` - Validated slice and optional stride.
 fn resolve_buffer_view<'a>(
     root: &Value,
-    buffers: &'a [Vec<u8>],
+    buffers: &'a [Cow<'a, [u8]>],
+    meshopt_views: &'a HashMap<usize, Vec<u8>>,
     view_idx: usize,
 ) -> Result<(&'a [u8], Option<usize>), String> {
     let view: &Value = root
@@ -160,6 +744,13 @@ fn resolve_buffer_view<'a>(
         .and_then(Value::as_array)
         .and_then(|arr: &Vec<Value>| arr.get(view_idx))
         .ok_or_else(|| ERR_GLTF_ACCESSOR_BOUNDS.to_string())?;
+    let byte_stride: Option<usize> = view
+        .get(KEY_BYTE_STRIDE)
+        .and_then(Value::as_u64)
+        .map(|val: u64| val as usize);
+    if let Some(decoded_buf) = meshopt_views.get(&view_idx) {
+        return Ok((decoded_buf.as_slice(), byte_stride));
+    }
     let buf_idx: usize = view
         .get(KEY_BUFFER)
         .and_then(Value::as_u64)
@@ -172,13 +763,9 @@ fn resolve_buffer_view<'a>(
         .get(KEY_BYTE_LENGTH)
         .and_then(Value::as_u64)
         .ok_or_else(|| ERR_GLTF_ACCESSOR_BOUNDS.to_string())? as usize;
-    let byte_stride: Option<usize> = view
-        .get(KEY_BYTE_STRIDE)
-        .and_then(Value::as_u64)
-        .map(|val: u64| val as usize);
     let buf: &[u8] = buffers
         .get(buf_idx)
-        .map(Vec::as_slice)
+        .map(Cow::as_ref)
         .ok_or_else(|| ERR_GLTF_ACCESSOR_BOUNDS.to_string())?;
     let end: usize = byte_offset.saturating_add(byte_length);
     if end > buf.len() {
@@ -187,12 +774,13 @@ fn resolve_buffer_view<'a>(
     Ok((&buf[byte_offset..end], byte_stride))
 }
 
-/// Decodes a glTF 2.0 accessor (including `KHR_mesh_quantization` and `sparse` overrides) into flat `f32` values and component count.
+/// Decodes a glTF 2.0 accessor (including `KHR_mesh_quantization`, `EXT_meshopt_compression`, and `sparse` overrides) into flat `f32` values and component count.
 ///
 /// # Arguments
 ///
 /// - `&Value` - Root glTF JSON object.
-/// - `&[Vec<u8>]` - Loaded raw buffer blobs.
+/// - `&[Cow<'_, [u8]>]` - Loaded raw buffer slices.
+/// - `&HashMap<usize, Vec<u8>>` - Pre-decoded `EXT_meshopt_compression` view map.
 /// - `usize` - Index into `accessors`.
 ///
 /// # Returns
@@ -200,7 +788,8 @@ fn resolve_buffer_view<'a>(
 /// - `Result<(Vec<f32>, usize, usize), String>` - Tuple `(flat_floats, element_count, components_per_element)`.
 fn decode_accessor_f32(
     root: &Value,
-    buffers: &[Vec<u8>],
+    buffers: &[Cow<'_, [u8]>],
+    meshopt_views: &HashMap<usize, Vec<u8>>,
     accessor_idx: usize,
 ) -> Result<(Vec<f32>, usize, usize), String> {
     let acc: &Value = root
@@ -232,7 +821,7 @@ fn decode_accessor_f32(
     let mut out: Vec<f32> = vec![0.0; count.saturating_mul(comps)];
     if let Some(view_idx) = acc.get(KEY_BUFFER_VIEW).and_then(Value::as_u64) {
         let (view_slice, stride_opt): (&[u8], Option<usize>) =
-            resolve_buffer_view(root, buffers, view_idx as usize)?;
+            resolve_buffer_view(root, buffers, meshopt_views, view_idx as usize)?;
         let acc_off: usize = acc
             .get(KEY_BYTE_OFFSET)
             .and_then(Value::as_u64)
@@ -283,9 +872,9 @@ fn decode_accessor_f32(
                 .and_then(Value::as_u64)
                 .unwrap_or(0) as usize;
             let (idx_slice, _): (&[u8], Option<usize>) =
-                resolve_buffer_view(root, buffers, idx_view_id)?;
+                resolve_buffer_view(root, buffers, meshopt_views, idx_view_id)?;
             let (val_slice, _): (&[u8], Option<usize>) =
-                resolve_buffer_view(root, buffers, val_view_id)?;
+                resolve_buffer_view(root, buffers, meshopt_views, val_view_id)?;
             let val_elem_bytes: usize = comps * comp_size;
             for sparse_i in 0..sparse_count {
                 let target_idx: usize = read_gltf_scalar_u32(
@@ -314,7 +903,8 @@ fn decode_accessor_f32(
 /// # Arguments
 ///
 /// - `&Value` - Root glTF JSON object.
-/// - `&[Vec<u8>]` - Loaded raw buffer blobs.
+/// - `&[Cow<'_, [u8]>]` - Loaded raw buffer slices.
+/// - `&HashMap<usize, Vec<u8>>` - Pre-decoded `EXT_meshopt_compression` view map.
 /// - `usize` - Index into `accessors`.
 ///
 /// # Returns
@@ -322,7 +912,8 @@ fn decode_accessor_f32(
 /// - `Result<(Vec<u32>, usize, usize), String>` - Tuple `(flat_u32, element_count, components_per_element)`.
 fn decode_accessor_u32(
     root: &Value,
-    buffers: &[Vec<u8>],
+    buffers: &[Cow<'_, [u8]>],
+    meshopt_views: &HashMap<usize, Vec<u8>>,
     accessor_idx: usize,
 ) -> Result<(Vec<u32>, usize, usize), String> {
     let acc: &Value = root
@@ -350,7 +941,7 @@ fn decode_accessor_u32(
     let mut out: Vec<u32> = vec![0u32; count.saturating_mul(comps)];
     if let Some(view_idx) = acc.get(KEY_BUFFER_VIEW).and_then(Value::as_u64) {
         let (view_slice, stride_opt): (&[u8], Option<usize>) =
-            resolve_buffer_view(root, buffers, view_idx as usize)?;
+            resolve_buffer_view(root, buffers, meshopt_views, view_idx as usize)?;
         let acc_off: usize = acc
             .get(KEY_BYTE_OFFSET)
             .and_then(Value::as_u64)
@@ -640,8 +1231,138 @@ fn parse_principled_material(mat_val: &Value, mat_idx: usize) -> PrincipledMater
         if ext.get(GLTF_EXT_UNLIT).is_some() {
             mat.set_unlit(true);
         }
+        if let Some(aniso_ext) = ext.get(GLTF_EXT_ANISOTROPY)
+            && let Some(strength) = aniso_ext
+                .get(KEY_ANISOTROPY_STRENGTH)
+                .and_then(Value::as_f64)
+        {
+            let clamped: f32 = (strength as f32).clamp(0.0, 1.0);
+            if clamped > 0.0 && ext.get(GLTF_EXT_SPECULAR).is_none() {
+                mat.set_specular_factor(
+                    (mat.get_specular_factor() + clamped * 0.25).clamp(0.0, 1.5),
+                );
+            }
+        }
+        if let Some(iri_ext) = ext.get(GLTF_EXT_IRIDESCENCE) {
+            let factor: f32 = iri_ext
+                .get(KEY_IRIDESCENCE_FACTOR)
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0) as f32;
+            let iri_ior: f32 = iri_ext
+                .get(KEY_IRIDESCENCE_IOR)
+                .and_then(Value::as_f64)
+                .unwrap_or(1.3) as f32;
+            if factor > 0.0 {
+                if ext.get(GLTF_EXT_IOR).is_none() {
+                    mat.set_ior(iri_ior.max(1.0));
+                }
+                if ext.get(GLTF_EXT_SHEEN).is_none() {
+                    let clamped: f32 = factor.clamp(0.0, 1.0);
+                    mat.set_sheen_color_factor([clamped * 0.65, clamped * 0.85, clamped]);
+                    mat.set_sheen_roughness_factor(0.25);
+                }
+            }
+        }
     }
     mat
+}
+
+/// Extracts `KHR_materials_anisotropy` and `KHR_materials_iridescence` extension records from a single glTF material JSON object.
+///
+/// # Arguments
+///
+/// - `&Value` - Material JSON object.
+/// - `usize` - Material index used for fallback naming.
+///
+/// # Returns
+///
+/// - `GltfMaterialExtensionData` - Parsed anisotropy and iridescence parameters.
+#[must_use]
+fn parse_material_extension_record(mat_val: &Value, mat_idx: usize) -> GltfMaterialExtensionData {
+    let name: String = mat_val
+        .get(KEY_NAME)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("material_{mat_idx}"));
+    let mut data: GltfMaterialExtensionData = GltfMaterialExtensionData {
+        name,
+        anisotropy_strength: 0.0,
+        anisotropy_rotation: 0.0,
+        anisotropy_texture: None,
+        iridescence_factor: 0.0,
+        iridescence_ior: 1.3,
+        iridescence_thickness_min: 100.0,
+        iridescence_thickness_max: 400.0,
+        iridescence_texture: None,
+        iridescence_thickness_texture: None,
+    };
+    if let Some(ext) = mat_val.get(KEY_EXTENSIONS) {
+        if let Some(aniso_ext) = ext.get(GLTF_EXT_ANISOTROPY) {
+            if let Some(s) = aniso_ext
+                .get(KEY_ANISOTROPY_STRENGTH)
+                .and_then(Value::as_f64)
+            {
+                data.set_anisotropy_strength((s as f32).clamp(0.0, 1.0));
+            }
+            if let Some(r) = aniso_ext
+                .get(KEY_ANISOTROPY_ROTATION)
+                .and_then(Value::as_f64)
+            {
+                data.set_anisotropy_rotation(r as f32);
+            }
+            data.set_anisotropy_texture(parse_texture_slot(aniso_ext.get(KEY_ANISOTROPY_TEX)));
+        }
+        if let Some(iri_ext) = ext.get(GLTF_EXT_IRIDESCENCE) {
+            if let Some(f) = iri_ext.get(KEY_IRIDESCENCE_FACTOR).and_then(Value::as_f64) {
+                data.set_iridescence_factor((f as f32).clamp(0.0, 1.0));
+            }
+            if let Some(ior) = iri_ext.get(KEY_IRIDESCENCE_IOR).and_then(Value::as_f64) {
+                data.set_iridescence_ior((ior as f32).max(1.0));
+            }
+            if let Some(tmin) = iri_ext
+                .get(KEY_IRIDESCENCE_THICK_MIN)
+                .and_then(Value::as_f64)
+            {
+                data.set_iridescence_thickness_min((tmin as f32).max(0.0));
+            }
+            if let Some(tmax) = iri_ext
+                .get(KEY_IRIDESCENCE_THICK_MAX)
+                .and_then(Value::as_f64)
+            {
+                data.set_iridescence_thickness_max((tmax as f32).max(0.0));
+            }
+            data.set_iridescence_texture(parse_texture_slot(iri_ext.get(KEY_IRIDESCENCE_TEX)));
+            data.set_iridescence_thickness_texture(parse_texture_slot(
+                iri_ext.get(KEY_IRIDESCENCE_THICK_TEX),
+            ));
+        }
+    }
+    data
+}
+
+/// Parses all `KHR_materials_anisotropy` and `KHR_materials_iridescence` extension blocks from a glTF 2.0 JSON document.
+///
+/// # Arguments
+///
+/// - `&str` - UTF-8 glTF 2.0 JSON document text.
+///
+/// # Returns
+///
+/// - `Result<Vec<GltfMaterialExtensionData>, String>` - Per-material extension parameter table aligned with `materials`.
+pub fn parse_gltf_material_extensions(
+    json_source: &str,
+) -> Result<Vec<GltfMaterialExtensionData>, String> {
+    let root: Value = from_str::<Value>(json_source)
+        .ok()
+        .ok_or_else(|| ERR_GLTF_PARSE.to_string())?;
+    let mut out: Vec<GltfMaterialExtensionData> = Vec::new();
+    if let Some(mats_arr) = root.get(KEY_MATERIALS).and_then(Value::as_array) {
+        out.reserve(mats_arr.len());
+        for (mat_idx, mat_val) in mats_arr.iter().enumerate() {
+            out.push(parse_material_extension_record(mat_val, mat_idx));
+        }
+    }
+    Ok(out)
 }
 
 /// Converts primitive vertex index stream into triangle triplets respecting glTF `TRIANGLES`, `TRIANGLE_STRIP`, or `TRIANGLE_FAN`.
@@ -730,32 +1451,35 @@ pub fn parse_gltf_document(
         .and_then(Value::as_str)
         .map(str::to_string)
         .unwrap_or_else(|| generator.clone());
-    let mut buffers: Vec<Vec<u8>> = Vec::new();
+    let mut buffers: Vec<Cow<'_, [u8]>> = Vec::new();
     if let Some(bufs_arr) = root.get(KEY_BUFFERS).and_then(Value::as_array) {
         for (buf_idx, buf_val) in bufs_arr.iter().enumerate() {
             if let Some(uri) = buf_val.get("uri").and_then(Value::as_str) {
                 if uri.starts_with(GLTF_DATA_URI_PREFIX) {
-                    buffers.push(decode_data_uri(uri)?);
+                    buffers.push(Cow::Owned(decode_data_uri(uri)?));
                 } else if let Some(res) = resolver {
-                    buffers.push(res.resolve_buffer(uri)?);
+                    buffers.push(Cow::Owned(res.resolve_buffer(uri)?));
                 } else {
                     return Err(ERR_GLTF_URI_RESOLVE.to_string());
                 }
             } else if buf_idx == 0
                 && let Some(bin) = glb_bin_chunk
             {
-                buffers.push(bin.to_vec());
+                buffers.push(Cow::Borrowed(bin));
             } else {
-                buffers.push(Vec::new());
+                buffers.push(Cow::Borrowed(&[]));
             }
         }
     } else if let Some(bin) = glb_bin_chunk {
-        buffers.push(bin.to_vec());
+        buffers.push(Cow::Borrowed(bin));
     }
+    let meshopt_views: HashMap<usize, Vec<u8>> = decode_meshopt_buffer_views(&root, &buffers)?;
     let mut materials: Vec<PrincipledMaterial3D> = Vec::new();
+    let mut mat_ext_records: Vec<GltfMaterialExtensionData> = Vec::new();
     if let Some(mats_arr) = root.get(KEY_MATERIALS).and_then(Value::as_array) {
         for (mat_idx, mat_val) in mats_arr.iter().enumerate() {
             materials.push(parse_principled_material(mat_val, mat_idx));
+            mat_ext_records.push(parse_material_extension_record(mat_val, mat_idx));
         }
     }
     let mut tex_spaces: HashMap<u32, TextureColorSpace> = HashMap::new();
@@ -788,6 +1512,20 @@ pub fn parse_gltf_document(
             mat.try_get_transmission_texture(),
             mat.try_get_specular_texture(),
             mat.try_get_sheen_roughness_texture(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let _: &mut TextureColorSpace = tex_spaces
+                .entry(slot.get_texture_index())
+                .or_insert(TextureColorSpace::Linear);
+        }
+    }
+    for ext_rec in mat_ext_records.iter() {
+        for slot in [
+            ext_rec.try_get_anisotropy_texture(),
+            ext_rec.try_get_iridescence_texture(),
+            ext_rec.try_get_iridescence_thickness_texture(),
         ]
         .into_iter()
         .flatten()
@@ -834,7 +1572,7 @@ pub fn parse_gltf_document(
             let img_bytes: Vec<u8> =
                 if let Some(view_idx) = img_val.get(KEY_BUFFER_VIEW).and_then(Value::as_u64) {
                     let (slice, _): (&[u8], Option<usize>) =
-                        resolve_buffer_view(&root, &buffers, view_idx as usize)?;
+                        resolve_buffer_view(&root, &buffers, &meshopt_views, view_idx as usize)?;
                     slice.to_vec()
                 } else if let Some(uri) = img_val.get("uri").and_then(Value::as_str) {
                     if uri.starts_with(GLTF_DATA_URI_PREFIX) {
@@ -893,10 +1631,10 @@ pub fn parse_gltf_document(
         }
     }
     let mut meshes: Vec<Mesh3D> = Vec::new();
-    let mut gltf_mesh_to_first_prim: Vec<usize> = Vec::new();
+    let mut gltf_mesh_prim_ranges: Vec<(usize, usize)> = Vec::new();
     if let Some(meshes_arr) = root.get(KEY_MESHES).and_then(Value::as_array) {
         for (mesh_idx, mesh_val) in meshes_arr.iter().enumerate() {
-            gltf_mesh_to_first_prim.push(meshes.len());
+            let first_prim_idx: usize = meshes.len();
             let mesh_name: String = mesh_val
                 .get(KEY_NAME)
                 .and_then(Value::as_str)
@@ -913,6 +1651,7 @@ pub fn parse_gltf_document(
                 })
                 .unwrap_or_default();
             let Some(prims) = mesh_val.get(KEY_PRIMITIVES).and_then(Value::as_array) else {
+                gltf_mesh_prim_ranges.push((first_prim_idx, 0));
                 continue;
             };
             for (prim_idx, prim) in prims.iter().enumerate() {
@@ -935,7 +1674,7 @@ pub fn parse_gltf_document(
                         continue;
                     };
                     let (pos_floats, vert_count, pos_comps): (Vec<f32>, usize, usize) =
-                        decode_accessor_f32(&root, &buffers, pos_acc_idx as usize)?;
+                        decode_accessor_f32(&root, &buffers, &meshopt_views, pos_acc_idx as usize)?;
                     if pos_comps < 3 || vert_count == 0 {
                         continue;
                     }
@@ -951,7 +1690,7 @@ pub fn parse_gltf_document(
                         attrs.get(ATTR_NORMAL).and_then(Value::as_u64)
                     {
                         let (n_floats, n_count, n_comps): (Vec<f32>, usize, usize) =
-                            decode_accessor_f32(&root, &buffers, n_acc as usize)?;
+                            decode_accessor_f32(&root, &buffers, &meshopt_views, n_acc as usize)?;
                         if n_comps >= 3 && n_count >= vert_count {
                             for (v_idx, vertex) in vertices.iter_mut().enumerate().take(vert_count)
                             {
@@ -976,7 +1715,7 @@ pub fn parse_gltf_document(
                         attrs.get(ATTR_TANGENT).and_then(Value::as_u64)
                     {
                         let (t_floats, t_count, t_comps): (Vec<f32>, usize, usize) =
-                            decode_accessor_f32(&root, &buffers, t_acc as usize)?;
+                            decode_accessor_f32(&root, &buffers, &meshopt_views, t_acc as usize)?;
                         if t_comps >= 4 && t_count >= vert_count {
                             for (v_idx, vertex) in vertices.iter_mut().enumerate().take(vert_count)
                             {
@@ -999,7 +1738,7 @@ pub fn parse_gltf_document(
                     };
                     if let Some(uv0_acc) = attrs.get(ATTR_TEXCOORD_0).and_then(Value::as_u64) {
                         let (uv_floats, uv_count, uv_comps): (Vec<f32>, usize, usize) =
-                            decode_accessor_f32(&root, &buffers, uv0_acc as usize)?;
+                            decode_accessor_f32(&root, &buffers, &meshopt_views, uv0_acc as usize)?;
                         if uv_comps >= 2 && uv_count >= vert_count {
                             for (v_idx, vertex) in vertices.iter_mut().enumerate().take(vert_count)
                             {
@@ -1012,7 +1751,7 @@ pub fn parse_gltf_document(
                     }
                     if let Some(uv1_acc) = attrs.get(ATTR_TEXCOORD_1).and_then(Value::as_u64) {
                         let (uv_floats, uv_count, uv_comps): (Vec<f32>, usize, usize) =
-                            decode_accessor_f32(&root, &buffers, uv1_acc as usize)?;
+                            decode_accessor_f32(&root, &buffers, &meshopt_views, uv1_acc as usize)?;
                         if uv_comps >= 2 && uv_count >= vert_count {
                             for (v_idx, vertex) in vertices.iter_mut().enumerate().take(vert_count)
                             {
@@ -1025,7 +1764,7 @@ pub fn parse_gltf_document(
                     }
                     if let Some(col_acc) = attrs.get(ATTR_COLOR_0).and_then(Value::as_u64) {
                         let (c_floats, c_count, c_comps): (Vec<f32>, usize, usize) =
-                            decode_accessor_f32(&root, &buffers, col_acc as usize)?;
+                            decode_accessor_f32(&root, &buffers, &meshopt_views, col_acc as usize)?;
                         if c_comps >= 3 && c_count >= vert_count {
                             for (v_idx, vertex) in vertices.iter_mut().enumerate().take(vert_count)
                             {
@@ -1052,19 +1791,23 @@ pub fn parse_gltf_document(
                         && let Some(w0_acc) = attrs.get(ATTR_WEIGHTS_0).and_then(Value::as_u64)
                     {
                         let (j0_vals, j0_cnt, j0_c): (Vec<u32>, usize, usize) =
-                            decode_accessor_u32(&root, &buffers, j0_acc as usize)?;
+                            decode_accessor_u32(&root, &buffers, &meshopt_views, j0_acc as usize)?;
                         let (w0_vals, w0_cnt, w0_c): (Vec<f32>, usize, usize) =
-                            decode_accessor_f32(&root, &buffers, w0_acc as usize)?;
+                            decode_accessor_f32(&root, &buffers, &meshopt_views, w0_acc as usize)?;
                         let j1_data: Option<(Vec<u32>, usize, usize)> = attrs
                             .get(ATTR_JOINTS_1)
                             .and_then(Value::as_u64)
                             .and_then(|id: u64| {
-                                decode_accessor_u32(&root, &buffers, id as usize).ok()
+                                decode_accessor_u32(&root, &buffers, &meshopt_views, id as usize)
+                                    .ok()
                             });
-                        let w1_data: Option<(Vec<f32>, usize, usize)> =
-                            attrs.get(ATTR_WEIGHTS_1).and_then(Value::as_u64).and_then(
-                                |id: u64| decode_accessor_f32(&root, &buffers, id as usize).ok(),
-                            );
+                        let w1_data: Option<(Vec<f32>, usize, usize)> = attrs
+                            .get(ATTR_WEIGHTS_1)
+                            .and_then(Value::as_u64)
+                            .and_then(|id: u64| {
+                                decode_accessor_f32(&root, &buffers, &meshopt_views, id as usize)
+                                    .ok()
+                            });
                         if j0_c >= 4 && w0_c >= 4 && j0_cnt >= vert_count && w0_cnt >= vert_count {
                             skin_influences.reserve(vert_count);
                             for v_idx in 0..vert_count {
@@ -1139,7 +1882,12 @@ pub fn parse_gltf_document(
                                 target_val.get(ATTR_POSITION).and_then(Value::as_u64)
                             {
                                 let (dp, cnt, comps): (Vec<f32>, usize, usize) =
-                                    decode_accessor_f32(&root, &buffers, dp_acc as usize)?;
+                                    decode_accessor_f32(
+                                        &root,
+                                        &buffers,
+                                        &meshopt_views,
+                                        dp_acc as usize,
+                                    )?;
                                 if comps >= 3 {
                                     delta_positions.reserve(cnt);
                                     for i in 0..cnt {
@@ -1153,7 +1901,12 @@ pub fn parse_gltf_document(
                                 target_val.get(ATTR_NORMAL).and_then(Value::as_u64)
                             {
                                 let (dn, cnt, comps): (Vec<f32>, usize, usize) =
-                                    decode_accessor_f32(&root, &buffers, dn_acc as usize)?;
+                                    decode_accessor_f32(
+                                        &root,
+                                        &buffers,
+                                        &meshopt_views,
+                                        dn_acc as usize,
+                                    )?;
                                 if comps >= 3 {
                                     delta_normals.reserve(cnt);
                                     for i in 0..cnt {
@@ -1167,7 +1920,12 @@ pub fn parse_gltf_document(
                                 target_val.get(ATTR_TANGENT).and_then(Value::as_u64)
                             {
                                 let (dt, cnt, comps): (Vec<f32>, usize, usize) =
-                                    decode_accessor_f32(&root, &buffers, dt_acc as usize)?;
+                                    decode_accessor_f32(
+                                        &root,
+                                        &buffers,
+                                        &meshopt_views,
+                                        dt_acc as usize,
+                                    )?;
                                 if comps >= 3 {
                                     delta_tangents.reserve(cnt);
                                     for i in 0..cnt {
@@ -1184,14 +1942,15 @@ pub fn parse_gltf_document(
                             });
                         }
                     }
-                    let raw_indices: Vec<u32> =
-                        if let Some(idx_acc) = prim.get(KEY_INDICES).and_then(Value::as_u64) {
-                            let (vals, _, _): (Vec<u32>, usize, usize) =
-                                decode_accessor_u32(&root, &buffers, idx_acc as usize)?;
-                            vals
-                        } else {
-                            (0..(vert_count as u32)).collect()
-                        };
+                    let raw_indices: Vec<u32> = if let Some(idx_acc) =
+                        prim.get(KEY_INDICES).and_then(Value::as_u64)
+                    {
+                        let (vals, _, _): (Vec<u32>, usize, usize) =
+                            decode_accessor_u32(&root, &buffers, &meshopt_views, idx_acc as usize)?;
+                        vals
+                    } else {
+                        (0..(vert_count as u32)).collect()
+                    };
                     let mode: u32 = prim
                         .get(KEY_MODE)
                         .and_then(Value::as_u64)
@@ -1263,6 +2022,8 @@ pub fn parse_gltf_document(
                     }
                 }
             }
+            gltf_mesh_prim_ranges
+                .push((first_prim_idx, meshes.len().saturating_sub(first_prim_idx)));
         }
     }
     let mut skins: Vec<ImportedSkin3D> = Vec::new();
@@ -1289,7 +2050,7 @@ pub fn parse_gltf_document(
             let mut inverse_bind_matrices: Vec<Mat4> = Vec::with_capacity(joints.len());
             if let Some(ibm_acc) = skin_val.get(KEY_INV_BIND_MATRICES).and_then(Value::as_u64) {
                 let (floats, count, comps): (Vec<f32>, usize, usize) =
-                    decode_accessor_f32(&root, &buffers, ibm_acc as usize)?;
+                    decode_accessor_f32(&root, &buffers, &meshopt_views, ibm_acc as usize)?;
                 if comps == 16 {
                     for idx in 0..count {
                         let base: usize = idx * 16;
@@ -1331,9 +2092,9 @@ pub fn parse_gltf_document(
                         continue;
                     };
                     let (timestamps, t_cnt, _): (Vec<f32>, usize, usize) =
-                        decode_accessor_f32(&root, &buffers, in_acc as usize)?;
+                        decode_accessor_f32(&root, &buffers, &meshopt_views, in_acc as usize)?;
                     let (values, v_cnt, v_comps): (Vec<f32>, usize, usize) =
-                        decode_accessor_f32(&root, &buffers, out_acc as usize)?;
+                        decode_accessor_f32(&root, &buffers, &meshopt_views, out_acc as usize)?;
                     for &ts in timestamps.iter() {
                         if ts > duration_secs {
                             duration_secs = ts;
@@ -1523,6 +2284,7 @@ pub fn parse_gltf_document(
                 }
             }
         }
+        let mut extra_prim_children: Vec<GltfExtraPrimChild> = Vec::new();
         for (node_idx, node_val) in nodes_arr.iter().enumerate() {
             let name: String = node_val
                 .get(KEY_NAME)
@@ -1550,11 +2312,17 @@ pub fn parse_gltf_document(
                 node.set_local_rotation(Quat::from_array(rot).normalize());
                 node.set_local_scale(Vec3::from_array(sc));
             }
+            let mut extra_prims: Option<(usize, usize)> = None;
             if let Some(mesh_idx) = node_val.get(KEY_MESH).and_then(Value::as_u64)
-                && let Some(&first_prim) = gltf_mesh_to_first_prim.get(mesh_idx as usize)
+                && let Some(&(first_prim, prim_count)) =
+                    gltf_mesh_prim_ranges.get(mesh_idx as usize)
+                && prim_count > 0
                 && first_prim < meshes.len()
             {
                 node.set_mesh_id(Some(first_prim as u32));
+                if prim_count > 1 {
+                    extra_prims = Some((first_prim + 1, prim_count - 1));
+                }
             }
             if let Some(skin_idx) = node_val.get(KEY_SKIN).and_then(Value::as_u64) {
                 node.set_skin_id(Some(skin_idx as u32));
@@ -1618,13 +2386,44 @@ pub fn parse_gltf_document(
                 }
                 node.set_extras(tags);
             }
+            let node_skin: Option<u32> = node.try_get_skin_id();
+            let node_col_mask: u64 = node.get_collection_mask();
+            let node_extras: BlenderExtrasTags3D = node.get_extras().clone();
             let added_id: u32 = scene_graph.add_node(node);
+            let mut node_weights: Vec<f32> = Vec::new();
             if let Some(weights_arr) = node_val.get(KEY_WEIGHTS).and_then(Value::as_array) {
-                let w_vec: Vec<f32> = weights_arr
+                node_weights = weights_arr
                     .iter()
                     .filter_map(|item: &Value| item.as_f64().map(|val: f64| val as f32))
                     .collect();
-                scene_graph.attach_morph_weights(added_id, &w_vec);
+                scene_graph.attach_morph_weights(added_id, &node_weights);
+            }
+            if let Some((start_p, extra_cnt)) = extra_prims {
+                for offset in 0..extra_cnt {
+                    let prim_mesh_id: u32 = (start_p + offset) as u32;
+                    let child_name: String = format!("{name}_prim_{}", offset + 1);
+                    extra_prim_children.push(GltfExtraPrimChild {
+                        parent_id: added_id,
+                        child_name,
+                        prim_mesh_id,
+                        skin_id: node_skin,
+                        collection_mask: node_col_mask,
+                        extras: node_extras.clone(),
+                        morph_weights: node_weights.clone(),
+                    });
+                }
+            }
+        }
+        for extra_child in extra_prim_children {
+            let mut child: SceneNode3D =
+                SceneNode3D::from_name(&extra_child.child_name, Some(extra_child.parent_id));
+            child.set_mesh_id(Some(extra_child.prim_mesh_id));
+            child.set_skin_id(extra_child.skin_id);
+            child.set_collection_mask(extra_child.collection_mask);
+            child.set_extras(extra_child.extras);
+            let child_id: u32 = scene_graph.add_node(child);
+            if !extra_child.morph_weights.is_empty() {
+                scene_graph.attach_morph_weights(child_id, &extra_child.morph_weights);
             }
         }
         let _: usize = scene_graph.propagate_world_matrices();

@@ -1205,6 +1205,17 @@ pub(crate) const MTL_SEL_RESPONDS_TO_SEL: &str = "respondsToSelector:\0";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_SEL_SET_FRAGMENT_BYTES: &str = "setFragmentBytes:length:atIndex:\0";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_SET_FRAGMENT_BUFFER: &str = "setFragmentBuffer:offset:atIndex:\0";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_DRAW_INDEXED_INSTANCED: &str = "drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:baseVertex:baseInstance:\0";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_NEW_TEXTURE_VIEW: &str =
+    "newTextureViewWithPixelFormat:textureType:levels:slices:\0";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_INDEX_TYPE_UINT32: usize = 1;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_TEXTURE_TYPE_2D: usize = 2;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_SEL_SET_VIEWPORT: &str = "setViewport:\0";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_SEL_COMMIT: &str = "commit\0";
@@ -1247,6 +1258,16 @@ pub(crate) const MTL_FN_SCENE_3D_SKY_FRAG: &str = "euv_scene_3d_sky_frag";
 pub(crate) const MTL_FN_SCENE_3D_MESH_VERT: &str = "euv_scene_3d_mesh_vert";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_FN_SCENE_3D_MESH_FRAG: &str = "euv_scene_3d_mesh_frag";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_FN_SCENE_PBR_SKY_VERT: &str = "euv_pbr_sky_vert";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_FN_SCENE_PBR_SKY_FRAG: &str = "euv_pbr_sky_frag";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_FN_SCENE_PBR_VERT: &str = "euv_pbr_scene_vert";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_FN_SCENE_PBR_SKINNED_VERT: &str = "euv_pbr_scene_skinned_vert";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_FN_SCENE_PBR_FRAG: &str = "euv_pbr_scene_frag";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_CLS_DEPTH_STENCIL_DESC: &str = "MTLDepthStencilDescriptor\0";
 #[cfg(any(target_os = "macos", target_os = "ios"))]

@@ -1,3 +1,4 @@
+mod brand;
 mod chart;
 mod chrome_policy;
 mod components;

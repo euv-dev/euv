@@ -1,7 +1,8 @@
 mod host_config;
 
 use std::cell::Cell;
-use std::ffi::{CString, c_char, c_void};
+use std::collections::HashMap;
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use euv::{
@@ -11,14 +12,18 @@ use euv::{
     ANDROID_GLSL_ES3_SCENE_OCEAN_FRAG, AdaptiveUploadPlan, AndroidPresentTelemetry, App,
     DamageRegion, DeviceMotionSample, DirectGpuScenePass, DrawCommand,
     GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER, GLSL_ES3_BACKDROP_BLUR_VERTEX_SHADER,
-    GLSL_ES3_UI_FRAGMENT_SHADER, GLSL_ES3_UI_VERTEX_SHADER, GPU_PRIMITIVE_INSTANCE_BYTES,
-    GlyphKey, GpuBackdropBlurPass, GpuBatch, GpuOceanBoatVertex, GpuPrimitiveInstance,
+    GLSL_ES3_PBR_SCENE_FRAG_SHADER, GLSL_ES3_PBR_SCENE_VERT_SHADER, GLSL_ES3_PBR_SKY_FRAG_SHADER,
+    GLSL_ES3_PBR_SKY_VERT_SHADER, GLSL_ES3_UI_FRAGMENT_SHADER, GLSL_ES3_UI_VERTEX_SHADER,
+    GPU_MATERIAL_NO_TEXTURE, GPU_PRIMITIVE_INSTANCE_BYTES, GlyphKey, GpuBackdropBlurPass, GpuBatch,
+    GpuMaterialData3D, GpuOceanBoatVertex, GpuPackedLocalLight, GpuPbrDrawBatch,
+    GpuPbrInstance3D, GpuPbrMeshBuffer, GpuPrimitiveInstance, GpuTextureMipUpload,
     GpuWorld3dInstance, GpuWorld3dVertex, GraphicsBackend, ImeEvent, IncrementalGpuGlyphAtlas,
     IncrementalGpuImageAtlas, KeyCode, KeyEvent, MIN_REFRESH_RATE_HZ, MemoryPressure,
     MobileFailoverAction, MobileFailoverController, MobilePresentPath, MobileSurfaceFault,
-    MobileUploadStrategy, Modifiers, NativeSystemFont, NetworkStatus, PixelDirtyRect, Point,
-    PointerEvent, PresentOutcome, RasterizedGlyph, Rect, RenderMode, SafeAreaInsets, SystemEvent,
-    ThemeMode, WindowEvent, WindowId, damage_region_to_pixel_dirty_rects,
+    MobileUploadStrategy, Modifiers, NativeSystemFont, NetworkStatus, PBR_MAX_LOCAL_LIGHTS,
+    PBR_PSO_VARIANT_ALPHA_BLEND, PixelDirtyRect, Point, PointerEvent, PresentOutcome,
+    QuantizedSkinVertex3D, QuantizedVertex3D, RasterizedGlyph, Rect, RenderMode, SafeAreaInsets,
+    SystemEvent, ThemeMode, WindowEvent, WindowId, damage_region_to_pixel_dirty_rects,
     gles3_scissor_from_top_down, gles3_ui_instance_attribs, is_frame_needed,
     register_external_glyph_rasterizer, register_frame_wakeup, register_native_action_bridge,
     reset_reactive_runtime, select_adaptive_upload_plan,
@@ -286,6 +291,56 @@ struct EglScenePipeline {
     mesh3d_sun_col_loc: i32,
     mesh3d_hor_loc: i32,
     mesh3d_zen_loc: i32,
+    pbr: Option<EglPbrResources>,
+}
+
+struct EglResidentMipTexture {
+    tex_id: u32,
+    base_width: u32,
+    base_height: u32,
+    total_mips: u8,
+    min_lod_clamp: u8,
+}
+
+struct EglPbrResources {
+    sky_program: u32,
+    scene_program: u32,
+    sky_cam_loc: i32,
+    sky_sun_fog_loc: i32,
+    sky_sun_col_loc: i32,
+    sky_hor_loc: i32,
+    sky_zen_agx_loc: i32,
+    vp_loc: i32,
+    cam_exp_loc: i32,
+    sun_fog_loc: i32,
+    sun_col_loc: i32,
+    hor_loc: i32,
+    zen_agx_loc: i32,
+    ibl_sh_loc: i32,
+    batch_params_loc: i32,
+    draw_offsets_loc: i32,
+    morph_weights_loc: i32,
+    vao: u32,
+    vert_vbo: u32,
+    vert_cap: usize,
+    idx_ebo: u32,
+    idx_cap: usize,
+    skin_vbo: u32,
+    skin_cap: usize,
+    mesh_rev: u64,
+    inst_vbo: u32,
+    inst_cap: usize,
+    bone_tex: u32,
+    bone_tex_cap: (i32, i32),
+    mat_tex: u32,
+    mat_tex_cap: (i32, i32),
+    light_tex: u32,
+    light_tex_cap: (i32, i32),
+    morph_tex: u32,
+    morph_tex_cap: (i32, i32),
+    dummy_white_tex: u32,
+    textures: HashMap<u32, EglResidentMipTexture>,
+    data_tex_scratch: Vec<f32>,
 }
 
 pub struct EglPresenter {
@@ -438,6 +493,19 @@ const GL_DEPTH_COMPONENT24: u32 = 0x81A6;
 const GL_MAX_TEXTURE_SIZE: u32 = 0x0D33;
 const GL_FALSE: u8 = 0;
 const GL_TRUE: u8 = 1;
+const GL_ELEMENT_ARRAY_BUFFER: u32 = 0x8893;
+const GL_SHORT: u32 = 0x1402;
+const GL_UNSIGNED_SHORT: u32 = 0x1403;
+const GL_RGBA32F: u32 = 0x8814;
+const GL_NEAREST: i32 = 0x2600;
+const GL_LINEAR_MIPMAP_LINEAR: i32 = 0x2703;
+const GL_REPEAT: i32 = 0x2901;
+const GL_TEXTURE_BASE_LEVEL: u32 = 0x813C;
+const GL_TEXTURE_MAX_LEVEL: u32 = 0x813D;
+const GL_PROGRAM_BINARY_RETRIEVABLE_HINT: u32 = 0x8257;
+const GL_PROGRAM_BINARY_LENGTH: u32 = 0x8741;
+const GL_RENDERER: u32 = 0x1F01;
+const GL_VERSION: u32 = 0x1F02;
 
 #[link(name = "EGL")]
 unsafe extern "C" {
@@ -589,6 +657,28 @@ unsafe extern "C" {
     fn glViewport(x: i32, y: i32, width: i32, height: i32);
     fn glDrawArrays(mode: u32, first: i32, count: i32);
     fn glDrawArraysInstanced(mode: u32, first: i32, count: i32, instancecount: i32);
+    fn glDrawElementsInstanced(
+        mode: u32,
+        count: i32,
+        ty: u32,
+        indices: *const c_void,
+        instancecount: i32,
+    );
+    fn glUniform4i(location: i32, v0: i32, v1: i32, v2: i32, v3: i32);
+    fn glUniform4fv(location: i32, count: i32, value: *const f32);
+    fn glDisableVertexAttribArray(index: u32);
+    fn glVertexAttribI4ui(index: u32, x: u32, y: u32, z: u32, w: u32);
+    fn glVertexAttrib4f(index: u32, x: f32, y: f32, z: f32, w: f32);
+    fn glProgramParameteri(program: u32, pname: u32, value: i32);
+    fn glGetProgramBinary(
+        program: u32,
+        buf_size: i32,
+        length: *mut i32,
+        binary_format: *mut u32,
+        binary: *mut c_void,
+    );
+    fn glProgramBinary(program: u32, binary_format: u32, binary: *const c_void, length: i32);
+    fn glGetString(name: u32) -> *const c_char;
 }
 
 impl EglPresenter {
@@ -837,7 +927,398 @@ impl EglPresenter {
                 mesh3d_sun_col_loc,
                 mesh3d_hor_loc,
                 mesh3d_zen_loc,
+                pbr: None,
             })
+        }
+    }
+
+    fn pbr_program_cache_hash(vert_src: &str, frag_src: &str) -> u64 {
+        let mut hash: u64 = 0xCBF2_9CE4_8422_2325u64;
+        unsafe {
+            for query in [GL_RENDERER, GL_VERSION] {
+                let ptr: *const c_char = glGetString(query);
+                if !ptr.is_null() {
+                    for &byte in CStr::from_ptr(ptr).to_bytes() {
+                        hash ^= u64::from(byte);
+                        hash = hash.wrapping_mul(0x0000_0100_0000_01B3u64);
+                    }
+                }
+            }
+        }
+        for src in [vert_src.as_bytes(), frag_src.as_bytes()] {
+            for &byte in src {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01B3u64);
+            }
+        }
+        hash
+    }
+
+    fn link_program_cached(vert_src: &str, frag_src: &str) -> Option<u32> {
+        let hash: u64 = Self::pbr_program_cache_hash(vert_src, frag_src);
+        let cache_dir: std::path::PathBuf = std::env::var_os("TMPDIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let cache_path: std::path::PathBuf =
+            cache_dir.join(format!("euv_android_gles3_pbr_{hash:016x}.glbin"));
+        unsafe {
+            if let Ok(blob) = std::fs::read(&cache_path)
+                && blob.len() > 4
+            {
+                let bin_fmt: u32 = u32::from_le_bytes([blob[0], blob[1], blob[2], blob[3]]);
+                let prog: u32 = glCreateProgram();
+                if prog != 0 {
+                    let payload: &[u8] = &blob[4..];
+                    glProgramBinary(
+                        prog,
+                        bin_fmt,
+                        payload.as_ptr().cast::<c_void>(),
+                        payload.len() as i32,
+                    );
+                    let mut linked: i32 = 0;
+                    glGetProgramiv(prog, GL_LINK_STATUS, &mut linked);
+                    if linked != 0 {
+                        return Some(prog);
+                    }
+                    glDeleteProgram(prog);
+                }
+            }
+            let vs_c: CString = CString::new(vert_src).ok()?;
+            let fs_c: CString = CString::new(frag_src).ok()?;
+            let prog: u32 = Self::link_program(&vs_c, &fs_c)?;
+            glProgramParameteri(prog, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, 1);
+            let mut bin_len: i32 = 0;
+            glGetProgramiv(prog, GL_PROGRAM_BINARY_LENGTH, &mut bin_len);
+            if bin_len > 0 && bin_len <= 16 * 1024 * 1024 {
+                let mut out_buf: Vec<u8> = vec![0; 4 + (bin_len as usize)];
+                let mut written: i32 = 0;
+                let mut bin_fmt: u32 = 0;
+                glGetProgramBinary(
+                    prog,
+                    bin_len,
+                    &mut written,
+                    &mut bin_fmt,
+                    out_buf[4..].as_mut_ptr().cast::<c_void>(),
+                );
+                if written > 0 && (written as usize) <= bin_len as usize {
+                    out_buf[0..4].copy_from_slice(&bin_fmt.to_le_bytes());
+                    out_buf.truncate(4 + (written as usize));
+                    let _ = std::fs::write(&cache_path, &out_buf);
+                }
+            }
+            Some(prog)
+        }
+    }
+
+    fn ensure_pbr_resources(slot: &mut Option<EglPbrResources>) -> bool {
+        if slot.is_some() {
+            return true;
+        }
+        unsafe {
+            let Some(sky_program) = Self::link_program_cached(
+                GLSL_ES3_PBR_SKY_VERT_SHADER,
+                GLSL_ES3_PBR_SKY_FRAG_SHADER,
+            ) else {
+                return false;
+            };
+            let Some(scene_program) = Self::link_program_cached(
+                GLSL_ES3_PBR_SCENE_VERT_SHADER,
+                GLSL_ES3_PBR_SCENE_FRAG_SHADER,
+            ) else {
+                glDeleteProgram(sky_program);
+                return false;
+            };
+            let mut vao: u32 = 0;
+            glGenVertexArrays(1, &mut vao);
+            let mut bufs: [u32; 4] = [0; 4];
+            glGenBuffers(4, bufs.as_mut_ptr());
+            let mut texs: [u32; 5] = [0; 5];
+            glGenTextures(5, texs.as_mut_ptr());
+            glBindVertexArray(vao);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, bufs[1]);
+            glBindBuffer(GL_ARRAY_BUFFER, bufs[0]);
+            glEnableVertexAttribArray(0);
+            glVertexAttribIPointer(0, 4, GL_UNSIGNED_SHORT, 24, std::ptr::null());
+            glVertexAttribDivisor(0, 0);
+            glEnableVertexAttribArray(1);
+            glVertexAttribIPointer(1, 4, GL_SHORT, 24, 8 as *const c_void);
+            glVertexAttribDivisor(1, 0);
+            glEnableVertexAttribArray(2);
+            glVertexAttribIPointer(2, 2, GL_UNSIGNED_INT, 24, 16 as *const c_void);
+            glVertexAttribDivisor(2, 0);
+            glBindBuffer(GL_ARRAY_BUFFER, bufs[2]);
+            glDisableVertexAttribArray(3);
+            glDisableVertexAttribArray(4);
+            glVertexAttribI4ui(3, 0, 0, 0, 0);
+            glVertexAttrib4f(4, 1.0, 0.0, 0.0, 0.0);
+            glBindBuffer(GL_ARRAY_BUFFER, bufs[3]);
+            for attr in 0u32..6u32 {
+                let loc: u32 = 5 + attr;
+                glEnableVertexAttribArray(loc);
+                glVertexAttribPointer(
+                    loc,
+                    4,
+                    GL_FLOAT,
+                    GL_FALSE,
+                    112,
+                    ((attr as usize) * 16) as *const c_void,
+                );
+                glVertexAttribDivisor(loc, 1);
+            }
+            glEnableVertexAttribArray(11);
+            glVertexAttribIPointer(11, 4, GL_UNSIGNED_INT, 112, 96 as *const c_void);
+            glVertexAttribDivisor(11, 1);
+            glBindVertexArray(0);
+            let zero_f4: [f32; 4] = [0.0; 4];
+            for &dt in texs.iter().take(4) {
+                glBindTexture(GL_TEXTURE_2D, dt);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA32F, 1, 1);
+                glTexSubImage2D(
+                    GL_TEXTURE_2D,
+                    0,
+                    0,
+                    0,
+                    1,
+                    1,
+                    GL_RGBA,
+                    GL_FLOAT,
+                    zero_f4.as_ptr().cast::<c_void>(),
+                );
+            }
+            let white_px: [u8; 4] = [255, 255, 255, 255];
+            glBindTexture(GL_TEXTURE_2D, texs[4]);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, 1, 1);
+            glTexSubImage2D(
+                GL_TEXTURE_2D,
+                0,
+                0,
+                0,
+                1,
+                1,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+                white_px.as_ptr().cast::<c_void>(),
+            );
+            glUseProgram(scene_program);
+            let samplers: [(&CStr, i32); 9] = [
+                (c"u_tex_base", 0),
+                (c"u_tex_mr", 1),
+                (c"u_tex_normal", 2),
+                (c"u_tex_occ", 3),
+                (c"u_tex_emissive", 4),
+                (c"u_bone_tex", 5),
+                (c"u_mat_tex", 6),
+                (c"u_light_tex", 7),
+                (c"u_morph_tex", 8),
+            ];
+            for &(name, unit) in samplers.iter() {
+                let loc: i32 = glGetUniformLocation(scene_program, name.as_ptr());
+                if loc >= 0 {
+                    glUniform1i(loc, unit);
+                }
+            }
+            *slot = Some(EglPbrResources {
+                sky_program,
+                scene_program,
+                sky_cam_loc: glGetUniformLocation(sky_program, c"u_camera_pos_exposure".as_ptr()),
+                sky_sun_fog_loc: glGetUniformLocation(sky_program, c"u_sun_dir_fog".as_ptr()),
+                sky_sun_col_loc: glGetUniformLocation(sky_program, c"u_sun_color_ambient".as_ptr()),
+                sky_hor_loc: glGetUniformLocation(sky_program, c"u_sky_horizon_tod".as_ptr()),
+                sky_zen_agx_loc: glGetUniformLocation(sky_program, c"u_sky_zenith_agx".as_ptr()),
+                vp_loc: glGetUniformLocation(scene_program, c"u_view_proj".as_ptr()),
+                cam_exp_loc: glGetUniformLocation(scene_program, c"u_camera_pos_exposure".as_ptr()),
+                sun_fog_loc: glGetUniformLocation(scene_program, c"u_sun_dir_fog".as_ptr()),
+                sun_col_loc: glGetUniformLocation(scene_program, c"u_sun_color_ambient".as_ptr()),
+                hor_loc: glGetUniformLocation(scene_program, c"u_sky_horizon_tod".as_ptr()),
+                zen_agx_loc: glGetUniformLocation(scene_program, c"u_sky_zenith_agx".as_ptr()),
+                ibl_sh_loc: glGetUniformLocation(scene_program, c"u_ibl_sh[0]".as_ptr()),
+                batch_params_loc: glGetUniformLocation(scene_program, c"u_batch_params".as_ptr()),
+                draw_offsets_loc: glGetUniformLocation(scene_program, c"u_draw_offsets".as_ptr()),
+                morph_weights_loc: glGetUniformLocation(
+                    scene_program,
+                    c"u_morph_weights[0]".as_ptr(),
+                ),
+                vao,
+                vert_vbo: bufs[0],
+                vert_cap: 0,
+                idx_ebo: bufs[1],
+                idx_cap: 0,
+                skin_vbo: bufs[2],
+                skin_cap: 0,
+                mesh_rev: 0,
+                inst_vbo: bufs[3],
+                inst_cap: 0,
+                bone_tex: texs[0],
+                bone_tex_cap: (1, 1),
+                mat_tex: texs[1],
+                mat_tex_cap: (1, 1),
+                light_tex: texs[2],
+                light_tex_cap: (1, 1),
+                morph_tex: texs[3],
+                morph_tex_cap: (1, 1),
+                dummy_white_tex: texs[4],
+                textures: HashMap::new(),
+                data_tex_scratch: Vec::new(),
+            });
+            true
+        }
+    }
+
+    unsafe fn upload_rgba32f_data_tex(
+        tex: &mut u32,
+        cap: &mut (i32, i32),
+        width: i32,
+        height: i32,
+        data: *const c_void,
+    ) {
+        let req_w: i32 = width.max(1);
+        let req_h: i32 = height.max(1);
+        unsafe {
+            if *tex == 0 || cap.0 != req_w || cap.1 < req_h {
+                if *tex != 0 {
+                    glDeleteTextures(1, tex);
+                    *tex = 0;
+                }
+                let alloc_h: i32 = (req_h as u32).next_power_of_two() as i32;
+                glGenTextures(1, tex);
+                glBindTexture(GL_TEXTURE_2D, *tex);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA32F, req_w, alloc_h);
+                *cap = (req_w, alloc_h);
+            } else {
+                glBindTexture(GL_TEXTURE_2D, *tex);
+            }
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glTexSubImage2D(
+                GL_TEXTURE_2D,
+                0,
+                0,
+                0,
+                req_w,
+                req_h,
+                GL_RGBA,
+                GL_FLOAT,
+                data,
+            );
+        }
+    }
+
+    fn apply_pbr_mip_uploads(res: &mut EglPbrResources, uploads: &[GpuTextureMipUpload]) {
+        if uploads.is_empty() {
+            return;
+        }
+        unsafe {
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            for up in uploads.iter() {
+                let mip: u8 = up.get_mip_level();
+                let shift: u32 = u32::from(mip.min(13));
+                let base_w: u32 = up
+                    .get_width()
+                    .max(1)
+                    .checked_shl(shift)
+                    .unwrap_or(4096)
+                    .clamp(1, 4096);
+                let base_h: u32 = up
+                    .get_height()
+                    .max(1)
+                    .checked_shl(shift)
+                    .unwrap_or(4096)
+                    .clamp(1, 4096);
+                let slot: u32 = up.get_texture_slot();
+                let needs_alloc: bool = match res.textures.get(&slot) {
+                    Some(ex) => {
+                        ex.tex_id == 0 || ex.base_width != base_w || ex.base_height != base_h
+                    }
+                    None => true,
+                };
+                if needs_alloc {
+                    if let Some(old) = res.textures.remove(&slot)
+                        && old.tex_id != 0
+                    {
+                        glDeleteTextures(1, &old.tex_id);
+                    }
+                    let mut tex_id: u32 = 0;
+                    glGenTextures(1, &mut tex_id);
+                    if tex_id == 0 {
+                        continue;
+                    }
+                    let max_dim: u32 = base_w.max(base_h);
+                    let total_mips: u8 =
+                        (32u32.saturating_sub(max_dim.leading_zeros())).clamp(1, 13) as u8;
+                    glBindTexture(GL_TEXTURE_2D, tex_id);
+                    glTexStorage2D(
+                        GL_TEXTURE_2D,
+                        i32::from(total_mips),
+                        GL_RGBA8,
+                        base_w as i32,
+                        base_h as i32,
+                    );
+                    glTexParameteri(
+                        GL_TEXTURE_2D,
+                        GL_TEXTURE_MIN_FILTER,
+                        GL_LINEAR_MIPMAP_LINEAR,
+                    );
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+                    glTexParameteri(
+                        GL_TEXTURE_2D,
+                        GL_TEXTURE_MAX_LEVEL,
+                        i32::from(total_mips.saturating_sub(1)),
+                    );
+                    let _ = res.textures.insert(
+                        slot,
+                        EglResidentMipTexture {
+                            tex_id,
+                            base_width: base_w,
+                            base_height: base_h,
+                            total_mips,
+                            min_lod_clamp: total_mips.saturating_sub(1),
+                        },
+                    );
+                }
+                let Some(entry) = res.textures.get_mut(&slot) else {
+                    continue;
+                };
+                if mip >= entry.total_mips {
+                    continue;
+                }
+                let mip_w: u32 = (entry.base_width >> shift).max(1);
+                let mip_h: u32 = (entry.base_height >> shift).max(1);
+                let need_bytes: usize =
+                    (mip_w as usize).saturating_mul(mip_h as usize).saturating_mul(4);
+                let rgba8: &[u8] = up.get_rgba8().as_slice();
+                if rgba8.len() < need_bytes {
+                    continue;
+                }
+                glBindTexture(GL_TEXTURE_2D, entry.tex_id);
+                glTexSubImage2D(
+                    GL_TEXTURE_2D,
+                    i32::from(mip),
+                    0,
+                    0,
+                    mip_w as i32,
+                    mip_h as i32,
+                    GL_RGBA,
+                    GL_UNSIGNED_BYTE,
+                    rgba8.as_ptr().cast::<c_void>(),
+                );
+                let next_clamp: u8 = up
+                    .get_min_lod_clamp()
+                    .min(mip)
+                    .min(entry.total_mips.saturating_sub(1));
+                entry.min_lod_clamp = next_clamp;
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, i32::from(next_clamp));
+            }
         }
     }
 
@@ -1187,7 +1668,449 @@ impl EglPresenter {
                         glDepthMask(GL_FALSE);
                     }
                 }
-                DirectGpuScenePass::PbrScene(_) => {}
+                DirectGpuScenePass::PbrScene(pbr) => {
+                    glDisable(GL_BLEND);
+                    glDepthMask(GL_TRUE);
+                    glClearDepthf(1.0);
+                    glClearColor(0.04, 0.05, 0.09, 1.0);
+                    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                    if Self::ensure_pbr_resources(&mut scene.pbr)
+                        && let Some(res) = scene.pbr.as_mut()
+                    {
+                        Self::apply_pbr_mip_uploads(res, pbr.get_texture_uploads().as_slice());
+                        let cam_exp: [f32; 4] = pbr.get_camera_pos_exposure();
+                        let sun_fog: [f32; 4] = pbr.get_sun_dir_fog();
+                        let sun_col: [f32; 4] = pbr.get_sun_color_ambient();
+                        let sky_hor: [f32; 4] = pbr.get_sky_horizon_tod();
+                        let sky_zen: [f32; 4] = pbr.get_sky_zenith_agx();
+                        glDisable(GL_DEPTH_TEST);
+                        glDepthMask(GL_FALSE);
+                        glUseProgram(res.sky_program);
+                        if res.sky_cam_loc >= 0 {
+                            glUniform4f(
+                                res.sky_cam_loc,
+                                cam_exp[0],
+                                cam_exp[1],
+                                cam_exp[2],
+                                cam_exp[3],
+                            );
+                        }
+                        if res.sky_sun_fog_loc >= 0 {
+                            glUniform4f(
+                                res.sky_sun_fog_loc,
+                                sun_fog[0],
+                                sun_fog[1],
+                                sun_fog[2],
+                                sun_fog[3],
+                            );
+                        }
+                        if res.sky_sun_col_loc >= 0 {
+                            glUniform4f(
+                                res.sky_sun_col_loc,
+                                sun_col[0],
+                                sun_col[1],
+                                sun_col[2],
+                                sun_col[3],
+                            );
+                        }
+                        if res.sky_hor_loc >= 0 {
+                            glUniform4f(
+                                res.sky_hor_loc,
+                                sky_hor[0],
+                                sky_hor[1],
+                                sky_hor[2],
+                                sky_hor[3],
+                            );
+                        }
+                        if res.sky_zen_agx_loc >= 0 {
+                            glUniform4f(
+                                res.sky_zen_agx_loc,
+                                sky_zen[0],
+                                sky_zen[1],
+                                sky_zen[2],
+                                sky_zen[3],
+                            );
+                        }
+                        glBindVertexArray(self.vao);
+                        glDrawArrays(GL_TRIANGLES, 0, 3);
+                        let mesh_buf: &GpuPbrMeshBuffer = pbr.get_mesh_buffer();
+                        let verts: &[QuantizedVertex3D] = mesh_buf.get_vertices().as_slice();
+                        let indices: &[u32] = mesh_buf.get_indices().as_slice();
+                        let insts: &[GpuPbrInstance3D] = pbr.get_instances().as_slice();
+                        let batches: &[GpuPbrDrawBatch] = pbr.get_draw_batches().as_slice();
+                        if !verts.is_empty()
+                            && !indices.is_empty()
+                            && !insts.is_empty()
+                            && !batches.is_empty()
+                        {
+                            glBindVertexArray(res.vao);
+                            let rev: u64 = mesh_buf.get_revision();
+                            if res.mesh_rev != rev || res.vert_cap == 0 || res.idx_cap == 0 {
+                                let vbytes: usize = verts
+                                    .len()
+                                    .saturating_mul(std::mem::size_of::<QuantizedVertex3D>());
+                                glBindBuffer(GL_ARRAY_BUFFER, res.vert_vbo);
+                                if vbytes > res.vert_cap {
+                                    let cap: usize = vbytes.max(4096).next_power_of_two();
+                                    glBufferData(
+                                        GL_ARRAY_BUFFER,
+                                        cap as isize,
+                                        std::ptr::null(),
+                                        GL_STATIC_DRAW,
+                                    );
+                                    res.vert_cap = cap;
+                                }
+                                glBufferSubData(
+                                    GL_ARRAY_BUFFER,
+                                    0,
+                                    vbytes as isize,
+                                    verts.as_ptr().cast::<c_void>(),
+                                );
+                                let ibytes: usize =
+                                    indices.len().saturating_mul(std::mem::size_of::<u32>());
+                                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.idx_ebo);
+                                if ibytes > res.idx_cap {
+                                    let cap: usize = ibytes.max(4096).next_power_of_two();
+                                    glBufferData(
+                                        GL_ELEMENT_ARRAY_BUFFER,
+                                        cap as isize,
+                                        std::ptr::null(),
+                                        GL_STATIC_DRAW,
+                                    );
+                                    res.idx_cap = cap;
+                                }
+                                glBufferSubData(
+                                    GL_ELEMENT_ARRAY_BUFFER,
+                                    0,
+                                    ibytes as isize,
+                                    indices.as_ptr().cast::<c_void>(),
+                                );
+                                let skin_verts: &[QuantizedSkinVertex3D] =
+                                    mesh_buf.get_skin_vertices().as_slice();
+                                if !skin_verts.is_empty() {
+                                    let sbytes: usize = skin_verts.len().saturating_mul(
+                                        std::mem::size_of::<QuantizedSkinVertex3D>(),
+                                    );
+                                    glBindBuffer(GL_ARRAY_BUFFER, res.skin_vbo);
+                                    if sbytes > res.skin_cap {
+                                        let cap: usize = sbytes.max(4096).next_power_of_two();
+                                        glBufferData(
+                                            GL_ARRAY_BUFFER,
+                                            cap as isize,
+                                            std::ptr::null(),
+                                            GL_STATIC_DRAW,
+                                        );
+                                        res.skin_cap = cap;
+                                    }
+                                    glBufferSubData(
+                                        GL_ARRAY_BUFFER,
+                                        0,
+                                        sbytes as isize,
+                                        skin_verts.as_ptr().cast::<c_void>(),
+                                    );
+                                    glEnableVertexAttribArray(3);
+                                    glVertexAttribIPointer(
+                                        3,
+                                        4,
+                                        GL_UNSIGNED_SHORT,
+                                        16,
+                                        std::ptr::null(),
+                                    );
+                                    glEnableVertexAttribArray(4);
+                                    glVertexAttribPointer(
+                                        4,
+                                        4,
+                                        GL_UNSIGNED_BYTE,
+                                        GL_TRUE,
+                                        16,
+                                        8 as *const c_void,
+                                    );
+                                } else {
+                                    glDisableVertexAttribArray(3);
+                                    glDisableVertexAttribArray(4);
+                                }
+                                let morph_deltas: &[[f32; 4]] =
+                                    mesh_buf.get_morph_deltas().as_slice();
+                                if !morph_deltas.is_empty() {
+                                    let rows: usize = morph_deltas.len().div_ceil(256).max(1);
+                                    res.data_tex_scratch.clear();
+                                    res.data_tex_scratch.resize(rows * 256 * 4, 0.0);
+                                    for (mi, delta) in morph_deltas.iter().enumerate() {
+                                        let dst: usize = mi * 4;
+                                        res.data_tex_scratch[dst..dst + 4].copy_from_slice(delta);
+                                    }
+                                    Self::upload_rgba32f_data_tex(
+                                        &mut res.morph_tex,
+                                        &mut res.morph_tex_cap,
+                                        256,
+                                        rows as i32,
+                                        res.data_tex_scratch.as_ptr().cast::<c_void>(),
+                                    );
+                                }
+                                res.mesh_rev = rev;
+                            }
+                            let inst_bytes: usize = insts
+                                .len()
+                                .saturating_mul(std::mem::size_of::<GpuPbrInstance3D>());
+                            glBindBuffer(GL_ARRAY_BUFFER, res.inst_vbo);
+                            if inst_bytes > res.inst_cap {
+                                let cap: usize = inst_bytes.max(4096).next_power_of_two();
+                                glBufferData(
+                                    GL_ARRAY_BUFFER,
+                                    cap as isize,
+                                    std::ptr::null(),
+                                    GL_STREAM_DRAW,
+                                );
+                                res.inst_cap = cap;
+                            }
+                            glBufferSubData(
+                                GL_ARRAY_BUFFER,
+                                0,
+                                inst_bytes as isize,
+                                insts.as_ptr().cast::<c_void>(),
+                            );
+                            let default_mat: [GpuMaterialData3D; 1] =
+                                [GpuMaterialData3D::default()];
+                            let mats_slice: &[GpuMaterialData3D] =
+                                if pbr.get_materials().is_empty() {
+                                    &default_mat
+                                } else {
+                                    pbr.get_materials().as_slice()
+                                };
+                            Self::upload_rgba32f_data_tex(
+                                &mut res.mat_tex,
+                                &mut res.mat_tex_cap,
+                                10,
+                                mats_slice.len() as i32,
+                                mats_slice.as_ptr().cast::<c_void>(),
+                            );
+                            let bones_slice: &[[f32; 16]] = pbr.get_bone_matrices().as_slice();
+                            if !bones_slice.is_empty() {
+                                let bone_rows: usize = bones_slice.len().div_ceil(64).max(1);
+                                res.data_tex_scratch.clear();
+                                res.data_tex_scratch.resize(bone_rows * 256 * 4, 0.0);
+                                for (bi, bm) in bones_slice.iter().enumerate() {
+                                    let dst: usize = bi * 16;
+                                    res.data_tex_scratch[dst..dst + 16].copy_from_slice(bm);
+                                }
+                                Self::upload_rgba32f_data_tex(
+                                    &mut res.bone_tex,
+                                    &mut res.bone_tex_cap,
+                                    256,
+                                    bone_rows as i32,
+                                    res.data_tex_scratch.as_ptr().cast::<c_void>(),
+                                );
+                            }
+                            let lights_slice: &[GpuPackedLocalLight] =
+                                pbr.get_local_lights().as_slice();
+                            if !lights_slice.is_empty() {
+                                let lcount: usize = lights_slice.len().min(PBR_MAX_LOCAL_LIGHTS);
+                                Self::upload_rgba32f_data_tex(
+                                    &mut res.light_tex,
+                                    &mut res.light_tex_cap,
+                                    4,
+                                    lcount as i32,
+                                    lights_slice.as_ptr().cast::<c_void>(),
+                                );
+                            }
+                            glActiveTexture(GL_TEXTURE0 + 5);
+                            glBindTexture(GL_TEXTURE_2D, res.bone_tex);
+                            glActiveTexture(GL_TEXTURE0 + 6);
+                            glBindTexture(GL_TEXTURE_2D, res.mat_tex);
+                            glActiveTexture(GL_TEXTURE0 + 7);
+                            glBindTexture(GL_TEXTURE_2D, res.light_tex);
+                            glActiveTexture(GL_TEXTURE0 + 8);
+                            glBindTexture(GL_TEXTURE_2D, res.morph_tex);
+                            glEnable(GL_DEPTH_TEST);
+                            glDepthFunc(GL_LESS);
+                            glDepthMask(GL_TRUE);
+                            glUseProgram(res.scene_program);
+                            let vp: [f32; 16] = pbr.get_view_proj();
+                            if res.vp_loc >= 0 {
+                                glUniformMatrix4fv(res.vp_loc, 1, GL_FALSE, vp.as_ptr());
+                            }
+                            if res.cam_exp_loc >= 0 {
+                                glUniform4f(
+                                    res.cam_exp_loc,
+                                    cam_exp[0],
+                                    cam_exp[1],
+                                    cam_exp[2],
+                                    cam_exp[3],
+                                );
+                            }
+                            if res.sun_fog_loc >= 0 {
+                                glUniform4f(
+                                    res.sun_fog_loc,
+                                    sun_fog[0],
+                                    sun_fog[1],
+                                    sun_fog[2],
+                                    sun_fog[3],
+                                );
+                            }
+                            if res.sun_col_loc >= 0 {
+                                glUniform4f(
+                                    res.sun_col_loc,
+                                    sun_col[0],
+                                    sun_col[1],
+                                    sun_col[2],
+                                    sun_col[3],
+                                );
+                            }
+                            if res.hor_loc >= 0 {
+                                glUniform4f(
+                                    res.hor_loc,
+                                    sky_hor[0],
+                                    sky_hor[1],
+                                    sky_hor[2],
+                                    sky_hor[3],
+                                );
+                            }
+                            if res.zen_agx_loc >= 0 {
+                                glUniform4f(
+                                    res.zen_agx_loc,
+                                    sky_zen[0],
+                                    sky_zen[1],
+                                    sky_zen[2],
+                                    sky_zen[3],
+                                );
+                            }
+                            if res.ibl_sh_loc >= 0 {
+                                let sh_arr: [[f32; 4]; 9] = pbr.get_ibl_sh();
+                                glUniform4fv(res.ibl_sh_loc, 9, sh_arr.as_ptr().cast::<f32>());
+                            }
+                            if res.morph_weights_loc >= 0 {
+                                let mut flat_mw: [f32; 16] = [0.0; 16];
+                                let mw_src: &[f32] = pbr.get_morph_weights().as_slice();
+                                let copy_len: usize = mw_src.len().min(16);
+                                flat_mw[..copy_len].copy_from_slice(&mw_src[..copy_len]);
+                                glUniform4fv(res.morph_weights_loc, 4, flat_mw.as_ptr());
+                            }
+                            let morph_stride: i32 = if !mesh_buf.get_morph_deltas().is_empty() {
+                                verts.len() as i32
+                            } else {
+                                0
+                            };
+                            let light_count: i32 =
+                                lights_slice.len().min(PBR_MAX_LOCAL_LIGHTS) as i32;
+                            let mut alpha_active: bool = false;
+                            glBindBuffer(GL_ARRAY_BUFFER, res.inst_vbo);
+                            for batch in batches.iter() {
+                                if batch.get_index_count() == 0 || batch.get_instance_count() == 0 {
+                                    continue;
+                                }
+                                let want_alpha: bool =
+                                    batch.get_pso_variant() == PBR_PSO_VARIANT_ALPHA_BLEND;
+                                if want_alpha != alpha_active {
+                                    if want_alpha {
+                                        glEnable(GL_BLEND);
+                                        glBlendFuncSeparate(
+                                            GL_SRC_ALPHA,
+                                            GL_ONE_MINUS_SRC_ALPHA,
+                                            GL_ONE,
+                                            GL_ONE_MINUS_SRC_ALPHA,
+                                        );
+                                        glDepthMask(GL_FALSE);
+                                    } else {
+                                        glDisable(GL_BLEND);
+                                        glDepthMask(GL_TRUE);
+                                    }
+                                    alpha_active = want_alpha;
+                                }
+                                let base_byte_off: usize =
+                                    (batch.get_instance_start() as usize).saturating_mul(112);
+                                for attr in 0u32..6u32 {
+                                    glVertexAttribPointer(
+                                        5 + attr,
+                                        4,
+                                        GL_FLOAT,
+                                        GL_FALSE,
+                                        112,
+                                        (base_byte_off + (attr as usize) * 16) as *const c_void,
+                                    );
+                                }
+                                glVertexAttribIPointer(
+                                    11,
+                                    4,
+                                    GL_UNSIGNED_INT,
+                                    112,
+                                    (base_byte_off + 96) as *const c_void,
+                                );
+                                let mat_idx: u32 = batch
+                                    .get_material_index()
+                                    .min(mats_slice.len().saturating_sub(1) as u32);
+                                let mat_ref: &GpuMaterialData3D = &mats_slice[mat_idx as usize];
+                                let tex_slots: [u32; 5] = [
+                                    mat_ref.get_tex_indices_a()[0],
+                                    mat_ref.get_tex_indices_a()[1],
+                                    mat_ref.get_tex_indices_a()[2],
+                                    mat_ref.get_tex_indices_a()[3],
+                                    mat_ref.get_tex_indices_b()[0],
+                                ];
+                                let mut tex_mask: i32 = 0;
+                                let mut mip_tier: i32 = 3;
+                                for (unit, &slot_id) in tex_slots.iter().enumerate() {
+                                    glActiveTexture(GL_TEXTURE0 + (unit as u32));
+                                    if slot_id != GPU_MATERIAL_NO_TEXTURE
+                                        && let Some(res_tex) = res.textures.get(&slot_id)
+                                        && res_tex.tex_id != 0
+                                    {
+                                        tex_mask |= 1i32 << unit;
+                                        if unit == 0 {
+                                            mip_tier = if res_tex.min_lod_clamp == 0 {
+                                                0
+                                            } else if res_tex.min_lod_clamp <= 2 {
+                                                1
+                                            } else {
+                                                2
+                                            };
+                                        }
+                                        glBindTexture(GL_TEXTURE_2D, res_tex.tex_id);
+                                    } else {
+                                        glBindTexture(GL_TEXTURE_2D, res.dummy_white_tex);
+                                    }
+                                }
+                                let lod_mip_mask: i32 = i32::from(batch.get_lod_level() & 3)
+                                    | ((mip_tier & 255) << 8)
+                                    | ((tex_mask & 31) << 16);
+                                if res.batch_params_loc >= 0 {
+                                    glUniform4i(
+                                        res.batch_params_loc,
+                                        i32::from(pbr.get_debug_view_mode()),
+                                        lod_mip_mask,
+                                        light_count,
+                                        mat_idx as i32,
+                                    );
+                                }
+                                if res.draw_offsets_loc >= 0 {
+                                    glUniform4i(
+                                        res.draw_offsets_loc,
+                                        batch.get_base_vertex() as i32,
+                                        batch.get_instance_start() as i32,
+                                        morph_stride,
+                                        batch.get_index_start() as i32,
+                                    );
+                                }
+                                let idx_off: usize =
+                                    (batch.get_index_start() as usize).saturating_mul(4);
+                                glDrawElementsInstanced(
+                                    GL_TRIANGLES,
+                                    batch.get_index_count() as i32,
+                                    GL_UNSIGNED_INT,
+                                    idx_off as *const c_void,
+                                    batch.get_instance_count() as i32,
+                                );
+                            }
+                            if alpha_active {
+                                glDisable(GL_BLEND);
+                                glDepthMask(GL_TRUE);
+                            }
+                            glActiveTexture(GL_TEXTURE0);
+                            glBindVertexArray(0);
+                            glDisable(GL_DEPTH_TEST);
+                            glDepthMask(GL_FALSE);
+                        }
+                    }
+                }
             }
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             scene.scene_color_tex
@@ -2046,6 +2969,46 @@ impl EglPresenter {
                         if *prog != 0 {
                             glDeleteProgram(*prog);
                             *prog = 0;
+                        }
+                    }
+                    if let Some(mut pbr_res) = scene.pbr.take() {
+                        for tex in [
+                            &mut pbr_res.bone_tex,
+                            &mut pbr_res.mat_tex,
+                            &mut pbr_res.light_tex,
+                            &mut pbr_res.morph_tex,
+                            &mut pbr_res.dummy_white_tex,
+                        ] {
+                            if *tex != 0 {
+                                glDeleteTextures(1, tex);
+                                *tex = 0;
+                            }
+                        }
+                        for (_, entry) in pbr_res.textures.drain() {
+                            if entry.tex_id != 0 {
+                                glDeleteTextures(1, &entry.tex_id);
+                            }
+                        }
+                        for buf in [
+                            &mut pbr_res.vert_vbo,
+                            &mut pbr_res.idx_ebo,
+                            &mut pbr_res.skin_vbo,
+                            &mut pbr_res.inst_vbo,
+                        ] {
+                            if *buf != 0 {
+                                glDeleteBuffers(1, buf);
+                                *buf = 0;
+                            }
+                        }
+                        if pbr_res.vao != 0 {
+                            glDeleteVertexArrays(1, &pbr_res.vao);
+                            pbr_res.vao = 0;
+                        }
+                        for prog in [&mut pbr_res.sky_program, &mut pbr_res.scene_program] {
+                            if *prog != 0 {
+                                glDeleteProgram(*prog);
+                                *prog = 0;
+                            }
                         }
                     }
                 }

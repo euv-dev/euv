@@ -209,6 +209,57 @@ pub(crate) const WEB_GL2_SCENE_UNIFORM_SKY_HOR: &str = "u_sky_horizon_tod";
 /// Uniform name for 3D atmospheric zenith RGB and aspect ratio.
 pub(crate) const WEB_GL2_SCENE_UNIFORM_SKY_ZEN: &str = "u_sky_zenith_aspect";
 
+/// WebGL2 extension enabling non-blocking asynchronous background shader compilation.
+pub(crate) const WEB_GL2_EXT_PARALLEL_SHADER_COMPILE: &str = "KHR_parallel_shader_compile";
+
+/// `COMPLETION_STATUS_KHR` enum constant (`0x91B1`) queried via `getProgramParameter`.
+pub(crate) const WEB_GL2_COMPLETION_STATUS_KHR: u32 = 0x91B1;
+
+/// `u_camera_pos_exposure` uniform name for `DirectGpuScenePass::PbrScene`.
+pub(crate) const WEB_GL2_PBR_UNIFORM_CAM_EXP: &str = "u_camera_pos_exposure";
+
+/// `u_sky_zenith_agx` uniform name for `DirectGpuScenePass::PbrScene`.
+pub(crate) const WEB_GL2_PBR_UNIFORM_SKY_ZEN_AGX: &str = "u_sky_zenith_agx";
+
+/// `u_ibl_sh[0]` uniform array name for L2 9-band SH irradiance.
+pub(crate) const WEB_GL2_PBR_UNIFORM_IBL_SH: &str = "u_ibl_sh[0]";
+
+/// `u_batch_params` uniform name for PBR debug mode, LOD, light count, and material index.
+pub(crate) const WEB_GL2_PBR_UNIFORM_BATCH_PARAMS: &str = "u_batch_params";
+
+/// `u_draw_offsets` uniform name for base vertex, instance start, and morph stride.
+pub(crate) const WEB_GL2_PBR_UNIFORM_DRAW_OFFSETS: &str = "u_draw_offsets";
+
+/// `u_morph_weights[0]` uniform array name for per-instance morph target weights.
+pub(crate) const WEB_GL2_PBR_UNIFORM_MORPH_WEIGHTS: &str = "u_morph_weights[0]";
+
+/// `u_tex_base` sampler uniform name (`TEXTURE0`).
+pub(crate) const WEB_GL2_PBR_UNIFORM_TEX_BASE: &str = "u_tex_base";
+
+/// `u_tex_mr` sampler uniform name (`TEXTURE1`).
+pub(crate) const WEB_GL2_PBR_UNIFORM_TEX_MR: &str = "u_tex_mr";
+
+/// `u_tex_normal` sampler uniform name (`TEXTURE2`).
+pub(crate) const WEB_GL2_PBR_UNIFORM_TEX_NORMAL: &str = "u_tex_normal";
+
+/// `u_tex_occ` sampler uniform name (`TEXTURE3`).
+pub(crate) const WEB_GL2_PBR_UNIFORM_TEX_OCC: &str = "u_tex_occ";
+
+/// `u_tex_emissive` sampler uniform name (`TEXTURE4`).
+pub(crate) const WEB_GL2_PBR_UNIFORM_TEX_EMISSIVE: &str = "u_tex_emissive";
+
+/// `u_bone_tex` RGBA32F skeletal bone matrix data texture sampler uniform name (`TEXTURE5`).
+pub(crate) const WEB_GL2_PBR_UNIFORM_BONE_TEX: &str = "u_bone_tex";
+
+/// `u_mat_tex` RGBA32F Principled BSDF material data texture sampler uniform name (`TEXTURE6`).
+pub(crate) const WEB_GL2_PBR_UNIFORM_MAT_TEX: &str = "u_mat_tex";
+
+/// `u_light_tex` RGBA32F packed local light data texture sampler uniform name (`TEXTURE7`).
+pub(crate) const WEB_GL2_PBR_UNIFORM_LIGHT_TEX: &str = "u_light_tex";
+
+/// `u_morph_tex` RGBA32F morph delta data texture sampler uniform name (`TEXTURE8`).
+pub(crate) const WEB_GL2_PBR_UNIFORM_MORPH_TEX: &str = "u_morph_tex";
+
 /// Fullscreen triangle vertex shader outputting top-down `v_uv` (`0.0` at top, `1.0` at bottom) for WebGL2 GPU ocean and 3D sky passes.
 pub(crate) const WEB_GL2_SCENE_FULLSCREEN_VERT: &str = "#version 300 es\n\
 precision highp float;\n\

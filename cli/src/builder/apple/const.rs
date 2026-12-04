@@ -68,10 +68,12 @@ pub(crate) const APPLE_CONTENTS_JSON_FILE: &str = "Contents.json";
 pub(crate) const APPLE_APP_ICON_PNG_FILE: &str = "AppIcon.png";
 /// WatchOS static library staging root directory name.
 pub(crate) const APPLE_LIBS_DIR_NAME: &str = "libs";
-/// iOS AppIcon filenames paired with exact square pixel dimensions.
+/// Universal iOS and iPadOS AppIcon filenames paired with exact square pixel dimensions.
 pub(crate) const APPLE_IOS_ICON_FILES: &[(&str, u32)] = &[
     ("AppIcon60x60@2x.png", 120),
     ("AppIcon60x60@3x.png", 180),
+    ("AppIcon76x76@2x.png", 152),
+    ("AppIcon83.5x83.5@2x.png", 167),
     ("AppIcon.png", 1024),
 ];
 /// WatchOS AppIcon asset catalog JSON contents.

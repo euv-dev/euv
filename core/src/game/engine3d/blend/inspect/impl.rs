@@ -21,7 +21,8 @@ impl BlendInspector {
                 &owned_decompressed
             }
             BlendCompression::Zstd => {
-                return Err(ERR_BLEND_ZSTD_UNSUPPORTED.to_string());
+                owned_decompressed = decompress_zstd_frame(bytes)?;
+                &owned_decompressed
             }
         };
         let header: BlendHeader = parse_blend_header(data)?;

@@ -140,7 +140,19 @@ pub(crate) const ANDROID_JAVA_ACTIVITY_FILE: &str = "EuvActivity.java";
 pub(crate) const ANDROID_MANIFEST_FILE: &str = "AndroidManifest.xml";
 /// Android launcher icon resource filename.
 pub(crate) const ANDROID_LAUNCHER_ICON_FILE: &str = "ic_launcher.png";
-/// Android mipmap density directories paired with exact square pixel sizes.
+/// Android round launcher icon resource filename.
+pub(crate) const ANDROID_LAUNCHER_ROUND_ICON_FILE: &str = "ic_launcher_round.png";
+/// Android API 26+ adaptive icon foreground PNG filename.
+pub(crate) const ANDROID_LAUNCHER_FOREGROUND_FILE: &str = "ic_launcher_foreground.png";
+/// Android API 26+ adaptive icon XML resource subdirectory.
+pub(crate) const DIR_MIPMAP_ANYDPI_V26: &str = "mipmap-anydpi-v26";
+/// Android API 26+ adaptive launcher XML resource filename.
+pub(crate) const FILE_IC_LAUNCHER_XML: &str = "ic_launcher.xml";
+/// Android API 26+ adaptive round launcher XML resource filename.
+pub(crate) const FILE_IC_LAUNCHER_ROUND_XML: &str = "ic_launcher_round.xml";
+/// Android adaptive icon background color XML resource filename.
+pub(crate) const FILE_IC_LAUNCHER_BG_XML: &str = "ic_launcher_background.xml";
+/// Android mipmap density directories paired with exact legacy square pixel sizes.
 pub(crate) const ANDROID_MIPMAP_DENSITIES: &[(&str, u32)] = &[
     ("mipmap-mdpi", 48),
     ("mipmap-hdpi", 72),
@@ -148,6 +160,27 @@ pub(crate) const ANDROID_MIPMAP_DENSITIES: &[(&str, u32)] = &[
     ("mipmap-xxhdpi", 144),
     ("mipmap-xxxhdpi", 192),
 ];
+/// Android API 26+ adaptive icon `108dp` foreground densities paired with exact pixel sizes.
+pub(crate) const ANDROID_MIPMAP_ADAPTIVE_DENSITIES: &[(&str, u32)] = &[
+    ("mipmap-mdpi", 108),
+    ("mipmap-hdpi", 162),
+    ("mipmap-xhdpi", 216),
+    ("mipmap-xxhdpi", 324),
+    ("mipmap-xxxhdpi", 432),
+];
+/// Android adaptive icon background color resource XML (`#09090B`).
+pub(crate) const ANDROID_IC_LAUNCHER_BG_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="euv_ic_launcher_bg">#09090B</color>
+</resources>
+"#;
+/// Android API 26+ `<adaptive-icon>` XML referencing `#09090B` background and crisp foreground mipmap.
+pub(crate) const ANDROID_ADAPTIVE_LAUNCHER_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/euv_ic_launcher_bg" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+</adaptive-icon>
+"#;
 /// Dev-only AI Schema v1 marker bytes prohibited in release binaries.
 pub(crate) const MOBILE_AI_SCHEMA_V1_MARKER: &[u8] = b"euv.ai.schema.v1";
 /// Dev-only AI Schema v2 marker bytes prohibited in release binaries.

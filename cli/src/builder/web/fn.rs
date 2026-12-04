@@ -125,10 +125,13 @@ pub fn render_zero_js_web_html(
     html.push_str(WEB_SHELL_PRELOAD_OPEN);
     html.push_str(&wasm_href);
     html.push_str(WEB_SHELL_PRELOAD_CLOSE);
+    let manifest_href: String = format!("{normalized_base}{WEB_MANIFEST_JSON}");
     html.push_str(WEB_SHELL_FAVICON_OPEN);
     html.push_str(logo_data_uri);
     html.push_str(WEB_SHELL_APPLE_ICON_MID);
     html.push_str(logo_data_uri);
+    html.push_str(WEB_SHELL_MANIFEST_OPEN);
+    html.push_str(&manifest_href);
     html.push_str(WEB_SHELL_TITLE_OPEN);
     html.push_str(&safe_title);
     html.push_str(WEB_SHELL_STYLE_AND_LOADER);
@@ -203,6 +206,8 @@ pub fn package_web_bundle_directory(
         None => WEB_FALLBACK_WBG_INIT.to_string(),
     };
     let _: Vec<PathBuf> = write_web_icons(out_dir, custom_icon)?;
+    let web_manifest: String = render_web_app_manifest(title, &normalized_base);
+    fs::write(out_dir.join(WEB_MANIFEST_JSON), web_manifest.as_bytes())?;
     let logo_data_uri: String = resolve_icon_data_uri(custom_icon)?;
     let html: String =
         render_zero_js_web_html(title, &normalized_base, &wasm_file, &raw_js, &logo_data_uri);
@@ -282,14 +287,37 @@ pub fn verify_zero_js_web_bundle(
             return Err(Error::new(ErrorKind::InvalidData, ERR_WEB_ROOT_ABS_WASM));
         }
     }
-    let required: [&str; 5] = [
+    let required: [&str; 8] = [
         WEB_INDEX_HTML,
         WEB_NOT_FOUND_HTML,
         wasm_file,
         WEB_FAVICON_PNG,
         WEB_APPLE_TOUCH_PNG,
+        WEB_ICON_192_PNG,
+        WEB_ICON_512_PNG,
+        WEB_MANIFEST_JSON,
     ];
     verify_release_manifest(out_dir, Some(expected_version), &required)
+}
+
+/// Renders the PWA `manifest.webmanifest` referencing crisp `64`, `180`, `192`, and `512` PNG icons.
+///
+/// # Arguments
+///
+/// - `&str` - Display title of the Web application.
+/// - `&str` - Normalized asset URL base prefix (for example `"./"`).
+///
+/// # Returns
+///
+/// - `String` - Formatted JSON `manifest.webmanifest` contents.
+#[must_use]
+pub fn render_web_app_manifest(title: &str, asset_base: &str) -> String {
+    let base: String = normalize_web_asset_base(asset_base);
+    let quoted_title: String =
+        to_string(title).unwrap_or_else(|_: serde_json::Error| format!("\"{WEB_DEFAULT_TITLE}\""));
+    format!(
+        "{{\n  \"name\": {quoted_title},\n  \"short_name\": {quoted_title},\n  \"start_url\": \"{base}\",\n  \"display\": \"standalone\",\n  \"background_color\": \"{WEB_MANIFEST_BG_COLOR}\",\n  \"theme_color\": \"{WEB_MANIFEST_BG_COLOR}\",\n  \"icons\": [\n    {{ \"src\": \"{base}{WEB_FAVICON_PNG}\", \"sizes\": \"64x64\", \"type\": \"image/png\" }},\n    {{ \"src\": \"{base}{WEB_APPLE_TOUCH_PNG}\", \"sizes\": \"180x180\", \"type\": \"image/png\" }},\n    {{ \"src\": \"{base}{WEB_ICON_192_PNG}\", \"sizes\": \"192x192\", \"type\": \"image/png\", \"purpose\": \"any\" }},\n    {{ \"src\": \"{base}{WEB_ICON_512_PNG}\", \"sizes\": \"512x512\", \"type\": \"image/png\", \"purpose\": \"any maskable\" }}\n  ]\n}}\n"
+    )
 }
 
 /// Resolves dynamic package metadata, `wasm-bindgen` version, and `theme-*` features via `cargo metadata`.

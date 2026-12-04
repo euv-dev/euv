@@ -98,19 +98,19 @@ pub fn encode_base64(bytes: &[u8]) -> String {
     out
 }
 
-/// Returns the embedded lossless 96x96 canonical Euv brand PNG bytes with zero network access.
+/// Returns the embedded lossless `1024x1024` canonical Euv brand PNG bytes with zero network access.
 ///
 /// # Returns
 ///
-/// - `io::Result<Vec<u8>>` - Raw PNG bytes decoded from `DEFAULT_BRAND_LOGO_DATA_URI`.
+/// - `io::Result<Vec<u8>>` - Raw `1024x1024` PNG bytes copied from `DEFAULT_BRAND_ICON_1024_PNG`.
 pub fn default_brand_logo_png_bytes() -> io::Result<Vec<u8>> {
-    let payload: &str = DEFAULT_BRAND_LOGO_DATA_URI
-        .strip_prefix(PNG_DATA_URI_PREFIX)
-        .ok_or_else(|| Error::new(ErrorKind::InvalidData, ERR_BASE64_INVALID))?;
-    decode_base64(payload)
+    if !DEFAULT_BRAND_ICON_1024_PNG.starts_with(&PNG_SIGNATURE) {
+        return Err(Error::new(ErrorKind::InvalidData, ERR_PNG_INVALID));
+    }
+    Ok(DEFAULT_BRAND_ICON_1024_PNG.to_vec())
 }
 
-/// Resolves source icon PNG bytes from explicit path, `EUV_APP_ICON`, or embedded default logo.
+/// Resolves source icon PNG bytes from explicit path, `EUV_APP_ICON`, or embedded `1024x1024` master.
 ///
 /// # Arguments
 ///
@@ -130,16 +130,10 @@ pub fn resolve_icon_png_bytes(custom_icon: Option<&Path>) -> io::Result<Vec<u8>>
             format!("{ERR_ICON_SOURCE_INVALID}: {}", path.display()),
         ));
     }
-    if let Ok(env_val) = env::var(ENV_APP_ICON) {
-        let trimmed: &str = env_val.trim();
-        if !trimmed.is_empty() {
-            let env_path: PathBuf = PathBuf::from(trimmed);
-            if env_path.is_file() {
-                let bytes: Vec<u8> = fs::read(&env_path)?;
-                if bytes.starts_with(&PNG_SIGNATURE) {
-                    return Ok(bytes);
-                }
-            }
+    if let Some(env_path) = resolve_env_icon_path() {
+        let bytes: Vec<u8> = fs::read(&env_path)?;
+        if bytes.starts_with(&PNG_SIGNATURE) {
+            return Ok(bytes);
         }
     }
     default_brand_logo_png_bytes()
@@ -167,15 +161,9 @@ pub fn resolve_icon_rgba(custom_icon: Option<&Path>) -> io::Result<RgbaImage> {
 ///
 /// # Returns
 ///
-/// - `io::Result<String>` - Self-contained PNG data URI.
+/// - `io::Result<String>` - Self-contained crisp `192x192` PNG data URI.
 pub fn resolve_icon_data_uri(custom_icon: Option<&Path>) -> io::Result<String> {
-    let env_icon: Option<PathBuf> = env::var(ENV_APP_ICON)
-        .ok()
-        .map(|val: String| val.trim().to_string())
-        .filter(|val: &String| !val.is_empty())
-        .map(PathBuf::from)
-        .filter(|path: &PathBuf| path.is_file());
-    if custom_icon.is_none() && env_icon.is_none() {
+    if custom_icon.is_none() && resolve_env_icon_path().is_none() {
         return Ok(DEFAULT_BRAND_LOGO_DATA_URI.to_string());
     }
     let rgba: RgbaImage = resolve_icon_rgba(custom_icon)?;
@@ -317,7 +305,7 @@ pub fn decode_png_rgba(png_bytes: &[u8]) -> io::Result<RgbaImage> {
     Ok(RgbaImage::new(width, height, rgba))
 }
 
-/// Resizes an `RgbaImage` cleanly using premultiplied-alpha box averaging (downscale) or bilinear interpolation (upscale).
+/// Resizes an `RgbaImage` using separable two-pass linear-light premultiplied-alpha Lanczos-3 resampling.
 ///
 /// # Arguments
 ///
@@ -327,7 +315,7 @@ pub fn decode_png_rgba(png_bytes: &[u8]) -> io::Result<RgbaImage> {
 ///
 /// # Returns
 ///
-/// - `RgbaImage` - Resized RGBA8 image.
+/// - `RgbaImage` - High-definition resampled RGBA8 image.
 #[must_use]
 pub fn resize_rgba(image: &RgbaImage, target_width: u32, target_height: u32) -> RgbaImage {
     let dst_w: u32 = cmp::max(1, target_width);
@@ -337,113 +325,255 @@ pub fn resize_rgba(image: &RgbaImage, target_width: u32, target_height: u32) -> 
     if src_w == dst_w && src_h == dst_h {
         return image.clone();
     }
+    let src_w_usize: usize = src_w as usize;
+    let src_h_usize: usize = src_h as usize;
+    let dst_w_usize: usize = dst_w as usize;
+    let dst_h_usize: usize = dst_h as usize;
     let src_pixels: &[u8] = image.get_pixels();
-    let mut dst_pixels: Vec<u8> = vec![0u8; (dst_w as usize) * (dst_h as usize) * 4];
-    let scale_x: f64 = f64::from(src_w) / f64::from(dst_w);
-    let scale_y: f64 = f64::from(src_h) / f64::from(dst_h);
-    if dst_w < src_w && dst_h < src_h {
-        let mut dst_y: u32 = 0;
-        while dst_y < dst_h {
-            let y0: f64 = f64::from(dst_y) * scale_y;
-            let y1: f64 = (f64::from(dst_y) + 1.0) * scale_y;
-            let row_start: u32 = (y0.floor() as u32).min(src_h - 1);
-            let row_end: u32 = (y1.ceil() as u32).min(src_h);
-            let mut dst_x: u32 = 0;
-            while dst_x < dst_w {
-                let x0: f64 = f64::from(dst_x) * scale_x;
-                let x1: f64 = (f64::from(dst_x) + 1.0) * scale_x;
-                let col_start: u32 = (x0.floor() as u32).min(src_w - 1);
-                let col_end: u32 = (x1.ceil() as u32).min(src_w);
-                let mut acc_r: f64 = 0.0;
-                let mut acc_g: f64 = 0.0;
-                let mut acc_b: f64 = 0.0;
-                let mut acc_a: f64 = 0.0;
-                let mut weight_sum: f64 = 0.0;
-                let mut sy: u32 = row_start;
-                while sy < row_end {
-                    let wy: f64 = (f64::from(sy + 1).min(y1) - f64::from(sy).max(y0)).max(0.0);
-                    let mut sx: u32 = col_start;
-                    while sx < col_end {
-                        let wx: f64 = (f64::from(sx + 1).min(x1) - f64::from(sx).max(x0)).max(0.0);
-                        let weight: f64 = wx * wy;
-                        let offset: usize = ((sy * src_w + sx) as usize) * 4;
-                        let alpha: f64 = f64::from(src_pixels[offset + 3]) / 255.0;
-                        acc_r += f64::from(src_pixels[offset]) * alpha * weight;
-                        acc_g += f64::from(src_pixels[offset + 1]) * alpha * weight;
-                        acc_b += f64::from(src_pixels[offset + 2]) * alpha * weight;
-                        acc_a += alpha * weight;
-                        weight_sum += weight;
-                        sx += 1;
-                    }
-                    sy += 1;
-                }
-                let dst_offset: usize = ((dst_y * dst_w + dst_x) as usize) * 4;
-                if weight_sum > 0.0 && acc_a > 1e-6 {
-                    let out_a: f64 = (acc_a / weight_sum).clamp(0.0, 1.0);
-                    dst_pixels[dst_offset] = (acc_r / acc_a).round().clamp(0.0, 255.0) as u8;
-                    dst_pixels[dst_offset + 1] = (acc_g / acc_a).round().clamp(0.0, 255.0) as u8;
-                    dst_pixels[dst_offset + 2] = (acc_b / acc_a).round().clamp(0.0, 255.0) as u8;
-                    dst_pixels[dst_offset + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
-                }
-                dst_x += 1;
-            }
-            dst_y += 1;
-        }
-    } else {
-        let mut dst_y: u32 = 0;
-        while dst_y < dst_h {
-            let src_fy: f64 =
-                ((f64::from(dst_y) + 0.5) * scale_y - 0.5).clamp(0.0, f64::from(src_h - 1));
-            let y_lo: u32 = src_fy.floor() as u32;
-            let y_hi: u32 = cmp::min(y_lo + 1, src_h - 1);
-            let ty: f64 = src_fy - f64::from(y_lo);
-            let mut dst_x: u32 = 0;
-            while dst_x < dst_w {
-                let src_fx: f64 =
-                    ((f64::from(dst_x) + 0.5) * scale_x - 0.5).clamp(0.0, f64::from(src_w - 1));
-                let x_lo: u32 = src_fx.floor() as u32;
-                let x_hi: u32 = cmp::min(x_lo + 1, src_w - 1);
-                let tx: f64 = src_fx - f64::from(x_lo);
-                let weights: [f64; 4] = [
-                    (1.0 - tx) * (1.0 - ty),
-                    tx * (1.0 - ty),
-                    (1.0 - tx) * ty,
-                    tx * ty,
+    let srgb_lut: [f64; 256] = build_srgb_to_linear_lut();
+    let horiz_taps: Vec<(usize, Vec<f64>)> = build_lanczos3_taps(src_w_usize, dst_w_usize);
+    let vert_taps: Vec<(usize, Vec<f64>)> = build_lanczos3_taps(src_h_usize, dst_h_usize);
+    let mut inter: Vec<[f64; 4]> = vec![[0.0; 4]; dst_w_usize * src_h_usize];
+    let mut row_linear: Vec<[f64; 4]> = vec![[0.0; 4]; src_w_usize];
+    let mut sy: usize = 0;
+    while sy < src_h_usize {
+        let row_base: usize = sy * src_w_usize * 4;
+        let mut sx: usize = 0;
+        while sx < src_w_usize {
+            let off: usize = row_base + sx * 4;
+            let alpha: f64 = f64::from(src_pixels[off + 3]) / 255.0;
+            if alpha > 0.0 {
+                row_linear[sx] = [
+                    srgb_lut[usize::from(src_pixels[off])] * alpha,
+                    srgb_lut[usize::from(src_pixels[off + 1])] * alpha,
+                    srgb_lut[usize::from(src_pixels[off + 2])] * alpha,
+                    alpha,
                 ];
-                let coords: [(u32, u32); 4] =
-                    [(x_lo, y_lo), (x_hi, y_lo), (x_lo, y_hi), (x_hi, y_hi)];
-                let mut acc_r: f64 = 0.0;
-                let mut acc_g: f64 = 0.0;
-                let mut acc_b: f64 = 0.0;
-                let mut acc_a: f64 = 0.0;
-                let mut idx: usize = 0;
-                while idx < 4 {
-                    let (cx, cy): (u32, u32) = coords[idx];
-                    let weight: f64 = weights[idx];
-                    let offset: usize = ((cy * src_w + cx) as usize) * 4;
-                    let alpha: f64 = f64::from(src_pixels[offset + 3]) / 255.0;
-                    acc_r += f64::from(src_pixels[offset]) * alpha * weight;
-                    acc_g += f64::from(src_pixels[offset + 1]) * alpha * weight;
-                    acc_b += f64::from(src_pixels[offset + 2]) * alpha * weight;
-                    acc_a += alpha * weight;
-                    idx += 1;
-                }
-                let dst_offset: usize = ((dst_y * dst_w + dst_x) as usize) * 4;
-                if acc_a > 1e-6 {
-                    dst_pixels[dst_offset] = (acc_r / acc_a).round().clamp(0.0, 255.0) as u8;
-                    dst_pixels[dst_offset + 1] = (acc_g / acc_a).round().clamp(0.0, 255.0) as u8;
-                    dst_pixels[dst_offset + 2] = (acc_b / acc_a).round().clamp(0.0, 255.0) as u8;
-                    dst_pixels[dst_offset + 3] = (acc_a * 255.0).round().clamp(0.0, 255.0) as u8;
-                }
-                dst_x += 1;
+            } else {
+                row_linear[sx] = [0.0; 4];
             }
-            dst_y += 1;
+            sx += 1;
         }
+        let dst_row_off: usize = sy * dst_w_usize;
+        let mut dx: usize = 0;
+        while dx < dst_w_usize {
+            let (tap_start, weights): &(usize, Vec<f64>) = &horiz_taps[dx];
+            let mut acc_r: f64 = 0.0;
+            let mut acc_g: f64 = 0.0;
+            let mut acc_b: f64 = 0.0;
+            let mut acc_a: f64 = 0.0;
+            let mut k: usize = 0;
+            while k < weights.len() {
+                let wt: f64 = weights[k];
+                let px: [f64; 4] = row_linear[*tap_start + k];
+                acc_r += px[0] * wt;
+                acc_g += px[1] * wt;
+                acc_b += px[2] * wt;
+                acc_a += px[3] * wt;
+                k += 1;
+            }
+            inter[dst_row_off + dx] = [acc_r, acc_g, acc_b, acc_a];
+            dx += 1;
+        }
+        sy += 1;
+    }
+    let mut dst_pixels: Vec<u8> = vec![0u8; dst_w_usize * dst_h_usize * 4];
+    let mut dy: usize = 0;
+    while dy < dst_h_usize {
+        let (tap_start, weights): &(usize, Vec<f64>) = &vert_taps[dy];
+        let out_row_base: usize = dy * dst_w_usize * 4;
+        let mut dx: usize = 0;
+        while dx < dst_w_usize {
+            let mut acc_r: f64 = 0.0;
+            let mut acc_g: f64 = 0.0;
+            let mut acc_b: f64 = 0.0;
+            let mut acc_a: f64 = 0.0;
+            let mut k: usize = 0;
+            while k < weights.len() {
+                let wt: f64 = weights[k];
+                let px: [f64; 4] = inter[(*tap_start + k) * dst_w_usize + dx];
+                acc_r += px[0] * wt;
+                acc_g += px[1] * wt;
+                acc_b += px[2] * wt;
+                acc_a += px[3] * wt;
+                k += 1;
+            }
+            let alpha_out: f64 = acc_a.clamp(0.0, 1.0);
+            if alpha_out > LANCZOS_ALPHA_CUTOFF {
+                let inv_a: f64 = 1.0 / alpha_out;
+                let dst_off: usize = out_row_base + dx * 4;
+                dst_pixels[dst_off] = linear_to_srgb_u8((acc_r * inv_a).clamp(0.0, 1.0));
+                dst_pixels[dst_off + 1] = linear_to_srgb_u8((acc_g * inv_a).clamp(0.0, 1.0));
+                dst_pixels[dst_off + 2] = linear_to_srgb_u8((acc_b * inv_a).clamp(0.0, 1.0));
+                dst_pixels[dst_off + 3] = (alpha_out * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+            dx += 1;
+        }
+        dy += 1;
     }
     RgbaImage::new(dst_w, dst_h, dst_pixels)
 }
 
-/// Encodes an `RgbaImage` as an 8-bit RGBA PNG byte vector using pure Rust zlib and CRC-32.
+/// Composites a transparent `RgbaImage` onto an opaque solid RGB backdrop in linear light.
+///
+/// # Arguments
+///
+/// - `&RgbaImage` - Source straight-alpha RGBA8 image.
+/// - `[u8; 3]` - Solid opaque background RGB color (for example `ICON_OBSIDIAN_BG_RGB`).
+///
+/// # Returns
+///
+/// - `RgbaImage` - Fully opaque (`alpha == 255`) composited RGBA8 image.
+#[must_use]
+pub fn composite_rgba_on_background(image: &RgbaImage, bg_rgb: [u8; 3]) -> RgbaImage {
+    let pixels: &[u8] = image.get_pixels();
+    let width: u32 = image.get_width();
+    let height: u32 = image.get_height();
+    let total_px: usize = (width as usize) * (height as usize);
+    let mut all_opaque: bool = true;
+    let mut idx: usize = 0;
+    while idx < total_px {
+        if pixels[idx * 4 + 3] < 255 {
+            all_opaque = false;
+            break;
+        }
+        idx += 1;
+    }
+    if all_opaque {
+        return image.clone();
+    }
+    let lut: [f64; 256] = build_srgb_to_linear_lut();
+    let bg_r: f64 = lut[usize::from(bg_rgb[0])];
+    let bg_g: f64 = lut[usize::from(bg_rgb[1])];
+    let bg_b: f64 = lut[usize::from(bg_rgb[2])];
+    let mut out: Vec<u8> = vec![0u8; total_px * 4];
+    let mut px_idx: usize = 0;
+    while px_idx < total_px {
+        let off: usize = px_idx * 4;
+        let alpha_u8: u8 = pixels[off + 3];
+        if alpha_u8 == 255 {
+            out[off] = pixels[off];
+            out[off + 1] = pixels[off + 1];
+            out[off + 2] = pixels[off + 2];
+            out[off + 3] = 255;
+        } else if alpha_u8 == 0 {
+            out[off] = bg_rgb[0];
+            out[off + 1] = bg_rgb[1];
+            out[off + 2] = bg_rgb[2];
+            out[off + 3] = 255;
+        } else {
+            let a: f64 = f64::from(alpha_u8) / 255.0;
+            let inv_a: f64 = 1.0 - a;
+            let r_lin: f64 = lut[usize::from(pixels[off])] * a + bg_r * inv_a;
+            let g_lin: f64 = lut[usize::from(pixels[off + 1])] * a + bg_g * inv_a;
+            let b_lin: f64 = lut[usize::from(pixels[off + 2])] * a + bg_b * inv_a;
+            out[off] = linear_to_srgb_u8(r_lin);
+            out[off + 1] = linear_to_srgb_u8(g_lin);
+            out[off + 2] = linear_to_srgb_u8(b_lin);
+            out[off + 3] = 255;
+        }
+        px_idx += 1;
+    }
+    RgbaImage::new(width, height, out)
+}
+
+/// Composes an Android API 26+ adaptive icon foreground layer with safe-zone inset centering.
+///
+/// # Arguments
+///
+/// - `&RgbaImage` - High-resolution source RGBA8 icon master.
+/// - `u32` - Full `108dp` adaptive foreground square pixel dimension (for example `432` for `xxxhdpi`).
+///
+/// # Returns
+///
+/// - `RgbaImage` - Transparent `layer_size x layer_size` RGBA8 foreground with centered crisp artwork.
+#[must_use]
+pub fn compose_android_adaptive_foreground(source: &RgbaImage, layer_size: u32) -> RgbaImage {
+    let dim: u32 = cmp::max(1, layer_size);
+    let inner_dim: u32 = cmp::max(
+        1,
+        ((u64::from(dim) * u64::from(ANDROID_ADAPTIVE_SAFE_ZONE_PCT) + 50) / 100) as u32,
+    );
+    let scaled: RgbaImage = resize_rgba(source, inner_dim, inner_dim);
+    let dim_usize: usize = dim as usize;
+    let inner_usize: usize = inner_dim as usize;
+    let pad: usize = (dim_usize.saturating_sub(inner_usize)) / 2;
+    let mut canvas: Vec<u8> = vec![0u8; dim_usize * dim_usize * 4];
+    let src_px: &[u8] = scaled.get_pixels();
+    let mut row: usize = 0;
+    while row < inner_usize {
+        let src_start: usize = row * inner_usize * 4;
+        let dst_start: usize = ((pad + row) * dim_usize + pad) * 4;
+        let row_bytes: usize = inner_usize * 4;
+        canvas[dst_start..dst_start + row_bytes]
+            .copy_from_slice(&src_px[src_start..src_start + row_bytes]);
+        row += 1;
+    }
+    RgbaImage::new(dim, dim, canvas)
+}
+
+/// Composes a circular anti-aliased Android `ic_launcher_round.png` badge on an obsidian disc.
+///
+/// # Arguments
+///
+/// - `&RgbaImage` - High-resolution source RGBA8 icon master.
+/// - `u32` - Target square icon dimension in pixels (`48..192`).
+///
+/// # Returns
+///
+/// - `RgbaImage` - Circular RGBA8 round launcher icon with transparent outer corners.
+#[must_use]
+pub fn compose_android_round_icon(source: &RgbaImage, size: u32) -> RgbaImage {
+    let dim: u32 = cmp::max(1, size);
+    let inner_dim: u32 = cmp::max(
+        1,
+        ((u64::from(dim) * u64::from(ANDROID_ROUND_INSET_PCT) + 50) / 100) as u32,
+    );
+    let scaled: RgbaImage = resize_rgba(source, inner_dim, inner_dim);
+    let dim_usize: usize = dim as usize;
+    let inner_usize: usize = inner_dim as usize;
+    let pad: usize = (dim_usize.saturating_sub(inner_usize)) / 2;
+    let mut placed: Vec<u8> = vec![0u8; dim_usize * dim_usize * 4];
+    let src_px: &[u8] = scaled.get_pixels();
+    let mut row: usize = 0;
+    while row < inner_usize {
+        let src_start: usize = row * inner_usize * 4;
+        let dst_start: usize = ((pad + row) * dim_usize + pad) * 4;
+        let row_bytes: usize = inner_usize * 4;
+        placed[dst_start..dst_start + row_bytes]
+            .copy_from_slice(&src_px[src_start..src_start + row_bytes]);
+        row += 1;
+    }
+    let placed_img: RgbaImage = RgbaImage::new(dim, dim, placed);
+    let composited: RgbaImage = composite_rgba_on_background(&placed_img, ICON_OBSIDIAN_BG_RGB);
+    let mut out: Vec<u8> = composited.get_pixels().clone();
+    let center: f64 = f64::from(dim) * 0.5;
+    let radius: f64 = center - 0.5;
+    let mut y: usize = 0;
+    while y < dim_usize {
+        let dy: f64 = (y as f64) + 0.5 - center;
+        let mut x: usize = 0;
+        while x < dim_usize {
+            let dx: f64 = (x as f64) + 0.5 - center;
+            let dist: f64 = (dx * dx + dy * dy).sqrt();
+            let coverage: f64 = (radius + 0.5 - dist).clamp(0.0, 1.0);
+            let off: usize = (y * dim_usize + x) * 4;
+            if coverage <= 0.0 {
+                out[off] = 0;
+                out[off + 1] = 0;
+                out[off + 2] = 0;
+                out[off + 3] = 0;
+            } else if coverage < 1.0 {
+                out[off + 3] = (coverage * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+            x += 1;
+        }
+        y += 1;
+    }
+    RgbaImage::new(dim, dim, out)
+}
+
+/// Encodes an `RgbaImage` as an 8-bit RGBA PNG using adaptive row filtering, pure-Rust zlib, and CRC-32.
 ///
 /// # Arguments
 ///
@@ -451,44 +581,51 @@ pub fn resize_rgba(image: &RgbaImage, target_width: u32, target_height: u32) -> 
 ///
 /// # Returns
 ///
-/// - `Vec<u8>` - Complete standards-compliant PNG file bytes.
+/// - `Vec<u8>` - Complete standards-compliant RGBA PNG file bytes.
 #[must_use]
 pub fn encode_png_rgba(image: &RgbaImage) -> Vec<u8> {
     let width: u32 = image.get_width();
     let height: u32 = image.get_height();
     let stride: usize = (width as usize) * 4;
-    let pixels: &[u8] = image.get_pixels();
-    let mut scanlines: Vec<u8> = Vec::with_capacity((stride + 1) * (height as usize));
-    let mut row: usize = 0;
-    while row < (height as usize) {
-        scanlines.push(0u8);
-        let start: usize = row * stride;
-        let end: usize = start + stride;
-        if end <= pixels.len() {
-            scanlines.extend_from_slice(&pixels[start..end]);
-        } else {
-            scanlines.resize(scanlines.len() + stride, 0u8);
-        }
-        row += 1;
-    }
-    let compressed: Vec<u8> = zlib_compress(&scanlines);
-    let mut ihdr: [u8; 13] = [0u8; 13];
-    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
-    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
-    ihdr[8] = 8;
-    ihdr[9] = 6;
-    ihdr[10] = 0;
-    ihdr[11] = 0;
-    ihdr[12] = 0;
-    let mut out: Vec<u8> = Vec::with_capacity(PNG_SIGNATURE.len() + compressed.len() + 64);
-    out.extend_from_slice(&PNG_SIGNATURE);
-    push_png_chunk(&mut out, PNG_CHUNK_IHDR, &ihdr);
-    push_png_chunk(&mut out, PNG_CHUNK_IDAT, &compressed);
-    push_png_chunk(&mut out, PNG_CHUNK_IEND, &[]);
-    out
+    let scanlines: Vec<u8> =
+        build_adaptive_filtered_scanlines(image.get_pixels(), stride, height as usize, 4);
+    encode_png_with_ihdr(width, height, 6, &scanlines)
 }
 
-/// Encodes a multi-resolution Windows `.ico` container (`16, 32, 48, 64, 128, 256` PNG frames).
+/// Encodes an opaque `RgbaImage` as a 24-bit RGB PNG (zero alpha channel) for Apple AppIcon compliance.
+///
+/// # Arguments
+///
+/// - `&RgbaImage` - Source opaque RGBA8 pixel buffer.
+///
+/// # Returns
+///
+/// - `Vec<u8>` - Complete standards-compliant 24-bit RGB PNG file bytes.
+#[must_use]
+pub fn encode_png_rgb(image: &RgbaImage) -> Vec<u8> {
+    let width: u32 = image.get_width();
+    let height: u32 = image.get_height();
+    let px_count: usize = (width as usize) * (height as usize);
+    let src: &[u8] = image.get_pixels();
+    let mut rgb: Vec<u8> = Vec::with_capacity(px_count * 3);
+    let mut idx: usize = 0;
+    while idx < px_count {
+        let off: usize = idx * 4;
+        if off + 2 < src.len() {
+            rgb.push(src[off]);
+            rgb.push(src[off + 1]);
+            rgb.push(src[off + 2]);
+        } else {
+            rgb.extend_from_slice(&[0u8; 3]);
+        }
+        idx += 1;
+    }
+    let stride: usize = (width as usize) * 3;
+    let scanlines: Vec<u8> = build_adaptive_filtered_scanlines(&rgb, stride, height as usize, 3);
+    encode_png_with_ihdr(width, height, 2, &scanlines)
+}
+
+/// Encodes a multi-resolution Windows `.ico` container (`16, 24, 32, 48, 64, 128, 256` PNG frames).
 ///
 /// # Arguments
 ///
@@ -528,7 +665,7 @@ pub fn encode_ico_from_rgba(source: &RgbaImage) -> Vec<u8> {
     out
 }
 
-/// Encodes a multi-resolution macOS `.icns` container (`icp4`..`ic10`, `16..1024` PNG chunks).
+/// Encodes a multi-resolution macOS `.icns` container with all 11 standard and Retina `@2x` PNG chunks.
 ///
 /// # Arguments
 ///
@@ -539,14 +676,17 @@ pub fn encode_ico_from_rgba(source: &RgbaImage) -> Vec<u8> {
 /// - `Vec<u8>` - Complete macOS `.icns` file bytes.
 #[must_use]
 pub fn encode_icns_from_rgba(source: &RgbaImage) -> Vec<u8> {
+    let mut png_cache: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
     let mut body: Vec<u8> = Vec::new();
     for &(tag, size) in ICNS_ICON_SPECS.iter() {
-        let resized: RgbaImage = resize_rgba(source, size, size);
-        let png_bytes: Vec<u8> = encode_png_rgba(&resized);
+        let png_bytes: &Vec<u8> = png_cache.entry(size).or_insert_with(|| {
+            let resized: RgbaImage = resize_rgba(source, size, size);
+            encode_png_rgba(&resized)
+        });
         let chunk_len: u32 = (8 + png_bytes.len()) as u32;
         body.extend_from_slice(&tag);
         body.extend_from_slice(&chunk_len.to_be_bytes());
-        body.extend_from_slice(&png_bytes);
+        body.extend_from_slice(png_bytes);
     }
     let total_len: u32 = (8 + body.len()) as u32;
     let mut out: Vec<u8> = Vec::with_capacity(8 + body.len());
@@ -556,7 +696,7 @@ pub fn encode_icns_from_rgba(source: &RgbaImage) -> Vec<u8> {
     out
 }
 
-/// Writes a square resized PNG icon of `size x size` pixels to `output_path`.
+/// Writes a square Lanczos-3 resized PNG icon of `size x size` pixels to `output_path`.
 ///
 /// # Arguments
 ///
@@ -568,10 +708,113 @@ pub fn encode_icns_from_rgba(source: &RgbaImage) -> Vec<u8> {
 ///
 /// - `io::Result<()>` - Write completion result.
 pub fn write_icon_png(output_path: &Path, size: u32, custom_icon: Option<&Path>) -> io::Result<()> {
+    if size == DEFAULT_MASTER_ICON_SIZE
+        && custom_icon.is_none()
+        && resolve_env_icon_path().is_none()
+    {
+        return write_icon_file(output_path, DEFAULT_BRAND_ICON_1024_PNG);
+    }
     let source: RgbaImage = resolve_icon_rgba(custom_icon)?;
     let resized: RgbaImage = resize_rgba(&source, size, size);
     let encoded: Vec<u8> = encode_png_rgba(&resized);
     write_icon_file(output_path, &encoded)
+}
+
+/// Writes an opaque 24-bit RGB PNG icon composited over `bg_rgb` for Apple SpringBoard compliance.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination PNG file path.
+/// - `u32` - Target square icon dimension in pixels.
+/// - `[u8; 3]` - Solid opaque background RGB color.
+/// - `Option<&Path>` - Optional custom source PNG override.
+///
+/// # Returns
+///
+/// - `io::Result<()>` - Write completion result.
+pub fn write_opaque_icon_png(
+    output_path: &Path,
+    size: u32,
+    bg_rgb: [u8; 3],
+    custom_icon: Option<&Path>,
+) -> io::Result<()> {
+    let source: RgbaImage = resolve_icon_rgba(custom_icon)?;
+    let resized: RgbaImage = resize_rgba(&source, size, size);
+    let composited: RgbaImage = composite_rgba_on_background(&resized, bg_rgb);
+    let encoded: Vec<u8> = encode_png_rgb(&composited);
+    write_icon_file(output_path, &encoded)
+}
+
+/// Flattens an existing PNG file onto `bg_rgb` as a 24-bit opaque RGB PNG when it contains PNG bytes.
+///
+/// # Arguments
+///
+/// - `&Path` - Path to an icon file written by a builder callback.
+/// - `[u8; 3]` - Solid opaque background RGB color.
+///
+/// # Returns
+///
+/// - `io::Result<()>` - Rewrite result (no-op for non-PNG test stubs or `1x1` fallback placeholders).
+pub fn flatten_png_file_to_opaque_rgb(png_path: &Path, bg_rgb: [u8; 3]) -> io::Result<()> {
+    let raw: Vec<u8> = fs::read(png_path)?;
+    if !raw.starts_with(&PNG_SIGNATURE) {
+        return Ok(());
+    }
+    let decoded: RgbaImage = decode_png_rgba(&raw)?;
+    if decoded.get_width() <= 1 && decoded.get_height() <= 1 {
+        return Ok(());
+    }
+    let composited: RgbaImage = composite_rgba_on_background(&decoded, bg_rgb);
+    write_icon_file(png_path, &encode_png_rgb(&composited))
+}
+
+/// Re-composes an existing PNG file into an Android API 26+ safe-zone adaptive foreground PNG.
+///
+/// # Arguments
+///
+/// - `&Path` - Path to a PNG file written by an icon callback.
+/// - `u32` - Target adaptive foreground square pixel dimension (`108..432`).
+///
+/// # Returns
+///
+/// - `io::Result<()>` - Rewrite result (no-op for non-PNG test stubs or `1x1` fallback placeholders).
+pub fn convert_png_file_to_android_adaptive_foreground(
+    png_path: &Path,
+    layer_size: u32,
+) -> io::Result<()> {
+    let raw: Vec<u8> = fs::read(png_path)?;
+    if !raw.starts_with(&PNG_SIGNATURE) {
+        return Ok(());
+    }
+    let decoded: RgbaImage = decode_png_rgba(&raw)?;
+    if decoded.get_width() <= 1 && decoded.get_height() <= 1 {
+        return Ok(());
+    }
+    let foreground: RgbaImage = compose_android_adaptive_foreground(&decoded, layer_size);
+    write_icon_file(png_path, &encode_png_rgba(&foreground))
+}
+
+/// Re-composes an existing PNG file into an anti-aliased circular Android round launcher icon PNG.
+///
+/// # Arguments
+///
+/// - `&Path` - Path to a PNG file written by an icon callback.
+/// - `u32` - Target round icon square pixel dimension (`48..192`).
+///
+/// # Returns
+///
+/// - `io::Result<()>` - Rewrite result (no-op for non-PNG test stubs or `1x1` fallback placeholders).
+pub fn convert_png_file_to_android_round_icon(png_path: &Path, size: u32) -> io::Result<()> {
+    let raw: Vec<u8> = fs::read(png_path)?;
+    if !raw.starts_with(&PNG_SIGNATURE) {
+        return Ok(());
+    }
+    let decoded: RgbaImage = decode_png_rgba(&raw)?;
+    if decoded.get_width() <= 1 && decoded.get_height() <= 1 {
+        return Ok(());
+    }
+    let round_icon: RgbaImage = compose_android_round_icon(&decoded, size);
+    write_icon_file(png_path, &encode_png_rgba(&round_icon))
 }
 
 /// Writes a multi-resolution Windows `.ico` icon file to `output_path`.
@@ -606,7 +849,7 @@ pub fn write_icon_icns(output_path: &Path, custom_icon: Option<&Path>) -> io::Re
     write_icon_file(output_path, &encoded)
 }
 
-/// Writes all five Android/Wear OS mipmap launcher icons (`48..192px`) under `res_dir`.
+/// Writes all Android/Wear OS legacy, round, and API 26+ adaptive icon resources under `res_dir`.
 ///
 /// # Arguments
 ///
@@ -615,23 +858,60 @@ pub fn write_icon_icns(output_path: &Path, custom_icon: Option<&Path>) -> io::Re
 ///
 /// # Returns
 ///
-/// - `io::Result<Vec<PathBuf>>` - Written launcher icon file paths.
+/// - `io::Result<Vec<PathBuf>>` - Written launcher icon PNG and XML resource paths.
 pub fn write_android_mipmap_icons(
     res_dir: &Path,
     custom_icon: Option<&Path>,
 ) -> io::Result<Vec<PathBuf>> {
     let source: RgbaImage = resolve_icon_rgba(custom_icon)?;
-    let mut written: Vec<PathBuf> = Vec::with_capacity(ANDROID_MIPMAP_SPECS.len());
+    let mut written: Vec<PathBuf> = Vec::with_capacity(
+        ANDROID_MIPMAP_SPECS.len() * 2 + ANDROID_ADAPTIVE_FOREGROUND_SPECS.len() + 3,
+    );
     for &(density_dir, size) in ANDROID_MIPMAP_SPECS.iter() {
-        let dest: PathBuf = res_dir.join(density_dir).join(ANDROID_LAUNCHER_ICON_NAME);
+        let legacy_dest: PathBuf = res_dir.join(density_dir).join(ANDROID_LAUNCHER_ICON_NAME);
         let resized: RgbaImage = resize_rgba(&source, size, size);
-        write_icon_file(&dest, &encode_png_rgba(&resized))?;
-        written.push(dest);
+        write_icon_file(&legacy_dest, &encode_png_rgba(&resized))?;
+        written.push(legacy_dest);
+        let round_dest: PathBuf = res_dir
+            .join(density_dir)
+            .join(ANDROID_LAUNCHER_ROUND_ICON_NAME);
+        let round_img: RgbaImage = compose_android_round_icon(&source, size);
+        write_icon_file(&round_dest, &encode_png_rgba(&round_img))?;
+        written.push(round_dest);
     }
+    for &(density_dir, layer_size) in ANDROID_ADAPTIVE_FOREGROUND_SPECS.iter() {
+        let fg_dest: PathBuf = res_dir
+            .join(density_dir)
+            .join(ANDROID_LAUNCHER_FOREGROUND_ICON_NAME);
+        let fg_img: RgbaImage = compose_android_adaptive_foreground(&source, layer_size);
+        write_icon_file(&fg_dest, &encode_png_rgba(&fg_img))?;
+        written.push(fg_dest);
+    }
+    let bg_xml_path: PathBuf = res_dir
+        .join(ANDROID_VALUES_DIR)
+        .join(ANDROID_ADAPTIVE_BG_XML_NAME);
+    write_icon_file(&bg_xml_path, ANDROID_ADAPTIVE_BG_XML_BODY.as_bytes())?;
+    written.push(bg_xml_path);
+    let adaptive_xml_path: PathBuf = res_dir
+        .join(ANDROID_ANYDPI_V26_DIR)
+        .join(ANDROID_ADAPTIVE_ICON_XML_NAME);
+    write_icon_file(
+        &adaptive_xml_path,
+        ANDROID_ADAPTIVE_ICON_XML_BODY.as_bytes(),
+    )?;
+    written.push(adaptive_xml_path);
+    let adaptive_round_xml_path: PathBuf = res_dir
+        .join(ANDROID_ANYDPI_V26_DIR)
+        .join(ANDROID_ADAPTIVE_ROUND_XML_NAME);
+    write_icon_file(
+        &adaptive_round_xml_path,
+        ANDROID_ADAPTIVE_ICON_XML_BODY.as_bytes(),
+    )?;
+    written.push(adaptive_round_xml_path);
     Ok(written)
 }
 
-/// Writes all three iOS/iPadOS `.app` bundle icon PNGs (`120`, `180`, `1024`) into `bundle_dir`.
+/// Writes all five universal iOS/iPadOS opaque `.app` bundle icon PNGs (`120, 152, 167, 180, 1024`) into `bundle_dir`.
 ///
 /// # Arguments
 ///
@@ -650,13 +930,58 @@ pub fn write_ios_bundle_icons(
     for &(filename, size) in IOS_BUNDLE_ICON_SPECS.iter() {
         let dest: PathBuf = bundle_dir.join(filename);
         let resized: RgbaImage = resize_rgba(&source, size, size);
-        write_icon_file(&dest, &encode_png_rgba(&resized))?;
+        let composited: RgbaImage = composite_rgba_on_background(&resized, ICON_OBSIDIAN_BG_RGB);
+        write_icon_file(&dest, &encode_png_rgb(&composited))?;
         written.push(dest);
     }
     Ok(written)
 }
 
-/// Writes standard Web showcase icon PNGs (`favicon.png`, `apple-touch-icon.png`, `euv-studio-logo-64.png`, `icon-64.png`, `icon-180.png`).
+/// Writes Linux desktop top-level (`512`, `256`) and FreeDesktop hicolor (`32..512`) PNG icons into `out_dir`.
+///
+/// # Arguments
+///
+/// - `&Path` - Linux desktop staging output directory.
+/// - `Option<&Path>` - Optional custom source PNG override.
+///
+/// # Returns
+///
+/// - `io::Result<Vec<PathBuf>>` - Written PNG icon paths starting with top-level `euv.png`.
+pub fn write_linux_desktop_icons(
+    out_dir: &Path,
+    custom_icon: Option<&Path>,
+) -> io::Result<Vec<PathBuf>> {
+    let source: RgbaImage = resolve_icon_rgba(custom_icon)?;
+    let mut png_cache: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
+    let mut written: Vec<PathBuf> = Vec::with_capacity(LINUX_HICOLOR_ICON_SIZES.len() + 2);
+    let top_512_bytes: Vec<u8> = encode_png_rgba(&resize_rgba(&source, 512, 512));
+    let top_512_path: PathBuf = out_dir.join(LINUX_TOP_ICON_512_NAME);
+    write_icon_file(&top_512_path, &top_512_bytes)?;
+    written.push(top_512_path);
+    let _: Option<Vec<u8>> = png_cache.insert(512, top_512_bytes);
+    let top_256_bytes: Vec<u8> = encode_png_rgba(&resize_rgba(&source, 256, 256));
+    let top_256_path: PathBuf = out_dir.join(LINUX_TOP_ICON_256_NAME);
+    write_icon_file(&top_256_path, &top_256_bytes)?;
+    written.push(top_256_path);
+    let _: Option<Vec<u8>> = png_cache.insert(256, top_256_bytes);
+    for &size in LINUX_HICOLOR_ICON_SIZES.iter() {
+        let png_bytes: &Vec<u8> = png_cache.entry(size).or_insert_with(|| {
+            let resized: RgbaImage = resize_rgba(&source, size, size);
+            encode_png_rgba(&resized)
+        });
+        let size_dir: String = format!("{size}x{size}");
+        let dest: PathBuf = out_dir
+            .join(LINUX_HICOLOR_ROOT_REL)
+            .join(size_dir)
+            .join(LINUX_HICOLOR_APPS_DIR)
+            .join(LINUX_TOP_ICON_512_NAME);
+        write_icon_file(&dest, png_bytes)?;
+        written.push(dest);
+    }
+    Ok(written)
+}
+
+/// Writes standard Web showcase and PWA icon PNGs (`64`, `180`, `192`, `512`).
 ///
 /// # Arguments
 ///
@@ -670,7 +995,7 @@ pub fn write_web_icons(out_dir: &Path, custom_icon: Option<&Path>) -> io::Result
     write_named_png_specs(out_dir, &WEB_BUNDLE_ICON_SPECS, custom_icon)
 }
 
-/// Writes raw Web WASM artifact icons (`favicon.png`, `apple-touch-icon.png`, `icon-64.png`, `icon-180.png`).
+/// Writes raw Web WASM artifact and PWA icons (`64`, `180`, `192`, `512`).
 ///
 /// # Arguments
 ///
@@ -682,6 +1007,246 @@ pub fn write_web_icons(out_dir: &Path, custom_icon: Option<&Path>) -> io::Result
 /// - `io::Result<Vec<PathBuf>>` - Written icon file paths.
 pub fn write_web_raw_icons(out_dir: &Path, custom_icon: Option<&Path>) -> io::Result<Vec<PathBuf>> {
     write_named_png_specs(out_dir, &WEB_RAW_ICON_SPECS, custom_icon)
+}
+
+/// Resolves an existing custom icon path from the `EUV_APP_ICON` environment variable, if set.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Validated file path when `EUV_APP_ICON` points to a readable file.
+fn resolve_env_icon_path() -> Option<PathBuf> {
+    env::var(ENV_APP_ICON)
+        .ok()
+        .map(|val: String| val.trim().to_string())
+        .filter(|val: &String| !val.is_empty())
+        .map(PathBuf::from)
+        .filter(|path: &PathBuf| path.is_file())
+}
+
+/// Evaluates the Lanczos-3 reconstruction kernel at normalized offset `offset`.
+///
+/// # Arguments
+///
+/// - `f64` - Normalized sample offset relative to the kernel center.
+///
+/// # Returns
+///
+/// - `f64` - Lanczos-3 kernel weight.
+fn lanczos3_weight(offset: f64) -> f64 {
+    let abs_x: f64 = offset.abs();
+    if abs_x < LANCZOS_EPSILON {
+        return 1.0;
+    }
+    if abs_x >= LANCZOS_RADIUS {
+        return 0.0;
+    }
+    let pi_x: f64 = LANCZOS_PI * abs_x;
+    let pi_x_over_a: f64 = pi_x / LANCZOS_RADIUS;
+    (pi_x.sin() / pi_x) * (pi_x_over_a.sin() / pi_x_over_a)
+}
+
+/// Precomputes normalized 1D Lanczos-3 tap start indices and weights mapping `src_dim` to `dst_dim`.
+///
+/// # Arguments
+///
+/// - `usize` - Source axis length in pixels (`>= 1`).
+/// - `usize` - Destination axis length in pixels (`>= 1`).
+///
+/// # Returns
+///
+/// - `Vec<(usize, Vec<f64>)>` - Per-destination-pixel `(first_src_index, normalized_weights)` table.
+fn build_lanczos3_taps(src_dim: usize, dst_dim: usize) -> Vec<(usize, Vec<f64>)> {
+    let ratio: f64 = (src_dim as f64) / (dst_dim as f64);
+    let filter_scale: f64 = ratio.max(1.0);
+    let support: f64 = LANCZOS_RADIUS * filter_scale;
+    let max_idx: isize = (src_dim.saturating_sub(1)) as isize;
+    let mut taps: Vec<(usize, Vec<f64>)> = Vec::with_capacity(dst_dim);
+    let mut dst_idx: usize = 0;
+    while dst_idx < dst_dim {
+        let center: f64 = ((dst_idx as f64) + 0.5) * ratio - 0.5;
+        let start_i: isize = ((center - support).floor() as isize).clamp(0, max_idx);
+        let end_i: isize = ((center + support).ceil() as isize).clamp(0, max_idx);
+        let start_u: usize = start_i as usize;
+        let end_u: usize = end_i as usize;
+        let mut weights: Vec<f64> = Vec::with_capacity(end_u - start_u + 1);
+        let mut weight_sum: f64 = 0.0;
+        let mut src_idx: usize = start_u;
+        while src_idx <= end_u {
+            let wt: f64 = lanczos3_weight(((src_idx as f64) - center) / filter_scale);
+            weights.push(wt);
+            weight_sum += wt;
+            src_idx += 1;
+        }
+        if weight_sum.abs() > LANCZOS_EPSILON {
+            let inv_sum: f64 = 1.0 / weight_sum;
+            for wt in weights.iter_mut() {
+                *wt *= inv_sum;
+            }
+        }
+        taps.push((start_u, weights));
+        dst_idx += 1;
+    }
+    taps
+}
+
+/// Builds a 256-entry IEC 61966-2-1 sRGB-to-linear lookup table for fast resampling and compositing.
+///
+/// # Returns
+///
+/// - `[f64; 256]` - Exact linear-light radiance values for all 8-bit sRGB codes `0..=255`.
+fn build_srgb_to_linear_lut() -> [f64; 256] {
+    let mut lut: [f64; 256] = [0.0; 256];
+    let mut idx: usize = 0;
+    while idx < 256 {
+        let s: f64 = (idx as f64) / 255.0;
+        lut[idx] = if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        };
+        idx += 1;
+    }
+    lut
+}
+
+/// Converts a linear-light channel value in `[0.0, 1.0]` to an 8-bit IEC 61966-2-1 sRGB byte.
+///
+/// # Arguments
+///
+/// - `f64` - Linear-light intensity value.
+///
+/// # Returns
+///
+/// - `u8` - Quantized sRGB channel byte in `0..=255`.
+fn linear_to_srgb_u8(linear: f64) -> u8 {
+    let clamped: f64 = linear.clamp(0.0, 1.0);
+    let srgb: f64 = if clamped <= 0.003_130_8 {
+        clamped * 12.92
+    } else {
+        1.055 * clamped.powf(1.0 / 2.4) - 0.055
+    };
+    (srgb * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// Filters raw image rows using per-scanline adaptive None/Sub/Up/Paeth selection for compact PNGs.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Tightly packed row-major pixel bytes (`stride * height`).
+/// - `usize` - Bytes per unfiltered scanline.
+/// - `usize` - Image height in rows.
+/// - `usize` - Bytes per pixel filter stride (`3` for RGB, `4` for RGBA).
+///
+/// # Returns
+///
+/// - `Vec<u8>` - Filtered PNG scanline byte stream ready for zlib compression.
+fn build_adaptive_filtered_scanlines(
+    pixels: &[u8],
+    stride: usize,
+    height: usize,
+    bpp: usize,
+) -> Vec<u8> {
+    let mut scanlines: Vec<u8> = Vec::with_capacity((stride + 1) * height);
+    let mut prev_row: Vec<u8> = vec![0u8; stride];
+    let mut curr_row: Vec<u8> = vec![0u8; stride];
+    let mut sub_row: Vec<u8> = vec![0u8; stride];
+    let mut up_row: Vec<u8> = vec![0u8; stride];
+    let mut paeth_row: Vec<u8> = vec![0u8; stride];
+    let mut row_idx: usize = 0;
+    while row_idx < height {
+        let start: usize = row_idx * stride;
+        let end: usize = start + stride;
+        if end <= pixels.len() {
+            curr_row.copy_from_slice(&pixels[start..end]);
+        } else {
+            curr_row.fill(0u8);
+        }
+        let mut score_none: u64 = 0;
+        let mut score_sub: u64 = 0;
+        let mut score_up: u64 = 0;
+        let mut score_paeth: u64 = 0;
+        let mut col: usize = 0;
+        while col < stride {
+            let cur: u8 = curr_row[col];
+            let left: u8 = if col >= bpp { curr_row[col - bpp] } else { 0 };
+            let up: u8 = prev_row[col];
+            let up_left: u8 = if col >= bpp { prev_row[col - bpp] } else { 0 };
+            let f_sub: u8 = cur.wrapping_sub(left);
+            let f_up: u8 = cur.wrapping_sub(up);
+            let f_paeth: u8 = cur.wrapping_sub(paeth_predictor(left, up, up_left));
+            sub_row[col] = f_sub;
+            up_row[col] = f_up;
+            paeth_row[col] = f_paeth;
+            score_none += u64::from(signed_byte_abs(cur));
+            score_sub += u64::from(signed_byte_abs(f_sub));
+            score_up += u64::from(signed_byte_abs(f_up));
+            score_paeth += u64::from(signed_byte_abs(f_paeth));
+            col += 1;
+        }
+        if score_paeth <= score_none && score_paeth <= score_sub && score_paeth <= score_up {
+            scanlines.push(4u8);
+            scanlines.extend_from_slice(&paeth_row);
+        } else if score_sub <= score_none && score_sub <= score_up {
+            scanlines.push(1u8);
+            scanlines.extend_from_slice(&sub_row);
+        } else if score_up <= score_none {
+            scanlines.push(2u8);
+            scanlines.extend_from_slice(&up_row);
+        } else {
+            scanlines.push(0u8);
+            scanlines.extend_from_slice(&curr_row);
+        }
+        prev_row.copy_from_slice(&curr_row);
+        row_idx += 1;
+    }
+    scanlines
+}
+
+/// Computes the signed magnitude (`0..=128`) of a filtered PNG delta byte for adaptive filter selection.
+///
+/// # Arguments
+///
+/// - `u8` - Unsigned filtered delta byte.
+///
+/// # Returns
+///
+/// - `u8` - Distance from zero modulo 256 (`min(val, 256 - val)`).
+fn signed_byte_abs(val: u8) -> u8 {
+    if val < 128 {
+        val
+    } else {
+        256u16.saturating_sub(u16::from(val)) as u8
+    }
+}
+
+/// Wraps filtered PNG scanlines in zlib compression and standard `IHDR`/`IDAT`/`IEND` chunks.
+///
+/// # Arguments
+///
+/// - `u32` - Image width in pixels.
+/// - `u32` - Image height in pixels.
+/// - `u8` - PNG color type (`2` for RGB, `6` for RGBA).
+/// - `&[u8]` - Filtered scanline bytes.
+///
+/// # Returns
+///
+/// - `Vec<u8>` - Complete PNG file bytes.
+fn encode_png_with_ihdr(width: u32, height: u32, color_type: u8, scanlines: &[u8]) -> Vec<u8> {
+    let compressed: Vec<u8> = zlib_compress(scanlines);
+    let mut ihdr: [u8; 13] = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+    ihdr[8] = 8;
+    ihdr[9] = color_type;
+    ihdr[10] = 0;
+    ihdr[11] = 0;
+    ihdr[12] = 0;
+    let mut out: Vec<u8> = Vec::with_capacity(PNG_SIGNATURE.len() + compressed.len() + 64);
+    out.extend_from_slice(&PNG_SIGNATURE);
+    push_png_chunk(&mut out, PNG_CHUNK_IHDR, &ihdr);
+    push_png_chunk(&mut out, PNG_CHUNK_IDAT, &compressed);
+    push_png_chunk(&mut out, PNG_CHUNK_IEND, &[]);
+    out
 }
 
 /// Writes a batch of `(filename, size_px)` PNG icons decoding the source image only once.

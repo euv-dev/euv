@@ -61,9 +61,6 @@ pub(crate) const ERR_BLEND_TOO_SHORT: &str = "blend: file shorter than BLENDER h
 /// Error returned when the decompressed `.blend` payload does not start with `BLENDER`.
 pub(crate) const ERR_BLEND_BAD_MAGIC: &str = "blend: invalid BLENDER magic signature";
 
-/// Error returned when a `.blend` file is compressed with Zstandard (unsupported without external zstd codec).
-pub(crate) const ERR_BLEND_ZSTD_UNSUPPORTED: &str = "blend: zstd-compressed .blend detected; re-save uncompressed or gzip-compressed or export via Blender CLI";
-
 /// Error returned when the `.blend` header pointer/endianness/version bytes are invalid.
 pub(crate) const ERR_BLEND_MALFORMED_HEADER: &str = "blend: malformed header metadata fields";
 

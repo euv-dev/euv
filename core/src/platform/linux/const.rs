@@ -625,6 +625,126 @@ pub(crate) const SYM_GL_DEPTH_FUNC: &str = "glDepthFunc\0";
 /// Dynamic GLES3 symbol `glClearDepthf`.
 pub(crate) const SYM_GL_CLEAR_DEPTHF: &str = "glClearDepthf\0";
 
+/// Dynamic GLES3 symbol `glDrawElementsInstanced`.
+pub(crate) const SYM_GL_DRAW_ELEMENTS_INSTANCED: &str = "glDrawElementsInstanced\0";
+
+/// Dynamic GLES3 symbol `glUniform4i`.
+pub(crate) const SYM_GL_UNIFORM4I: &str = "glUniform4i\0";
+
+/// Dynamic GLES3 symbol `glUniform4fv`.
+pub(crate) const SYM_GL_UNIFORM4FV: &str = "glUniform4fv\0";
+
+/// Dynamic GLES3 symbol `glDisableVertexAttribArray`.
+pub(crate) const SYM_GL_DISABLE_VERTEX_ATTRIB_ARRAY: &str = "glDisableVertexAttribArray\0";
+
+/// Dynamic GLES3 symbol `glVertexAttribI4ui`.
+pub(crate) const SYM_GL_VERTEX_ATTRIB_I4UI: &str = "glVertexAttribI4ui\0";
+
+/// Dynamic GLES3 symbol `glVertexAttrib4f`.
+pub(crate) const SYM_GL_VERTEX_ATTRIB_4F: &str = "glVertexAttrib4f\0";
+
+/// Dynamic GLES3 symbol `glProgramParameteri`.
+pub(crate) const SYM_GL_PROGRAM_PARAMETERI: &str = "glProgramParameteri\0";
+
+/// Dynamic GLES3 symbol `glGetProgramBinary`.
+pub(crate) const SYM_GL_GET_PROGRAM_BINARY: &str = "glGetProgramBinary\0";
+
+/// Dynamic GLES3 symbol `glProgramBinary`.
+pub(crate) const SYM_GL_PROGRAM_BINARY: &str = "glProgramBinary\0";
+
+/// Dynamic GLES3 symbol `glGetString`.
+pub(crate) const SYM_GL_GET_STRING: &str = "glGetString\0";
+
+/// GLSL ES3 PBR scene uniform `u_camera_pos_exposure`.
+pub(crate) const LINUX_GL_PBR_UNIFORM_CAM_EXP: &str = "u_camera_pos_exposure\0";
+
+/// GLSL ES3 PBR scene uniform `u_sky_zenith_agx`.
+pub(crate) const LINUX_GL_PBR_UNIFORM_SKY_ZEN_AGX: &str = "u_sky_zenith_agx\0";
+
+/// GLSL ES3 PBR scene uniform `u_ibl_sh[0]`.
+pub(crate) const LINUX_GL_PBR_UNIFORM_IBL_SH: &str = "u_ibl_sh[0]\0";
+
+/// GLSL ES3 PBR scene uniform `u_batch_params`.
+pub(crate) const LINUX_GL_PBR_UNIFORM_BATCH_PARAMS: &str = "u_batch_params\0";
+
+/// GLSL ES3 PBR scene uniform `u_draw_offsets`.
+pub(crate) const LINUX_GL_PBR_UNIFORM_DRAW_OFFSETS: &str = "u_draw_offsets\0";
+
+/// GLSL ES3 PBR scene uniform `u_morph_weights[0]`.
+pub(crate) const LINUX_GL_PBR_UNIFORM_MORPH_WEIGHTS: &str = "u_morph_weights[0]\0";
+
+/// GLSL ES3 PBR scene sampler uniform `u_tex_base`.
+pub(crate) const LINUX_GL_PBR_UNIFORM_TEX_BASE: &str = "u_tex_base\0";
+
+/// GLSL ES3 PBR scene sampler uniform `u_tex_mr`.
+pub(crate) const LINUX_GL_PBR_UNIFORM_TEX_MR: &str = "u_tex_mr\0";
+
+/// GLSL ES3 PBR scene sampler uniform `u_tex_normal`.
+pub(crate) const LINUX_GL_PBR_UNIFORM_TEX_NORMAL: &str = "u_tex_normal\0";
+
+/// GLSL ES3 PBR scene sampler uniform `u_tex_occ`.
+pub(crate) const LINUX_GL_PBR_UNIFORM_TEX_OCC: &str = "u_tex_occ\0";
+
+/// GLSL ES3 PBR scene sampler uniform `u_tex_emissive`.
+pub(crate) const LINUX_GL_PBR_UNIFORM_TEX_EMISSIVE: &str = "u_tex_emissive\0";
+
+/// GLSL ES3 PBR scene sampler uniform `u_bone_tex`.
+pub(crate) const LINUX_GL_PBR_UNIFORM_BONE_TEX: &str = "u_bone_tex\0";
+
+/// GLSL ES3 PBR scene sampler uniform `u_mat_tex`.
+pub(crate) const LINUX_GL_PBR_UNIFORM_MAT_TEX: &str = "u_mat_tex\0";
+
+/// GLSL ES3 PBR scene sampler uniform `u_light_tex`.
+pub(crate) const LINUX_GL_PBR_UNIFORM_LIGHT_TEX: &str = "u_light_tex\0";
+
+/// GLSL ES3 PBR scene sampler uniform `u_morph_tex`.
+pub(crate) const LINUX_GL_PBR_UNIFORM_MORPH_TEX: &str = "u_morph_tex\0";
+
+/// Persistent disk cache filename prefix for Linux GLES3 `glProgramBinary` blobs.
+pub(crate) const LINUX_GL_PROG_CACHE_PREFIX: &str = "euv_gles3_pbr_";
+
+/// Persistent disk cache filename suffix for Linux GLES3 `glProgramBinary` blobs.
+pub(crate) const LINUX_GL_PROG_CACHE_SUFFIX: &str = ".glbin";
+
+/// GLES3 `GL_ELEMENT_ARRAY_BUFFER`.
+pub(crate) const LINUX_GL_ELEMENT_ARRAY_BUFFER: u32 = 0x8893;
+
+/// GLES3 `GL_SHORT`.
+pub(crate) const LINUX_GL_SHORT: u32 = 0x1402;
+
+/// GLES3 `GL_UNSIGNED_SHORT`.
+pub(crate) const LINUX_GL_UNSIGNED_SHORT: u32 = 0x1403;
+
+/// GLES3 `GL_RGBA32F`.
+pub(crate) const LINUX_GL_RGBA32F: u32 = 0x8814;
+
+/// GLES3 `GL_NEAREST`.
+pub(crate) const LINUX_GL_NEAREST: i32 = 0x2600;
+
+/// GLES3 `GL_LINEAR_MIPMAP_LINEAR`.
+pub(crate) const LINUX_GL_LINEAR_MIPMAP_LINEAR: i32 = 0x2703;
+
+/// GLES3 `GL_REPEAT`.
+pub(crate) const LINUX_GL_REPEAT: i32 = 0x2901;
+
+/// GLES3 `GL_TEXTURE_BASE_LEVEL`.
+pub(crate) const LINUX_GL_TEXTURE_BASE_LEVEL: u32 = 0x813C;
+
+/// GLES3 `GL_TEXTURE_MAX_LEVEL`.
+pub(crate) const LINUX_GL_TEXTURE_MAX_LEVEL: u32 = 0x813D;
+
+/// GLES3 `GL_PROGRAM_BINARY_RETRIEVABLE_HINT`.
+pub(crate) const LINUX_GL_PROGRAM_BINARY_RETRIEVABLE_HINT: u32 = 0x8257;
+
+/// GLES3 `GL_PROGRAM_BINARY_LENGTH`.
+pub(crate) const LINUX_GL_PROGRAM_BINARY_LENGTH: u32 = 0x8741;
+
+/// GLES3 `GL_RENDERER`.
+pub(crate) const LINUX_GL_RENDERER: u32 = 0x1F01;
+
+/// GLES3 `GL_VERSION`.
+pub(crate) const LINUX_GL_VERSION: u32 = 0x1F02;
+
 /// GLSL ES3 scene uniform `u_wake_tex`.
 pub(crate) const LINUX_GL_UNIFORM_WAKE_TEX: &str = "u_wake_tex\0";
 

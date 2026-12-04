@@ -1,4 +1,5 @@
 mod blender;
+mod blender_pipeline;
 mod builder_core;
 mod builder_mobile;
 mod cli;

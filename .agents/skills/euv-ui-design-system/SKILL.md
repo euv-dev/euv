@@ -1,6 +1,6 @@
 ---
 name: euv-ui-design-system
-description: 'Use when authoring euv-ui design tokens, 17 Light/Dark themes, layout grids, chrome, auto-fill rows, SafeArea/fullscreen, overlays, or rich components (EuvMarkdown, EuvEChart). Excludes mockup/video restoration.'
+description: 'Use when authoring euv-ui design tokens, 17 Light/Dark themes, layout grids, chrome, auto-fill rows, SafeArea/fullscreen, overlays, or rich components (EuvMarkdown, EuvEChart). Excludes 1:1 image/mockup/video/description restoration.'
 license: MIT
 metadata:
   hermes:
@@ -10,7 +10,7 @@ metadata:
 
 # Euv-ui Design System & Component Specification
 
-Authoritative token, theme, geometry, layout, chrome, fullscreen, and component architecture standard for `euv-ui` across all 13 `euv` targets (Web, Android, iOS, iPadOS, macOS, Windows, Linux, HarmonyOS, Wearables, MiniApps, QuickApps, Terminal TUI/CLI). (For pixel/keyframe restoration from mockups, images, or videos, use [`euv-design-restoration`](../euv-design-restoration/SKILL.md).)
+Authoritative token, theme, geometry, layout, chrome, fullscreen, and component architecture standard for `euv-ui` across all 13 `euv` targets (Web, Android, iOS, iPadOS, macOS, Windows, Linux, HarmonyOS, Wearables, MiniApps, QuickApps, Terminal TUI/CLI). (For 1:1 restoration from images, design mockups, videos, or natural-language descriptions, use [`euv-design-restoration`](../euv-design-restoration/SKILL.md).)
 
 ## 1. Spatial Grid, Breakpoints & `EuvAppShell`
 

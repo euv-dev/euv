@@ -1,12 +1,14 @@
 mod app;
 mod asset_streaming;
 mod blender_assets;
+mod blender_native;
 mod blender_runtime;
 mod dynamic;
 mod fluid;
 mod font;
 mod game;
 mod gpu_compute_render;
+mod gpu_pbr_meshlet;
 mod hidpi_lossless;
 mod layout;
 mod media;

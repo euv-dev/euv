@@ -134,6 +134,59 @@ pub struct QuantizedSkinVertex3D {
     pub(crate) extra_offset: u32,
 }
 
+/// Cache-line-aligned 64-byte `#[repr(C)]` `.euv3d` v2 meshlet cluster descriptor with bounding sphere and quantized normal cone.
+#[repr(C)]
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct QuantizedMeshlet3D {
+    /// First triangle index inside the owning LOD index buffer.
+    #[get(type(copy))]
+    pub(crate) first_tri: u32,
+    /// Number of triangles in this cluster (`<= 64`).
+    #[get(type(copy))]
+    pub(crate) tri_count: u32,
+    /// Tight local-space bounding box minimum corner.
+    #[get(type(copy))]
+    pub(crate) bounds_min: [f32; 3],
+    /// Tight local-space bounding box maximum corner.
+    #[get(type(copy))]
+    pub(crate) bounds_max: [f32; 3],
+    /// Local-space bounding sphere center.
+    #[get(type(copy))]
+    pub(crate) sphere_center: [f32; 3],
+    /// Local-space bounding sphere radius.
+    #[get(type(copy))]
+    pub(crate) sphere_radius: f32,
+    /// Backface normal cone apex position in local space.
+    #[get(type(copy))]
+    pub(crate) cone_apex: [f32; 3],
+    /// Quantized unit normal cone axis (`SNORM8` in `-127..=127`).
+    #[get(type(copy))]
+    pub(crate) cone_axis_s8: [i8; 3],
+    /// Quantized normal cone cutoff (`SNORM8`, `127` disables culling).
+    #[get(type(copy))]
+    pub(crate) cone_cutoff_s8: i8,
+}
+
+/// Compact binary mip-tail directory entry parsed from an `.euv3d` v2 `TextureMipTails` section.
+#[derive(Clone, Copy, Data, Debug, Eq, New, PartialEq)]
+pub struct Euv3dMipTailEntry {
+    /// Width of the largest mip level stored in the tail (`<= 32`).
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Height of the largest mip level stored in the tail (`<= 32`).
+    #[get(type(copy))]
+    pub(crate) height: u32,
+    /// Texture color space (`Srgb`, `Linear`, or `NormalTangent`).
+    #[get(type(copy))]
+    pub(crate) color_space: TextureColorSpace,
+    /// Number of mip levels stored in the contiguous tail (`32x32..1x1`).
+    #[get(type(copy))]
+    pub(crate) mip_count: u8,
+    /// Starting byte offset of the first tail mip payload inside `TextureMipTails`.
+    #[get(type(copy))]
+    pub(crate) byte_offset: usize,
+}
+
 /// Stateless serializer and zero-copy loader for `.euv3d` 64-byte-aligned binary 3D asset packages.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Euv3dPackage {}
@@ -361,17 +414,20 @@ pub(crate) struct Euv3dMaterialRecord {
     pub(crate) sheen_roughness_texture: Option<Euv3dTextureSlotRecord>,
 }
 
-/// Serializable texture mip level byte range inside `TexturesBlob`.
+/// Serializable texture mip level byte range inside `TexturesBlob`, `TextureMipTails`, or `TextureMipHigh`.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub(crate) struct Euv3dTexMipRecord {
     /// Mip width in pixels.
     pub(crate) width: u32,
     /// Mip height in pixels.
     pub(crate) height: u32,
-    /// Byte offset inside `TexturesBlob`.
+    /// Byte offset inside the backing texture section.
     pub(crate) byte_offset: u64,
-    /// Byte length inside `TexturesBlob`.
+    /// Byte length inside the backing texture section.
     pub(crate) byte_length: u64,
+    /// `true` when stored inside the contiguous `.euv3d` v2 `TextureMipTails` section (`<= 32x32`).
+    #[serde(default)]
+    pub(crate) is_mip_tail: bool,
 }
 
 /// Serializable texture descriptor referencing RGBA8 mip slices inside `TexturesBlob`.

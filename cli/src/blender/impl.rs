@@ -65,6 +65,7 @@ impl Default for BlenderImportConfig {
         Self {
             input: PathBuf::new(),
             out_dir: PathBuf::from("."),
+            use_blender_cli: false,
             blender_bin: None,
             bake: false,
             lods: DEFAULT_BLENDER_BAKE_LODS,
@@ -86,11 +87,52 @@ impl Default for BlenderBakeConfig {
         Self {
             input: PathBuf::new(),
             out_file: PathBuf::new(),
+            use_blender_cli: false,
             blender_bin: None,
             lods: DEFAULT_BLENDER_BAKE_LODS,
             build_meshlets: true,
             bake_bvh4: true,
             plan: false,
+        }
+    }
+}
+
+/// Sensible defaults for `BlenderCookConfig`.
+impl Default for BlenderCookConfig {
+    /// Returns default `.euv3d` v2 cook settings with pure-Rust `.blend` import, 4 QEM LODs, quantized meshlets, and SIMD BVH4 enabled.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default `BlenderCookConfig`.
+    fn default() -> Self {
+        Self {
+            input: PathBuf::new(),
+            out_file: PathBuf::new(),
+            use_blender_cli: false,
+            blender_bin: None,
+            lods: DEFAULT_BLENDER_BAKE_LODS,
+            build_meshlets: true,
+            bake_bvh4: true,
+            plan: false,
+        }
+    }
+}
+
+/// Sensible defaults for `BlenderPackConfig`.
+impl Default for BlenderPackConfig {
+    /// Returns default `.euvpak` pack settings with pure-Rust `.blend` import and 4 QEM LODs.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default `BlenderPackConfig`.
+    fn default() -> Self {
+        Self {
+            inputs: Vec::new(),
+            out_file: PathBuf::new(),
+            use_blender_cli: false,
+            blender_bin: None,
+            lods: DEFAULT_BLENDER_BAKE_LODS,
+            compress: false,
         }
     }
 }
@@ -128,6 +170,7 @@ impl Default for BlenderWatchConfig {
             out_dir: PathBuf::from("."),
             host: DEFAULT_BLENDER_SYNC_HOST.to_string(),
             port: DEFAULT_BLENDER_SYNC_PORT,
+            use_blender_cli: false,
             blender_bin: None,
             poll_ms: DEFAULT_BLENDER_WATCH_POLL_MS,
             lods: DEFAULT_BLENDER_BAKE_LODS,

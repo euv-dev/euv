@@ -88,7 +88,42 @@ fn android_phone_and_wearos_host_generation_uses_dynamic_version_and_icons() {
     assert_eq!(phone_report.get_version_code(), 10203);
     assert_eq!(phone_report.get_target_kind(), "phone");
     assert_eq!(phone_report.get_abis(), &vec!["arm64-v8a".to_string()]);
-    assert_eq!(*recorded_sizes.lock().unwrap(), vec![48, 72, 96, 144, 192]);
+    assert_eq!(
+        *recorded_sizes.lock().unwrap(),
+        vec![
+            48, 48, 72, 72, 96, 96, 144, 144, 192, 192, 108, 162, 216, 324, 432
+        ]
+    );
+    assert!(
+        phone_report
+            .get_build_dir()
+            .join("res/mipmap-anydpi-v26/ic_launcher.xml")
+            .is_file()
+    );
+    assert!(
+        phone_report
+            .get_build_dir()
+            .join("res/mipmap-anydpi-v26/ic_launcher_round.xml")
+            .is_file()
+    );
+    assert!(
+        phone_report
+            .get_build_dir()
+            .join("res/values/ic_launcher_background.xml")
+            .is_file()
+    );
+    assert!(
+        phone_report
+            .get_build_dir()
+            .join("res/mipmap-xxxhdpi/ic_launcher_foreground.png")
+            .is_file()
+    );
+    assert!(
+        phone_report
+            .get_build_dir()
+            .join("res/mipmap-xxxhdpi/ic_launcher_round.png")
+            .is_file()
+    );
     let host_cargo: String =
         fs::read_to_string(phone_report.get_build_dir().join("rust/Cargo.toml")).unwrap();
     assert!(host_cargo.contains("version = \"1.2.3\""));
@@ -110,6 +145,7 @@ fn android_phone_and_wearos_host_generation_uses_dynamic_version_and_icons() {
     assert!(manifest.contains("android:usesCleartextTraffic=\"true\""));
     assert!(manifest.contains("android:scheme=\"euv\""));
     assert!(manifest.contains("android:label=\"Euv Studio\""));
+    assert!(manifest.contains("android:roundIcon=\"@mipmap/ic_launcher_round\""));
     assert!(!manifest.contains("android.hardware.type.watch"));
     assert!(
         phone_report
@@ -228,7 +264,7 @@ fn apple_ios_and_watchos_host_generation_preserves_plist_and_dynamic_version() {
     assert_eq!(ios_report.get_version(), "2.5.9");
     assert_eq!(ios_report.get_build_number(), "20509");
     assert_eq!(ios_report.get_rust_triple(), "aarch64-apple-ios-sim");
-    assert_eq!(*ios_sizes.lock().unwrap(), vec![120, 180, 1024]);
+    assert_eq!(*ios_sizes.lock().unwrap(), vec![120, 180, 152, 167, 1024]);
     let ios_cargo: String =
         fs::read_to_string(ios_report.get_build_dir().join("Cargo.toml")).unwrap();
     assert!(ios_cargo.contains("version = \"2.5.9\""));
@@ -238,6 +274,9 @@ fn apple_ios_and_watchos_host_generation_preserves_plist_and_dynamic_version() {
         fs::read_to_string(ios_report.get_app_bundle_path().join("Info.plist")).unwrap();
     assert!(ios_plist.contains("<string>2.5.9</string>"));
     assert!(ios_plist.contains("<string>20509</string>"));
+    assert!(ios_plist.contains("CFBundleIcons~ipad"));
+    assert!(ios_plist.contains("AppIcon76x76@2x.png"));
+    assert!(ios_plist.contains("AppIcon83.5x83.5@2x.png"));
     assert!(ios_plist.contains("CADisableMinimumFrameDurationOnPhone"));
     assert!(ios_plist.contains("NSAllowsLocalNetworking"));
     assert!(ios_plist.contains("EuvSceneDelegate"));

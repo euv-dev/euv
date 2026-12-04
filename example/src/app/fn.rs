@@ -104,9 +104,16 @@ pub fn showcase_has_active_game_viewport(
             if game3d_active {
                 return true;
             }
-            !state.get_water_host().is_paused()
+            let water_active: bool = !state.get_water_host().is_paused()
                 && state
                     .get_water_host()
+                    .collect_active_viewport_bounds(tree, scratch);
+            if water_active {
+                return true;
+            }
+            !state.get_blender_host().is_paused()
+                && state
+                    .get_blender_host()
                     .collect_active_viewport_bounds(tree, scratch)
         },
         false,
@@ -214,6 +221,7 @@ pub fn create_showcase_app_with_viewport(
     app.attach_game_host(state.get_game_host().clone());
     app.attach_game_host(state.get_game3d_host().clone());
     app.attach_game_host(state.get_water_host().clone());
+    app.attach_game_host(state.get_blender_host().clone());
     let mount_state: ShowcaseState = state.clone();
     let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
     state.sync_adaptive_from_app(&mut app);
@@ -327,6 +335,7 @@ pub fn create_showcase_app_for_platform_with_viewport(
     app.attach_game_host(state.get_game_host().clone());
     app.attach_game_host(state.get_game3d_host().clone());
     app.attach_game_host(state.get_water_host().clone());
+    app.attach_game_host(state.get_blender_host().clone());
     let mount_state: ShowcaseState = state.clone();
     let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
     state.sync_adaptive_from_app(&mut app);
@@ -434,6 +443,7 @@ pub fn capture_showcase_screenshots(out_dir: &Path) -> Result<usize, PlatformErr
     app.attach_game_host(state.get_game_host().clone());
     app.attach_game_host(state.get_game3d_host().clone());
     app.attach_game_host(state.get_water_host().clone());
+    app.attach_game_host(state.get_blender_host().clone());
     let mount_state: ShowcaseState = state.clone();
     let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
     app.get_mut_renderer()
@@ -3153,8 +3163,10 @@ pub fn euv_web_tick(dt_secs: f32) -> u64 {
             return app.get_renderer().get_last_stats().get_frame_hash();
         }
         let cur_route: String = state.get_route().get_untracked();
-        let on_game: bool =
-            cur_route == ROUTE_GAME || cur_route == ROUTE_GAME_3D || cur_route == ROUTE_WATER;
+        let on_game: bool = cur_route == ROUTE_GAME
+            || cur_route == ROUTE_GAME_3D
+            || cur_route == ROUTE_WATER
+            || cur_route == ROUTE_BLENDER;
         if on_game || app.has_active_animations() {
             let safe_dt: f32 = if dt_secs.is_finite() && dt_secs > 0.0 {
                 dt_secs
@@ -3701,7 +3713,8 @@ pub fn euv_host_step(dt_secs: f32, force_render: bool) -> u32 {
         };
         let cur_route: String = runtime_ref.get_state().get_route().get_untracked();
         let on_2d_or_3d_game: bool = cur_route == ROUTE_GAME || cur_route == ROUTE_GAME_3D;
-        let on_game: bool = on_2d_or_3d_game || cur_route == ROUTE_WATER;
+        let on_game: bool =
+            on_2d_or_3d_game || cur_route == ROUTE_WATER || cur_route == ROUTE_BLENDER;
         let animating: bool = runtime_ref.get_app().has_active_animations();
         let host_needs_frame: bool = force_render || runtime_ref.get_dirty();
         let active_motion: bool = on_game || animating;

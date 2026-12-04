@@ -152,26 +152,150 @@ pub fn draw_viewport3d_studio_grid(
     }
 }
 
-/// Renders an attached `World3D` through a lazily allocated `Renderer3D` into `display_list`, syncing the active camera state safely without re-entrant borrows.
+/// Paints a crisp vector selection highlight frame around the projected 2D screen bounds of a picked 3D object.
+///
+/// # Arguments
+///
+/// - `AxisAlignedBox3D` - World-space axis-aligned bounds of the selected object.
+/// - `&Mat4` - Active camera view-projection matrix.
+/// - `Rect` - Logical viewport bounds.
+/// - `&mut DisplayList` - Destination draw list receiving selection highlight commands.
+/// - `ThemeTokens` - Active design tokens supplying the primary accent color.
+pub(crate) fn draw_viewport3d_selection_overlay(
+    world_bounds: AxisAlignedBox3D,
+    view_proj: &Mat4,
+    bounds: Rect,
+    display_list: &mut DisplayList,
+    tokens: ThemeTokens,
+) {
+    let min_v: Vec3 = world_bounds.get_min();
+    let max_v: Vec3 = world_bounds.get_max();
+    let corners: [Vec3; 8] = [
+        Vec3::new(min_v.get_x(), min_v.get_y(), min_v.get_z()),
+        Vec3::new(max_v.get_x(), min_v.get_y(), min_v.get_z()),
+        Vec3::new(min_v.get_x(), max_v.get_y(), min_v.get_z()),
+        Vec3::new(max_v.get_x(), max_v.get_y(), min_v.get_z()),
+        Vec3::new(min_v.get_x(), min_v.get_y(), max_v.get_z()),
+        Vec3::new(max_v.get_x(), min_v.get_y(), max_v.get_z()),
+        Vec3::new(min_v.get_x(), max_v.get_y(), max_v.get_z()),
+        Vec3::new(max_v.get_x(), max_v.get_y(), max_v.get_z()),
+    ];
+    let mut min_x: f32 = f32::INFINITY;
+    let mut min_y: f32 = f32::INFINITY;
+    let mut max_x: f32 = f32::NEG_INFINITY;
+    let mut max_y: f32 = f32::NEG_INFINITY;
+    let mut projected_any: bool = false;
+    for corner in corners {
+        if let Some(pt) = project_world_point_to_viewport(corner, view_proj, bounds) {
+            min_x = min_x.min(pt.get_x());
+            min_y = min_y.min(pt.get_y());
+            max_x = max_x.max(pt.get_x());
+            max_y = max_y.max(pt.get_y());
+            projected_any = true;
+        }
+    }
+    if !projected_any {
+        return;
+    }
+    let left: f32 = min_x.clamp(bounds.get_x(), bounds.get_x() + bounds.get_width());
+    let top: f32 = min_y.clamp(bounds.get_y(), bounds.get_y() + bounds.get_height());
+    let right: f32 = max_x.clamp(bounds.get_x(), bounds.get_x() + bounds.get_width());
+    let bottom: f32 = max_y.clamp(bounds.get_y(), bounds.get_y() + bounds.get_height());
+    let sel_w: f32 = (right - left).max(12.0);
+    let sel_h: f32 = (bottom - top).max(12.0);
+    let accent: Color = tokens.get_palette().get_primary();
+    let sel_rect: Rect = Rect::new(left, top, sel_w, sel_h);
+    display_list.push(DrawCommand::FillRoundedRect {
+        rect: sel_rect,
+        color: accent.with_alpha(26),
+        radius: CornerRadius::all(4.0),
+        border: Border::new(1.5, accent),
+    });
+}
+
+/// Renders an attached `World3D` via native hardware GPU `DirectGpuScenePass::PbrScene` when `display_list.get_direct_gpu_scene_enabled()` is `true`, seamlessly falling back to CPU `Renderer3D::render_world` only on headless/software backends.
 ///
 /// # Arguments
 ///
 /// - `&Rc<RefCell<World3D>>` - Shared mutable 3D scene graph.
-/// - `&Rc<RefCell<Option<Box<Renderer3D>>>>` - Shared lazily allocated 3D renderer.
-/// - `EuvViewport3DCameraState` - Active interactive viewport camera.
-/// - `RenderQualityConfig` - Active quality preset / resolution scale.
-/// - `Rect` - Target logical viewport bounds.
-/// - `&mut DisplayList` - Destination draw list receiving the rendered RGBA8 image frame.
-pub(crate) fn draw_viewport3d_world_frame(
+/// - `&Rc<RefCell<Option<Box<Renderer3D>>>>` - Shared lazily allocated CPU fallback renderer.
+/// - `&Rc<RefCell<GpuUploadBelt>>` - Shared frame-budgeted GPU staging upload belt.
+/// - `EuvViewport3DCameraState` - Active interactive orbit/pan/zoom camera state.
+/// - `EuvViewport3DFrameOptions` - Active scene camera index, debug shading mode, selected object index, and render quality config.
+/// - `(Rect, ThemeTokens, Option<&Rc<Cell<GpuPbrCullStats>>>)` - Logical target bounds, live theme tokens, and optional stats output cell.
+/// - `&mut DisplayList` - Destination display list receiving either `DirectGpuScenePass::PbrScene` + `ExternalSurface` or CPU fallback `Image`.
+pub fn render_viewport3d_world_frame(
     world_rc: &Rc<RefCell<World3D>>,
     renderer_rc: &Rc<RefCell<Option<Box<Renderer3D>>>>,
+    belt_rc: &Rc<RefCell<GpuUploadBelt>>,
     camera_state: EuvViewport3DCameraState,
-    quality: RenderQualityConfig,
-    bounds: Rect,
+    options: EuvViewport3DFrameOptions,
+    target: (Rect, ThemeTokens, Option<&Rc<Cell<GpuPbrCullStats>>>),
     display_list: &mut DisplayList,
 ) {
-    let width_u32: u32 = (bounds.get_width().round().max(64.0) as u32).min(1920);
-    let height_u32: u32 = (bounds.get_height().round().max(64.0) as u32).min(1080);
+    let active_camera_idx: Option<usize> = options.get_active_camera_idx();
+    let debug_view: EuvViewport3DDebugView = options.get_debug_view();
+    let selected_obj_idx: Option<usize> = options.get_selected_obj_idx();
+    let quality: RenderQualityConfig = options.get_quality();
+    let (bounds, tokens, stats_cell_opt): (Rect, ThemeTokens, Option<&Rc<Cell<GpuPbrCullStats>>>) =
+        target;
+    let aspect: f32 = bounds.get_width().max(1.0) / bounds.get_height().max(1.0);
+    let direct_gpu: bool = display_list.get_direct_gpu_scene_enabled();
+    let mut selection_overlay: Option<(AxisAlignedBox3D, Mat4)> = None;
+    if direct_gpu {
+        let scale: f32 = display_list.get_scale_factor().clamp(0.5, 4.0);
+        let phys_w: u32 =
+            ((bounds.get_width() * scale).round().max(64.0) as u32).min(VIEWPORT3D_GPU_MAX_WIDTH);
+        let phys_h: u32 =
+            ((bounds.get_height() * scale).round().max(64.0) as u32).min(VIEWPORT3D_GPU_MAX_HEIGHT);
+        let pass_opt: Option<(Box<GpuPbrScenePass>, GpuPbrCullStats)> = {
+            let world_borrow: Result<RefMut<'_, World3D>, _> = world_rc.try_borrow_mut();
+            let belt_borrow: Result<RefMut<'_, GpuUploadBelt>, _> = belt_rc.try_borrow_mut();
+            if let (Ok(mut world_guard), Ok(mut belt_guard)) = (world_borrow, belt_borrow) {
+                let _: bool = world_guard.set_active_scene_camera(active_camera_idx);
+                if active_camera_idx.is_none() {
+                    world_guard.set_camera(camera_state.to_camera3d());
+                }
+                let mut pbr_pass: Box<GpuPbrScenePass> = take_recycled_pbr_scene_pass();
+                world_guard.build_gpu_pbr_scene_pass_into(
+                    (phys_w, phys_h),
+                    &quality,
+                    &mut belt_guard,
+                    &mut pbr_pass,
+                );
+                pbr_pass.set_debug_view_mode(debug_view.as_u8());
+                let pass_stats: GpuPbrCullStats = pbr_pass.get_stats();
+                if let Some(sel_idx) = selected_obj_idx
+                    && let Some(obj) = world_guard.get_objects().get(sel_idx)
+                    && world_guard.is_object_visible(sel_idx)
+                {
+                    let vp: Mat4 = world_guard.active_view_projection(aspect);
+                    selection_overlay = Some((obj.get_world_bounds(), vp));
+                }
+                Some((pbr_pass, pass_stats))
+            } else {
+                None
+            }
+        };
+        if let Some((pbr_pass, pass_stats)) = pass_opt {
+            if let Some(cell) = stats_cell_opt {
+                cell.set(pass_stats);
+            }
+            display_list.set_gpu_scene_pass(Some(DirectGpuScenePass::PbrScene(pbr_pass)));
+            display_list.push(DrawCommand::ExternalSurface {
+                rect: bounds,
+                radius: CornerRadius::all(0.0),
+            });
+            if let Some((sel_bounds, vp)) = selection_overlay {
+                draw_viewport3d_selection_overlay(sel_bounds, &vp, bounds, display_list, tokens);
+            }
+            return;
+        }
+    }
+    let width_u32: u32 =
+        (bounds.get_width().round().max(64.0) as u32).min(VIEWPORT3D_CPU_MAX_WIDTH);
+    let height_u32: u32 =
+        (bounds.get_height().round().max(64.0) as u32).min(VIEWPORT3D_CPU_MAX_HEIGHT);
     let rendered_opt: Option<ImageBuffer> = {
         let world_borrow: Result<RefMut<'_, World3D>, _> = world_rc.try_borrow_mut();
         let renderer_borrow: Result<RefMut<'_, Option<Box<Renderer3D>>>, _> =
@@ -179,7 +303,17 @@ pub(crate) fn draw_viewport3d_world_frame(
         if let (Ok(mut world_guard), Ok(mut renderer_slot)) = (world_borrow, renderer_borrow) {
             let renderer_guard: &mut Renderer3D =
                 renderer_slot.get_or_insert_with(|| Box::new(Renderer3D::default()));
-            world_guard.set_camera(camera_state.to_camera3d());
+            let _: bool = world_guard.set_active_scene_camera(active_camera_idx);
+            if active_camera_idx.is_none() {
+                world_guard.set_camera(camera_state.to_camera3d());
+            }
+            if let Some(sel_idx) = selected_obj_idx
+                && let Some(obj) = world_guard.get_objects().get(sel_idx)
+                && world_guard.is_object_visible(sel_idx)
+            {
+                let vp: Mat4 = world_guard.active_view_projection(aspect);
+                selection_overlay = Some((obj.get_world_bounds(), vp));
+            }
             Some(renderer_guard.render_world(&mut world_guard, width_u32, height_u32, &quality))
         } else {
             None
@@ -191,6 +325,9 @@ pub(crate) fn draw_viewport3d_world_frame(
             buffer,
             radius: CornerRadius::all(0.0),
         });
+        if let Some((sel_bounds, vp)) = selection_overlay {
+            draw_viewport3d_selection_overlay(sel_bounds, &vp, bounds, display_list, tokens);
+        }
     }
 }
 
@@ -263,6 +400,101 @@ pub fn format_viewport3d_camera_readout(camera_state: EuvViewport3DCameraState) 
         camera_state.get_distance(),
         camera_state.get_fov_deg(),
     )
+}
+
+/// Applies live Principled BSDF material edits directly onto an attached `World3D` so the viewport reflects changes immediately.
+///
+/// # Arguments
+///
+/// - `&Option<Rc<RefCell<World3D>>>` - Optional shared live `World3D`.
+/// - `usize` - Material slot index.
+/// - `&EuvViewport3DMaterialItem` - Updated Principled BSDF material parameters.
+pub(crate) fn apply_material_item_to_world(
+    world_opt: &Option<Rc<RefCell<World3D>>>,
+    mat_idx: usize,
+    item: &EuvViewport3DMaterialItem,
+) {
+    let Some(world_rc) = world_opt.as_ref() else {
+        return;
+    };
+    if let Ok(mut world_guard) = world_rc.try_borrow_mut() {
+        let base_c: [f32; 4] = item.get_base_color();
+        let emissive_s: f32 = item.get_emissive_strength();
+        if let Some(pmat) = world_guard.get_mut_principled_materials().get_mut(mat_idx) {
+            let _: &mut PrincipledMaterial3D = pmat
+                .set_base_color_factor(base_c)
+                .set_metallic_factor(item.get_metallic())
+                .set_roughness_factor(item.get_roughness())
+                .set_clearcoat_factor(item.get_clearcoat())
+                .set_emissive_strength(emissive_s)
+                .set_emissive_factor([
+                    base_c[0] * emissive_s.min(1.0),
+                    base_c[1] * emissive_s.min(1.0),
+                    base_c[2] * emissive_s.min(1.0),
+                ]);
+        }
+        let legacy: PbrMaterial = {
+            let mut pbr: PbrMaterial = PbrMaterial::default();
+            let _: &mut PbrMaterial = pbr
+                .set_base_color(Vec3::new(base_c[0], base_c[1], base_c[2]))
+                .set_metallic(item.get_metallic())
+                .set_roughness(item.get_roughness())
+                .set_emissive(Vec3::new(
+                    base_c[0] * emissive_s,
+                    base_c[1] * emissive_s,
+                    base_c[2] * emissive_s,
+                ));
+            pbr
+        };
+        let mut touched_any: bool = false;
+        for (obj_idx, obj) in world_guard.get_mut_objects().iter_mut().enumerate() {
+            let matches_principled: bool = obj.get_principled_material_id() == Some(mat_idx as u32);
+            if matches_principled || obj_idx == mat_idx {
+                let _: &mut SceneObject3D = obj.set_material(legacy);
+                touched_any = true;
+            }
+        }
+        if touched_any {
+            world_guard.bump_world_revision();
+        }
+    }
+}
+
+/// Applies NLA skinning mode and primary Shape Key morph weight onto an attached `World3D` safely.
+///
+/// # Arguments
+///
+/// - `&Option<Rc<RefCell<World3D>>>` - Optional shared live `World3D`.
+/// - `&EuvViewport3DAnimState` - Updated animation, skinning, and morph parameters.
+pub(crate) fn apply_anim_state_to_world(
+    world_opt: &Option<Rc<RefCell<World3D>>>,
+    anim: &EuvViewport3DAnimState,
+) {
+    let Some(world_rc) = world_opt.as_ref() else {
+        return;
+    };
+    if let Ok(mut world_guard) = world_rc.try_borrow_mut() {
+        let skin_count: usize = world_guard.get_skins().len();
+        for skin_idx in 0..skin_count {
+            let _: bool = world_guard.set_skinning_mode(skin_idx, anim.get_skinning_mode());
+        }
+        let node_count: usize = world_guard.get_scene_graph().get_nodes().len();
+        let weight_val: f32 = anim.get_morph_weight().clamp(0.0, 1.0);
+        for node_idx in 0..node_count {
+            let nid: u32 = node_idx as u32;
+            if !world_guard
+                .get_scene_graph()
+                .morph_weights_for_node(nid)
+                .is_empty()
+            {
+                world_guard
+                    .get_mut_scene_graph()
+                    .update_morph_weights(nid, &[weight_val]);
+            }
+        }
+        let _: usize = world_guard.update_deformed_meshes();
+        world_guard.bump_world_revision();
+    }
 }
 
 /// Mounts the single floating icon-only fullscreen toggle button styled strictly via `ThemePalette::interaction_colors`.
@@ -366,11 +598,11 @@ pub(crate) fn mount_viewport3d_fullscreen_button(
     }
 }
 
-/// Mounts the interactive 3D viewport canvas surface handling pointer orbit/pan, wheel zoom, and keyboard navigation.
+/// Mounts the interactive 3D viewport canvas surface handling hardware PBR submission, CPU fallback, raycast click-to-pick, orbit/pan/zoom/pinch, and keyboard navigation.
 ///
 /// # Arguments
 ///
-/// - `Viewport3DCanvasSpec` - Bundled camera, fullscreen, world/painter, key callback, title, and theme tokens.
+/// - `Viewport3DCanvasSpec` - Bundled camera, fullscreen, debug view, world/belt, callbacks, title, and theme tokens.
 ///
 /// # Returns
 ///
@@ -379,14 +611,24 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
     let Viewport3DCanvasSpec {
         camera: camera_sig,
         fullscreen: fs_sig,
+        debug_view: debug_view_sig,
+        active_camera: active_camera_sig,
+        selected_node: selected_node_sig,
+        picked_hit: picked_hit_sig,
         world: world_opt,
         renderer: renderer_cell,
+        upload_belt: belt_cell,
+        last_pbr_stats: stats_cell_opt,
         quality: quality_opt,
         painter: painter_opt,
         on_key_input: on_key_opt,
+        on_pick: on_pick_opt,
         title: title_label,
         tokens: base_tokens,
     } = spec;
+    let ctx: Context = current_context();
+    let active_touches_sig: Signal<Vec<(u64, Point)>> = ctx.get_active_touches();
+    let last_bounds_cell: Rc<Cell<Rect>> = Rc::new(Cell::new(Rect::new(0.0, 0.0, 640.0, 380.0)));
     let drag_cell: Rc<RefCell<EuvViewport3DDragState>> =
         Rc::new(RefCell::new(EuvViewport3DDragState::default()));
     let drag_down: Rc<RefCell<EuvViewport3DDragState>> = Rc::clone(&drag_cell);
@@ -394,7 +636,12 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
         if let UiEventKind::PointerDown(pos) = event.get_kind()
             && let Ok(mut guard) = drag_down.try_borrow_mut()
         {
-            let _: &mut EuvViewport3DDragState = guard.set_dragging(true).set_last_pos(*pos);
+            let _: &mut EuvViewport3DDragState = guard
+                .set_dragging(true)
+                .set_down_pos(*pos)
+                .set_last_pos(*pos)
+                .set_total_drag_px(0.0)
+                .set_pinch_distance(0.0);
         }
     };
     let drag_move: Rc<RefCell<EuvViewport3DDragState>> = Rc::clone(&drag_cell);
@@ -402,13 +649,42 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
         let UiEventKind::PointerMove(pos) = event.get_kind() else {
             return;
         };
+        let touches: Vec<(u64, Point)> = active_touches_sig.get_untracked();
+        if touches.len() >= 2 {
+            let p0: Point = touches[0].1;
+            let p1: Point = touches[1].1;
+            let dist: f32 = (p1.get_x() - p0.get_x()).hypot(p1.get_y() - p0.get_y());
+            let pinch_delta_opt: Option<f32> = {
+                if let Ok(mut guard) = drag_move.try_borrow_mut() {
+                    let prev_dist: f32 = guard.get_pinch_distance();
+                    let _: &mut EuvViewport3DDragState = guard.set_pinch_distance(dist);
+                    if prev_dist > 1.0 && dist > 1.0 {
+                        Some((prev_dist - dist) * 2.4)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+            if let Some(zoom_delta) = pinch_delta_opt
+                && let Some(mut cam) = camera_sig.try_get_untracked()
+            {
+                cam.apply_zoom_delta(zoom_delta);
+                let _: bool = camera_sig.set(cam);
+                notify_frame_needed();
+            }
+            return;
+        }
         let delta_opt: Option<(f32, f32)> = {
             if let Ok(mut guard) = drag_move.try_borrow_mut() {
                 if guard.get_dragging() {
                     let prev: Point = guard.get_last_pos();
                     let dx: f32 = pos.get_x() - prev.get_x();
                     let dy: f32 = pos.get_y() - prev.get_y();
-                    let _: &mut EuvViewport3DDragState = guard.set_last_pos(*pos);
+                    let next_total: f32 = guard.get_total_drag_px() + dx.hypot(dy);
+                    let _: &mut EuvViewport3DDragState =
+                        guard.set_last_pos(*pos).set_total_drag_px(next_total);
                     Some((dx, dy))
                 } else {
                     None
@@ -431,15 +707,66 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
         }
     };
     let drag_up: Rc<RefCell<EuvViewport3DDragState>> = Rc::clone(&drag_cell);
-    let on_pointer_up = move |_: &UiEvent| {
-        if let Ok(mut guard) = drag_up.try_borrow_mut() {
-            let _: &mut EuvViewport3DDragState = guard.set_dragging(false);
+    let bounds_up: Rc<Cell<Rect>> = Rc::clone(&last_bounds_cell);
+    let world_pick: Option<Rc<RefCell<World3D>>> = world_opt.clone();
+    let on_pointer_up = move |event: &UiEvent| {
+        let up_pos: Point = match event.get_kind() {
+            UiEventKind::PointerUp(pos) => *pos,
+            _ => Point::default(),
+        };
+        let should_pick: bool = {
+            if let Ok(mut guard) = drag_up.try_borrow_mut() {
+                let was_dragging: bool = guard.get_dragging();
+                let travel: f32 = guard.get_total_drag_px();
+                let _: &mut EuvViewport3DDragState = guard
+                    .set_dragging(false)
+                    .set_total_drag_px(0.0)
+                    .set_pinch_distance(0.0);
+                was_dragging && travel <= VIEWPORT3D_PICK_TAP_MAX_PX
+            } else {
+                false
+            }
+        };
+        if !should_pick {
+            return;
         }
+        let Some(world_rc) = world_pick.as_ref() else {
+            return;
+        };
+        let rect: Rect = bounds_up.get();
+        let w: f32 = rect.get_width().max(1.0);
+        let h: f32 = rect.get_height().max(1.0);
+        let u: f32 = ((up_pos.get_x() - rect.get_x()) / w).clamp(0.0, 1.0);
+        let v: f32 = ((up_pos.get_y() - rect.get_y()) / h).clamp(0.0, 1.0);
+        let aspect: f32 = w / h;
+        let cam_now: EuvViewport3DCameraState = camera_sig.get_untracked();
+        let active_cam_idx: Option<usize> = active_camera_sig.get_untracked();
+        let hit_opt: Option<ScenePickHit3D> = {
+            if let Ok(mut world_guard) = world_rc.try_borrow_mut() {
+                let _: bool = world_guard.set_active_scene_camera(active_cam_idx);
+                if active_cam_idx.is_none() {
+                    world_guard.set_camera(cam_now.to_camera3d());
+                }
+                world_guard.pick_object_ray(u, v, aspect)
+            } else {
+                None
+            }
+        };
+        let _: bool = picked_hit_sig.set_if_changed(hit_opt);
+        let _: bool = selected_node_sig
+            .set_if_changed(hit_opt.map(|hit: ScenePickHit3D| hit.get_object_index() as u32));
+        if let Some(pick_cb) = on_pick_opt.as_ref() {
+            pick_cb(hit_opt);
+        }
+        notify_frame_needed();
     };
     let drag_leave: Rc<RefCell<EuvViewport3DDragState>> = Rc::clone(&drag_cell);
     let on_pointer_leave = move |_: &UiEvent| {
         if let Ok(mut guard) = drag_leave.try_borrow_mut() {
-            let _: &mut EuvViewport3DDragState = guard.set_dragging(false);
+            let _: &mut EuvViewport3DDragState = guard
+                .set_dragging(false)
+                .set_total_drag_px(0.0)
+                .set_pinch_distance(0.0);
         }
     };
     let on_scroll = move |event: &UiEvent| {
@@ -468,8 +795,11 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
             callback(*code, *mods);
         }
     };
+    let bounds_paint: Rc<Cell<Rect>> = Rc::clone(&last_bounds_cell);
     let paint_canvas = move |bounds: Rect, display_list: &mut DisplayList| {
+        bounds_paint.set(bounds);
         let cam: EuvViewport3DCameraState = camera_sig.get_untracked();
+        let live_tokens: ThemeTokens = live_tokens_untracked(base_tokens);
         if let Some(custom_painter) = painter_opt.as_ref() {
             custom_painter(bounds, cam, display_list);
             return;
@@ -478,17 +808,23 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
             let quality: RenderQualityConfig = quality_opt
                 .and_then(|q_sig: Signal<RenderQualityConfig>| q_sig.try_get_untracked())
                 .unwrap_or_else(|| RenderQualityConfig::from_preset(QualityPreset::Medium));
-            draw_viewport3d_world_frame(
+            let active_cam_idx: Option<usize> = active_camera_sig.get_untracked();
+            let debug_view: EuvViewport3DDebugView = debug_view_sig.get_untracked();
+            let selected_obj: Option<usize> = picked_hit_sig
+                .get_untracked()
+                .map(|hit: ScenePickHit3D| hit.get_object_index())
+                .or_else(|| selected_node_sig.get_untracked().map(|id: u32| id as usize));
+            render_viewport3d_world_frame(
                 world_rc,
                 &renderer_cell,
+                &belt_cell,
                 cam,
-                quality,
-                bounds,
+                EuvViewport3DFrameOptions::new(active_cam_idx, debug_view, selected_obj, quality),
+                (bounds, live_tokens, stats_cell_opt.as_ref()),
                 display_list,
             );
             return;
         }
-        let live_tokens: ThemeTokens = live_tokens_untracked(base_tokens);
         draw_viewport3d_studio_grid(cam, bounds, display_list, live_tokens);
     };
     let canvas_style: Style = style! {
@@ -516,11 +852,14 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
             painter: paint_canvas
         }
     };
-    let ctx: Context = current_context();
     let scene_watch: SceneHandle = ctx.get_scene().clone();
     let (cam_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let _: EuvViewport3DCameraState = camera_sig.get();
+            let _: EuvViewport3DDebugView = debug_view_sig.get();
+            let _: Option<usize> = active_camera_sig.get();
+            let _: Option<ScenePickHit3D> = picked_hit_sig.get();
+            let _: Option<u32> = selected_node_sig.get();
             scene_watch.with_write(
                 |tree: &mut SceneTree| {
                     tree.mark_dirty(canvas_id, DIRTY_PAINT);
@@ -538,11 +877,11 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
     mounted
 }
 
-/// Mounts the optional collapsible Blender Studio inspector rail (`Scene`, `Materials`, `Camera`, `Live-Link`).
+/// Mounts the optional collapsible Blender Studio inspector rail (`Scene`, `Anim`, `Mat`, `Cam`, `Link`).
 ///
 /// # Arguments
 ///
-/// - `Viewport3DInspectorSpec` - Bundled inspector signals, scene/Live-Link summaries, callbacks, and theme tokens.
+/// - `Viewport3DInspectorSpec` - Bundled inspector signals, live world, scene/Live-Link summaries, callbacks, and theme tokens.
 ///
 /// # Returns
 ///
@@ -551,16 +890,18 @@ pub(crate) fn mount_viewport3d_inspector_rail(spec: Viewport3DInspectorSpec) -> 
     let Viewport3DInspectorSpec {
         inspector_open,
         active_tab,
-        camera: camera_sig,
-        selected_node,
+        animation_state: anim_sig,
         selected_material,
+        world: world_opt,
         scene_summary,
         live_link,
-        on_select_node,
+        on_animation_change,
         on_material_change,
         on_live_link_toggle,
+        on_live_link_reload,
         tokens: base_tokens,
-    } = spec;
+        ..
+    } = spec.clone();
     let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
     let palette: ThemePalette = tokens.get_palette();
     let geometry: ThemeGeometry = tokens.get_geometry();
@@ -611,6 +952,12 @@ pub(crate) fn mount_viewport3d_inspector_rail(spec: Viewport3DInspectorSpec) -> 
         active_tab,
         base_tokens,
     );
+    let tab_anim_btn: NodeId = mount_viewport3d_tab_button(
+        VIEWPORT3D_TAB_ANIM,
+        EuvViewport3DInspectorTab::Animation,
+        active_tab,
+        base_tokens,
+    );
     let tab_mat_btn: NodeId = mount_viewport3d_tab_button(
         VIEWPORT3D_TAB_MATERIALS,
         EuvViewport3DInspectorTab::Materials,
@@ -629,23 +976,30 @@ pub(crate) fn mount_viewport3d_inspector_rail(spec: Viewport3DInspectorSpec) -> 
         active_tab,
         base_tokens,
     );
-    let scene_pane: NodeId = mount_viewport3d_scene_pane(
+    let scene_pane: NodeId = mount_viewport3d_scene_pane(&spec);
+    let anim_pane: NodeId = mount_viewport3d_animation_pane(
         active_tab,
-        selected_node,
-        scene_summary,
-        on_select_node,
+        anim_sig,
+        world_opt.clone(),
+        on_animation_change,
         base_tokens,
     );
     let materials_pane: NodeId = mount_viewport3d_materials_pane(
         active_tab,
         selected_material,
         scene_summary,
+        world_opt,
         on_material_change,
         base_tokens,
     );
-    let camera_pane: NodeId = mount_viewport3d_camera_pane(active_tab, camera_sig, base_tokens);
-    let live_link_pane: NodeId =
-        mount_viewport3d_live_link_pane(active_tab, live_link, on_live_link_toggle, base_tokens);
+    let camera_pane: NodeId = mount_viewport3d_camera_pane(&spec);
+    let live_link_pane: NodeId = mount_viewport3d_live_link_pane(
+        active_tab,
+        live_link,
+        on_live_link_toggle,
+        on_live_link_reload,
+        base_tokens,
+    );
     let divider_style: Style = style! {
         Width(Length::Percent(100.0))
         Height(Length::Px(geometry.get_border_width()))
@@ -681,6 +1035,7 @@ pub(crate) fn mount_viewport3d_inspector_rail(spec: Viewport3DInspectorSpec) -> 
             row {
                 style: tab_bar_style
                 { tab_scene_btn }
+                { tab_anim_btn }
                 { tab_mat_btn }
                 { tab_cam_btn }
                 { tab_link_btn }
@@ -691,6 +1046,7 @@ pub(crate) fn mount_viewport3d_inspector_rail(spec: Viewport3DInspectorSpec) -> 
             scroll {
                 style: body_scroll_style
                 { scene_pane }
+                { anim_pane }
                 { materials_pane }
                 { camera_pane }
                 { live_link_pane }
@@ -796,26 +1152,27 @@ fn mount_viewport3d_tab_button(
     }
 }
 
-/// Mounts the Scene hierarchy inspector pane displaying collections, triangle totals, and selectable nodes.
+/// Mounts the Scene hierarchy inspector pane displaying raycast pick readout, Blender Collection visibility toggles, and selectable nodes.
 ///
 /// # Arguments
 ///
-/// - `Signal<EuvViewport3DInspectorTab>` - Active inspector tab signal.
-/// - `Signal<Option<u32>>` - Reactive selected node signal.
-/// - `Option<Signal<EuvViewport3DSceneSummary>>` - Optional scene summary signal.
-/// - `Option<Viewport3DNodeCallback>` - Optional selection hook.
-/// - `ThemeTokens` - Base theme tokens.
+/// - `&Viewport3DInspectorSpec` - Bundled inspector signals, live world, scene summary, callbacks, and theme tokens.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted Scene pane node handle.
-fn mount_viewport3d_scene_pane(
-    active_tab: Signal<EuvViewport3DInspectorTab>,
-    selected_node: Signal<Option<u32>>,
-    scene_summary: Option<Signal<EuvViewport3DSceneSummary>>,
-    on_select_node: Option<Viewport3DNodeCallback>,
-    base_tokens: ThemeTokens,
-) -> NodeId {
+fn mount_viewport3d_scene_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
+    let Viewport3DInspectorSpec {
+        active_tab,
+        selected_node,
+        picked_hit: picked_hit_sig,
+        scene_summary,
+        world: world_opt,
+        on_select_node,
+        on_collection_toggle,
+        tokens: base_tokens,
+        ..
+    } = spec.clone();
     let pane_style = move || -> Style {
         let visible: bool = active_tab.get() == EuvViewport3DInspectorTab::Scene;
         let display_mode: Display = if visible {
@@ -846,11 +1203,123 @@ fn mount_viewport3d_scene_pane(
             summary.get_animation_count(),
         )
     };
+    let pick_readout = move || -> String {
+        if let Some(hit) = picked_hit_sig.get() {
+            format!(
+                "Picked: Obj #{} (mesh {}, {:.2} m)",
+                hit.get_object_index(),
+                hit.get_mesh_id(),
+                hit.get_distance(),
+            )
+        } else {
+            VIEWPORT3D_PICK_NONE.to_string()
+        }
+    };
     let meta_style: Style = style! {
         Width(Length::Percent(100.0))
         FontSize(11.5)
         TextColor(palette.get_muted_foreground())
     };
+    let pick_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(11.5)
+        FontFamily::Monospace
+        TextColor(palette.get_primary())
+    };
+    let section_heading_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(11.0)
+        FontWeight::SemiBold
+        TextColor(palette.get_foreground())
+    };
+    let initial_collections: Vec<EuvViewport3DCollectionItem> = scene_summary
+        .and_then(|sig: Signal<EuvViewport3DSceneSummary>| sig.try_get_untracked())
+        .map(|summary: EuvViewport3DSceneSummary| {
+            if !summary.get_collection_states().is_empty() {
+                summary.get_collection_states().clone()
+            } else {
+                summary
+                    .get_collections()
+                    .iter()
+                    .map(|name: &String| EuvViewport3DCollectionItem::new(name.clone(), true))
+                    .collect()
+            }
+        })
+        .unwrap_or_default();
+    let mut collection_rows: Vec<NodeId> = Vec::with_capacity(initial_collections.len());
+    for col_item in initial_collections.into_iter() {
+        let col_name: String = col_item.get_name().clone();
+        let vis_sig: Signal<bool> = Signal::new(col_item.get_visible());
+        let world_col: Option<Rc<RefCell<World3D>>> = world_opt.clone();
+        let cb_col: Option<Viewport3DCollectionCallback> = on_collection_toggle.clone();
+        let name_click: String = col_name.clone();
+        let on_toggle_col = move |_: &UiEvent| {
+            let next_vis: bool = !vis_sig.get_untracked();
+            let _: bool = vis_sig.set_if_changed(next_vis);
+            if let Some(world_rc) = world_col.as_ref()
+                && let Ok(mut world_guard) = world_rc.try_borrow_mut()
+            {
+                let _: bool = world_guard.set_collection_visible(&name_click, next_vis);
+            }
+            if let Some(cb) = cb_col.as_ref() {
+                cb(name_click.clone(), next_vis);
+            }
+            notify_frame_needed();
+        };
+        let col_row_style = move || -> Style {
+            let cur_tok: ThemeTokens = use_live_tokens(base_tokens);
+            let is_vis: bool = vis_sig.get();
+            let surface: SurfaceColors = cur_tok.get_palette().interaction_colors(
+                InteractionRole::SecondarySurface,
+                is_vis,
+                false,
+                false,
+            );
+            style! {
+                Width(Length::Percent(100.0))
+                Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                Radius(cur_tok.get_geometry().get_radius_sm())
+                Background(surface.get_bg())
+                Border::new(cur_tok.get_geometry().get_border_width(), surface.get_border())
+                CursorIcon::Pointer
+                Overflow::Hidden
+            }
+        };
+        let col_label_style = move || -> Style {
+            let cur_tok: ThemeTokens = use_live_tokens(base_tokens);
+            let is_vis: bool = vis_sig.get();
+            let surface: SurfaceColors = cur_tok.get_palette().interaction_colors(
+                InteractionRole::SecondarySurface,
+                is_vis,
+                false,
+                false,
+            );
+            style! {
+                Width(Length::Percent(100.0))
+                FontSize(11.5)
+                TextColor(surface.get_fg())
+                TextOverflow::Ellipsis
+            }
+        };
+        let name_label: String = col_name.clone();
+        let col_text = move || -> String {
+            let marker: &str = if vis_sig.get() { "[ON]" } else { "[OFF]" };
+            format!("{marker} {name_label}")
+        };
+        let row_node: NodeId = view! {
+            row {
+                bind_style: col_row_style
+                role: A11yRole::Button
+                a11y_label: col_name
+                on_click: on_toggle_col
+                text {
+                    bind_style: col_label_style
+                    { col_text }
+                }
+            }
+        };
+        collection_rows.push(row_node);
+    }
     let initial_nodes: Vec<EuvViewport3DNodeItem> = scene_summary
         .and_then(|sig: Signal<EuvViewport3DSceneSummary>| sig.try_get_untracked())
         .map(|summary: EuvViewport3DSceneSummary| summary.get_nodes().clone())
@@ -925,12 +1394,26 @@ fn mount_viewport3d_scene_pane(
         };
         node_rows.push(row_id);
     }
+    let has_collections: bool = !collection_rows.is_empty();
     view! {
         column {
             bind_style: pane_style
             text {
                 style: meta_style
                 { meta_text }
+            }
+            text {
+                style: pick_style
+                { pick_readout }
+            }
+            if has_collections {
+                text {
+                    style: section_heading_style
+                    { VIEWPORT3D_COLLECTIONS_HEADING }
+                }
+            }
+            for col_node in collection_rows {
+                { col_node }
             }
             for row_node in node_rows {
                 { row_node }
@@ -939,13 +1422,278 @@ fn mount_viewport3d_scene_pane(
     }
 }
 
-/// Mounts the Principled BSDF Materials inspector pane with quick metallic/roughness adjustment controls.
+/// Mounts the Animation, Skinning & Morph inspector pane with NLA clip switcher, Play/Pause, timeline scrub, LBS/DQS toggle, and Shape Key weight slider.
+///
+/// # Arguments
+///
+/// - `Signal<EuvViewport3DInspectorTab>` - Active inspector tab signal.
+/// - `Signal<EuvViewport3DAnimState>` - Reactive animation, skinning, and morph state signal.
+/// - `Option<Rc<RefCell<World3D>>>` - Optional live world mutated when changing skinning mode or morph weights.
+/// - `Option<Viewport3DAnimCallback>` - Optional animation state change hook.
+/// - `ThemeTokens` - Base theme tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted Animation pane node handle.
+fn mount_viewport3d_animation_pane(
+    active_tab: Signal<EuvViewport3DInspectorTab>,
+    anim_sig: Signal<EuvViewport3DAnimState>,
+    world_opt: Option<Rc<RefCell<World3D>>>,
+    on_animation_change: Option<Viewport3DAnimCallback>,
+    base_tokens: ThemeTokens,
+) -> NodeId {
+    let pane_style = move || -> Style {
+        let visible: bool = active_tab.get() == EuvViewport3DInspectorTab::Animation;
+        let display_mode: Display = if visible {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        style! {
+            FlexDirection::Column
+            display_mode
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        }
+    };
+    let live: ThemeTokens = live_tokens_untracked(base_tokens);
+    let palette: ThemePalette = live.get_palette();
+    let status_text = move || -> String {
+        let state: EuvViewport3DAnimState = anim_sig.get();
+        let clip_label: &str = state
+            .get_clip_names()
+            .get(state.get_clip_index())
+            .map(String::as_str)
+            .unwrap_or(VIEWPORT3D_DEFAULT_CLIP_NAME);
+        let play_str: &str = if state.get_playing() {
+            VIEWPORT3D_ANIM_PLAY
+        } else {
+            VIEWPORT3D_ANIM_PAUSE
+        };
+        let skin_str: &str = match state.get_skinning_mode() {
+            SkinningMode::LinearBlend => VIEWPORT3D_SKIN_LBS,
+            SkinningMode::DualQuaternion => VIEWPORT3D_SKIN_DQS,
+        };
+        format!(
+            "Clip: {clip_label} ({play_str})\nTime: {:.2}s / {:.2}s | Skin: {skin_str}\nMorph: {:.0}%",
+            state.get_timeline_secs(),
+            state.get_duration_secs().max(0.1),
+            state.get_morph_weight() * 100.0,
+        )
+    };
+    let info_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(11.5)
+        FontFamily::Monospace
+        TextColor(palette.get_muted_foreground())
+    };
+    let heading_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(11.5)
+        FontWeight::SemiBold
+        TextColor(palette.get_foreground())
+    };
+    let cb_play: Option<Viewport3DAnimCallback> = on_animation_change.clone();
+    let on_toggle_play = move |_: &UiEvent| {
+        if let Some(mut state) = anim_sig.try_get_untracked() {
+            let next_playing: bool = !state.get_playing();
+            let _: &mut EuvViewport3DAnimState = state.set_playing(next_playing);
+            let _: bool = anim_sig.set(state.clone());
+            if let Some(cb) = cb_play.as_ref() {
+                cb(state);
+            }
+        }
+    };
+    let cb_back: Option<Viewport3DAnimCallback> = on_animation_change.clone();
+    let world_back: Option<Rc<RefCell<World3D>>> = world_opt.clone();
+    let on_scrub_back = move |_: &UiEvent| {
+        if let Some(mut state) = anim_sig.try_get_untracked() {
+            let dur: f32 = state.get_duration_secs().max(0.1);
+            let next_t: f32 = (state.get_timeline_secs() - 0.25).rem_euclid(dur);
+            let _: &mut EuvViewport3DAnimState = state.set_timeline_secs(next_t);
+            let _: bool = anim_sig.set(state.clone());
+            apply_anim_state_to_world(&world_back, &state);
+            if let Some(cb) = cb_back.as_ref() {
+                cb(state);
+            }
+            notify_frame_needed();
+        }
+    };
+    let cb_fwd: Option<Viewport3DAnimCallback> = on_animation_change.clone();
+    let world_fwd: Option<Rc<RefCell<World3D>>> = world_opt.clone();
+    let on_scrub_fwd = move |_: &UiEvent| {
+        if let Some(mut state) = anim_sig.try_get_untracked() {
+            let dur: f32 = state.get_duration_secs().max(0.1);
+            let next_t: f32 = (state.get_timeline_secs() + 0.25).rem_euclid(dur);
+            let _: &mut EuvViewport3DAnimState = state.set_timeline_secs(next_t);
+            let _: bool = anim_sig.set(state.clone());
+            apply_anim_state_to_world(&world_fwd, &state);
+            if let Some(cb) = cb_fwd.as_ref() {
+                cb(state);
+            }
+            notify_frame_needed();
+        }
+    };
+    let cb_lbs: Option<Viewport3DAnimCallback> = on_animation_change.clone();
+    let world_lbs: Option<Rc<RefCell<World3D>>> = world_opt.clone();
+    let on_set_lbs = move |_: &UiEvent| {
+        if let Some(mut state) = anim_sig.try_get_untracked() {
+            let _: &mut EuvViewport3DAnimState = state.set_skinning_mode(SkinningMode::LinearBlend);
+            let _: bool = anim_sig.set(state.clone());
+            apply_anim_state_to_world(&world_lbs, &state);
+            if let Some(cb) = cb_lbs.as_ref() {
+                cb(state);
+            }
+            notify_frame_needed();
+        }
+    };
+    let cb_dqs: Option<Viewport3DAnimCallback> = on_animation_change.clone();
+    let world_dqs: Option<Rc<RefCell<World3D>>> = world_opt.clone();
+    let on_set_dqs = move |_: &UiEvent| {
+        if let Some(mut state) = anim_sig.try_get_untracked() {
+            let _: &mut EuvViewport3DAnimState =
+                state.set_skinning_mode(SkinningMode::DualQuaternion);
+            let _: bool = anim_sig.set(state.clone());
+            apply_anim_state_to_world(&world_dqs, &state);
+            if let Some(cb) = cb_dqs.as_ref() {
+                cb(state);
+            }
+            notify_frame_needed();
+        }
+    };
+    let initial_morph: f32 = anim_sig.get_untracked().get_morph_weight();
+    let morph_slider_sig: Signal<f32> = Signal::new(initial_morph);
+    let cb_morph: Option<Viewport3DAnimCallback> = on_animation_change.clone();
+    let world_morph: Option<Rc<RefCell<World3D>>> = world_opt;
+    let initial_clips: Vec<String> = anim_sig.get_untracked().get_clip_names().clone();
+    let mut clip_buttons: Vec<NodeId> = Vec::with_capacity(initial_clips.len());
+    for (clip_idx, clip_name) in initial_clips.into_iter().enumerate() {
+        let cb_clip: Option<Viewport3DAnimCallback> = on_animation_change.clone();
+        let on_pick_clip = move |_: &UiEvent| {
+            if let Some(mut state) = anim_sig.try_get_untracked() {
+                let _: &mut EuvViewport3DAnimState =
+                    state.set_clip_index(clip_idx).set_timeline_secs(0.0);
+                let _: bool = anim_sig.set(state.clone());
+                if let Some(cb) = cb_clip.as_ref() {
+                    cb(state);
+                }
+                notify_frame_needed();
+            }
+        };
+        let btn: NodeId = view! {
+            EuvButton {
+                label: clip_name
+                tokens: live
+                outline()
+                small()
+                on_click: on_pick_clip
+            }
+        };
+        clip_buttons.push(btn);
+    }
+    let ctx: Context = current_context();
+    let (morph_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let next_w: f32 = morph_slider_sig.get().clamp(0.0, 1.0);
+            if let Some(mut state) = anim_sig.try_get_untracked()
+                && (state.get_morph_weight() - next_w).abs() > 0.002
+            {
+                let _: &mut EuvViewport3DAnimState = state.set_morph_weight(next_w);
+                let _: bool = anim_sig.set(state.clone());
+                apply_anim_state_to_world(&world_morph, &state);
+                if let Some(cb) = cb_morph.as_ref() {
+                    cb(state);
+                }
+                notify_frame_needed();
+            }
+        })
+    });
+    let pane_node: NodeId = view! {
+        column {
+            bind_style: pane_style
+            text {
+                style: info_style
+                { status_text }
+            }
+            EuvActionRow {
+                EuvButton {
+                    label: VIEWPORT3D_ANIM_PLAY.to_string()
+                    tokens: live
+                    secondary()
+                    small()
+                    on_click: on_toggle_play
+                }
+                EuvButton {
+                    label: VIEWPORT3D_ANIM_STEP_BACK.to_string()
+                    tokens: live
+                    outline()
+                    small()
+                    on_click: on_scrub_back
+                }
+                EuvButton {
+                    label: VIEWPORT3D_ANIM_STEP_FWD.to_string()
+                    tokens: live
+                    outline()
+                    small()
+                    on_click: on_scrub_fwd
+                }
+            }
+            EuvActionRow {
+                EuvButton {
+                    label: VIEWPORT3D_SKIN_LBS.to_string()
+                    tokens: live
+                    outline()
+                    small()
+                    on_click: on_set_lbs
+                }
+                EuvButton {
+                    label: VIEWPORT3D_SKIN_DQS.to_string()
+                    tokens: live
+                    outline()
+                    small()
+                    on_click: on_set_dqs
+                }
+            }
+            text {
+                style: heading_style
+                { VIEWPORT3D_MORPH_HEADING }
+            }
+            EuvSlider {
+                value: morph_slider_sig
+                min: 0.0
+                max: 1.0
+                tokens: live
+            }
+            if !clip_buttons.is_empty() {
+                text {
+                    style: heading_style
+                    { VIEWPORT3D_CLIPS_HEADING }
+                }
+            }
+            EuvActionRow {
+                for clip_btn in clip_buttons {
+                    { clip_btn }
+                }
+            }
+        }
+    };
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(pane_node, morph_scope);
+        },
+        (),
+    );
+    pane_node
+}
+
+/// Mounts the Principled BSDF Materials inspector pane with live Base Color, Metallic, Roughness, Clearcoat, and Emissive controls.
 ///
 /// # Arguments
 ///
 /// - `Signal<EuvViewport3DInspectorTab>` - Active inspector tab signal.
 /// - `Signal<Option<usize>>` - Reactive selected material index signal.
 /// - `Option<Signal<EuvViewport3DSceneSummary>>` - Optional scene summary holding Principled BSDF materials.
+/// - `Option<Rc<RefCell<World3D>>>` - Optional live world updated immediately on material edits.
 /// - `Option<Viewport3DMaterialCallback>` - Optional material mutation callback.
 /// - `ThemeTokens` - Base theme tokens.
 ///
@@ -956,6 +1704,7 @@ fn mount_viewport3d_materials_pane(
     active_tab: Signal<EuvViewport3DInspectorTab>,
     selected_material: Signal<Option<usize>>,
     scene_summary: Option<Signal<EuvViewport3DSceneSummary>>,
+    world_opt: Option<Rc<RefCell<World3D>>>,
     on_material_change: Option<Viewport3DMaterialCallback>,
     base_tokens: ThemeTokens,
 ) -> NodeId {
@@ -1001,62 +1750,130 @@ fn mount_viewport3d_materials_pane(
         let mat_idx: usize = mat_item.get_index();
         let mat_name: String = mat_item.get_name().clone();
         let mat_state: Signal<EuvViewport3DMaterialItem> = Signal::new(mat_item);
+        let tint_cursor: Rc<Cell<usize>> = Rc::new(Cell::new(0));
         let summary_text = move || -> String {
             let cur: EuvViewport3DMaterialItem = mat_state.get();
             format!(
-                "metal {:.2} | rough {:.2} | ior {:.2} | coat {:.2}",
+                "metal {:.2} | rough {:.2} | coat {:.2} | glow {:.1}",
                 cur.get_metallic(),
                 cur.get_roughness(),
-                cur.get_ior(),
                 cur.get_clearcoat(),
+                cur.get_emissive_strength(),
             )
         };
         let cb_r_dec: Option<Viewport3DMaterialCallback> = on_material_change.clone();
+        let world_r_dec: Option<Rc<RefCell<World3D>>> = world_opt.clone();
         let on_rough_dec = move |_: &UiEvent| {
             let _: bool = selected_material.set_if_changed(Some(mat_idx));
             if let Some(mut cur) = mat_state.try_get_untracked() {
                 let next: f32 = (cur.get_roughness() - 0.1).clamp(0.04, 1.0);
                 let _: &mut EuvViewport3DMaterialItem = cur.set_roughness(next);
                 let _: bool = mat_state.set(cur.clone());
+                apply_material_item_to_world(&world_r_dec, mat_idx, &cur);
                 if let Some(cb) = cb_r_dec.as_ref() {
                     cb(mat_idx, cur);
                 }
+                notify_frame_needed();
             }
         };
         let cb_r_inc: Option<Viewport3DMaterialCallback> = on_material_change.clone();
+        let world_r_inc: Option<Rc<RefCell<World3D>>> = world_opt.clone();
         let on_rough_inc = move |_: &UiEvent| {
             let _: bool = selected_material.set_if_changed(Some(mat_idx));
             if let Some(mut cur) = mat_state.try_get_untracked() {
                 let next: f32 = (cur.get_roughness() + 0.1).clamp(0.04, 1.0);
                 let _: &mut EuvViewport3DMaterialItem = cur.set_roughness(next);
                 let _: bool = mat_state.set(cur.clone());
+                apply_material_item_to_world(&world_r_inc, mat_idx, &cur);
                 if let Some(cb) = cb_r_inc.as_ref() {
                     cb(mat_idx, cur);
                 }
+                notify_frame_needed();
             }
         };
         let cb_m_dec: Option<Viewport3DMaterialCallback> = on_material_change.clone();
+        let world_m_dec: Option<Rc<RefCell<World3D>>> = world_opt.clone();
         let on_metal_dec = move |_: &UiEvent| {
             let _: bool = selected_material.set_if_changed(Some(mat_idx));
             if let Some(mut cur) = mat_state.try_get_untracked() {
                 let next: f32 = (cur.get_metallic() - 0.1).clamp(0.0, 1.0);
                 let _: &mut EuvViewport3DMaterialItem = cur.set_metallic(next);
                 let _: bool = mat_state.set(cur.clone());
+                apply_material_item_to_world(&world_m_dec, mat_idx, &cur);
                 if let Some(cb) = cb_m_dec.as_ref() {
                     cb(mat_idx, cur);
                 }
+                notify_frame_needed();
             }
         };
         let cb_m_inc: Option<Viewport3DMaterialCallback> = on_material_change.clone();
+        let world_m_inc: Option<Rc<RefCell<World3D>>> = world_opt.clone();
         let on_metal_inc = move |_: &UiEvent| {
             let _: bool = selected_material.set_if_changed(Some(mat_idx));
             if let Some(mut cur) = mat_state.try_get_untracked() {
                 let next: f32 = (cur.get_metallic() + 0.1).clamp(0.0, 1.0);
                 let _: &mut EuvViewport3DMaterialItem = cur.set_metallic(next);
                 let _: bool = mat_state.set(cur.clone());
+                apply_material_item_to_world(&world_m_inc, mat_idx, &cur);
                 if let Some(cb) = cb_m_inc.as_ref() {
                     cb(mat_idx, cur);
                 }
+                notify_frame_needed();
+            }
+        };
+        let cb_tint: Option<Viewport3DMaterialCallback> = on_material_change.clone();
+        let world_tint: Option<Rc<RefCell<World3D>>> = world_opt.clone();
+        let on_cycle_tint = move |_: &UiEvent| {
+            let _: bool = selected_material.set_if_changed(Some(mat_idx));
+            if let Some(mut cur) = mat_state.try_get_untracked() {
+                let next_i: usize = (tint_cursor.get() + 1) % VIEWPORT3D_BASE_COLOR_PRESETS.len();
+                tint_cursor.set(next_i);
+                let _: &mut EuvViewport3DMaterialItem =
+                    cur.set_base_color(VIEWPORT3D_BASE_COLOR_PRESETS[next_i]);
+                let _: bool = mat_state.set(cur.clone());
+                apply_material_item_to_world(&world_tint, mat_idx, &cur);
+                if let Some(cb) = cb_tint.as_ref() {
+                    cb(mat_idx, cur);
+                }
+                notify_frame_needed();
+            }
+        };
+        let cb_coat: Option<Viewport3DMaterialCallback> = on_material_change.clone();
+        let world_coat: Option<Rc<RefCell<World3D>>> = world_opt.clone();
+        let on_coat_inc = move |_: &UiEvent| {
+            let _: bool = selected_material.set_if_changed(Some(mat_idx));
+            if let Some(mut cur) = mat_state.try_get_untracked() {
+                let next: f32 = if cur.get_clearcoat() >= 0.95 {
+                    0.0
+                } else {
+                    (cur.get_clearcoat() + 0.25).min(1.0)
+                };
+                let _: &mut EuvViewport3DMaterialItem = cur.set_clearcoat(next);
+                let _: bool = mat_state.set(cur.clone());
+                apply_material_item_to_world(&world_coat, mat_idx, &cur);
+                if let Some(cb) = cb_coat.as_ref() {
+                    cb(mat_idx, cur);
+                }
+                notify_frame_needed();
+            }
+        };
+        let cb_glow: Option<Viewport3DMaterialCallback> = on_material_change.clone();
+        let world_glow: Option<Rc<RefCell<World3D>>> = world_opt.clone();
+        let on_glow_inc = move |_: &UiEvent| {
+            let _: bool = selected_material.set_if_changed(Some(mat_idx));
+            if let Some(mut cur) = mat_state.try_get_untracked() {
+                let next: f32 = if cur.get_emissive_strength() >= 2.5 {
+                    0.0
+                } else {
+                    cur.get_emissive_strength() + 0.5
+                };
+                let _: &mut EuvViewport3DMaterialItem = cur.set_emissive_strength(next);
+                let _: bool = mat_state.set(cur.clone());
+                apply_material_item_to_world(&world_glow, mat_idx, &cur);
+                if let Some(cb) = cb_glow.as_ref() {
+                    cb(mat_idx, cur);
+                }
+                notify_frame_needed();
             }
         };
         let card_style: Style = style! {
@@ -1124,6 +1941,29 @@ fn mount_viewport3d_materials_pane(
                         on_click: on_metal_inc
                     }
                 }
+                EuvActionRow {
+                    EuvButton {
+                        label: VIEWPORT3D_MAT_BASE_CYCLE.to_string()
+                        tokens: live
+                        outline()
+                        small()
+                        on_click: on_cycle_tint
+                    }
+                    EuvButton {
+                        label: VIEWPORT3D_MAT_COAT_INC.to_string()
+                        tokens: live
+                        outline()
+                        small()
+                        on_click: on_coat_inc
+                    }
+                    EuvButton {
+                        label: VIEWPORT3D_MAT_EMISSIVE_INC.to_string()
+                        tokens: live
+                        outline()
+                        small()
+                        on_click: on_glow_inc
+                    }
+                }
             }
         };
         cards.push(card_node);
@@ -1138,22 +1978,28 @@ fn mount_viewport3d_materials_pane(
     }
 }
 
-/// Mounts the Camera inspector pane displaying live orbit/FOV coordinates and one-click Blender preset views.
+/// Mounts the Camera & Debug Shading inspector pane displaying live orbit/FOV coordinates, multi-camera switcher, navigation mode, debug shading modes, and one-click Blender preset views.
 ///
 /// # Arguments
 ///
-/// - `Signal<EuvViewport3DInspectorTab>` - Active inspector tab signal.
-/// - `Signal<EuvViewport3DCameraState>` - Shared reactive camera state signal.
-/// - `ThemeTokens` - Base theme tokens.
+/// - `&Viewport3DInspectorSpec` - Bundled inspector signals, live world, scene summary, callbacks, and theme tokens.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted Camera pane node handle.
-fn mount_viewport3d_camera_pane(
-    active_tab: Signal<EuvViewport3DInspectorTab>,
-    camera_sig: Signal<EuvViewport3DCameraState>,
-    base_tokens: ThemeTokens,
-) -> NodeId {
+fn mount_viewport3d_camera_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
+    let Viewport3DInspectorSpec {
+        active_tab,
+        camera: camera_sig,
+        active_camera: active_camera_sig,
+        debug_view: debug_view_sig,
+        scene_summary,
+        world: world_opt,
+        on_camera_switch,
+        on_debug_view_change,
+        tokens: base_tokens,
+        ..
+    } = spec.clone();
     let pane_style = move || -> Style {
         let visible: bool = active_tab.get() == EuvViewport3DInspectorTab::Camera;
         let display_mode: Display = if visible {
@@ -1177,32 +2023,149 @@ fn mount_viewport3d_camera_pane(
         FontFamily::Monospace
         TextColor(palette.get_muted_foreground())
     };
+    let heading_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(11.5)
+        FontWeight::SemiBold
+        TextColor(palette.get_foreground())
+    };
     let on_reset = move |_: &UiEvent| {
         let mut cam: EuvViewport3DCameraState = camera_sig.get_untracked();
         cam.apply_preset_reset();
         let _: bool = camera_sig.set(cam);
+        let _: bool = active_camera_sig.set_if_changed(None);
     };
     let on_top = move |_: &UiEvent| {
         let mut cam: EuvViewport3DCameraState = camera_sig.get_untracked();
         cam.apply_preset_top();
         let _: bool = camera_sig.set(cam);
+        let _: bool = active_camera_sig.set_if_changed(None);
     };
     let on_front = move |_: &UiEvent| {
         let mut cam: EuvViewport3DCameraState = camera_sig.get_untracked();
         cam.apply_preset_front();
         let _: bool = camera_sig.set(cam);
+        let _: bool = active_camera_sig.set_if_changed(None);
     };
     let on_side = move |_: &UiEvent| {
         let mut cam: EuvViewport3DCameraState = camera_sig.get_untracked();
         cam.apply_preset_side();
         let _: bool = camera_sig.set(cam);
+        let _: bool = active_camera_sig.set_if_changed(None);
     };
+    let on_nav_orbit = move |_: &UiEvent| {
+        let mut cam: EuvViewport3DCameraState = camera_sig.get_untracked();
+        let _: &mut EuvViewport3DCameraState =
+            cam.set_navigation_mode(EuvViewport3DNavigationMode::Orbit);
+        let _: bool = camera_sig.set(cam);
+    };
+    let on_nav_pan = move |_: &UiEvent| {
+        let mut cam: EuvViewport3DCameraState = camera_sig.get_untracked();
+        let _: &mut EuvViewport3DCameraState =
+            cam.set_navigation_mode(EuvViewport3DNavigationMode::Pan);
+        let _: bool = camera_sig.set(cam);
+    };
+    let world_orb: Option<Rc<RefCell<World3D>>> = world_opt.clone();
+    let cb_orb: Option<Viewport3DCameraSwitchCallback> = on_camera_switch.clone();
+    let on_cam_orbit = move |_: &UiEvent| {
+        let _: bool = active_camera_sig.set_if_changed(None);
+        if let Some(world_rc) = world_orb.as_ref()
+            && let Ok(mut world_guard) = world_rc.try_borrow_mut()
+        {
+            let _: bool = world_guard.set_active_scene_camera(None);
+        }
+        if let Some(cb) = cb_orb.as_ref() {
+            cb(None);
+        }
+        notify_frame_needed();
+    };
+    let cam_names: Vec<String> = scene_summary
+        .and_then(|sig: Signal<EuvViewport3DSceneSummary>| sig.try_get_untracked())
+        .map(|summary: EuvViewport3DSceneSummary| summary.get_cameras().clone())
+        .unwrap_or_default();
+    let mut cam_buttons: Vec<NodeId> = Vec::with_capacity(cam_names.len() + 1);
+    cam_buttons.push(view! {
+        EuvButton {
+            label: VIEWPORT3D_CAM_ORBIT.to_string()
+            tokens: live
+            outline()
+            small()
+            on_click: on_cam_orbit
+        }
+    });
+    for (cam_idx, cam_name) in cam_names.into_iter().enumerate() {
+        let world_c: Option<Rc<RefCell<World3D>>> = world_opt.clone();
+        let cb_c: Option<Viewport3DCameraSwitchCallback> = on_camera_switch.clone();
+        let on_cam_pick = move |_: &UiEvent| {
+            let _: bool = active_camera_sig.set_if_changed(Some(cam_idx));
+            if let Some(world_rc) = world_c.as_ref()
+                && let Ok(mut world_guard) = world_rc.try_borrow_mut()
+            {
+                let _: bool = world_guard.set_active_scene_camera(Some(cam_idx));
+            }
+            if let Some(cb) = cb_c.as_ref() {
+                cb(Some(cam_idx));
+            }
+            notify_frame_needed();
+        };
+        cam_buttons.push(view! {
+            EuvButton {
+                label: cam_name
+                tokens: live
+                outline()
+                small()
+                on_click: on_cam_pick
+            }
+        });
+    }
+    let debug_modes: [EuvViewport3DDebugView; 4] = [
+        EuvViewport3DDebugView::LitPbr,
+        EuvViewport3DDebugView::Meshlets,
+        EuvViewport3DDebugView::LodHeatmap,
+        EuvViewport3DDebugView::MipResidency,
+    ];
+    let mut debug_buttons: Vec<NodeId> = Vec::with_capacity(debug_modes.len());
+    for mode_item in debug_modes {
+        let cb_dbg: Option<Viewport3DDebugViewCallback> = on_debug_view_change.clone();
+        let on_dbg_click = move |_: &UiEvent| {
+            let _: bool = debug_view_sig.set_if_changed(mode_item);
+            if let Some(cb) = cb_dbg.as_ref() {
+                cb(mode_item);
+            }
+            notify_frame_needed();
+        };
+        debug_buttons.push(view! {
+            EuvButton {
+                label: mode_item.label().to_string()
+                tokens: live
+                outline()
+                small()
+                on_click: on_dbg_click
+            }
+        });
+    }
     view! {
         column {
             bind_style: pane_style
             text {
                 style: readout_style
                 { readout_text }
+            }
+            EuvActionRow {
+                EuvButton {
+                    label: VIEWPORT3D_NAV_ORBIT.to_string()
+                    tokens: live
+                    outline()
+                    small()
+                    on_click: on_nav_orbit
+                }
+                EuvButton {
+                    label: VIEWPORT3D_NAV_PAN.to_string()
+                    tokens: live
+                    outline()
+                    small()
+                    on_click: on_nav_pan
+                }
             }
             EuvActionRow {
                 EuvButton {
@@ -1236,17 +2199,36 @@ fn mount_viewport3d_camera_pane(
                     on_click: on_side
                 }
             }
+            text {
+                style: heading_style
+                { VIEWPORT3D_CAMERAS_HEADING }
+            }
+            EuvActionRow {
+                for cam_btn in cam_buttons {
+                    { cam_btn }
+                }
+            }
+            text {
+                style: heading_style
+                { VIEWPORT3D_DEBUG_HEADING }
+            }
+            EuvActionRow {
+                for dbg_btn in debug_buttons {
+                    { dbg_btn }
+                }
+            }
         }
     }
 }
 
-/// Mounts the Blender Live-Link inspector pane displaying endpoint URL, sync counters, and Connect/Disconnect toggle.
+/// Mounts the Blender Live-Link inspector pane displaying endpoint URL, sync counters, Connect/Disconnect toggle, and SSE Reload trigger.
 ///
 /// # Arguments
 ///
 /// - `Signal<EuvViewport3DInspectorTab>` - Active inspector tab signal.
 /// - `Option<Signal<EuvViewport3DLiveLinkState>>` - Optional Live-Link telemetry signal.
 /// - `Option<Viewport3DLiveLinkCallback>` - Optional connect/disconnect toggle callback.
+/// - `Option<Viewport3DLiveLinkReloadCallback>` - Optional immediate SSE reload trigger callback.
 /// - `ThemeTokens` - Base theme tokens.
 ///
 /// # Returns
@@ -1256,6 +2238,7 @@ fn mount_viewport3d_live_link_pane(
     active_tab: Signal<EuvViewport3DInspectorTab>,
     live_link: Option<Signal<EuvViewport3DLiveLinkState>>,
     on_live_link_toggle: Option<Viewport3DLiveLinkCallback>,
+    on_live_link_reload: Option<Viewport3DLiveLinkReloadCallback>,
     base_tokens: ThemeTokens,
 ) -> NodeId {
     let pane_style = move || -> Style {
@@ -1310,6 +2293,21 @@ fn mount_viewport3d_live_link_pane(
             cb(next_connect);
         }
     };
+    let on_reload = move |_: &UiEvent| {
+        let mut cur: EuvViewport3DLiveLinkState = link_sig.get_untracked();
+        let next_seq: u64 = cur.get_last_seq().saturating_add(1);
+        let next_deltas: u64 = cur.get_delta_count().saturating_add(1);
+        let _: &mut EuvViewport3DLiveLinkState = cur
+            .set_status(EuvViewport3DLiveLinkStatus::Syncing)
+            .set_last_seq(next_seq)
+            .set_delta_count(next_deltas)
+            .set_last_message(VIEWPORT3D_STATUS_RELOAD_MSG.to_string());
+        let _: bool = link_sig.set(cur);
+        if let Some(cb) = on_live_link_reload.as_ref() {
+            cb();
+        }
+        notify_frame_needed();
+    };
     let initial_connected: bool = matches!(
         link_sig.get_untracked().get_status(),
         EuvViewport3DLiveLinkStatus::Connected
@@ -1334,6 +2332,14 @@ fn mount_viewport3d_live_link_pane(
                 fill: true
                 small()
                 on_click: on_toggle
+            }
+            EuvButton {
+                label: VIEWPORT3D_LINK_RELOAD.to_string()
+                tokens: live
+                outline()
+                fill: true
+                small()
+                on_click: on_reload
             }
         }
     }

@@ -250,6 +250,30 @@ pub(crate) const WIN32_HLSL_ENTRY_MESH3D_VS: &str = "Mesh3dVS\0";
 /// Null-terminated HLSL instanced 3D PBR mesh pixel entry point.
 pub(crate) const WIN32_HLSL_ENTRY_MESH3D_PS: &str = "Mesh3dPS\0";
 
+/// HLSL vertex shader entry point name for `DirectGpuScenePass::PbrScene` sky dome.
+pub(crate) const WIN32_HLSL_ENTRY_PBR_SKY_VS: &str = "PbrSkyVS\0";
+
+/// HLSL pixel shader entry point name for `DirectGpuScenePass::PbrScene` sky dome.
+pub(crate) const WIN32_HLSL_ENTRY_PBR_SKY_PS: &str = "PbrSkyPS\0";
+
+/// HLSL vertex shader entry point name for `DirectGpuScenePass::PbrScene` quantized PBR meshes.
+pub(crate) const WIN32_HLSL_ENTRY_PBR_SCENE_VS: &str = "PbrSceneVS\0";
+
+/// HLSL pixel shader entry point name for `DirectGpuScenePass::PbrScene` Principled BSDF shading.
+pub(crate) const WIN32_HLSL_ENTRY_PBR_SCENE_PS: &str = "PbrScenePS\0";
+
+/// Persistent DXBC disk cache filename prefix.
+pub(crate) const WIN32_DXBC_CACHE_PREFIX: &str = "euv_d3d11_pbr_";
+
+/// Persistent DXBC disk cache filename suffix.
+pub(crate) const WIN32_DXBC_CACHE_SUFFIX: &str = ".dxbc";
+
+/// Four-byte DXBC bytecode container signature validating cached D3D11 shaders on disk.
+pub(crate) const WIN32_DXBC_MAGIC: [u8; 4] = *b"DXBC";
+
+/// `D3D11_TEXTURE_ADDRESS_WRAP` (`1`) for tiled PBR UV sampling.
+pub(crate) const D3D11_TEXTURE_ADDRESS_WRAP: u32 = 1;
+
 /// `DXGI_FORMAT_D24_UNORM_S8_UINT` (`45`) for 3D offscreen depth-stencil buffers.
 pub(crate) const DXGI_FORMAT_D24_UNORM_S8_UINT: u32 = 45;
 

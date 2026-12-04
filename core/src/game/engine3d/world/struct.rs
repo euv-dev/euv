@@ -346,6 +346,11 @@ pub struct World3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) gpu_pass_scratch: World3dGpuPassScratch,
+    /// Persistent quantized geometry cache, batcher scratch, and progressive mip upload watermark reused by `build_gpu_pbr_scene_pass_into`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) pbr_pass_scratch: World3dPbrPassScratch,
 }
 
 /// Persistent flat scratch buffers reused by `World3D::build_gpu_scene_pass_into` for zero-allocation O(N) instanced batch building.
@@ -363,4 +368,34 @@ pub(crate) struct World3dGpuPassScratch {
     pub(crate) mesh_cursors: Vec<u32>,
     /// Flat single-allocation gather buffer holding visible `(mesh_id, instance)` pairs before O(N) counting-sort scatter.
     pub(crate) visible_scratch: Vec<(u32, GpuWorld3dInstance)>,
+}
+
+/// Per-LOD quantized index range and quantization bounds cached inside `World3dPbrPassScratch`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CachedPbrLodRange {
+    /// Starting index inside `GpuPbrMeshBuffer::indices`.
+    pub(crate) index_start: u32,
+    /// Number of triangle indices in this LOD level.
+    pub(crate) index_count: u32,
+    /// Local quantization AABB minimum `[min_x, min_y, min_z, 0.0]`.
+    pub(crate) bounds_min: [f32; 4],
+    /// Local quantization AABB extent `[ext_x, ext_y, ext_z, 0.0]`.
+    pub(crate) bounds_extent: [f32; 4],
+    /// Whether this LOD level contains morph target deltas.
+    pub(crate) has_morphs: bool,
+}
+
+/// Persistent quantized mesh cache and reusable sorting scratch enabling zero-allocation `World3D::build_gpu_pbr_scene_pass_into`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct World3dPbrPassScratch {
+    /// Cached `Arc`-shared 24-byte quantized geometry buffer rebuilt only when `mesh_library` changes.
+    pub(crate) cached_mesh_buffer: Arc<GpuPbrMeshBuffer>,
+    /// Structural fingerprint `(mesh_count, total_vertices, total_indices)` detecting mesh library mutations.
+    pub(crate) cached_signature: (usize, usize, usize),
+    /// Cached `LOD0..LOD3` index ranges and quantization bounds indexed by `mesh_id`.
+    pub(crate) cached_lod_ranges: Vec<[CachedPbrLodRange; 4]>,
+    /// Reusable 64-bit sort and hardware instancing coalescer arena.
+    pub(crate) batcher: GpuPbrBatcherScratch3D,
+    /// Lowest uploaded mipmap level (`0 = FullRes`, `u8::MAX = Unloaded`) per `World3D::textures` slot.
+    pub(crate) uploaded_texture_min_mip: Vec<u8>,
 }

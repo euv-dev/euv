@@ -1,4 +1,5 @@
 mod automation;
+mod blender_studio;
 mod charts;
 mod common;
 mod controls;
@@ -25,9 +26,10 @@ mod water;
 mod window;
 
 pub use {
-    automation::*, charts::*, controls::*, data::*, display::*, dynamic::*, forms::*, game::*,
-    game3d::*, lab::*, markdown::*, media::*, mermaid::*, overlays::*, overview::*, reactive::*,
-    render::*, settings::*, shell::*, stress::*, system::*, themes::*, water::*, window::*,
+    automation::*, blender_studio::*, charts::*, controls::*, data::*, display::*, dynamic::*,
+    forms::*, game::*, game3d::*, lab::*, markdown::*, media::*, mermaid::*, overlays::*,
+    overview::*, reactive::*, render::*, settings::*, shell::*, stress::*, system::*, themes::*,
+    water::*, window::*,
 };
 
 pub(crate) use common::*;

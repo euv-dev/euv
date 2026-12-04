@@ -477,6 +477,7 @@ fn execute_blender_action(action: &BlenderAction) -> io::Result<String> {
         BlenderAction::Import {
             input,
             out,
+            use_blender_cli,
             blender_bin,
             bake,
             lods,
@@ -493,6 +494,7 @@ fn execute_blender_action(action: &BlenderAction) -> io::Result<String> {
             let _: &mut BlenderImportConfig = cfg
                 .set_input(input.clone())
                 .set_out_dir(out.clone())
+                .set_use_blender_cli(*use_blender_cli)
                 .set_blender_bin(blender_bin.clone())
                 .set_bake(*bake)
                 .set_lods(*lods)
@@ -515,6 +517,7 @@ fn execute_blender_action(action: &BlenderAction) -> io::Result<String> {
         BlenderAction::Bake {
             input,
             out,
+            use_blender_cli,
             blender_bin,
             lods,
             meshlets,
@@ -530,6 +533,7 @@ fn execute_blender_action(action: &BlenderAction) -> io::Result<String> {
             let _: &mut BlenderBakeConfig = cfg
                 .set_input(input.clone())
                 .set_out_file(out.clone())
+                .set_use_blender_cli(*use_blender_cli)
                 .set_blender_bin(blender_bin.clone())
                 .set_lods(*lods)
                 .set_build_meshlets(build_meshlets)
@@ -552,11 +556,87 @@ fn execute_blender_action(action: &BlenderAction) -> io::Result<String> {
                 ))
             }
         }
+        BlenderAction::Cook {
+            input,
+            output,
+            use_blender_cli,
+            blender_bin,
+            lods,
+            meshlets,
+            no_meshlets,
+            bvh4,
+            no_bvh4,
+            plan,
+            json,
+        } => {
+            let build_meshlets: bool = *meshlets || !*no_meshlets;
+            let bake_bvh4: bool = *bvh4 || !*no_bvh4;
+            let mut cfg: BlenderCookConfig = BlenderCookConfig::default();
+            let _: &mut BlenderCookConfig = cfg
+                .set_input(input.clone())
+                .set_out_file(output.clone())
+                .set_use_blender_cli(*use_blender_cli)
+                .set_blender_bin(blender_bin.clone())
+                .set_lods(*lods)
+                .set_build_meshlets(build_meshlets)
+                .set_bake_bvh4(bake_bvh4)
+                .set_plan(*plan);
+            let report: BlenderCookReport = cook_blender_asset(&cfg)?;
+            if *json || *plan {
+                serialize_json(&report)
+            } else {
+                Ok(format!(
+                    "Cooked {} -> {} (v{}, {} bytes, mip_tails={} bytes, lods={}, meshlets={}, bvh4={}, crc32=0x{:08x}, {} ms)\n",
+                    report.get_input_path(),
+                    report.get_out_file(),
+                    report.get_format_version(),
+                    report.get_output_bytes(),
+                    report.get_mip_tail_bytes(),
+                    report.get_lod_levels(),
+                    report.get_meshlets_enabled(),
+                    report.get_bvh4_enabled(),
+                    report.get_content_crc32(),
+                    report.get_elapsed_ms(),
+                ))
+            }
+        }
+        BlenderAction::Pack {
+            inputs,
+            output,
+            use_blender_cli,
+            blender_bin,
+            lods,
+            compress,
+            json,
+        } => {
+            let mut cfg: BlenderPackConfig = BlenderPackConfig::default();
+            let _: &mut BlenderPackConfig = cfg
+                .set_inputs(inputs.clone())
+                .set_out_file(output.clone())
+                .set_use_blender_cli(*use_blender_cli)
+                .set_blender_bin(blender_bin.clone())
+                .set_lods(*lods)
+                .set_compress(*compress);
+            let report: BlenderPackReport = pack_blender_bundle(&cfg)?;
+            if *json {
+                serialize_json(&report)
+            } else {
+                Ok(format!(
+                    "Packed {} entries -> {} ({} bytes, mip_tail_superblock={} bytes, {} ms)\n",
+                    report.get_entry_count(),
+                    report.get_out_file(),
+                    report.get_output_bytes(),
+                    report.get_mip_tail_superblock_bytes(),
+                    report.get_elapsed_ms(),
+                ))
+            }
+        }
         BlenderAction::Watch {
             path,
             out,
             host,
             port,
+            use_blender_cli,
             blender_bin,
             poll_ms,
             lods,
@@ -569,6 +649,7 @@ fn execute_blender_action(action: &BlenderAction) -> io::Result<String> {
                 .set_out_dir(out.clone())
                 .set_host(host.clone())
                 .set_port(*port)
+                .set_use_blender_cli(*use_blender_cli)
                 .set_blender_bin(blender_bin.clone())
                 .set_poll_ms(*poll_ms)
                 .set_lods(*lods)

@@ -19,6 +19,12 @@ pub const DESKTOP_ICON_LINUX: &str = "euv.png";
 /// Linux desktop icon pixel dimension.
 pub const DESKTOP_ICON_LINUX_SIZE: u32 = 512;
 
+/// Linux FreeDesktop entry filename staged alongside hicolor PNG icons.
+pub(crate) const DESKTOP_LINUX_ENTRY_FILE: &str = "euv.desktop";
+
+/// Linux FreeDesktop `.desktop` entry referencing the hicolor `euv` application icon theme.
+pub(crate) const DESKTOP_LINUX_ENTRY_BODY: &str = "[Desktop Entry]\nType=Application\nName=Euv Studio\nComment=Cross-platform native Rust UI showcase\nExec=euv-example\nIcon=euv\nTerminal=false\nCategories=Development;Graphics;\n";
+
 /// Platform label for macOS desktop bundles.
 pub(crate) const DESKTOP_LABEL_MACOS: &str = "macos";
 

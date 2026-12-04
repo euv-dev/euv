@@ -355,3 +355,28 @@ pub(crate) const SOURCE_LABEL_NOT_FOUND: &str = "not-found";
 
 /// Key identifying the `mtllib` directive in Wavefront `.obj` files.
 pub(crate) const OBJ_DIRECTIVE_MTLLIB: &str = "mtllib ";
+
+/// Lowercase label for `.euv3d` v2 `QuantizedVertices` section.
+pub(crate) const SECTION_LABEL_QUANTIZED_VERTICES: &str = "quantized_vertices";
+
+/// Lowercase label for `.euv3d` v2 `QuantizedSkinInfluences` section.
+pub(crate) const SECTION_LABEL_QUANTIZED_SKINS: &str = "quantized_skin_influences";
+
+/// Lowercase label for `.euv3d` v2 `QuantizedMeshlets` section.
+pub(crate) const SECTION_LABEL_QUANTIZED_MESHLETS: &str = "quantized_meshlets";
+
+/// Lowercase label for `.euv3d` v2 `TextureMipTails` section.
+pub(crate) const SECTION_LABEL_TEXTURE_MIP_TAILS: &str = "texture_mip_tails";
+
+/// Lowercase label for `.euv3d` v2 `TextureMipHigh` section.
+pub(crate) const SECTION_LABEL_TEXTURE_MIP_HIGH: &str = "texture_mip_high";
+
+/// Planned command label emitted when `.blend` files are parsed natively in pure Rust.
+pub(crate) const BLENDER_NATIVE_PLAN_CMD: &str = "native:parse_blend_bytes";
+
+/// Suffix appended to virtual `.euvpak` mip-tail superblock entry paths.
+pub(crate) const BLENDER_PACK_MIP_TAIL_SUFFIX: &str = ".miptails";
+
+/// Error returned when `euv blender pack` is invoked with zero input files.
+pub(crate) const ERR_BLENDER_PACK_NO_INPUTS: &str =
+    "At least one input asset path is required for `euv blender pack`";

@@ -259,3 +259,181 @@ fn viewport3d_studio_mode_renders_collapsible_inspector_and_scene_summary() {
         "Syncing"
     );
 }
+
+#[test]
+fn viewport3d_emits_hardware_pbr_scene_pass_and_falls_back_to_cpu_on_software() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut world: World3D = World3D::default();
+    let mesh: Mesh3D = Mesh3D::box_mesh("TestCube", 1.5, 1.5, 1.5, false, PbrMaterial::default());
+    let mesh_id: usize = world.register_mesh(MeshLodChain::from_mesh(mesh));
+    let desc: SpawnObjectDesc = SpawnObjectDesc::new("HeroCube", mesh_id).with_transform(
+        Transform3D::new(Vec3::new(0.0, 0.5, 0.0), 0.0, Vec3::new(1.0, 1.0, 1.0)),
+    );
+    let _: usize = world.spawn_with(&desc);
+    let world_rc: Rc<RefCell<World3D>> = Rc::new(RefCell::new(world));
+    let renderer_rc: Rc<RefCell<Option<Box<Renderer3D>>>> = Rc::new(RefCell::new(None));
+    let belt_rc: Rc<RefCell<GpuUploadBelt>> = Rc::new(RefCell::new(GpuUploadBelt::default()));
+    let stats_cell: Rc<Cell<GpuPbrCullStats>> = Rc::new(Cell::new(GpuPbrCullStats::default()));
+    let cam: EuvViewport3DCameraState = EuvViewport3DCameraState::default();
+    let bounds: Rect = Rect::new(0.0, 0.0, 640.0, 360.0);
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Medium);
+
+    let mut gpu_list: DisplayList = DisplayList::default();
+    gpu_list.set_direct_gpu_scene_enabled(true);
+    gpu_list.set_scale_factor(2.0);
+    render_viewport3d_world_frame(
+        &world_rc,
+        &renderer_rc,
+        &belt_rc,
+        cam,
+        EuvViewport3DFrameOptions::new(None, EuvViewport3DDebugView::Meshlets, Some(0), quality),
+        (bounds, tokens, Some(&stats_cell)),
+        &mut gpu_list,
+    );
+    let pass_opt: Option<DirectGpuScenePass> = gpu_list.gpu_scene_pass_clone();
+    match pass_opt {
+        Some(DirectGpuScenePass::PbrScene(pbr_pass)) => {
+            assert_eq!(pbr_pass.get_debug_view_mode(), 1);
+            assert_eq!(pbr_pass.get_target_width(), 1280);
+            assert_eq!(pbr_pass.get_target_height(), 720);
+        }
+        other => panic!("expected DirectGpuScenePass::PbrScene, got {other:?}"),
+    }
+    let has_external: bool = gpu_list
+        .get_commands()
+        .iter()
+        .any(|cmd: &DrawCommand| matches!(cmd, DrawCommand::ExternalSurface { .. }));
+    let has_image: bool = gpu_list
+        .get_commands()
+        .iter()
+        .any(|cmd: &DrawCommand| matches!(cmd, DrawCommand::Image { .. }));
+    assert!(has_external);
+    assert!(!has_image);
+
+    let mut cpu_list: DisplayList = DisplayList::default();
+    cpu_list.set_direct_gpu_scene_enabled(false);
+    render_viewport3d_world_frame(
+        &world_rc,
+        &renderer_rc,
+        &belt_rc,
+        cam,
+        EuvViewport3DFrameOptions::new(None, EuvViewport3DDebugView::LitPbr, None, quality),
+        (bounds, tokens, None),
+        &mut cpu_list,
+    );
+    assert!(cpu_list.gpu_scene_pass_clone().is_none());
+    let cpu_has_image: bool = cpu_list
+        .get_commands()
+        .iter()
+        .any(|cmd: &DrawCommand| matches!(cmd, DrawCommand::Image { .. }));
+    let cpu_has_external: bool = cpu_list
+        .get_commands()
+        .iter()
+        .any(|cmd: &DrawCommand| matches!(cmd, DrawCommand::ExternalSurface { .. }));
+    assert!(cpu_has_image);
+    assert!(!cpu_has_external);
+}
+
+#[test]
+fn viewport3d_raycast_click_to_pick_debug_views_and_theme_switch_work() {
+    reset_reactive_runtime();
+    let mut world: World3D = World3D::default();
+    let mesh: Mesh3D = Mesh3D::box_mesh("PickCube", 2.2, 2.2, 2.2, false, PbrMaterial::default());
+    let mesh_id: usize = world.register_mesh(MeshLodChain::from_mesh(mesh));
+    let desc: SpawnObjectDesc = SpawnObjectDesc::new("PickTarget", mesh_id).with_transform(
+        Transform3D::new(Vec3::new(0.0, 0.5, 0.0), 0.0, Vec3::new(1.0, 1.0, 1.0)),
+    );
+    let _: usize = world.spawn_with(&desc);
+    let world_rc: Rc<RefCell<World3D>> = Rc::new(RefCell::new(world));
+    let picked_sig: Signal<Option<ScenePickHit3D>> = Signal::new(None);
+    let debug_sig: Signal<EuvViewport3DDebugView> = Signal::new(EuvViewport3DDebugView::LitPbr);
+    let active_tab: Signal<EuvViewport3DInspectorTab> =
+        Signal::new(EuvViewport3DInspectorTab::Scene);
+    let pick_events: Rc<RefCell<Vec<Option<ScenePickHit3D>>>> = Rc::new(RefCell::new(Vec::new()));
+    let pick_hook: Rc<RefCell<Vec<Option<ScenePickHit3D>>>> = Rc::clone(&pick_events);
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let tokens: ThemeTokens = untracked(|| theme.get_tokens().get());
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(1024, 680).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let root_id: NodeId = app.mount(|| {
+        provide_theme(theme.clone());
+        let on_pick_cb = move |hit: Option<ScenePickHit3D>| {
+            if let Ok(mut guard) = pick_hook.try_borrow_mut() {
+                guard.push(hit);
+            }
+        };
+        view! {
+            EuvViewport3D {
+                title: "Raycast Studio".to_string()
+                studio()
+                active_tab: active_tab
+                debug_view: debug_sig
+                picked_hit: picked_sig
+                world: Some(Rc::clone(&world_rc))
+                on_pick: on_pick_cb
+                tokens: tokens
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let canvas_center: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let c_id: NodeId =
+                find_first_node_with_hint(tree, root_id, "euv-viewport3d-canvas").unwrap();
+            let b: Rect = tree
+                .get_node(c_id)
+                .map(|node: &SceneNode| node.get_layout_box().get_bounds())
+                .unwrap_or_default();
+            Point::new(
+                b.get_x() + b.get_width() * 0.5,
+                b.get_y() + b.get_height() * 0.5,
+            )
+        },
+        Point::default(),
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    let click_ev: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        canvas_center,
+        PointerButton::Primary,
+        1.0,
+        Modifiers::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, click_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, click_ev));
+    let _: FrameStats = app.step_frame().unwrap();
+    let hit: ScenePickHit3D = picked_sig
+        .get_untracked()
+        .expect("center click must hit cube");
+    assert_eq!(hit.get_object_index(), 0);
+    assert_eq!(pick_events.borrow().len(), 1);
+    assert!(pick_events.borrow()[0].is_some());
+    for mode in [
+        EuvViewport3DDebugView::LitPbr,
+        EuvViewport3DDebugView::Meshlets,
+        EuvViewport3DDebugView::LodHeatmap,
+        EuvViewport3DDebugView::MipResidency,
+    ] {
+        let _: bool = debug_sig.set(mode);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(debug_sig.get_untracked().as_u8(), mode as u8);
+    }
+    for next_tab in [
+        EuvViewport3DInspectorTab::Animation,
+        EuvViewport3DInspectorTab::Materials,
+        EuvViewport3DInspectorTab::Camera,
+        EuvViewport3DInspectorTab::LiveLink,
+        EuvViewport3DInspectorTab::Scene,
+    ] {
+        let _: bool = active_tab.set(next_tab);
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    let _: bool = theme.get_mode().set_if_changed(ThemeMode::Dark);
+    let dark_stats: FrameStats = app.step_frame().unwrap();
+    assert_ne!(dark_stats.get_frame_hash(), 0);
+}

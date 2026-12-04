@@ -43,6 +43,46 @@ fn codecs_round_trip_crc32_adler32_deflate_zlib_and_gzip() {
     assert_eq!(gzip_decompress(&gzip_rand).unwrap(), pseudo_random);
 }
 
+fn compute_laplacian_sharpness(image: &RgbaImage) -> f64 {
+    let w: usize = image.get_width() as usize;
+    let h: usize = image.get_height() as usize;
+    let px: &[u8] = image.get_pixels();
+    let mut luma: Vec<f64> = vec![0.0; w * h];
+    let mut idx: usize = 0;
+    while idx < w * h {
+        let off: usize = idx * 4;
+        let a: f64 = f64::from(px[off + 3]) / 255.0;
+        luma[idx] = (0.299 * f64::from(px[off])
+            + 0.587 * f64::from(px[off + 1])
+            + 0.114 * f64::from(px[off + 2]))
+            * a;
+        idx += 1;
+    }
+    let mut acc: f64 = 0.0;
+    let mut count: usize = 0;
+    let mut y: usize = 1;
+    while y + 1 < h {
+        let mut x: usize = 1;
+        while x + 1 < w {
+            let center: f64 = luma[y * w + x];
+            let lap: f64 = 4.0 * center
+                - luma[(y - 1) * w + x]
+                - luma[(y + 1) * w + x]
+                - luma[y * w + x - 1]
+                - luma[y * w + x + 1];
+            acc += lap.abs();
+            count += 1;
+            x += 1;
+        }
+        y += 1;
+    }
+    if count == 0 {
+        0.0
+    } else {
+        acc / (count as f64)
+    }
+}
+
 #[test]
 fn icon_brand_png_ico_and_icns_round_trip_and_headers() {
     let brand_png: Vec<u8> = default_brand_logo_png_bytes().unwrap();
@@ -51,15 +91,28 @@ fn icon_brand_png_ico_and_icns_round_trip_and_headers() {
         &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]
     );
     let decoded: RgbaImage = decode_png_rgba(&brand_png).unwrap();
-    assert_eq!(decoded.get_width(), 96);
-    assert_eq!(decoded.get_height(), 96);
-    assert_eq!(decoded.get_pixels().len(), 96 * 96 * 4);
+    assert_eq!(decoded.get_width(), 1024);
+    assert_eq!(decoded.get_height(), 1024);
+    assert_eq!(decoded.get_pixels().len(), 1024 * 1024 * 4);
     assert!(
         decoded
             .get_pixels()
             .iter()
             .any(|byte_val: &u8| *byte_val > 0)
     );
+    let hd_256: RgbaImage = resize_rgba(&decoded, 256, 256);
+    let blurry_96: RgbaImage = resize_rgba(&decoded, 96, 96);
+    let upscaled_blur_256: RgbaImage = resize_rgba(&blurry_96, 256, 256);
+    let hd_sharpness: f64 = compute_laplacian_sharpness(&hd_256);
+    let blur_sharpness: f64 = compute_laplacian_sharpness(&upscaled_blur_256);
+    assert!(hd_sharpness > blur_sharpness * 1.45);
+    let uri_payload: &str = DEFAULT_BRAND_LOGO_DATA_URI
+        .strip_prefix(PNG_DATA_URI_PREFIX)
+        .unwrap();
+    let uri_png: Vec<u8> = decode_base64(uri_payload).unwrap();
+    let uri_img: RgbaImage = decode_png_rgba(&uri_png).unwrap();
+    assert_eq!(uri_img.get_width(), 192);
+    assert_eq!(uri_img.get_height(), 192);
     let small: RgbaImage = resize_rgba(&decoded, 48, 48);
     assert_eq!(small.get_width(), 48);
     assert_eq!(small.get_height(), 48);
@@ -74,11 +127,11 @@ fn icon_brand_png_ico_and_icns_round_trip_and_headers() {
     assert_eq!(large_back.get_width(), 180);
     assert_eq!(large_back.get_height(), 180);
     let ico_bytes: Vec<u8> = encode_ico_from_rgba(&decoded);
-    assert_eq!(&ico_bytes[0..6], &[0, 0, 1, 0, 6, 0]);
-    let expected_dims: [u8; 6] = [16, 32, 48, 64, 128, 0];
-    let expected_sizes: [u32; 6] = [16, 32, 48, 64, 128, 256];
+    assert_eq!(&ico_bytes[0..6], &[0, 0, 1, 0, 7, 0]);
+    let expected_dims: [u8; 7] = [16, 24, 32, 48, 64, 128, 0];
+    let expected_sizes: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
     let mut frame_idx: usize = 0;
-    while frame_idx < 6 {
+    while frame_idx < 7 {
         let dir_off: usize = 6 + frame_idx * 16;
         assert_eq!(ico_bytes[dir_off], expected_dims[frame_idx]);
         assert_eq!(ico_bytes[dir_off + 1], expected_dims[frame_idx]);
@@ -106,7 +159,7 @@ fn icon_brand_png_ico_and_icns_round_trip_and_headers() {
         u32::from_be_bytes([icns_bytes[4], icns_bytes[5], icns_bytes[6], icns_bytes[7]]) as usize;
     assert_eq!(total_len, icns_bytes.len());
     let mut cursor: usize = 8;
-    let mut found_tags: Vec<[u8; 4]> = Vec::new();
+    let mut found_chunks: Vec<([u8; 4], u32)> = Vec::new();
     while cursor < icns_bytes.len() {
         let tag: [u8; 4] = [
             icns_bytes[cursor],
@@ -125,20 +178,73 @@ fn icon_brand_png_ico_and_icns_round_trip_and_headers() {
             &payload[0..8],
             &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]
         );
-        found_tags.push(tag);
+        let chunk_img: RgbaImage = decode_png_rgba(payload).unwrap();
+        assert_eq!(chunk_img.get_width(), chunk_img.get_height());
+        found_chunks.push((tag, chunk_img.get_width()));
         cursor += chunk_len;
     }
-    assert_eq!(found_tags.len(), 7);
-    assert_eq!(found_tags[0], *b"icp4");
-    assert_eq!(found_tags[6], *b"ic10");
+    assert_eq!(found_chunks.as_slice(), &ICNS_ICON_SPECS);
     let temp_dir: PathBuf = make_temp_test_dir("icons");
-    let android_icons: Vec<PathBuf> =
-        write_android_mipmap_icons(&temp_dir.join("res"), None).unwrap();
-    assert_eq!(android_icons.len(), 5);
-    let ios_icons: Vec<PathBuf> = write_ios_bundle_icons(&temp_dir.join("ios"), None).unwrap();
-    assert_eq!(ios_icons.len(), 3);
-    let web_icons: Vec<PathBuf> = write_web_icons(&temp_dir.join("web"), None).unwrap();
-    assert_eq!(web_icons.len(), 5);
+    let android_res: PathBuf = temp_dir.join("res");
+    let android_icons: Vec<PathBuf> = write_android_mipmap_icons(&android_res, None).unwrap();
+    assert_eq!(android_icons.len(), 18);
+    let fg_xxx: RgbaImage = decode_png_rgba(
+        &fs::read(android_res.join("mipmap-xxxhdpi/ic_launcher_foreground.png")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(fg_xxx.get_width(), 432);
+    assert_eq!(fg_xxx.get_height(), 432);
+    assert_eq!(fg_xxx.get_pixels()[3], 0);
+    let round_xxx: RgbaImage = decode_png_rgba(
+        &fs::read(android_res.join("mipmap-xxxhdpi/ic_launcher_round.png")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(round_xxx.get_width(), 192);
+    assert_eq!(round_xxx.get_height(), 192);
+    assert_eq!(round_xxx.get_pixels()[3], 0);
+    let adaptive_xml: String =
+        fs::read_to_string(android_res.join("mipmap-anydpi-v26/ic_launcher.xml")).unwrap();
+    assert!(adaptive_xml.contains("<adaptive-icon"));
+    assert!(adaptive_xml.contains("@color/euv_ic_launcher_bg"));
+    assert!(adaptive_xml.contains("@mipmap/ic_launcher_foreground"));
+    assert!(
+        android_res
+            .join("mipmap-anydpi-v26/ic_launcher_round.xml")
+            .is_file()
+    );
+    let bg_xml: String =
+        fs::read_to_string(android_res.join("values/ic_launcher_background.xml")).unwrap();
+    assert!(bg_xml.contains("#09090B"));
+    let ios_dir: PathBuf = temp_dir.join("ios");
+    let ios_icons: Vec<PathBuf> = write_ios_bundle_icons(&ios_dir, None).unwrap();
+    assert_eq!(ios_icons.len(), 5);
+    for &(name, expected_dim) in IOS_BUNDLE_ICON_SPECS.iter() {
+        let raw_ios: Vec<u8> = fs::read(ios_dir.join(name)).unwrap();
+        assert_eq!(raw_ios[25], 2);
+        let ios_img: RgbaImage = decode_png_rgba(&raw_ios).unwrap();
+        assert_eq!(ios_img.get_width(), expected_dim);
+        assert_eq!(ios_img.get_height(), expected_dim);
+        assert_eq!(ios_img.get_pixels()[3], 255);
+    }
+    let web_dir: PathBuf = temp_dir.join("web");
+    let web_icons: Vec<PathBuf> = write_web_icons(&web_dir, None).unwrap();
+    assert_eq!(web_icons.len(), 7);
+    let web_192: RgbaImage =
+        decode_png_rgba(&fs::read(web_dir.join("icon-192.png")).unwrap()).unwrap();
+    assert_eq!(web_192.get_width(), 192);
+    let web_512: RgbaImage =
+        decode_png_rgba(&fs::read(web_dir.join("icon-512.png")).unwrap()).unwrap();
+    assert_eq!(web_512.get_width(), 512);
+    let linux_dir: PathBuf = temp_dir.join("linux");
+    let linux_icons: Vec<PathBuf> = write_linux_desktop_icons(&linux_dir, None).unwrap();
+    assert_eq!(linux_icons.len(), 8);
+    for &size in LINUX_HICOLOR_ICON_SIZES.iter() {
+        let hicolor_path: PathBuf =
+            linux_dir.join(format!("share/icons/hicolor/{size}x{size}/apps/euv.png"));
+        let hicolor_img: RgbaImage = decode_png_rgba(&fs::read(&hicolor_path).unwrap()).unwrap();
+        assert_eq!(hicolor_img.get_width(), size);
+        assert_eq!(hicolor_img.get_height(), size);
+    }
     let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
 }
 
@@ -296,9 +402,16 @@ fn web_zero_js_packaging_preserves_css_preload_export_stripping_and_404_parity()
     assert!(temp_dir.join("apple-touch-icon.png").is_file());
     assert!(temp_dir.join("icon-64.png").is_file());
     assert!(temp_dir.join("icon-180.png").is_file());
+    assert!(temp_dir.join("icon-192.png").is_file());
+    assert!(temp_dir.join("icon-512.png").is_file());
+    assert!(temp_dir.join("manifest.webmanifest").is_file());
+    let pwa_manifest: String = fs::read_to_string(temp_dir.join("manifest.webmanifest")).unwrap();
+    assert!(pwa_manifest.contains("icon-192.png"));
+    assert!(pwa_manifest.contains("icon-512.png"));
     let index_html: String = fs::read_to_string(temp_dir.join("index.html")).unwrap();
     let fallback_html: String = fs::read_to_string(temp_dir.join("404.html")).unwrap();
     assert_eq!(index_html, fallback_html);
+    assert!(index_html.contains("rel=\"manifest\" href=\"./manifest.webmanifest\""));
     assert!(index_html.contains("-webkit-tap-highlight-color:transparent"));
     assert!(index_html.contains("-webkit-touch-callout:none"));
     assert!(index_html.contains("user-select:none"));
@@ -384,6 +497,19 @@ fn desktop_staging_emits_platform_icons_archives_and_ci_release_names() {
     let lin_img: RgbaImage = decode_png_rgba(&fs::read(lin_out.join("euv.png")).unwrap()).unwrap();
     assert_eq!(lin_img.get_width(), 512);
     assert_eq!(lin_img.get_height(), 512);
+    assert!(lin_out.join("euv-256.png").is_file());
+    assert!(
+        lin_out
+            .join("share/icons/hicolor/256x256/apps/euv.png")
+            .is_file()
+    );
+    assert!(
+        lin_out
+            .join("share/icons/hicolor/512x512/apps/euv.png")
+            .is_file()
+    );
+    let lin_desktop: String = fs::read_to_string(lin_out.join("euv.desktop")).unwrap();
+    assert!(lin_desktop.contains("Icon=euv"));
     let cli_out: PathBuf = temp_dir.join("client-cli");
     let (cli_files, cli_icon, _): (Vec<PathBuf>, Option<PathBuf>, Option<PathBuf>) =
         stage_desktop_artifacts(DesktopTargetKind::Cli, &[fake_cli], &cli_out, None, None).unwrap();
