@@ -3362,6 +3362,56 @@ impl World3D {
         player_physics.get_vel()
     }
 
+    /// Returns the player vehicle's signed longitudinal velocity along its facing direction in meters per second (negative while reversing).
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Signed forward velocity in meters per second.
+    #[must_use]
+    pub fn player_forward_speed_mps(&self) -> f32 {
+        let Some(car_idx) = self.vehicle_index() else {
+            return 0.0;
+        };
+        let Some(car_obj) = self.get_objects().get(car_idx) else {
+            return 0.0;
+        };
+        let yaw_rad: f32 = car_obj.get_transform().get_yaw_rad();
+        let forward_dir: Vec3 = Vec3::new(-yaw_rad.sin(), 0.0, -yaw_rad.cos());
+        self.player_velocity().dot(forward_dir)
+    }
+
+    /// Resets the player hero vehicle to the coastal boulevard starting grid with full nitro charge and cleared particle trails.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the player vehicle existed and was reset cleanly.
+    pub fn reset_player_vehicle(&mut self) -> bool {
+        let Some(car_idx) = self.vehicle_index() else {
+            return false;
+        };
+        let spawn_transform: Transform3D =
+            Transform3D::new(Vec3::new(0.0, 0.0, 0.0), 0.0, Vec3::splat(1.1));
+        if !self.teleport_object(car_idx, spawn_transform) {
+            return false;
+        }
+        {
+            let Self { player_physics, .. } = self;
+            player_physics.set_boost_charge(1.0);
+        }
+        self.get_mut_niagara().clear();
+        let mut reset_cam: Camera3D = self.get_camera();
+        let eye_pos: Vec3 = Vec3::new(0.0, 4.25, 9.8);
+        let look_target: Vec3 = Vec3::new(0.0, 2.40, -16.0);
+        let look_dir: Vec3 = look_target.sub(eye_pos).normalize();
+        reset_cam.set_position(eye_pos);
+        reset_cam.set_yaw(look_dir.get_z().atan2(look_dir.get_x()));
+        reset_cam.set_pitch(look_dir.get_y().clamp(-0.92, 0.92).asin());
+        reset_cam.set_fov_deg(CAMERA_BASE_FOV_DEG);
+        self.set_camera(reset_cam);
+        self.bump_world_revision();
+        true
+    }
+
     /// Returns the player vehicle's live horizontal speed in meters per second.
     ///
     /// # Returns
@@ -6127,6 +6177,8 @@ impl World3D {
             let cam_mode: u8 = self.get_camera_mode();
             let fov_boost: f32 = phys.get_camera_fov_boost();
             let chase_pullback: f32 = fov_boost * 0.14;
+            let reverse_speed_mps: f32 = -phys.get_vel().dot(car_fwd);
+            let reverse_blend: f32 = ((reverse_speed_mps - 0.5) / 8.0).clamp(0.0, 1.0);
             let (mut desired_eye, look_target): (Vec3, Vec3) = match cam_mode {
                 1 => {
                     let eye: Vec3 = Vec3::new(
@@ -6181,15 +6233,15 @@ impl World3D {
                     (eye, Vec3::new(car_pos.get_x(), 1.8, car_pos.get_z() - 3.0))
                 }
                 _ => {
-                    let chase_dist: f32 = 9.8 + chase_pullback;
+                    let chase_dist: f32 = 9.8 + chase_pullback + reverse_blend * 2.4;
                     let eye: Vec3 = Vec3::new(
                         car_pos.get_x() + yaw.sin() * chase_dist,
-                        4.25 + chase_pullback * 0.12,
+                        4.25 + chase_pullback * 0.12 + reverse_blend * 0.55,
                         car_pos.get_z() + yaw.cos() * chase_dist,
                     );
                     let tgt: Vec3 = Vec3::new(
                         car_pos.get_x() - yaw.sin() * 16.0,
-                        2.40,
+                        2.40 - reverse_blend * 0.65,
                         car_pos.get_z() - yaw.cos() * 16.0,
                     );
                     (eye, tgt)
@@ -6226,7 +6278,8 @@ impl World3D {
             }
             let prev_cam: Camera3D = self.get_camera();
             let mut cam: Camera3D = prev_cam;
-            let smooth: f32 = (dt * 7.0).clamp(0.05, 1.0);
+            let follow_rate: f32 = 7.0 + reverse_blend * 5.0;
+            let smooth: f32 = (dt * follow_rate).clamp(0.05, 1.0);
             cam.set_position(cam.get_position().lerp(desired_eye, smooth));
             let look_dir: Vec3 = look_target.sub(cam.get_position()).normalize();
             cam.set_yaw(look_dir.get_z().atan2(look_dir.get_x()));
@@ -7786,7 +7839,48 @@ impl World3D {
             .max(1)
     }
 
-    /// Flattens every registered `LOD0` prototype mesh in `mesh_library` into one resident GPU vertex buffer and per-mesh `(vertex_start, vertex_count)` table.
+    /// Appends a smooth-shaded unit octahedron particle primitive (`8` triangles, `24` vertices) to `vertices`, returning its `(vertex_start, vertex_count)` range.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Vec<GpuWorld3dVertex>` - Destination static GPU vertex buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `(u32, u32)` - Starting vertex index and vertex count (`24`) for hardware-instanced Niagara particles.
+    fn append_unit_particle_octahedron(vertices: &mut Vec<GpuWorld3dVertex>) -> (u32, u32) {
+        let start_idx: u32 = vertices.len() as u32;
+        let top: [f32; 3] = [0.0, 1.0, 0.0];
+        let bot: [f32; 3] = [0.0, -1.0, 0.0];
+        let pos_x: [f32; 3] = [1.0, 0.0, 0.0];
+        let neg_x: [f32; 3] = [-1.0, 0.0, 0.0];
+        let pos_z: [f32; 3] = [0.0, 0.0, 1.0];
+        let neg_z: [f32; 3] = [0.0, 0.0, -1.0];
+        let faces: [[[f32; 3]; 3]; 8] = [
+            [top, pos_z, pos_x],
+            [top, pos_x, neg_z],
+            [top, neg_z, neg_x],
+            [top, neg_x, pos_z],
+            [bot, pos_x, pos_z],
+            [bot, neg_z, pos_x],
+            [bot, neg_x, neg_z],
+            [bot, pos_z, neg_x],
+        ];
+        vertices.reserve(24);
+        for tri in faces.iter() {
+            for corner in tri.iter() {
+                vertices.push(GpuWorld3dVertex::new(
+                    [corner[0], corner[1], corner[2], 1.0],
+                    [corner[0], corner[1], corner[2], 0.0],
+                    [1.0, 1.0, 1.0, 0.0],
+                ));
+            }
+        }
+        let vert_count: u32 = (vertices.len() as u32).saturating_sub(start_idx);
+        (start_idx, vert_count)
+    }
+
+    /// Flattens every registered `LOD0` prototype mesh in `mesh_library` plus one shared unit Niagara particle primitive into one resident GPU vertex buffer and per-mesh `(vertex_start, vertex_count)` table.
     ///
     /// # Arguments
     ///
@@ -7795,14 +7889,14 @@ impl World3D {
     ///
     /// # Returns
     ///
-    /// - `(Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>)` - Shared static GPU vertex buffer and per-mesh range table.
+    /// - `(Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>)` - Shared static GPU vertex buffer and per-mesh range table (with the Niagara particle primitive appended at index `mesh_library.len()`).
     #[must_use]
     pub fn build_gpu_mesh_buffer(
         &self,
         revision: u64,
     ) -> (Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) {
         let mut vertices: Vec<GpuWorld3dVertex> = Vec::new();
-        let mut ranges: Vec<(u32, u32)> = Vec::with_capacity(self.get_mesh_library().len());
+        let mut ranges: Vec<(u32, u32)> = Vec::with_capacity(self.get_mesh_library().len() + 1);
         for chain in self.get_mesh_library() {
             let start_idx: u32 = vertices.len() as u32;
             if let Some(mesh) = chain.get_levels().first() {
@@ -7851,6 +7945,8 @@ impl World3D {
             let vert_count: u32 = (vertices.len() as u32).saturating_sub(start_idx);
             ranges.push((start_idx, vert_count));
         }
+        let particle_range: (u32, u32) = Self::append_unit_particle_octahedron(&mut vertices);
+        ranges.push(particle_range);
         (
             Arc::new(GpuWorld3dMeshBuffer { revision, vertices }),
             ranges,
@@ -8058,6 +8154,29 @@ impl World3D {
             let dst_idx: usize = scratch.mesh_cursors[mesh_id] as usize;
             scratch.mesh_cursors[mesh_id] = scratch.mesh_cursors[mesh_id].saturating_add(1);
             out.instances[dst_idx] = inst;
+        }
+        let particle_mesh_idx: usize = mesh_lib.len();
+        if self.get_niagara().get_active_count() > 0
+            && let Some(&(particle_vert_start, particle_vert_count)) =
+                mesh_ranges.get(particle_mesh_idx)
+            && particle_vert_count > 0
+        {
+            let particle_inst_start: u32 = out.instances.len() as u32;
+            let active_frustum: Option<&Frustum3D> = if frustum_on { Some(&frustum) } else { None };
+            let particle_inst_count: u32 = self.get_niagara().append_gpu_world3d_instances(
+                cam_pos,
+                draw_dist_sq,
+                active_frustum,
+                &mut out.instances,
+            );
+            if particle_inst_count > 0 {
+                out.draw_batches.push(GpuWorld3dMeshRange::new(
+                    particle_vert_start,
+                    particle_vert_count,
+                    particle_inst_start,
+                    particle_inst_count,
+                ));
+            }
         }
         let sun: DirectionalLight3D = self.get_sun();
         let sun_dir: Vec3 = sun.get_direction().normalize();

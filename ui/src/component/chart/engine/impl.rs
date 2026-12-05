@@ -478,6 +478,23 @@ impl OccupiedLabels {
         }
     }
 
+    /// Returns `true` when `candidate` fits inside both `clip` and `canvas_bounds` without overlapping any previously claimed region.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Candidate label rectangle.
+    /// - `Rect` - Local containment rectangle.
+    /// - `f32` - Minimum clearance gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `candidate` can be claimed cleanly.
+    #[must_use]
+    pub(crate) fn can_claim(&self, candidate: Rect, clip: Rect, padding: f32) -> bool {
+        let effective_clip: Rect = clip.intersect(self.get_canvas_bounds()).unwrap_or_default();
+        Self::fits_inside(candidate, effective_clip) && !self.intersects_any(candidate, padding)
+    }
+
     /// Claims `candidate` if it fits inside both `clip` and `canvas_bounds` without intersecting existing regions.
     ///
     /// # Arguments
@@ -601,6 +618,26 @@ impl ChartDrawFrame<'_> {
     pub(crate) fn register_label(&self, rect: Rect) {
         if let Ok(mut guard) = self.get_occupied().try_borrow_mut() {
             guard.register(rect);
+        }
+    }
+
+    /// Returns `true` when `candidate` fits inside `clip` and clears all previously placed labels by `padding` pixels without mutating the registry.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Candidate label rectangle.
+    /// - `Rect` - Local containment boundary.
+    /// - `f32` - Minimum clearance gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `candidate` is collision-free and in-bounds.
+    #[must_use]
+    pub(crate) fn can_claim_label(&self, candidate: Rect, clip: Rect, padding: f32) -> bool {
+        if let Ok(guard) = self.get_occupied().try_borrow() {
+            guard.can_claim(candidate, clip, padding)
+        } else {
+            false
         }
     }
 

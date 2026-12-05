@@ -508,6 +508,9 @@ impl GameScene for LazyWaterScene {
                 let next_open: bool = !fs_sig.get_untracked();
                 let _: bool = fs_sig.set_if_changed(next_open);
             }
+            if input.is_key_just_pressed(KeyCode::Space) {
+                scene.apply_shake_impulse(0.0, 14.0);
+            }
         }
         scene.fixed_update(dt, input);
         self.sync_water_stats_throttled(scene.stats());
@@ -4534,6 +4537,7 @@ impl DemoPhysicsScene {
             score: 0,
             wave: 1,
             show_colliders: false,
+            paused: false,
             smoothed_fps: 0.0,
             fps_window_secs: 0.0,
             fps_window_frames: 0,
@@ -4564,6 +4568,16 @@ impl DemoPhysicsScene {
         let mut hydrated: Self = Self::create_arena();
         hydrated.set_fullscreen_open_cell(fs_cell);
         *self = hydrated;
+    }
+
+    /// Resets the 2D physics arena back to wave 1, score 0, centered player ship, and unpaused state while preserving fullscreen portal wiring.
+    pub fn reset_arena(&mut self) {
+        let fs_cell: Rc<Cell<Option<Signal<bool>>>> = self.get_fullscreen_open_cell().clone();
+        let vp_size: Size = self.get_viewport_size();
+        let mut fresh: Self = Self::create_arena();
+        fresh.set_fullscreen_open_cell(fs_cell);
+        fresh.set_viewport_size(vp_size);
+        *self = fresh;
     }
 
     /// Builds a playable 1280x720 tiled neon arena with player ship, obstacles, and initial enemy wave.
@@ -4707,6 +4721,7 @@ impl DemoPhysicsScene {
             score: 0,
             wave: 1,
             show_colliders: false,
+            paused: false,
             smoothed_fps: 0.0,
             fps_window_secs: 0.0,
             fps_window_frames: 0,
@@ -5304,25 +5319,34 @@ impl GameScene for DemoPhysicsScene {
         let no_mods: bool = !mods.get_ctrl() && !mods.get_meta() && !mods.get_alt();
         let allow_shortcuts: bool =
             no_mods && (EuvOverlayStack::active_count() == 0 || EuvOverlayStack::has_fullscreen());
-        if allow_shortcuts
-            && (input.is_key_just_pressed(KeyCode::Character('f'))
+        if allow_shortcuts {
+            if (input.is_key_just_pressed(KeyCode::Character('f'))
                 || input.is_key_just_pressed(KeyCode::Character('F')))
-            && let Some(fs_sig) = self.get_fullscreen_open_cell().get()
-        {
-            let next_open: bool = !fs_sig.get_untracked();
-            let _: bool = fs_sig.set_if_changed(next_open);
+                && let Some(fs_sig) = self.get_fullscreen_open_cell().get()
+            {
+                let next_open: bool = !fs_sig.get_untracked();
+                let _: bool = fs_sig.set_if_changed(next_open);
+            }
+            if input.is_key_just_pressed(KeyCode::Character('p'))
+                || input.is_key_just_pressed(KeyCode::Character('P'))
+            {
+                let next_paused: bool = !self.get_paused();
+                self.set_paused(next_paused);
+            }
+            if input.is_key_just_pressed(KeyCode::Character('r'))
+                || input.is_key_just_pressed(KeyCode::Character('R'))
+            {
+                self.reset_arena();
+                return;
+            }
+        }
+        if self.get_paused() {
+            return;
         }
         let move_vec: Point = self.get_actions().movement_vector(input);
         let fire_pressed: bool = self.get_actions().is_active(GameAction::Fire, input);
-        let dash_pressed: bool = self.get_actions().is_just_pressed(GameAction::Dash, input);
-        let wave_pressed: bool = self
-            .get_actions()
-            .is_just_pressed(GameAction::ActionAlt, input);
-        if wave_pressed {
-            let next_wave: u32 = self.get_wave().saturating_add(1);
-            self.set_wave(next_wave);
-            self.spawn_enemy_wave(6);
-        }
+        let dash_pressed: bool = self.get_actions().is_just_pressed(GameAction::Dash, input)
+            || input.get_modifiers().get_shift();
         let fire_cd: f32 = (self.get_fire_cooldown() - dt).max(0.0);
         let dash_cd: f32 = (self.get_dash_cooldown() - dt).max(0.0);
         self.set_fire_cooldown(fire_cd);
@@ -6043,6 +6067,11 @@ impl GameScene for DemoOpenWorld3DScene {
                 let next_vehicle: usize = (vehicle_sig.get_untracked() + 1) % 2;
                 let _: bool = vehicle_sig.set_if_changed(next_vehicle);
             }
+            if input.is_key_just_pressed(KeyCode::Character('r'))
+                || input.is_key_just_pressed(KeyCode::Character('R'))
+            {
+                let _: bool = self.get_mut_world().reset_player_vehicle();
+            }
         }
         let vehicle_idx: usize = signals.get_engine3d_vehicle_idx().get_untracked();
         if vehicle_idx != self.get_last_vehicle_idx() {
@@ -6074,8 +6103,10 @@ impl GameScene for DemoOpenWorld3DScene {
             let pct: u8 = (world.player_boost_charge() * 100.0)
                 .round()
                 .clamp(0.0, 100.0) as u8;
+            let reverse_active: bool = world.player_forward_speed_mps() < -0.5;
             let state_bits: u8 = u8::from(world.player_boost_active())
-                | (u8::from(world.player_drift_active()) << 1);
+                | (u8::from(world.player_drift_active()) << 1)
+                | (u8::from(reverse_active) << 2);
             (kmh, pct, state_bits)
         };
         let _: bool = signals.get_engine3d_speed_kmh().set_if_changed(speed_kmh);
@@ -6422,11 +6453,17 @@ impl GameScene for DemoOpenWorld3DScene {
         let rays_k: f32 = (stats.get_rays_traced() as f32) * 0.001;
         let tris_k: f32 = (stats.get_triangles_drawn() as f32) * 0.001;
         let speed_kmh: u16 = self.get_last_hud_speed_kmh();
-        let drive_tag: &str = match self.get_last_hud_drive_state() {
-            1 => GAME3D_DRIVE_STATE_BOOST,
-            2 => GAME3D_DRIVE_STATE_DRIFT,
-            3 => GAME3D_DRIVE_STATE_BOOST_DRIFT,
-            _ => GAME3D_DRIVE_STATE_CRUISE,
+        let drive_bits: u8 = self.get_last_hud_drive_state();
+        let drive_tag: &str = if (drive_bits & 3) == 3 {
+            GAME3D_DRIVE_STATE_BOOST_DRIFT
+        } else if (drive_bits & 1) != 0 {
+            GAME3D_DRIVE_STATE_BOOST
+        } else if (drive_bits & 2) != 0 {
+            GAME3D_DRIVE_STATE_DRIFT
+        } else if (drive_bits & 4) != 0 {
+            GAME3D_DRIVE_STATE_REVERSE
+        } else {
+            GAME3D_DRIVE_STATE_CRUISE
         };
         let hud_text: String = if direct_gpu_submitted {
             if compact_hud {

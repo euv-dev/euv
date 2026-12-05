@@ -2042,7 +2042,7 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document, canvas: &Html
     }
 }
 
-/// Maps a browser `KeyboardEvent.key` and physical `KeyboardEvent.code` into a cross-platform `KeyCode`.
+/// Maps a browser `KeyboardEvent.key` and physical `KeyboardEvent.code` into a cross-platform `KeyCode`, ensuring modifier keys and multi-character DOM names never alias printable shortcuts.
 ///
 /// # Arguments
 ///
@@ -2052,9 +2052,18 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document, canvas: &Html
 /// # Returns
 ///
 /// - `KeyCode` - Normalized `euv` key code.
-#[cfg(target_arch = "wasm32")]
-fn web_map_key(key: &str, code_str: &str) -> KeyCode {
+#[must_use]
+pub fn map_web_dom_key(key: &str, code_str: &str) -> KeyCode {
     match code_str {
+        WEB_CODE_SHIFT_LEFT
+        | WEB_CODE_SHIFT_RIGHT
+        | WEB_CODE_ALT_LEFT
+        | WEB_CODE_ALT_RIGHT
+        | WEB_CODE_CONTROL_LEFT
+        | WEB_CODE_CONTROL_RIGHT
+        | WEB_CODE_META_LEFT
+        | WEB_CODE_META_RIGHT
+        | WEB_CODE_CAPS_LOCK => return KeyCode::Unknown,
         WEB_CODE_KEY_W => return KeyCode::Character('w'),
         WEB_CODE_KEY_A => return KeyCode::Character('a'),
         WEB_CODE_KEY_S => return KeyCode::Character('s'),
@@ -2096,12 +2105,28 @@ fn web_map_key(key: &str, code_str: &str) -> KeyCode {
         WEB_KEY_END => KeyCode::End,
         WEB_KEY_PAGE_UP => KeyCode::PageUp,
         WEB_KEY_PAGE_DOWN => KeyCode::PageDown,
-        other => other
+        other if other.chars().count() == 1 => other
             .chars()
             .next()
             .map(KeyCode::Character)
             .unwrap_or(KeyCode::Unknown),
+        _ => KeyCode::Unknown,
     }
+}
+
+/// Delegates WebAssembly DOM keyboard events to `map_web_dom_key`.
+///
+/// # Arguments
+///
+/// - `&str` - Browser DOM `KeyboardEvent.key` string.
+/// - `&str` - Browser DOM physical `KeyboardEvent.code` string (IME-independent).
+///
+/// # Returns
+///
+/// - `KeyCode` - Normalized `euv` key code.
+#[cfg(target_arch = "wasm32")]
+fn web_map_key(key: &str, code_str: &str) -> KeyCode {
+    map_web_dom_key(key, code_str)
 }
 
 /// Returns `true` when the active WebAssembly app has running animations, scroll inertia, dirty scene nodes, or a pending `Idle` badge paint.

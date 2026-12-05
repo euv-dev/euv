@@ -1157,6 +1157,7 @@ pub(crate) fn render_graph_series(
         .get_muted_foreground()
         .multiply_alpha(0.62);
     let mut placed_arrows: Vec<[Point; 3]> = Vec::new();
+    let mut edge_polylines: Vec<Vec<Point>> = Vec::with_capacity(graph.get_edges().len());
     let mut edge_captions: Vec<(Point, Point, String)> = Vec::new();
     let curve_nudges: [f32; 7] = [0.0, 0.14, -0.14, 0.26, -0.26, 0.38, -0.38];
     let end_extras: [f32; 3] = [0.0, 3.0, 6.0];
@@ -1271,6 +1272,7 @@ pub(crate) fn render_graph_series(
             };
             if shaft_pts.len() >= 2 {
                 draw_polyline(display_list, &shaft_pts, edge_col, width_val, false);
+                edge_polylines.push(shaft_pts);
             }
             if let Some(tri) = chosen_tri {
                 display_list.push(DrawCommand::Triangle {
@@ -1361,28 +1363,71 @@ pub(crate) fn render_graph_series(
             let max_lx: f32 = (plot.right() - 2.0 - lw).max(min_lx);
             let min_ly: f32 = plot.get_y() + 2.0;
             let max_ly: f32 = (plot.bottom() - 2.0 - lh).max(min_ly);
-            let candidates: [(f32, f32, TextAlign); 4] = [
+            let diag_off: f32 = radius_val * 0.78 + 3.5;
+            let far_off: f32 = radius_val + 9.0;
+            let candidates: [(f32, f32, TextAlign); 12] = [
                 (
                     (pos.get_x() - lw * 0.5).clamp(min_lx, max_lx),
-                    pos.get_y() + radius_val + 3.0,
+                    pos.get_y() + radius_val + 3.5,
                     TextAlign::Center,
                 ),
                 (
                     (pos.get_x() - lw * 0.5).clamp(min_lx, max_lx),
-                    pos.get_y() - radius_val - 3.0 - lh,
+                    pos.get_y() - radius_val - 3.5 - lh,
                     TextAlign::Center,
                 ),
                 (
-                    pos.get_x() + radius_val + 4.0,
+                    pos.get_x() + radius_val + 4.5,
                     (pos.get_y() - lh * 0.5).clamp(min_ly, max_ly),
                     TextAlign::Left,
                 ),
                 (
-                    pos.get_x() - radius_val - 4.0 - lw,
+                    pos.get_x() - radius_val - 4.5 - lw,
+                    (pos.get_y() - lh * 0.5).clamp(min_ly, max_ly),
+                    TextAlign::Right,
+                ),
+                (
+                    (pos.get_x() + diag_off).clamp(min_lx, max_lx),
+                    (pos.get_y() - diag_off - lh).clamp(min_ly, max_ly),
+                    TextAlign::Left,
+                ),
+                (
+                    (pos.get_x() - diag_off - lw).clamp(min_lx, max_lx),
+                    (pos.get_y() - diag_off - lh).clamp(min_ly, max_ly),
+                    TextAlign::Right,
+                ),
+                (
+                    (pos.get_x() + diag_off).clamp(min_lx, max_lx),
+                    (pos.get_y() + diag_off).clamp(min_ly, max_ly),
+                    TextAlign::Left,
+                ),
+                (
+                    (pos.get_x() - diag_off - lw).clamp(min_lx, max_lx),
+                    (pos.get_y() + diag_off).clamp(min_ly, max_ly),
+                    TextAlign::Right,
+                ),
+                (
+                    (pos.get_x() - lw * 0.5).clamp(min_lx, max_lx),
+                    pos.get_y() - far_off - lh,
+                    TextAlign::Center,
+                ),
+                (
+                    (pos.get_x() - lw * 0.5).clamp(min_lx, max_lx),
+                    pos.get_y() + far_off,
+                    TextAlign::Center,
+                ),
+                (
+                    pos.get_x() + far_off,
+                    (pos.get_y() - lh * 0.5).clamp(min_ly, max_ly),
+                    TextAlign::Left,
+                ),
+                (
+                    pos.get_x() - far_off - lw,
                     (pos.get_y() - lh * 0.5).clamp(min_ly, max_ly),
                     TextAlign::Right,
                 ),
             ];
+            let mut best_choice: Option<(Rect, TextAlign, usize)> = None;
             for &(cand_x, cand_y, align) in candidates.iter() {
                 let cand: Rect = Rect::new(cand_x, cand_y, lw, lh);
                 if cand.get_x() < plot.get_x() + 1.5
@@ -1392,21 +1437,34 @@ pub(crate) fn render_graph_series(
                 {
                     continue;
                 }
-                if rect_hits_any_obstacle(cand, &node_obstacles, 1.0) {
+                if rect_hits_any_obstacle(cand, &node_obstacles, 1.5) {
                     continue;
                 }
-                if frame.try_claim_label(cand, plot, 2.0) {
-                    draw_label(
-                        display_list,
-                        cand,
-                        fitted,
-                        9.5,
-                        FontWeight::Medium,
-                        align,
-                        label_col,
-                    );
-                    break;
+                if !frame.can_claim_label(cand, plot, 2.0) {
+                    continue;
                 }
+                let edge_hits: usize = rect_polylines_hit_count(cand, &edge_polylines, 2.0);
+                if best_choice
+                    .is_none_or(|(_, _, prev_hits): (Rect, TextAlign, usize)| edge_hits < prev_hits)
+                {
+                    best_choice = Some((cand, align, edge_hits));
+                    if edge_hits == 0 {
+                        break;
+                    }
+                }
+            }
+            if let Some((best_rect, best_align, _)) = best_choice
+                && frame.try_claim_label(best_rect, plot, 2.0)
+            {
+                draw_label(
+                    display_list,
+                    best_rect,
+                    fitted,
+                    9.5,
+                    FontWeight::Medium,
+                    best_align,
+                    label_col,
+                );
             }
         }
     }
@@ -1422,7 +1480,8 @@ pub(crate) fn render_graph_series(
             .max(1e-3);
         let nx: f32 = -tang.get_y() / t_len;
         let ny: f32 = tang.get_x() / t_len;
-        let offsets: [f32; 3] = [9.0, -9.0, 0.0];
+        let offsets: [f32; 5] = [10.0, -10.0, 16.0, -16.0, 0.0];
+        let mut best_edge_lbl: Option<(Rect, usize)> = None;
         for &off in offsets.iter() {
             let cx: f32 = mid_pt.get_x() + nx * off - sz.get_width() * 0.5;
             let cy: f32 = mid_pt.get_y() + ny * off - sz.get_height() * 0.5;
@@ -1437,18 +1496,29 @@ pub(crate) fn render_graph_series(
             if rect_hits_any_obstacle(cand, &node_obstacles, 1.5) {
                 continue;
             }
-            if frame.try_claim_label(cand, plot, 2.0) {
-                draw_label(
-                    display_list,
-                    cand,
-                    fitted,
-                    8.5,
-                    FontWeight::Normal,
-                    TextAlign::Center,
-                    edge_lbl_col,
-                );
-                break;
+            if !frame.can_claim_label(cand, plot, 2.0) {
+                continue;
             }
+            let edge_hits: usize = rect_polylines_hit_count(cand, &edge_polylines, 1.5);
+            if best_edge_lbl.is_none_or(|(_, prev_hits): (Rect, usize)| edge_hits < prev_hits) {
+                best_edge_lbl = Some((cand, edge_hits));
+                if edge_hits == 0 {
+                    break;
+                }
+            }
+        }
+        if let Some((best_rect, _)) = best_edge_lbl
+            && frame.try_claim_label(best_rect, plot, 2.0)
+        {
+            draw_label(
+                display_list,
+                best_rect,
+                fitted,
+                8.5,
+                FontWeight::Normal,
+                TextAlign::Center,
+                edge_lbl_col,
+            );
         }
     }
 }
@@ -2319,6 +2389,8 @@ pub(crate) fn render_geo_system(
     let halo: Color = theme_palette.get_card();
     let pal_len: usize = frame.get_palette().len().max(1);
     let mut geo_arrows: Vec<[Point; 3]> = Vec::new();
+    let mut geo_arc_polylines: Vec<Vec<Point>> = Vec::new();
+    let mut geo_obstacles: Vec<Rect> = Vec::new();
     for (s_i, scale_val) in series.iter().enumerate() {
         if !visible.get(s_i).copied().unwrap_or(true) {
             continue;
@@ -2449,6 +2521,7 @@ pub(crate) fn render_geo_system(
                             lines.get_line_width().max(1.4),
                             false,
                         );
+                        geo_arc_polylines.push(shaft_pts);
                     }
                     if let Some(tri) = arrow_tri {
                         display_list.push(DrawCommand::Triangle {
@@ -2458,6 +2531,7 @@ pub(crate) fn render_geo_system(
                             color: stroke,
                         });
                         geo_arrows.push(tri);
+                        geo_obstacles.push(triangle_bbox(tri));
                     }
                     hits.push(EuvChartDatumHit::point_hit(
                         (s_i, scale_val.get_name().clone(), a_i),
@@ -2532,6 +2606,13 @@ pub(crate) fn render_geo_system(
                         fill,
                         halo,
                     );
+                    let hub_pad: f32 = radius_val + 2.5;
+                    geo_obstacles.push(Rect::new(
+                        center.get_x() - hub_pad,
+                        center.get_y() - hub_pad,
+                        hub_pad * 2.0,
+                        hub_pad * 2.0,
+                    ));
                     if scale_factor.get_show_labels() && !target_point.get_label().is_empty() {
                         let max_w: f32 = (plot.get_width() * 0.28).clamp(36.0, 96.0);
                         if let Some(fitted) = fit_chart_text_to_width(
@@ -2594,20 +2675,57 @@ pub(crate) fn render_geo_system(
             _ => {}
         }
     }
+    let region_offsets: [(f32, f32); 17] = [
+        (0.0, 0.0),
+        (0.0, 12.0),
+        (0.0, -12.0),
+        (-14.0, 0.0),
+        (14.0, 0.0),
+        (-12.0, 10.0),
+        (12.0, 10.0),
+        (-12.0, -10.0),
+        (12.0, -10.0),
+        (0.0, 22.0),
+        (0.0, -22.0),
+        (-24.0, 0.0),
+        (24.0, 0.0),
+        (-20.0, 16.0),
+        (20.0, 16.0),
+        (-20.0, -16.0),
+        (20.0, -16.0),
+    ];
     for (anchor, code, ink) in region_labels.into_iter() {
         let sz: Size = measure_chart_text_size(&code, 8.5, FontWeight::SemiBold);
         let max_rx: f32 = (plot.right() - 2.0 - sz.get_width()).max(plot.get_x() + 2.0);
         let max_ry: f32 = (plot.bottom() - 2.0 - sz.get_height()).max(plot.get_y() + 2.0);
-        let cand: Rect = Rect::new(
-            (anchor.get_x() - sz.get_width() * 0.5).clamp(plot.get_x() + 2.0, max_rx),
-            (anchor.get_y() - sz.get_height() * 0.5).clamp(plot.get_y() + 2.0, max_ry),
-            sz.get_width(),
-            sz.get_height(),
-        );
-        if frame.try_claim_label(cand, plot, 2.0) {
+        let mut best_region_rect: Option<(Rect, usize)> = None;
+        for &(off_x, off_y) in region_offsets.iter() {
+            let cand: Rect = Rect::new(
+                (anchor.get_x() + off_x - sz.get_width() * 0.5).clamp(plot.get_x() + 2.0, max_rx),
+                (anchor.get_y() + off_y - sz.get_height() * 0.5).clamp(plot.get_y() + 2.0, max_ry),
+                sz.get_width(),
+                sz.get_height(),
+            );
+            if rect_hits_any_obstacle(cand, &geo_obstacles, 1.5) {
+                continue;
+            }
+            if !frame.can_claim_label(cand, plot, 2.0) {
+                continue;
+            }
+            let arc_hits: usize = rect_polylines_hit_count(cand, &geo_arc_polylines, 2.5);
+            if best_region_rect.is_none_or(|(_, prev_hits): (Rect, usize)| arc_hits < prev_hits) {
+                best_region_rect = Some((cand, arc_hits));
+                if arc_hits == 0 {
+                    break;
+                }
+            }
+        }
+        if let Some((best_rect, _)) = best_region_rect
+            && frame.try_claim_label(best_rect, plot, 2.0)
+        {
             draw_label(
                 display_list,
-                cand,
+                best_rect,
                 code,
                 8.5,
                 FontWeight::SemiBold,

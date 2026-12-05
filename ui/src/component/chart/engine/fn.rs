@@ -2339,9 +2339,17 @@ fn render_cartesian_subplots(
     }
     let mut line_stacks: HashMap<(String, usize), f32> = HashMap::new();
     let pal_len: usize = frame.get_palette().len().max(1);
+    let mut initial_symbol_overlay: DisplayList = DisplayList::default();
+    initial_symbol_overlay.reset(display_list.get_viewport(), display_list.get_scale_factor());
     let mut initial_overlay: DisplayList = DisplayList::default();
     initial_overlay.reset(display_list.get_viewport(), display_list.get_scale_factor());
-    let annotation_overlay: RefCell<DisplayList> = RefCell::new(initial_overlay);
+    let overlays: CartesianOverlayBuffers = CartesianOverlayBuffers {
+        symbol_overlay: RefCell::new(initial_symbol_overlay),
+        annotation_overlay: RefCell::new(initial_overlay),
+        series_polylines: RefCell::new(Vec::new()),
+        mark_area_rects: RefCell::new(Vec::new()),
+        deferred_annotations: RefCell::new(Vec::new()),
+    };
     for (s_i, scale_val) in series.iter().enumerate() {
         if !visible.get(s_i).copied().unwrap_or(true) {
             continue;
@@ -2362,15 +2370,30 @@ fn render_cartesian_subplots(
             .unwrap_or(0)
             .min(plot_rects.len().saturating_sub(1));
         let vis_clip: Rect = visible_plot_clips[g_idx];
-        let ctx: CartesianRenderContext<'_> = CartesianRenderContext::new(
-            plot_rects[g_idx],
-            vis_clip,
-            &x_scales[x_idx],
-            &y_scales[y_idx],
+        let sub_clip_rect: Rect = subplot_bundles
+            .get(g_idx)
+            .map(|sub: &DeferredSubplotAxes| {
+                let sub_full: Rect = Rect::new(
+                    area.get_x(),
+                    sub.subplot_top,
+                    area.get_width(),
+                    (sub.subplot_bottom - sub.subplot_top).max(1.0),
+                );
+                sub_full
+                    .intersect(input.visible_viewport)
+                    .unwrap_or(vis_clip)
+            })
+            .unwrap_or(vis_clip);
+        let ctx: CartesianRenderContext<'_> = CartesianRenderContext {
+            plot_rect: plot_rects[g_idx],
+            visible_clip: vis_clip,
+            symbol_clip: sub_clip_rect,
+            x_scale: &x_scales[x_idx],
+            y_scale: &y_scales[y_idx],
             zoom,
             frame,
-            &annotation_overlay,
-        );
+            overlays: &overlays,
+        };
         display_list.push(DrawCommand::PushClip(vis_clip));
         match scale_val.get_data() {
             EuvChartSeriesData::Bar(byte_val)
@@ -2459,6 +2482,14 @@ fn render_cartesian_subplots(
         }
         display_list.push(DrawCommand::PopClip);
     }
+    flush_deferred_cartesian_annotations(&overlays, frame);
+    let CartesianOverlayBuffers {
+        symbol_overlay,
+        annotation_overlay,
+        ..
+    } = overlays;
+    let symbol_display_list: DisplayList = symbol_overlay.into_inner();
+    display_list.extend_commands(symbol_display_list.get_commands().as_slice());
     let overlay_display_list: DisplayList = annotation_overlay.into_inner();
     display_list.extend_commands(overlay_display_list.get_commands().as_slice());
     for sub in subplot_bundles.iter() {

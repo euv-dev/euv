@@ -3713,3 +3713,107 @@ fn chrome_pre_reveal_respects_fullscreen_soft_keyboard_and_keeps_same_page_scrol
     assert_chrome_settled_visible(restored_sup_bot, "frozen scrolled-page restore bot");
     reset_reactive_runtime();
 }
+
+#[test]
+fn router_route_switch_clears_text_input_focus_and_hides_ime() {
+    static IME_HIDE_CALLS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+    fn capture_ime_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
+        if kind == NATIVE_ACTION_IME {
+            if let Ok(mut guard) = IME_HIDE_CALLS.lock() {
+                guard.push((kind.to_string(), arg1.to_string()));
+            }
+            return true;
+        }
+        false
+    }
+    reset_reactive_runtime();
+    if let Ok(mut guard) = IME_HIDE_CALLS.lock() {
+        guard.clear();
+    }
+    register_native_action_bridge(capture_ime_bridge);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let router: EuvRouter = EuvRouter::new("/forms")
+        .with_default_retention(PageRetention::Freeze)
+        .route("/forms", "Forms", move |_: &EuvRouteMatch| {
+            let input_sig: Signal<String> = Signal::new(String::new());
+            EuvInput::new(input_sig, "Type query".to_string(), tokens).mount()
+        })
+        .route("/charts", "Charts", move |_: &EuvRouteMatch| {
+            let ctx: Context = current_context();
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| tree.create_text("Charts".to_string(), Style::default()),
+                NodeId::default(),
+            )
+        });
+    let router_mount: EuvRouter = router.clone();
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(400, 800)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).expect("headless router ime app");
+    let _: NodeId = app.mount(move || {
+        router_mount
+            .outlet(|_: &EuvRouteMatch| {
+                let ctx: Context = current_context();
+                ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| tree.create_view(Style::default()),
+                    NodeId::default(),
+                )
+            })
+            .mount()
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let input_node_opt: Option<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .enumerate()
+                .find_map(|(idx, node): (usize, &SceneNode)| {
+                    if node.get_alive() && matches!(node.get_kind(), NodeKind::Input(_)) {
+                        Some(NodeId::new(idx as u32, node.get_generation()))
+                    } else {
+                        None
+                    }
+                })
+        },
+        None,
+    );
+    let input_node: NodeId = input_node_opt.expect("mounted /forms text input");
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.get_mut_focus().set_focused(Some(input_node));
+            if let Some(node_ref) = tree.get_node_mut(input_node) {
+                node_ref.get_mut_interaction().set_focused(true);
+            }
+        },
+        (),
+    );
+    let focused_before: Option<NodeId> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None);
+    assert_eq!(focused_before, Some(input_node));
+    router.push("/charts");
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let focused_after: Option<NodeId> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None);
+    assert!(
+        focused_after.is_none(),
+        "route change must blur active text input focus"
+    );
+    let saw_ime_hide: bool = IME_HIDE_CALLS
+        .lock()
+        .map(|guard: MutexGuard<'_, Vec<(String, String)>>| {
+            guard
+                .iter()
+                .any(|(kind, arg): &(String, String)| kind == NATIVE_ACTION_IME && arg == "hide")
+        })
+        .unwrap_or(false);
+    assert!(
+        saw_ime_hide,
+        "route change must dispatch native ime hide action when leaving focused text input"
+    );
+    reset_reactive_runtime();
+}

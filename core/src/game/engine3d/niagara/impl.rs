@@ -420,4 +420,164 @@ impl NiagaraSystem3D {
         }
         drawn
     }
+
+    /// Appends hardware-instanced `GpuWorld3dInstance` records for all live, in-frustum 3D Niagara particles directly into `out_instances` with zero steady-state allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Active 3D Niagara particle pool.
+    /// - `Vec3` - Active camera world position in meters.
+    /// - `f32` - Squared maximum draw distance in square meters.
+    /// - `Option<&Frustum3D>` - Optional view frustum for sphere culling.
+    /// - `&mut Vec<GpuWorld3dInstance>` - Destination per-frame instance buffer appended in place.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Number of particle instances appended to `out_instances`.
+    pub(crate) fn append_gpu_world3d_instances(
+        &self,
+        cam_pos: Vec3,
+        draw_dist_sq: f32,
+        frustum: Option<&Frustum3D>,
+        out_instances: &mut Vec<GpuWorld3dInstance>,
+    ) -> u32 {
+        let live: usize = self.get_active_count();
+        if live == 0 {
+            return 0;
+        }
+        let Self {
+            pos_x,
+            pos_y,
+            pos_z,
+            vel_x,
+            vel_y,
+            vel_z,
+            age,
+            lifetime,
+            start_size,
+            end_size,
+            emissive_boost,
+            start_color,
+            end_color,
+            ..
+        } = self;
+        let mut emitted: u32 = 0;
+        for slot in 0..live {
+            let world_pos: Vec3 = Vec3::new(pos_x[slot], pos_y[slot], pos_z[slot]);
+            let dist_sq: f32 = world_pos.sub(cam_pos).length_sq();
+            if dist_sq > draw_dist_sq || dist_sq < NIAGARA_NEAR_CLIP_M * NIAGARA_NEAR_CLIP_M {
+                continue;
+            }
+            let life_ratio: f32 = (age[slot] / lifetime[slot].max(1.0e-4)).clamp(0.0, 1.0);
+            let keep_ratio: f32 = 1.0 - life_ratio;
+            let base_rad: f32 = start_size[slot] + (end_size[slot] - start_size[slot]) * life_ratio;
+            if base_rad <= 0.005 {
+                continue;
+            }
+            let start_col: Color = start_color[slot];
+            let end_col: Color = end_color[slot];
+            let alpha_norm: f32 = (((start_col.get_alpha() as f32) * keep_ratio
+                + (end_col.get_alpha() as f32) * life_ratio)
+                / 255.0)
+                .clamp(0.0, 1.0);
+            if alpha_norm <= 0.03 {
+                continue;
+            }
+            let radius_m: f32 = (base_rad * alpha_norm.sqrt().max(0.22)).max(0.03);
+            if let Some(active_frustum) = frustum {
+                let bounds: AxisAlignedBox3D = AxisAlignedBox3D::new(
+                    world_pos.sub(Vec3::splat(radius_m * 2.5)),
+                    world_pos.add(Vec3::splat(radius_m * 2.5)),
+                );
+                if !active_frustum.intersects_bounds(&bounds) {
+                    continue;
+                }
+            }
+            let red_srgb: f32 = (((start_col.get_red() as f32) * keep_ratio
+                + (end_col.get_red() as f32) * life_ratio)
+                / 255.0)
+                .clamp(0.0, 1.0);
+            let green_srgb: f32 = (((start_col.get_green() as f32) * keep_ratio
+                + (end_col.get_green() as f32) * life_ratio)
+                / 255.0)
+                .clamp(0.0, 1.0);
+            let blue_srgb: f32 = (((start_col.get_blue() as f32) * keep_ratio
+                + (end_col.get_blue() as f32) * life_ratio)
+                / 255.0)
+                .clamp(0.0, 1.0);
+            let red_lin: f32 = red_srgb * red_srgb;
+            let green_lin: f32 = green_srgb * green_srgb;
+            let blue_lin: f32 = blue_srgb * blue_srgb;
+            let boost_val: f32 = emissive_boost[slot];
+            let vel_vec: Vec3 = Vec3::new(vel_x[slot], vel_y[slot], vel_z[slot]);
+            let speed_mps: f32 = vel_vec.length();
+            let model_elems: [f32; 16] = if boost_val > 0.35 && speed_mps > 1.5 {
+                let axis_fwd: Vec3 = vel_vec.scale(1.0 / speed_mps);
+                let ref_up: Vec3 = if axis_fwd.get_y().abs() < 0.92 {
+                    Vec3::new(0.0, 1.0, 0.0)
+                } else {
+                    Vec3::new(1.0, 0.0, 0.0)
+                };
+                let axis_right: Vec3 = ref_up.cross(axis_fwd).normalize();
+                let axis_up: Vec3 = axis_fwd.cross(axis_right).normalize();
+                let stretch_len: f32 = radius_m * (1.15 + (speed_mps * 0.085).min(2.4));
+                let cross_rad: f32 = radius_m * 0.85;
+                [
+                    axis_right.get_x() * cross_rad,
+                    axis_right.get_y() * cross_rad,
+                    axis_right.get_z() * cross_rad,
+                    0.0,
+                    axis_up.get_x() * cross_rad,
+                    axis_up.get_y() * cross_rad,
+                    axis_up.get_z() * cross_rad,
+                    0.0,
+                    axis_fwd.get_x() * stretch_len,
+                    axis_fwd.get_y() * stretch_len,
+                    axis_fwd.get_z() * stretch_len,
+                    0.0,
+                    world_pos.get_x(),
+                    world_pos.get_y(),
+                    world_pos.get_z(),
+                    0.0,
+                ]
+            } else {
+                let puff_rad: f32 = radius_m * 1.18;
+                [
+                    puff_rad,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    puff_rad,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    puff_rad,
+                    0.0,
+                    world_pos.get_x(),
+                    world_pos.get_y(),
+                    world_pos.get_z(),
+                    0.0,
+                ]
+            };
+            let (emissive_scale, roughness_val): (f32, f32) = if boost_val > 0.35 {
+                (boost_val * (1.35 + alpha_norm * 1.65), 0.55)
+            } else {
+                (0.26 * alpha_norm, 0.96)
+            };
+            out_instances.push(GpuWorld3dInstance::new(
+                model_elems,
+                [red_lin, green_lin, blue_lin, 0.0],
+                [
+                    red_lin * emissive_scale,
+                    green_lin * emissive_scale,
+                    blue_lin * emissive_scale,
+                    roughness_val,
+                ],
+            ));
+            emitted = emitted.saturating_add(1);
+        }
+        emitted
+    }
 }

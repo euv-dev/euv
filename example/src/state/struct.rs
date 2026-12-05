@@ -756,6 +756,9 @@ pub struct DemoPhysicsScene {
     /// Toggle for wireframe collider debug visualization.
     #[get(type(copy))]
     pub(crate) show_colliders: bool,
+    /// Whether the 2D arena gameplay simulation is temporarily paused via the `P` shortcut.
+    #[get(type(copy))]
+    pub(crate) paused: bool,
     /// Smoothed real-time frames-per-second telemetry.
     #[get(type(copy))]
     pub(crate) smoothed_fps: f32,

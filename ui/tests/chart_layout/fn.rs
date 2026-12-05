@@ -1435,3 +1435,367 @@ fn chrome_title_toolbox_legend_visualmap_all_edges_and_alignments_zero_overlap()
         verify_chart_layout_matrix(case_name.as_str(), &opt);
     }
 }
+
+fn test_segment_hits_rect(seg_a: Point, seg_b: Point, rect: Rect, pad: f32) -> bool {
+    let min_x: f32 = rect.get_x() - pad;
+    let max_x: f32 = rect.right() + pad;
+    let min_y: f32 = rect.get_y() - pad;
+    let max_y: f32 = rect.bottom() + pad;
+    let seg_dx: f32 = seg_b.get_x() - seg_a.get_x();
+    let seg_dy: f32 = seg_b.get_y() - seg_a.get_y();
+    let mut t_enter: f32 = 0.0;
+    let mut t_exit: f32 = 1.0;
+    let planes: [(f32, f32); 4] = [
+        (-seg_dx, seg_a.get_x() - min_x),
+        (seg_dx, max_x - seg_a.get_x()),
+        (-seg_dy, seg_a.get_y() - min_y),
+        (seg_dy, max_y - seg_a.get_y()),
+    ];
+    for &(proj_p, proj_q) in planes.iter() {
+        if proj_p.abs() <= 1.0e-6 {
+            if proj_q < 0.0 {
+                return false;
+            }
+        } else {
+            let ratio: f32 = proj_q / proj_p;
+            if proj_p < 0.0 {
+                if ratio > t_exit {
+                    return false;
+                }
+                if ratio > t_enter {
+                    t_enter = ratio;
+                }
+            } else {
+                if ratio < t_enter {
+                    return false;
+                }
+                if ratio < t_exit {
+                    t_exit = ratio;
+                }
+            }
+        }
+    }
+    t_enter <= t_exit
+}
+
+#[test]
+fn rc2_four_echarts_visual_polish_fixes_zero_overlap_and_unclipped_axis_marker() {
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let bounds: Rect = Rect::new(0.0, 0.0, 560.0, 360.0);
+    let force_opt: EuvChartOption = EuvChartOption::new()
+        .title(EuvChartTitle::new("Cluster Topology"))
+        .tooltip(EuvChartTooltip::item())
+        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .add_series(EuvChartSeries::new(
+            "Cluster",
+            EuvChartSeriesData::Graph(
+                EuvChartGraphSeries::new(
+                    vec![
+                        EuvChartGraphNode::new("gw", "Gateway", 13.0, 0),
+                        EuvChartGraphNode::new("au", "Auth", 10.0, 1),
+                        EuvChartGraphNode::new("ca", "Cache", 10.0, 1),
+                        EuvChartGraphNode::new("wk", "Worker", 11.0, 2),
+                        EuvChartGraphNode::new("db", "Storage", 12.0, 2),
+                        EuvChartGraphNode::new("mt", "Metrics", 9.0, 3),
+                    ],
+                    vec![
+                        EuvChartGraphEdge::new("gw", "au"),
+                        EuvChartGraphEdge::new("gw", "ca"),
+                        EuvChartGraphEdge::new("gw", "wk"),
+                        EuvChartGraphEdge::new("au", "db"),
+                        EuvChartGraphEdge::new("wk", "db"),
+                        EuvChartGraphEdge::new("wk", "mt").curveness(0.15),
+                        EuvChartGraphEdge::new("ca", "mt").curveness(0.0),
+                    ],
+                )
+                .layout(EuvChartGraphLayout::Force),
+            ),
+        ));
+    verify_chart_layout_matrix("rc2_force_graph", &force_opt);
+    let force_state: EuvChartState = EuvChartState::from_option(&force_opt);
+    let mut force_dl: DisplayList = DisplayList::default();
+    force_dl.reset(Size::new(bounds.get_width(), bounds.get_height()), 2.0);
+    let _: EuvChartRenderResult =
+        render_echart_to_display_list(&force_opt, &force_state, bounds, tokens, &mut force_dl);
+    let mut force_edges: Vec<(Point, Point)> = Vec::new();
+    let mut force_labels: Vec<(Rect, String)> = Vec::new();
+    for cmd in force_dl.get_commands().iter() {
+        match cmd {
+            DrawCommand::Line { from, to, .. } => force_edges.push((*from, *to)),
+            DrawCommand::TextRun { rect, text, .. }
+                if matches!(
+                    text.as_str(),
+                    "Gateway" | "Auth" | "Cache" | "Worker" | "Storage" | "Metrics"
+                ) =>
+            {
+                force_labels.push((*rect, text.clone()));
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(force_labels.len(), 6);
+    for (lbl_rect, lbl_text) in force_labels.iter() {
+        let hit_edges: usize = force_edges
+            .iter()
+            .filter(|&&(seg_a, seg_b): &&(Point, Point)| {
+                test_segment_hits_rect(seg_a, seg_b, *lbl_rect, 0.5)
+            })
+            .count();
+        assert_eq!(
+            hit_edges, 0,
+            "Force Graph label {lbl_text:?} ({lbl_rect:?}) overlapped {hit_edges} edge segments"
+        );
+    }
+    let days: Vec<String> = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Next"]
+        .iter()
+        .map(|item: &&str| (*item).to_string())
+        .collect();
+    let line_opt: EuvChartOption = EuvChartOption::new()
+        .title(EuvChartTitle::new("Traffic Overview").subtext("Direct + Organic + Search"))
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .toolbox(EuvChartToolbox::full())
+        .data_zoom(EuvChartDataZoom::slider().range(10.0, 85.0))
+        .x_axis(EuvChartAxis::category(days))
+        .y_axis(EuvChartAxis::value().unit_suffix("k"))
+        .add_series(EuvChartSeries::new(
+            "Direct",
+            EuvChartSeriesData::Line(
+                EuvChartLineSeries::from_values(vec![
+                    120.0, 165.0, 148.0, 224.0, 286.0, 260.0, 318.0, 342.0,
+                ])
+                .smooth(true)
+                .area(0.28)
+                .stack("traffic")
+                .mark_point(EuvChartMarkPoint::new(EuvChartMarkPointKind::Max, "Peak"))
+                .mark_line(EuvChartMarkLine::new(
+                    EuvChartMarkLineKind::Average,
+                    "Average",
+                ))
+                .mark_area(EuvChartMarkArea::x_range(3.0, 5.0, "Promo Window")),
+            ),
+        ))
+        .add_series(EuvChartSeries::new(
+            "Organic",
+            EuvChartSeriesData::Line(
+                EuvChartLineSeries::from_values(vec![
+                    64.0, 82.0, 96.0, 112.0, 128.0, 118.0, 146.0, 160.0,
+                ])
+                .smooth(true)
+                .area(0.22)
+                .stack("traffic"),
+            ),
+        ))
+        .add_series(EuvChartSeries::new(
+            "Search",
+            EuvChartSeriesData::Line(
+                EuvChartLineSeries::from_values(vec![
+                    90.0, 110.0, 104.0, 152.0, 178.0, 162.0, 205.0, 226.0,
+                ])
+                .step(EuvChartStepMode::Middle)
+                .dashed(true)
+                .symbol(EuvChartSymbol::Diamond, 4.0),
+            ),
+        ));
+    verify_chart_layout_matrix("rc2_line_marks", &line_opt);
+    let line_state: EuvChartState = EuvChartState::from_option(&line_opt);
+    let mut line_dl: DisplayList = DisplayList::default();
+    line_dl.reset(Size::new(bounds.get_width(), bounds.get_height()), 2.0);
+    let _: EuvChartRenderResult =
+        render_echart_to_display_list(&line_opt, &line_state, bounds, tokens, &mut line_dl);
+    let mut mark_pills: Vec<(Rect, String)> = Vec::new();
+    let mut series_segs: Vec<(Point, Point)> = Vec::new();
+    for cmd in line_dl.get_commands().iter() {
+        match cmd {
+            DrawCommand::Line {
+                from, to, width, ..
+            } if *width >= 1.8 => {
+                series_segs.push((*from, *to));
+            }
+            DrawCommand::TextRun { rect, text, .. }
+                if text.starts_with("Peak") || text.starts_with("Average") =>
+            {
+                mark_pills.push((*rect, text.clone()));
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(mark_pills.len(), 2);
+    for (pill_rect, pill_text) in mark_pills.iter() {
+        let curve_hits: usize = series_segs
+            .iter()
+            .filter(|&&(seg_a, seg_b): &&(Point, Point)| {
+                test_segment_hits_rect(seg_a, seg_b, *pill_rect, 0.25)
+            })
+            .count();
+        assert_eq!(
+            curve_hits, 0,
+            "Chart 1 mark pill {pill_text:?} ({pill_rect:?}) intersected {curve_hits} plotted curve segments"
+        );
+    }
+    let months: Vec<String> = ["Jan", "Feb", "Mar", "Apr", "May", "Jun"]
+        .iter()
+        .map(|item: &&str| (*item).to_string())
+        .collect();
+    let combo_opt: EuvChartOption = EuvChartOption::new()
+        .title(EuvChartTitle::new("Revenue vs Margin"))
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .x_axis(EuvChartAxis::category(months))
+        .y_axis(EuvChartAxis::value().name("Revenue").unit_suffix("k"))
+        .y_axis(
+            EuvChartAxis::value()
+                .name("Margin")
+                .unit_suffix("%")
+                .position(EuvChartPosition::Right)
+                .min(28.0)
+                .max(36.0),
+        )
+        .add_series(EuvChartSeries::new(
+            "Revenue",
+            EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![
+                120.0, 152.0, 188.0, 174.0, 232.0, 276.0,
+            ])),
+        ))
+        .add_series(EuvChartSeries::new(
+            "Margin",
+            EuvChartSeriesData::Line({
+                let mut margin_line: EuvChartLineSeries =
+                    EuvChartLineSeries::from_values(vec![28.0, 29.0, 31.0, 30.0, 33.0, 34.0])
+                        .symbol(EuvChartSymbol::Circle, 4.0);
+                margin_line.set_y_axis_index(1);
+                margin_line
+            }),
+        ));
+    verify_chart_layout_matrix("rc2_bar_line_bottom_dot", &combo_opt);
+    let combo_state: EuvChartState = EuvChartState::from_option(&combo_opt);
+    let mut combo_dl: DisplayList = DisplayList::default();
+    combo_dl.reset(Size::new(bounds.get_width(), bounds.get_height()), 2.0);
+    let combo_res: EuvChartRenderResult =
+        render_echart_to_display_list(&combo_opt, &combo_state, bounds, tokens, &mut combo_dl);
+    let combo_plot: Rect = combo_res.get_plot_rect();
+    let mut active_clips: Vec<Rect> = vec![bounds];
+    let mut saw_unclipped_bottom_dot: bool = false;
+    for cmd in combo_dl.get_commands().iter() {
+        match cmd {
+            DrawCommand::PushClip(clip_rect) => {
+                let top_clip: Rect = active_clips.last().copied().unwrap_or(bounds);
+                active_clips.push(top_clip.intersect(*clip_rect).unwrap_or_default());
+            }
+            DrawCommand::PopClip => {
+                if active_clips.len() > 1 {
+                    let _: Option<Rect> = active_clips.pop();
+                }
+            }
+            DrawCommand::Circle { center, radius, .. }
+                if (center.get_y() - combo_plot.bottom()).abs() <= 1.5 && *radius >= 3.5 =>
+            {
+                let cur_clip: Rect = active_clips.last().copied().unwrap_or(bounds);
+                assert!(
+                    center.get_y() + *radius <= cur_clip.bottom() + 0.1,
+                    "Chart 2 bottom-axis 28% marker (y={:.1}, r={:.1}) clipped by active clip bottom {:.1}",
+                    center.get_y(),
+                    *radius,
+                    cur_clip.bottom()
+                );
+                saw_unclipped_bottom_dot = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        saw_unclipped_bottom_dot,
+        "Chart 2 must draw the Jan 28% symbol centered on the bottom axis completely unclipped"
+    );
+    let geo_opt: EuvChartOption = EuvChartOption::new()
+        .title(EuvChartTitle::new("Global Edge Traffic"))
+        .tooltip(EuvChartTooltip::item())
+        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .geo(EuvChartGeo::world())
+        .visual_map(EuvChartVisualMap::continuous(0.0, 100.0))
+        .add_series(EuvChartSeries::new(
+            "Users",
+            EuvChartSeriesData::GeoMap(EuvChartGeoMapSeries::new(vec![
+                EuvChartGeoDatum::new("China", 96.0),
+                EuvChartGeoDatum::new("United States", 90.0),
+                EuvChartGeoDatum::new("Europe", 82.0),
+                EuvChartGeoDatum::new("India", 74.0),
+                EuvChartGeoDatum::new("Brazil", 58.0),
+                EuvChartGeoDatum::new("Australia", 64.0),
+            ])),
+        ))
+        .add_series(EuvChartSeries::new(
+            "Edge Routes",
+            EuvChartSeriesData::Lines(
+                EuvChartLinesSeries::new(vec![
+                    EuvChartFlowArc::new("SFO", "SHA", (-122.4, 37.7), (121.4, 31.2), 92.0),
+                    EuvChartFlowArc::new("FRA", "SHA", (8.6, 50.1), (121.4, 31.2), 78.0),
+                    EuvChartFlowArc::new("SFO", "FRA", (-122.4, 37.7), (8.6, 50.1), 84.0),
+                    EuvChartFlowArc::new("SHA", "SYD", (121.4, 31.2), (151.2, -33.8), 64.0),
+                ])
+                .coordinate_system(EuvChartCoordinateSystem::Geo),
+            ),
+        ))
+        .add_series(EuvChartSeries::new(
+            "Edge Hubs",
+            EuvChartSeriesData::EffectScatter(
+                EuvChartScatterSeries::new(vec![
+                    EuvChartScatterPoint::new(121.4, 31.2)
+                        .size(6.0)
+                        .label("SHA"),
+                    EuvChartScatterPoint::new(-122.4, 37.7)
+                        .size(6.0)
+                        .label("SFO"),
+                    EuvChartScatterPoint::new(8.6, 50.1).size(5.5).label("FRA"),
+                    EuvChartScatterPoint::new(151.2, -33.8)
+                        .size(5.5)
+                        .label("SYD"),
+                ])
+                .coordinate_system(EuvChartCoordinateSystem::Geo)
+                .show_labels(true),
+            ),
+        ));
+    verify_chart_layout_matrix("rc2_geomap_flight_arcs", &geo_opt);
+    let geo_state: EuvChartState = EuvChartState::from_option(&geo_opt);
+    let mut geo_dl: DisplayList = DisplayList::default();
+    geo_dl.reset(Size::new(bounds.get_width(), bounds.get_height()), 2.0);
+    let _: EuvChartRenderResult =
+        render_echart_to_display_list(&geo_opt, &geo_state, bounds, tokens, &mut geo_dl);
+    let mut arc_segs: Vec<(Point, Point)> = Vec::new();
+    let mut region_code_labels: Vec<(Rect, String)> = Vec::new();
+    for cmd in geo_dl.get_commands().iter() {
+        match cmd {
+            DrawCommand::Line {
+                from, to, width, ..
+            } if *width >= 1.3 => {
+                arc_segs.push((*from, *to));
+            }
+            DrawCommand::TextRun { rect, text, .. }
+                if matches!(text.as_str(), "AF" | "OC" | "NA" | "SA" | "EU" | "AS") =>
+            {
+                region_code_labels.push((*rect, text.clone()));
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        region_code_labels
+            .iter()
+            .any(|(_, code): &(Rect, String)| code == "AF")
+    );
+    assert!(
+        region_code_labels
+            .iter()
+            .any(|(_, code): &(Rect, String)| code == "OC")
+    );
+    for (lbl_rect, code) in region_code_labels.iter() {
+        let arc_hits: usize = arc_segs
+            .iter()
+            .filter(|&&(seg_a, seg_b): &&(Point, Point)| {
+                test_segment_hits_rect(seg_a, seg_b, *lbl_rect, 0.5)
+            })
+            .count();
+        assert_eq!(
+            arc_hits, 0,
+            "GeoMap region label {code:?} ({lbl_rect:?}) overlapped {arc_hits} flight arc segments"
+        );
+    }
+}

@@ -467,7 +467,14 @@ fn visible_content_button_labels(app: &App) -> Vec<String> {
                 let Some(props) = node.a11y_props_ref() else {
                     continue;
                 };
-                if props.get_role() != A11yRole::Button {
+                if !matches!(
+                    props.get_role(),
+                    A11yRole::Button
+                        | A11yRole::Switch
+                        | A11yRole::Tab
+                        | A11yRole::Checkbox
+                        | A11yRole::Slider
+                ) {
                     continue;
                 }
                 let label: &str = props.get_label().as_str();

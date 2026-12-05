@@ -512,3 +512,25 @@ fn showcase_navbar_transitions_to_idle_when_static_and_stays_idle_after_benign_e
     reset_fullscreen_state();
     reset_reactive_runtime();
 }
+
+#[test]
+fn web_dom_key_mapping_never_aliases_modifiers_or_named_keys_to_printable_chars() {
+    assert_eq!(map_web_dom_key("Shift", "ShiftLeft"), KeyCode::Unknown);
+    assert_eq!(map_web_dom_key("Shift", "ShiftRight"), KeyCode::Unknown);
+    assert_eq!(map_web_dom_key("Control", "ControlLeft"), KeyCode::Unknown);
+    assert_eq!(map_web_dom_key("Control", "ControlRight"), KeyCode::Unknown);
+    assert_eq!(map_web_dom_key("Alt", "AltLeft"), KeyCode::Unknown);
+    assert_eq!(map_web_dom_key("Alt", "AltRight"), KeyCode::Unknown);
+    assert_eq!(map_web_dom_key("Meta", "MetaLeft"), KeyCode::Unknown);
+    assert_eq!(map_web_dom_key("Meta", "MetaRight"), KeyCode::Unknown);
+    assert_eq!(map_web_dom_key("CapsLock", "CapsLock"), KeyCode::Unknown);
+    assert_eq!(map_web_dom_key("F12", "F12"), KeyCode::Unknown);
+    assert_eq!(map_web_dom_key("Unidentified", ""), KeyCode::Unknown);
+    assert_eq!(map_web_dom_key("Dead", ""), KeyCode::Unknown);
+    assert_eq!(map_web_dom_key("s", "KeyS"), KeyCode::Character('s'));
+    assert_eq!(map_web_dom_key("S", "KeyS"), KeyCode::Character('s'));
+    assert_eq!(map_web_dom_key("w", "KeyW"), KeyCode::Character('w'));
+    assert_eq!(map_web_dom_key(" ", "Space"), KeyCode::Space);
+    assert_eq!(map_web_dom_key("Escape", "Escape"), KeyCode::Escape);
+    assert_eq!(map_web_dom_key("1", "Digit1"), KeyCode::Character('1'));
+}

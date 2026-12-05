@@ -946,18 +946,41 @@ pub(crate) fn render_line_series(
             line.get_line_width().max(1.0),
             line.get_dashed(),
         );
-        for rp in run.iter() {
-            let target_point: Point = rp.top;
-            if line.get_symbol() != EuvChartSymbol::None {
+        if curve_top.len() >= 2
+            && let Ok(mut polys) = ctx.get_overlays().get_series_polylines().try_borrow_mut()
+        {
+            polys.push(curve_top);
+        }
+        if line.get_symbol() != EuvChartSymbol::None
+            && !run.is_empty()
+            && let Ok(mut sym_dl) = ctx.get_overlays().get_symbol_overlay().try_borrow_mut()
+        {
+            let marker_pad: f32 = line.get_symbol_size() + 2.5;
+            let vis_c: Rect = ctx.get_visible_clip();
+            let padded_clip: Rect = Rect::new(
+                vis_c.get_x() - marker_pad,
+                vis_c.get_y() - marker_pad,
+                vis_c.get_width() + marker_pad * 2.0,
+                vis_c.get_height() + marker_pad * 2.0,
+            );
+            let sym_clip: Rect = padded_clip
+                .intersect(ctx.get_symbol_clip())
+                .unwrap_or(vis_c);
+            sym_dl.push(DrawCommand::PushClip(sym_clip));
+            for rp in run.iter() {
                 draw_symbol(
-                    display_list,
+                    &mut sym_dl,
                     line.get_symbol(),
-                    target_point,
+                    rp.top,
                     line.get_symbol_size(),
                     meta.get_color(),
                     halo,
                 );
             }
+            sym_dl.push(DrawCommand::PopClip);
+        }
+        for rp in run.iter() {
+            let target_point: Point = rp.top;
             if line.get_show_labels() {
                 let txt: String = format_chart_number(rp.val, "");
                 let sz: Size = measure_chart_text_size(txt.as_str(), 9.5, FontWeight::Medium);
@@ -1551,7 +1574,7 @@ pub(crate) fn render_scatter_series(
         ));
     }
     if !pending_labels.is_empty()
-        && let Ok(mut overlay_dl) = ctx.get_annotation_overlay().try_borrow_mut()
+        && let Ok(mut overlay_dl) = ctx.get_overlays().get_annotation_overlay().try_borrow_mut()
     {
         let vis_clip: Rect = ctx.get_visible_clip();
         overlay_dl.push(DrawCommand::PushClip(vis_clip));
@@ -2654,7 +2677,7 @@ pub(crate) fn render_single_axis_system(
     }
 }
 
-/// Renders Cartesian `MarkArea`, `MarkLine`, and `MarkPoint` overlays for one series.
+/// Paints immediate `MarkArea` background fills and queues foreground `MarkPoint`, `MarkLine`, and `MarkArea` label overlays so they are placed with full visibility of every sibling series curve.
 ///
 /// # Arguments
 ///
@@ -2670,6 +2693,12 @@ pub(crate) fn render_cartesian_annotations(
     series_color: Color,
     ctx: &CartesianRenderContext<'_>,
 ) {
+    if ann.get_mark_areas().is_empty()
+        && ann.get_mark_points().is_empty()
+        && ann.get_mark_lines().is_empty()
+    {
+        return;
+    }
     let plot: Rect = ctx.get_plot_rect();
     let mut deferred_area_labels: Vec<(Rect, String, Color)> = Vec::new();
     for area in ann.get_mark_areas().iter() {
@@ -2691,13 +2720,17 @@ pub(crate) fn render_cartesian_annotations(
         let ry: f32 = y0.min(y1);
         let rw: f32 = (x1 - x0).abs().max(2.0);
         let rh: f32 = (y1 - y0).abs().max(2.0);
+        let area_rect: Rect = Rect::new(rx, ry, rw, rh);
         let tint: Color = area.color_opt().unwrap_or(series_color);
         display_list.push(DrawCommand::FillRoundedRect {
-            rect: Rect::new(rx, ry, rw, rh),
+            rect: area_rect,
             color: tint.multiply_alpha(0.14),
             radius: CornerRadius::all(2.0),
             border: Border::default(),
         });
+        if let Ok(mut area_rects) = ctx.get_overlays().get_mark_area_rects().try_borrow_mut() {
+            area_rects.push(area_rect);
+        }
         if !area.get_name().is_empty() {
             deferred_area_labels.push((
                 Rect::new(rx + 4.0, ry + 4.0, (rw - 8.0).max(24.0), 14.0),
@@ -2706,155 +2739,255 @@ pub(crate) fn render_cartesian_annotations(
             ));
         }
     }
-    let stats: Option<SampleExtrema> = compute_sample_extrema(samples);
-    let Ok(mut overlay_dl) = ctx.get_annotation_overlay().try_borrow_mut() else {
-        return;
-    };
-    let target_dl: &mut DisplayList = &mut overlay_dl;
-    let vis_clip: Rect = ctx.get_visible_clip();
-    if vis_clip.get_width() <= 0.5 || vis_clip.get_height() <= 0.5 {
-        return;
+    if let Ok(mut queued) = ctx
+        .get_overlays()
+        .get_deferred_annotations()
+        .try_borrow_mut()
+    {
+        queued.push(DeferredCartesianAnnotation {
+            annotations: ann.clone(),
+            samples: samples.to_vec(),
+            series_color,
+            plot_rect: plot,
+            visible_clip: ctx.get_visible_clip(),
+            x_scale: ctx.get_x_scale().clone(),
+            y_scale: ctx.get_y_scale().clone(),
+            area_labels: deferred_area_labels,
+        });
     }
-    target_dl.push(DrawCommand::PushClip(vis_clip));
-    let halo: Color = ctx.get_frame().get_tokens().get_palette().get_card();
-    for mpt in ann.get_mark_points().iter() {
-        let target: Option<(f32, f32)> = match mpt.get_kind() {
-            EuvChartMarkPointKind::Min => stats.map(|text_slice: SampleExtrema| text_slice.min_pt),
-            EuvChartMarkPointKind::Max => {
-                stats.map(|source_val_primary: SampleExtrema| source_val_primary.max_pt)
-            }
-            EuvChartMarkPointKind::Average => {
-                if let Some(source_val_secondary) = stats
-                    && !samples.is_empty()
-                {
-                    let mid_x: f32 = samples[samples.len() / 2].0;
-                    Some((mid_x, source_val_secondary.mean_y))
-                } else {
-                    None
-                }
-            }
-            EuvChartMarkPointKind::Coord(cx, cy) => Some((cx, cy)),
-        };
-        if let Some((dx, dy)) = target {
-            let col: Color = mpt.color_opt().unwrap_or(series_color);
-            let pin_size: f32 = 6.5;
-            let raw_x: f32 = ctx.get_x_scale().map_x(dx, plot);
-            let raw_y: f32 = ctx.get_y_scale().map_y(dy, plot);
-            let min_pin_y: f32 = vis_clip.get_y() + pin_size * 2.3 + 2.0;
-            let anchor: Point = Point::new(
-                raw_x.clamp(
-                    vis_clip.get_x() + pin_size + 1.0,
-                    (vis_clip.right() - pin_size - 1.0).max(vis_clip.get_x() + pin_size + 1.0),
-                ),
-                raw_y.clamp(min_pin_y.min(plot.bottom() - 4.0), plot.bottom() - 2.0),
-            );
-            draw_symbol(target_dl, EuvChartSymbol::Pin, anchor, pin_size, col, halo);
-            let txt: String = if mpt.get_name().is_empty() {
-                format_chart_number(dy, "")
-            } else {
-                format!("{} {}", mpt.get_name(), format_chart_number(dy, ""))
-            };
-            let pill_sz: Size = measure_pill_badge_size(txt.as_str());
-            let origins: [Point; 4] = [
-                Point::new(
-                    anchor.get_x() - pill_sz.get_width() * 0.5,
-                    anchor.get_y() - pin_size * 2.3 - pill_sz.get_height() - 2.0,
-                ),
-                Point::new(
-                    anchor.get_x() - pill_sz.get_width() * 0.5,
-                    anchor.get_y() + 4.0,
-                ),
-                Point::new(
-                    anchor.get_x() + pin_size + 4.0,
-                    anchor.get_y() - pin_size - pill_sz.get_height() * 0.5,
-                ),
-                Point::new(
-                    anchor.get_x() - pin_size - 4.0 - pill_sz.get_width(),
-                    anchor.get_y() - pin_size - pill_sz.get_height() * 0.5,
-                ),
-            ];
-            let pill_clip: Rect = Rect::new(
-                vis_clip.get_x() + 1.0,
-                vis_clip.get_y() + 1.0,
-                (vis_clip.get_width() - 2.0).max(4.0),
-                (plot.bottom() - vis_clip.get_y() - 2.0).max(4.0),
-            );
-            if let Some(pill_rect) = ctx
-                .get_frame()
-                .try_place_label_clamped(&origins, pill_sz, pill_clip, 2.0)
-            {
-                draw_pill_badge_in_rect(target_dl, pill_rect, txt.as_str(), col);
+}
+
+/// Picks and claims the highest-scoring clamped pill rectangle avoiding plotted series polylines, `MarkArea` boxes, and optional extra obstacles.
+///
+/// # Arguments
+///
+/// - `&ChartDrawFrame<'_>` - Active chart frame label collision registry.
+/// - `&[Point]` - Priority-ordered candidate top-left origins.
+/// - `Size` - Measured pill size in logical pixels.
+/// - `Rect` - Containment clip rectangle for clamping.
+/// - `&[Vec<Point>]` - Recorded screen-space series polylines to avoid crossing.
+/// - `&[Rect]` - Recorded `MarkArea` rectangles to avoid overlapping.
+/// - `Option<Rect>` - Optional extra obstacle (such as a `MarkPoint` pin silhouette).
+///
+/// # Returns
+///
+/// - `Option<Rect>` - Claimed pill rectangle, or `None` when every candidate collides with existing labels.
+#[must_use]
+fn place_annotation_pill_avoiding_curves(
+    frame: &ChartDrawFrame<'_>,
+    origins: &[Point],
+    pill_sz: Size,
+    pill_clip: Rect,
+    series_polylines: &[Vec<Point>],
+    mark_area_rects: &[Rect],
+    extra_obstacle: Option<Rect>,
+) -> Option<Rect> {
+    let min_x: f32 = pill_clip.get_x();
+    let max_x: f32 = (pill_clip.right() - pill_sz.get_width()).max(min_x);
+    let min_y: f32 = pill_clip.get_y();
+    let max_y: f32 = (pill_clip.bottom() - pill_sz.get_height()).max(min_y);
+    let mut best_choice: Option<(Rect, usize)> = None;
+    for &origin in origins.iter() {
+        let cand: Rect = Rect::new(
+            origin.get_x().clamp(min_x, max_x),
+            origin.get_y().clamp(min_y, max_y),
+            pill_sz.get_width(),
+            pill_sz.get_height(),
+        );
+        if let Some(obs) = extra_obstacle
+            && rect_overlaps_rect(cand, obs, 1.0)
+        {
+            continue;
+        }
+        if !frame.can_claim_label(cand, pill_clip, 2.0) {
+            continue;
+        }
+        let curve_hits: usize = rect_polylines_hit_count(cand, series_polylines, 2.5);
+        let area_hits: usize = mark_area_rects
+            .iter()
+            .filter(|&&area_rect: &&Rect| rect_overlaps_rect(cand, area_rect, 2.0))
+            .count();
+        let penalty: usize = curve_hits
+            .saturating_mul(16)
+            .saturating_add(area_hits.saturating_mul(5));
+        if best_choice.is_none_or(|(_, prev_pen): (Rect, usize)| penalty < prev_pen) {
+            best_choice = Some((cand, penalty));
+            if penalty == 0 {
+                break;
             }
         }
     }
-    for mline in ann.get_mark_lines().iter() {
-        let col: Color = mline.color_opt().unwrap_or(series_color);
+    if let Some((best_rect, _)) = best_choice
+        && frame.try_claim_label(best_rect, pill_clip, 2.0)
+    {
+        return Some(best_rect);
+    }
+    frame.try_place_label_clamped(origins, pill_sz, pill_clip, 2.0)
+}
+
+/// Flushes all deferred Cartesian `MarkPoint`, `MarkLine`, and `MarkArea` label overlays using global series polyline and `MarkArea` collision avoidance.
+///
+/// # Arguments
+///
+/// - `&CartesianOverlayBuffers` - Shared frame overlay display lists and collected series geometry.
+/// - `&ChartDrawFrame<'_>` - Active chart frame context and label collision registry.
+pub(crate) fn flush_deferred_cartesian_annotations(
+    overlays: &CartesianOverlayBuffers,
+    frame: &ChartDrawFrame<'_>,
+) {
+    let Ok(mut overlay_dl) = overlays.get_annotation_overlay().try_borrow_mut() else {
+        return;
+    };
+    let Ok(queued) = overlays.get_deferred_annotations().try_borrow() else {
+        return;
+    };
+    if queued.is_empty() {
+        return;
+    }
+    let Ok(polylines_guard) = overlays.get_series_polylines().try_borrow() else {
+        return;
+    };
+    let Ok(areas_guard) = overlays.get_mark_area_rects().try_borrow() else {
+        return;
+    };
+    let series_polylines: &[Vec<Point>] = polylines_guard.as_slice();
+    let mark_area_rects: &[Rect] = areas_guard.as_slice();
+    let target_dl: &mut DisplayList = &mut overlay_dl;
+    let halo: Color = frame.get_tokens().get_palette().get_card();
+    for item in queued.iter() {
+        let plot: Rect = item.get_plot_rect();
+        let vis_clip: Rect = item.get_visible_clip();
+        if vis_clip.get_width() <= 0.5 || vis_clip.get_height() <= 0.5 {
+            continue;
+        }
+        let ann: &EuvChartAnnotations = item.get_annotations();
+        let samples: &[(f32, f32)] = item.get_samples().as_slice();
+        let series_color: Color = item.get_series_color();
+        let stats: Option<SampleExtrema> = compute_sample_extrema(samples);
+        target_dl.push(DrawCommand::PushClip(vis_clip));
         let pill_clip: Rect = Rect::new(
             vis_clip.get_x() + 1.0,
             vis_clip.get_y() + 1.0,
             (vis_clip.get_width() - 2.0).max(4.0),
             (plot.bottom() - vis_clip.get_y() - 2.0).max(4.0),
         );
-        match mline.get_kind() {
-            EuvChartMarkLineKind::XAxis(xv) => {
-                let px: f32 = ctx.get_x_scale().map_x(xv, plot);
-                if mline.get_dashed() {
-                    draw_dashed_line(
-                        target_dl,
-                        Point::new(px, plot.get_y()),
-                        Point::new(px, plot.get_y() + plot.get_height()),
-                        col,
-                        1.4,
-                        DRAW_DASH_LEN,
-                        DRAW_GAP_LEN,
-                    );
-                } else {
-                    target_dl.push(DrawCommand::Line {
-                        from: Point::new(px, plot.get_y()),
-                        to: Point::new(px, plot.get_y() + plot.get_height()),
-                        color: col,
-                        width: 1.4,
-                    });
+        for mpt in ann.get_mark_points().iter() {
+            let target: Option<(f32, f32)> = match mpt.get_kind() {
+                EuvChartMarkPointKind::Min => stats.map(|ext: SampleExtrema| ext.min_pt),
+                EuvChartMarkPointKind::Max => stats.map(|ext: SampleExtrema| ext.max_pt),
+                EuvChartMarkPointKind::Average => {
+                    if let Some(ext) = stats
+                        && !samples.is_empty()
+                    {
+                        let mid_x: f32 = samples[samples.len() / 2].0;
+                        Some((mid_x, ext.mean_y))
+                    } else {
+                        None
+                    }
                 }
-                let txt: String = if mline.get_name().is_empty() {
-                    format_chart_number(xv, "")
+                EuvChartMarkPointKind::Coord(cx, cy) => Some((cx, cy)),
+            };
+            if let Some((dx, dy)) = target {
+                let col: Color = mpt.color_opt().unwrap_or(series_color);
+                let pin_size: f32 = 6.5;
+                let raw_x: f32 = item.get_x_scale().map_x(dx, plot);
+                let raw_y: f32 = item.get_y_scale().map_y(dy, plot);
+                let min_pin_y: f32 = vis_clip.get_y() + pin_size * 2.3 + 2.0;
+                let anchor: Point = Point::new(
+                    raw_x.clamp(
+                        vis_clip.get_x() + pin_size + 1.0,
+                        (vis_clip.right() - pin_size - 1.0).max(vis_clip.get_x() + pin_size + 1.0),
+                    ),
+                    raw_y.clamp(min_pin_y.min(plot.bottom() - 4.0), plot.bottom() - 2.0),
+                );
+                draw_symbol(target_dl, EuvChartSymbol::Pin, anchor, pin_size, col, halo);
+                let pin_obs: Rect = Rect::new(
+                    anchor.get_x() - pin_size - 1.5,
+                    anchor.get_y() - pin_size * 2.3 - 1.5,
+                    (pin_size + 1.5) * 2.0,
+                    pin_size * 2.3 + 3.0,
+                );
+                let txt: String = if mpt.get_name().is_empty() {
+                    format_chart_number(dy, "")
                 } else {
-                    mline.get_name().clone()
+                    format!("{} {}", mpt.get_name(), format_chart_number(dy, ""))
                 };
                 let pill_sz: Size = measure_pill_badge_size(txt.as_str());
-                let origins: [Point; 3] = [
-                    Point::new(px - pill_sz.get_width() * 0.5, plot.get_y() + 2.0),
-                    Point::new(px + 4.0, plot.get_y() + 20.0),
-                    Point::new(px - pill_sz.get_width() - 4.0, plot.get_y() + 20.0),
+                let pw: f32 = pill_sz.get_width();
+                let ph: f32 = pill_sz.get_height();
+                let pin_h: f32 = pin_size * 2.3;
+                let origins: [Point; 20] = [
+                    Point::new(anchor.get_x() - pw * 0.5, anchor.get_y() - pin_h - ph - 3.0),
+                    Point::new(
+                        anchor.get_x() - pin_size - 6.0 - pw,
+                        anchor.get_y() - pin_h - ph * 0.5,
+                    ),
+                    Point::new(
+                        anchor.get_x() + pin_size + 6.0,
+                        anchor.get_y() - pin_h - ph * 0.5,
+                    ),
+                    Point::new(anchor.get_x() - pw * 0.5, anchor.get_y() + 6.0),
+                    Point::new(
+                        anchor.get_x() - pin_size - 6.0 - pw,
+                        anchor.get_y() - ph * 0.5,
+                    ),
+                    Point::new(anchor.get_x() + pin_size + 6.0, anchor.get_y() - ph * 0.5),
+                    Point::new(
+                        anchor.get_x() - pw * 0.5,
+                        anchor.get_y() - pin_h - ph - 14.0,
+                    ),
+                    Point::new(anchor.get_x() - pw * 0.5, anchor.get_y() + 18.0),
+                    Point::new(anchor.get_x() - pw - 8.0, anchor.get_y() + 10.0),
+                    Point::new(anchor.get_x() + 8.0, anchor.get_y() + 10.0),
+                    Point::new(
+                        anchor.get_x() - pin_size - 16.0 - pw,
+                        anchor.get_y() - pin_h - ph - 4.0,
+                    ),
+                    Point::new(
+                        anchor.get_x() + pin_size + 16.0,
+                        anchor.get_y() - pin_h - ph - 4.0,
+                    ),
+                    Point::new(anchor.get_x() - pw * 0.5, anchor.get_y() + 30.0),
+                    Point::new(
+                        anchor.get_x() - pw * 0.5,
+                        anchor.get_y() - pin_h - ph - 26.0,
+                    ),
+                    Point::new(anchor.get_x() - pw - 14.0, anchor.get_y() + 24.0),
+                    Point::new(anchor.get_x() + 14.0, anchor.get_y() + 24.0),
+                    Point::new(
+                        anchor.get_x() - pw - 22.0,
+                        anchor.get_y() - pin_h - ph - 14.0,
+                    ),
+                    Point::new(anchor.get_x() - pw - 28.0, anchor.get_y() + 16.0),
+                    Point::new(anchor.get_x() - pw * 0.5, anchor.get_y() + 42.0),
+                    Point::new(
+                        anchor.get_x() - pw * 0.5,
+                        anchor.get_y() - pin_h - ph - 38.0,
+                    ),
                 ];
-                if let Some(pill_rect) = ctx
-                    .get_frame()
-                    .try_place_label_clamped(&origins, pill_sz, pill_clip, 2.0)
-                {
+                if let Some(pill_rect) = place_annotation_pill_avoiding_curves(
+                    frame,
+                    &origins,
+                    pill_sz,
+                    pill_clip,
+                    series_polylines,
+                    mark_area_rects,
+                    Some(pin_obs),
+                ) {
                     draw_pill_badge_in_rect(target_dl, pill_rect, txt.as_str(), col);
                 }
             }
-            other => {
-                let yv_opt: Option<f32> = match other {
-                    EuvChartMarkLineKind::Average => {
-                        stats.map(|source_val: SampleExtrema| source_val.mean_y)
-                    }
-                    EuvChartMarkLineKind::Min => {
-                        stats.map(|scale_val: SampleExtrema| scale_val.min_pt.1)
-                    }
-                    EuvChartMarkLineKind::Max => {
-                        stats.map(|series_item: SampleExtrema| series_item.max_pt.1)
-                    }
-                    EuvChartMarkLineKind::YAxis(item_val_primary) => Some(item_val_primary),
-                    EuvChartMarkLineKind::XAxis(_) => None,
-                };
-                if let Some(yv) = yv_opt {
-                    let py: f32 = ctx.get_y_scale().map_y(yv, plot);
+        }
+        for mline in ann.get_mark_lines().iter() {
+            let col: Color = mline.color_opt().unwrap_or(series_color);
+            match mline.get_kind() {
+                EuvChartMarkLineKind::XAxis(xv) => {
+                    let px: f32 = item.get_x_scale().map_x(xv, plot);
                     if mline.get_dashed() {
                         draw_dashed_line(
                             target_dl,
-                            Point::new(plot.get_x(), py),
-                            Point::new(plot.get_x() + plot.get_width(), py),
+                            Point::new(px, plot.get_y()),
+                            Point::new(px, plot.get_y() + plot.get_height()),
                             col,
                             1.4,
                             DRAW_DASH_LEN,
@@ -2862,73 +2995,145 @@ pub(crate) fn render_cartesian_annotations(
                         );
                     } else {
                         target_dl.push(DrawCommand::Line {
-                            from: Point::new(plot.get_x(), py),
-                            to: Point::new(plot.get_x() + plot.get_width(), py),
+                            from: Point::new(px, plot.get_y()),
+                            to: Point::new(px, plot.get_y() + plot.get_height()),
                             color: col,
                             width: 1.4,
                         });
                     }
                     let txt: String = if mline.get_name().is_empty() {
-                        format!("{}: {}", CARTESIAN_MARK_AVG, format_chart_number(yv, ""))
+                        format_chart_number(xv, "")
                     } else {
-                        format!("{}: {}", mline.get_name(), format_chart_number(yv, ""))
+                        mline.get_name().clone()
                     };
                     let pill_sz: Size = measure_pill_badge_size(txt.as_str());
-                    let rx_edge: f32 = vis_clip.right() - pill_sz.get_width() - 4.0;
-                    let lx_edge: f32 = vis_clip.get_x() + 4.0;
-                    let cx_mid: f32 =
-                        vis_clip.get_x() + (vis_clip.get_width() - pill_sz.get_width()) * 0.5;
-                    let above_y: f32 = py - pill_sz.get_height() - 2.0;
-                    let below_y: f32 = py + 3.0;
-                    let origins: [Point; 6] = [
-                        Point::new(rx_edge, above_y),
-                        Point::new(rx_edge, below_y),
-                        Point::new(lx_edge, above_y),
-                        Point::new(lx_edge, below_y),
-                        Point::new(cx_mid, above_y),
-                        Point::new(cx_mid, below_y),
+                    let origins: [Point; 5] = [
+                        Point::new(px - pill_sz.get_width() * 0.5, plot.get_y() + 2.0),
+                        Point::new(px + 4.0, plot.get_y() + 20.0),
+                        Point::new(px - pill_sz.get_width() - 4.0, plot.get_y() + 20.0),
+                        Point::new(px + 4.0, plot.bottom() - pill_sz.get_height() - 6.0),
+                        Point::new(
+                            px - pill_sz.get_width() - 4.0,
+                            plot.bottom() - pill_sz.get_height() - 6.0,
+                        ),
                     ];
-                    if let Some(pill_rect) = ctx
-                        .get_frame()
-                        .try_place_label_clamped(&origins, pill_sz, pill_clip, 2.0)
-                    {
+                    if let Some(pill_rect) = place_annotation_pill_avoiding_curves(
+                        frame,
+                        &origins,
+                        pill_sz,
+                        pill_clip,
+                        series_polylines,
+                        mark_area_rects,
+                        None,
+                    ) {
                         draw_pill_badge_in_rect(target_dl, pill_rect, txt.as_str(), col);
+                    }
+                }
+                other => {
+                    let yv_opt: Option<f32> = match other {
+                        EuvChartMarkLineKind::Average => stats.map(|ext: SampleExtrema| ext.mean_y),
+                        EuvChartMarkLineKind::Min => stats.map(|ext: SampleExtrema| ext.min_pt.1),
+                        EuvChartMarkLineKind::Max => stats.map(|ext: SampleExtrema| ext.max_pt.1),
+                        EuvChartMarkLineKind::YAxis(axis_val) => Some(axis_val),
+                        EuvChartMarkLineKind::XAxis(_) => None,
+                    };
+                    if let Some(yv) = yv_opt {
+                        let py: f32 = item.get_y_scale().map_y(yv, plot);
+                        if mline.get_dashed() {
+                            draw_dashed_line(
+                                target_dl,
+                                Point::new(plot.get_x(), py),
+                                Point::new(plot.get_x() + plot.get_width(), py),
+                                col,
+                                1.4,
+                                DRAW_DASH_LEN,
+                                DRAW_GAP_LEN,
+                            );
+                        } else {
+                            target_dl.push(DrawCommand::Line {
+                                from: Point::new(plot.get_x(), py),
+                                to: Point::new(plot.get_x() + plot.get_width(), py),
+                                color: col,
+                                width: 1.4,
+                            });
+                        }
+                        let txt: String = if mline.get_name().is_empty() {
+                            format!("{}: {}", CARTESIAN_MARK_AVG, format_chart_number(yv, ""))
+                        } else {
+                            format!("{}: {}", mline.get_name(), format_chart_number(yv, ""))
+                        };
+                        let pill_sz: Size = measure_pill_badge_size(txt.as_str());
+                        let free_w: f32 =
+                            (vis_clip.get_width() - pill_sz.get_width() - 8.0).max(0.0);
+                        let lx_edge: f32 = vis_clip.get_x() + 4.0;
+                        let rx_edge: f32 = lx_edge + free_w;
+                        let q1_x: f32 = lx_edge + free_w * 0.22;
+                        let q3_x: f32 = lx_edge + free_w * 0.78;
+                        let cx_mid: f32 = lx_edge + free_w * 0.5;
+                        let above_y: f32 = py - pill_sz.get_height() - 3.0;
+                        let below_y: f32 = py + 4.0;
+                        let high_y: f32 = above_y - 12.0;
+                        let low_y: f32 = below_y + 12.0;
+                        let origins: [Point; 14] = [
+                            Point::new(rx_edge, above_y),
+                            Point::new(rx_edge, below_y),
+                            Point::new(lx_edge, above_y),
+                            Point::new(lx_edge, below_y),
+                            Point::new(q1_x, above_y),
+                            Point::new(q1_x, below_y),
+                            Point::new(q3_x, above_y),
+                            Point::new(q3_x, below_y),
+                            Point::new(cx_mid, above_y),
+                            Point::new(cx_mid, below_y),
+                            Point::new(lx_edge, high_y),
+                            Point::new(rx_edge, high_y),
+                            Point::new(lx_edge, low_y),
+                            Point::new(rx_edge, low_y),
+                        ];
+                        if let Some(pill_rect) = place_annotation_pill_avoiding_curves(
+                            frame,
+                            &origins,
+                            pill_sz,
+                            pill_clip,
+                            series_polylines,
+                            mark_area_rects,
+                            None,
+                        ) {
+                            draw_pill_badge_in_rect(target_dl, pill_rect, txt.as_str(), col);
+                        }
                     }
                 }
             }
         }
-    }
-    for (lbl_rect, lbl_text, tint) in deferred_area_labels.into_iter() {
-        let Some(fitted) = fit_chart_text_to_width(
-            lbl_text.as_str(),
-            lbl_rect.get_width(),
-            9.5,
-            FontWeight::SemiBold,
-        ) else {
-            continue;
-        };
-        let sz: Size = measure_chart_text_size(fitted.as_str(), 9.5, FontWeight::SemiBold);
-        let centered_x: f32 = lbl_rect.get_x() + (lbl_rect.get_width() - sz.get_width()) * 0.5;
-        let origins: [Point; 2] = [
-            Point::new(centered_x, lbl_rect.get_y()),
-            Point::new(centered_x, lbl_rect.get_y() + sz.get_height() + 4.0),
-        ];
-        if let Some(claimed) = ctx
-            .get_frame()
-            .try_place_label_clamped(&origins, sz, vis_clip, 2.0)
-        {
-            draw_label(
-                target_dl,
-                claimed,
-                fitted,
+        for (lbl_rect, lbl_text, tint) in item.get_area_labels().iter() {
+            let Some(fitted) = fit_chart_text_to_width(
+                lbl_text.as_str(),
+                lbl_rect.get_width(),
                 9.5,
                 FontWeight::SemiBold,
-                TextAlign::Center,
-                tint,
-            );
+            ) else {
+                continue;
+            };
+            let sz: Size = measure_chart_text_size(fitted.as_str(), 9.5, FontWeight::SemiBold);
+            let centered_x: f32 = lbl_rect.get_x() + (lbl_rect.get_width() - sz.get_width()) * 0.5;
+            let origins: [Point; 2] = [
+                Point::new(centered_x, lbl_rect.get_y()),
+                Point::new(centered_x, lbl_rect.get_y() + sz.get_height() + 4.0),
+            ];
+            if let Some(claimed) = frame.try_place_label_clamped(&origins, sz, vis_clip, 2.0) {
+                draw_label(
+                    target_dl,
+                    claimed,
+                    fitted,
+                    9.5,
+                    FontWeight::SemiBold,
+                    TextAlign::Center,
+                    *tint,
+                );
+            }
         }
+        target_dl.push(DrawCommand::PopClip);
     }
-    target_dl.push(DrawCommand::PopClip);
 }
 
 /// Computes `(min_xy, max_xy, mean_y)` across a slice of Cartesian sample points.

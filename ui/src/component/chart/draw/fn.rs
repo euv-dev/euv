@@ -1160,3 +1160,101 @@ pub(crate) fn draw_pill_badge_in_rect(
         contrast_ink_for(bg),
     );
 }
+
+/// Tests whether two axis-aligned rectangles overlap when expanded by `pad` logical pixels.
+///
+/// # Arguments
+///
+/// - `Rect` - First rectangle.
+/// - `Rect` - Second rectangle.
+/// - `f32` - Extra clearance margin in logical pixels.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the expanded rectangles overlap.
+#[must_use]
+pub(crate) fn rect_overlaps_rect(first: Rect, second: Rect, pad: f32) -> bool {
+    first.get_x() < second.right() + pad
+        && first.right() + pad > second.get_x()
+        && first.get_y() < second.bottom() + pad
+        && first.bottom() + pad > second.get_y()
+}
+
+/// Tests via Liang-Barsky parametric clipping whether finite segment `[seg_a, seg_b]` intersects `rect` expanded by `pad` pixels on all four sides.
+///
+/// # Arguments
+///
+/// - `Point` - Segment starting endpoint.
+/// - `Point` - Segment ending endpoint.
+/// - `Rect` - Target axis-aligned rectangle.
+/// - `f32` - Clearance margin around `rect` in logical pixels.
+///
+/// # Returns
+///
+/// - `bool` - `true` when any point along `[seg_a, seg_b]` enters the expanded rectangle.
+#[must_use]
+pub(crate) fn segment_intersects_rect(seg_a: Point, seg_b: Point, rect: Rect, pad: f32) -> bool {
+    let min_x: f32 = rect.get_x() - pad;
+    let max_x: f32 = rect.right() + pad;
+    let min_y: f32 = rect.get_y() - pad;
+    let max_y: f32 = rect.bottom() + pad;
+    let seg_dx: f32 = seg_b.get_x() - seg_a.get_x();
+    let seg_dy: f32 = seg_b.get_y() - seg_a.get_y();
+    let mut t_enter: f32 = 0.0;
+    let mut t_exit: f32 = 1.0;
+    let clip_planes: [(f32, f32); 4] = [
+        (-seg_dx, seg_a.get_x() - min_x),
+        (seg_dx, max_x - seg_a.get_x()),
+        (-seg_dy, seg_a.get_y() - min_y),
+        (seg_dy, max_y - seg_a.get_y()),
+    ];
+    for &(proj_p, proj_q) in clip_planes.iter() {
+        if proj_p.abs() <= 1.0e-6 {
+            if proj_q < 0.0 {
+                return false;
+            }
+        } else {
+            let ratio: f32 = proj_q / proj_p;
+            if proj_p < 0.0 {
+                if ratio > t_exit {
+                    return false;
+                }
+                if ratio > t_enter {
+                    t_enter = ratio;
+                }
+            } else {
+                if ratio < t_enter {
+                    return false;
+                }
+                if ratio < t_exit {
+                    t_exit = ratio;
+                }
+            }
+        }
+    }
+    t_enter <= t_exit
+}
+
+/// Counts how many polyline segments across `polylines` intersect `cand` expanded by `pad` logical pixels.
+///
+/// # Arguments
+///
+/// - `Rect` - Candidate label or badge rectangle.
+/// - `&[Vec<Point>]` - Plotted curve, edge, or arc polylines.
+/// - `f32` - Extra clearance halo around `cand` in logical pixels.
+///
+/// # Returns
+///
+/// - `usize` - Total count of intersecting polyline segments.
+#[must_use]
+pub(crate) fn rect_polylines_hit_count(cand: Rect, polylines: &[Vec<Point>], pad: f32) -> usize {
+    let mut hits: usize = 0;
+    for poly in polylines.iter() {
+        for seg in poly.windows(2) {
+            if segment_intersects_rect(seg[0], seg[1], cand, pad) {
+                hits += 1;
+            }
+        }
+    }
+    hits
+}

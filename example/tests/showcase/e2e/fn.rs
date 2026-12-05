@@ -4419,7 +4419,15 @@ fn game3d_vehicle_toggle_switches_aventador_and_shelby_cobra() {
     }
     assert_eq!(state.get_engine3d_vehicle_idx().get_untracked(), 0);
     let aventador_frame: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-    let _: FrameStats = scroll_and_click_label(&mut app, "Shelby Cobra");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('v'), Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::KeyUp(
+        wid,
+        KeyEvent::new(KeyCode::Character('v'), Modifiers::default(), false),
+    ));
     assert_eq!(state.get_engine3d_vehicle_idx().get_untracked(), 1);
     let shelby_frame: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     assert_ne!(
@@ -4483,7 +4491,10 @@ fn game3d_boost_drift_controls_and_live_telemetry_update() {
         wid,
         KeyEvent::new(KeyCode::Character('a'), Modifiers::default(), false),
     ));
-    let _: bool = state.get_engine3d_touch_drift().set_if_changed(true);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Space, Modifiers::default(), false),
+    ));
     let mut saw_drift: bool = false;
     for _ in 0..20_usize {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
@@ -4493,9 +4504,12 @@ fn game3d_boost_drift_controls_and_live_telemetry_update() {
     }
     assert!(
         saw_drift,
-        "touch Drift trigger must engage live drift state"
+        "Space handbrake key must engage live drift state"
     );
-    let _: bool = state.get_engine3d_touch_drift().set_if_changed(false);
+    app.dispatch_window_event(WindowEvent::KeyUp(
+        wid,
+        KeyEvent::new(KeyCode::Space, Modifiers::default(), false),
+    ));
     app.dispatch_window_event(WindowEvent::KeyUp(
         wid,
         KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
@@ -4503,6 +4517,36 @@ fn game3d_boost_drift_controls_and_live_telemetry_update() {
     app.dispatch_window_event(WindowEvent::KeyUp(
         wid,
         KeyEvent::new(KeyCode::Character('a'), Modifiers::default(), false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('r'), Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::KeyUp(
+        wid,
+        KeyEvent::new(KeyCode::Character('r'), Modifiers::default(), false),
+    ));
+    assert_eq!(state.get_engine3d_speed_kmh().get_untracked(), 0);
+    assert_eq!(state.get_engine3d_boost_pct().get_untracked(), 100);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('s'), Modifiers::default(), false),
+    ));
+    let mut saw_reverse: bool = false;
+    for _ in 0..30_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        if (state.get_engine3d_drive_state().get_untracked() & 4) != 0 {
+            saw_reverse = true;
+        }
+    }
+    assert!(
+        saw_reverse,
+        "holding S must engage live REVERSE telemetry state"
+    );
+    app.dispatch_window_event(WindowEvent::KeyUp(
+        wid,
+        KeyEvent::new(KeyCode::Character('s'), Modifiers::default(), false),
     ));
     reset_reactive_runtime();
 }

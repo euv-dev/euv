@@ -7,6 +7,13 @@ fn lock_idle_settle_tests() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned: PoisonError<MutexGuard<'static, ()>>| poisoned.into_inner())
 }
 
+fn assert_app_idle_no_local_work(app: &App) {
+    assert!(!app.has_dirty_scene());
+    assert!(!app.has_active_animations());
+    assert!(!app.has_active_scroll_motion());
+    assert!(!app.get_idle_badge_paint_pending());
+}
+
 #[test]
 fn transition_to_idle_zeroes_live_and_present_fps_and_preserves_idle_across_badge_paint() {
     let _guard: MutexGuard<'static, ()> = lock_idle_settle_tests();
@@ -51,7 +58,7 @@ fn transition_to_idle_zeroes_live_and_present_fps_and_preserves_idle_across_badg
     assert!(!app.get_context().get_is_idle().get_untracked());
     assert!(app.get_context().get_live_fps().get_untracked() > 0.0);
     assert!(app.get_context().get_present_fps().get_untracked() > 0.0);
-    assert!(!app.has_pending_work());
+    assert_app_idle_no_local_work(&app);
     assert!(app.idle_settle_delay_ms().is_some());
     assert!(app.transition_to_idle_if_settled());
     assert!(app.is_idle());
@@ -66,7 +73,7 @@ fn transition_to_idle_zeroes_live_and_present_fps_and_preserves_idle_across_badg
     assert!(app.get_context().get_is_idle().get_untracked());
     assert_eq!(app.get_context().get_present_fps().get_untracked(), 0.0);
     assert_eq!(app.get_context().get_live_fps().get_untracked(), 0.0);
-    assert!(!app.has_pending_work());
+    assert_app_idle_no_local_work(&app);
     assert!(app.idle_settle_delay_ms().is_none());
     let badge_id: NodeId = badge_cell.get();
     let badge_text: String = app.get_scene().with_read(
@@ -129,7 +136,7 @@ fn benign_os_events_and_device_motion_do_not_block_idle_settle_or_revert_idle_pa
     }
     let _: bool = take_frame_needed();
     assert!(!app.is_idle());
-    assert!(!app.has_pending_work());
+    assert_app_idle_no_local_work(&app);
     thread::sleep(Duration::from_millis(380));
     app.dispatch_window_event(WindowEvent::System(SystemEvent::DeviceMotion(
         DeviceMotionSample::upright(),
@@ -140,7 +147,7 @@ fn benign_os_events_and_device_motion_do_not_block_idle_settle_or_revert_idle_pa
         PointerEvent::mouse(300.0, 190.0),
     ));
     let _: bool = take_frame_needed();
-    assert!(!app.has_pending_work());
+    assert_app_idle_no_local_work(&app);
     assert!(app.has_idle_settle_elapsed());
     assert!(app.transition_to_idle_if_settled());
     app.dispatch_window_event(WindowEvent::System(SystemEvent::DeviceMotion(
@@ -158,7 +165,7 @@ fn benign_os_events_and_device_motion_do_not_block_idle_settle_or_revert_idle_pa
     assert!(app.get_context().get_is_idle().get_untracked());
     assert_eq!(app.get_context().get_live_fps().get_untracked(), 0.0);
     assert_eq!(app.get_context().get_present_fps().get_untracked(), 0.0);
-    assert!(!app.has_pending_work());
+    assert_app_idle_no_local_work(&app);
     let badge_id: NodeId = badge_cell.get();
     let badge_text: String = app.get_scene().with_read(
         |tree: &SceneTree| {
@@ -233,14 +240,14 @@ fn interactive_wake_restores_nonzero_live_fps_then_returns_cleanly_to_idle() {
         let _: FrameStats = app.step_frame().expect("drain wake badge frame");
     }
     let _: bool = take_frame_needed();
-    assert!(!app.has_pending_work());
+    assert_app_idle_no_local_work(&app);
     assert!(app.transition_to_idle_if_settled());
     let _: FrameStats = app.step_frame().expect("second idle frame");
     let _: bool = take_frame_needed();
     assert!(app.is_idle());
     assert_eq!(app.get_context().get_live_fps().get_untracked(), 0.0);
     assert_eq!(app.get_context().get_present_fps().get_untracked(), 0.0);
-    assert!(!app.has_pending_work());
+    assert_app_idle_no_local_work(&app);
     let badge_id: NodeId = badge_cell.get();
     let badge_text: String = app.get_scene().with_read(
         |tree: &SceneTree| {

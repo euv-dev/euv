@@ -2133,6 +2133,15 @@ impl EuvRouterOutlet {
                                 tree.mark_dirty(prev_entry.wrapper, DIRTY_LAYOUT | DIRTY_PAINT);
                                 Vec::new()
                             };
+                            let prev_had_focus: bool = tree.get_focus().focused_node().is_some();
+                            if let Some(focused_id) = tree.get_focus().focused_node() {
+                                tree.get_mut_focus().set_focused(None);
+                                if let Some(node_ref) = tree.get_node_mut(focused_id) {
+                                    node_ref.get_mut_interaction().set_focused(false);
+                                }
+                                tree.mark_dirty(focused_id, DIRTY_PAINT);
+                            }
+                            let _: bool = tree.set_keyboard_inset(false, 0.0, 0.0, 0.0);
                             if has_trans {
                                 request_cancel_scroll_inertia();
                                 tree.cancel_node_transitions(hit.wrapper);
@@ -2164,6 +2173,18 @@ impl EuvRouterOutlet {
                                     &active_path,
                                     hit.wrapper,
                                     &[],
+                                );
+                            }
+                            let post_swap_unfocused: bool =
+                                tree.get_focus().focused_node().is_none();
+                            if post_swap_unfocused
+                                && (prev_had_focus
+                                    || mount_env.ctx.get_keyboard_visible().get_untracked())
+                            {
+                                let _: bool = dispatch_native_action(
+                                    NATIVE_ACTION_IME,
+                                    ROUTER_IME_ACTION_HIDE,
+                                    "",
                                 );
                             }
                             if theme_changed
@@ -2317,6 +2338,10 @@ impl EuvRouterOutlet {
                         (0.0, 0.0, 0.0, slide_base)
                     };
                 if let Some(prev_entry) = leave_entry {
+                    let had_focus_before_leave: bool = scene.with_read(
+                        |tree: &SceneTree| tree.get_focus().focused_node().is_some(),
+                        false,
+                    );
                     mount_env.ctx.emit_subtree_disappear(prev_entry.wrapper);
                     let coupled_exit: NodeTransition = NodeTransition::slide_fade(
                         prev_entry.wrapper,
@@ -2416,6 +2441,28 @@ impl EuvRouterOutlet {
                                 (),
                             );
                         }
+                    }
+                    let blurred_prev_focus: bool = scene.with_write(
+                        |tree: &mut SceneTree| {
+                            let focused_opt: Option<NodeId> = tree.get_focus().focused_node();
+                            if let Some(focused_id) = focused_opt {
+                                tree.get_mut_focus().set_focused(None);
+                                if let Some(node_ref) = tree.get_node_mut(focused_id) {
+                                    node_ref.get_mut_interaction().set_focused(false);
+                                }
+                                tree.mark_dirty(focused_id, DIRTY_PAINT);
+                            }
+                            let _: bool = tree.set_keyboard_inset(false, 0.0, 0.0, 0.0);
+                            focused_opt.is_some()
+                        },
+                        false,
+                    );
+                    if had_focus_before_leave
+                        || blurred_prev_focus
+                        || mount_env.ctx.get_keyboard_visible().get_untracked()
+                    {
+                        let _: bool =
+                            dispatch_native_action(NATIVE_ACTION_IME, ROUTER_IME_ACTION_HIDE, "");
                     }
                 }
                 if reusable && let Some(hit) = cached_hit {

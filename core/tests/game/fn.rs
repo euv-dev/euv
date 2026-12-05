@@ -4062,3 +4062,124 @@ fn game3d_off_road_npc_free_roaming_outside_asphalt_zero_penetrations() {
         assert_eq!(world.get_objects()[obj_idx].get_teleport_epoch(), 0);
     }
 }
+
+#[test]
+fn game3d_gpu_scene_pass_emits_niagara_particles_and_reverse_framing_clears_hud() {
+    let actions: ActionMap = ActionMap::default();
+    let (mut world, mesh_buf, mesh_ranges): (World3D, Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) =
+        World3D::create_open_world_city_with_gpu_cache();
+    let particle_mesh_idx: usize = world.get_mesh_library().len();
+    assert_eq!(mesh_ranges.len(), particle_mesh_idx + 1);
+    let (particle_vert_start, particle_vert_count): (u32, u32) = mesh_ranges[particle_mesh_idx];
+    assert_eq!(particle_vert_count, 24);
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    let init_snap: World3DSnapshot =
+        World3DSnapshot::capture(&world, 0, true, Vec::new(), Vec::new());
+    let mut snapshots: DoubleBufferedSnapshot<World3DSnapshot> =
+        DoubleBufferedSnapshot::new(init_snap);
+    let mut pass: GpuWorld3dScenePass = GpuWorld3dScenePass::default();
+    let wid: WindowId = WindowId::new(1);
+    let mut boost_input: InputState = InputState::new();
+    boost_input.ingest(&WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(
+            KeyCode::Character('w'),
+            Modifiers::new(true, false, false, false),
+            false,
+        ),
+    ));
+    boost_input.set_virtual_boost(true);
+    for _ in 0..24_usize {
+        world.step_simulation(1.0 / 60.0, &boost_input, &actions);
+    }
+    assert!(world.get_niagara().get_active_count() > 0);
+    snapshots.commit(World3DSnapshot::capture(
+        &world,
+        24,
+        false,
+        Vec::new(),
+        Vec::new(),
+    ));
+    world.build_gpu_scene_pass_into(
+        &snapshots,
+        1.0,
+        (1280, 720),
+        &quality,
+        (&mesh_buf, mesh_ranges.as_slice()),
+        &mut pass,
+    );
+    let particle_batch: Option<GpuWorld3dMeshRange> =
+        pass.get_draw_batches()
+            .iter()
+            .copied()
+            .find(|batch: &GpuWorld3dMeshRange| {
+                batch.get_vertex_start() == particle_vert_start
+                    && batch.get_vertex_count() == particle_vert_count
+            });
+    assert!(
+        particle_batch.is_some_and(|batch: GpuWorld3dMeshRange| batch.get_instance_count() > 0),
+        "boost must emit visible GPU Niagara particle instances"
+    );
+    let mut drift_input: InputState = InputState::new();
+    drift_input.ingest(&WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    drift_input.ingest(&WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('d'), Modifiers::default(), false),
+    ));
+    drift_input.set_virtual_drift(true);
+    for _ in 0..24_usize {
+        world.step_simulation(1.0 / 60.0, &drift_input, &actions);
+    }
+    snapshots.commit(World3DSnapshot::capture(
+        &world,
+        48,
+        false,
+        Vec::new(),
+        Vec::new(),
+    ));
+    world.build_gpu_scene_pass_into(
+        &snapshots,
+        1.0,
+        (1280, 720),
+        &quality,
+        (&mesh_buf, mesh_ranges.as_slice()),
+        &mut pass,
+    );
+    let drift_batch: Option<GpuWorld3dMeshRange> =
+        pass.get_draw_batches()
+            .iter()
+            .copied()
+            .find(|batch: &GpuWorld3dMeshRange| {
+                batch.get_vertex_start() == particle_vert_start
+                    && batch.get_vertex_count() == particle_vert_count
+            });
+    assert!(
+        drift_batch.is_some_and(|batch: GpuWorld3dMeshRange| batch.get_instance_count() > 0),
+        "drift must emit visible GPU Niagara smoke instances"
+    );
+    assert!(world.reset_player_vehicle());
+    assert!(world.player_speed_mps() < 0.01);
+    assert_eq!(world.get_niagara().get_active_count(), 0);
+    let mut rev_input: InputState = InputState::new();
+    rev_input.ingest(&WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('s'), Modifiers::default(), false),
+    ));
+    for _ in 0..45_usize {
+        world.step_simulation(1.0 / 60.0, &rev_input, &actions);
+    }
+    assert!(
+        world.player_forward_speed_mps() < -1.0,
+        "holding S must yield negative signed forward velocity"
+    );
+    let car_idx: usize = world.vehicle_index().expect("player car");
+    let car_pos: Vec3 = world.get_objects()[car_idx].get_transform().get_position();
+    let cam_dist: f32 = world.get_camera().get_position().sub(car_pos).length();
+    assert!(
+        cam_dist > 10.2,
+        "reverse chase camera must stay pulled back clear of HUD (dist={cam_dist:.2}m)"
+    );
+}
