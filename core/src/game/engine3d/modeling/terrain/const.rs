@@ -1,0 +1,12 @@
+pub(crate) const TERRAIN_MIN_GRID: u32 = 2;
+pub(crate) const TERRAIN_MAX_GRID: u32 = 512;
+pub(crate) const TERRAIN_MAX_OCTAVES: u32 = 8;
+pub(crate) const TERRAIN_DROPLET_MAX_STEPS: usize = 48;
+pub(crate) const TERRAIN_MIN_SLOPE: f32 = 0.01;
+pub(crate) const TERRAIN_INERTIA: f32 = 0.25;
+pub(crate) const TERRAIN_CAPACITY_FACTOR: f32 = 4.0;
+pub(crate) const TERRAIN_EROSION_RATE: f32 = 0.28;
+pub(crate) const TERRAIN_DEPOSITION_RATE: f32 = 0.28;
+pub(crate) const TERRAIN_EVAPORATION_RATE: f32 = 0.03;
+pub(crate) const TERRAIN_GRAVITY: f32 = 4.0;
+pub(crate) const TERRAIN_DEFAULT_NAME: &str = "terrain_heightfield";

@@ -2236,6 +2236,22 @@ impl EuvChartLineSeries {
         self
     }
 
+    /// Enables or disables numeric value labels above line vertices.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source line series.
+    /// - `bool` - Label visibility flag.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated line series.
+    #[must_use]
+    pub fn show_labels(mut self, show: bool) -> Self {
+        self.set_show_labels(show);
+        self
+    }
+
     /// Attaches a `MarkPoint` annotation.
     ///
     /// # Arguments

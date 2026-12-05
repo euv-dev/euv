@@ -1,0 +1,997 @@
+use super::*;
+
+fn headless_test_app() -> App {
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(800, 640).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    App::headless(cfg).unwrap()
+}
+
+fn assert_surface_wcag_and_hover_invariant(
+    label: &str,
+    scheme: DesignScheme,
+    mode: ThemeMode,
+    parent_bg: Color,
+    idle: SurfaceColors,
+    hovered: SurfaceColors,
+) {
+    assert_eq!(
+        idle.get_fg(),
+        hovered.get_fg(),
+        "{label} ({scheme:?} {mode:?}) mutated foreground text color on hover"
+    );
+    assert_eq!(
+        idle.get_border(),
+        hovered.get_border(),
+        "{label} ({scheme:?} {mode:?}) mutated border color on hover"
+    );
+    let eff_idle: Color = blend_over(idle.get_bg(), parent_bg);
+    let eff_hov: Color = blend_over(hovered.get_bg(), parent_bg);
+    let idle_ratio: f32 = contrast_ratio(idle.get_fg(), eff_idle);
+    let hov_ratio: f32 = contrast_ratio(hovered.get_fg(), eff_hov);
+    assert!(
+        idle_ratio >= CONTRAST_MIN_TEXT,
+        "{label} ({scheme:?} {mode:?}) idle contrast {idle_ratio:.2} < 4.5"
+    );
+    assert!(
+        hov_ratio >= CONTRAST_MIN_TEXT,
+        "{label} ({scheme:?} {mode:?}) hover contrast {hov_ratio:.2} < 4.5"
+    );
+}
+
+#[test]
+fn all_34_themes_enforce_wcag_contrast_and_hover_invariance_across_forms_kit() {
+    let schemes: [DesignScheme; 17] = DesignScheme::all();
+    let modes: [ThemeMode; 2] = [ThemeMode::Light, ThemeMode::Dark];
+    for scheme in schemes.into_iter() {
+        for mode in modes.into_iter() {
+            let tok: ThemeTokens = ThemeTokens::resolve(scheme, mode);
+            let p: ThemePalette = tok.get_palette();
+            let card_bg: Color = p.surface(SurfaceRole::Card).get_bg();
+            let bg: Color = p.get_background();
+            let (lbl_fg, req_fg, hint_fg, err_fg, warn_fg): (Color, Color, Color, Color, Color) =
+                EuvFormField::caption_colors(p);
+            for (tag, fg) in [
+                ("EuvFormField.label", lbl_fg),
+                ("EuvFormField.required", req_fg),
+                ("EuvFormField.hint", hint_fg),
+                ("EuvFormField.error", err_fg),
+                ("EuvFormField.warning", warn_fg),
+            ] {
+                let ratio: f32 = contrast_ratio(fg, card_bg);
+                assert!(
+                    ratio >= CONTRAST_MIN_TEXT,
+                    "{tag} ({scheme:?} {mode:?}) contrast {ratio:.2} < 4.5"
+                );
+            }
+            assert_surface_wcag_and_hover_invariant(
+                "EuvDateRangePicker.trigger",
+                scheme,
+                mode,
+                bg,
+                EuvDateRangePicker::trigger_colors(p, false),
+                EuvDateRangePicker::trigger_colors(p, true),
+            );
+            for endpoint in [false, true] {
+                let idle_cell: SurfaceColors =
+                    EuvDateRangePicker::day_cell_colors(p, endpoint, false, false);
+                let hov_cell: SurfaceColors =
+                    EuvDateRangePicker::day_cell_colors(p, endpoint, false, true);
+                assert_surface_wcag_and_hover_invariant(
+                    "EuvDateRangePicker.day_cell",
+                    scheme,
+                    mode,
+                    card_bg,
+                    idle_cell,
+                    hov_cell,
+                );
+            }
+            let in_range_cell: SurfaceColors =
+                EuvDateRangePicker::day_cell_colors(p, false, true, false);
+            let in_range_ratio: f32 = contrast_ratio(
+                in_range_cell.get_fg(),
+                blend_over(in_range_cell.get_bg(), card_bg),
+            );
+            assert!(
+                in_range_ratio >= CONTRAST_MIN_TEXT,
+                "EuvDateRangePicker.in_range ({scheme:?} {mode:?}) contrast {in_range_ratio:.2} < 4.5"
+            );
+            let (_, _, thumb_fill, thumb_ring): (Color, Color, Color, Color) =
+                EuvRangeSlider::palette_colors(p);
+            let slider_ratio: f32 = contrast_ratio(thumb_fill, thumb_ring);
+            assert!(
+                slider_ratio >= CONTRAST_MIN_TEXT,
+                "EuvRangeSlider.thumb ({scheme:?} {mode:?}) contrast {slider_ratio:.2} < 4.5"
+            );
+            assert_surface_wcag_and_hover_invariant(
+                "EuvFileUpload.dropzone",
+                scheme,
+                mode,
+                bg,
+                EuvFileUpload::dropzone_colors(p, false),
+                EuvFileUpload::dropzone_colors(p, true),
+            );
+            assert_surface_wcag_and_hover_invariant(
+                "EuvMultiSelect.trigger",
+                scheme,
+                mode,
+                bg,
+                EuvMultiSelect::trigger_colors(p, false),
+                EuvMultiSelect::trigger_colors(p, true),
+            );
+            assert_surface_wcag_and_hover_invariant(
+                "EuvRichSelect.trigger",
+                scheme,
+                mode,
+                bg,
+                EuvRichSelect::trigger_colors(p, false),
+                EuvRichSelect::trigger_colors(p, true),
+            );
+            assert_surface_wcag_and_hover_invariant(
+                "EuvSearchBar.clear",
+                scheme,
+                mode,
+                bg,
+                EuvSearchBar::clear_button_colors(p, false),
+                EuvSearchBar::clear_button_colors(p, true),
+            );
+            for active in [false, true] {
+                assert_surface_wcag_and_hover_invariant(
+                    "EuvMultiSelect.option",
+                    scheme,
+                    mode,
+                    card_bg,
+                    EuvMultiSelect::option_colors(p, active, false),
+                    EuvMultiSelect::option_colors(p, active, true),
+                );
+                assert_surface_wcag_and_hover_invariant(
+                    "EuvRichSelect.option",
+                    scheme,
+                    mode,
+                    card_bg,
+                    EuvRichSelect::option_colors(p, active, false),
+                    EuvRichSelect::option_colors(p, active, true),
+                );
+                assert_surface_wcag_and_hover_invariant(
+                    "EuvCascader.option",
+                    scheme,
+                    mode,
+                    card_bg,
+                    EuvCascader::option_colors(p, active, false),
+                    EuvCascader::option_colors(p, active, true),
+                );
+                assert_surface_wcag_and_hover_invariant(
+                    "EuvTransfer.row",
+                    scheme,
+                    mode,
+                    card_bg,
+                    EuvTransfer::row_colors(p, active, false),
+                    EuvTransfer::row_colors(p, active, true),
+                );
+                assert_surface_wcag_and_hover_invariant(
+                    "EuvAutocomplete.option",
+                    scheme,
+                    mode,
+                    card_bg,
+                    EuvAutocomplete::option_colors(p, active, false),
+                    EuvAutocomplete::option_colors(p, active, true),
+                );
+                assert_surface_wcag_and_hover_invariant(
+                    "EuvMentionInput.candidate",
+                    scheme,
+                    mode,
+                    card_bg,
+                    EuvMentionInput::candidate_colors(p, active, false),
+                    EuvMentionInput::candidate_colors(p, active, true),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn validation_rules_and_multi_field_validator_registry_work_end_to_end() {
+    reset_reactive_runtime();
+    assert!(EuvValidationRule::Required.validate("   ").is_err());
+    assert!(EuvValidationRule::Required.validate("ok").is_ok());
+    assert!(EuvValidationRule::MinLen(4).validate("abc").is_err());
+    assert!(EuvValidationRule::MinLen(4).validate("abcd").is_ok());
+    assert!(EuvValidationRule::MaxLen(3).validate("abcd").is_err());
+    assert!(EuvValidationRule::MaxLen(3).validate("abc").is_ok());
+    assert!(EuvValidationRule::MinVal(10.0).validate("9.5").is_err());
+    assert!(EuvValidationRule::MinVal(10.0).validate("nan").is_err());
+    assert!(EuvValidationRule::MinVal(10.0).validate("10.0").is_ok());
+    assert!(EuvValidationRule::MaxVal(100.0).validate("101").is_err());
+    assert!(EuvValidationRule::MaxVal(100.0).validate("99.5").is_ok());
+    assert!(EuvValidationRule::Email.validate("bad-email").is_err());
+    assert!(EuvValidationRule::Email.validate("a@b").is_err());
+    assert!(EuvValidationRule::Email.validate("dev@euv.rs").is_ok());
+    assert!(EuvValidationRule::Url.validate("ftp://euv.rs").is_err());
+    assert!(
+        EuvValidationRule::Url
+            .validate("https://euv.rs/docs")
+            .is_ok()
+    );
+    let pat_rule: EuvValidationRule =
+        EuvValidationRule::pattern("v", ".", "-rc", "Must look like v0.1-rc");
+    assert!(pat_rule.validate("v1.0-rc").is_ok());
+    assert!(pat_rule.validate("1.0").is_err());
+    let custom_rule: EuvValidationRule =
+        EuvValidationRule::custom(|val: &str| -> Result<(), String> {
+            if val == "rust" {
+                Ok(())
+            } else {
+                Err("Must equal rust".to_string())
+            }
+        });
+    assert!(custom_rule.validate("rust").is_ok());
+    assert!(custom_rule.validate("js").is_err());
+    let email_sig: Signal<String> = Signal::new(String::new());
+    let age_sig: Signal<String> = Signal::new("15".to_string());
+    let validator: EuvFormValidator = EuvFormValidator::new();
+    let email_err: Signal<Option<String>> = validator.register_field(
+        "email",
+        email_sig,
+        vec![EuvValidationRule::Required, EuvValidationRule::Email],
+    );
+    let age_err: Signal<Option<String>> = validator.register_field(
+        "age",
+        age_sig,
+        vec![
+            EuvValidationRule::MinVal(18.0),
+            EuvValidationRule::MaxVal(120.0),
+        ],
+    );
+    assert_eq!(validator.field_count(), 2);
+    assert!(!validator.is_valid());
+    assert!(!validator.validate_all());
+    assert!(email_err.get_untracked().is_some());
+    assert!(age_err.get_untracked().is_some());
+    let _: bool = email_sig.set("alice@euv.dev".to_string());
+    let _: bool = age_sig.set("28".to_string());
+    assert!(validator.is_valid());
+    assert!(validator.validate_all());
+    assert_eq!(email_err.get_untracked(), None);
+    assert_eq!(age_err.get_untracked(), None);
+    let state_sig: Signal<EuvValidationState> = validator.state_signal("email").unwrap();
+    assert!(state_sig.get_untracked().is_valid());
+    assert!(validator.set_warning("email", "Using test domain"));
+    assert_eq!(
+        state_sig.get_untracked().message(),
+        Some("Using test domain")
+    );
+    validator.clear_errors();
+    assert_eq!(state_sig.get_untracked(), EuvValidationState::Idle);
+}
+
+#[test]
+fn date_range_ordering_presets_and_preview_logic_are_exact() {
+    let leap_feb: u8 = EuvCalendarDate::days_in_month(2024, 2);
+    let norm_feb: u8 = EuvCalendarDate::days_in_month(2026, 2);
+    assert_eq!(leap_feb, 29);
+    assert_eq!(norm_feb, 28);
+    let anchor: EuvCalendarDate = EuvCalendarDate::new(2026, 3, 5);
+    let last_7: EuvDateRange = EuvDateRangePreset::Last7Days.resolve(anchor);
+    assert_eq!(last_7.start_date(), Some(EuvCalendarDate::new(2026, 2, 27)));
+    assert_eq!(last_7.end_date(), Some(anchor));
+    let this_month: EuvDateRange = EuvDateRangePreset::ThisMonth.resolve(anchor);
+    assert_eq!(
+        this_month.start_date(),
+        Some(EuvCalendarDate::new(2026, 3, 1))
+    );
+    assert_eq!(
+        this_month.end_date(),
+        Some(EuvCalendarDate::new(2026, 3, 31))
+    );
+    let today_range: EuvDateRange = EuvDateRangePreset::Today.resolve(anchor);
+    assert_eq!(today_range.start_date(), Some(anchor));
+    assert_eq!(today_range.end_date(), Some(anchor));
+    let last_30: EuvDateRange = EuvDateRangePreset::Last30Days.resolve(anchor);
+    assert_eq!(last_30.start_date(), Some(anchor.add_days(-29)));
+    let dec_end: EuvCalendarDate = EuvCalendarDate::new(2026, 12, 31);
+    assert_eq!(dec_end.next_month(), EuvCalendarDate::new(2027, 1, 31));
+    assert_eq!(
+        EuvCalendarDate::new(2026, 1, 31).prev_month(),
+        EuvCalendarDate::new(2025, 12, 31)
+    );
+    let mut range: EuvDateRange = EuvDateRange::empty();
+    let d_late: EuvCalendarDate = EuvCalendarDate::new(2026, 12, 20);
+    let d_early: EuvCalendarDate = EuvCalendarDate::new(2026, 12, 10);
+    range = range.apply_click(d_late);
+    assert_eq!(range.start_date(), Some(d_late));
+    assert_eq!(range.end_date(), None);
+    assert!(range.contains_with_preview(EuvCalendarDate::new(2026, 12, 15), Some(d_early)));
+    range = range.apply_click(d_early);
+    assert_eq!(range.start_date(), Some(d_early));
+    assert_eq!(range.end_date(), Some(d_late));
+    assert_eq!(range.format_summary(), "2026-12-10 -> 2026-12-20");
+}
+
+#[test]
+fn range_slider_clamping_snapping_and_min_separation_are_strict() {
+    let snapped: (f32, f32) =
+        EuvRangeSlider::clamp_and_snap(12.4, 77.6, 0.0, 100.0, 5.0, 10.0, true);
+    assert_eq!(snapped, (10.0, 80.0));
+    let crossed_hi: (f32, f32) =
+        EuvRangeSlider::clamp_and_snap(60.0, 55.0, 0.0, 100.0, 1.0, 15.0, true);
+    assert!(crossed_hi.1 - crossed_hi.0 >= 15.0);
+    assert_eq!(crossed_hi, (60.0, 75.0));
+    let crossed_lo: (f32, f32) =
+        EuvRangeSlider::clamp_and_snap(60.0, 55.0, 0.0, 100.0, 1.0, 15.0, false);
+    assert!(crossed_lo.1 - crossed_lo.0 >= 15.0);
+    assert_eq!(crossed_lo, (40.0, 55.0));
+    let nan_safe: (f32, f32) =
+        EuvRangeSlider::clamp_and_snap(f32::NAN, f32::INFINITY, 10.0, 50.0, 5.0, 5.0, true);
+    assert_eq!(nan_safe, (10.0, 15.0));
+}
+
+#[test]
+fn file_upload_validation_progress_retry_and_remove_work() {
+    reset_reactive_runtime();
+    assert_eq!(EuvUploadFileItem::format_size(512), "512 B");
+    assert_eq!(EuvUploadFileItem::format_size(2048), "2.0 KB");
+    assert_eq!(EuvUploadFileItem::format_size(2 * 1024 * 1024), "2.0 MB");
+    let files: Signal<Vec<EuvUploadFileItem>> = Signal::new(Vec::new());
+    let accept: Vec<String> = vec![".png".to_string(), ".pdf".to_string()];
+    let bad_ext: EuvUploadFileItem =
+        EuvUploadFileItem::new("1".to_string(), "notes.exe".to_string(), 1024);
+    assert!(EuvFileUpload::try_add_file(files, bad_ext, &accept, 5000, 2).is_err());
+    let too_big: EuvUploadFileItem =
+        EuvUploadFileItem::new("2".to_string(), "big.pdf".to_string(), 9000);
+    assert!(EuvFileUpload::try_add_file(files, too_big, &accept, 5000, 2).is_err());
+    let good_one: EuvUploadFileItem =
+        EuvUploadFileItem::new("f1".to_string(), "design.png".to_string(), 1500)
+            .progress(65)
+            .status(EuvUploadStatus::Uploading);
+    assert!(EuvFileUpload::try_add_file(files, good_one, &accept, 5000, 2).is_ok());
+    let failed_two: EuvUploadFileItem =
+        EuvUploadFileItem::new("f2".to_string(), "spec.pdf".to_string(), 2400)
+            .progress(30)
+            .status(EuvUploadStatus::Error)
+            .error_message("Network timeout");
+    assert!(EuvFileUpload::try_add_file(files, failed_two, &accept, 5000, 2).is_ok());
+    let third_overflow: EuvUploadFileItem =
+        EuvUploadFileItem::new("f3".to_string(), "extra.png".to_string(), 100);
+    assert!(EuvFileUpload::try_add_file(files, third_overflow, &accept, 5000, 2).is_err());
+    assert!(EuvFileUpload::retry_file(files, "f2"));
+    let after_retry: Vec<EuvUploadFileItem> = files.get_untracked();
+    assert_eq!(after_retry[1].get_status(), EuvUploadStatus::Uploading);
+    assert_eq!(after_retry[1].get_progress(), 0);
+    assert!(after_retry[1].get_error_message().is_empty());
+    assert!(EuvFileUpload::remove_file(files, "f1"));
+    assert_eq!(files.get_untracked().len(), 1);
+    assert_eq!(files.get_untracked()[0].get_id().as_str(), "f2");
+}
+
+#[test]
+fn selectors_state_helpers_multi_select_cascader_and_transfer_work() {
+    reset_reactive_runtime();
+    let sel_sig: Signal<Vec<usize>> = Signal::new(Vec::new());
+    EuvMultiSelect::toggle_index(sel_sig, 2);
+    EuvMultiSelect::toggle_index(sel_sig, 0);
+    assert_eq!(sel_sig.get_untracked(), vec![0, 2]);
+    EuvMultiSelect::remove_index(sel_sig, 0);
+    assert_eq!(sel_sig.get_untracked(), vec![2]);
+    EuvMultiSelect::select_all(sel_sig, 4);
+    assert_eq!(sel_sig.get_untracked(), vec![0, 1, 2, 3]);
+    EuvMultiSelect::clear_all(sel_sig);
+    assert!(sel_sig.get_untracked().is_empty());
+    let tree: Vec<EuvCascaderOption> = vec![
+        EuvCascaderOption::new("us".to_string(), "United States".to_string()).child(
+            EuvCascaderOption::new("ca".to_string(), "California".to_string()).child(
+                EuvCascaderOption::new("sf".to_string(), "San Francisco".to_string()),
+            ),
+        ),
+    ];
+    let path: Vec<String> = vec!["us".to_string(), "ca".to_string(), "sf".to_string()];
+    assert_eq!(
+        EuvCascader::resolve_breadcrumb(&tree, &path),
+        "United States / California / San Francisco"
+    );
+    let cols: Vec<&[EuvCascaderOption]> = EuvCascader::columns_for_path(&tree, &path);
+    assert_eq!(cols.len(), 3);
+    let transfer_items: Vec<EuvTransferItem> = vec![
+        EuvTransferItem::new("k1".to_string(), "Alpha".to_string()),
+        EuvTransferItem::new("k2".to_string(), "Beta".to_string()).disabled(true),
+        EuvTransferItem::new("k3".to_string(), "Gamma".to_string()),
+    ];
+    let target_keys: Signal<Vec<String>> = Signal::new(Vec::new());
+    let checked_src: Signal<Vec<String>> =
+        Signal::new(vec!["k1".to_string(), "k2".to_string(), "k3".to_string()]);
+    let moved_right: usize = EuvTransfer::move_to_target(target_keys, checked_src, &transfer_items);
+    assert_eq!(moved_right, 2);
+    assert_eq!(
+        target_keys.get_untracked(),
+        vec!["k1".to_string(), "k3".to_string()]
+    );
+    assert!(checked_src.get_untracked().is_empty());
+    let checked_tgt: Signal<Vec<String>> = Signal::new(vec!["k1".to_string()]);
+    let moved_left: usize = EuvTransfer::move_to_source(target_keys, checked_tgt);
+    assert_eq!(moved_left, 1);
+    assert_eq!(target_keys.get_untracked(), vec!["k3".to_string()]);
+}
+
+#[test]
+fn autocomplete_filtering_and_mention_trigger_insertion_are_exact() {
+    let suggs: Vec<String> = vec![
+        "Rust Compiler".to_string(),
+        "WebGPU Renderer".to_string(),
+        "Rust UI Forms".to_string(),
+        "Audio Engine".to_string(),
+    ];
+    let matched: Vec<(usize, Option<(usize, usize)>)> =
+        EuvAutocomplete::filter_suggestions(&suggs, "rust", 8, false);
+    assert_eq!(matched.len(), 2);
+    assert_eq!(matched[0], (0, Some((0, 4))));
+    assert_eq!(matched[1], (2, Some((0, 4))));
+    assert!(EuvAutocomplete::filter_suggestions(&suggs, "", 8, false).is_empty());
+    assert_eq!(
+        EuvAutocomplete::filter_suggestions(&suggs, "", 2, true).len(),
+        2
+    );
+    assert_eq!(
+        EuvMentionInput::detect_active_mention("hello @ali", '@'),
+        Some((6, "ali".to_string()))
+    );
+    assert_eq!(
+        EuvMentionInput::detect_active_mention("email@domain.com", '@'),
+        None
+    );
+    assert_eq!(
+        EuvMentionInput::detect_active_mention("hi @alice ", '@'),
+        None
+    );
+    assert_eq!(
+        EuvMentionInput::insert_mention("Review with @al", '@', "alice"),
+        "Review with @alice "
+    );
+    assert_eq!(EuvMentionInput::insert_mention("@", '@', "bob"), "@bob ");
+    let cands: Vec<EuvMentionCandidate> = vec![
+        EuvMentionCandidate::new("alice".to_string(), "Alice Chen".to_string()).role("Design"),
+        EuvMentionCandidate::new("bob".to_string(), "Bob Lin".to_string()).role("Engine"),
+    ];
+    assert_eq!(cands[0].display_initials(), "AC");
+    let filtered: Vec<(usize, &EuvMentionCandidate)> =
+        EuvMentionInput::filter_candidates(&cands, "eng");
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].1.get_handle().as_str(), "bob");
+}
+
+#[test]
+fn all_forms_kit_components_mount_interact_and_switch_light_dark_themes_cleanly() {
+    reset_reactive_runtime();
+    let _: usize = EuvOverlayStack::dismiss_all();
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let init_tok: ThemeTokens = theme.current_tokens();
+    let name_val: Signal<String> = Signal::new(String::new());
+    let validator: EuvFormValidator = EuvFormValidator::new();
+    let name_err: Signal<Option<String>> =
+        validator.register_field("name", name_val, vec![EuvValidationRule::Required]);
+    let date_range_sig: Signal<EuvDateRange> = Signal::new(EuvDateRange::empty());
+    let date_open_sig: Signal<bool> = Signal::new(true);
+    let slider_sig: Signal<(f32, f32)> = Signal::new((20.0, 80.0));
+    let files_sig: Signal<Vec<EuvUploadFileItem>> = Signal::new(vec![
+        EuvUploadFileItem::new("1".to_string(), "brief.pdf".to_string(), 4096)
+            .progress(50)
+            .status(EuvUploadStatus::Uploading),
+        EuvUploadFileItem::new("2".to_string(), "broken.png".to_string(), 1024)
+            .progress(10)
+            .status(EuvUploadStatus::Error)
+            .error_message("Upload failed"),
+    ]);
+    let multi_sel: Signal<Vec<usize>> = Signal::new(vec![0, 1, 2, 3]);
+    let multi_open: Signal<bool> = Signal::new(true);
+    let rich_sel: Signal<String> = Signal::new("shadcn".to_string());
+    let rich_open: Signal<bool> = Signal::new(true);
+    let casc_path: Signal<Vec<String>> =
+        Signal::new(vec!["us".to_string(), "ca".to_string(), "sf".to_string()]);
+    let casc_open: Signal<bool> = Signal::new(true);
+    let transfer_targets: Signal<Vec<String>> = Signal::new(vec!["k2".to_string()]);
+    let auto_val: Signal<String> = Signal::new("Ru".to_string());
+    let search_val: Signal<String> = Signal::new("query".to_string());
+    let search_loading: Signal<bool> = Signal::new(true);
+    let mention_val: Signal<String> = Signal::new("Ping @al".to_string());
+    let slider_root_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let slider_root_c: Rc<Cell<NodeId>> = Rc::clone(&slider_root_ref);
+    let theme_mount: UiThemeState = theme.clone();
+    let mut app: App = headless_test_app();
+    let _: NodeId = app.mount(move || {
+        provide_theme(theme_mount);
+        let input_child: NodeId = view! {
+            EuvInput {
+                value: name_val
+                placeholder: "Your name".to_string()
+                tokens: init_tok
+            }
+        };
+        let field_node: NodeId = EuvFormField::new("Full Name".to_string(), init_tok)
+            .required(true)
+            .hint("Enter your legal name")
+            .error(Some(name_err))
+            .child(input_child)
+            .style(style! { Padding(Edges::all(SPACE_XS)) })
+            .mount();
+        let date_node: NodeId = view! {
+            EuvDateRangePicker {
+                range: date_range_sig
+                open: date_open_sig
+                tokens: init_tok
+            }
+        };
+        let range_slider_node: NodeId = view! {
+            EuvRangeSlider {
+                range: slider_sig
+                min: 0.0
+                max: 100.0
+                step: 5.0
+                min_separation: 10.0
+                tokens: init_tok
+            }
+        };
+        slider_root_c.set(range_slider_node);
+        let upload_node: NodeId = view! {
+            EuvFileUpload {
+                files: files_sig
+                accept: vec![".pdf".to_string(), ".png".to_string()]
+                max_size_bytes: 10_000_000
+                max_files: 5
+                tokens: init_tok
+            }
+        };
+        let multi_node: NodeId = view! {
+            EuvMultiSelect {
+                options: vec![
+                    "Rust".to_string(),
+                    "WebGPU".to_string(),
+                    "Metal".to_string(),
+                    "Vulkan".to_string(),
+                ]
+                selected: multi_sel
+                open: multi_open
+                max_tags: 2
+                tokens: init_tok
+            }
+        };
+        let rich_node: NodeId = view! {
+            EuvRichSelect {
+                options: vec![
+                    EuvRichSelectOption::new("shadcn".to_string(), "Shadcn".to_string())
+                    .description("Neutral monochrome")
+                    .swatch(Color::rgb(24, 24, 27)),
+                    EuvRichSelectOption::new("cupertino".to_string(), "Cupertino".to_string())
+                    .description("Apple HIG blue")
+                    .icon(EuvIconName::Palette),
+                    EuvRichSelectOption::new("team".to_string(), "Core Team".to_string())
+                    .avatar("CT"),
+                ]
+                selected: rich_sel
+                open: rich_open
+                tokens: init_tok
+            }
+        };
+        let casc_node: NodeId = view! {
+            EuvCascader {
+                options: vec![
+                    EuvCascaderOption::new("us".to_string(), "United States".to_string()).child(
+                        EuvCascaderOption::new("ca".to_string(), "California".to_string()).child(
+                            EuvCascaderOption::new("sf".to_string(), "San Francisco".to_string()),
+                        ),
+                    ),
+                ]
+                selected_path: casc_path
+                open: casc_open
+                tokens: init_tok
+            }
+        };
+        let transfer_node: NodeId = view! {
+            EuvTransfer {
+                items: vec![
+                    EuvTransferItem::new("k1".to_string(), "Item One".to_string()),
+                    EuvTransferItem::new("k2".to_string(), "Item Two".to_string()),
+                ]
+                target_keys: transfer_targets
+                tokens: init_tok
+            }
+        };
+        let auto_node: NodeId = view! {
+            EuvAutocomplete {
+                value: auto_val
+                suggestions: vec!["Rust".to_string(), "Runtime".to_string()]
+                tokens: init_tok
+            }
+        };
+        let search_node: NodeId = view! {
+            EuvSearchBar {
+                value: search_val
+                loading_signal: Some(search_loading)
+                shortcut: "⌘K".to_string()
+                tokens: init_tok
+            }
+        };
+        let mention_node: NodeId = view! {
+            EuvMentionInput {
+                value: mention_val
+                candidates: vec![
+                    EuvMentionCandidate::new("alice".to_string(), "Alice".to_string())
+                    .role("Lead"),
+                ]
+                multiline: true
+                tokens: init_tok
+            }
+        };
+        let container_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+        };
+        view! {
+            column {
+                style: container_style
+                { field_node }
+                { date_node }
+                { range_slider_node }
+                { upload_node }
+                { multi_node }
+                { rich_node }
+                { casc_node }
+                { transfer_node }
+                { auto_node }
+                { search_node }
+                { mention_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!validator.validate_all());
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(EuvOverlayStack::active_count() >= 4);
+    let _: usize = EuvOverlayStack::dismiss_all();
+    assert!(!date_open_sig.get_untracked());
+    assert!(!multi_open.get_untracked());
+    assert!(!rich_open.get_untracked());
+    assert!(!casc_open.get_untracked());
+    let slider_root: NodeId = slider_root_ref.get();
+    let slider_canvas_id: NodeId = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let children: Vec<NodeId> = tree.children_vec(slider_root);
+            children[1]
+        },
+        NodeId::default(),
+    );
+    let cmds: Vec<DrawCommand> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let node: &SceneNode = tree.get_node(slider_canvas_id).unwrap();
+            let bounds: Rect = node.get_layout_box().get_bounds();
+            let mut dl: DisplayList = DisplayList::default();
+            if let Some(cb) = node.canvas_callback() {
+                cb.borrow_mut()(bounds, &mut dl);
+            }
+            dl.get_commands().to_vec()
+        },
+        Vec::new(),
+    );
+    assert!(cmds.len() >= 5);
+    let _: bool = theme.get_mode().set(ThemeMode::Dark);
+    let _: bool = search_val.set(String::new());
+    let _: bool = search_loading.set(false);
+    let _: bool = name_val.set("Ada Lovelace".to_string());
+    assert!(validator.validate_all());
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = theme.get_scheme().set(DesignScheme::Supabase);
+    let _: FrameStats = app.step_frame().unwrap();
+}
+
+fn find_node_by_a11y_label(app: &App, label: &str) -> NodeId {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .enumerate()
+                .find_map(|(idx, node): (usize, &SceneNode)| {
+                    if !node.get_alive() {
+                        return None;
+                    }
+                    let matched: bool = node
+                        .a11y_props_ref()
+                        .is_some_and(|props: &A11yProps| props.get_label().as_str() == label);
+                    if matched {
+                        Some(NodeId::new(idx as u32, node.get_generation()))
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_default()
+        },
+        NodeId::default(),
+    )
+}
+
+fn trigger_click_on(app: &App, node_id: NodeId) {
+    let kind: UiEventKind = UiEventKind::Click(Point::new(0.0, 0.0));
+    let handler: Option<UiEventHandler> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(node_id)
+                .and_then(|node: &SceneNode| node.get_handlers().handler_for(&kind))
+        },
+        None,
+    );
+    let callback: UiEventHandler = handler.expect("expected click handler on target node");
+    let ev: UiEvent = UiEvent::new(node_id, kind);
+    callback.borrow_mut()(&ev);
+}
+
+fn trigger_key_on(app: &App, node_id: NodeId, code: KeyCode) {
+    let kind: UiEventKind = UiEventKind::KeyDown(code, Modifiers::default());
+    let handler: Option<UiEventHandler> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(node_id)
+                .and_then(|node: &SceneNode| node.get_handlers().handler_for(&kind))
+        },
+        None,
+    );
+    let callback: UiEventHandler = handler.expect("expected key_down handler on target node");
+    let ev: UiEvent = UiEvent::new(node_id, kind);
+    callback.borrow_mut()(&ev);
+}
+
+#[test]
+fn rich_select_cascader_and_date_range_picker_interactive_handlers_work() {
+    reset_reactive_runtime();
+    let _: usize = EuvOverlayStack::dismiss_all();
+    let tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let rich_sel: Signal<String> = Signal::new("shadcn".to_string());
+    let rich_open: Signal<bool> = Signal::new(true);
+    let changed_val: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let changed_val_c: Rc<RefCell<String>> = Rc::clone(&changed_val);
+    let casc_path: Signal<Vec<String>> = Signal::new(Vec::new());
+    let casc_open: Signal<bool> = Signal::new(true);
+    let range_sig: Signal<EuvDateRange> = Signal::new(EuvDateRange::empty());
+    let date_open: Signal<bool> = Signal::new(true);
+    let mut app: App = headless_test_app();
+    let _: NodeId = app.mount(move || {
+        let rich_node: NodeId = EuvRichSelect::new(
+            vec![
+                EuvRichSelectOption::new("shadcn".to_string(), "Shadcn".to_string())
+                    .swatch(Color::rgb(24, 24, 27)),
+                EuvRichSelectOption::new("linear".to_string(), "Linear".to_string())
+                    .description("Indigo craft")
+                    .swatch(Color::rgb(79, 91, 196)),
+            ],
+            rich_sel,
+            rich_open,
+            tok,
+        )
+        .on_change(move |val: &str| {
+            *changed_val_c.borrow_mut() = val.to_string();
+        })
+        .mount();
+        let casc_node: NodeId = view! {
+            EuvCascader {
+                options: vec![
+                    EuvCascaderOption::new("jp".to_string(), "Japan".to_string()).child(
+                        EuvCascaderOption::new("tyo".to_string(), "Tokyo".to_string()),
+                    ),
+                ]
+                selected_path: casc_path
+                open: casc_open
+                tokens: tok
+            }
+        };
+        let date_node: NodeId = view! {
+            EuvDateRangePicker {
+                range: range_sig
+                open: date_open
+                anchor_today: EuvCalendarDate::new(2026, 12, 10)
+                tokens: tok
+            }
+        };
+        let wrap_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
+        view! {
+            column {
+                style: wrap_style
+                { rich_node }
+                { casc_node }
+                { date_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let linear_row: NodeId = find_node_by_a11y_label(&app, "Linear");
+    assert_ne!(linear_row, NodeId::default());
+    trigger_click_on(&app, linear_row);
+    assert_eq!(rich_sel.get_untracked(), "linear");
+    assert_eq!(changed_val.borrow().as_str(), "linear");
+    assert!(!rich_open.get_untracked());
+    let japan_row: NodeId = find_node_by_a11y_label(&app, "Japan");
+    assert_ne!(japan_row, NodeId::default());
+    trigger_click_on(&app, japan_row);
+    let _: FrameStats = app.step_frame().unwrap();
+    let tokyo_row: NodeId = find_node_by_a11y_label(&app, "Tokyo");
+    assert_ne!(tokyo_row, NodeId::default());
+    trigger_click_on(&app, tokyo_row);
+    assert_eq!(
+        casc_path.get_untracked(),
+        vec!["jp".to_string(), "tyo".to_string()]
+    );
+    assert!(!casc_open.get_untracked());
+    let clear_casc: NodeId = find_node_by_a11y_label(&app, "Clear selection");
+    trigger_click_on(&app, clear_casc);
+    assert!(casc_path.get_untracked().is_empty());
+    let preset_7: NodeId = find_node_by_a11y_label(&app, "Last 7 Days");
+    assert_ne!(preset_7, NodeId::default());
+    trigger_click_on(&app, preset_7);
+    assert_eq!(
+        range_sig.get_untracked().start_date(),
+        Some(EuvCalendarDate::new(2026, 12, 4))
+    );
+    assert_eq!(
+        range_sig.get_untracked().end_date(),
+        Some(EuvCalendarDate::new(2026, 12, 10))
+    );
+    assert!(!date_open.get_untracked());
+    let _: bool = date_open.set(true);
+    let date_trig: NodeId = find_node_by_a11y_label(&app, "Date range picker");
+    trigger_key_on(&app, date_trig, KeyCode::Escape);
+    assert!(!date_open.get_untracked());
+    let clear_date: NodeId = find_node_by_a11y_label(&app, "Clear date range");
+    trigger_click_on(&app, clear_date);
+    assert!(range_sig.get_untracked().is_empty());
+}
+
+#[test]
+fn search_bar_autocomplete_and_mention_input_interactive_handlers_work() {
+    reset_reactive_runtime();
+    let _: usize = EuvOverlayStack::dismiss_all();
+    let tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Cupertino, ThemeMode::Dark);
+    let search_sig: Signal<String> = Signal::new("metal".to_string());
+    let submitted: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let submitted_c: Rc<RefCell<String>> = Rc::clone(&submitted);
+    let cleared_count: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let cleared_c: Rc<Cell<usize>> = Rc::clone(&cleared_count);
+    let auto_sig: Signal<String> = Signal::new("ru".to_string());
+    let auto_chosen: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let auto_chosen_c: Rc<RefCell<String>> = Rc::clone(&auto_chosen);
+    let mention_sig: Signal<String> = Signal::new("Assign @bo".to_string());
+    let mentioned_handle: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let mentioned_c: Rc<RefCell<String>> = Rc::clone(&mentioned_handle);
+    let mut app: App = headless_test_app();
+    let _: NodeId = app.mount(move || {
+        let search_node: NodeId = EuvSearchBar::new(search_sig, tok)
+            .placeholder("Search docs")
+            .shortcut("⌘K")
+            .on_submit(move |val: &str| {
+                *submitted_c.borrow_mut() = val.to_string();
+            })
+            .on_clear(move |_: &UiEvent| {
+                cleared_c.set(cleared_c.get() + 1);
+            })
+            .mount();
+        let auto_node: NodeId = EuvAutocomplete::new(
+            auto_sig,
+            vec!["Rust Core".to_string(), "Runtime Pool".to_string()],
+            tok,
+        )
+        .placeholder("Find crate")
+        .on_select(move |val: &str| {
+            *auto_chosen_c.borrow_mut() = val.to_string();
+        })
+        .mount();
+        let mention_node: NodeId = EuvMentionInput::new(
+            mention_sig,
+            vec![
+                EuvMentionCandidate::new("alice".to_string(), "Alice".to_string()),
+                EuvMentionCandidate::new("bob".to_string(), "Bob".to_string()),
+            ],
+            tok,
+        )
+        .placeholder("Write comment")
+        .on_mention(move |handle: &str| {
+            *mentioned_c.borrow_mut() = handle.to_string();
+        })
+        .mount();
+        let wrap_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
+        view! {
+            column {
+                style: wrap_style
+                { search_node }
+                { auto_node }
+                { mention_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let search_input: NodeId = find_node_by_a11y_label(&app, "Search docs");
+    trigger_key_on(&app, search_input, KeyCode::Enter);
+    assert_eq!(submitted.borrow().as_str(), "metal");
+    let clear_btn: NodeId = find_node_by_a11y_label(&app, "Clear search");
+    trigger_click_on(&app, clear_btn);
+    assert_eq!(search_sig.get_untracked(), "");
+    assert_eq!(cleared_count.get(), 1);
+    let auto_input: NodeId = find_node_by_a11y_label(&app, "Find crate");
+    trigger_key_on(&app, auto_input, KeyCode::ArrowDown);
+    trigger_key_on(&app, auto_input, KeyCode::Enter);
+    assert_eq!(auto_sig.get_untracked(), "Runtime Pool");
+    assert_eq!(auto_chosen.borrow().as_str(), "Runtime Pool");
+    let mention_input: NodeId = find_node_by_a11y_label(&app, "Write comment");
+    trigger_key_on(&app, mention_input, KeyCode::Enter);
+    assert_eq!(mention_sig.get_untracked(), "Assign @bob ");
+    assert_eq!(mentioned_handle.borrow().as_str(), "bob");
+}
+
+#[test]
+fn range_slider_keyboard_step_and_file_upload_actions_work() {
+    reset_reactive_runtime();
+    let tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Material, ThemeMode::Light);
+    let range_sig: Signal<(f32, f32)> = Signal::new((20.0, 50.0));
+    let files_sig: Signal<Vec<EuvUploadFileItem>> = Signal::new(vec![
+        EuvUploadFileItem::new("err-1".to_string(), "archive.pdf".to_string(), 2048)
+            .progress(25)
+            .status(EuvUploadStatus::Error)
+            .error_message("Timeout"),
+    ]);
+    let retried_id: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let retried_c: Rc<RefCell<String>> = Rc::clone(&retried_id);
+    let removed_id: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let removed_c: Rc<RefCell<String>> = Rc::clone(&removed_id);
+    let mut app: App = headless_test_app();
+    let _: NodeId = app.mount(move || {
+        let slider_node: NodeId = view! {
+            EuvRangeSlider {
+                range: range_sig
+                min: 0.0
+                max: 100.0
+                step: 5.0
+                min_separation: 10.0
+                tokens: tok
+            }
+        };
+        let upload_node: NodeId = EuvFileUpload::new(files_sig, tok)
+            .on_retry(move |id: &str| {
+                *retried_c.borrow_mut() = id.to_string();
+            })
+            .on_remove(move |id: &str| {
+                *removed_c.borrow_mut() = id.to_string();
+            })
+            .mount();
+        let wrap_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
+        view! {
+            column {
+                style: wrap_style
+                { slider_node }
+                { upload_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let slider_track: NodeId = find_node_by_a11y_label(&app, "Range slider");
+    assert_ne!(slider_track, NodeId::default());
+    trigger_key_on(&app, slider_track, KeyCode::ArrowRight);
+    assert_eq!(range_sig.get_untracked(), (25.0, 50.0));
+    trigger_key_on(&app, slider_track, KeyCode::Tab);
+    trigger_key_on(&app, slider_track, KeyCode::ArrowRight);
+    assert_eq!(range_sig.get_untracked(), (25.0, 55.0));
+    let retry_btn: NodeId = find_node_by_a11y_label(&app, "Retry");
+    assert_ne!(retry_btn, NodeId::default());
+    trigger_click_on(&app, retry_btn);
+    assert_eq!(retried_id.borrow().as_str(), "err-1");
+    assert_eq!(
+        files_sig.get_untracked()[0].get_status(),
+        EuvUploadStatus::Uploading
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let remove_btn: NodeId = find_node_by_a11y_label(&app, "Remove");
+    assert_ne!(remove_btn, NodeId::default());
+    trigger_click_on(&app, remove_btn);
+    assert_eq!(removed_id.borrow().as_str(), "err-1");
+    assert!(files_sig.get_untracked().is_empty());
+}

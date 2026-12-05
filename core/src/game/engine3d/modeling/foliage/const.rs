@@ -1,0 +1,17 @@
+pub(crate) const TREE_MAX_ITERATIONS: u32 = 6;
+pub(crate) const TREE_MAX_SYMBOLS: usize = 32_768;
+pub(crate) const TREE_NAME_BRANCHES: &str = "tree_branches";
+pub(crate) const TREE_NAME_FOLIAGE: &str = "tree_foliage";
+pub(crate) const TREE_NAME_COMBINED: &str = "procedural_tree";
+pub(crate) const LSYSTEM_OAK_AXIOM: &str = "FF!A";
+pub(crate) const LSYSTEM_PINE_AXIOM: &str = "FF!A";
+pub(crate) const LSYSTEM_PALM_AXIOM: &str = "FFFFFF!A";
+pub(crate) const LSYSTEM_WILLOW_AXIOM: &str = "FF!A";
+pub(crate) const LSYSTEM_OAK_RULE_A1: &str = "[&FL!A]////[&FL!A]////[&FL!A]";
+pub(crate) const LSYSTEM_OAK_RULE_A2: &str = "F[+FL!A][-FL!A][^FL!A]";
+pub(crate) const LSYSTEM_OAK_RULE_F: &str = "F!F";
+pub(crate) const LSYSTEM_PINE_RULE_A: &str = "[&F!BL]///[&F!BL]///[&F!BL]///F!A";
+pub(crate) const LSYSTEM_PINE_RULE_B: &str = "F[+L][-L]L";
+pub(crate) const LSYSTEM_PALM_RULE_A: &str = "[&FFLL]//[&FFLL]//[&FFLL]//[&FFLL]//[&FFLL]//[&FFLL]";
+pub(crate) const LSYSTEM_WILLOW_RULE_A: &str = "[&FF!B]///[&FF!B]///[&FF!B]///F!A";
+pub(crate) const LSYSTEM_WILLOW_RULE_B: &str = "&F!L&F!L&F!L";

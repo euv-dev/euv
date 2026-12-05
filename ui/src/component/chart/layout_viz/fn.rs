@@ -2792,9 +2792,94 @@ pub(crate) fn render_geo_system(
                                     center.get_y() - sz.get_height() * 0.5,
                                 ),
                             ];
-                            if let Some(placed) =
-                                frame.try_place_label_clamped(&origins, sz, plot, 2.0)
-                            {
+                            let max_lx: f32 =
+                                (plot.right() - 2.0 - sz.get_width()).max(plot.get_x() + 2.0);
+                            let max_ly: f32 =
+                                (plot.bottom() - 2.0 - sz.get_height()).max(plot.get_y() + 2.0);
+                            let mut best_hub_choice: Option<(Rect, usize, Color, f32)> = None;
+                            for &origin in origins.iter() {
+                                let cand: Rect = Rect::new(
+                                    origin.get_x().clamp(plot.get_x() + 2.0, max_lx),
+                                    origin.get_y().clamp(plot.get_y() + 2.0, max_ly),
+                                    sz.get_width(),
+                                    sz.get_height(),
+                                );
+                                if !frame.can_claim_label(cand, plot, 2.0) {
+                                    continue;
+                                }
+                                let (cand_ink, worst_cr): (Color, f32) = resolve_geo_label_contrast(
+                                    cand,
+                                    drawn_polygons.as_slice(),
+                                    ocean_effective,
+                                );
+                                let arc_hits: usize =
+                                    rect_polylines_hit_count(cand, &geo_arc_polylines, 2.5);
+                                let contrast_miss: usize = usize::from(worst_cr < 4.5);
+                                let score: usize = arc_hits
+                                    .saturating_mul(100)
+                                    .saturating_add(contrast_miss.saturating_mul(40));
+                                if best_hub_choice.is_none_or(
+                                    |(_, prev_score, _, _): (Rect, usize, Color, f32)| {
+                                        score < prev_score
+                                    },
+                                ) {
+                                    best_hub_choice = Some((cand, score, cand_ink, worst_cr));
+                                    if score == 0 {
+                                        break;
+                                    }
+                                }
+                            }
+                            let resolved_hub: Option<(Rect, Color, f32)> = best_hub_choice
+                                .and_then(
+                                    |(best_rect, _, best_ink, best_cr): (
+                                        Rect,
+                                        usize,
+                                        Color,
+                                        f32,
+                                    )| {
+                                        if frame.try_claim_label(best_rect, plot, 2.0) {
+                                            Some((best_rect, best_ink, best_cr))
+                                        } else {
+                                            None
+                                        }
+                                    },
+                                )
+                                .or_else(|| {
+                                    frame.try_place_label_clamped(&origins, sz, plot, 2.0).map(
+                                        |placed: Rect| {
+                                            let (ink, cr): (Color, f32) =
+                                                resolve_geo_label_contrast(
+                                                    placed,
+                                                    drawn_polygons.as_slice(),
+                                                    ocean_effective,
+                                                );
+                                            (placed, ink, cr)
+                                        },
+                                    )
+                                });
+                            if let Some((placed, hub_ink, hub_cr)) = resolved_hub {
+                                let final_ink: Color = if hub_cr < 4.5 {
+                                    let halo_x: f32 =
+                                        (placed.get_x() - 2.0).max(plot.get_x() + 1.0);
+                                    let halo_y: f32 =
+                                        (placed.get_y() - 1.0).max(plot.get_y() + 1.0);
+                                    let halo_rect: Rect = Rect::new(
+                                        halo_x,
+                                        halo_y,
+                                        (placed.get_width() + 4.0).min(plot.right() - 1.0 - halo_x),
+                                        (placed.get_height() + 2.0)
+                                            .min(plot.bottom() - 1.0 - halo_y),
+                                    );
+                                    display_list.push(DrawCommand::FillRoundedRect {
+                                        rect: halo_rect,
+                                        color: border_col.multiply_alpha(0.94),
+                                        radius: CornerRadius::all(3.0),
+                                        border: Border::default(),
+                                    });
+                                    theme_palette.get_foreground()
+                                } else {
+                                    hub_ink
+                                };
                                 draw_label(
                                     display_list,
                                     placed,
@@ -2802,7 +2887,7 @@ pub(crate) fn render_geo_system(
                                     9.0,
                                     FontWeight::SemiBold,
                                     TextAlign::Center,
-                                    theme_palette.get_foreground(),
+                                    final_ink,
                                 );
                             }
                         }

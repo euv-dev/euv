@@ -799,13 +799,13 @@ fn topbar_vector_icons_emit_continuous_connected_strokes_and_padded_gpu_primitiv
 }
 
 #[test]
-fn all_24_pages_four_viewports_light_dark_ui_consistency_and_anomaly_audit() {
+fn all_27_pages_four_viewports_light_dark_ui_consistency_and_anomaly_audit() {
     reset_reactive_runtime();
     let nav_routes: Vec<String> = ShowcaseState::nav_items()
         .into_iter()
         .map(|item: EuvNavItem| item.get_path().clone())
         .collect();
-    assert_eq!(nav_routes.len(), 24);
+    assert_eq!(nav_routes.len(), 27);
     let viewports: [(u32, u32); 4] = [(360, 740), (390, 844), (768, 1024), (1280, 800)];
     let animated_routes: [&str; 4] = [ROUTE_GAME, ROUTE_GAME_3D, ROUTE_WATER, ROUTE_BLENDER];
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
@@ -858,7 +858,7 @@ fn all_24_pages_four_viewports_light_dark_ui_consistency_and_anomaly_audit() {
     assert_eq!(
         total_errors,
         0,
-        "expected 0 anomaly errors across 24 pages x 4 viewports x 2 modes:\n{}",
+        "expected 0 anomaly errors across 27 pages x 4 viewports x 2 modes:\n{}",
         error_details.join("\n")
     );
     assert!(
@@ -958,5 +958,62 @@ fn all_24_pages_four_viewports_light_dark_ui_consistency_and_anomaly_audit() {
             );
         }
     }
+    reset_reactive_runtime();
+}
+
+#[test]
+fn v056_three_pure_component_studios_interact_and_enforce_single_viewport_fullscreen_button() {
+    reset_reactive_runtime();
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app_with_viewport(true, RenderMode::Software, 1280, 800, 1.0)
+            .expect("showcase app");
+    for route in [ROUTE_AI_STUDIO, ROUTE_KIT_GALLERY, ROUTE_ENGINE_SANDBOX] {
+        let _: bool = state.get_route().set_if_changed(route.to_string());
+        let _: FrameStats = settle_route_frames(&mut app);
+        let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+        assert_eq!(
+            report.get_error_count(),
+            0,
+            "route {route} reported unexpected anomalies: {:?}",
+            report.get_findings()
+        );
+    }
+    let _: bool = state
+        .get_route()
+        .set_if_changed(ROUTE_ENGINE_SANDBOX.to_string());
+    let _: FrameStats = settle_route_frames(&mut app);
+    let (canvas_count, fs_btn_count): (usize, usize) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut canvases: usize = 0;
+            let mut fs_btns: usize = 0;
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if let Some(a11y) = node.a11y_props_ref() {
+                        let lbl_low: String = a11y.get_label().to_ascii_lowercase();
+                        if matches!(node.get_kind(), NodeKind::Canvas(_))
+                            && (lbl_low.contains("raytrace") || lbl_low.contains("fluid"))
+                        {
+                            canvases += 1;
+                        }
+                        if a11y.get_role() == A11yRole::Button
+                            && lbl_low == "enter fullscreen viewport"
+                        {
+                            fs_btns += 1;
+                        }
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            (canvases, fs_btns)
+        },
+        (0, 0),
+    );
+    assert_eq!(canvas_count, 2);
+    assert_eq!(fs_btn_count, canvas_count);
     reset_reactive_runtime();
 }

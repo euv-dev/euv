@@ -38,32 +38,26 @@ pub(crate) fn responsive_grid_columns(viewport_w: f32, max_cols: u16) -> u16 {
     fluid.clamp(1, max_cols.max(1))
 }
 
-/// Mounts a fluid full-width card grid whose column count tracks the live viewport (see `responsive_grid_columns`) with uniform `SPACE_MD` gutters.
+/// Mounts a fluid full-width card grid delegating to `EuvResponsiveGrid` with adaptive compact/medium/expanded breakpoints and uniform `SPACE_MD` gutters.
 ///
 /// # Arguments
 ///
 /// - `Vec<NodeId>` - Pre-mounted card children in reading order.
-/// - `u16` - Maximum column count on wide/ultrawide displays.
+/// - `u16` - Maximum column count on wide/expanded displays.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted responsive grid container.
 pub(crate) fn mount_responsive_grid(children: Vec<NodeId>, max_cols: u16) -> NodeId {
-    let vp_sig: Signal<Size> = use_viewport_size();
-    let grid_style = move || -> Style {
-        let cols: u16 = responsive_grid_columns(vp_sig.get().get_width(), max_cols);
-        style! {
-            GridColumns(cols)
-            Width(Length::Percent(100.0))
-            Gap(SPACE_MD)
-        }
-    };
-    view! {
-        grid {
-            bind_style: grid_style
-            ..children
-        }
-    }
+    let live_tokens: ThemeTokens = live_tokens_untracked(ThemeTokens::default());
+    let safe_max: u16 = max_cols.max(1);
+    EuvResponsiveGrid::new(live_tokens)
+        .cols_compact(1)
+        .cols_medium(safe_max.min(2))
+        .cols_expanded(safe_max)
+        .gap(SPACE_MD)
+        .children(children)
+        .mount()
 }
 
 /// Computes an adaptive studio viewport height from the live window height so 720p/800p laptops keep toolbars above the fold while 1080p/4K displays expand generously.
@@ -79,7 +73,7 @@ pub(crate) fn adaptive_viewport_height(viewport_h: f32) -> f32 {
     (viewport_h - VIEWPORT_CHROME_RESERVE).clamp(VIEWPORT_MIN_HEIGHT, VIEWPORT_MAX_HEIGHT)
 }
 
-/// Mounts a wide studio workspace: the primary viewport (`main`) grows to fill the row while the inspector `rail` keeps a fixed comfortable width on wide screens, stacking cleanly into one full-width column on compact/tablet viewports.
+/// Mounts a wide studio workspace delegating main and rail column composition to `EuvStack`, keeping a comfortable inspector rail on wide screens and stacking cleanly on compact/tablet viewports.
 ///
 /// # Arguments
 ///
@@ -91,6 +85,15 @@ pub(crate) fn adaptive_viewport_height(viewport_h: f32) -> f32 {
 /// - `NodeId` - Mounted adaptive studio container.
 pub(crate) fn mount_studio_layout(main: NodeId, rail: NodeId) -> NodeId {
     let vp_sig: Signal<Size> = use_viewport_size();
+    let live_tokens: ThemeTokens = live_tokens_untracked(ThemeTokens::default());
+    let main_stack: NodeId = EuvStack::vertical(live_tokens)
+        .gap(SPACE_MD)
+        .child(main)
+        .mount();
+    let rail_stack: NodeId = EuvStack::vertical(live_tokens)
+        .gap(SPACE_MD)
+        .child(rail)
+        .mount();
     let shell_style = move || -> Style {
         let wide: bool = vp_sig.get().get_width() >= GRID_BP_STUDIO_SPLIT;
         let base: Style = style! {
@@ -104,7 +107,6 @@ pub(crate) fn mount_studio_layout(main: NodeId, rail: NodeId) -> NodeId {
         let wide: bool = vp_sig.get().get_width() >= GRID_BP_STUDIO_SPLIT;
         let base: Style = style! {
             FlexDirection::Column
-            Gap(SPACE_MD)
             MinWidth(Length::Px(0.0))
         };
         if wide {
@@ -117,7 +119,6 @@ pub(crate) fn mount_studio_layout(main: NodeId, rail: NodeId) -> NodeId {
         let wide: bool = vp_sig.get().get_width() >= GRID_BP_STUDIO_SPLIT;
         let base: Style = style! {
             FlexDirection::Column
-            Gap(SPACE_MD)
             FlexShrink(0.0)
         };
         if wide {
@@ -131,11 +132,11 @@ pub(crate) fn mount_studio_layout(main: NodeId, rail: NodeId) -> NodeId {
             bind_style: shell_style
             column {
                 bind_style: main_style
-                { main }
+                { main_stack }
             }
             column {
                 bind_style: rail_style
-                { rail }
+                { rail_stack }
             }
         }
     }

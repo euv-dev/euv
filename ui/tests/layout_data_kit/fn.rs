@@ -1,0 +1,1086 @@
+use super::*;
+
+#[test]
+fn layout_data_kit_all_thirty_four_themes_pass_wcag_and_hover_invariance() {
+    let schemes: [DesignScheme; 17] = DesignScheme::all();
+    let modes: [ThemeMode; 2] = [ThemeMode::Light, ThemeMode::Dark];
+    let statuses: [EuvResultStatus; 4] = [
+        EuvResultStatus::Success,
+        EuvResultStatus::Info,
+        EuvResultStatus::Warning,
+        EuvResultStatus::Error,
+    ];
+    for scheme in schemes.into_iter() {
+        for mode in modes.into_iter() {
+            let tok: ThemeTokens = ThemeTokens::resolve(scheme, mode);
+            let pal: ThemePalette = tok.get_palette();
+            let sec_idle: SurfaceColors = EuvSection::toggle_colors(pal, false, false);
+            let sec_hov: SurfaceColors = EuvSection::toggle_colors(pal, true, false);
+            let sec_prs: SurfaceColors = EuvSection::toggle_colors(pal, true, true);
+            assert_eq!(sec_idle.get_fg(), sec_hov.get_fg());
+            assert_eq!(sec_idle.get_fg(), sec_prs.get_fg());
+            assert_eq!(sec_idle.get_border(), sec_hov.get_border());
+            assert_eq!(sec_idle.get_border(), sec_prs.get_border());
+            let btt_idle: SurfaceColors = EuvBackToTop::button_colors(pal, false, false);
+            let btt_hov: SurfaceColors = EuvBackToTop::button_colors(pal, true, false);
+            let btt_prs: SurfaceColors = EuvBackToTop::button_colors(pal, true, true);
+            assert_eq!(btt_idle.get_fg(), btt_hov.get_fg());
+            assert_eq!(btt_idle.get_fg(), btt_prs.get_fg());
+            assert_eq!(btt_idle.get_border(), btt_hov.get_border());
+            assert_eq!(btt_idle.get_border(), btt_prs.get_border());
+            assert!(contrast_ratio(btt_idle.get_fg(), btt_idle.get_bg()) >= CONTRAST_MIN_TEXT);
+            assert!(
+                contrast_ratio(
+                    btt_hov.get_fg(),
+                    blend_over(btt_hov.get_bg(), pal.get_background())
+                ) >= CONTRAST_MIN_TEXT
+            );
+            for active in [false, true].into_iter() {
+                let (_, rail_idle, fg_idle): (Color, Color, Color) =
+                    EuvAnchorNav::item_colors(pal, active, false);
+                let (bg_hov, rail_hov, fg_hov): (Color, Color, Color) =
+                    EuvAnchorNav::item_colors(pal, active, true);
+                assert_eq!(fg_idle, fg_hov);
+                assert_eq!(rail_idle, rail_hov);
+                let comp: Color = blend_over(bg_hov, pal.get_card());
+                if active {
+                    assert!(contrast_ratio(fg_hov, comp) >= CONTRAST_MIN_TEXT);
+                } else {
+                    assert!(contrast_ratio(fg_hov, comp) >= CONTRAST_MIN_MUTED);
+                }
+            }
+            let insp_idle: SurfaceColors =
+                EuvPropertyInspector::group_header_colors(pal, false, false);
+            let insp_hov: SurfaceColors =
+                EuvPropertyInspector::group_header_colors(pal, true, false);
+            let insp_prs: SurfaceColors =
+                EuvPropertyInspector::group_header_colors(pal, true, true);
+            assert_eq!(insp_idle.get_fg(), insp_hov.get_fg());
+            assert_eq!(insp_idle.get_fg(), insp_prs.get_fg());
+            assert_eq!(insp_idle.get_border(), insp_hov.get_border());
+            for status in statuses.into_iter() {
+                let surf: SurfaceColors = EuvResult::status_surface(status, pal);
+                assert!(
+                    contrast_ratio(surf.get_fg(), surf.get_bg()) >= CONTRAST_MIN_TEXT,
+                    "{scheme:?} {mode:?} {status:?}"
+                );
+            }
+            for zebra in [false, true].into_iter() {
+                let row_idle: SurfaceColors = EuvDataGrid::row_colors(pal, false, false, zebra);
+                let row_sel: SurfaceColors = EuvDataGrid::row_colors(pal, true, false, zebra);
+                let comp_idle: Color = blend_over(row_idle.get_bg(), pal.get_card());
+                let comp_sel: Color = blend_over(row_sel.get_bg(), pal.get_card());
+                assert!(contrast_ratio(row_idle.get_fg(), comp_idle) >= CONTRAST_MIN_TEXT);
+                assert!(contrast_ratio(row_sel.get_fg(), comp_sel) >= CONTRAST_MIN_TEXT);
+            }
+            let (gut_bg, gut_grip): (Color, Color) = EuvSplitPane::gutter_colors(pal, true, false);
+            assert_ne!(gut_bg, gut_grip);
+            let alpha: u8 = EuvWatermark::resolved_alpha(0.14, mode);
+            assert!(alpha > 0 && alpha < 64);
+        }
+    }
+}
+
+#[test]
+fn layout_kit_all_components_mount_and_render_cleanly() {
+    reset_reactive_runtime();
+    reset_fullscreen_state();
+    let _: usize = EuvOverlayStack::dismiss_all();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let sec_open: Signal<bool> = Signal::new(true);
+    let sw_val: Signal<bool> = Signal::new(true);
+    let split_ratio: Signal<f32> = Signal::new(0.45);
+    let scroll_y: Signal<f32> = Signal::new(320.0);
+    let affix_pinned: Signal<bool> = Signal::new(false);
+    let active_anchor: Signal<String> = Signal::new("overview".to_string());
+    let fs_sig: Signal<bool> = Signal::new(false);
+    let anchor_picked: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let anchor_cb_ref: Rc<RefCell<String>> = Rc::clone(&anchor_picked);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1280, 820).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let header_btn: NodeId = view! {
+            EuvButton {
+                label: "Save".to_string()
+                tokens: tokens
+            }
+        };
+        let setting_sw: NodeId = view! {
+            EuvSwitch {
+                checked: sw_val
+                label: "Enabled".to_string()
+                tokens: tokens
+            }
+        };
+        let setting_row: NodeId = view! {
+            EuvSettingRow {
+                title: "Hardware Acceleration".to_string()
+                description: "Prefer native GPU renderer when available.".to_string()
+                control: setting_sw
+                divider: true
+                tokens: tokens
+            }
+        };
+        let section_node: NodeId = view! {
+            EuvSection {
+                title: "Rendering".to_string()
+                subtitle: "Configure pipeline defaults".to_string()
+                collapsible: true
+                open: sec_open
+                tokens: tokens
+                { setting_row }
+            }
+        };
+        let grid_node: NodeId = view! {
+            EuvResponsiveGrid {
+                cols_compact: 1
+                cols_medium: 2
+                cols_expanded: 3
+                gap: SPACE_MD
+                tokens: tokens
+                EuvCard {
+                    title: "Card A".to_string()
+                    tokens: tokens
+                }
+                EuvCard {
+                    title: "Card B".to_string()
+                    tokens: tokens
+                }
+                EuvCard {
+                    title: "Card C".to_string()
+                    tokens: tokens
+                }
+            }
+        };
+        let masonry_node: NodeId = view! {
+            EuvMasonry {
+                cols_compact: 1
+                cols_medium: 2
+                cols_expanded: 3
+                tokens: tokens
+                EuvCard {
+                    title: "Masonry 1".to_string()
+                    tokens: tokens
+                }
+                EuvCard {
+                    title: "Masonry 2".to_string()
+                    tokens: tokens
+                }
+                EuvCard {
+                    title: "Masonry 3".to_string()
+                    tokens: tokens
+                }
+                EuvCard {
+                    title: "Masonry 4".to_string()
+                    tokens: tokens
+                }
+            }
+        };
+        let split_first: NodeId = view! { text { "Left Pane" } };
+        let split_second: NodeId = view! { text { "Right Pane" } };
+        let split_node: NodeId = view! {
+            EuvSplitPane {
+                ratio: split_ratio
+                min_ratio: 0.2
+                max_ratio: 0.8
+                orientation: EuvSplitOrientation::Horizontal
+                first: split_first
+                second: split_second
+                tokens: tokens
+            }
+        };
+        let tb_btn_l: NodeId = view! {
+            EuvButton {
+                label: "Filter".to_string()
+                variant: EuvButtonVariant::Outline
+                size: EuvButtonSize::Small
+                tokens: tokens
+            }
+        };
+        let tb_btn_c: NodeId = view! {
+            EuvBadge {
+                label: "Live".to_string()
+                tone: EuvTone::Success
+                tokens: tokens
+            }
+        };
+        let tb_btn_r: NodeId = view! {
+            EuvButton {
+                label: "Export".to_string()
+                size: EuvButtonSize::Small
+                tokens: tokens
+            }
+        };
+        let toolbar_node: NodeId = EuvToolbar::new(tokens)
+            .left_item(tb_btn_l)
+            .center_item(tb_btn_c)
+            .right_item(tb_btn_r)
+            .sticky(true)
+            .render();
+        let action_bar_node: NodeId = EuvActionBar::new(tokens)
+            .leading_item(view! { text { "3 items selected" } })
+            .trailing_item(view! {
+                EuvButton {
+                    label: "Apply".to_string()
+                    size: EuvButtonSize::Small
+                    tokens: tokens
+                }
+            })
+            .render();
+        let anchor_nav: NodeId = EuvAnchorNav::new(
+            vec![
+                EuvAnchorItem::new("overview".to_string(), "Overview".to_string()),
+                EuvAnchorItem::new("details".to_string(), "Details".to_string()).depth(1),
+            ],
+            active_anchor,
+            tokens,
+        )
+        .on_select(move |slug: &str| {
+            if let Ok(mut guard) = anchor_cb_ref.try_borrow_mut() {
+                *guard = slug.to_string();
+            }
+        })
+        .render();
+        let affix_node: NodeId = EuvAffix::new(view! { text { "Pinned Header" } }, tokens)
+            .offset_top(48.0)
+            .scroll_offset(scroll_y)
+            .pinned(affix_pinned)
+            .render();
+        let stage_canvas: NodeId = view! {
+            view {
+                text { "3D Stage" }
+            }
+        };
+        let vp_frame: NodeId = EuvGameViewportFrame::new(stage_canvas, tokens)
+            .title("Coastal Engine".to_string())
+            .toolbar(toolbar_node)
+            .telemetry_bar(action_bar_node)
+            .fullscreen_sig(fs_sig)
+            .render();
+        let stack_node: NodeId = EuvStack::vertical(tokens)
+            .gap(SPACE_MD)
+            .child(grid_node)
+            .child(masonry_node)
+            .child(split_node)
+            .child(anchor_nav)
+            .child(affix_node)
+            .render();
+        let watermark_node: NodeId = view! {
+            EuvWatermark {
+                text: "CONFIDENTIAL".to_string()
+                angle_deg: -24.0
+                opacity: 0.14
+                tokens: tokens
+            }
+        };
+        let back_top_node: NodeId = view! {
+            EuvBackToTop {
+                scroll_offset: scroll_y
+                threshold_px: 200.0
+                tokens: tokens
+            }
+        };
+        EuvPageScaffold::new("Studio Workspace".to_string(), tokens)
+            .eyebrow("EUV LAYOUT KIT".to_string())
+            .badge("v0.56".to_string())
+            .subtitle("Declarative native page assembly".to_string())
+            .header_action(header_btn)
+            .child(section_node)
+            .child(vp_frame)
+            .child(stack_node)
+            .child(watermark_node)
+            .child(back_top_node)
+            .render()
+    });
+    let stats: FrameStats = app.step_frame().unwrap();
+    assert_ne!(stats.get_frame_hash(), 0);
+    assert!(stats.get_draw_commands() >= 20);
+    assert!(affix_pinned.get_untracked());
+    assert!(EuvBackToTop::should_show(scroll_y.get_untracked(), 200.0));
+    let _: bool = scroll_y.set(20.0);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!affix_pinned.get_untracked());
+    assert!(!EuvBackToTop::should_show(scroll_y.get_untracked(), 200.0));
+    let _: bool = fs_sig.set(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(fs_sig.get_untracked());
+    assert!(EuvOverlayStack::active_count() >= 1);
+    let dismissed: bool = EuvOverlayStack::dismiss_top();
+    assert!(dismissed);
+    assert!(!fs_sig.get_untracked());
+    let _: FrameStats = app.step_frame().unwrap();
+    reset_fullscreen_state();
+}
+
+#[test]
+fn split_pane_and_grid_and_masonry_math_invariants_hold() {
+    assert_eq!(EuvSplitPane::clamp_ratio(0.01, 0.2, 0.8), 0.2);
+    assert_eq!(EuvSplitPane::clamp_ratio(0.99, 0.2, 0.8), 0.8);
+    assert_eq!(EuvSplitPane::clamp_ratio(0.5, 0.8, 0.2), 0.5);
+    assert_eq!(EuvSplitPane::clamp_ratio(f32::NAN, 0.2, 0.8), 0.5);
+    assert_eq!(EuvSplitPane::clamp_ratio(f32::INFINITY, 0.2, 0.8), 0.5);
+    assert_eq!(
+        EuvResponsiveGrid::resolve_columns(Breakpoint::Compact, 1, 2, 4),
+        1
+    );
+    assert_eq!(
+        EuvResponsiveGrid::resolve_columns(Breakpoint::Medium, 1, 2, 4),
+        2
+    );
+    assert_eq!(
+        EuvResponsiveGrid::resolve_columns(Breakpoint::Expanded, 1, 2, 4),
+        4
+    );
+    assert_eq!(
+        EuvResponsiveGrid::resolve_columns(Breakpoint::Compact, 0, 0, 0),
+        1
+    );
+    let lanes: Vec<Vec<usize>> = EuvMasonry::distribute_indices(7, 3);
+    assert_eq!(lanes.len(), 3);
+    assert_eq!(lanes[0], vec![0, 3, 6]);
+    assert_eq!(lanes[1], vec![1, 4]);
+    assert_eq!(lanes[2], vec![2, 5]);
+    assert_eq!(EuvDescriptions::resolve_columns(Breakpoint::Compact, 3), 1);
+    assert_eq!(EuvDescriptions::resolve_columns(Breakpoint::Medium, 3), 2);
+    assert_eq!(EuvDescriptions::resolve_columns(Breakpoint::Expanded, 3), 3);
+    let h: f32 =
+        EuvGameViewportFrame::resolved_inline_height(Size::new(1280.0, 800.0), 320.0, 16.0 / 9.0);
+    assert!((320.0..=680.0).contains(&h));
+}
+
+#[test]
+fn data_grid_multi_sort_filter_selection_and_pagination_work() {
+    reset_reactive_runtime();
+    let columns: Vec<EuvDataGridColumn> = vec![
+        EuvDataGridColumn::new("dept".to_string(), "Department".to_string()),
+        EuvDataGridColumn::new("name".to_string(), "Name".to_string()),
+        EuvDataGridColumn::new("score".to_string(), "Score".to_string()).numeric(true),
+    ];
+    let rows: Vec<Vec<String>> = vec![
+        vec!["Eng".to_string(), "Zoe".to_string(), "95".to_string()],
+        vec!["Design".to_string(), "Amy".to_string(), "88".to_string()],
+        vec!["Eng".to_string(), "Bob".to_string(), "120".to_string()],
+        vec!["Eng".to_string(), "Cara".to_string(), "42".to_string()],
+        vec!["Ops".to_string(), "Dan".to_string(), "77".to_string()],
+    ];
+    let s1: Vec<EuvDataGridSort> = EuvDataGrid::toggle_column_sort(&[], "dept", false);
+    assert_eq!(s1.len(), 1);
+    assert_eq!(s1[0].get_direction(), EuvDataGridSortDir::Ascending);
+    let s2: Vec<EuvDataGridSort> = EuvDataGrid::toggle_column_sort(&s1, "score", true);
+    assert_eq!(s2.len(), 2);
+    let s3: Vec<EuvDataGridSort> = EuvDataGrid::toggle_column_sort(&s2, "score", true);
+    assert_eq!(s3[1].get_direction(), EuvDataGridSortDir::Descending);
+    let multi_sorted: Vec<usize> =
+        EuvDataGrid::filter_and_sort_indices(&columns, &rows, "", &s3, &[]);
+    assert_eq!(multi_sorted, vec![1, 2, 0, 3, 4]);
+    let filtered: Vec<usize> =
+        EuvDataGrid::filter_and_sort_indices(&columns, &rows, "eng", &s3, &[]);
+    assert_eq!(filtered, vec![2, 0, 3]);
+    let (p1, total_p, slice1): (usize, usize, &[usize]) =
+        EuvDataGrid::paginate_indices(&filtered, 1, 2);
+    assert_eq!(p1, 1);
+    assert_eq!(total_p, 2);
+    assert_eq!(slice1, &[2, 0]);
+    let (p2, _, slice2): (usize, usize, &[usize]) = EuvDataGrid::paginate_indices(&filtered, 99, 2);
+    assert_eq!(p2, 2);
+    assert_eq!(slice2, &[3]);
+    let hidden: Vec<String> = vec!["dept".to_string()];
+    let empty_filtered: Vec<usize> =
+        EuvDataGrid::filter_and_sort_indices(&columns, &rows, "eng", &[], &hidden);
+    assert!(empty_filtered.is_empty());
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, ThemeMode::Dark);
+    let filter_sig: Signal<String> = Signal::new(String::new());
+    let sorts_sig: Signal<Vec<EuvDataGridSort>> = Signal::new(s3);
+    let sel_sig: Signal<Vec<usize>> = Signal::new(vec![0, 2]);
+    let page_sig: Signal<usize> = Signal::new(1);
+    let hidden_sig: Signal<Vec<String>> = Signal::new(Vec::new());
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1024, 720).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        EuvDataGrid::new(columns.clone(), rows.clone(), tokens)
+            .page_size(2)
+            .filter(filter_sig)
+            .sorts(sorts_sig)
+            .selected_rows(sel_sig)
+            .page(page_sig)
+            .hidden_columns(hidden_sig)
+            .render()
+    });
+    let st1: FrameStats = app.step_frame().unwrap();
+    assert_ne!(st1.get_frame_hash(), 0);
+    let _: bool = filter_sig.set("no-such-row-match".to_string());
+    let st2: FrameStats = app.step_frame().unwrap();
+    assert_ne!(st2.get_frame_hash(), 0);
+}
+
+#[test]
+fn kanban_feedback_tour_notifications_and_inspector_exercise_state() {
+    reset_reactive_runtime();
+    let _: usize = EuvOverlayStack::dismiss_all();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Cupertino, ThemeMode::Light);
+    let cols_init: Vec<EuvKanbanColumn> = vec![
+        EuvKanbanColumn::new("todo".to_string(), "To Do".to_string())
+            .wip_limit(Some(1))
+            .card(
+                EuvKanbanCard::new("c1".to_string(), "Design tokens".to_string())
+                    .description("Verify all 34 themes".to_string())
+                    .priority(EuvKanbanPriority::High)
+                    .assignee("Ada Lovelace".to_string())
+                    .tags(vec!["ui".to_string()]),
+            )
+            .card(
+                EuvKanbanCard::new("c2".to_string(), "Audit contrast".to_string())
+                    .priority(EuvKanbanPriority::Urgent),
+            ),
+        EuvKanbanColumn::new("done".to_string(), "Done".to_string()).wip_limit(Some(4)),
+    ];
+    assert!(EuvKanbanBoard::is_over_wip(&cols_init[0]));
+    assert!(!EuvKanbanBoard::is_over_wip(&cols_init[1]));
+    assert_eq!(cols_init[0].get_cards()[0].assignee_initials(), "AL");
+    let moved_cols: Vec<EuvKanbanColumn> =
+        EuvKanbanBoard::move_card(&cols_init, "c1", 0, 1).unwrap();
+    assert_eq!(moved_cols[0].get_cards().len(), 1);
+    assert_eq!(moved_cols[1].get_cards().len(), 1);
+    assert!(!EuvKanbanBoard::is_over_wip(&moved_cols[0]));
+    assert!(EuvKanbanBoard::move_card(&moved_cols, "missing", 0, 1).is_none());
+    let kanban_sig: Signal<Vec<EuvKanbanColumn>> = Signal::new(moved_cols);
+    let tour_open: Signal<bool> = Signal::new(true);
+    let tour_step: Signal<usize> = Signal::new(0);
+    assert_eq!(EuvTour::advance_step(0, 3), Some(1));
+    assert_eq!(EuvTour::advance_step(2, 3), None);
+    assert_eq!(EuvTour::previous_step(0), 0);
+    assert_eq!(EuvTour::previous_step(2), 1);
+    let notifs_init: Vec<EuvNotificationEntry> = vec![
+        EuvNotificationEntry::new(
+            "n1".to_string(),
+            "Build Succeeded".to_string(),
+            "All 17 schemes passed WCAG AA.".to_string(),
+        )
+        .timestamp("2m ago".to_string())
+        .tone(EuvTone::Success),
+        EuvNotificationEntry::new(
+            "n2".to_string(),
+            "Shader Ready".to_string(),
+            "Compiled WGSL pipeline.".to_string(),
+        )
+        .read(true),
+    ];
+    assert_eq!(EuvNotificationCenter::unread_count(&notifs_init), 1);
+    let read_all: Vec<EuvNotificationEntry> = EuvNotificationCenter::mark_all_read(&notifs_init);
+    assert_eq!(EuvNotificationCenter::unread_count(&read_all), 0);
+    let toggled: Vec<EuvNotificationEntry> =
+        EuvNotificationCenter::toggle_entry_read(&read_all, "n1");
+    assert_eq!(EuvNotificationCenter::unread_count(&toggled), 1);
+    let dismissed_list: Vec<EuvNotificationEntry> =
+        EuvNotificationCenter::dismiss_entry(&toggled, "n2");
+    assert_eq!(dismissed_list.len(), 1);
+    let notif_sig: Signal<Vec<EuvNotificationEntry>> = Signal::new(dismissed_list);
+    let unread_only_sig: Signal<bool> = Signal::new(false);
+    let prop_bool: Signal<bool> = Signal::new(true);
+    let prop_num: Signal<i64> = Signal::new(4);
+    let prop_slider: Signal<f32> = Signal::new(0.65);
+    let prop_text: Signal<String> = Signal::new("Ocean".to_string());
+    let prop_enum_seg: Signal<usize> = Signal::new(1);
+    let prop_enum_sel: Signal<usize> = Signal::new(2);
+    let prop_color: Signal<Color> = Signal::new(Color::rgb(64, 160, 255));
+    let grp_open: Signal<bool> = Signal::new(true);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1200, 900).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let kanban: NodeId = EuvKanbanBoard::new(kanban_sig, tokens).render();
+        let descs: NodeId = EuvDescriptions::new(
+            vec![
+                EuvDescriptionItem::new("Renderer".to_string(), "WebGPU".to_string())
+                    .copyable(true),
+                EuvDescriptionItem::new("Frame Time".to_string(), "4.2 ms".to_string()),
+            ],
+            tokens,
+        )
+        .title("Telemetry".to_string())
+        .columns(2)
+        .bordered(true)
+        .render();
+        let result_ok: NodeId = EuvResult::new(
+            EuvResultStatus::Success,
+            "Deployment Complete".to_string(),
+            tokens,
+        )
+        .subtitle("Release artifacts verified across targets.".to_string())
+        .primary_action(view! {
+            EuvButton {
+                label: "Open".to_string()
+                tokens: tokens
+            }
+        })
+        .secondary_action(view! {
+            EuvButton {
+                label: "Logs".to_string()
+                variant: EuvButtonVariant::Outline
+                tokens: tokens
+            }
+        })
+        .render();
+        let empty_box: NodeId = EuvEmptyState::new("No Assets Yet".to_string(), tokens)
+            .description("Import a 3D mesh or shader to begin.".to_string())
+            .action(view! {
+                EuvButton {
+                    label: "Import".to_string()
+                    tokens: tokens
+                }
+            })
+            .render();
+        let notifs: NodeId = EuvNotificationCenter::new(notif_sig, tokens)
+            .unread_only(unread_only_sig)
+            .render();
+        let inspector: NodeId = EuvPropertyInspector::new(
+            vec![
+                EuvPropertyGroup::new("Material".to_string())
+                    .open_signal(grp_open)
+                    .field(EuvPropertyField::bool_field("Cast Shadows", prop_bool))
+                    .field(EuvPropertyField::number_field(
+                        "Subdivisions",
+                        prop_num,
+                        Some(0),
+                        Some(8),
+                        1,
+                    ))
+                    .field(EuvPropertyField::slider_field(
+                        "Roughness",
+                        prop_slider,
+                        0.0,
+                        1.0,
+                        "",
+                    ))
+                    .field(EuvPropertyField::text_field(
+                        "Name",
+                        prop_text,
+                        "Enter label",
+                    ))
+                    .field(EuvPropertyField::enum_field(
+                        "Shading",
+                        vec!["Lit".to_string(), "Wire".to_string(), "Unlit".to_string()],
+                        prop_enum_seg,
+                    ))
+                    .field(EuvPropertyField::enum_field(
+                        "Preset",
+                        vec![
+                            "Matte".to_string(),
+                            "Chrome".to_string(),
+                            "Glass".to_string(),
+                            "Wood".to_string(),
+                            "Water".to_string(),
+                        ],
+                        prop_enum_sel,
+                    ))
+                    .field(EuvPropertyField::color_field(
+                        "Base Color",
+                        prop_color,
+                        Vec::new(),
+                    ))
+                    .field(EuvPropertyField::read_only("Triangles", "24,576")),
+            ],
+            tokens,
+        )
+        .render();
+        let tour: NodeId = EuvTour::new(
+            tour_open,
+            tour_step,
+            vec![
+                EuvTourStep::new("Welcome".to_string(), "Explore the layout kit.".to_string())
+                    .target_label("Toolbar"),
+                EuvTourStep::new(
+                    "Inspector".to_string(),
+                    "Edit live material signals.".to_string(),
+                )
+                .target_label("Material"),
+            ],
+            tokens,
+        )
+        .render();
+        EuvStack::vertical(tokens)
+            .child(kanban)
+            .child(descs)
+            .child(result_ok)
+            .child(empty_box)
+            .child(notifs)
+            .child(inspector)
+            .child(tour)
+            .render()
+    });
+    let st: FrameStats = app.step_frame().unwrap();
+    assert_ne!(st.get_frame_hash(), 0);
+    assert!(EuvOverlayStack::active_count() >= 1);
+    let _: bool = tour_step.set(1);
+    let _: FrameStats = app.step_frame().unwrap();
+    let closed_tour: bool = EuvOverlayStack::dismiss_top();
+    assert!(closed_tour);
+    assert!(!tour_open.get_untracked());
+    let _: bool = prop_bool.set(false);
+    let _: bool = prop_num.set(6);
+    let _: bool = prop_slider.set(0.25);
+    let _: bool = prop_text.set("Marble".to_string());
+    let _: bool = prop_enum_seg.set(2);
+    let _: bool = prop_color.set(Color::rgb(255, 128, 32));
+    let _: bool = grp_open.set(false);
+    let _: bool = unread_only_sig.set(true);
+    let st2: FrameStats = app.step_frame().unwrap();
+    assert_ne!(st2.get_frame_hash(), 0);
+}
+
+fn collect_visible_nodes(tree: &SceneTree) -> Vec<NodeId> {
+    let mut visited: Vec<NodeId> = Vec::new();
+    let mut stack: Vec<NodeId> = vec![tree.get_root()];
+    while let Some(id) = stack.pop() {
+        let Some(node) = tree.get_node(id) else {
+            continue;
+        };
+        if node.style_ref().get_layout().get_display() == Display::None {
+            continue;
+        }
+        visited.push(id);
+        let children: Vec<NodeId> = tree.children_vec(id);
+        for child in children.into_iter().rev() {
+            stack.push(child);
+        }
+    }
+    visited
+}
+
+fn find_node_center_by_a11y(
+    app: &App,
+    target_role: A11yRole,
+    label_contains: &str,
+) -> Option<Point> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut found: Option<Point> = None;
+            for id in collect_visible_nodes(tree).into_iter() {
+                let Some(node) = tree.get_node(id) else {
+                    continue;
+                };
+                if let Some(a11y) = node.a11y_props_ref()
+                    && a11y.get_role() == target_role
+                    && a11y.get_label().contains(label_contains)
+                {
+                    let b: Rect = tree
+                        .node_screen_bounds(id)
+                        .unwrap_or_else(|| node.get_layout_box().get_bounds());
+                    if b.get_width() > 0.0 && b.get_height() > 0.0 {
+                        found = Some(Point::new(
+                            b.get_x() + b.get_width() * 0.5,
+                            b.get_y() + b.get_height() * 0.5,
+                        ));
+                        break;
+                    }
+                }
+            }
+            found
+        },
+        None,
+    )
+}
+
+fn find_node_center_by_text(app: &App, exact_text: &str) -> Option<Point> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut found: Option<Point> = None;
+            for id in collect_visible_nodes(tree).into_iter() {
+                let Some(node) = tree.get_node(id) else {
+                    continue;
+                };
+                if let NodeKind::Text(content) = node.get_kind()
+                    && content == exact_text
+                {
+                    let b: Rect = tree
+                        .node_screen_bounds(id)
+                        .unwrap_or_else(|| node.get_layout_box().get_bounds());
+                    if b.get_width() > 0.0 && b.get_height() > 0.0 {
+                        found = Some(Point::new(
+                            b.get_x() + b.get_width() * 0.5,
+                            b.get_y() + b.get_height() * 0.5,
+                        ));
+                        break;
+                    }
+                }
+            }
+            found
+        },
+        None,
+    )
+}
+
+fn dispatch_click_at(app: &mut App, pt: Point) {
+    let wid: WindowId = WindowId::default();
+    let ev: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        pt,
+        PointerButton::Primary,
+        1.0,
+        Modifiers::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+}
+
+#[test]
+fn split_pane_drag_clamping_double_click_reset_and_vertical_mode() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let h_ratio: Signal<f32> = Signal::new(0.4);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(800, 500).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let a: NodeId = view! { text { "Pane A" } };
+        let b: NodeId = view! { text { "Pane B" } };
+        let sp_style: Style = style! {
+            Width(Length::Px(800.0))
+            Height(Length::Px(400.0))
+        };
+        EuvSplitPane::new(h_ratio, a, b, tokens)
+            .min_ratio(0.2)
+            .max_ratio(0.8)
+            .default_ratio(0.5)
+            .orientation(EuvSplitOrientation::Horizontal)
+            .style(sp_style)
+            .render()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let gutter_pt: Point =
+        find_node_center_by_a11y(&app, A11yRole::Slider, "Resize split panes").unwrap();
+    let wid: WindowId = WindowId::default();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            gutter_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(790.0, gutter_pt.get_y()),
+    ));
+    assert!((h_ratio.get_untracked() - 0.8).abs() < 1e-4);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(10.0, gutter_pt.get_y()),
+    ));
+    assert!((h_ratio.get_untracked() - 0.2).abs() < 1e-4);
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(10.0, gutter_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let gutter_pt2: Point =
+        find_node_center_by_a11y(&app, A11yRole::Slider, "Resize split panes").unwrap();
+    dispatch_click_at(&mut app, gutter_pt2);
+    dispatch_click_at(&mut app, gutter_pt2);
+    assert!((h_ratio.get_untracked() - 0.5).abs() < 1e-4);
+    let v_ratio: Signal<f32> = Signal::new(0.5);
+    let mut win2: WindowConfig = WindowConfig::default();
+    win2.set_size(600, 400).set_render(RenderConfig::software());
+    let mut cfg2: AppConfig = AppConfig::default();
+    cfg2.set_window(win2);
+    let mut app2: App = App::headless(cfg2).unwrap();
+    let _: NodeId = app2.mount(move || {
+        let top: NodeId = view! { text { "Top Pane" } };
+        let bot: NodeId = view! { text { "Bottom Pane" } };
+        let sp_style: Style = style! {
+            Width(Length::Px(600.0))
+            Height(Length::Px(400.0))
+        };
+        EuvSplitPane::new(v_ratio, top, bot, tokens)
+            .min_ratio(0.25)
+            .max_ratio(0.75)
+            .orientation(EuvSplitOrientation::Vertical)
+            .style(sp_style)
+            .render()
+    });
+    let _: FrameStats = app2.step_frame().unwrap();
+    let v_gutter: Point =
+        find_node_center_by_a11y(&app2, A11yRole::Slider, "Resize split panes").unwrap();
+    app2.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            v_gutter,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app2.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(v_gutter.get_x(), 395.0),
+    ));
+    assert!((v_ratio.get_untracked() - 0.75).abs() < 1e-4);
+    app2.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(v_gutter.get_x(), 395.0),
+    ));
+}
+
+#[test]
+fn interactive_clicks_drive_section_anchor_copy_back_to_top_and_tour() {
+    reset_reactive_runtime();
+    let _: usize = EuvOverlayStack::dismiss_all();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let sec_open: Signal<bool> = Signal::new(true);
+    let active_anchor: Signal<String> = Signal::new("intro".to_string());
+    let scroll_y: Signal<f32> = Signal::new(420.0);
+    let tour_open: Signal<bool> = Signal::new(true);
+    let tour_step: Signal<usize> = Signal::new(0);
+    let copied_val: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let copied_ref: Rc<RefCell<String>> = Rc::clone(&copied_val);
+    let selected_anchor: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let selected_ref: Rc<RefCell<String>> = Rc::clone(&selected_anchor);
+    let finished_flag: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let finished_ref: Rc<Cell<bool>> = Rc::clone(&finished_flag);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1024, 900).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let sec: NodeId = EuvSection::new("General".to_string(), tokens)
+            .collapsible(true)
+            .open(sec_open)
+            .child(view! { text { "Section Body" } })
+            .render();
+        let nav: NodeId = EuvAnchorNav::new(
+            vec![
+                EuvAnchorItem::new("intro".to_string(), "Intro".to_string()),
+                EuvAnchorItem::new("api".to_string(), "API Reference".to_string()),
+            ],
+            active_anchor,
+            tokens,
+        )
+        .on_select(move |slug: &str| {
+            if let Ok(mut guard) = selected_ref.try_borrow_mut() {
+                *guard = slug.to_string();
+            }
+        })
+        .render();
+        let desc: NodeId = EuvDescriptions::new(
+            vec![
+                EuvDescriptionItem::new("Commit".to_string(), "537e4433".to_string())
+                    .copyable(true),
+            ],
+            tokens,
+        )
+        .on_copy(move |val: &str| {
+            if let Ok(mut guard) = copied_ref.try_borrow_mut() {
+                *guard = val.to_string();
+            }
+        })
+        .render();
+        let btt: NodeId = EuvBackToTop::new(scroll_y, tokens)
+            .threshold_px(200.0)
+            .render();
+        let wm: NodeId = EuvWatermark::new("PREVIEW".to_string(), tokens).render();
+        let res_info: NodeId =
+            EuvResult::new(EuvResultStatus::Info, "Info".to_string(), tokens).render();
+        let res_warn: NodeId =
+            EuvResult::new(EuvResultStatus::Warning, "Warn".to_string(), tokens).render();
+        let res_err: NodeId =
+            EuvResult::new(EuvResultStatus::Error, "Error".to_string(), tokens).render();
+        let tour: NodeId = EuvTour::new(
+            tour_open,
+            tour_step,
+            vec![
+                EuvTourStep::new("Step One".to_string(), "First step".to_string()),
+                EuvTourStep::new("Step Two".to_string(), "Final step".to_string()),
+            ],
+            tokens,
+        )
+        .on_finish(move || {
+            finished_ref.set(true);
+        })
+        .render();
+        EuvStack::vertical(tokens)
+            .child(sec)
+            .child(nav)
+            .child(desc)
+            .child(res_info)
+            .child(res_warn)
+            .child(res_err)
+            .child(wm)
+            .child(btt)
+            .child(tour)
+            .render()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let wm_pointer_none: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut ok: bool = false;
+            for id in collect_visible_nodes(tree).into_iter() {
+                if let Some(node) = tree.get_node(id)
+                    && let Some(a11y) = node.a11y_props_ref()
+                    && a11y.get_label().contains("watermark")
+                {
+                    ok = node.style_ref().get_paint().get_pointer_events() == PointerEvents::None;
+                }
+            }
+            ok
+        },
+        false,
+    );
+    assert!(wm_pointer_none);
+    let next_pt: Point = find_node_center_by_text(&app, "Next").unwrap();
+    dispatch_click_at(&mut app, next_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(tour_step.get_untracked(), 1);
+    let finish_pt: Point = find_node_center_by_text(&app, "Finish").unwrap();
+    dispatch_click_at(&mut app, finish_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!tour_open.get_untracked());
+    assert!(finished_flag.get());
+    let sec_btn: Point =
+        find_node_center_by_a11y(&app, A11yRole::Button, "Toggle section visibility").unwrap();
+    dispatch_click_at(&mut app, sec_btn);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!sec_open.get_untracked());
+    let anchor_pt: Point = find_node_center_by_a11y(&app, A11yRole::Link, "API Reference").unwrap();
+    dispatch_click_at(&mut app, anchor_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(active_anchor.get_untracked(), "api");
+    assert_eq!(selected_anchor.borrow().as_str(), "api");
+    let copy_pt: Point = find_node_center_by_a11y(&app, A11yRole::Button, "Copy value").unwrap();
+    dispatch_click_at(&mut app, copy_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(copied_val.borrow().as_str(), "537e4433");
+    let btt_pt: Point = find_node_center_by_a11y(&app, A11yRole::Button, "Back to top").unwrap();
+    dispatch_click_at(&mut app, btt_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(scroll_y.get_untracked(), 0.0);
+}
+
+#[test]
+fn interactive_clicks_drive_datagrid_kanban_notifications_and_inspector() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Material, ThemeMode::Light);
+    let sorts_sig: Signal<Vec<EuvDataGridSort>> = Signal::new(Vec::new());
+    let sel_sig: Signal<Vec<usize>> = Signal::new(Vec::new());
+    let page_sig: Signal<usize> = Signal::new(1);
+    let columns: Vec<EuvDataGridColumn> = vec![
+        EuvDataGridColumn::new("name".to_string(), "Asset".to_string()),
+        EuvDataGridColumn::new("size".to_string(), "KB".to_string()).numeric(true),
+    ];
+    let rows: Vec<Vec<String>> = vec![
+        vec!["MeshB".to_string(), "200".to_string()],
+        vec!["MeshA".to_string(), "50".to_string()],
+        vec!["MeshC".to_string(), "120".to_string()],
+    ];
+    let kanban_sig: Signal<Vec<EuvKanbanColumn>> = Signal::new(vec![
+        EuvKanbanColumn::new("col0".to_string(), "Backlog".to_string()).card(EuvKanbanCard::new(
+            "card1".to_string(),
+            "Shader".to_string(),
+        )),
+        EuvKanbanColumn::new("col1".to_string(), "Active".to_string()),
+    ]);
+    let move_log: Rc<RefCell<Option<(String, usize, usize)>>> = Rc::new(RefCell::new(None));
+    let move_ref: Rc<RefCell<Option<(String, usize, usize)>>> = Rc::clone(&move_log);
+    let notif_sig: Signal<Vec<EuvNotificationEntry>> =
+        Signal::new(vec![EuvNotificationEntry::new(
+            "id1".to_string(),
+            "Alert One".to_string(),
+            "Unread notification".to_string(),
+        )]);
+    let grp_open: Signal<bool> = Signal::new(true);
+    let prop_flag: Signal<bool> = Signal::new(true);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1200, 2200)
+        .set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let grid: NodeId = EuvDataGrid::new(columns.clone(), rows.clone(), tokens)
+            .page_size(2)
+            .sorts(sorts_sig)
+            .selected_rows(sel_sig)
+            .page(page_sig)
+            .render();
+        let board: NodeId = EuvKanbanBoard::new(kanban_sig, tokens)
+            .on_move(move |cid: &str, from_c: usize, to_c: usize| {
+                if let Ok(mut guard) = move_ref.try_borrow_mut() {
+                    *guard = Some((cid.to_string(), from_c, to_c));
+                }
+            })
+            .render();
+        let notifs: NodeId = EuvNotificationCenter::new(notif_sig, tokens).render();
+        let insp: NodeId = EuvPropertyInspector::new(
+            vec![
+                EuvPropertyGroup::new("Light".to_string())
+                    .open_signal(grp_open)
+                    .field(EuvPropertyField::bool_field("Enabled", prop_flag)),
+            ],
+            tokens,
+        )
+        .render();
+        EuvStack::vertical(tokens)
+            .child(grid)
+            .child(board)
+            .child(notifs)
+            .child(insp)
+            .render()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let sort_pt: Point =
+        find_node_center_by_a11y(&app, A11yRole::Button, "Sort column Asset").unwrap();
+    dispatch_click_at(&mut app, sort_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(sorts_sig.get_untracked().len(), 1);
+    assert_eq!(sorts_sig.get_untracked()[0].get_column_key(), "name");
+    let sel_all_pt: Point =
+        find_node_center_by_a11y(&app, A11yRole::Checkbox, "Select all visible rows").unwrap();
+    dispatch_click_at(&mut app, sel_all_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(sel_sig.get_untracked().len(), 3);
+    let next_pg_pt: Point = find_node_center_by_text(&app, "Next").unwrap();
+    dispatch_click_at(&mut app, next_pg_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(page_sig.get_untracked(), 2);
+    let move_right_pt: Point = find_node_center_by_text(&app, "Next ->").unwrap();
+    dispatch_click_at(&mut app, move_right_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(kanban_sig.get_untracked()[0].get_cards().len(), 0);
+    assert_eq!(kanban_sig.get_untracked()[1].get_cards().len(), 1);
+    assert_eq!(*move_log.borrow(), Some(("card1".to_string(), 0, 1)));
+    let mark_all_pt: Point = find_node_center_by_text(&app, "Mark all read").unwrap();
+    dispatch_click_at(&mut app, mark_all_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        EuvNotificationCenter::unread_count(&notif_sig.get_untracked()),
+        0
+    );
+    let dismiss_pt: Point = find_node_center_by_text(&app, "Dismiss").unwrap();
+    dispatch_click_at(&mut app, dismiss_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(notif_sig.get_untracked().is_empty());
+    let collapse_all_pt: Point = find_node_center_by_text(&app, "Collapse All").unwrap();
+    dispatch_click_at(&mut app, collapse_all_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!grp_open.get_untracked());
+    let expand_all_pt: Point = find_node_center_by_text(&app, "Expand All").unwrap();
+    dispatch_click_at(&mut app, expand_all_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(grp_open.get_untracked());
+}

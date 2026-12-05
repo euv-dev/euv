@@ -6,7 +6,7 @@ N warmed passes (computing per-benchmark medians and steady-state allocation sta
 executes the `--stress-matrix` verification suite (including interleaved A/B partial-layout
 damage bit-exact parity, 240/360/480Hz scroll/idle/pointer/2D/3D+HUD+blit+pacing stability,
 p99.9 tail latency, and cold-start TTFF stage breakdown), emits and validates
-`--observability-json` against `.agents/skills/euv-performance/scripts/validate_report.py`,
+`--observability-json` against `performance/observability/scripts/validate_report.py`,
 verifies `euv-automation` release tests, enforces hard performance budgets, and optionally
 writes the single canonical report at `performance/BENCHMARK_REPORT.md`.
 """
@@ -30,7 +30,7 @@ from typing import Any
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 CANONICAL_REPORT_PATH: Path = REPO_ROOT / "performance" / "BENCHMARK_REPORT.md"
 VALIDATOR_SCRIPT_PATH: Path = (
-    REPO_ROOT / ".agents" / "skills" / "euv-performance" / "scripts" / "validate_report.py"
+    REPO_ROOT / "performance" / "observability" / "scripts" / "validate_report.py"
 )
 
 # Hard performance budgets (maximum median milliseconds per operation in release mode).

@@ -2245,6 +2245,172 @@ fn rc3_echarts_marks_axis_headroom_and_geomap_wcag_contrast_across_viewports() {
                     "GeoMap {mode_name} {vp_w}x{vp_h} missing expected region code {required_code:?} (saw {checked_codes:?})"
                 );
             }
+            let mut has_rounded_clip: bool = false;
+            for (cmd_idx, cmd) in cmds.iter().enumerate() {
+                if matches!(cmd, DrawCommand::PushRoundedClip { .. }) {
+                    has_rounded_clip = true;
+                }
+                if let DrawCommand::TextRun {
+                    rect, text, style, ..
+                } = cmd
+                    && matches!(text.as_str(), "FRA" | "SHA" | "SFO" | "SYD")
+                {
+                    let text_color: Color = style.get_color();
+                    let inset_x: f32 = 1.0_f32.min(rect.get_width() * 0.25);
+                    let inset_y: f32 = 1.0_f32.min(rect.get_height() * 0.25);
+                    let samples: [Point; 5] = [
+                        Point::new(
+                            rect.get_x() + rect.get_width() * 0.5,
+                            rect.get_y() + rect.get_height() * 0.5,
+                        ),
+                        Point::new(rect.get_x() + inset_x, rect.get_y() + inset_y),
+                        Point::new(rect.right() - inset_x, rect.get_y() + inset_y),
+                        Point::new(rect.get_x() + inset_x, rect.bottom() - inset_y),
+                        Point::new(rect.right() - inset_x, rect.bottom() - inset_y),
+                    ];
+                    for (sample_idx, &sample_pt) in samples.iter().enumerate() {
+                        let actual_bg: Color =
+                            test_sample_dl_bg_before(cmds, cmd_idx, sample_pt, card_bg);
+                        let ratio: f32 = contrast_ratio(text_color, actual_bg);
+                        assert!(
+                            ratio >= 4.5,
+                            "GeoMap {mode_name} {vp_w}x{vp_h} hub {text:?} sample #{sample_idx} had WCAG contrast {ratio:.2} < 4.5 (fg={text_color:?}, bg={actual_bg:?})"
+                        );
+                    }
+                }
+            }
+            assert!(
+                has_rounded_clip,
+                "GeoMap {mode_name} {vp_w}x{vp_h} continuous VisualMap must wrap gradient strip in PushRoundedClip"
+            );
         }
+    }
+}
+
+#[test]
+fn chart_one_peak_avoids_mark_area_and_launch_avoids_curves() {
+    let light_tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let days: Vec<String> = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Next"]
+        .iter()
+        .map(|item: &&str| (*item).to_string())
+        .collect();
+    let line_opt: EuvChartOption = EuvChartOption::new()
+        .title(EuvChartTitle::new("Traffic Overview").subtext("Direct + Organic + Search"))
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .toolbox(EuvChartToolbox::full())
+        .data_zoom(EuvChartDataZoom::slider().range(10.0, 85.0))
+        .x_axis(EuvChartAxis::category(days))
+        .y_axis(EuvChartAxis::value().unit_suffix("k"))
+        .add_series(EuvChartSeries::new(
+            "Direct",
+            EuvChartSeriesData::Line(
+                EuvChartLineSeries::from_values(vec![
+                    120.0, 165.0, 148.0, 224.0, 286.0, 260.0, 318.0, 342.0,
+                ])
+                .smooth(true)
+                .area(0.28)
+                .stack("traffic")
+                .mark_point(EuvChartMarkPoint::new(EuvChartMarkPointKind::Max, "Peak"))
+                .mark_line(EuvChartMarkLine::new(
+                    EuvChartMarkLineKind::Average,
+                    "Average",
+                ))
+                .mark_area(EuvChartMarkArea::x_range(3.0, 5.0, "Launch")),
+            ),
+        ))
+        .add_series(EuvChartSeries::new(
+            "Organic",
+            EuvChartSeriesData::Line(
+                EuvChartLineSeries::from_values(vec![
+                    64.0, 82.0, 96.0, 112.0, 128.0, 118.0, 146.0, 160.0,
+                ])
+                .smooth(true)
+                .area(0.22)
+                .stack("traffic"),
+            ),
+        ))
+        .add_series(EuvChartSeries::new(
+            "Search",
+            EuvChartSeriesData::Line(
+                EuvChartLineSeries::from_values(vec![
+                    90.0, 110.0, 104.0, 152.0, 178.0, 162.0, 205.0, 226.0,
+                ])
+                .step(EuvChartStepMode::Middle)
+                .dashed(true)
+                .symbol(EuvChartSymbol::Diamond, 4.0),
+            ),
+        ));
+    let viewports: [(f32, f32); 3] = [(620.0, 360.0), (480.0, 340.0), (340.0, 320.0)];
+    for &(vp_w, vp_h) in viewports.iter() {
+        let bounds: Rect = Rect::new(0.0, 0.0, vp_w, vp_h);
+        let state: EuvChartState = EuvChartState::from_option(&line_opt);
+        let mut dl: DisplayList = DisplayList::default();
+        dl.reset(Size::new(vp_w, vp_h), 2.0);
+        let _: EuvChartRenderResult =
+            render_echart_to_display_list(&line_opt, &state, bounds, light_tokens, &mut dl);
+        let cmds: &[DrawCommand] = dl.get_commands().as_slice();
+        let mut mark_area_rect: Option<Rect> = None;
+        let mut peak_pill: Option<Rect> = None;
+        let mut launch_rect: Option<Rect> = None;
+        let mut curve_segs: Vec<(Point, Point)> = Vec::new();
+        for (idx, cmd) in cmds.iter().enumerate() {
+            match cmd {
+                DrawCommand::FillRoundedRect {
+                    rect,
+                    color,
+                    radius,
+                    ..
+                } if color.get_alpha() > 20
+                    && color.get_alpha() < 60
+                    && (radius.get_top_left() - 2.0).abs() < 0.1
+                    && rect.get_height() > 80.0 =>
+                {
+                    mark_area_rect = Some(*rect);
+                }
+                DrawCommand::Line {
+                    from, to, width, ..
+                } if *width >= 1.3 => {
+                    curve_segs.push((*from, *to));
+                }
+                DrawCommand::TextRun { rect, text, .. } if text.starts_with("Peak") => {
+                    let pill: Rect = idx
+                        .checked_sub(1)
+                        .and_then(|prev_idx: usize| match cmds.get(prev_idx) {
+                            Some(DrawCommand::FillRoundedRect { rect: bg_rect, .. }) => {
+                                Some(*bg_rect)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or(*rect);
+                    peak_pill = Some(pill);
+                }
+                DrawCommand::TextRun { rect, text, .. } if text == "Launch" => {
+                    launch_rect = Some(*rect);
+                }
+                _ => {}
+            }
+        }
+        let area_r: Rect = mark_area_rect.expect("Launch MarkArea box must exist");
+        let peak_r: Rect = peak_pill.expect("Peak 342 pill must exist");
+        let launch_r: Rect = launch_rect.expect("Launch label must exist");
+        let dx: f32 = (peak_r.get_x() - area_r.right())
+            .max(area_r.get_x() - peak_r.right())
+            .max(0.0);
+        let dy: f32 = (peak_r.get_y() - area_r.bottom())
+            .max(area_r.get_y() - peak_r.bottom())
+            .max(0.0);
+        let clearance: f32 = dx.hypot(dy);
+        assert!(
+            clearance >= 4.0,
+            "Peak 342 pill ({peak_r:?}) touched Launch MarkArea ({area_r:?}) with clearance {clearance:.2}px < 4px at {vp_w}x{vp_h}"
+        );
+        let launch_curve_hits: usize = curve_segs
+            .iter()
+            .filter(|seg: &&(Point, Point)| test_segment_hits_rect(seg.0, seg.1, launch_r, 3.0))
+            .count();
+        assert_eq!(
+            launch_curve_hits, 0,
+            "Launch label ({launch_r:?}) intersected {launch_curve_hits} curve segments at {vp_w}x{vp_h}"
+        );
     }
 }

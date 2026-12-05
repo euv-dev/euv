@@ -1684,6 +1684,8 @@ fn showcase_background_freeze_suspends_all_stateful_pages_and_restores_losslessl
                 .filter(|scene_node: &&SceneNode| {
                     scene_node.get_alive()
                         && scene_node.get_style().get_layout().get_overflow() == Overflow::Scroll
+                        && scene_node.get_layout_box().get_bounds().get_width()
+                            > SHELL_DESKTOP_SIDEBAR_WIDTH
                 })
                 .map(|target_node: &SceneNode| {
                     target_node.get_layout_box().get_scroll_offset().get_y()
@@ -1853,6 +1855,8 @@ fn showcase_background_freeze_suspends_all_stateful_pages_and_restores_losslessl
                 .filter(|node_entry: &&SceneNode| {
                     node_entry.get_alive()
                         && node_entry.get_style().get_layout().get_overflow() == Overflow::Scroll
+                        && node_entry.get_layout_box().get_bounds().get_width()
+                            > SHELL_DESKTOP_SIDEBAR_WIDTH
                 })
                 .map(|item_count: &SceneNode| {
                     item_count.get_layout_box().get_scroll_offset().get_y()

@@ -290,10 +290,7 @@ fn observability_report_v1_emits_validates_in_process_and_passes_python_schema_v
     let errs: Vec<String> = validate_observability_report(&bad_obs).unwrap_err();
     assert!(errs.len() >= 2);
     let validator_script: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join(".agents")
-        .join("skills")
-        .join("euv-performance")
+        .join("observability")
         .join("scripts")
         .join("validate_report.py");
     let self_test_out: Output = Command::new("python3")
@@ -393,10 +390,7 @@ fn adaptive_observability_report_validates_unobservable_null_144hz_ref_and_pytho
     );
     assert!(validate_observability_report(&bad_proxy_report).is_err());
     let validator_script: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join(".agents")
-        .join("skills")
-        .join("euv-performance")
+        .join("observability")
         .join("scripts")
         .join("validate_report.py");
     let tmp_path: PathBuf = temp_dir().join("euv_adaptive_obs_report_v1_test.json");

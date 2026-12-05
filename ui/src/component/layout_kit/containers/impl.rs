@@ -1,0 +1,951 @@
+use super::*;
+
+/// Convenience constructors and child builders for `EuvStack`.
+impl EuvStack {
+    /// Creates a vertical column `EuvStack` configured with `tokens`.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemeTokens` - Active theme token bundle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Vertical stack descriptor.
+    #[must_use]
+    pub fn vertical(tokens: ThemeTokens) -> Self {
+        Self::new(tokens).direction(FlexDirection::Column)
+    }
+
+    /// Creates a horizontal row `EuvStack` configured with `tokens`.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemeTokens` - Active theme token bundle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Horizontal stack descriptor.
+    #[must_use]
+    pub fn horizontal(tokens: ThemeTokens) -> Self {
+        Self::new(tokens)
+            .direction(FlexDirection::Row)
+            .align(AlignItems::Center)
+    }
+
+    /// Appends a child node to the stack container.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source stack.
+    /// - `NodeId` - Mounted child node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated stack.
+    #[must_use]
+    pub fn child(mut self, child: NodeId) -> Self {
+        self.get_mut_children().push(child);
+        self
+    }
+    /// Sets the flex main-axis direction (`Column` or `Row`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source stack.
+    /// - `FlexDirection` - Flex main-axis direction.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated stack.
+    #[must_use]
+    pub fn direction(mut self, direction: FlexDirection) -> Self {
+        self.set_direction(Some(direction));
+        self
+    }
+
+    /// Sets the inter-child gap in logical pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source stack.
+    /// - `f32` - Gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated stack.
+    #[must_use]
+    pub fn gap(mut self, gap: f32) -> Self {
+        self.set_gap(Some(gap));
+        self
+    }
+}
+
+/// Declarative `#[component]` implementation for `EuvStack`.
+#[component]
+/// Inherent implementation of [`EuvStack`].
+impl EuvStack {
+    /// Renders `EuvStack` into the ambient framework-managed `Context`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Stack descriptor reference.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted stack root node handle.
+    fn render(&self) -> NodeId {
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let opt_style: Option<Style> = self.get_style();
+        let align_val: AlignItems = self.get_align();
+        let justify_val: JustifyContent = self.get_justify();
+        let wrap_val: FlexWrap = self.get_wrap();
+        let Self {
+            direction,
+            gap,
+            children,
+            ..
+        } = self;
+        let direction_val: FlexDirection = direction.unwrap_or(FlexDirection::Column);
+        let gap_val: f32 = gap.unwrap_or(SPACE_MD).max(0.0);
+        let children_vec: Vec<NodeId> = children.clone();
+        let stack_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let bg_fg: Color = live.get_palette().surface(SurfaceRole::Background).get_fg();
+            let mut st: Style = style! {
+                Width(Length::Percent(100.0))
+                Gap(gap_val)
+                TextColor(bg_fg)
+            };
+            let _: &mut LayoutStyle = st
+                .get_mut_layout()
+                .set_flex_direction(direction_val)
+                .set_align_items(align_val)
+                .set_justify_content(justify_val)
+                .set_flex_wrap(wrap_val);
+            st.with_overrides(opt_style)
+        };
+        view! {
+            view {
+                bind_style: stack_style
+                role: A11yRole::Group
+                a11y_label: STACK_A11Y_LABEL.to_string()
+                ..children_vec
+            }
+        }
+    }
+}
+
+/// Breakpoint column resolver and child builders for `EuvResponsiveGrid`.
+impl EuvResponsiveGrid {
+    /// Appends a child node to the responsive grid.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source responsive grid.
+    /// - `NodeId` - Mounted child node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated responsive grid.
+    #[must_use]
+    pub fn child(mut self, child: NodeId) -> Self {
+        self.get_mut_children().push(child);
+        self
+    }
+
+    /// Sets the column count on `Breakpoint::Compact`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source responsive grid.
+    /// - `u16` - Compact column count.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated responsive grid.
+    #[must_use]
+    pub fn cols_compact(mut self, cols: u16) -> Self {
+        self.set_cols_compact(Some(cols));
+        self
+    }
+
+    /// Sets the column count on `Breakpoint::Medium`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source responsive grid.
+    /// - `u16` - Medium column count.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated responsive grid.
+    #[must_use]
+    pub fn cols_medium(mut self, cols: u16) -> Self {
+        self.set_cols_medium(Some(cols));
+        self
+    }
+
+    /// Sets the column count on `Breakpoint::Expanded`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source responsive grid.
+    /// - `u16` - Expanded column count.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated responsive grid.
+    #[must_use]
+    pub fn cols_expanded(mut self, cols: u16) -> Self {
+        self.set_cols_expanded(Some(cols));
+        self
+    }
+
+    /// Sets the uniform grid gap in logical pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source responsive grid.
+    /// - `f32` - Gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated responsive grid.
+    #[must_use]
+    pub fn gap(mut self, gap: f32) -> Self {
+        self.set_gap(Some(gap));
+        self
+    }
+
+    /// Resolves the active column count (`>= 1`) for `breakpoint` from the configured three-tier counts.
+    ///
+    /// # Arguments
+    ///
+    /// - `Breakpoint` - Live viewport breakpoint classification.
+    /// - `u16` - Compact column count.
+    /// - `u16` - Medium column count.
+    /// - `u16` - Expanded column count.
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - Active clamped column count (`>= 1`).
+    #[must_use]
+    pub fn resolve_columns(
+        breakpoint: Breakpoint,
+        cols_compact: u16,
+        cols_medium: u16,
+        cols_expanded: u16,
+    ) -> u16 {
+        let raw: u16 = match breakpoint {
+            Breakpoint::Compact => cols_compact,
+            Breakpoint::Medium => cols_medium,
+            Breakpoint::Expanded => cols_expanded,
+        };
+        raw.max(1)
+    }
+}
+
+/// Declarative `#[component]` implementation for `EuvResponsiveGrid`.
+#[component]
+/// Inherent implementation of [`EuvResponsiveGrid`].
+impl EuvResponsiveGrid {
+    /// Renders `EuvResponsiveGrid` into the ambient framework-managed `Context`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Responsive grid descriptor reference.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted responsive grid root node handle.
+    fn render(&self) -> NodeId {
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let opt_style: Option<Style> = self.get_style();
+        let bp_sig: Signal<Breakpoint> = use_breakpoint();
+        let Self {
+            cols_compact,
+            cols_medium,
+            cols_expanded,
+            gap,
+            children,
+            ..
+        } = self;
+        let cols_compact: u16 = cols_compact.unwrap_or(1);
+        let cols_medium: u16 = cols_medium.unwrap_or(2);
+        let cols_expanded: u16 = cols_expanded.unwrap_or(3);
+        let gap_val: f32 = gap.unwrap_or(SPACE_MD).max(0.0);
+        let children_vec: Vec<NodeId> = children.clone();
+        let grid_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let cols: u16 =
+                Self::resolve_columns(bp_sig.get(), cols_compact, cols_medium, cols_expanded);
+            let st: Style = style! {
+                GridColumns(cols)
+                Width(Length::Percent(100.0))
+                Gap(gap_val)
+                TextColor(live.get_palette().surface(SurfaceRole::Background).get_fg())
+            };
+            st.with_overrides(opt_style)
+        };
+        view! {
+            grid {
+                bind_style: grid_style
+                role: A11yRole::Group
+                a11y_label: RESPONSIVE_GRID_A11Y_LABEL.to_string()
+                ..children_vec
+            }
+        }
+    }
+}
+
+/// Lane distribution helpers and child builders for `EuvMasonry`.
+impl EuvMasonry {
+    /// Appends a variable-height child card to the masonry container.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source masonry container.
+    /// - `NodeId` - Mounted child node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated masonry container.
+    #[must_use]
+    pub fn child(mut self, child: NodeId) -> Self {
+        self.get_mut_children().push(child);
+        self
+    }
+
+    /// Sets the lane count on `Breakpoint::Compact`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source masonry container.
+    /// - `u16` - Compact lane count.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated masonry container.
+    #[must_use]
+    pub fn cols_compact(mut self, cols: u16) -> Self {
+        self.set_cols_compact(Some(cols));
+        self
+    }
+
+    /// Sets the lane count on `Breakpoint::Medium`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source masonry container.
+    /// - `u16` - Medium lane count.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated masonry container.
+    #[must_use]
+    pub fn cols_medium(mut self, cols: u16) -> Self {
+        self.set_cols_medium(Some(cols));
+        self
+    }
+
+    /// Sets the lane count on `Breakpoint::Expanded`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source masonry container.
+    /// - `u16` - Expanded lane count.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated masonry container.
+    #[must_use]
+    pub fn cols_expanded(mut self, cols: u16) -> Self {
+        self.set_cols_expanded(Some(cols));
+        self
+    }
+
+    /// Sets the uniform masonry gap in logical pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source masonry container.
+    /// - `f32` - Gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated masonry container.
+    #[must_use]
+    pub fn gap(mut self, gap: f32) -> Self {
+        self.set_gap(Some(gap));
+        self
+    }
+
+    /// Distributes `item_count` sequential item indices cleanly across `column_count` masonry lanes.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Total number of masonry cards.
+    /// - `usize` - Target lane count (clamped to `>= 1`).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<Vec<usize>>` - Per-lane ordered original child indices.
+    #[must_use]
+    pub fn distribute_indices(item_count: usize, column_count: usize) -> Vec<Vec<usize>> {
+        let lanes_len: usize = column_count.max(1);
+        let mut lanes: Vec<Vec<usize>> = (0..lanes_len)
+            .map(|_: usize| Vec::with_capacity(item_count / lanes_len + 1))
+            .collect();
+        for idx in 0..item_count {
+            lanes[idx % lanes_len].push(idx);
+        }
+        lanes
+    }
+}
+
+/// Declarative `#[component]` implementation for `EuvMasonry`.
+#[component]
+/// Inherent implementation of [`EuvMasonry`].
+impl EuvMasonry {
+    /// Renders `EuvMasonry` into the ambient framework-managed `Context`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Masonry descriptor reference.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted masonry container root node handle.
+    fn render(&self) -> NodeId {
+        let ctx: Context = current_context();
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let opt_style: Option<Style> = self.get_style();
+        let bp_sig: Signal<Breakpoint> = use_breakpoint();
+        let Self {
+            cols_compact,
+            cols_medium,
+            cols_expanded,
+            gap,
+            children,
+            ..
+        } = self;
+        let cols_compact: u16 = cols_compact.unwrap_or(1);
+        let cols_medium: u16 = cols_medium.unwrap_or(2);
+        let cols_expanded: u16 = cols_expanded.unwrap_or(3);
+        let gap_val: f32 = gap.unwrap_or(SPACE_MD).max(0.0);
+        let children_vec: Vec<NodeId> = children.clone();
+        let max_lanes: usize = usize::from(cols_compact.max(cols_medium).max(cols_expanded).max(1));
+        let mut lane_nodes: Vec<NodeId> = Vec::with_capacity(max_lanes);
+        let init_cols: usize = usize::from(EuvResponsiveGrid::resolve_columns(
+            bp_sig.get_untracked(),
+            cols_compact,
+            cols_medium,
+            cols_expanded,
+        ));
+        let init_dist: Vec<Vec<usize>> = Self::distribute_indices(children_vec.len(), init_cols);
+        for lane_idx in 0..max_lanes {
+            let lane_items: Vec<NodeId> = init_dist
+                .get(lane_idx)
+                .map(|idxs: &Vec<usize>| {
+                    idxs.iter()
+                        .filter_map(|i: &usize| children_vec.get(*i).copied())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let visible_lane: bool = lane_idx < init_cols;
+            let lane_style: Style = style! {
+                FlexDirection::Column
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                FlexBasis(Length::Px(0.0))
+                MinWidth(Length::Px(0.0))
+                Gap(gap_val)
+                if visible_lane { Display::Flex } else { Display::None }
+            };
+            let lane_id: NodeId = view! {
+                column {
+                    style: lane_style
+                    ..lane_items
+                }
+            };
+            lane_nodes.push(lane_id);
+        }
+        let root_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let st: Style = style! {
+                FlexDirection::Row
+                Width(Length::Percent(100.0))
+                AlignItems::Start
+                Gap(gap_val)
+                TextColor(live.get_palette().surface(SurfaceRole::Background).get_fg())
+            };
+            st.with_overrides(opt_style)
+        };
+        let lanes_for_view: Vec<NodeId> = lane_nodes.clone();
+        let root: NodeId = view! {
+            row {
+                bind_style: root_style
+                role: A11yRole::Group
+                a11y_label: MASONRY_A11Y_LABEL.to_string()
+                ..lanes_for_view
+            }
+        };
+        let handle: SceneHandle = ctx.get_scene().clone();
+        let prev_cols: Cell<usize> = Cell::new(init_cols);
+        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let next_cols: usize = usize::from(EuvResponsiveGrid::resolve_columns(
+                    bp_sig.get(),
+                    cols_compact,
+                    cols_medium,
+                    cols_expanded,
+                ));
+                if prev_cols.replace(next_cols) == next_cols {
+                    return;
+                }
+                let dist: Vec<Vec<usize>> = Self::distribute_indices(children_vec.len(), next_cols);
+                handle.with_write(
+                    |tree: &mut SceneTree| {
+                        for (lane_idx, lane_id) in lane_nodes.iter().copied().enumerate() {
+                            if let Some(node) = tree.get_node_mut(lane_id) {
+                                let _: &mut LayoutStyle = node
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(if lane_idx < next_cols {
+                                        Display::Flex
+                                    } else {
+                                        Display::None
+                                    });
+                            }
+                            if let Some(idxs) = dist.get(lane_idx) {
+                                for child_idx in idxs.iter().copied() {
+                                    if let Some(child_id) = children_vec.get(child_idx).copied() {
+                                        tree.append_child(lane_id, child_id);
+                                    }
+                                }
+                            }
+                            tree.mark_dirty(lane_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                        tree.mark_dirty(root, DIRTY_LAYOUT | DIRTY_PAINT);
+                    },
+                    (),
+                );
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(root, scope);
+            },
+            (),
+        );
+        root
+    }
+}
+
+/// Ratio clamping, fluent builders, and gutter styling helpers for `EuvSplitPane`.
+impl EuvSplitPane {
+    /// Sets the minimum allowed primary pane split ratio.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source split pane.
+    /// - `f32` - Minimum ratio in `[0.05, 0.95]`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated split pane.
+    #[must_use]
+    pub fn min_ratio(mut self, ratio: f32) -> Self {
+        self.set_min_ratio(Some(ratio));
+        self
+    }
+
+    /// Sets the maximum allowed primary pane split ratio.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source split pane.
+    /// - `f32` - Maximum ratio in `[0.05, 0.95]`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated split pane.
+    #[must_use]
+    pub fn max_ratio(mut self, ratio: f32) -> Self {
+        self.set_max_ratio(Some(ratio));
+        self
+    }
+
+    /// Sets the default ratio restored on double-click or `Home` key press.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source split pane.
+    /// - `f32` - Default reset ratio.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated split pane.
+    #[must_use]
+    pub fn default_ratio(mut self, ratio: f32) -> Self {
+        self.set_default_ratio(Some(ratio));
+        self
+    }
+
+    /// Clamps a candidate split ratio safely within `[min_ratio, max_ratio]`, guarding NaN/Inf and invalid bounds.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Candidate primary pane ratio.
+    /// - `f32` - Requested minimum ratio.
+    /// - `f32` - Requested maximum ratio.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Safe clamped split ratio in `[0.05, 0.95]`.
+    #[must_use]
+    pub fn clamp_ratio(value: f32, min_ratio: f32, max_ratio: f32) -> f32 {
+        let lo_raw: f32 = if min_ratio.is_finite() {
+            min_ratio.clamp(SPLIT_PANE_HARD_MIN_RATIO, SPLIT_PANE_HARD_MAX_RATIO)
+        } else {
+            SPLIT_PANE_DEFAULT_MIN_RATIO
+        };
+        let hi_raw: f32 = if max_ratio.is_finite() {
+            max_ratio.clamp(SPLIT_PANE_HARD_MIN_RATIO, SPLIT_PANE_HARD_MAX_RATIO)
+        } else {
+            SPLIT_PANE_DEFAULT_MAX_RATIO
+        };
+        let (lo, hi): (f32, f32) = if lo_raw <= hi_raw {
+            (lo_raw, hi_raw)
+        } else {
+            (hi_raw, lo_raw)
+        };
+        if !value.is_finite() {
+            ((lo + hi) * 0.5).clamp(lo, hi)
+        } else {
+            value.clamp(lo, hi)
+        }
+    }
+
+    /// Resolves `(gutter_bg, grip_fill)` colors for the interactive split gutter across idle, hover, and drag states.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemePalette` - Active theme palette.
+    /// - `bool` - Whether the pointer is hovering the gutter.
+    /// - `bool` - Whether the gutter is actively dragged.
+    ///
+    /// # Returns
+    ///
+    /// - `(Color, Color)` - Paired `(gutter_background, grip_bar_color)`.
+    #[must_use]
+    pub fn gutter_colors(palette: ThemePalette, hovered: bool, dragging: bool) -> (Color, Color) {
+        if dragging {
+            (palette.get_primary().with_alpha(44), palette.get_primary())
+        } else if hovered {
+            (palette.get_accent(), palette.get_primary())
+        } else {
+            (palette.get_muted(), palette.get_border())
+        }
+    }
+}
+
+/// Declarative `#[component]` implementation for `EuvSplitPane`.
+#[component]
+/// Inherent implementation of [`EuvSplitPane`].
+impl EuvSplitPane {
+    /// Renders `EuvSplitPane` into the ambient framework-managed `Context`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Split pane descriptor reference.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted split pane root node handle.
+    fn render(&self) -> NodeId {
+        let mut ctx: Context = current_context();
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let opt_style: Option<Style> = self.get_style();
+        let ratio_sig: Signal<f32> = self.get_ratio();
+        let Self {
+            min_ratio,
+            max_ratio,
+            default_ratio,
+            ..
+        } = self;
+        let min_r: f32 = min_ratio.unwrap_or(SPLIT_PANE_DEFAULT_MIN_RATIO);
+        let max_r: f32 = max_ratio.unwrap_or(SPLIT_PANE_DEFAULT_MAX_RATIO);
+        let reset_r: f32 = Self::clamp_ratio(
+            default_ratio.unwrap_or(SPLIT_PANE_DEFAULT_RATIO),
+            min_r,
+            max_r,
+        );
+        let orientation: EuvSplitOrientation = self.get_orientation();
+        let first_node: NodeId = self.get_first();
+        let second_node: NodeId = self.get_second();
+        let is_horizontal: bool = orientation == EuvSplitOrientation::Horizontal;
+        let init_ratio: f32 = Self::clamp_ratio(ratio_sig.get_untracked(), min_r, max_r);
+        let _: bool = ratio_sig.set_if_changed(init_ratio);
+        let hovered: Signal<bool> = Signal::new(false);
+        let dragging_sig: Signal<bool> = Signal::new(false);
+        let root_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let pal: ThemePalette = live.get_palette();
+            let geo: ThemeGeometry = live.get_geometry();
+            let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
+            let mut st: Style = style! {
+                Width(Length::Percent(100.0))
+                MinHeight(Length::Px(SPLIT_PANE_DEFAULT_MIN_HEIGHT))
+                AlignItems::Stretch
+                Background(card_s.get_bg())
+                Border::new(geo.get_border_width(), card_s.get_border())
+                Radius(geo.get_radius_md())
+                Overflow::Hidden
+            };
+            let _: &mut LayoutStyle = if is_horizontal {
+                st.get_mut_layout().set_flex_direction(FlexDirection::Row)
+            } else {
+                st.get_mut_layout()
+                    .set_flex_direction(FlexDirection::Column)
+                    .set_height(Length::Px(SPLIT_PANE_DEFAULT_MIN_HEIGHT))
+            };
+            st.with_overrides(opt_style)
+        };
+        let first_pane_style = move || -> Style {
+            let pct: f32 = Self::clamp_ratio(ratio_sig.get(), min_r, max_r) * 100.0;
+            let mut st: Style = style! {
+                FlexDirection::Column
+                Padding(Edges::all(SPACE_SM))
+                MinWidth(Length::Px(0.0))
+                MinHeight(Length::Px(0.0))
+                FlexShrink(0.0)
+                Overflow::Hidden
+            };
+            if is_horizontal {
+                let _: &mut LayoutStyle = st
+                    .get_mut_layout()
+                    .set_width(Length::Percent(pct))
+                    .set_align_self(AlignSelf::Stretch);
+            } else {
+                let _: &mut LayoutStyle = st
+                    .get_mut_layout()
+                    .set_width(Length::Percent(100.0))
+                    .set_height(Length::Percent(pct));
+            }
+            st
+        };
+        let second_pane_style: Style = style! {
+            FlexDirection::Column
+            Padding(Edges::all(SPACE_SM))
+            AlignSelf::Stretch
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            MinHeight(Length::Px(0.0))
+            Overflow::Hidden
+        };
+        let gutter_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let (gutter_bg, _): (Color, Color) =
+                Self::gutter_colors(live.get_palette(), hovered.get(), dragging_sig.get());
+            let mut st: Style = style! {
+                FlexDirection::Row
+                FlexShrink(0.0)
+                JustifyContent::Center
+                AlignItems::Center
+                Background(gutter_bg)
+                StopScrollPropagation(true)
+                StopEventPropagation(true)
+            };
+            if is_horizontal {
+                let _: &mut LayoutStyle = st
+                    .get_mut_layout()
+                    .set_width(Length::Px(SPLIT_PANE_GUTTER_SIZE));
+                let _: &mut PaintStyle = st.get_mut_paint().set_cursor(CursorIcon::EwResize);
+            } else {
+                let _: &mut LayoutStyle = st
+                    .get_mut_layout()
+                    .set_width(Length::Percent(100.0))
+                    .set_height(Length::Px(SPLIT_PANE_GUTTER_SIZE));
+                let _: &mut PaintStyle = st.get_mut_paint().set_cursor(CursorIcon::NsResize);
+            }
+            st
+        };
+        let grip_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let (_, grip_col): (Color, Color) =
+                Self::gutter_colors(live.get_palette(), hovered.get(), dragging_sig.get());
+            let (w, h): (f32, f32) = if is_horizontal {
+                (SPLIT_PANE_GRIP_THICKNESS, SPLIT_PANE_GRIP_LENGTH)
+            } else {
+                (SPLIT_PANE_GRIP_LENGTH, SPLIT_PANE_GRIP_THICKNESS)
+            };
+            style! {
+                Width(Length::Px(w))
+                Height(Length::Px(h))
+                Radius(RADIUS_PILL)
+                Background(grip_col)
+            }
+        };
+        let mut first_pane: NodeId = NodeId::default();
+        let mut gutter_node: NodeId = NodeId::default();
+        let mut second_pane: NodeId = NodeId::default();
+        let on_enter = move |_: &UiEvent| {
+            let _: bool = hovered.set_if_changed(true);
+        };
+        let on_leave = move |_: &UiEvent| {
+            let _: bool = hovered.set_if_changed(false);
+        };
+        let container: NodeId = view! {
+            view {
+                bind_style: root_style
+                role: A11yRole::Group
+                a11y_label: SPLIT_PANE_A11Y_LABEL.to_string()
+                column {
+                    node_ref: first_pane
+                    bind_style: first_pane_style
+                    { first_node }
+                }
+                row {
+                    node_ref: gutter_node
+                    bind_style: gutter_style
+                    role: A11yRole::Slider
+                    a11y_label: SPLIT_PANE_GUTTER_A11Y_LABEL.to_string()
+                    on_pointer_enter: on_enter
+                    on_pointer_leave: on_leave
+                    view {
+                        bind_style: grip_style
+                    }
+                }
+                column {
+                    node_ref: second_pane
+                    style: second_pane_style
+                    { second_node }
+                }
+            }
+        };
+        let dragging: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let drag_moved: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let down_origin: Rc<Cell<Option<Point>>> = Rc::new(Cell::new(None));
+        let last_click_pos: Rc<Cell<Option<Point>>> = Rc::new(Cell::new(None));
+        let drag_down: Rc<Cell<bool>> = Rc::clone(&dragging);
+        let moved_down: Rc<Cell<bool>> = Rc::clone(&drag_moved);
+        let origin_down: Rc<Cell<Option<Point>>> = Rc::clone(&down_origin);
+        ctx.on_pointer_down(gutter_node, move |ui_event: &UiEvent| {
+            drag_down.set(true);
+            moved_down.set(false);
+            let _: bool = dragging_sig.set_if_changed(true);
+            if let UiEventKind::PointerDown(pt) = ui_event.get_kind() {
+                origin_down.set(Some(*pt));
+            }
+        });
+        let moved_click: Rc<Cell<bool>> = Rc::clone(&drag_moved);
+        let click_pos_slot: Rc<Cell<Option<Point>>> = Rc::clone(&last_click_pos);
+        ctx.on_click(gutter_node, move |ui_event: &UiEvent| {
+            if moved_click.replace(false) {
+                click_pos_slot.set(None);
+                return;
+            }
+            if let UiEventKind::Click(pt) = ui_event.get_kind() {
+                let is_second_click: bool = click_pos_slot.get().is_some_and(|prev: Point| {
+                    (prev.get_x() - pt.get_x()).abs() <= SPLIT_PANE_DBLCLICK_RADIUS
+                        && (prev.get_y() - pt.get_y()).abs() <= SPLIT_PANE_DBLCLICK_RADIUS
+                });
+                if is_second_click {
+                    click_pos_slot.set(None);
+                    let _: bool = ratio_sig.set_if_changed(reset_r);
+                } else {
+                    click_pos_slot.set(Some(*pt));
+                }
+            }
+        });
+        ctx.on_key(gutter_node, move |ui_event: &UiEvent| {
+            let UiEventKind::KeyDown(code, _) = ui_event.get_kind() else {
+                return;
+            };
+            let cur: f32 = Self::clamp_ratio(ratio_sig.get_untracked(), min_r, max_r);
+            let next: Option<f32> = match code {
+                KeyCode::ArrowLeft if is_horizontal => Some(cur - SPLIT_PANE_KEY_STEP),
+                KeyCode::ArrowRight if is_horizontal => Some(cur + SPLIT_PANE_KEY_STEP),
+                KeyCode::ArrowUp if !is_horizontal => Some(cur - SPLIT_PANE_KEY_STEP),
+                KeyCode::ArrowDown if !is_horizontal => Some(cur + SPLIT_PANE_KEY_STEP),
+                KeyCode::Home => Some(reset_r),
+                _ => None,
+            };
+            if let Some(target_ratio) = next {
+                let _: bool =
+                    ratio_sig.set_if_changed(Self::clamp_ratio(target_ratio, min_r, max_r));
+            }
+        });
+        for target_node in [gutter_node, first_pane, second_pane, container].into_iter() {
+            let drag_move: Rc<Cell<bool>> = Rc::clone(&dragging);
+            let moved_flag: Rc<Cell<bool>> = Rc::clone(&drag_moved);
+            let origin_move: Rc<Cell<Option<Point>>> = Rc::clone(&down_origin);
+            let scene_move: SceneHandle = ctx.get_scene().clone();
+            ctx.on_pointer_move(target_node, move |ui_event: &UiEvent| {
+                if !drag_move.get() {
+                    return;
+                }
+                if let UiEventKind::PointerMove(sample_point) = ui_event.get_kind() {
+                    if let Some(orig) = origin_move.get() {
+                        let dist_x: f32 = (sample_point.get_x() - orig.get_x()).abs();
+                        let dist_y: f32 = (sample_point.get_y() - orig.get_y()).abs();
+                        if dist_x > SPLIT_PANE_DRAG_THRESHOLD || dist_y > SPLIT_PANE_DRAG_THRESHOLD
+                        {
+                            moved_flag.set(true);
+                        }
+                    }
+                    let bounds: Rect = scene_move.with_read(
+                        |tree: &SceneTree| {
+                            tree.node_screen_bounds(container).unwrap_or_else(|| {
+                                tree.get_node(container)
+                                    .map(|scene_node: &SceneNode| {
+                                        scene_node.get_layout_box().get_bounds()
+                                    })
+                                    .unwrap_or_default()
+                            })
+                        },
+                        Rect::default(),
+                    );
+                    if is_horizontal && bounds.get_width() > 40.0 {
+                        let raw: f32 = (sample_point.get_x() - bounds.get_x()) / bounds.get_width();
+                        let _: bool =
+                            ratio_sig.set_if_changed(Self::clamp_ratio(raw, min_r, max_r));
+                    } else if !is_horizontal && bounds.get_height() > 40.0 {
+                        let raw: f32 =
+                            (sample_point.get_y() - bounds.get_y()) / bounds.get_height();
+                        let _: bool =
+                            ratio_sig.set_if_changed(Self::clamp_ratio(raw, min_r, max_r));
+                    }
+                }
+            });
+            let drag_up: Rc<Cell<bool>> = Rc::clone(&dragging);
+            ctx.on_pointer_up(target_node, move |_: &UiEvent| {
+                drag_up.set(false);
+                let _: bool = dragging_sig.set_if_changed(false);
+            });
+            let drag_cancel: Rc<Cell<bool>> = Rc::clone(&dragging);
+            ctx.on_pointer_cancel(target_node, move |_: &UiEvent| {
+                drag_cancel.set(false);
+                let _: bool = dragging_sig.set_if_changed(false);
+            });
+        }
+        let app_state_sig: Signal<AppState> = ctx.get_app_state();
+        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                if app_state_sig.get() != AppState::Active {
+                    dragging.set(false);
+                    let _: bool = dragging_sig.set_if_changed(false);
+                }
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(container, scope);
+            },
+            (),
+        );
+        container
+    }
+}

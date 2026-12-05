@@ -1047,7 +1047,7 @@ pub fn observability_report_to_json(report: &ObservabilityReportV1) -> String {
     to_string_pretty(report).unwrap_or_default()
 }
 
-/// Performs in-process structural and semantic validation mirroring `.agents/skills/euv-performance/scripts/validate_report.py`.
+/// Performs in-process structural and semantic validation mirroring `performance/observability/scripts/validate_report.py`.
 ///
 /// # Arguments
 ///

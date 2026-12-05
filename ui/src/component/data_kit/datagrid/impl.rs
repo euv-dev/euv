@@ -1,0 +1,1104 @@
+use super::*;
+
+/// Fluent schema builders for `EuvDataGridColumn`.
+impl EuvDataGridColumn {
+    /// Sets the preferred logical column width in pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source column descriptor.
+    /// - `f32` - Column width in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated column descriptor.
+    #[must_use]
+    pub fn width(mut self, width: f32) -> Self {
+        self.set_width(width);
+        self
+    }
+
+    /// Configures whether clicking the column header toggles sort order.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source column descriptor.
+    /// - `bool` - Whether the column is sortable.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated column descriptor.
+    #[must_use]
+    pub fn sortable(mut self, sortable: bool) -> Self {
+        self.set_unsortable(!sortable);
+        self
+    }
+
+    /// Configures whether the column starts visible.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source column descriptor.
+    /// - `bool` - Whether the column starts visible.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated column descriptor.
+    #[must_use]
+    pub fn visible(mut self, visible: bool) -> Self {
+        self.set_initially_hidden(!visible);
+        self
+    }
+
+    /// Enables numeric comparison when sorting this column.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source column descriptor.
+    /// - `bool` - Whether numeric comparison is enabled.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated column descriptor.
+    #[must_use]
+    pub fn numeric(mut self, numeric: bool) -> Self {
+        self.set_numeric(numeric);
+        self
+    }
+
+    /// Returns `true` when this column permits sorting.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Column descriptor reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether sorting is enabled.
+    #[must_use]
+    pub fn is_sortable(&self) -> bool {
+        !self.get_unsortable()
+    }
+
+    /// Returns `true` when this column starts visible by default.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Column descriptor reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the column is initially visible.
+    #[must_use]
+    pub fn is_visible_default(&self) -> bool {
+        !self.get_initially_hidden()
+    }
+}
+
+/// Signal builders and deterministic sorting, filtering, selection, and pagination logic for `EuvDataGrid`.
+impl EuvDataGrid {
+    /// Sets the number of rows displayed per page (`>= 1`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source data grid.
+    /// - `usize` - Rows per page.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated data grid.
+    #[must_use]
+    pub fn page_size(mut self, page_size: usize) -> Self {
+        self.set_page_size(Some(page_size.max(1)));
+        self
+    }
+
+    /// Enables or disables row selection checkboxes and the select-all header.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source data grid.
+    /// - `bool` - Whether row selection is enabled.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated data grid.
+    #[must_use]
+    pub fn selectable(mut self, selectable: bool) -> Self {
+        self.set_selectable(Some(selectable));
+        self
+    }
+
+    /// Enables or disables the live quick-filter search input bar.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source data grid.
+    /// - `bool` - Whether the search bar is shown.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated data grid.
+    #[must_use]
+    pub fn searchable(mut self, searchable: bool) -> Self {
+        self.set_searchable(Some(searchable));
+        self
+    }
+
+    /// Binds a controlled live search filter string signal.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source data grid.
+    /// - `Signal<String>` - Controlled filter text signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated data grid.
+    #[must_use]
+    pub fn filter(mut self, filter: Signal<String>) -> Self {
+        self.set_filter(Some(filter));
+        self
+    }
+
+    /// Binds a controlled multi-column sort criteria stack signal.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source data grid.
+    /// - `Signal<Vec<EuvDataGridSort>>` - Controlled sort criteria signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated data grid.
+    #[must_use]
+    pub fn sorts(mut self, sorts: Signal<Vec<EuvDataGridSort>>) -> Self {
+        self.set_sorts(Some(sorts));
+        self
+    }
+
+    /// Binds a controlled selected original row indices signal.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source data grid.
+    /// - `Signal<Vec<usize>>` - Controlled selected row indices signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated data grid.
+    #[must_use]
+    pub fn selected_rows(mut self, selected_rows: Signal<Vec<usize>>) -> Self {
+        self.set_selected_rows(Some(selected_rows));
+        self
+    }
+
+    /// Binds a controlled 1-based current page signal.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source data grid.
+    /// - `Signal<usize>` - Controlled 1-based page signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated data grid.
+    #[must_use]
+    pub fn page(mut self, page: Signal<usize>) -> Self {
+        self.set_page(Some(page));
+        self
+    }
+
+    /// Binds a controlled hidden column keys signal.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source data grid.
+    /// - `Signal<Vec<String>>` - Controlled hidden column key list signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated data grid.
+    #[must_use]
+    pub fn hidden_columns(mut self, hidden_columns: Signal<Vec<String>>) -> Self {
+        self.set_hidden_columns(Some(hidden_columns));
+        self
+    }
+
+    /// Cycles sort criteria for `column_key` (`None -> Ascending -> Descending -> Removed`) in single-column or multi-column mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[EuvDataGridSort]` - Active sort criteria stack.
+    /// - `&str` - Activated column key.
+    /// - `bool` - When `true`, preserves existing sort criteria for other columns (multi-column sort).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<EuvDataGridSort>` - Updated sort criteria stack.
+    #[must_use]
+    pub fn toggle_column_sort(
+        sorts: &[EuvDataGridSort],
+        column_key: &str,
+        multi: bool,
+    ) -> Vec<EuvDataGridSort> {
+        let existing_idx: Option<usize> = sorts
+            .iter()
+            .position(|entry: &EuvDataGridSort| entry.get_column_key() == column_key);
+        let mut next: Vec<EuvDataGridSort> = if multi {
+            sorts.to_vec()
+        } else {
+            Vec::with_capacity(1)
+        };
+        match existing_idx {
+            None => {
+                next.push(EuvDataGridSort::new(
+                    column_key.to_string(),
+                    EuvDataGridSortDir::Ascending,
+                ));
+            }
+            Some(pos) => {
+                let prev_dir: EuvDataGridSortDir = sorts[pos].get_direction();
+                if multi {
+                    match prev_dir {
+                        EuvDataGridSortDir::Ascending => {
+                            let _: &mut EuvDataGridSort =
+                                next[pos].set_direction(EuvDataGridSortDir::Descending);
+                        }
+                        EuvDataGridSortDir::Descending => {
+                            let _: EuvDataGridSort = next.remove(pos);
+                        }
+                    }
+                } else if prev_dir == EuvDataGridSortDir::Ascending {
+                    next.push(EuvDataGridSort::new(
+                        column_key.to_string(),
+                        EuvDataGridSortDir::Descending,
+                    ));
+                }
+            }
+        }
+        next
+    }
+
+    /// Filters `rows` case-insensitively by `query` across visible columns and sorts deterministically by `sorts`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[EuvDataGridColumn]` - Column schema definitions.
+    /// - `&[Vec<String>]` - Source row matrix.
+    /// - `&str` - Live quick-filter query string.
+    /// - `&[EuvDataGridSort]` - Ordered multi-column sort criteria.
+    /// - `&[String]` - Hidden column keys excluded from search.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<usize>` - Filtered and sorted original row indices.
+    #[must_use]
+    pub fn filter_and_sort_indices(
+        columns: &[EuvDataGridColumn],
+        rows: &[Vec<String>],
+        query: &str,
+        sorts: &[EuvDataGridSort],
+        hidden_columns: &[String],
+    ) -> Vec<usize> {
+        let needle: String = query.trim().to_lowercase();
+        let vis_col_indices: Vec<usize> = columns
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, col): (usize, &EuvDataGridColumn)| {
+                if is_column_visible(col, hidden_columns) {
+                    Some(idx)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let mut indices: Vec<usize> = Vec::with_capacity(rows.len());
+        for (row_idx, cells) in rows.iter().enumerate() {
+            if needle.is_empty() {
+                indices.push(row_idx);
+                continue;
+            }
+            let matched: bool = vis_col_indices.iter().any(|col_idx: &usize| {
+                cells
+                    .get(*col_idx)
+                    .is_some_and(|val: &String| val.to_lowercase().contains(&needle))
+            });
+            if matched {
+                indices.push(row_idx);
+            }
+        }
+        if !sorts.is_empty() {
+            let resolved_sorts: Vec<(usize, EuvDataGridSortDir, bool)> = sorts
+                .iter()
+                .filter_map(|crit: &EuvDataGridSort| {
+                    columns
+                        .iter()
+                        .position(|col: &EuvDataGridColumn| col.get_key() == crit.get_column_key())
+                        .map(|ci: usize| (ci, crit.get_direction(), columns[ci].get_numeric()))
+                })
+                .collect();
+            if !resolved_sorts.is_empty() {
+                indices.sort_by(|lhs: &usize, rhs: &usize| {
+                    for (ci, dir, is_num) in resolved_sorts.iter().copied() {
+                        let a_val: &str = rows[*lhs].get(ci).map(String::as_str).unwrap_or("");
+                        let b_val: &str = rows[*rhs].get(ci).map(String::as_str).unwrap_or("");
+                        let ord: Ordering = compare_grid_cells(a_val, b_val, is_num);
+                        let directed: Ordering = match dir {
+                            EuvDataGridSortDir::Ascending => ord,
+                            EuvDataGridSortDir::Descending => ord.reverse(),
+                        };
+                        if directed != Ordering::Equal {
+                            return directed;
+                        }
+                    }
+                    lhs.cmp(rhs)
+                });
+            }
+        }
+        indices
+    }
+
+    /// Slices `indices` for 1-based `page` and `page_size`, returning `(clamped_page, total_pages, page_slice)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[usize]` - Filtered and sorted original row indices.
+    /// - `usize` - Requested 1-based page number.
+    /// - `usize` - Rows displayed per page (`>= 1`).
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, usize, &[usize])` - `(clamped_page, total_pages, slice_for_page)`.
+    #[must_use]
+    pub fn paginate_indices(
+        indices: &[usize],
+        page: usize,
+        page_size: usize,
+    ) -> (usize, usize, &[usize]) {
+        let per_page: usize = page_size.max(1);
+        let total_pages: usize = indices.len().div_ceil(per_page).max(1);
+        let clamped_page: usize = page.clamp(1, total_pages);
+        let start: usize = (clamped_page - 1) * per_page;
+        let end: usize = (start + per_page).min(indices.len());
+        (clamped_page, total_pages, &indices[start..end])
+    }
+
+    /// Resolves `(bg, fg, border)` colors for a data grid row with zebra striping, hover feedback, and selected highlight.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemePalette` - Live theme palette.
+    /// - `bool` - Whether the row is selected.
+    /// - `bool` - Whether the pointer is hovering the row.
+    /// - `bool` - Whether the row is an odd zebra stripe.
+    ///
+    /// # Returns
+    ///
+    /// - `SurfaceColors` - Paired contrast-safe row colors.
+    #[must_use]
+    pub fn row_colors(
+        palette: ThemePalette,
+        selected: bool,
+        hovered: bool,
+        zebra: bool,
+    ) -> SurfaceColors {
+        if selected {
+            return palette.interaction_colors(InteractionRole::NavItem, true, hovered, false);
+        }
+        if hovered {
+            return palette.interaction_colors(InteractionRole::OptionItem, false, true, false);
+        }
+        if zebra {
+            let muted_bg: Color = palette.get_muted().with_alpha(96);
+            let comp_bg: Color = blend_over(muted_bg, palette.get_card());
+            let fg: Color = palette.readable_foreground_with(palette.get_foreground(), comp_bg);
+            SurfaceColors::new(muted_bg, fg, palette.get_border())
+        } else {
+            palette.surface(SurfaceRole::Card)
+        }
+    }
+}
+
+/// Declarative `#[component]` implementation for `EuvDataGrid`.
+#[component]
+/// Inherent implementation of [`EuvDataGrid`].
+impl EuvDataGrid {
+    /// Renders `EuvDataGrid` into the ambient framework-managed `Context`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Data grid descriptor reference.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted data grid root node handle.
+    fn render(&self) -> NodeId {
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let opt_style: Option<Style> = self.get_style();
+        let Self {
+            columns,
+            rows,
+            page_size,
+            selectable,
+            searchable,
+            filter: filter_opt,
+            sorts: sorts_opt,
+            selected_rows: sel_opt,
+            page: page_opt,
+            hidden_columns: hidden_opt,
+            ..
+        } = self;
+        let per_page: usize = page_size.unwrap_or(DATAGRID_DEFAULT_PAGE_SIZE).max(1);
+        let selectable: bool = selectable.unwrap_or(true);
+        let searchable: bool = searchable.unwrap_or(true);
+        let columns_owned: Vec<EuvDataGridColumn> = columns.clone();
+        let rows_owned: Vec<Vec<String>> = rows.clone();
+        let init_hidden: Vec<String> = columns_owned
+            .iter()
+            .filter(|col: &&EuvDataGridColumn| !col.is_visible_default())
+            .map(|col: &EuvDataGridColumn| col.get_key().clone())
+            .collect();
+        let filter_sig: Signal<String> = filter_opt.unwrap_or_else(|| Signal::new(String::new()));
+        let sorts_sig: Signal<Vec<EuvDataGridSort>> =
+            sorts_opt.unwrap_or_else(|| Signal::new(Vec::new()));
+        let sel_sig: Signal<Vec<usize>> = sel_opt.unwrap_or_else(|| Signal::new(Vec::new()));
+        let page_sig: Signal<usize> = page_opt.unwrap_or_else(|| Signal::new(1));
+        let hidden_sig: Signal<Vec<String>> =
+            hidden_opt.unwrap_or_else(|| Signal::new(init_hidden));
+        let multi_sort_sig: Signal<bool> = Signal::new(false);
+        let hovered_row_sig: Signal<Option<usize>> = Signal::new(None);
+        let cols_for_vis: Vec<EuvDataGridColumn> = columns_owned.clone();
+        let col_chips_builder = move || -> Vec<NodeId> {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let hidden_now: Vec<String> = hidden_sig.get();
+            let mut nodes: Vec<NodeId> = Vec::with_capacity(cols_for_vis.len());
+            for col in cols_for_vis.iter() {
+                let is_vis: bool = is_column_visible(col, &hidden_now);
+                let col_key: String = col.get_key().clone();
+                let on_toggle_col = move |_: &UiEvent| {
+                    let mut cur: Vec<String> = hidden_sig.get_untracked();
+                    if let Some(pos) = cur.iter().position(|k: &String| k == &col_key) {
+                        let _: String = cur.remove(pos);
+                    } else {
+                        cur.push(col_key.clone());
+                    }
+                    let _: bool = hidden_sig.set(cur);
+                };
+                let variant: EuvButtonVariant = if is_vis {
+                    EuvButtonVariant::Secondary
+                } else {
+                    EuvButtonVariant::Outline
+                };
+                let chip: NodeId = view! {
+                    EuvButton {
+                        label: col.get_title().clone()
+                        variant: variant
+                        size: EuvButtonSize::Small
+                        tokens: live
+                        on_click: on_toggle_col
+                    }
+                };
+                nodes.push(chip);
+            }
+            nodes
+        };
+        let multi_btn_builder = move || -> Vec<NodeId> {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let is_multi: bool = multi_sort_sig.get();
+            let on_toggle_multi = move |_: &UiEvent| {
+                let _: bool = multi_sort_sig.set(!multi_sort_sig.get_untracked());
+            };
+            let label: String = if is_multi {
+                DATAGRID_MULTI_SORT_ON.to_string()
+            } else {
+                DATAGRID_MULTI_SORT_OFF.to_string()
+            };
+            let variant: EuvButtonVariant = if is_multi {
+                EuvButtonVariant::Primary
+            } else {
+                EuvButtonVariant::Outline
+            };
+            vec![view! {
+                EuvButton {
+                    label: label
+                    variant: variant
+                    size: EuvButtonSize::Small
+                    tokens: live
+                    on_click: on_toggle_multi
+                }
+            }]
+        };
+        let sel_summary_builder = move || -> Vec<NodeId> {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let count: usize = sel_sig.get().len();
+            if !selectable || count == 0 {
+                return Vec::new();
+            }
+            let on_clear = move |_: &UiEvent| {
+                let _: bool = sel_sig.set(Vec::new());
+            };
+            let badge: NodeId = view! {
+                EuvBadge {
+                    label: format!("{count} selected")
+                    tone: EuvTone::Primary
+                    tokens: live
+                }
+            };
+            let clear_btn: NodeId = view! {
+                EuvButton {
+                    label: DATAGRID_CLEAR_SELECTION.to_string()
+                    variant: EuvButtonVariant::Ghost
+                    size: EuvButtonSize::Small
+                    tokens: live
+                    on_click: on_clear
+                }
+            };
+            vec![badge, clear_btn]
+        };
+        let cols_body: Vec<EuvDataGridColumn> = columns_owned.clone();
+        let rows_body: Vec<Vec<String>> = rows_owned.clone();
+        let table_content_builder = move || -> Vec<NodeId> {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let pal: ThemePalette = live.get_palette();
+            let geo: ThemeGeometry = live.get_geometry();
+            let query_now: String = filter_sig.get();
+            let sorts_now: Vec<EuvDataGridSort> = sorts_sig.get();
+            let hidden_now: Vec<String> = hidden_sig.get();
+            let selected_now: Vec<usize> = sel_sig.get();
+            let cur_page_raw: usize = page_sig.get();
+            let visible_cols: Vec<(usize, &EuvDataGridColumn)> = cols_body
+                .iter()
+                .enumerate()
+                .filter(|(_, col): &(usize, &EuvDataGridColumn)| {
+                    is_column_visible(col, &hidden_now)
+                })
+                .collect();
+            let filtered_indices: Vec<usize> = Self::filter_and_sort_indices(
+                &cols_body,
+                &rows_body,
+                &query_now,
+                &sorts_now,
+                &hidden_now,
+            );
+            let (_, _, page_slice): (usize, usize, &[usize]) =
+                Self::paginate_indices(&filtered_indices, cur_page_raw, per_page);
+            let total_w: f32 = visible_cols
+                .iter()
+                .map(|(_, col): &(usize, &EuvDataGridColumn)| effective_column_width(col))
+                .sum::<f32>()
+                + if selectable {
+                    DATAGRID_CHECK_COL_WIDTH
+                } else {
+                    0.0
+                };
+            let mut table_rows: Vec<NodeId> = Vec::with_capacity(page_slice.len() + 2);
+            let header_surface: SurfaceColors = pal.surface(SurfaceRole::Muted);
+            let mut header_cells: Vec<NodeId> = Vec::with_capacity(visible_cols.len() + 1);
+            if selectable {
+                let all_selected: bool = !filtered_indices.is_empty()
+                    && filtered_indices
+                        .iter()
+                        .all(|idx: &usize| selected_now.contains(idx));
+                let filtered_clone: Vec<usize> = filtered_indices.clone();
+                let on_select_all = move |_: &UiEvent| {
+                    if all_selected {
+                        let _: bool = sel_sig.set(Vec::new());
+                    } else {
+                        let _: bool = sel_sig.set(filtered_clone.clone());
+                    }
+                };
+                let chk_cell_style: Style = style! {
+                    FlexDirection::Row
+                    Width(Length::Px(DATAGRID_CHECK_COL_WIDTH))
+                    Height(Length::Px(36.0))
+                    MinHeight(Length::Px(36.0))
+                    FlexShrink(0.0)
+                    JustifyContent::Center
+                    AlignItems::Center
+                    CursorIcon::Pointer
+                };
+                let chk_box_style: Style = style! {
+                    Width(Length::Px(16.0))
+                    Height(Length::Px(16.0))
+                    MinWidth(Length::Px(16.0))
+                    MinHeight(Length::Px(16.0))
+                    JustifyContent::Center
+                    AlignItems::Center
+                    Radius(geo.get_radius_sm())
+                    Background(if all_selected { pal.get_primary() } else { pal.get_card() })
+                    Border::new(geo.get_border_width(), if all_selected { pal.get_primary() } else { pal.get_border() })
+                };
+                let chk_mark_style: Style = style! {
+                    FontSize(11.0)
+                    FontWeight::Bold
+                    TextColor(pal.get_primary_foreground())
+                };
+                let header_chk: NodeId = view! {
+                    row {
+                        style: chk_cell_style
+                        role: A11yRole::Checkbox
+                        a11y_label: DATAGRID_SELECT_ALL_A11Y.to_string()
+                        on_click: on_select_all
+                        row {
+                            style: chk_box_style
+                            if all_selected {
+                                text {
+                                    style: chk_mark_style
+                                    { "x" }
+                                }
+                            }
+                        }
+                    }
+                };
+                header_cells.push(header_chk);
+            }
+            for (_, col) in visible_cols.iter() {
+                let col_w: f32 = effective_column_width(col);
+                let sort_pos: Option<usize> = sorts_now
+                    .iter()
+                    .position(|crit: &EuvDataGridSort| crit.get_column_key() == col.get_key());
+                let header_title: String = match sort_pos {
+                    Some(pos) => {
+                        let arrow: &str = match sorts_now[pos].get_direction() {
+                            EuvDataGridSortDir::Ascending => DATAGRID_SORT_ASC_MARK,
+                            EuvDataGridSortDir::Descending => DATAGRID_SORT_DESC_MARK,
+                        };
+                        if sorts_now.len() > 1 {
+                            format!("{} {}#{}", col.get_title(), arrow, pos + 1)
+                        } else {
+                            format!("{} {}", col.get_title(), arrow)
+                        }
+                    }
+                    None => col.get_title().clone(),
+                };
+                let can_sort: bool = col.is_sortable();
+                let key_click: String = col.get_key().clone();
+                let on_header_click = move |_: &UiEvent| {
+                    if !can_sort {
+                        return;
+                    }
+                    let multi: bool = multi_sort_sig.get_untracked();
+                    let next_sorts: Vec<EuvDataGridSort> =
+                        Self::toggle_column_sort(&sorts_sig.get_untracked(), &key_click, multi);
+                    let _: bool = sorts_sig.set(next_sorts);
+                };
+                let hdr_cell_style: Style = style! {
+                    FlexDirection::Row
+                    Width(Length::Px(col_w))
+                    FlexGrow(1.0)
+                    FlexShrink(0.0)
+                    Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                    AlignItems::Center
+                    if can_sort { CursorIcon::Pointer } else { CursorIcon::Default }
+                };
+                let hdr_txt_style: Style = style! {
+                    FontSize(12.5)
+                    FontWeight::SemiBold
+                    TextColor(header_surface.get_fg())
+                    TextOverflow::Ellipsis
+                };
+                let a11y_col: String =
+                    format!("{DATAGRID_SORT_COL_A11Y_PREFIX} {}", col.get_title());
+                let hdr_cell: NodeId = view! {
+                    row {
+                        style: hdr_cell_style
+                        role: A11yRole::Button
+                        a11y_label: a11y_col
+                        on_click: on_header_click
+                        text {
+                            style: hdr_txt_style
+                            { header_title }
+                        }
+                    }
+                };
+                header_cells.push(hdr_cell);
+            }
+            let header_row_style: Style = style! {
+                FlexDirection::Row
+                Width(Length::Percent(100.0))
+                MinWidth(Length::Px(total_w.max(240.0)))
+                AlignItems::Center
+                Background(header_surface.get_bg())
+                Border::new(geo.get_border_width(), pal.get_border())
+                ZIndex(Z_INDEX_CONTENT + 1)
+            };
+            let header_row: NodeId = view! {
+                row {
+                    style: header_row_style
+                    ..header_cells
+                }
+            };
+            table_rows.push(header_row);
+            if page_slice.is_empty() {
+                let empty_box_style: Style = style! {
+                    FlexDirection::Column
+                    Width(Length::Percent(100.0))
+                    Padding(Edges::all(SPACE_2XL))
+                    AlignItems::Center
+                    JustifyContent::Center
+                    Gap(SPACE_XS)
+                    Background(pal.get_card())
+                };
+                let empty_title_style: Style = style! {
+                    FontSize(14.0)
+                    FontWeight::SemiBold
+                    TextColor(pal.get_card_foreground())
+                };
+                let empty_desc_style: Style = style! {
+                    FontSize(12.5)
+                    TextColor(pal.get_muted_foreground())
+                };
+                let empty_row: NodeId = view! {
+                    column {
+                        style: empty_box_style
+                        text {
+                            style: empty_title_style
+                            { DATAGRID_EMPTY_TITLE }
+                        }
+                        text {
+                            style: empty_desc_style
+                            { DATAGRID_EMPTY_DESC }
+                        }
+                    }
+                };
+                table_rows.push(empty_row);
+            } else {
+                for (display_idx, orig_row_idx) in page_slice.iter().copied().enumerate() {
+                    let is_selected: bool = selected_now.contains(&orig_row_idx);
+                    let is_zebra: bool = display_idx % 2 == 1;
+                    let on_enter = move |_: &UiEvent| {
+                        let _: bool = hovered_row_sig.set_if_changed(Some(orig_row_idx));
+                    };
+                    let on_leave = move |_: &UiEvent| {
+                        if hovered_row_sig.get_untracked() == Some(orig_row_idx) {
+                            let _: bool = hovered_row_sig.set_if_changed(None);
+                        }
+                    };
+                    let row_style = move || -> Style {
+                        let live_row: ThemeTokens = use_live_tokens(base_tokens);
+                        let is_hov: bool = hovered_row_sig.get() == Some(orig_row_idx);
+                        let surf: SurfaceColors =
+                            Self::row_colors(live_row.get_palette(), is_selected, is_hov, is_zebra);
+                        style! {
+                            FlexDirection::Row
+                            Width(Length::Percent(100.0))
+                            MinWidth(Length::Px(total_w.max(240.0)))
+                            AlignItems::Center
+                            Background(surf.get_bg())
+                            Border::new(live_row.get_geometry().get_border_width(), live_row.get_palette().get_border())
+                        }
+                    };
+                    let idle_surf: SurfaceColors =
+                        Self::row_colors(pal, is_selected, false, is_zebra);
+                    let mut row_cells: Vec<NodeId> = Vec::with_capacity(visible_cols.len() + 1);
+                    if selectable {
+                        let on_toggle_row = move |_: &UiEvent| {
+                            let mut cur: Vec<usize> = sel_sig.get_untracked();
+                            if let Some(pos) = cur.iter().position(|r: &usize| *r == orig_row_idx) {
+                                let _: usize = cur.remove(pos);
+                            } else {
+                                cur.push(orig_row_idx);
+                            }
+                            let _: bool = sel_sig.set(cur);
+                        };
+                        let chk_cell_style: Style = style! {
+                            FlexDirection::Row
+                            Width(Length::Px(DATAGRID_CHECK_COL_WIDTH))
+                            Height(Length::Px(36.0))
+                            MinHeight(Length::Px(36.0))
+                            FlexShrink(0.0)
+                            JustifyContent::Center
+                            AlignItems::Center
+                            CursorIcon::Pointer
+                        };
+                        let chk_box_style: Style = style! {
+                            Width(Length::Px(16.0))
+                            Height(Length::Px(16.0))
+                            MinWidth(Length::Px(16.0))
+                            MinHeight(Length::Px(16.0))
+                            JustifyContent::Center
+                            AlignItems::Center
+                            Radius(geo.get_radius_sm())
+                            Background(if is_selected { pal.get_primary() } else { pal.get_card() })
+                            Border::new(geo.get_border_width(), if is_selected { pal.get_primary() } else { pal.get_border() })
+                        };
+                        let chk_mark_style: Style = style! {
+                            FontSize(11.0)
+                            FontWeight::Bold
+                            TextColor(pal.get_primary_foreground())
+                        };
+                        let row_chk: NodeId = view! {
+                            row {
+                                style: chk_cell_style
+                                role: A11yRole::Checkbox
+                                a11y_label: DATAGRID_SELECT_ROW_A11Y.to_string()
+                                on_click: on_toggle_row
+                                row {
+                                    style: chk_box_style
+                                    if is_selected {
+                                        text {
+                                            style: chk_mark_style
+                                            { "x" }
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        row_cells.push(row_chk);
+                    }
+                    for (col_idx, col) in visible_cols.iter().copied() {
+                        let col_w: f32 = effective_column_width(col);
+                        let cell_text: String = rows_body[orig_row_idx]
+                            .get(col_idx)
+                            .cloned()
+                            .unwrap_or_default();
+                        let cell_wrap_style: Style = style! {
+                            FlexDirection::Row
+                            Width(Length::Px(col_w))
+                            FlexGrow(1.0)
+                            FlexShrink(0.0)
+                            Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                            AlignItems::Center
+                        };
+                        let cell_txt_style: Style = style! {
+                            FontSize(13.0)
+                            TextColor(idle_surf.get_fg())
+                            TextOverflow::Ellipsis
+                        };
+                        let cell_node: NodeId = view! {
+                            row {
+                                style: cell_wrap_style
+                                text {
+                                    style: cell_txt_style
+                                    { cell_text }
+                                }
+                            }
+                        };
+                        row_cells.push(cell_node);
+                    }
+                    let row_node: NodeId = view! {
+                        row {
+                            bind_style: row_style
+                            role: A11yRole::ListItem
+                            on_pointer_enter: on_enter
+                            on_pointer_leave: on_leave
+                            ..row_cells
+                        }
+                    };
+                    table_rows.push(row_node);
+                }
+            }
+            table_rows
+        };
+        let cols_min_w: Vec<EuvDataGridColumn> = columns_owned.clone();
+        let cols_footer: Vec<EuvDataGridColumn> = columns_owned;
+        let rows_footer: Vec<Vec<String>> = rows_owned;
+        let pagination_builder = move || -> Vec<NodeId> {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let query_now: String = filter_sig.get();
+            let sorts_now: Vec<EuvDataGridSort> = sorts_sig.get();
+            let hidden_now: Vec<String> = hidden_sig.get();
+            let filtered: Vec<usize> = Self::filter_and_sort_indices(
+                &cols_footer,
+                &rows_footer,
+                &query_now,
+                &sorts_now,
+                &hidden_now,
+            );
+            let (cur_page, total_pages, slice): (usize, usize, &[usize]) =
+                Self::paginate_indices(&filtered, page_sig.get(), per_page);
+            let total_rows: usize = filtered.len();
+            let start_num: usize = if total_rows == 0 {
+                0
+            } else {
+                (cur_page - 1) * per_page + 1
+            };
+            let end_num: usize = if total_rows == 0 {
+                0
+            } else {
+                start_num + slice.len().saturating_sub(1)
+            };
+            let summary_txt: String = format!(
+                "Showing {start_num}-{end_num} of {total_rows} (Page {cur_page}/{total_pages})"
+            );
+            let summary_style: Style = style! {
+                FontSize(12.5)
+                TextColor(live.get_palette().get_muted_foreground())
+            };
+            let on_prev = move |_: &UiEvent| {
+                let prev: usize = cur_page.saturating_sub(1).max(1);
+                let _: bool = page_sig.set_if_changed(prev);
+            };
+            let on_next = move |_: &UiEvent| {
+                let next: usize = (cur_page + 1).min(total_pages);
+                let _: bool = page_sig.set_if_changed(next);
+            };
+            let controls_style: Style = style! {
+                FlexDirection::Row
+                AlignItems::Center
+                Gap(SPACE_XS)
+            };
+            let summary_node: NodeId = view! {
+                text {
+                    style: summary_style
+                    { summary_txt }
+                }
+            };
+            let nav_node: NodeId = view! {
+                row {
+                    style: controls_style
+                    EuvButton {
+                        label: DATAGRID_PREV_PAGE.to_string()
+                        variant: EuvButtonVariant::Outline
+                        size: EuvButtonSize::Small
+                        disabled: cur_page <= 1
+                        tokens: live
+                        on_click: on_prev
+                    }
+                    EuvButton {
+                        label: DATAGRID_NEXT_PAGE.to_string()
+                        variant: EuvButtonVariant::Outline
+                        size: EuvButtonSize::Small
+                        disabled: cur_page >= total_pages
+                        tokens: live
+                        on_click: on_next
+                    }
+                }
+            };
+            vec![summary_node, nav_node]
+        };
+        let root_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let pal: ThemePalette = live.get_palette();
+            let geo: ThemeGeometry = live.get_geometry();
+            let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
+            let st: Style = style! {
+                FlexDirection::Column
+                Width(Length::Percent(100.0))
+                Padding(Edges::all(SPACE_MD))
+                Gap(SPACE_SM)
+                Background(card_s.get_bg())
+                Border::new(geo.get_border_width(), card_s.get_border())
+                Radius(geo.get_radius_lg())
+            };
+            st.with_overrides(opt_style)
+        };
+        let toolbar_style: Style = style! {
+            FlexDirection::Row
+            FlexWrap::Wrap
+            Width(Length::Percent(100.0))
+            JustifyContent::SpaceBetween
+            AlignItems::Center
+            Gap(SPACE_SM)
+        };
+        let search_box_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(180.0))
+        };
+        let chips_row_style: Style = style! {
+            FlexDirection::Row
+            FlexWrap::Wrap
+            AlignItems::Center
+            Gap(SPACE_XS)
+        };
+        let col_lbl_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            style! {
+                FontSize(12.0)
+                FontWeight::Medium
+                TextColor(live.get_palette().get_muted_foreground())
+            }
+        };
+        let scroll_frame_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let pal: ThemePalette = live.get_palette();
+            let geo: ThemeGeometry = live.get_geometry();
+            style! {
+                FlexDirection::Column
+                Width(Length::Percent(100.0))
+                Overflow::Scroll
+                Border::new(geo.get_border_width(), pal.get_border())
+                Radius(geo.get_radius_md())
+            }
+        };
+        let table_col_style = move || -> Style {
+            let hidden_now: Vec<String> = hidden_sig.get();
+            let total_w: f32 = cols_min_w
+                .iter()
+                .filter(|col: &&EuvDataGridColumn| !hidden_now.contains(col.get_key()))
+                .map(effective_column_width)
+                .sum::<f32>()
+                + if selectable {
+                    DATAGRID_CHECK_COL_WIDTH
+                } else {
+                    0.0
+                };
+            style! {
+                FlexDirection::Column
+                Width(Length::Percent(100.0))
+                MinWidth(Length::Px(total_w.max(240.0)))
+            }
+        };
+        let footer_style: Style = style! {
+            FlexDirection::Row
+            FlexWrap::Wrap
+            Width(Length::Percent(100.0))
+            JustifyContent::SpaceBetween
+            AlignItems::Center
+            Gap(SPACE_SM)
+        };
+        view! {
+            column {
+                bind_style: root_style
+                role: A11yRole::Region
+                a11y_label: DATAGRID_A11Y_LABEL.to_string()
+                row {
+                    style: toolbar_style
+                    if searchable {
+                        column {
+                            style: search_box_style
+                            EuvInput {
+                                value: filter_sig
+                                placeholder: DATAGRID_SEARCH_PLACEHOLDER.to_string()
+                                tokens: base_tokens
+                            }
+                        }
+                    }
+                    row {
+                        style: chips_row_style
+                        bind_children: sel_summary_builder
+                    }
+                    row {
+                        style: chips_row_style
+                        bind_children: multi_btn_builder
+                    }
+                }
+                row {
+                    style: chips_row_style
+                    text {
+                        bind_style: col_lbl_style
+                        { DATAGRID_COLUMNS_LABEL }
+                    }
+                    row {
+                        style: chips_row_style
+                        bind_children: col_chips_builder
+                    }
+                }
+                scroll {
+                    bind_style: scroll_frame_style
+                    column {
+                        bind_style: table_col_style
+                        role: A11yRole::List
+                        bind_children: table_content_builder
+                    }
+                }
+                row {
+                    style: footer_style
+                    bind_children: pagination_builder
+                }
+            }
+        }
+    }
+}

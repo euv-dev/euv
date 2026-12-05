@@ -1,0 +1,1530 @@
+use super::*;
+
+/// Copyable builder for `EuvDescriptionItem`.
+impl EuvDescriptionItem {
+    /// Enables or disables the interactive copy button on this description item.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source description item.
+    /// - `bool` - Whether the value displays a copy control.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated description item.
+    #[must_use]
+    pub fn copyable(mut self, copyable: bool) -> Self {
+        self.set_copyable(copyable);
+        self
+    }
+}
+
+/// Callback builder and responsive column helper for `EuvDescriptions`.
+impl EuvDescriptions {
+    /// Sets the target desktop column count (`1..=3`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source descriptions panel.
+    /// - `u16` - Column count clamped to `1..=3`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated descriptions panel.
+    #[must_use]
+    pub fn columns(mut self, columns: u16) -> Self {
+        self.set_columns(Some(columns.clamp(1, 3)));
+        self
+    }
+
+    /// Enables or disables bordered structured cell framing.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source descriptions panel.
+    /// - `bool` - Whether cells display borders.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated descriptions panel.
+    #[must_use]
+    pub fn bordered(mut self, bordered: bool) -> Self {
+        self.set_bordered(Some(bordered));
+        self
+    }
+
+    /// Registers a callback invoked when the user activates a copyable cell.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source descriptions panel.
+    /// - `CallbackFn` - Callback receiving the copied value string slice.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated descriptions panel.
+    #[must_use]
+    pub fn on_copy<CallbackFn>(mut self, callback: CallbackFn) -> Self
+    where
+        CallbackFn: Fn(&str) + 'static,
+    {
+        self.set_on_copy(Some(Rc::new(callback)));
+        self
+    }
+
+    /// Resolves the responsive grid column count for `breakpoint` clamped to `1..=3`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Breakpoint` - Live viewport breakpoint classification.
+    /// - `u16` - Requested desktop column count (`1..=3`).
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - Active grid column count (`1` on `Compact`, `1..=3` otherwise).
+    #[must_use]
+    pub fn resolve_columns(breakpoint: Breakpoint, columns: u16) -> u16 {
+        let clamped: u16 = columns.clamp(1, 3);
+        match breakpoint {
+            Breakpoint::Compact => 1,
+            Breakpoint::Medium => clamped.min(2),
+            Breakpoint::Expanded => clamped,
+        }
+    }
+}
+
+/// Declarative `#[component]` implementation for `EuvDescriptions`.
+#[component]
+/// Inherent implementation of [`EuvDescriptions`].
+impl EuvDescriptions {
+    /// Renders `EuvDescriptions` into the ambient framework-managed `Context`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Descriptions descriptor reference.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted descriptions root node handle.
+    fn render(&self) -> NodeId {
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let opt_style: Option<Style> = self.get_style();
+        let bp_sig: Signal<Breakpoint> = use_breakpoint();
+        let Self {
+            title,
+            items,
+            columns,
+            bordered,
+            on_copy,
+            ..
+        } = self;
+        let req_cols: u16 = columns.unwrap_or(DESCRIPTIONS_DEFAULT_COLS).clamp(1, 3);
+        let bordered: bool = bordered.unwrap_or(true);
+        let title_owned: String = title.clone();
+        let has_title: bool = !title_owned.trim().is_empty();
+        let copied_idx: Signal<Option<usize>> = Signal::new(None);
+        let mut item_nodes: Vec<NodeId> = Vec::with_capacity(items.len());
+        for (idx, item) in items.iter().enumerate() {
+            let label_txt: String = item.get_label().clone();
+            let val_txt: String = item.get_value().clone();
+            let is_copyable: bool = item.get_copyable();
+            let cb_opt: Option<EuvFeedbackStrCallback> = on_copy.clone();
+            let cell_style = move || -> Style {
+                let live: ThemeTokens = use_live_tokens(base_tokens);
+                let pal: ThemePalette = live.get_palette();
+                let geo: ThemeGeometry = live.get_geometry();
+                let mut st: Style = style! {
+                    FlexDirection::Column
+                    Width(Length::Percent(100.0))
+                    Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                    Gap(SPACE_XS)
+                };
+                if bordered {
+                    let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
+                    let _: &mut PaintStyle = st
+                        .get_mut_paint()
+                        .set_background(Some(card_s.get_bg()))
+                        .set_border(Border::new(geo.get_border_width(), card_s.get_border()))
+                        .set_radius(CornerRadius::all(geo.get_radius_md()));
+                }
+                st
+            };
+            let lbl_style = move || -> Style {
+                let live: ThemeTokens = use_live_tokens(base_tokens);
+                style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(12.0)
+                    FontWeight::Medium
+                    TextColor(live.get_palette().get_muted_foreground())
+                }
+            };
+            let val_row_style: Style = style! {
+                FlexDirection::Row
+                Width(Length::Percent(100.0))
+                JustifyContent::SpaceBetween
+                AlignItems::Center
+                Gap(SPACE_SM)
+            };
+            let val_style = move || -> Style {
+                let live: ThemeTokens = use_live_tokens(base_tokens);
+                let card_s: SurfaceColors = live.get_palette().surface(SurfaceRole::Card);
+                style! {
+                    FlexGrow(1.0)
+                    FlexShrink(1.0)
+                    MinWidth(Length::Px(0.0))
+                    FontSize(13.5)
+                    FontWeight::SemiBold
+                    TextOverflow::Wrap
+                    TextColor(card_s.get_fg())
+                }
+            };
+            let copy_btn_opt: Option<NodeId> = if is_copyable {
+                let copy_hovered: Signal<bool> = Signal::new(false);
+                let copy_pressed: Signal<bool> = Signal::new(false);
+                let val_for_copy: String = val_txt.clone();
+                let on_copy_click = move |_: &UiEvent| {
+                    let _: bool = copied_idx.set_if_changed(Some(idx));
+                    if let Some(cb) = cb_opt.as_ref() {
+                        cb(&val_for_copy);
+                    }
+                };
+                let on_c_enter = move |_: &UiEvent| {
+                    let _: bool = copy_hovered.set_if_changed(true);
+                };
+                let on_c_leave = move |_: &UiEvent| {
+                    let _: bool = copy_hovered.set_if_changed(false);
+                    let _: bool = copy_pressed.set_if_changed(false);
+                };
+                let on_c_down = move |_: &UiEvent| {
+                    let _: bool = copy_pressed.set_if_changed(true);
+                };
+                let on_c_up = move |_: &UiEvent| {
+                    let _: bool = copy_pressed.set_if_changed(false);
+                };
+                let copy_btn_style = move || -> Style {
+                    let live: ThemeTokens = use_live_tokens(base_tokens);
+                    let geo: ThemeGeometry = live.get_geometry();
+                    let surf: SurfaceColors = live.get_palette().interaction_colors(
+                        InteractionRole::GhostSurface,
+                        false,
+                        copy_hovered.get(),
+                        copy_pressed.get(),
+                    );
+                    style! {
+                        FlexDirection::Row
+                        Width(Length::Px(26.0))
+                        Height(Length::Px(26.0))
+                        JustifyContent::Center
+                        AlignItems::Center
+                        FlexShrink(0.0)
+                        Radius(geo.get_radius_sm())
+                        Background(surf.get_bg())
+                        CursorIcon::Pointer
+                    }
+                };
+                let paint_copy = move |bounds: Rect, display_list: &mut DisplayList| {
+                    let live: ThemeTokens = live_tokens_untracked(base_tokens);
+                    let is_copied: bool = copied_idx.get_untracked() == Some(idx);
+                    let icon: EuvIconName = if is_copied {
+                        EuvIconName::Check
+                    } else {
+                        EuvIconName::Copy
+                    };
+                    let fg: Color = if is_copied {
+                        live.get_palette().get_primary()
+                    } else {
+                        live.get_palette()
+                            .interaction_colors(InteractionRole::GhostSurface, false, false, false)
+                            .get_fg()
+                    };
+                    draw_euv_icon(icon, bounds, display_list, fg);
+                };
+                let icon_box_style: Style = style! {
+                    Width(Length::Px(14.0))
+                    Height(Length::Px(14.0))
+                };
+                Some(view! {
+                    row {
+                        bind_style: copy_btn_style
+                        role: A11yRole::Button
+                        a11y_label: DESC_COPY_A11Y_LABEL.to_string()
+                        on_pointer_enter: on_c_enter
+                        on_pointer_leave: on_c_leave
+                        on_pointer_down: on_c_down
+                        on_pointer_up: on_c_up
+                        on_click: on_copy_click
+                        canvas {
+                            style: icon_box_style
+                            painter: paint_copy
+                        }
+                    }
+                })
+            } else {
+                None
+            };
+            let cell_node: NodeId = view! {
+                column {
+                    bind_style: cell_style
+                    text {
+                        bind_style: lbl_style
+                        { label_txt }
+                    }
+                    row {
+                        style: val_row_style
+                        text {
+                            bind_style: val_style
+                            { val_txt }
+                        }
+                        if let Some(copy_el) = copy_btn_opt {
+                            { copy_el }
+                        }
+                    }
+                }
+            };
+            item_nodes.push(cell_node);
+        }
+        let root_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let pal: ThemePalette = live.get_palette();
+            let geo: ThemeGeometry = live.get_geometry();
+            let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
+            let st: Style = style! {
+                FlexDirection::Column
+                Width(Length::Percent(100.0))
+                Padding(Edges::all(SPACE_MD))
+                Gap(SPACE_MD)
+                Background(card_s.get_bg())
+                Border::new(geo.get_border_width(), card_s.get_border())
+                Radius(geo.get_radius_lg())
+            };
+            st.with_overrides(opt_style)
+        };
+        let heading_row_style: Style = style! {
+            FlexDirection::Row
+            Width(Length::Percent(100.0))
+            AlignItems::Stretch
+            Gap(SPACE_SM)
+        };
+        let accent_bar_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            style! {
+                Width(Length::Px(4.0))
+                MinHeight(Length::Px(18.0))
+                AlignSelf::Stretch
+                FlexShrink(0.0)
+                Radius(RADIUS_PILL)
+                Background(live.get_palette().get_primary())
+            }
+        };
+        let heading_txt_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            style! {
+                FontSize(live.get_geometry().get_font_heading())
+                FontWeight::SemiBold
+                TextColor(live.get_palette().surface(SurfaceRole::Card).get_fg())
+            }
+        };
+        let grid_style = move || -> Style {
+            let cols: u16 = Self::resolve_columns(bp_sig.get(), req_cols);
+            style! {
+                GridColumns(cols)
+                Width(Length::Percent(100.0))
+                Gap(SPACE_SM)
+            }
+        };
+        let a11y_lbl: String = if has_title {
+            title_owned.clone()
+        } else {
+            DESC_DEFAULT_A11Y_LABEL.to_string()
+        };
+        view! {
+            column {
+                bind_style: root_style
+                role: A11yRole::Region
+                a11y_label: a11y_lbl
+                if has_title {
+                    row {
+                        style: heading_row_style
+                        view {
+                            bind_style: accent_bar_style
+                        }
+                        text {
+                            bind_style: heading_txt_style
+                            role: A11yRole::Heading
+                            { title_owned }
+                        }
+                    }
+                }
+                grid {
+                    bind_style: grid_style
+                    ..item_nodes
+                }
+            }
+        }
+    }
+}
+
+/// Action builders and contrast helpers for `EuvResult`.
+impl EuvResult {
+    /// Attaches a primary call-to-action node beneath the result message.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source result panel.
+    /// - `NodeId` - Mounted primary action node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated result panel.
+    #[must_use]
+    pub fn primary_action(mut self, node: NodeId) -> Self {
+        self.set_primary_action(Some(node));
+        self
+    }
+
+    /// Attaches a secondary action node beside the primary action.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source result panel.
+    /// - `NodeId` - Mounted secondary action node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated result panel.
+    #[must_use]
+    pub fn secondary_action(mut self, node: NodeId) -> Self {
+        self.set_secondary_action(Some(node));
+        self
+    }
+
+    /// Resolves the WCAG-safe `SurfaceColors` for a `EuvResultStatus` emblem under `palette`.
+    ///
+    /// # Arguments
+    ///
+    /// - `EuvResultStatus` - Outcome status variant.
+    /// - `ThemePalette` - Live theme palette.
+    ///
+    /// # Returns
+    ///
+    /// - `SurfaceColors` - Paired emblem surface colors.
+    #[must_use]
+    pub fn status_surface(status: EuvResultStatus, palette: ThemePalette) -> SurfaceColors {
+        match status {
+            EuvResultStatus::Success => palette.surface(SurfaceRole::Success),
+            EuvResultStatus::Info => palette.surface(SurfaceRole::Primary),
+            EuvResultStatus::Warning => palette.surface(SurfaceRole::Warning),
+            EuvResultStatus::Error => palette.surface(SurfaceRole::Destructive),
+        }
+    }
+}
+
+/// Declarative `#[component]` implementation for `EuvResult`.
+#[component]
+/// Inherent implementation of [`EuvResult`].
+impl EuvResult {
+    /// Renders `EuvResult` into the ambient framework-managed `Context`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Result panel descriptor reference.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted result panel root node handle.
+    fn render(&self) -> NodeId {
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let opt_style: Option<Style> = self.get_style();
+        let status: EuvResultStatus = self.get_status();
+        let Self {
+            title,
+            subtitle,
+            primary_action,
+            secondary_action,
+            ..
+        } = self;
+        let title_owned: String = title.clone();
+        let subtitle_owned: String = subtitle.clone();
+        let has_subtitle: bool = !subtitle_owned.trim().is_empty();
+        let mut actions: Vec<NodeId> = Vec::with_capacity(2);
+        if let Some(prim) = *primary_action {
+            actions.push(prim);
+        }
+        if let Some(sec) = *secondary_action {
+            actions.push(sec);
+        }
+        let has_actions: bool = !actions.is_empty();
+        let root_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let pal: ThemePalette = live.get_palette();
+            let geo: ThemeGeometry = live.get_geometry();
+            let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
+            let st: Style = style! {
+                FlexDirection::Column
+                Width(Length::Percent(100.0))
+                Padding(Edges::all(SPACE_2XL))
+                AlignItems::Center
+                JustifyContent::Center
+                Gap(SPACE_MD)
+                Background(card_s.get_bg())
+                Border::new(geo.get_border_width(), card_s.get_border())
+                Radius(geo.get_radius_xl())
+                geo.get_shadow_sm()
+            };
+            st.with_overrides(opt_style)
+        };
+        let icon_style: Style = style! {
+            Width(Length::Px(RESULT_ICON_SIZE))
+            Height(Length::Px(RESULT_ICON_SIZE))
+            FlexShrink(0.0)
+        };
+        let paint_status = move |bounds: Rect, display_list: &mut DisplayList| {
+            let live: ThemeTokens = live_tokens_untracked(base_tokens);
+            draw_result_status_emblem(status, bounds, display_list, live.get_palette());
+        };
+        let title_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            style! {
+                FontSize(live.get_geometry().get_font_title())
+                FontWeight::Bold
+                TextAlign::Center
+                TextOverflow::Wrap
+                TextColor(live.get_palette().surface(SurfaceRole::Card).get_fg())
+            }
+        };
+        let subtitle_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            style! {
+                MaxWidth(Length::Px(520.0))
+                FontSize(live.get_geometry().get_font_body())
+                TextAlign::Center
+                TextOverflow::Wrap
+                TextColor(live.get_palette().get_muted_foreground())
+            }
+        };
+        let actions_style: Style = style! {
+            FlexDirection::Row
+            FlexWrap::Wrap
+            JustifyContent::Center
+            AlignItems::Center
+            Gap(SPACE_SM)
+            Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
+        };
+        let a11y_lbl: String = title_owned.clone();
+        view! {
+            column {
+                bind_style: root_style
+                role: A11yRole::Alert
+                a11y_label: a11y_lbl
+                canvas {
+                    style: icon_style
+                    painter: paint_status
+                }
+                text {
+                    bind_style: title_style
+                    role: A11yRole::Heading
+                    { title_owned }
+                }
+                if has_subtitle {
+                    text {
+                        bind_style: subtitle_style
+                        { subtitle_owned }
+                    }
+                }
+                if has_actions {
+                    row {
+                        style: actions_style
+                        ..actions
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Action builder for `EuvEmptyState`.
+impl EuvEmptyState {
+    /// Attaches a call-to-action node displayed below the empty-state description.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source empty-state card.
+    /// - `NodeId` - Mounted call-to-action node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated empty-state card.
+    #[must_use]
+    pub fn action(mut self, node: NodeId) -> Self {
+        self.set_action(Some(node));
+        self
+    }
+}
+
+/// Declarative `#[component]` implementation for `EuvEmptyState`.
+#[component]
+/// Inherent implementation of [`EuvEmptyState`].
+impl EuvEmptyState {
+    /// Renders `EuvEmptyState` into the ambient framework-managed `Context`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Empty-state descriptor reference.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted empty-state card root node handle.
+    fn render(&self) -> NodeId {
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let opt_style: Option<Style> = self.get_style();
+        let icon_opt: Option<EuvIconName> = self.get_icon();
+        let Self {
+            title,
+            description,
+            action,
+            ..
+        } = self;
+        let title_owned: String = title.clone();
+        let desc_owned: String = description.clone();
+        let action_opt: Option<NodeId> = *action;
+        let has_desc: bool = !desc_owned.trim().is_empty();
+        let root_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let pal: ThemePalette = live.get_palette();
+            let geo: ThemeGeometry = live.get_geometry();
+            let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
+            let st: Style = style! {
+                FlexDirection::Column
+                Width(Length::Percent(100.0))
+                Padding(Edges::all(SPACE_2XL))
+                AlignItems::Center
+                JustifyContent::Center
+                Gap(SPACE_MD)
+                Background(card_s.get_bg())
+                Border::new(geo.get_border_width(), card_s.get_border())
+                Radius(geo.get_radius_lg())
+            };
+            st.with_overrides(opt_style)
+        };
+        let illus_style: Style = style! {
+            Width(Length::Px(EMPTY_STATE_ICON_SIZE))
+            Height(Length::Px(EMPTY_STATE_ICON_SIZE))
+            FlexShrink(0.0)
+        };
+        let paint_illus = move |bounds: Rect, display_list: &mut DisplayList| {
+            let live: ThemeTokens = live_tokens_untracked(base_tokens);
+            draw_empty_state_illustration(icon_opt, bounds, display_list, live.get_palette());
+        };
+        let title_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            style! {
+                FontSize(live.get_geometry().get_font_heading())
+                FontWeight::SemiBold
+                TextAlign::Center
+                TextOverflow::Wrap
+                TextColor(live.get_palette().surface(SurfaceRole::Card).get_fg())
+            }
+        };
+        let desc_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            style! {
+                MaxWidth(Length::Px(420.0))
+                FontSize(13.0)
+                TextAlign::Center
+                TextOverflow::Wrap
+                TextColor(live.get_palette().get_muted_foreground())
+            }
+        };
+        let a11y_lbl: String = title_owned.clone();
+        view! {
+            column {
+                bind_style: root_style
+                role: A11yRole::Region
+                a11y_label: a11y_lbl
+                canvas {
+                    style: illus_style
+                    painter: paint_illus
+                }
+                text {
+                    bind_style: title_style
+                    { title_owned }
+                }
+                if has_desc {
+                    text {
+                        bind_style: desc_style
+                        { desc_owned }
+                    }
+                }
+                if let Some(cta_el) = action_opt {
+                    { cta_el }
+                }
+            }
+        }
+    }
+}
+
+/// Target label builder for `EuvTourStep`.
+impl EuvTourStep {
+    /// Sets the spotlight target area badge text for this tour step.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source tour step.
+    /// - `TextValue` - Target label convertible into `String`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated tour step.
+    #[must_use]
+    pub fn target_label<TextValue>(mut self, label: TextValue) -> Self
+    where
+        TextValue: Into<String>,
+    {
+        self.set_target_label(label.into());
+        self
+    }
+}
+
+/// Navigation helpers and finish callback builder for `EuvTour`.
+impl EuvTour {
+    /// Registers a callback invoked when the user finishes the last step of the tour.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source tour overlay.
+    /// - `CallbackFn` - Zero-argument finish callback.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated tour overlay.
+    #[must_use]
+    pub fn on_finish<CallbackFn>(mut self, callback: CallbackFn) -> Self
+    where
+        CallbackFn: Fn() + 'static,
+    {
+        self.set_on_finish(Some(Rc::new(callback)));
+        self
+    }
+
+    /// Computes the next 0-based step index or returns `None` when advancing past the final step (indicating completion).
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Current 0-based step index.
+    /// - `usize` - Total number of tour steps.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<usize>` - Next step index, or `None` when the tour finishes.
+    #[must_use]
+    pub fn advance_step(current: usize, total: usize) -> Option<usize> {
+        if total == 0 || current + 1 >= total {
+            None
+        } else {
+            Some(current + 1)
+        }
+    }
+
+    /// Computes the previous 0-based step index saturating at `0`.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Current 0-based step index.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Previous step index (`>= 0`).
+    #[must_use]
+    pub fn previous_step(current: usize) -> usize {
+        current.saturating_sub(1)
+    }
+}
+
+/// Declarative `#[component]` implementation for `EuvTour`.
+#[component]
+/// Inherent implementation of [`EuvTour`].
+impl EuvTour {
+    /// Renders `EuvTour` into the ambient framework-managed `Context`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Tour overlay descriptor reference.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted tour overlay portal node handle.
+    fn render(&self) -> NodeId {
+        let mut ctx: Context = current_context();
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let opt_style: Option<Style> = self.get_style();
+        let open_sig: Signal<bool> = self.get_open();
+        let step_sig: Signal<usize> = self.get_step();
+        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+        let Self {
+            steps, on_finish, ..
+        } = self;
+        let steps_owned: Vec<EuvTourStep> = steps.clone();
+        let finish_cb: Option<EuvFeedbackVoidCallback> = on_finish.clone();
+        let portal_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let is_open: bool = open_sig.get();
+            let safe: SafeAreaInsets = safe_sig.get();
+            let pad: Edges = Edges::new(
+                safe.get_top().max(SPACE_MD),
+                safe.get_right().max(SPACE_MD),
+                safe.get_bottom().max(SPACE_MD),
+                safe.get_left().max(SPACE_MD),
+            );
+            style! {
+                Position::Fixed
+                Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                Width(Length::Percent(100.0))
+                Height(Length::Percent(100.0))
+                Padding(pad)
+                JustifyContent::Center
+                AlignItems::Center
+                Background(live.get_palette().get_overlay())
+                StopScrollPropagation(true)
+                ZIndex(Z_INDEX_MODAL)
+                if is_open { Display::Flex } else { Display::None }
+                if is_open { PointerEvents::Auto } else { PointerEvents::None }
+            }
+        };
+        let card_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let pal: ThemePalette = live.get_palette();
+            let geo: ThemeGeometry = live.get_geometry();
+            let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
+            let st: Style = style! {
+                FlexDirection::Column
+                Width(Length::Percent(92.0))
+                MaxWidth(Length::Px(TOUR_MAX_WIDTH))
+                Padding(Edges::all(SPACE_XL))
+                Gap(SPACE_MD)
+                Background(card_s.get_bg())
+                Border::new(geo.get_border_width(), card_s.get_border())
+                Radius(geo.get_radius_xl())
+                geo.get_shadow_lg()
+            };
+            st.with_overrides(opt_style)
+        };
+        let card_body_builder = move || -> Vec<NodeId> {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let pal: ThemePalette = live.get_palette();
+            let geo: ThemeGeometry = live.get_geometry();
+            let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
+            let total: usize = steps_owned.len();
+            let cur_idx: usize = if total == 0 {
+                0
+            } else {
+                step_sig.get().min(total - 1)
+            };
+            let (title_txt, desc_txt, target_txt): (String, String, String) =
+                if let Some(cur_step) = steps_owned.get(cur_idx) {
+                    (
+                        cur_step.get_title().clone(),
+                        cur_step.get_description().clone(),
+                        cur_step.get_target_label().clone(),
+                    )
+                } else {
+                    (TOUR_EMPTY_TITLE.to_string(), String::new(), String::new())
+                };
+            let is_last: bool = total == 0 || cur_idx + 1 >= total;
+            let counter_txt: String = if total == 0 {
+                "0 / 0".to_string()
+            } else {
+                format!("Step {} / {}", cur_idx + 1, total)
+            };
+            let top_row_style: Style = style! {
+                FlexDirection::Row
+                Width(Length::Percent(100.0))
+                JustifyContent::SpaceBetween
+                AlignItems::Center
+                Gap(SPACE_SM)
+            };
+            let title_row_style: Style = style! {
+                FlexDirection::Row
+                Width(Length::Percent(100.0))
+                AlignItems::Stretch
+                Gap(SPACE_SM)
+            };
+            let bar_style: Style = style! {
+                Width(Length::Px(4.0))
+                MinHeight(Length::Px(20.0))
+                AlignSelf::Stretch
+                FlexShrink(0.0)
+                Radius(RADIUS_PILL)
+                Background(pal.get_primary())
+            };
+            let title_style: Style = style! {
+                FlexGrow(1.0)
+                MinWidth(Length::Px(0.0))
+                FontSize(geo.get_font_heading())
+                FontWeight::Bold
+                TextOverflow::Wrap
+                TextColor(card_s.get_fg())
+            };
+            let desc_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(geo.get_font_body())
+                TextOverflow::Wrap
+                TextColor(pal.get_muted_foreground())
+            };
+            let dots_row_style: Style = style! {
+                FlexDirection::Row
+                AlignItems::Center
+                Gap(SPACE_XS)
+            };
+            let mut dot_nodes: Vec<NodeId> = Vec::with_capacity(total);
+            for dot_i in 0..total {
+                let active_dot: bool = dot_i == cur_idx;
+                let dot_style: Style = style! {
+                    Width(Length::Px(if active_dot { 18.0 } else { 6.0 }))
+                    Height(Length::Px(6.0))
+                    Radius(RADIUS_PILL)
+                    Background(if active_dot { pal.get_primary() } else { pal.get_border() })
+                };
+                dot_nodes.push(view! {
+                    view {
+                        style: dot_style
+                    }
+                });
+            }
+            let on_skip = move |_: &UiEvent| {
+                let _: bool = open_sig.set_if_changed(false);
+            };
+            let on_prev = move |_: &UiEvent| {
+                let prev: usize = Self::previous_step(step_sig.get_untracked());
+                let _: bool = step_sig.set_if_changed(prev);
+            };
+            let cb_done: Option<EuvFeedbackVoidCallback> = finish_cb.clone();
+            let on_next_or_finish = move |_: &UiEvent| {
+                if let Some(next_i) = Self::advance_step(step_sig.get_untracked(), total) {
+                    let _: bool = step_sig.set_if_changed(next_i);
+                } else {
+                    let _: bool = open_sig.set_if_changed(false);
+                    if let Some(cb) = cb_done.as_ref() {
+                        cb();
+                    }
+                }
+            };
+            let footer_style: Style = style! {
+                FlexDirection::Row
+                FlexWrap::Wrap
+                Width(Length::Percent(100.0))
+                JustifyContent::SpaceBetween
+                AlignItems::Center
+                Gap(SPACE_SM)
+            };
+            let nav_btns_style: Style = style! {
+                FlexDirection::Row
+                AlignItems::Center
+                Gap(SPACE_XS)
+            };
+            let has_target: bool = !target_txt.trim().is_empty();
+            let top_node: NodeId = view! {
+                row {
+                    style: top_row_style
+                    EuvBadge {
+                        label: counter_txt
+                        tone: EuvTone::Primary
+                        tokens: live
+                    }
+                    if has_target {
+                        EuvTag {
+                            label: target_txt
+                            tone: EuvTone::Neutral
+                            tokens: live
+                        }
+                    }
+                }
+            };
+            let head_node: NodeId = view! {
+                row {
+                    style: title_row_style
+                    view {
+                        style: bar_style
+                    }
+                    text {
+                        style: title_style
+                        role: A11yRole::Heading
+                        { title_txt }
+                    }
+                }
+            };
+            let desc_node: NodeId = view! {
+                text {
+                    style: desc_style
+                    { desc_txt }
+                }
+            };
+            let dots_node: NodeId = view! {
+                row {
+                    style: dots_row_style
+                    ..dot_nodes
+                }
+            };
+            let next_label: String = if is_last {
+                TOUR_BTN_FINISH.to_string()
+            } else {
+                TOUR_BTN_NEXT.to_string()
+            };
+            let footer_node: NodeId = view! {
+                row {
+                    style: footer_style
+                    EuvButton {
+                        label: TOUR_BTN_SKIP.to_string()
+                        variant: EuvButtonVariant::Ghost
+                        size: EuvButtonSize::Small
+                        tokens: live
+                        on_click: on_skip
+                    }
+                    row {
+                        style: nav_btns_style
+                        EuvButton {
+                            label: TOUR_BTN_PREV.to_string()
+                            variant: EuvButtonVariant::Outline
+                            size: EuvButtonSize::Small
+                            disabled: cur_idx == 0
+                            tokens: live
+                            on_click: on_prev
+                        }
+                        EuvButton {
+                            label: next_label
+                            variant: EuvButtonVariant::Primary
+                            size: EuvButtonSize::Small
+                            tokens: live
+                            on_click: on_next_or_finish
+                        }
+                    }
+                }
+            };
+            vec![top_node, head_node, desc_node, dots_node, footer_node]
+        };
+        let mut dialog_node: NodeId = NodeId::default();
+        let backdrop: NodeId = view! {
+            portal {
+                bind_style: portal_style
+                column {
+                    node_ref: dialog_node
+                    bind_style: card_style
+                    role: A11yRole::Dialog
+                    a11y_label: TOUR_EMPTY_TITLE.to_string()
+                    bind_children: card_body_builder
+                }
+            }
+        };
+        ctx.on_click(backdrop, move |ui_event: &UiEvent| {
+            if ui_event.get_target() == backdrop {
+                let _: bool = open_sig.set_if_changed(false);
+            }
+        });
+        for key_target in [backdrop, dialog_node].into_iter() {
+            ctx.on_key(key_target, move |ui_event: &UiEvent| {
+                if matches!(
+                    ui_event.get_kind(),
+                    UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+                ) && open_sig.get_untracked()
+                {
+                    let _: bool = open_sig.set_if_changed(false);
+                }
+            });
+        }
+        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            EuvOverlayStack::bind_signal(open_sig, TOUR_OVERLAY_NAME, Z_INDEX_MODAL)
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(backdrop, scope);
+            },
+            (),
+        );
+        backdrop
+    }
+}
+
+/// Fluent metadata builders for `EuvNotificationEntry`.
+impl EuvNotificationEntry {
+    /// Sets the formatted timestamp string for this notification entry.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source notification entry.
+    /// - `TextValue` - Timestamp text convertible into `String`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated notification entry.
+    #[must_use]
+    pub fn timestamp<TextValue>(mut self, timestamp: TextValue) -> Self
+    where
+        TextValue: Into<String>,
+    {
+        self.set_timestamp(timestamp.into());
+        self
+    }
+
+    /// Sets the semantic tone for this notification entry.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source notification entry.
+    /// - `EuvTone` - Semantic notification tone.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated notification entry.
+    #[must_use]
+    pub fn tone(mut self, tone: EuvTone) -> Self {
+        self.set_tone(tone);
+        self
+    }
+
+    /// Sets whether this notification entry starts read.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source notification entry.
+    /// - `bool` - Read state flag.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated notification entry.
+    #[must_use]
+    pub fn read(mut self, read: bool) -> Self {
+        self.set_read(read);
+        self
+    }
+}
+
+/// State helpers and builders for `EuvNotificationCenter`.
+impl EuvNotificationCenter {
+    /// Binds a controlled filter flag signal (`true` = Unread only, `false` = All).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source notification center.
+    /// - `Signal<bool>` - Controlled unread-only filter signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated notification center.
+    #[must_use]
+    pub fn unread_only(mut self, signal: Signal<bool>) -> Self {
+        self.set_unread_only(Some(signal));
+        self
+    }
+
+    /// Counts the number of unread entries in `entries`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[EuvNotificationEntry]` - Notification entry slice.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Count of entries with `read == false`.
+    #[must_use]
+    pub fn unread_count(entries: &[EuvNotificationEntry]) -> usize {
+        entries
+            .iter()
+            .filter(|entry: &&EuvNotificationEntry| !entry.get_read())
+            .count()
+    }
+
+    /// Returns a new vector with every notification entry marked as read.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[EuvNotificationEntry]` - Source notification entries.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<EuvNotificationEntry>` - Updated entries all marked read.
+    #[must_use]
+    pub fn mark_all_read(entries: &[EuvNotificationEntry]) -> Vec<EuvNotificationEntry> {
+        entries
+            .iter()
+            .cloned()
+            .map(|mut entry: EuvNotificationEntry| {
+                let _: &mut EuvNotificationEntry = entry.set_read(true);
+                entry
+            })
+            .collect()
+    }
+
+    /// Toggles the `read` state of the notification matching `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[EuvNotificationEntry]` - Source notification entries.
+    /// - `&str` - Identifier of the entry to toggle.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<EuvNotificationEntry>` - Updated notification list.
+    #[must_use]
+    pub fn toggle_entry_read(
+        entries: &[EuvNotificationEntry],
+        id: &str,
+    ) -> Vec<EuvNotificationEntry> {
+        entries
+            .iter()
+            .cloned()
+            .map(|mut entry: EuvNotificationEntry| {
+                if entry.get_id() == id {
+                    let next_read: bool = !entry.get_read();
+                    let _: &mut EuvNotificationEntry = entry.set_read(next_read);
+                }
+                entry
+            })
+            .collect()
+    }
+
+    /// Removes the notification matching `id` from `entries`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[EuvNotificationEntry]` - Source notification entries.
+    /// - `&str` - Identifier of the entry to dismiss.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<EuvNotificationEntry>` - Remaining notification entries.
+    #[must_use]
+    pub fn dismiss_entry(entries: &[EuvNotificationEntry], id: &str) -> Vec<EuvNotificationEntry> {
+        entries
+            .iter()
+            .filter(|entry: &&EuvNotificationEntry| entry.get_id() != id)
+            .cloned()
+            .collect()
+    }
+}
+
+/// Declarative `#[component]` implementation for `EuvNotificationCenter`.
+#[component]
+/// Inherent implementation of [`EuvNotificationCenter`].
+impl EuvNotificationCenter {
+    /// Renders `EuvNotificationCenter` into the ambient framework-managed `Context`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Notification center descriptor reference.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted notification center root node handle.
+    fn render(&self) -> NodeId {
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let opt_style: Option<Style> = self.get_style();
+        let entries_sig: Signal<Vec<EuvNotificationEntry>> = self.get_entries();
+        let Self {
+            unread_only, title, ..
+        } = self;
+        let unread_only_sig: Signal<bool> = unread_only.unwrap_or_else(|| Signal::new(false));
+        let heading: String = if title.trim().is_empty() {
+            NOTIF_CENTER_DEFAULT_TITLE.to_string()
+        } else {
+            title.clone()
+        };
+        let header_controls_builder = move || -> Vec<NodeId> {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let all_entries: Vec<EuvNotificationEntry> = entries_sig.get();
+            let unread_n: usize = Self::unread_count(&all_entries);
+            let only_unread: bool = unread_only_sig.get();
+            let on_all = move |_: &UiEvent| {
+                let _: bool = unread_only_sig.set_if_changed(false);
+            };
+            let on_unread = move |_: &UiEvent| {
+                let _: bool = unread_only_sig.set_if_changed(true);
+            };
+            let on_mark_all = move |_: &UiEvent| {
+                let updated: Vec<EuvNotificationEntry> =
+                    Self::mark_all_read(&entries_sig.get_untracked());
+                let _: bool = entries_sig.set(updated);
+            };
+            let badge: NodeId = view! {
+                EuvBadge {
+                    label: format!("{unread_n} unread")
+                    tone: if unread_n > 0 { EuvTone::Primary } else { EuvTone::Neutral }
+                    tokens: live
+                }
+            };
+            let btn_all: NodeId = view! {
+                EuvButton {
+                    label: NOTIF_FILTER_ALL.to_string()
+                    variant: if !only_unread { EuvButtonVariant::Primary } else { EuvButtonVariant::Outline }
+                    size: EuvButtonSize::Small
+                    tokens: live
+                    on_click: on_all
+                }
+            };
+            let btn_unread: NodeId = view! {
+                EuvButton {
+                    label: NOTIF_FILTER_UNREAD.to_string()
+                    variant: if only_unread { EuvButtonVariant::Primary } else { EuvButtonVariant::Outline }
+                    size: EuvButtonSize::Small
+                    tokens: live
+                    on_click: on_unread
+                }
+            };
+            let btn_mark_all: NodeId = view! {
+                EuvButton {
+                    label: NOTIF_MARK_ALL_READ.to_string()
+                    variant: EuvButtonVariant::Ghost
+                    size: EuvButtonSize::Small
+                    disabled: unread_n == 0
+                    tokens: live
+                    on_click: on_mark_all
+                }
+            };
+            vec![badge, btn_all, btn_unread, btn_mark_all]
+        };
+        let list_builder = move || -> Vec<NodeId> {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let pal: ThemePalette = live.get_palette();
+            let geo: ThemeGeometry = live.get_geometry();
+            let all_entries: Vec<EuvNotificationEntry> = entries_sig.get();
+            let only_unread: bool = unread_only_sig.get();
+            let visible: Vec<EuvNotificationEntry> = all_entries
+                .into_iter()
+                .filter(|entry: &EuvNotificationEntry| !only_unread || !entry.get_read())
+                .collect();
+            if visible.is_empty() {
+                return vec![view! {
+                    EuvEmptyState {
+                        title: NOTIF_EMPTY_TITLE.to_string()
+                        description: NOTIF_EMPTY_DESC.to_string()
+                        icon: Some(EuvIconName::Check)
+                        tokens: live
+                    }
+                }];
+            }
+            let mut nodes: Vec<NodeId> = Vec::with_capacity(visible.len());
+            for entry in visible.into_iter() {
+                let entry_id: String = entry.get_id().clone();
+                let is_read: bool = entry.get_read();
+                let card_s: SurfaceColors = if is_read {
+                    pal.surface(SurfaceRole::Card)
+                } else {
+                    pal.surface(SurfaceRole::Muted)
+                };
+                let id_toggle: String = entry_id.clone();
+                let on_toggle_read = move |_: &UiEvent| {
+                    let updated: Vec<EuvNotificationEntry> =
+                        Self::toggle_entry_read(&entries_sig.get_untracked(), &id_toggle);
+                    let _: bool = entries_sig.set(updated);
+                };
+                let id_dismiss: String = entry_id;
+                let on_dismiss = move |_: &UiEvent| {
+                    let updated: Vec<EuvNotificationEntry> =
+                        Self::dismiss_entry(&entries_sig.get_untracked(), &id_dismiss);
+                    let _: bool = entries_sig.set(updated);
+                };
+                let item_style: Style = style! {
+                    FlexDirection::Column
+                    Width(Length::Percent(100.0))
+                    Padding(Edges::all(SPACE_MD))
+                    Gap(SPACE_XS)
+                    Background(card_s.get_bg())
+                    Border::new(geo.get_border_width(), pal.get_border())
+                    Radius(geo.get_radius_md())
+                };
+                let top_row_style: Style = style! {
+                    FlexDirection::Row
+                    FlexWrap::Wrap
+                    Width(Length::Percent(100.0))
+                    JustifyContent::SpaceBetween
+                    AlignItems::Center
+                    Gap(SPACE_SM)
+                };
+                let lead_style: Style = style! {
+                    FlexDirection::Row
+                    AlignItems::Center
+                    Gap(SPACE_XS)
+                    FlexGrow(1.0)
+                    MinWidth(Length::Px(0.0))
+                };
+                let dot_style: Style = style! {
+                    Width(Length::Px(8.0))
+                    Height(Length::Px(8.0))
+                    FlexShrink(0.0)
+                    Radius(RADIUS_PILL)
+                    Background(pal.get_primary())
+                };
+                let item_title_style: Style = style! {
+                    FontSize(13.5)
+                    if !is_read { FontWeight::SemiBold } else { FontWeight::Medium }
+                    TextColor(card_s.get_fg())
+                };
+                let ts_style: Style = style! {
+                    FontSize(11.5)
+                    TextColor(pal.get_muted_foreground())
+                };
+                let msg_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(12.5)
+                    TextOverflow::Wrap
+                    TextColor(pal.get_muted_foreground())
+                };
+                let acts_style: Style = style! {
+                    FlexDirection::Row
+                    AlignItems::Center
+                    Gap(SPACE_XS)
+                    Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
+                };
+                let has_ts: bool = !entry.get_timestamp().trim().is_empty();
+                let toggle_lbl: String = if is_read {
+                    NOTIF_ACTION_UNREAD.to_string()
+                } else {
+                    NOTIF_ACTION_READ.to_string()
+                };
+                let title_str: String = entry.get_title().clone();
+                let msg_str: String = entry.get_message().clone();
+                let ts_str: String = entry.get_timestamp().clone();
+                let a11y_item: String = title_str.clone();
+                let item_node: NodeId = view! {
+                    column {
+                        style: item_style
+                        role: A11yRole::ListItem
+                        a11y_label: a11y_item
+                        row {
+                            style: top_row_style
+                            row {
+                                style: lead_style
+                                if !is_read {
+                                    view {
+                                        style: dot_style
+                                    }
+                                }
+                                text {
+                                    style: item_title_style
+                                    { title_str }
+                                }
+                            }
+                            if has_ts {
+                                text {
+                                    style: ts_style
+                                    { ts_str }
+                                }
+                            }
+                        }
+                        text {
+                            style: msg_style
+                            { msg_str }
+                        }
+                        row {
+                            style: acts_style
+                            EuvButton {
+                                label: toggle_lbl
+                                variant: EuvButtonVariant::Outline
+                                size: EuvButtonSize::Small
+                                tokens: live
+                                on_click: on_toggle_read
+                            }
+                            EuvButton {
+                                label: NOTIF_ACTION_DISMISS.to_string()
+                                variant: EuvButtonVariant::Ghost
+                                size: EuvButtonSize::Small
+                                tokens: live
+                                on_click: on_dismiss
+                            }
+                        }
+                    }
+                };
+                nodes.push(item_node);
+            }
+            nodes
+        };
+        let root_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            let pal: ThemePalette = live.get_palette();
+            let geo: ThemeGeometry = live.get_geometry();
+            let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
+            let st: Style = style! {
+                FlexDirection::Column
+                Width(Length::Percent(100.0))
+                Padding(Edges::all(SPACE_LG))
+                Gap(SPACE_MD)
+                Background(card_s.get_bg())
+                Border::new(geo.get_border_width(), card_s.get_border())
+                Radius(geo.get_radius_lg())
+            };
+            st.with_overrides(opt_style)
+        };
+        let header_row_style: Style = style! {
+            FlexDirection::Row
+            FlexWrap::Wrap
+            Width(Length::Percent(100.0))
+            JustifyContent::SpaceBetween
+            AlignItems::Center
+            Gap(SPACE_SM)
+        };
+        let title_wrap_style: Style = style! {
+            FlexDirection::Row
+            AlignItems::Stretch
+            Gap(SPACE_SM)
+        };
+        let bar_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            style! {
+                Width(Length::Px(4.0))
+                MinHeight(Length::Px(18.0))
+                AlignSelf::Stretch
+                FlexShrink(0.0)
+                Radius(RADIUS_PILL)
+                Background(live.get_palette().get_primary())
+            }
+        };
+        let heading_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(base_tokens);
+            style! {
+                FontSize(live.get_geometry().get_font_heading())
+                FontWeight::SemiBold
+                TextColor(live.get_palette().surface(SurfaceRole::Card).get_fg())
+            }
+        };
+        let controls_row_style: Style = style! {
+            FlexDirection::Row
+            FlexWrap::Wrap
+            AlignItems::Center
+            Gap(SPACE_XS)
+        };
+        let list_col_style: Style = style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
+        let a11y_region: String = heading.clone();
+        view! {
+            column {
+                bind_style: root_style
+                role: A11yRole::Region
+                a11y_label: a11y_region
+                row {
+                    style: header_row_style
+                    row {
+                        style: title_wrap_style
+                        view {
+                            bind_style: bar_style
+                        }
+                        text {
+                            bind_style: heading_style
+                            role: A11yRole::Heading
+                            { heading }
+                        }
+                    }
+                    row {
+                        style: controls_row_style
+                        bind_children: header_controls_builder
+                    }
+                }
+                column {
+                    style: list_col_style
+                    role: A11yRole::List
+                    bind_children: list_builder
+                }
+            }
+        }
+    }
+}

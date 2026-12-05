@@ -48,6 +48,12 @@ pub const ROUTE_PROMO_LIVE: &str = "/promo-live";
 pub const PROJECT_GITHUB_URL: &str = "https://github.com/euv-dev/euv";
 /// Route path for the unified application preferences and theme customization page.
 pub const ROUTE_SETTINGS: &str = "/settings";
+/// Route path for the live Streaming Markdown & AI/Dev Studio showcase page.
+pub const ROUTE_AI_STUDIO: &str = "/ai-studio";
+/// Route path for the Enterprise UI Component Gallery showcase page.
+pub const ROUTE_KIT_GALLERY: &str = "/kit-gallery";
+/// Route path for the 3D Modeling, Raytracing, Fluid, Lighting & Algorithms Studio page.
+pub const ROUTE_ENGINE_SANDBOX: &str = "/engine-sandbox";
 /// Component slot identifier for the live-updatable promotional banner.
 pub const SLOT_PROMO_BANNER: &str = "promo_banner";
 /// Component slot identifier for the independent live-updatable metrics widget.
@@ -118,6 +124,9 @@ pub(crate) const NAV_LABEL_GAME: &str = "2D Game Engine";
 pub(crate) const NAV_LABEL_GAME_3D: &str = "3D Engine (RT)";
 pub(crate) const NAV_LABEL_BLENDER: &str = "Blender 3D Studio";
 pub(crate) const NAV_LABEL_WATER: &str = "Gyro Liquid Water";
+pub(crate) const NAV_LABEL_AI_STUDIO: &str = "AI & Stream Studio";
+pub(crate) const NAV_LABEL_KIT_GALLERY: &str = "UI Kit Gallery";
+pub(crate) const NAV_LABEL_ENGINE_SANDBOX: &str = "3D Engine Sandbox";
 pub(crate) const NAV_TITLE_HOME: &str = "Home";
 pub(crate) const NAV_TITLE_THEMES: &str = "Themes";
 pub(crate) const NAV_TITLE_SETTINGS: &str = "Settings";
@@ -142,6 +151,9 @@ pub(crate) const NAV_TITLE_GAME_3D: &str = "3D RT";
 pub(crate) const NAV_TITLE_BLENDER: &str = "Blender";
 pub(crate) const NAV_TITLE_WATER: &str = "Water";
 pub(crate) const NAV_TITLE_STRESS: &str = "Stress";
+pub(crate) const NAV_TITLE_AI_STUDIO: &str = "AI Studio";
+pub(crate) const NAV_TITLE_KIT_GALLERY: &str = "Kit Gallery";
+pub(crate) const NAV_TITLE_ENGINE_SANDBOX: &str = "Engine Sandbox";
 pub(crate) const WATER_PERM_DESKTOP_STATUS: &str =
     "Desktop / Native: Hardware IMU auto-bridged · Virtual Tilt ready";
 #[cfg(target_arch = "wasm32")]

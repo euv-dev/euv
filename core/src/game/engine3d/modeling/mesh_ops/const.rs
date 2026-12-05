@@ -1,0 +1,12 @@
+pub(crate) const VERTEX_FLAG_UV0: u32 = 1;
+pub(crate) const VERTEX_FLAG_UV1: u32 = 2;
+pub(crate) const VERTEX_FLAG_COLOR0: u32 = 8;
+pub(crate) const VERTEX_FLAG_TANGENT: u32 = 4;
+pub(crate) const MESH_OPS_MIN_TRIS: usize = 4;
+pub(crate) const MESH_OPS_EPSILON_SQ: f32 = 1e-12;
+pub(crate) const MESH_OPS_DET_EPSILON: f32 = 1e-8;
+pub(crate) const MESH_OPS_NORMAL_EPSILON: f32 = 1e-10;
+pub(crate) const MESH_OPS_MIN_WELD_EPSILON: f32 = 1e-6;
+pub(crate) const MESH_OPS_FLIP_DOT_LIMIT: f32 = 0.1;
+pub(crate) const MESH_OPS_BOUNDARY_WEIGHT: f32 = 2.0;
+pub(crate) const MESH_OPS_DEFAULT_MERGED_NAME: &str = "merged_mesh";

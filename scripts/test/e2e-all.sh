@@ -31,7 +31,7 @@ log_info "Native AI schema matches: debug=${DEV_MATCHES}, release=${REL_MATCHES}
 [ "${DEV_MATCHES}" -ge 1 ] && [ "${REL_MATCHES}" -eq 0 ]
 
 log_info "5/6 Validating Observability Report v1 schema, catalog & fixtures..."
-python3 .agents/skills/euv-performance/scripts/validate_report.py --self-test
+python3 performance/observability/scripts/validate_report.py --self-test
 
 log_info "6/6 Running release performance benchmark suite..."
 cargo run --release -p euv-performance

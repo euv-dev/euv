@@ -1,0 +1,483 @@
+use super::*;
+
+/// Runtime initialization, camera orbiting, and rendering helpers for `RaytraceViewportRuntime`.
+impl RaytraceViewportRuntime {
+    /// Creates a new `RaytraceViewportRuntime` and immediately renders an initial crisp pass for `preset`.
+    ///
+    /// # Arguments
+    ///
+    /// - `EuvRaytracePreset` - Initial built-in scene preset.
+    /// - `RtIntegratorMode` - Initial ray-tracing integrator mode.
+    /// - `bool` - Whether SVGF spatial denoising is initially enabled.
+    /// - `u32` - Framebuffer width in pixels.
+    /// - `u32` - Framebuffer height in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized runtime with its first RGBA8 frame populated.
+    #[must_use]
+    pub(crate) fn initialize(
+        preset: EuvRaytracePreset,
+        integrator: RtIntegratorMode,
+        denoiser: bool,
+        width: u32,
+        height: u32,
+    ) -> Self {
+        let safe_w: u32 = width.clamp(48, 640);
+        let safe_h: u32 = height.clamp(32, 360);
+        let aspect: f32 = (safe_w as f32) / (safe_h as f32);
+        let (_, yaw, pitch, dist, _): (Vec3, f32, f32, f32, f32) = default_raytrace_orbit(preset);
+        let cfg: RaytraceConfig = RaytraceConfig::new(safe_w, safe_h)
+            .with_integrator(integrator)
+            .with_tile_size(RT_VP_TILE_SIZE)
+            .with_denoiser(denoiser);
+        let mut runtime: Self = Self {
+            session: RaytraceSession::new(cfg),
+            scene: build_raytrace_preset_scene(preset, aspect, yaw, pitch, dist),
+            preset,
+            orbit_yaw: yaw,
+            orbit_pitch: pitch,
+            orbit_distance: dist,
+            dragging: false,
+            last_pointer: Point::default(),
+            cached_image: None,
+        };
+        let _: RaytraceStats = runtime.render_pass();
+        runtime
+    }
+
+    /// Rebuilds the scene for `preset` and resets orbit camera and progressive accumulation.
+    ///
+    /// # Arguments
+    ///
+    /// - `EuvRaytracePreset` - Target scene preset.
+    ///
+    /// # Returns
+    ///
+    /// - `RaytraceStats` - Updated telemetry snapshot after the fresh initial pass.
+    pub(crate) fn select_preset(&mut self, preset: EuvRaytracePreset) -> RaytraceStats {
+        let (_, yaw, pitch, dist, _): (Vec3, f32, f32, f32, f32) = default_raytrace_orbit(preset);
+        let cfg: RaytraceConfig = self.get_session().get_config();
+        let aspect: f32 = (cfg.get_width() as f32) / (cfg.get_height().max(1) as f32);
+        self.set_preset(preset);
+        self.set_orbit_yaw(yaw);
+        self.set_orbit_pitch(pitch);
+        self.set_orbit_distance(dist);
+        self.set_scene(build_raytrace_preset_scene(
+            preset, aspect, yaw, pitch, dist,
+        ));
+        self.get_mut_session().reset();
+        self.render_pass()
+    }
+
+    /// Updates the integrator mode and SVGF denoiser flag, resetting accumulation when either changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `RtIntegratorMode` - Desired integrator algorithm.
+    /// - `bool` - Desired SVGF denoiser enabled flag.
+    ///
+    /// # Returns
+    ///
+    /// - `RaytraceStats` - Updated telemetry snapshot after re-rendering.
+    pub(crate) fn apply_mode_and_denoiser(
+        &mut self,
+        integrator: RtIntegratorMode,
+        denoiser: bool,
+    ) -> RaytraceStats {
+        let mut cfg: RaytraceConfig = self.get_session().get_config();
+        let changed: bool =
+            cfg.get_integrator() != integrator || cfg.get_enable_denoiser() != denoiser;
+        if !changed {
+            return self.get_session().get_stats();
+        }
+        cfg.set_integrator(integrator);
+        cfg.set_enable_denoiser(denoiser);
+        self.set_session(RaytraceSession::new(cfg));
+        self.render_pass()
+    }
+
+    /// Applies an incremental pointer-drag orbit delta in logical pixels and renders an immediate interactive preview pass.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Horizontal pointer delta in logical pixels.
+    /// - `f32` - Vertical pointer delta in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `RaytraceStats` - Telemetry snapshot after rendering the orbited camera view.
+    pub(crate) fn orbit_by(&mut self, delta_x: f32, delta_y: f32) -> RaytraceStats {
+        let next_yaw: f32 = self.get_orbit_yaw() - delta_x * RT_VP_ORBIT_YAW_RAD_PER_PX;
+        let next_pitch: f32 = (self.get_orbit_pitch() + delta_y * RT_VP_ORBIT_PITCH_RAD_PER_PX)
+            .clamp(RT_VP_ORBIT_MIN_PITCH, RT_VP_ORBIT_MAX_PITCH);
+        self.set_orbit_yaw(next_yaw);
+        self.set_orbit_pitch(next_pitch);
+        let cfg: RaytraceConfig = self.get_session().get_config();
+        let aspect: f32 = (cfg.get_width() as f32) / (cfg.get_height().max(1) as f32);
+        let preset: EuvRaytracePreset = self.get_preset();
+        let dist: f32 = self.get_orbit_distance();
+        self.set_scene(build_raytrace_preset_scene(
+            preset, aspect, next_yaw, next_pitch, dist,
+        ));
+        self.get_mut_session().reset();
+        self.render_pass()
+    }
+
+    /// Renders one full progressive sample pass and refreshes the cached `ImageBuffer`.
+    ///
+    /// # Returns
+    ///
+    /// - `RaytraceStats` - Telemetry reported by `RaytraceSession::render_full_pass`.
+    pub(crate) fn render_pass(&mut self) -> RaytraceStats {
+        let scene_snapshot: RaytraceScene = self.get_scene().clone();
+        let stats: RaytraceStats = self.get_mut_session().render_full_pass(&scene_snapshot);
+        let cfg: RaytraceConfig = self.get_session().get_config();
+        let pixels: Vec<u8> = self.get_session().rgba8_slice().to_vec();
+        let image: ImageBuffer = ImageBuffer::new(cfg.get_width(), cfg.get_height(), pixels);
+        self.set_cached_image(Some(image));
+        stats
+    }
+
+    /// Clones the latest rendered `ImageBuffer` if available.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ImageBuffer>` - Cloned zero-copy shared image handle.
+    #[must_use]
+    pub(crate) fn image_clone(&self) -> Option<ImageBuffer> {
+        let Self { cached_image, .. } = self;
+        cached_image.clone()
+    }
+}
+
+/// Fluent prop builders for `EuvRaytraceViewport`.
+impl EuvRaytraceViewport {
+    /// Binds a controlled scene preset signal synchronized with keyboard `1/2/3`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source viewport descriptor.
+    /// - `Signal<EuvRaytracePreset>` - Controlled scene preset signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated viewport descriptor.
+    #[must_use]
+    pub fn preset_sig(mut self, preset_sig: Signal<EuvRaytracePreset>) -> Self {
+        self.set_preset_sig(Some(preset_sig));
+        self
+    }
+
+    /// Binds a controlled integrator mode signal synchronized with keyboard `M`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source viewport descriptor.
+    /// - `Signal<RtIntegratorMode>` - Controlled integrator mode signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated viewport descriptor.
+    #[must_use]
+    pub fn integrator_sig(mut self, integrator_sig: Signal<RtIntegratorMode>) -> Self {
+        self.set_integrator_sig(Some(integrator_sig));
+        self
+    }
+
+    /// Binds a controlled SVGF denoiser toggle signal synchronized with keyboard `D`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source viewport descriptor.
+    /// - `Signal<bool>` - Controlled denoiser toggle signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated viewport descriptor.
+    #[must_use]
+    pub fn denoiser_sig(mut self, denoiser_sig: Signal<bool>) -> Self {
+        self.set_denoiser_sig(Some(denoiser_sig));
+        self
+    }
+
+    /// Binds a controlled fullscreen signal synchronized with `EuvGameViewportFrame` and keyboard `F`/`Esc`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source viewport descriptor.
+    /// - `Signal<bool>` - Controlled fullscreen toggle signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated viewport descriptor.
+    #[must_use]
+    pub fn fullscreen_sig(mut self, fullscreen_sig: Signal<bool>) -> Self {
+        self.set_fullscreen_sig(Some(fullscreen_sig));
+        self
+    }
+
+    /// Binds an optional reactive telemetry output signal populated after each render pass.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source viewport descriptor.
+    /// - `Signal<RaytraceStats>` - Output telemetry signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated viewport descriptor.
+    #[must_use]
+    pub fn stats_sig(mut self, stats_sig: Signal<RaytraceStats>) -> Self {
+        self.set_stats_sig(Some(stats_sig));
+        self
+    }
+}
+
+/// Declarative `#[component]` implementation for `EuvRaytraceViewport`.
+#[component]
+/// Inherent implementation of [`EuvRaytraceViewport`].
+impl EuvRaytraceViewport {
+    /// Renders `EuvRaytraceViewport` wrapped in `EuvGameViewportFrame` with pointer-drag orbiting and keyboard shortcuts (`1/2/3`, `M`, `D`, `R`, `F`/`Esc`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Raytrace viewport descriptor reference.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted viewport frame root handle.
+    fn render(&self) -> NodeId {
+        let mut ctx: Context = current_context();
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let opt_style: Option<Style> = self.get_style();
+        let initial_preset: EuvRaytracePreset = self.get_preset();
+        let render_w: u32 = self.get_render_width();
+        let render_h: u32 = self.get_render_height();
+        let aspect_val: f32 = self.get_aspect_ratio();
+        let min_h_val: f32 = self.get_min_height();
+        let Self {
+            preset_sig,
+            integrator_sig,
+            denoiser_sig,
+            fullscreen_sig,
+            stats_sig,
+            title,
+            ..
+        } = self;
+        let active_preset: Signal<EuvRaytracePreset> =
+            preset_sig.unwrap_or_else(|| Signal::new(initial_preset));
+        let active_mode: Signal<RtIntegratorMode> =
+            integrator_sig.unwrap_or_else(|| Signal::new(RtIntegratorMode::PathTrace));
+        let active_denoiser: Signal<bool> = denoiser_sig.unwrap_or_else(|| Signal::new(true));
+        let active_fs: Signal<bool> = fullscreen_sig.unwrap_or_else(|| Signal::new(false));
+        let active_stats: Signal<RaytraceStats> =
+            stats_sig.unwrap_or_else(|| Signal::new(RaytraceStats::default()));
+        let stage_title: String = if title.trim().is_empty() {
+            RT_VP_DEFAULT_TITLE.to_string()
+        } else {
+            title.clone()
+        };
+        let init_preset: EuvRaytracePreset = active_preset.get_untracked();
+        let init_mode: RtIntegratorMode = active_mode.get_untracked();
+        let init_denoise: bool = active_denoiser.get_untracked();
+        let runtime_init: RaytraceViewportRuntime = RaytraceViewportRuntime::initialize(
+            init_preset,
+            init_mode,
+            init_denoise,
+            render_w,
+            render_h,
+        );
+        let init_stats: RaytraceStats = runtime_init.get_session().get_stats();
+        let _: bool = active_stats.set_if_changed(init_stats);
+        let runtime: Rc<RefCell<RaytraceViewportRuntime>> = Rc::new(RefCell::new(runtime_init));
+        let canvas_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            CursorIcon::Grab
+        };
+        let rt_paint: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
+        let paint_rt = move |bounds: Rect, canvas_dl: &mut DisplayList| {
+            let mut snapshot: Option<(ImageBuffer, String)> = None;
+            if let Ok(guard) = rt_paint.try_borrow()
+                && let Some(img) = guard.image_clone()
+            {
+                let cfg: RaytraceConfig = guard.get_session().get_config();
+                let hud: String = format_raytrace_hud_line(
+                    guard.get_preset(),
+                    cfg.get_integrator(),
+                    cfg.get_enable_denoiser(),
+                    guard.get_session().get_stats(),
+                );
+                snapshot = Some((img, hud));
+            }
+            if let Some((img, hud)) = snapshot {
+                canvas_dl.push(DrawCommand::Image {
+                    rect: bounds,
+                    buffer: img,
+                    radius: CornerRadius::all(0.0),
+                });
+                paint_raytrace_canvas_hud(canvas_dl, bounds, hud.as_str(), RT_VP_KEYS_HINT);
+            }
+        };
+        let mut canvas_node: NodeId = NodeId::default();
+        let stage_canvas: NodeId = view! {
+            canvas {
+                node_ref: canvas_node
+                style: canvas_style
+                role: A11yRole::Canvas
+                a11y_label: RT_VP_CANVAS_A11Y.to_string()
+                painter: paint_rt
+            }
+        };
+        let rt_down: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
+        ctx.on_pointer_down(canvas_node, move |ev: &UiEvent| {
+            if let UiEventKind::PointerDown(pos) = ev.get_kind()
+                && let Ok(mut guard) = rt_down.try_borrow_mut()
+            {
+                guard.set_dragging(true);
+                guard.set_last_pointer(*pos);
+            }
+        });
+        let rt_move: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
+        let scene_move: SceneHandle = ctx.get_scene().clone();
+        ctx.on_pointer_move(canvas_node, move |ev: &UiEvent| {
+            if let UiEventKind::PointerMove(pos) = ev.get_kind() {
+                let stats_opt: Option<RaytraceStats> = rt_move.try_borrow_mut().ok().and_then(
+                    |mut guard: RefMut<'_, RaytraceViewportRuntime>| {
+                        if !guard.get_dragging() {
+                            return None;
+                        }
+                        let cur: Point = *pos;
+                        let prev: Point = guard.get_last_pointer();
+                        let dx: f32 = cur.get_x() - prev.get_x();
+                        let dy: f32 = cur.get_y() - prev.get_y();
+                        if dx.abs() + dy.abs() < 1.5 {
+                            return None;
+                        }
+                        guard.set_last_pointer(cur);
+                        Some(guard.orbit_by(dx, dy))
+                    },
+                );
+                if let Some(next_stats) = stats_opt {
+                    let _: bool = active_stats.set_if_changed(next_stats);
+                    scene_move.with_write(
+                        |tree: &mut SceneTree| {
+                            tree.mark_dirty(canvas_node, DIRTY_PAINT);
+                            notify_frame_needed();
+                        },
+                        (),
+                    );
+                }
+            }
+        });
+        let rt_up: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
+        ctx.on_pointer_up(canvas_node, move |_: &UiEvent| {
+            if let Ok(mut guard) = rt_up.try_borrow_mut() {
+                guard.set_dragging(false);
+            }
+        });
+        let rt_key: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
+        let scene_key: SceneHandle = ctx.get_scene().clone();
+        ctx.on_key(canvas_node, move |ev: &UiEvent| {
+            let UiEventKind::KeyDown(code, _) = ev.get_kind() else {
+                return;
+            };
+            match code {
+                KeyCode::Character('1') => {
+                    let _: bool = active_preset.set_if_changed(EuvRaytracePreset::CornellBox);
+                }
+                KeyCode::Character('2') => {
+                    let _: bool = active_preset.set_if_changed(EuvRaytracePreset::GlassGallery);
+                }
+                KeyCode::Character('3') => {
+                    let _: bool = active_preset.set_if_changed(EuvRaytracePreset::LitOutdoor);
+                }
+                KeyCode::Character('m') | KeyCode::Character('M') => {
+                    let next_m: RtIntegratorMode =
+                        next_raytrace_integrator(active_mode.get_untracked());
+                    let _: bool = active_mode.set_if_changed(next_m);
+                }
+                KeyCode::Character('d') | KeyCode::Character('D') => {
+                    let next_d: bool = !active_denoiser.get_untracked();
+                    let _: bool = active_denoiser.set_if_changed(next_d);
+                }
+                KeyCode::Character('r') | KeyCode::Character('R') => {
+                    let cur_p: EuvRaytracePreset = active_preset.get_untracked();
+                    let next_stats: Option<RaytraceStats> = rt_key.try_borrow_mut().ok().map(
+                        |mut guard: RefMut<'_, RaytraceViewportRuntime>| guard.select_preset(cur_p),
+                    );
+                    if let Some(st) = next_stats {
+                        let _: bool = active_stats.set_if_changed(st);
+                        scene_key.with_write(
+                            |tree: &mut SceneTree| {
+                                tree.mark_dirty(canvas_node, DIRTY_PAINT);
+                                notify_frame_needed();
+                            },
+                            (),
+                        );
+                    }
+                }
+                KeyCode::Character('f') | KeyCode::Character('F') => {
+                    let next_fs: bool = !active_fs.get_untracked();
+                    let _: bool = active_fs.set_if_changed(next_fs);
+                }
+                _ => {}
+            }
+        });
+        let frame_node: NodeId = EuvGameViewportFrame::new(stage_canvas, base_tokens)
+            .aspect_ratio(aspect_val)
+            .min_height(min_h_val)
+            .fullscreen_sig(active_fs)
+            .title(stage_title)
+            .style(opt_style)
+            .mount();
+        let rt_sync: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
+        let scene_sync: SceneHandle = ctx.get_scene().clone();
+        let prev_preset_cell: Cell<EuvRaytracePreset> = Cell::new(init_preset);
+        let prev_mode_cell: Cell<RtIntegratorMode> = Cell::new(init_mode);
+        let prev_denoise_cell: Cell<bool> = Cell::new(init_denoise);
+        let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let p: EuvRaytracePreset = active_preset.get();
+                let m: RtIntegratorMode = active_mode.get();
+                let d: bool = active_denoiser.get();
+                let preset_changed: bool = prev_preset_cell.replace(p) != p;
+                let mode_changed: bool = prev_mode_cell.replace(m) != m;
+                let denoise_changed: bool = prev_denoise_cell.replace(d) != d;
+                if !preset_changed && !mode_changed && !denoise_changed {
+                    return;
+                }
+                let next_stats: Option<RaytraceStats> = rt_sync.try_borrow_mut().ok().map(
+                    |mut guard: RefMut<'_, RaytraceViewportRuntime>| {
+                        if mode_changed || denoise_changed {
+                            let _: RaytraceStats = guard.apply_mode_and_denoiser(m, d);
+                        }
+                        if preset_changed {
+                            guard.select_preset(p)
+                        } else {
+                            guard.get_session().get_stats()
+                        }
+                    },
+                );
+                if let Some(st) = next_stats {
+                    let _: bool = active_stats.set_if_changed(st);
+                    scene_sync.with_write(
+                        |tree: &mut SceneTree| {
+                            tree.mark_dirty(canvas_node, DIRTY_PAINT);
+                            notify_frame_needed();
+                        },
+                        (),
+                    );
+                }
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(frame_node, sync_scope);
+            },
+            (),
+        );
+        frame_node
+    }
+}
