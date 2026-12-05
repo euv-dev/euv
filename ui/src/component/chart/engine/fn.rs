@@ -2347,6 +2347,7 @@ fn render_cartesian_subplots(
         symbol_overlay: RefCell::new(initial_symbol_overlay),
         annotation_overlay: RefCell::new(initial_overlay),
         series_polylines: RefCell::new(Vec::new()),
+        series_symbol_rects: RefCell::new(Vec::new()),
         mark_area_rects: RefCell::new(Vec::new()),
         deferred_annotations: RefCell::new(Vec::new()),
     };
@@ -2483,6 +2484,23 @@ fn render_cartesian_subplots(
         display_list.push(DrawCommand::PopClip);
     }
     flush_deferred_cartesian_annotations(&overlays, frame);
+    for sub in subplot_bundles.iter() {
+        let bundle: CartesianAxesBundle<'_> = CartesianAxesBundle {
+            x_axes: sub.x_axes.as_slice(),
+            x_scales: sub.x_scales.as_slice(),
+            y_axes: sub.y_axes.as_slice(),
+            y_scales: sub.y_scales.as_slice(),
+            show_border: sub.show_border,
+        };
+        render_cartesian_axes_lines_and_ticks(
+            display_list,
+            sub.plot_rect,
+            (sub.left_axis_w, sub.right_axis_w),
+            input.visible_viewport,
+            &bundle,
+            frame.get_tokens(),
+        );
+    }
     let CartesianOverlayBuffers {
         symbol_overlay,
         annotation_overlay,
@@ -2500,7 +2518,7 @@ fn render_cartesian_subplots(
             y_scales: sub.y_scales.as_slice(),
             show_border: sub.show_border,
         };
-        render_cartesian_axes_foreground(
+        render_cartesian_axes_labels_foreground(
             display_list,
             sub.plot_rect,
             (

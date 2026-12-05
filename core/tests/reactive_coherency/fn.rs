@@ -565,14 +565,11 @@ fn lingering_dirty_paint_bit_not_in_queue_still_repaints_pixels_when_marked_dirt
 
 #[test]
 fn idle_signal_mutation_triggers_registered_frame_wakeup_hook() {
-    static WAKEUP_TEST_LOCK: Mutex<()> = Mutex::new(());
     static WAKEUP_TEST_CALLS: AtomicUsize = AtomicUsize::new(0);
     fn on_test_frame_wakeup() {
         let _: usize = WAKEUP_TEST_CALLS.fetch_add(1, Ordering::SeqCst);
     }
-    let _guard: MutexGuard<'_, ()> = WAKEUP_TEST_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let _guard: MutexGuard<'static, ()> = super::super::idle_settle::r#fn::lock_idle_settle_tests();
     reset_reactive_runtime();
     WAKEUP_TEST_CALLS.store(0, Ordering::SeqCst);
     let mut app: App = make_software_app(160, 100);

@@ -562,7 +562,7 @@ impl NiagaraSystem3D {
                 ]
             };
             let (emissive_scale, roughness_val): (f32, f32) = if boost_val > 0.35 {
-                (boost_val * (1.35 + alpha_norm * 1.65), 0.55)
+                (boost_val * (0.68 + alpha_norm * 0.56), 0.52)
             } else {
                 (0.26 * alpha_norm, 0.96)
             };

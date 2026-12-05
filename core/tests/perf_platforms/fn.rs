@@ -206,16 +206,9 @@ fn windows_and_linux_native_gpu_and_idle_sleep_contracts() {
     assert!(linux_impl.contains("fn present_direct_gpu_batch"));
 }
 
-fn lock_perf_idle_tests() -> MutexGuard<'static, ()> {
-    static IDLE_SETTLE_TEST_LOCK: Mutex<()> = Mutex::new(());
-    IDLE_SETTLE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned: PoisonError<MutexGuard<'static, ()>>| poisoned.into_inner())
-}
-
 #[test]
 fn qa_round1_static_idle_with_fps_hud_enters_true_zero_render_sleep() {
-    let _guard: MutexGuard<'static, ()> = lock_perf_idle_tests();
+    let _guard: MutexGuard<'static, ()> = super::super::idle_settle::r#fn::lock_idle_settle_tests();
     reset_reactive_runtime();
     let _: bool = take_frame_needed();
     let mut win: WindowConfig = WindowConfig::default();
@@ -378,7 +371,7 @@ fn qa_round1_incremental_glyph_and_image_atlas_submission_dirty_tracking() {
 
 #[test]
 fn static_scene_idle_settle_timer_paints_idle_badge_then_parks_at_zero_work() {
-    let _guard: MutexGuard<'static, ()> = lock_perf_idle_tests();
+    let _guard: MutexGuard<'static, ()> = super::super::idle_settle::r#fn::lock_idle_settle_tests();
     reset_reactive_runtime();
     let _: bool = take_frame_needed();
     let mut win_cfg: WindowConfig = WindowConfig::default();

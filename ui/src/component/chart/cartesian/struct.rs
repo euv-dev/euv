@@ -50,6 +50,8 @@ pub(crate) struct CartesianOverlayBuffers {
     pub(crate) annotation_overlay: RefCell<DisplayList>,
     /// Plotted screen-space polylines across all Cartesian series for annotation overlap avoidance.
     pub(crate) series_polylines: RefCell<Vec<Vec<Point>>>,
+    /// Plotted screen-space symbol bounding boxes across all Cartesian series for annotation overlap avoidance.
+    pub(crate) series_symbol_rects: RefCell<Vec<Rect>>,
     /// Plotted `MarkArea` rectangles for `MarkPoint` and `MarkLine` badge avoidance.
     pub(crate) mark_area_rects: RefCell<Vec<Rect>>,
     /// Deferred annotation batches evaluated after every sibling series has recorded its geometry.
@@ -143,4 +145,21 @@ pub(crate) struct PlannedAxisLabel {
     /// Horizontal text alignment.
     #[get(type(copy))]
     pub(crate) align: TextAlign,
+}
+
+/// Bundled Cartesian series curves, mark lines, symbols, and mark areas avoided during annotation pill placement.
+#[derive(Clone, Copy, Data, Debug)]
+pub(crate) struct AnnotationObstacles<'a> {
+    /// Plotted screen-space polylines across all Cartesian series.
+    #[get(type(copy))]
+    pub(crate) series_polylines: &'a [Vec<Point>],
+    /// Precomputed screen-space `MarkLine` segments across all deferred annotations.
+    #[get(type(copy))]
+    pub(crate) mark_line_polylines: &'a [Vec<Point>],
+    /// Plotted screen-space symbol bounding boxes across all Cartesian series.
+    #[get(type(copy))]
+    pub(crate) series_symbol_rects: &'a [Rect],
+    /// Plotted `MarkArea` rectangles across all Cartesian series.
+    #[get(type(copy))]
+    pub(crate) mark_area_rects: &'a [Rect],
 }

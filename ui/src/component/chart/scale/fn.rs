@@ -245,16 +245,25 @@ pub fn build_axis_scale(
                 }
             }
             let step: f32 = compute_nice_step(hi - lo, split_count);
-            let nice_min: f32 = if axis.min_opt().is_some() {
+            let mut nice_min: f32 = if axis.min_opt().is_some() {
                 lo
             } else {
                 (lo / step).floor() * step
             };
-            let nice_max: f32 = if axis.max_opt().is_some() {
+            let mut nice_max: f32 = if axis.max_opt().is_some() {
                 hi
             } else {
                 (hi / step).ceil() * step
             };
+            if !anchor_zero {
+                if axis.min_opt().is_none() && (lo - nice_min).abs() < step * 0.25 && nice_min > 0.0
+                {
+                    nice_min = (nice_min - step).max(0.0);
+                }
+                if axis.max_opt().is_none() && (nice_max - hi).abs() < step * 0.25 {
+                    nice_max += step;
+                }
+            }
             let span: f32 = (nice_max - nice_min).max(step);
             let mut ticks: Vec<f32> = Vec::new();
             let mut labels: Vec<String> = Vec::new();

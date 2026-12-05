@@ -2212,6 +2212,151 @@ pub(crate) fn resolve_geo_regions(geo: &EuvChartGeo) -> Vec<EuvChartGeoRegion> {
     regions
 }
 
+/// Tests whether `sample_point` lies strictly inside a closed 2D polygon ring using the even-odd ray-casting rule.
+///
+/// # Arguments
+///
+/// - `Point` - Screen-space query coordinate.
+/// - `&[Point]` - Ordered vertices of the closed polygon ring.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `sample_point` falls inside `polygon`.
+#[must_use]
+fn point_in_geo_polygon(sample_point: Point, polygon: &[Point]) -> bool {
+    let vertex_count: usize = polygon.len();
+    if vertex_count < 3 {
+        return false;
+    }
+    let query_x: f32 = sample_point.get_x();
+    let query_y: f32 = sample_point.get_y();
+    let mut inside: bool = false;
+    let mut prev_idx: usize = vertex_count - 1;
+    for curr_idx in 0..vertex_count {
+        let curr_pt: Point = polygon[curr_idx];
+        let prev_pt: Point = polygon[prev_idx];
+        let curr_y: f32 = curr_pt.get_y();
+        let prev_y: f32 = prev_pt.get_y();
+        if (curr_y > query_y) != (prev_y > query_y) {
+            let denom: f32 = prev_y - curr_y;
+            if denom.abs() > 1e-6 {
+                let intersect_x: f32 = curr_pt.get_x()
+                    + (query_y - curr_y) * (prev_pt.get_x() - curr_pt.get_x()) / denom;
+                if query_x < intersect_x {
+                    inside = !inside;
+                }
+            }
+        }
+        prev_idx = curr_idx;
+    }
+    inside
+}
+
+/// Tests whether `sample_point` falls inside any ring of a region's projected screen-space polygons.
+///
+/// # Arguments
+///
+/// - `Point` - Screen-space query coordinate.
+/// - `&[Vec<Point>]` - Projected polygon rings belonging to one geographic region.
+///
+/// # Returns
+///
+/// - `bool` - `true` when any ring contains `sample_point`.
+#[must_use]
+fn point_in_any_geo_polygon(sample_point: Point, polygons: &[Vec<Point>]) -> bool {
+    polygons
+        .iter()
+        .any(|ring: &Vec<Point>| point_in_geo_polygon(sample_point, ring.as_slice()))
+}
+
+/// Samples the actual topmost rendered opaque background color behind `sample_point` on the GeoMap.
+///
+/// # Arguments
+///
+/// - `Point` - Screen-space query coordinate.
+/// - `&[(Vec<Point>, Color)]` - All painted region polygons and their opaque composited fills in paint order.
+/// - `Color` - Opaque composited ocean backdrop color.
+///
+/// # Returns
+///
+/// - `Color` - Effective opaque surface color directly behind `sample_point`.
+#[must_use]
+fn sample_geo_rendered_bg(
+    sample_point: Point,
+    drawn_polygons: &[(Vec<Point>, Color)],
+    ocean_effective: Color,
+) -> Color {
+    for (ring, fill_color) in drawn_polygons.iter().rev() {
+        if point_in_geo_polygon(sample_point, ring.as_slice()) {
+            return *fill_color;
+        }
+    }
+    ocean_effective
+}
+
+/// Returns five representative sample points (center plus inset corners) inside a GeoMap region label rectangle.
+///
+/// # Arguments
+///
+/// - `Rect` - Candidate or final region label rectangle.
+///
+/// # Returns
+///
+/// - `[Point; 5]` - `[center, top_left, top_right, bottom_left, bottom_right]` sample coordinates.
+#[must_use]
+fn geo_label_sample_points(label_rect: Rect) -> [Point; 5] {
+    let center_x: f32 = label_rect.get_x() + label_rect.get_width() * 0.5;
+    let center_y: f32 = label_rect.get_y() + label_rect.get_height() * 0.5;
+    let inset_x: f32 = 1.0_f32.min(label_rect.get_width() * 0.25);
+    let inset_y: f32 = 1.0_f32.min(label_rect.get_height() * 0.25);
+    let left_x: f32 = label_rect.get_x() + inset_x;
+    let right_x: f32 = label_rect.right() - inset_x;
+    let top_y: f32 = label_rect.get_y() + inset_y;
+    let bottom_y: f32 = label_rect.bottom() - inset_y;
+    [
+        Point::new(center_x, center_y),
+        Point::new(left_x, top_y),
+        Point::new(right_x, top_y),
+        Point::new(left_x, bottom_y),
+        Point::new(right_x, bottom_y),
+    ]
+}
+
+/// Resolves the highest-contrast text ink (`#09090B` vs `#FFFFFF`) and worst-case WCAG 2.1 contrast ratio across the actual rendered pixels behind `label_rect`.
+///
+/// # Arguments
+///
+/// - `Rect` - Candidate or final placed region label rectangle.
+/// - `&[(Vec<Point>, Color)]` - Painted region polygons and opaque fills in paint order.
+/// - `Color` - Opaque composited ocean backdrop color.
+///
+/// # Returns
+///
+/// - `(Color, f32)` - Selected ink color and its minimum WCAG contrast ratio across all five label sample points.
+#[must_use]
+fn resolve_geo_label_contrast(
+    label_rect: Rect,
+    drawn_polygons: &[(Vec<Point>, Color)],
+    ocean_effective: Color,
+) -> (Color, f32) {
+    let dark_ink: Color = Color::hex(0x09090B);
+    let light_ink: Color = Color::hex(0xFFFFFF);
+    let samples: [Point; 5] = geo_label_sample_points(label_rect);
+    let mut worst_dark: f32 = f32::INFINITY;
+    let mut worst_light: f32 = f32::INFINITY;
+    for &sample_point in samples.iter() {
+        let actual_bg: Color =
+            sample_geo_rendered_bg(sample_point, drawn_polygons, ocean_effective);
+        worst_dark = worst_dark.min(contrast_ratio(dark_ink, actual_bg));
+        worst_light = worst_light.min(contrast_ratio(light_ink, actual_bg));
+    }
+    if worst_dark >= worst_light {
+        (dark_ink, worst_dark)
+    } else {
+        (light_ink, worst_light)
+    }
+}
+
 /// Projects a `(longitude, latitude)` degree pair through `proj` onto logical screen pixels.
 ///
 /// # Arguments
@@ -2330,7 +2475,9 @@ pub(crate) fn render_geo_system(
     }
     let fallback_land: Color = theme_palette.get_secondary();
     let border_col: Color = theme_palette.get_card();
-    let mut region_labels: Vec<(Point, String, Color)> = Vec::new();
+    let ocean_effective: Color = blend_over(ocean_bg, border_col);
+    let mut drawn_polygons: Vec<(Vec<Point>, Color)> = Vec::new();
+    let mut region_labels: Vec<(Point, String, Vec<Vec<Point>>)> = Vec::new();
     for (r_i, reg) in regions.iter().enumerate() {
         let lookup: Option<&(f32, Option<Color>, usize, String)> = region_values
             .get(&reg.get_name().to_ascii_lowercase())
@@ -2343,9 +2490,11 @@ pub(crate) fn render_geo_system(
             }),
             None => fallback_land,
         };
+        let fill_effective: Color = blend_over(fill, ocean_effective);
         let mut sum_x: f32 = 0.0;
         let mut sum_y: f32 = 0.0;
         let mut total_pts: usize = 0;
+        let mut own_rings: Vec<Vec<Point>> = Vec::with_capacity(reg.get_polygons().len());
         for ring in reg.get_polygons().iter() {
             let pts: Vec<Point> = ring
                 .iter()
@@ -2358,6 +2507,8 @@ pub(crate) fn render_geo_system(
             }
             draw_polygon_fill(display_list, &pts, fill);
             draw_polygon_stroke(display_list, &pts, border_col, border_w);
+            drawn_polygons.push((pts.clone(), fill_effective));
+            own_rings.push(pts);
         }
         let anchor: Point = if let Some((lon, lat)) = reg.label_center_opt() {
             project_geo_point(proj, lon, lat)
@@ -2370,7 +2521,7 @@ pub(crate) fn render_geo_system(
             )
         };
         if show_map_labels && vp_w >= 200.0 && !reg.get_code().is_empty() {
-            region_labels.push((anchor, reg.get_code().clone(), contrast_ink_for(fill)));
+            region_labels.push((anchor, reg.get_code().clone(), own_rings));
         }
         if let Some(&(tex_v, _, s_i, ref s_name)) = lookup {
             hits.push(EuvChartDatumHit::point_hit(
@@ -2675,8 +2826,24 @@ pub(crate) fn render_geo_system(
             _ => {}
         }
     }
-    let region_offsets: [(f32, f32); 17] = [
+    let region_offsets: [(f32, f32); 33] = [
         (0.0, 0.0),
+        (0.0, 4.0),
+        (0.0, -4.0),
+        (-5.0, 0.0),
+        (5.0, 0.0),
+        (-5.0, 4.0),
+        (5.0, 4.0),
+        (-5.0, -4.0),
+        (5.0, -4.0),
+        (0.0, 8.0),
+        (0.0, -8.0),
+        (-9.0, 0.0),
+        (9.0, 0.0),
+        (-8.0, 6.0),
+        (8.0, 6.0),
+        (-8.0, -6.0),
+        (8.0, -6.0),
         (0.0, 12.0),
         (0.0, -12.0),
         (-14.0, 0.0),
@@ -2694,11 +2861,11 @@ pub(crate) fn render_geo_system(
         (-20.0, -16.0),
         (20.0, -16.0),
     ];
-    for (anchor, code, ink) in region_labels.into_iter() {
+    for (anchor, code, own_rings) in region_labels.into_iter() {
         let sz: Size = measure_chart_text_size(&code, 8.5, FontWeight::SemiBold);
         let max_rx: f32 = (plot.right() - 2.0 - sz.get_width()).max(plot.get_x() + 2.0);
         let max_ry: f32 = (plot.bottom() - 2.0 - sz.get_height()).max(plot.get_y() + 2.0);
-        let mut best_region_rect: Option<(Rect, usize)> = None;
+        let mut best_region_choice: Option<(Rect, usize, Color, f32)> = None;
         for &(off_x, off_y) in region_offsets.iter() {
             let cand: Rect = Rect::new(
                 (anchor.get_x() + off_x - sz.get_width() * 0.5).clamp(plot.get_x() + 2.0, max_rx),
@@ -2713,16 +2880,54 @@ pub(crate) fn render_geo_system(
                 continue;
             }
             let arc_hits: usize = rect_polylines_hit_count(cand, &geo_arc_polylines, 2.5);
-            if best_region_rect.is_none_or(|(_, prev_hits): (Rect, usize)| arc_hits < prev_hits) {
-                best_region_rect = Some((cand, arc_hits));
-                if arc_hits == 0 {
+            let (cand_ink, worst_cr): (Color, f32) =
+                resolve_geo_label_contrast(cand, drawn_polygons.as_slice(), ocean_effective);
+            let samples: [Point; 5] = geo_label_sample_points(cand);
+            let center_in_own: bool = point_in_any_geo_polygon(samples[0], own_rings.as_slice());
+            let all_in_own: bool = samples.iter().all(|&sample_point: &Point| {
+                point_in_any_geo_polygon(sample_point, own_rings.as_slice())
+            });
+            let contrast_miss: usize = usize::from(worst_cr < 4.5);
+            let center_miss: usize = usize::from(!center_in_own);
+            let corners_miss: usize = usize::from(!all_in_own);
+            let score: usize = arc_hits
+                .saturating_mul(1000)
+                .saturating_add(contrast_miss.saturating_mul(200))
+                .saturating_add(center_miss.saturating_mul(40))
+                .saturating_add(corners_miss.saturating_mul(16));
+            if best_region_choice
+                .is_none_or(|(_, prev_score, _, _): (Rect, usize, Color, f32)| score < prev_score)
+            {
+                best_region_choice = Some((cand, score, cand_ink, worst_cr));
+                if score == 0 {
                     break;
                 }
             }
         }
-        if let Some((best_rect, _)) = best_region_rect
+        if let Some((best_rect, _, best_ink, best_cr)) = best_region_choice
             && frame.try_claim_label(best_rect, plot, 2.0)
         {
+            let final_ink: Color = if best_cr < 4.5 {
+                let halo_rect: Rect = Rect::new(
+                    (best_rect.get_x() - 2.0).max(plot.get_x() + 1.0),
+                    (best_rect.get_y() - 1.0).max(plot.get_y() + 1.0),
+                    (best_rect.get_width() + 4.0).min(
+                        plot.right() - 1.0 - (best_rect.get_x() - 2.0).max(plot.get_x() + 1.0),
+                    ),
+                    (best_rect.get_height() + 2.0).min(
+                        plot.bottom() - 1.0 - (best_rect.get_y() - 1.0).max(plot.get_y() + 1.0),
+                    ),
+                );
+                display_list.push(DrawCommand::FillRoundedRect {
+                    rect: halo_rect,
+                    color: border_col.multiply_alpha(0.92),
+                    radius: CornerRadius::all(3.0),
+                    border: Border::default(),
+                });
+                theme_palette.get_foreground()
+            } else {
+                best_ink
+            };
             draw_label(
                 display_list,
                 best_rect,
@@ -2730,7 +2935,7 @@ pub(crate) fn render_geo_system(
                 8.5,
                 FontWeight::SemiBold,
                 TextAlign::Center,
-                ink,
+                final_ink,
             );
         }
     }

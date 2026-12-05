@@ -1,6 +1,6 @@
 use super::*;
 
-fn lock_idle_settle_tests() -> MutexGuard<'static, ()> {
+pub(crate) fn lock_idle_settle_tests() -> MutexGuard<'static, ()> {
     static IDLE_SETTLE_TEST_LOCK: Mutex<()> = Mutex::new(());
     IDLE_SETTLE_TEST_LOCK
         .lock()

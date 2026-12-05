@@ -4182,4 +4182,91 @@ fn game3d_gpu_scene_pass_emits_niagara_particles_and_reverse_framing_clears_hud(
         cam_dist > 10.2,
         "reverse chase camera must stay pulled back clear of HUD (dist={cam_dist:.2}m)"
     );
+    for switch_case in 0..2_usize {
+        if switch_case == 0 {
+            let _: bool = world.set_hero_vehicle_style(HeroVehicleStyle::ShelbyCobra);
+            if (world.get_world_revision() & 1) == 0 {
+                world.bump_world_revision();
+            }
+        } else {
+            assert!(world.reset_player_vehicle());
+            if (world.get_world_revision() & 1) != 0 {
+                world.bump_world_revision();
+            }
+        }
+        world.get_mut_niagara().clear();
+        for _ in 0..24_usize {
+            world.step_simulation(1.0 / 60.0, &boost_input, &actions);
+        }
+        assert!(
+            world.get_niagara().get_active_count() > 0,
+            "boost must emit Niagara particles regardless of world_revision parity (case={switch_case}, rev={})",
+            world.get_world_revision()
+        );
+        snapshots.commit(World3DSnapshot::capture(
+            &world,
+            100 + (switch_case as u64) * 50,
+            false,
+            Vec::new(),
+            Vec::new(),
+        ));
+        world.build_gpu_scene_pass_into(
+            &snapshots,
+            1.0,
+            (1280, 720),
+            &quality,
+            (&mesh_buf, mesh_ranges.as_slice()),
+            &mut pass,
+        );
+        let parity_boost_batch: Option<GpuWorld3dMeshRange> = pass
+            .get_draw_batches()
+            .iter()
+            .copied()
+            .find(|batch: &GpuWorld3dMeshRange| {
+                batch.get_vertex_start() == particle_vert_start
+                    && batch.get_vertex_count() == particle_vert_count
+            });
+        assert!(
+            parity_boost_batch
+                .is_some_and(|batch: GpuWorld3dMeshRange| batch.get_instance_count() > 0),
+            "boost must emit GPU particle instances on odd/even world_revision (case={switch_case})"
+        );
+        world.get_mut_niagara().clear();
+        for _ in 0..24_usize {
+            world.step_simulation(1.0 / 60.0, &drift_input, &actions);
+        }
+        assert!(
+            world.get_niagara().get_active_count() > 0,
+            "drift must emit Niagara smoke regardless of world_revision parity (case={switch_case}, rev={})",
+            world.get_world_revision()
+        );
+        snapshots.commit(World3DSnapshot::capture(
+            &world,
+            125 + (switch_case as u64) * 50,
+            false,
+            Vec::new(),
+            Vec::new(),
+        ));
+        world.build_gpu_scene_pass_into(
+            &snapshots,
+            1.0,
+            (1280, 720),
+            &quality,
+            (&mesh_buf, mesh_ranges.as_slice()),
+            &mut pass,
+        );
+        let parity_drift_batch: Option<GpuWorld3dMeshRange> = pass
+            .get_draw_batches()
+            .iter()
+            .copied()
+            .find(|batch: &GpuWorld3dMeshRange| {
+                batch.get_vertex_start() == particle_vert_start
+                    && batch.get_vertex_count() == particle_vert_count
+            });
+        assert!(
+            parity_drift_batch
+                .is_some_and(|batch: GpuWorld3dMeshRange| batch.get_instance_count() > 0),
+            "drift must emit GPU smoke instances on odd/even world_revision (case={switch_case})"
+        );
+    }
 }

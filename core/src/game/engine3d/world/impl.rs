@@ -1285,6 +1285,7 @@ impl Default for World3D {
             dynamic_bvh_refits: 0,
             dynamic_bvh_rebuilds: 0,
             world_revision: 1,
+            sim_tick: 0,
             dynamic_tris_scratch: Vec::new(),
             chunk_size: 64.0,
             player_vehicle_index: None,
@@ -5016,13 +5017,13 @@ impl World3D {
             0.0,
         )));
         cfg.set_velocity_spread(3.8 + intensity * 2.5);
-        cfg.set_start_color(Color::rgba(255, 232, 130, 255));
-        cfg.set_end_color(Color::rgba(255, 92, 24, 90));
+        cfg.set_start_color(Color::rgba(255, 196, 36, 255));
+        cfg.set_end_color(Color::rgba(255, 72, 0, 80));
         cfg.set_start_size_m(0.12);
         cfg.set_end_size_m(0.03);
         cfg.set_min_lifetime(0.22);
         cfg.set_max_lifetime(0.55);
-        cfg.set_emissive_boost(2.6);
+        cfg.set_emissive_boost(1.75);
         self.get_mut_niagara().emit_burst(burst, &cfg);
     }
 
@@ -5076,27 +5077,38 @@ impl World3D {
     /// - `Vec3` - Player vehicle world position.
     /// - `Vec3` - Unit forward heading vector.
     /// - `Vec3` - Unit right lateral vector.
-    fn emit_boost_flame(&mut self, car_origin: Vec3, car_fwd: Vec3, car_right: Vec3) {
-        if self.get_niagara().get_active_count() >= 52 {
+    /// - `Vec3` - Current player vehicle world velocity in meters per second.
+    fn emit_boost_flame(
+        &mut self,
+        car_origin: Vec3,
+        car_fwd: Vec3,
+        car_right: Vec3,
+        car_vel: Vec3,
+    ) {
+        if self.get_niagara().get_active_count() >= 64 {
             return;
         }
         let exhaust_center: Vec3 = car_origin
             .sub(car_fwd.scale(2.35))
             .add(Vec3::new(0.0, 0.44, 0.0));
+        let base_jet_vel: Vec3 = car_vel
+            .scale(0.65)
+            .add(car_fwd.scale(-8.5))
+            .add(Vec3::new(0.0, 0.35, 0.0));
         for side in [-0.46_f32, 0.46_f32] {
             let pipe_pos: Vec3 = exhaust_center.add(car_right.scale(side));
             let mut flame_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
             flame_cfg.set_origin(pipe_pos);
-            flame_cfg.set_base_velocity(car_fwd.scale(-10.5).add(Vec3::new(0.0, 0.65, 0.0)));
-            flame_cfg.set_velocity_spread(1.1);
-            flame_cfg.set_start_color(Color::rgba(120, 225, 255, 245));
-            flame_cfg.set_end_color(Color::rgba(255, 118, 28, 70));
-            flame_cfg.set_start_size_m(0.18);
+            flame_cfg.set_base_velocity(base_jet_vel);
+            flame_cfg.set_velocity_spread(0.85);
+            flame_cfg.set_start_color(Color::rgba(0, 178, 255, 245));
+            flame_cfg.set_end_color(Color::rgba(255, 88, 0, 75));
+            flame_cfg.set_start_size_m(0.17);
             flame_cfg.set_end_size_m(0.05);
-            flame_cfg.set_min_lifetime(0.14);
-            flame_cfg.set_max_lifetime(0.30);
-            flame_cfg.set_emissive_boost(2.8);
-            self.get_mut_niagara().emit_burst(1, &flame_cfg);
+            flame_cfg.set_min_lifetime(0.10);
+            flame_cfg.set_max_lifetime(0.22);
+            flame_cfg.set_emissive_boost(1.65);
+            self.get_mut_niagara().emit_burst(2, &flame_cfg);
         }
     }
 
@@ -5476,6 +5488,8 @@ impl World3D {
             return;
         }
         self.set_world_time_secs(self.get_world_time_secs() + dt);
+        let sim_tick: u64 = self.get_sim_tick().wrapping_add(1);
+        self.set_sim_tick(sim_tick);
         let kb_steer: f32 = if actions.is_active(GameAction::MoveRight, input) {
             1.0
         } else {
@@ -6145,12 +6159,12 @@ impl World3D {
                         tail_light.set_radius(8.5);
                     }
                 }
-                if phys.get_boost_active() && (self.get_world_revision() & 1) == 0 {
-                    self.emit_boost_flame(car_pos, car_fwd, car_right);
+                if phys.get_boost_active() && (sim_tick & 1) == 0 {
+                    self.emit_boost_flame(car_pos, car_fwd, car_right, phys.get_vel());
                 }
                 if phys.get_drift_active()
                     && phys.get_drift_slip_angle().abs() > 0.12
-                    && (self.get_world_revision() & 1) == 0
+                    && (sim_tick & 1) == 0
                 {
                     self.emit_drift_smoke(
                         car_pos,
@@ -6160,7 +6174,7 @@ impl World3D {
                     );
                 } else if throttle.abs() > 0.25
                     && !phys.get_boost_active()
-                    && (self.get_world_revision() & 3) == 0
+                    && (sim_tick & 3) == 0
                     && self.get_niagara().get_active_count() < 24
                 {
                     let exhaust_pos: Vec3 = car_pos
@@ -6315,7 +6329,7 @@ impl World3D {
             }
         }
         if self.get_atmosphere_preset() == 1
-            && (self.get_world_revision() & 1) == 0
+            && (sim_tick & 1) == 0
             && self.get_niagara().get_active_count() < RAINY_NIGHT_MAX_PARTICLES
         {
             let cam_pos: Vec3 = self.get_camera().get_position();

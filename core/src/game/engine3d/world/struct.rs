@@ -262,6 +262,9 @@ pub struct World3D {
     /// Monotonic revision incremented only when 3D world transforms, camera, or lighting change (isolated from HUD dirtiness).
     #[get(type(copy))]
     pub(crate) world_revision: u64,
+    /// Monotonic simulation step counter incremented once per `step_simulation` call for parity-invariant particle emission.
+    #[get(type(copy))]
+    pub(crate) sim_tick: u64,
     /// Reusable scratch buffer holding transformed dynamic caster triangles during incremental BVH refits.
     #[get(skip)]
     #[get_mut(skip)]

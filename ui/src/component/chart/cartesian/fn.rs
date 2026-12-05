@@ -545,56 +545,52 @@ pub(crate) fn plan_cartesian_axes_labels(
     planned
 }
 
-/// Renders foreground Cartesian axis lines, ticks, surface-backed pinned Y-axis strips, and pre-planned non-overlapping axis labels strictly AFTER all series geometry.
+/// Renders Cartesian X-axis lines/ticks, optional plot border, and non-scrolled Y-axis lines/ticks BEFORE foreground symbol overlays.
 ///
 /// # Arguments
 ///
 /// - `&mut DisplayList` - Target draw command buffer.
 /// - `Rect` - Active plot rectangle.
-/// - `((f32, f32), (f32, f32))` - Nested tuple `((subplot_top, subplot_bottom), (left_axis_w, right_axis_w))`.
-/// - `Rect` - Visible horizontal viewport in canvas coordinates used to pin Y-axis strips during scroll.
+/// - `(f32, f32)` - Left and right Y-axis gutter widths.
+/// - `Rect` - Visible horizontal viewport in canvas coordinates.
 /// - `&CartesianAxesBundle<'_>` - Configured axes and computed scales.
-/// - `&[PlannedAxisLabel]` - Pre-planned collision-free tick and axis-name labels.
-/// - `(ThemeTokens, Color)` - Active UI theme tokens and resolved opaque backing card color.
-pub(crate) fn render_cartesian_axes_foreground(
+/// - `ThemeTokens` - Active UI theme tokens.
+pub(crate) fn render_cartesian_axes_lines_and_ticks(
     display_list: &mut DisplayList,
     plot: Rect,
-    subplot_metrics: ((f32, f32), (f32, f32)),
+    axis_widths: (f32, f32),
     visible_viewport: Rect,
     bundle: &CartesianAxesBundle<'_>,
-    planned_labels: &[PlannedAxisLabel],
-    theme_style: (ThemeTokens, Color),
+    tokens: ThemeTokens,
 ) {
-    let ((subplot_top, _subplot_bottom), axis_widths): ((f32, f32), (f32, f32)) = subplot_metrics;
     let (left_axis_w, right_axis_w): (f32, f32) = axis_widths;
-    let (tokens, backing_bg): (ThemeTokens, Color) = theme_style;
-    let theme_palette: ThemePalette = tokens.get_palette();
-    let axis_col: Color = theme_palette.get_border();
-    let label_col: Color = theme_palette.get_muted_foreground();
-    let x0: f32 = plot.get_x();
-    let y0: f32 = plot.get_y();
-    let x1: f32 = x0 + plot.get_width();
-    let y1: f32 = y0 + plot.get_height();
+    let axis_col: Color = tokens.get_palette().get_border();
+    let plot_x0: f32 = plot.get_x();
+    let plot_y0: f32 = plot.get_y();
+    let plot_x1: f32 = plot_x0 + plot.get_width();
+    let plot_y1: f32 = plot_y0 + plot.get_height();
     let vis_left_axis_x: f32 =
-        (visible_viewport.get_x() + left_axis_w).clamp(x0, (x1 - 24.0).max(x0));
+        (visible_viewport.get_x() + left_axis_w).clamp(plot_x0, (plot_x1 - 24.0).max(plot_x0));
     let vis_right_axis_x: f32 =
-        (visible_viewport.right() - right_axis_w).clamp((x0 + 24.0).min(x1), x1);
-    let left_scrolled: bool = vis_left_axis_x > x0 + 0.5;
-    let right_scrolled: bool = vis_right_axis_x < x1 - 0.5;
+        (visible_viewport.right() - right_axis_w).clamp((plot_x0 + 24.0).min(plot_x1), plot_x1);
+    let left_scrolled: bool = vis_left_axis_x > plot_x0 + 0.5;
+    let right_scrolled: bool = vis_right_axis_x < plot_x1 - 0.5;
     let vis_plot_clip: Rect =
-        compute_visible_plot_clip(plot, visible_viewport, bundle.y_axes, y0, axis_widths);
+        compute_visible_plot_clip(plot, visible_viewport, bundle.y_axes, plot_y0, axis_widths);
     let vis_x0: f32 = vis_plot_clip.get_x();
     let vis_x1: f32 = vis_plot_clip.right();
-    for (idx, (x_axis, x_scale)) in bundle.x_axes.iter().zip(bundle.x_scales.iter()).enumerate() {
-        let side: EuvChartPosition = x_axis.position_opt().unwrap_or(if idx == 0 {
+    for (axis_idx, (x_axis, x_scale)) in
+        bundle.x_axes.iter().zip(bundle.x_scales.iter()).enumerate()
+    {
+        let side: EuvChartPosition = x_axis.position_opt().unwrap_or(if axis_idx == 0 {
             EuvChartPosition::Bottom
         } else {
             EuvChartPosition::Top
         });
         let axis_y: f32 = if side == EuvChartPosition::Top {
-            y0
+            plot_y0
         } else {
-            y1
+            plot_y1
         };
         if x_axis.get_show_axis_line() && vis_x1 > vis_x0 {
             display_list.push(DrawCommand::Line {
@@ -610,14 +606,14 @@ pub(crate) fn render_cartesian_axes_foreground(
             } else {
                 CARTESIAN_TICK_LEN
             };
-            for &tv in x_scale.get_ticks().iter() {
-                let px: f32 = x_scale.map_x(tv, plot);
-                if px < vis_x0 - 1.0 || px > vis_x1 + 1.0 {
+            for &tick_val in x_scale.get_ticks().iter() {
+                let tick_x: f32 = x_scale.map_x(tick_val, plot);
+                if tick_x < vis_x0 - 1.0 || tick_x > vis_x1 + 1.0 {
                     continue;
                 }
                 display_list.push(DrawCommand::Line {
-                    from: Point::new(px, axis_y),
-                    to: Point::new(px, axis_y + tick_dy),
+                    from: Point::new(tick_x, axis_y),
+                    to: Point::new(tick_x, axis_y + tick_dy),
                     color: axis_col,
                     width: 1.0,
                 });
@@ -632,25 +628,117 @@ pub(crate) fn render_cartesian_axes_foreground(
             border: Border::new(1.0, axis_col),
         });
     }
-    for (idx, (y_axis, y_scale)) in bundle.y_axes.iter().zip(bundle.y_scales.iter()).enumerate() {
-        let side: EuvChartPosition = y_axis.position_opt().unwrap_or(if idx == 0 {
+    for (axis_idx, (y_axis, y_scale)) in
+        bundle.y_axes.iter().zip(bundle.y_scales.iter()).enumerate()
+    {
+        let side: EuvChartPosition = y_axis.position_opt().unwrap_or(if axis_idx == 0 {
             EuvChartPosition::Left
         } else {
             EuvChartPosition::Right
         });
-        let axis_x: f32 = if side == EuvChartPosition::Right {
-            if right_scrolled { vis_right_axis_x } else { x1 }
-        } else if left_scrolled {
-            vis_left_axis_x
+        let is_scrolled_side: bool = if side == EuvChartPosition::Right {
+            right_scrolled
         } else {
-            x0
+            left_scrolled
+        };
+        if is_scrolled_side {
+            continue;
+        }
+        let axis_x: f32 = if side == EuvChartPosition::Right {
+            plot_x1
+        } else {
+            plot_x0
+        };
+        if y_axis.get_show_axis_line() {
+            display_list.push(DrawCommand::Line {
+                from: Point::new(axis_x, plot_y0),
+                to: Point::new(axis_x, plot_y1),
+                color: axis_col,
+                width: 1.0,
+            });
+        }
+        if y_axis.get_show_axis_tick() {
+            let tick_dx: f32 = if side == EuvChartPosition::Right {
+                CARTESIAN_TICK_LEN
+            } else {
+                -CARTESIAN_TICK_LEN
+            };
+            for &tick_val in y_scale.get_ticks().iter() {
+                let tick_y: f32 = y_scale.map_y(tick_val, plot);
+                display_list.push(DrawCommand::Line {
+                    from: Point::new(axis_x, tick_y),
+                    to: Point::new(axis_x + tick_dx, tick_y),
+                    color: axis_col,
+                    width: 1.0,
+                });
+            }
+        }
+    }
+}
+
+/// Renders horizontally-scrolled pinned Y-axis gutter masks/lines and all pre-planned axis labels at the highest foreground Z-order.
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Target draw command buffer.
+/// - `Rect` - Active plot rectangle.
+/// - `((f32, f32), (f32, f32))` - `((subplot_top, subplot_bottom), (left_axis_width, right_axis_width))`.
+/// - `Rect` - Visible horizontal viewport in canvas coordinates used to pin Y-axis strips during scroll.
+/// - `&CartesianAxesBundle<'_>` - Configured axes and computed scales.
+/// - `&[PlannedAxisLabel]` - Pre-planned collision-free tick and axis-name labels.
+/// - `(ThemeTokens, Color)` - Active UI theme tokens and resolved opaque backing card color.
+pub(crate) fn render_cartesian_axes_labels_foreground(
+    display_list: &mut DisplayList,
+    plot: Rect,
+    subplot_metrics: ((f32, f32), (f32, f32)),
+    visible_viewport: Rect,
+    bundle: &CartesianAxesBundle<'_>,
+    planned_labels: &[PlannedAxisLabel],
+    theme_style: (ThemeTokens, Color),
+) {
+    let ((subplot_top, _subplot_bottom), axis_widths): ((f32, f32), (f32, f32)) = subplot_metrics;
+    let (left_axis_w, right_axis_w): (f32, f32) = axis_widths;
+    let (tokens, backing_bg): (ThemeTokens, Color) = theme_style;
+    let theme_palette: ThemePalette = tokens.get_palette();
+    let axis_col: Color = theme_palette.get_border();
+    let label_col: Color = theme_palette.get_muted_foreground();
+    let plot_x0: f32 = plot.get_x();
+    let plot_y0: f32 = plot.get_y();
+    let plot_x1: f32 = plot_x0 + plot.get_width();
+    let plot_y1: f32 = plot_y0 + plot.get_height();
+    let vis_left_axis_x: f32 =
+        (visible_viewport.get_x() + left_axis_w).clamp(plot_x0, (plot_x1 - 24.0).max(plot_x0));
+    let vis_right_axis_x: f32 =
+        (visible_viewport.right() - right_axis_w).clamp((plot_x0 + 24.0).min(plot_x1), plot_x1);
+    let left_scrolled: bool = vis_left_axis_x > plot_x0 + 0.5;
+    let right_scrolled: bool = vis_right_axis_x < plot_x1 - 0.5;
+    for (axis_idx, (y_axis, y_scale)) in
+        bundle.y_axes.iter().zip(bundle.y_scales.iter()).enumerate()
+    {
+        let side: EuvChartPosition = y_axis.position_opt().unwrap_or(if axis_idx == 0 {
+            EuvChartPosition::Left
+        } else {
+            EuvChartPosition::Right
+        });
+        let is_scrolled_side: bool = if side == EuvChartPosition::Right {
+            right_scrolled
+        } else {
+            left_scrolled
+        };
+        if !is_scrolled_side {
+            continue;
+        }
+        let axis_x: f32 = if side == EuvChartPosition::Right {
+            vis_right_axis_x
+        } else {
+            vis_left_axis_x
         };
         let corner_clearance: f32 = tokens.get_geometry().get_radius_lg().max(6.0);
-        let strip_top: f32 = (y0 - 28.0).max(subplot_top.max(visible_viewport.get_y()));
-        let strip_bot: f32 =
-            (y1 + 28.0).min((visible_viewport.bottom() - corner_clearance).max(strip_top + 16.0));
+        let strip_top: f32 = (plot_y0 - 28.0).max(subplot_top.max(visible_viewport.get_y()));
+        let strip_bot: f32 = (plot_y1 + 28.0)
+            .min((visible_viewport.bottom() - corner_clearance).max(strip_top + 16.0));
         let strip_h: f32 = (strip_bot - strip_top).max(16.0);
-        if side == EuvChartPosition::Right && right_scrolled {
+        if side == EuvChartPosition::Right {
             let strip_w: f32 = (visible_viewport.right() - axis_x).max(right_axis_w);
             display_list.push(DrawCommand::FillRoundedRect {
                 rect: Rect::new(axis_x, strip_top, strip_w, strip_h),
@@ -658,7 +746,7 @@ pub(crate) fn render_cartesian_axes_foreground(
                 radius: CornerRadius::all(0.0),
                 border: Border::default(),
             });
-        } else if side != EuvChartPosition::Right && left_scrolled {
+        } else {
             let strip_x: f32 = visible_viewport.get_x().min(axis_x - left_axis_w);
             let strip_w: f32 = (axis_x - strip_x).max(left_axis_w);
             display_list.push(DrawCommand::FillRoundedRect {
@@ -670,8 +758,8 @@ pub(crate) fn render_cartesian_axes_foreground(
         }
         if y_axis.get_show_axis_line() {
             display_list.push(DrawCommand::Line {
-                from: Point::new(axis_x, y0),
-                to: Point::new(axis_x, y1),
+                from: Point::new(axis_x, plot_y0),
+                to: Point::new(axis_x, plot_y1),
                 color: axis_col,
                 width: 1.0,
             });
@@ -682,11 +770,11 @@ pub(crate) fn render_cartesian_axes_foreground(
             } else {
                 -CARTESIAN_TICK_LEN
             };
-            for &tv in y_scale.get_ticks().iter() {
-                let py: f32 = y_scale.map_y(tv, plot);
+            for &tick_val in y_scale.get_ticks().iter() {
+                let tick_y: f32 = y_scale.map_y(tick_val, plot);
                 display_list.push(DrawCommand::Line {
-                    from: Point::new(axis_x, py),
-                    to: Point::new(axis_x + tick_dx, py),
+                    from: Point::new(axis_x, tick_y),
+                    to: Point::new(axis_x + tick_dx, tick_y),
                     color: axis_col,
                     width: 1.0,
                 });
@@ -966,6 +1054,21 @@ pub(crate) fn render_line_series(
             let sym_clip: Rect = padded_clip
                 .intersect(ctx.get_symbol_clip())
                 .unwrap_or(vis_c);
+            let sym_radius: f32 = line.get_symbol_size() + 1.5;
+            if let Ok(mut sym_rects) = ctx
+                .get_overlays()
+                .get_series_symbol_rects()
+                .try_borrow_mut()
+            {
+                for rp in run.iter() {
+                    sym_rects.push(Rect::new(
+                        rp.top.get_x() - sym_radius,
+                        rp.top.get_y() - sym_radius,
+                        sym_radius * 2.0,
+                        sym_radius * 2.0,
+                    ));
+                }
+            }
             sym_dl.push(DrawCommand::PushClip(sym_clip));
             for rp in run.iter() {
                 draw_symbol(
@@ -1530,6 +1633,19 @@ pub(crate) fn render_scatter_series(
             fill.multiply_alpha(0.86),
             halo,
         );
+        if let Ok(mut sym_rects) = ctx
+            .get_overlays()
+            .get_series_symbol_rects()
+            .try_borrow_mut()
+        {
+            let sym_radius: f32 = red_val + 1.5;
+            sym_rects.push(Rect::new(
+                center.get_x() - sym_radius,
+                center.get_y() - sym_radius,
+                sym_radius * 2.0,
+                sym_radius * 2.0,
+            ));
+        }
         if scatter.get_show_labels() && !sample_point.get_label().is_empty() {
             let raw_lbl: &str = sample_point.get_label().as_str();
             let sz: Size = measure_chart_text_size(raw_lbl, 9.5, FontWeight::Medium);
@@ -2757,7 +2873,7 @@ pub(crate) fn render_cartesian_annotations(
     }
 }
 
-/// Picks and claims the highest-scoring clamped pill rectangle avoiding plotted series polylines, `MarkArea` boxes, and optional extra obstacles.
+/// Picks and claims the highest-scoring clamped pill rectangle avoiding plotted series curves, mark lines, series symbols, `MarkArea` boxes, and optional extra obstacles.
 ///
 /// # Arguments
 ///
@@ -2765,8 +2881,7 @@ pub(crate) fn render_cartesian_annotations(
 /// - `&[Point]` - Priority-ordered candidate top-left origins.
 /// - `Size` - Measured pill size in logical pixels.
 /// - `Rect` - Containment clip rectangle for clamping.
-/// - `&[Vec<Point>]` - Recorded screen-space series polylines to avoid crossing.
-/// - `&[Rect]` - Recorded `MarkArea` rectangles to avoid overlapping.
+/// - `AnnotationObstacles<'_>` - Recorded screen-space series curves, mark lines, symbols, and mark areas to avoid.
 /// - `Option<Rect>` - Optional extra obstacle (such as a `MarkPoint` pin silhouette).
 ///
 /// # Returns
@@ -2778,8 +2893,7 @@ fn place_annotation_pill_avoiding_curves(
     origins: &[Point],
     pill_sz: Size,
     pill_clip: Rect,
-    series_polylines: &[Vec<Point>],
-    mark_area_rects: &[Rect],
+    obstacles: AnnotationObstacles<'_>,
     extra_obstacle: Option<Rect>,
 ) -> Option<Rect> {
     let min_x: f32 = pill_clip.get_x();
@@ -2795,20 +2909,31 @@ fn place_annotation_pill_avoiding_curves(
             pill_sz.get_height(),
         );
         if let Some(obs) = extra_obstacle
-            && rect_overlaps_rect(cand, obs, 1.0)
+            && rect_overlaps_rect(cand, obs, 2.0)
         {
             continue;
         }
         if !frame.can_claim_label(cand, pill_clip, 2.0) {
             continue;
         }
-        let curve_hits: usize = rect_polylines_hit_count(cand, series_polylines, 2.5);
-        let area_hits: usize = mark_area_rects
+        let curve_hits: usize =
+            rect_polylines_hit_count(cand, obstacles.get_series_polylines(), 4.5);
+        let mark_line_hits: usize =
+            rect_polylines_hit_count(cand, obstacles.get_mark_line_polylines(), 4.5);
+        let symbol_hits: usize = obstacles
+            .get_series_symbol_rects()
             .iter()
-            .filter(|&&area_rect: &&Rect| rect_overlaps_rect(cand, area_rect, 2.0))
+            .filter(|&&sym_rect: &&Rect| rect_overlaps_rect(cand, sym_rect, 4.0))
+            .count();
+        let area_hits: usize = obstacles
+            .get_mark_area_rects()
+            .iter()
+            .filter(|&&area_rect: &&Rect| rect_overlaps_rect(cand, area_rect, 3.0))
             .count();
         let penalty: usize = curve_hits
-            .saturating_mul(16)
+            .saturating_mul(32)
+            .saturating_add(mark_line_hits.saturating_mul(24))
+            .saturating_add(symbol_hits.saturating_mul(20))
             .saturating_add(area_hits.saturating_mul(5));
         if best_choice.is_none_or(|(_, prev_pen): (Rect, usize)| penalty < prev_pen) {
             best_choice = Some((cand, penalty));
@@ -2825,7 +2950,7 @@ fn place_annotation_pill_avoiding_curves(
     frame.try_place_label_clamped(origins, pill_sz, pill_clip, 2.0)
 }
 
-/// Flushes all deferred Cartesian `MarkPoint`, `MarkLine`, and `MarkArea` label overlays using global series polyline and `MarkArea` collision avoidance.
+/// Flushes all deferred Cartesian `MarkPoint`, `MarkLine`, and `MarkArea` label overlays using global series curve, mark-line, symbol, and `MarkArea` collision avoidance.
 ///
 /// # Arguments
 ///
@@ -2847,11 +2972,50 @@ pub(crate) fn flush_deferred_cartesian_annotations(
     let Ok(polylines_guard) = overlays.get_series_polylines().try_borrow() else {
         return;
     };
+    let Ok(symbols_guard) = overlays.get_series_symbol_rects().try_borrow() else {
+        return;
+    };
     let Ok(areas_guard) = overlays.get_mark_area_rects().try_borrow() else {
         return;
     };
-    let series_polylines: &[Vec<Point>] = polylines_guard.as_slice();
-    let mark_area_rects: &[Rect] = areas_guard.as_slice();
+    let mut mark_line_polylines: Vec<Vec<Point>> = Vec::new();
+    for item in queued.iter() {
+        let plot: Rect = item.get_plot_rect();
+        let stats: Option<SampleExtrema> = compute_sample_extrema(item.get_samples().as_slice());
+        for mline in item.get_annotations().get_mark_lines().iter() {
+            match mline.get_kind() {
+                EuvChartMarkLineKind::XAxis(xv) => {
+                    let line_x: f32 = item.get_x_scale().map_x(xv, plot);
+                    mark_line_polylines.push(vec![
+                        Point::new(line_x, plot.get_y()),
+                        Point::new(line_x, plot.bottom()),
+                    ]);
+                }
+                other => {
+                    let yv_opt: Option<f32> = match other {
+                        EuvChartMarkLineKind::Average => stats.map(|ext: SampleExtrema| ext.mean_y),
+                        EuvChartMarkLineKind::Min => stats.map(|ext: SampleExtrema| ext.min_pt.1),
+                        EuvChartMarkLineKind::Max => stats.map(|ext: SampleExtrema| ext.max_pt.1),
+                        EuvChartMarkLineKind::YAxis(axis_val) => Some(axis_val),
+                        EuvChartMarkLineKind::XAxis(_) => None,
+                    };
+                    if let Some(yv) = yv_opt {
+                        let line_y: f32 = item.get_y_scale().map_y(yv, plot);
+                        mark_line_polylines.push(vec![
+                            Point::new(plot.get_x(), line_y),
+                            Point::new(plot.right(), line_y),
+                        ]);
+                    }
+                }
+            }
+        }
+    }
+    let obstacles: AnnotationObstacles<'_> = AnnotationObstacles {
+        series_polylines: polylines_guard.as_slice(),
+        mark_line_polylines: mark_line_polylines.as_slice(),
+        series_symbol_rects: symbols_guard.as_slice(),
+        mark_area_rects: areas_guard.as_slice(),
+    };
     let target_dl: &mut DisplayList = &mut overlay_dl;
     let halo: Color = frame.get_tokens().get_palette().get_card();
     for item in queued.iter() {
@@ -2913,65 +3077,64 @@ pub(crate) fn flush_deferred_cartesian_annotations(
                     format!("{} {}", mpt.get_name(), format_chart_number(dy, ""))
                 };
                 let pill_sz: Size = measure_pill_badge_size(txt.as_str());
-                let pw: f32 = pill_sz.get_width();
-                let ph: f32 = pill_sz.get_height();
+                let pill_w: f32 = pill_sz.get_width();
+                let pill_h: f32 = pill_sz.get_height();
                 let pin_h: f32 = pin_size * 2.3;
-                let origins: [Point; 20] = [
-                    Point::new(anchor.get_x() - pw * 0.5, anchor.get_y() - pin_h - ph - 3.0),
-                    Point::new(
-                        anchor.get_x() - pin_size - 6.0 - pw,
-                        anchor.get_y() - pin_h - ph * 0.5,
-                    ),
-                    Point::new(
-                        anchor.get_x() + pin_size + 6.0,
-                        anchor.get_y() - pin_h - ph * 0.5,
-                    ),
-                    Point::new(anchor.get_x() - pw * 0.5, anchor.get_y() + 6.0),
-                    Point::new(
-                        anchor.get_x() - pin_size - 6.0 - pw,
-                        anchor.get_y() - ph * 0.5,
-                    ),
-                    Point::new(anchor.get_x() + pin_size + 6.0, anchor.get_y() - ph * 0.5),
-                    Point::new(
-                        anchor.get_x() - pw * 0.5,
-                        anchor.get_y() - pin_h - ph - 14.0,
-                    ),
-                    Point::new(anchor.get_x() - pw * 0.5, anchor.get_y() + 18.0),
-                    Point::new(anchor.get_x() - pw - 8.0, anchor.get_y() + 10.0),
-                    Point::new(anchor.get_x() + 8.0, anchor.get_y() + 10.0),
-                    Point::new(
-                        anchor.get_x() - pin_size - 16.0 - pw,
-                        anchor.get_y() - pin_h - ph - 4.0,
-                    ),
-                    Point::new(
-                        anchor.get_x() + pin_size + 16.0,
-                        anchor.get_y() - pin_h - ph - 4.0,
-                    ),
-                    Point::new(anchor.get_x() - pw * 0.5, anchor.get_y() + 30.0),
-                    Point::new(
-                        anchor.get_x() - pw * 0.5,
-                        anchor.get_y() - pin_h - ph - 26.0,
-                    ),
-                    Point::new(anchor.get_x() - pw - 14.0, anchor.get_y() + 24.0),
-                    Point::new(anchor.get_x() + 14.0, anchor.get_y() + 24.0),
-                    Point::new(
-                        anchor.get_x() - pw - 22.0,
-                        anchor.get_y() - pin_h - ph - 14.0,
-                    ),
-                    Point::new(anchor.get_x() - pw - 28.0, anchor.get_y() + 16.0),
-                    Point::new(anchor.get_x() - pw * 0.5, anchor.get_y() + 42.0),
-                    Point::new(
-                        anchor.get_x() - pw * 0.5,
-                        anchor.get_y() - pin_h - ph - 38.0,
-                    ),
+                let x_shifts: [f32; 7] = [
+                    0.0,
+                    -pill_w * 0.45,
+                    pill_w * 0.45,
+                    -pill_w * 0.9,
+                    pill_w * 0.9,
+                    -pill_w * 1.35,
+                    pill_w * 1.35,
                 ];
+                let y_offsets: [f32; 8] = [
+                    -pin_h - pill_h - 5.0,
+                    -pin_h - pill_h * 0.5,
+                    -pin_h - pill_h - 15.0,
+                    -pin_h - pill_h - 27.0,
+                    -pill_h * 0.5,
+                    8.0,
+                    18.0,
+                    30.0,
+                ];
+                let mut origins: Vec<Point> =
+                    Vec::with_capacity(x_shifts.len() * y_offsets.len() + 6);
+                origins.push(Point::new(
+                    anchor.get_x() - pill_w * 0.5,
+                    anchor.get_y() - pin_h - pill_h - 5.0,
+                ));
+                origins.push(Point::new(
+                    anchor.get_x() - pin_size - 6.0 - pill_w,
+                    anchor.get_y() - pin_h - pill_h * 0.5,
+                ));
+                origins.push(Point::new(
+                    anchor.get_x() + pin_size + 6.0,
+                    anchor.get_y() - pin_h - pill_h * 0.5,
+                ));
+                origins.push(Point::new(
+                    anchor.get_x() - pin_size - 6.0 - pill_w,
+                    anchor.get_y() - pill_h * 0.5,
+                ));
+                origins.push(Point::new(
+                    anchor.get_x() + pin_size + 6.0,
+                    anchor.get_y() - pill_h * 0.5,
+                ));
+                for &y_off in y_offsets.iter() {
+                    for &x_shift in x_shifts.iter() {
+                        origins.push(Point::new(
+                            anchor.get_x() - pill_w * 0.5 + x_shift,
+                            anchor.get_y() + y_off,
+                        ));
+                    }
+                }
                 if let Some(pill_rect) = place_annotation_pill_avoiding_curves(
                     frame,
-                    &origins,
+                    origins.as_slice(),
                     pill_sz,
                     pill_clip,
-                    series_polylines,
-                    mark_area_rects,
+                    obstacles,
                     Some(pin_obs),
                 ) {
                     draw_pill_badge_in_rect(target_dl, pill_rect, txt.as_str(), col);
@@ -2982,12 +3145,12 @@ pub(crate) fn flush_deferred_cartesian_annotations(
             let col: Color = mline.color_opt().unwrap_or(series_color);
             match mline.get_kind() {
                 EuvChartMarkLineKind::XAxis(xv) => {
-                    let px: f32 = item.get_x_scale().map_x(xv, plot);
+                    let line_x: f32 = item.get_x_scale().map_x(xv, plot);
                     if mline.get_dashed() {
                         draw_dashed_line(
                             target_dl,
-                            Point::new(px, plot.get_y()),
-                            Point::new(px, plot.get_y() + plot.get_height()),
+                            Point::new(line_x, plot.get_y()),
+                            Point::new(line_x, plot.get_y() + plot.get_height()),
                             col,
                             1.4,
                             DRAW_DASH_LEN,
@@ -2995,8 +3158,8 @@ pub(crate) fn flush_deferred_cartesian_annotations(
                         );
                     } else {
                         target_dl.push(DrawCommand::Line {
-                            from: Point::new(px, plot.get_y()),
-                            to: Point::new(px, plot.get_y() + plot.get_height()),
+                            from: Point::new(line_x, plot.get_y()),
+                            to: Point::new(line_x, plot.get_y() + plot.get_height()),
                             color: col,
                             width: 1.4,
                         });
@@ -3007,24 +3170,18 @@ pub(crate) fn flush_deferred_cartesian_annotations(
                         mline.get_name().clone()
                     };
                     let pill_sz: Size = measure_pill_badge_size(txt.as_str());
-                    let origins: [Point; 5] = [
-                        Point::new(px - pill_sz.get_width() * 0.5, plot.get_y() + 2.0),
-                        Point::new(px + 4.0, plot.get_y() + 20.0),
-                        Point::new(px - pill_sz.get_width() - 4.0, plot.get_y() + 20.0),
-                        Point::new(px + 4.0, plot.bottom() - pill_sz.get_height() - 6.0),
-                        Point::new(
-                            px - pill_sz.get_width() - 4.0,
-                            plot.bottom() - pill_sz.get_height() - 6.0,
-                        ),
+                    let pill_w: f32 = pill_sz.get_width();
+                    let pill_h: f32 = pill_sz.get_height();
+                    let origins: [Point; 6] = [
+                        Point::new(line_x + 5.5, plot.get_y() + 4.0),
+                        Point::new(line_x - pill_w - 5.5, plot.get_y() + 4.0),
+                        Point::new(line_x + 5.5, plot.get_y() + 22.0),
+                        Point::new(line_x - pill_w - 5.5, plot.get_y() + 22.0),
+                        Point::new(line_x + 5.5, plot.bottom() - pill_h - 6.0),
+                        Point::new(line_x - pill_w - 5.5, plot.bottom() - pill_h - 6.0),
                     ];
                     if let Some(pill_rect) = place_annotation_pill_avoiding_curves(
-                        frame,
-                        &origins,
-                        pill_sz,
-                        pill_clip,
-                        series_polylines,
-                        mark_area_rects,
-                        None,
+                        frame, &origins, pill_sz, pill_clip, obstacles, None,
                     ) {
                         draw_pill_badge_in_rect(target_dl, pill_rect, txt.as_str(), col);
                     }
@@ -3038,12 +3195,12 @@ pub(crate) fn flush_deferred_cartesian_annotations(
                         EuvChartMarkLineKind::XAxis(_) => None,
                     };
                     if let Some(yv) = yv_opt {
-                        let py: f32 = item.get_y_scale().map_y(yv, plot);
+                        let line_y: f32 = item.get_y_scale().map_y(yv, plot);
                         if mline.get_dashed() {
                             draw_dashed_line(
                                 target_dl,
-                                Point::new(plot.get_x(), py),
-                                Point::new(plot.get_x() + plot.get_width(), py),
+                                Point::new(plot.get_x(), line_y),
+                                Point::new(plot.get_x() + plot.get_width(), line_y),
                                 col,
                                 1.4,
                                 DRAW_DASH_LEN,
@@ -3051,8 +3208,8 @@ pub(crate) fn flush_deferred_cartesian_annotations(
                             );
                         } else {
                             target_dl.push(DrawCommand::Line {
-                                from: Point::new(plot.get_x(), py),
-                                to: Point::new(plot.get_x() + plot.get_width(), py),
+                                from: Point::new(plot.get_x(), line_y),
+                                to: Point::new(plot.get_x() + plot.get_width(), line_y),
                                 color: col,
                                 width: 1.4,
                             });
@@ -3066,37 +3223,33 @@ pub(crate) fn flush_deferred_cartesian_annotations(
                         let free_w: f32 =
                             (vis_clip.get_width() - pill_sz.get_width() - 8.0).max(0.0);
                         let lx_edge: f32 = vis_clip.get_x() + 4.0;
-                        let rx_edge: f32 = lx_edge + free_w;
-                        let q1_x: f32 = lx_edge + free_w * 0.22;
-                        let q3_x: f32 = lx_edge + free_w * 0.78;
-                        let cx_mid: f32 = lx_edge + free_w * 0.5;
-                        let above_y: f32 = py - pill_sz.get_height() - 3.0;
-                        let below_y: f32 = py + 4.0;
-                        let high_y: f32 = above_y - 12.0;
-                        let low_y: f32 = below_y + 12.0;
-                        let origins: [Point; 14] = [
-                            Point::new(rx_edge, above_y),
-                            Point::new(rx_edge, below_y),
-                            Point::new(lx_edge, above_y),
-                            Point::new(lx_edge, below_y),
-                            Point::new(q1_x, above_y),
-                            Point::new(q1_x, below_y),
-                            Point::new(q3_x, above_y),
-                            Point::new(q3_x, below_y),
-                            Point::new(cx_mid, above_y),
-                            Point::new(cx_mid, below_y),
-                            Point::new(lx_edge, high_y),
-                            Point::new(rx_edge, high_y),
-                            Point::new(lx_edge, low_y),
-                            Point::new(rx_edge, low_y),
+                        let above_y: f32 = line_y - pill_sz.get_height() - 5.0;
+                        let below_y: f32 = line_y + 5.5;
+                        let x_fracs: [f32; 13] = [
+                            1.0, 0.0, 0.92, 0.08, 0.84, 0.16, 0.76, 0.24, 0.68, 0.32, 0.60, 0.40,
+                            0.50,
                         ];
+                        let y_bands: [f32; 6] = [
+                            above_y,
+                            below_y,
+                            above_y - 9.0,
+                            below_y + 9.0,
+                            above_y - 19.0,
+                            below_y + 19.0,
+                        ];
+                        let mut origins: Vec<Point> =
+                            Vec::with_capacity(x_fracs.len() * y_bands.len());
+                        for &band_y in y_bands.iter() {
+                            for &x_frac in x_fracs.iter() {
+                                origins.push(Point::new(lx_edge + free_w * x_frac, band_y));
+                            }
+                        }
                         if let Some(pill_rect) = place_annotation_pill_avoiding_curves(
                             frame,
-                            &origins,
+                            origins.as_slice(),
                             pill_sz,
                             pill_clip,
-                            series_polylines,
-                            mark_area_rects,
+                            obstacles,
                             None,
                         ) {
                             draw_pill_badge_in_rect(target_dl, pill_rect, txt.as_str(), col);

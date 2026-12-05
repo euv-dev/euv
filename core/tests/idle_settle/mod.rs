@@ -1,3 +1,3 @@
-mod r#fn;
+pub(crate) mod r#fn;
 
 use super::*;
