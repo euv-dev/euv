@@ -217,8 +217,11 @@ pub(crate) struct DynamicRayInstance {
 /// Complete open-world 3D scene graph with mesh instancing library, chunk streaming, and BVH acceleration.
 #[derive(Clone, Data, Debug)]
 pub struct World3D {
-    /// Shared LOD mesh asset library referenced by `SceneObject3D::mesh_id`.
-    pub(crate) mesh_library: Vec<MeshLodChain>,
+    /// Shared copy-on-write LOD mesh asset library referenced by `SceneObject3D::mesh_id` (`O(1)` `Arc::clone` on world clone).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) mesh_library: Arc<Vec<MeshLodChain>>,
     /// All world objects partitioned into open-world chunks.
     pub(crate) objects: Vec<SceneObject3D>,
     /// Active 3D perspective camera.
@@ -227,15 +230,21 @@ pub struct World3D {
     /// Active directional sun/sky lighting.
     #[get(type(copy))]
     pub(crate) sun: DirectionalLight3D,
-    /// Flat BVH built over static world-space ray-trace casters (rebuilt only on static geometry edits).
-    pub(crate) bvh: Bvh3D,
-    /// Separate flat BVH over moving/dynamic ray-trace casters supporting O(N) incremental bottom-up refits.
-    pub(crate) dynamic_bvh: Bvh3D,
-    /// Lazily constructed local-space BVH4/BVH8 cache indexed by `mesh_id` for zero-rebuild object-space dynamic raytracing.
+    /// Shared copy-on-write flat BVH built over static world-space ray-trace casters (`O(1)` `Arc::clone` on world clone, flat zero-indirection `&Bvh3D` during raytracing).
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) mesh_local_bvhs: Vec<Option<Bvh3D>>,
+    pub(crate) bvh: Arc<Bvh3D>,
+    /// Shared copy-on-write flat BVH over moving/dynamic ray-trace casters (`O(1)` `Arc::clone` on world clone, unique zero-alloc in-place refit via `Arc::make_mut`).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) dynamic_bvh: Arc<Bvh3D>,
+    /// Lazily constructed shared local-space BVH4/BVH8 cache indexed by `mesh_id` for zero-rebuild object-space dynamic raytracing.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) mesh_local_bvhs: Arc<Vec<Option<Bvh3D>>>,
     /// Active object-space dynamic raytracing instances updated via inverse interpolated `Mat4` without BVH rebuilds.
     #[get(skip)]
     #[get_mut(skip)]
