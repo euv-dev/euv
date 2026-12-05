@@ -11,7 +11,7 @@ pub const TERMINAL_DEFAULT_CELL_WIDTH: f32 = 8.0;
 pub const TERMINAL_DEFAULT_CELL_HEIGHT: f32 = 16.0;
 
 /// Default vertical pixel delta per terminal SGR mouse scroll wheel tick.
-pub const TERMINAL_WHEEL_SCROLL_STEP_PX: f32 = 40.0;
+pub const TERMINAL_WHEEL_SCROLL_STEP_PX: f32 = 48.0;
 
 /// ANSI sequence enabling the terminal alternate screen buffer.
 pub const TERMINAL_SEQ_ENTER_ALT_SCREEN: &str = "\x1b[?1049h";

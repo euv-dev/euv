@@ -6695,6 +6695,28 @@ pub fn wasm_docs_pointer_event(
     hash
 }
 
+/// Normalizes a browser wheel delta axis so fine precision trackpad increments remain 1:1 while large discrete mouse-wheel detents glide smoothly without jumping.
+///
+/// # Arguments
+///
+/// - `f32` - Raw browser wheel delta in CSS pixels.
+///
+/// # Returns
+///
+/// - `f32` - Calibrated scroll delta in logical pixels.
+#[cfg(target_arch = "wasm32")]
+fn web_docs_normalize_wheel_axis(delta: f32) -> f32 {
+    if !delta.is_finite() || delta == 0.0 {
+        return 0.0;
+    }
+    let abs_val: f32 = delta.abs();
+    if abs_val < 24.0 {
+        return delta;
+    }
+    let scaled: f32 = (24.0 + (abs_val - 24.0) * 0.42).min(96.0);
+    scaled.copysign(delta)
+}
+
 /// Coalesces a browser wheel scroll delta into the rAF-drained scroll accumulator for the running WebAssembly documentation viewer.
 ///
 /// # Arguments
@@ -6707,12 +6729,14 @@ pub fn wasm_docs_pointer_event(
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_scroll(dx: f32, dy: f32) -> u64 {
+    let norm_dx: f32 = web_docs_normalize_wheel_axis(dx);
+    let norm_dy: f32 = web_docs_normalize_wheel_axis(dy);
     WEB_DOCS_PENDING_SCROLL.with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| {
         let next: (f32, f32, f32, f32) = match cell.get() {
             Some((prev_x, prev_y, prev_dx, prev_dy)) => {
-                (prev_x, prev_y, prev_dx + dx, prev_dy + dy)
+                (prev_x, prev_y, prev_dx + norm_dx, prev_dy + norm_dy)
             }
-            None => (f32::NAN, f32::NAN, dx, dy),
+            None => (f32::NAN, f32::NAN, norm_dx, norm_dy),
         };
         cell.set(Some(next));
     });
@@ -6734,10 +6758,12 @@ pub fn wasm_docs_scroll(dx: f32, dy: f32) -> u64 {
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_scroll_at(pos_x: f32, pos_y: f32, dx: f32, dy: f32) -> u64 {
+    let norm_dx: f32 = web_docs_normalize_wheel_axis(dx);
+    let norm_dy: f32 = web_docs_normalize_wheel_axis(dy);
     WEB_DOCS_PENDING_SCROLL.with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| {
         let next: (f32, f32, f32, f32) = match cell.get() {
-            Some((_, _, prev_dx, prev_dy)) => (pos_x, pos_y, prev_dx + dx, prev_dy + dy),
-            None => (pos_x, pos_y, dx, dy),
+            Some((_, _, prev_dx, prev_dy)) => (pos_x, pos_y, prev_dx + norm_dx, prev_dy + norm_dy),
+            None => (pos_x, pos_y, norm_dx, norm_dy),
         };
         cell.set(Some(next));
     });

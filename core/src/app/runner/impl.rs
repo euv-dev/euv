@@ -292,6 +292,7 @@ impl App {
             touch_vel_idle_secs: 0.0,
             scrollbar_dragging: false,
             scrollbar_drag_axis: SCROLLBAR_AXIS_NONE,
+            scrollbar_grab_offset: 0.0,
             text_selecting_node: None,
             text_select_anchor_char: 0,
             text_click_count: 0,
@@ -311,6 +312,7 @@ impl App {
             scroll_fling_pos: Point::default(),
             touch_scroll_target: None,
             smooth_scroll_pending: Point::default(),
+            smooth_scroll_velocity: Point::default(),
             smooth_scroll_pos: Point::default(),
             smooth_scroll_target: None,
             in_step_frame: false,
@@ -1032,8 +1034,8 @@ impl App {
         }
         let vel: Point = self.get_scroll_velocity();
         let smooth: Point = self.get_smooth_scroll_pending();
-        let scroll_moving: bool =
-            vel.get_x().hypot(vel.get_y()) > 1.5 || smooth.get_x().hypot(smooth.get_y()) > 0.05;
+        let scroll_moving: bool = vel.get_x().hypot(vel.get_y()) > 1.5
+            || smooth.get_x().hypot(smooth.get_y()) > SMOOTH_SCROLL_SETTLE_EPS;
         let has_text_select: bool = {
             let Self {
                 text_selecting_node,
@@ -1236,6 +1238,7 @@ impl App {
         self.set_scroll_velocity(Point::default());
         self.set_touch_scroll_target(None);
         self.set_smooth_scroll_pending(Point::default());
+        self.set_smooth_scroll_velocity(Point::default());
         self.set_smooth_scroll_target(None);
     }
 
@@ -1445,6 +1448,7 @@ impl App {
         }
         if smooth_action == 1 {
             self.set_smooth_scroll_pending(Point::default());
+            self.set_smooth_scroll_velocity(Point::default());
             self.set_smooth_scroll_target(None);
         } else if smooth_action == 2 {
             let reanchored_smooth: Option<NodeId> = self.get_scene().with_read(
@@ -1501,7 +1505,7 @@ impl App {
             return true;
         }
         let smooth: Point = self.get_smooth_scroll_pending();
-        if smooth.get_x().hypot(smooth.get_y()) > 0.05 {
+        if smooth.get_x().hypot(smooth.get_y()) > SMOOTH_SCROLL_SETTLE_EPS {
             return true;
         }
         self.get_scrollbar_dragging()
@@ -1725,6 +1729,7 @@ impl App {
         self.set_scroll_velocity(Point::default());
         self.set_touch_scroll_target(None);
         self.set_smooth_scroll_pending(Point::default());
+        self.set_smooth_scroll_velocity(Point::default());
         self.set_smooth_scroll_target(None);
         self.apply_ime_focus_state(None, Rect::default(), false);
         self.set_was_animating(false);
@@ -2499,7 +2504,7 @@ impl App {
             return true;
         }
         let smooth: Point = self.get_smooth_scroll_pending();
-        if smooth.get_x().hypot(smooth.get_y()) > 0.05 {
+        if smooth.get_x().hypot(smooth.get_y()) > SMOOTH_SCROLL_SETTLE_EPS {
             return true;
         }
         self.get_scene().with_read(
@@ -4634,9 +4639,11 @@ impl App {
         self.set_touch_vel_idle_secs(0.0);
         self.set_scrollbar_dragging(false);
         self.set_scrollbar_drag_axis(SCROLLBAR_AXIS_NONE);
+        self.set_scrollbar_grab_offset(0.0);
         self.set_text_selecting_node(None);
         self.set_touch_scroll_target(None);
         self.set_smooth_scroll_pending(Point::default());
+        self.set_smooth_scroll_velocity(Point::default());
         self.set_smooth_scroll_target(None);
         self.get_mut_input_state().get_mut_keys_down().clear();
         self.get_mut_input_state().get_mut_buttons_down().clear();
@@ -4693,6 +4700,7 @@ impl App {
             self.set_touch_vel_idle_secs(0.0);
             self.set_scrollbar_dragging(false);
             self.set_scrollbar_drag_axis(SCROLLBAR_AXIS_NONE);
+            self.set_scrollbar_grab_offset(0.0);
             self.set_text_selecting_node(None);
             self.cancel_pressed_node_with_event();
         } else {
@@ -4787,6 +4795,7 @@ impl App {
             self.set_touch_vel_idle_secs(0.0);
             self.set_scrollbar_dragging(false);
             self.set_scrollbar_drag_axis(SCROLLBAR_AXIS_NONE);
+            self.set_scrollbar_grab_offset(0.0);
             self.set_text_selecting_node(None);
             self.cancel_pressed_node_with_event();
         } else {
@@ -5282,7 +5291,79 @@ impl App {
         self.push_touch_vel_sample((safe_dt, accum.get_x(), accum.get_y()));
     }
 
-    /// Advances smooth exponential interpolation for discrete desktop/web mouse-wheel scrolling.
+    /// Advances one axis of critically-damped smooth scroll interpolation without overshoot.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Remaining scroll delta on this axis in logical pixels.
+    /// - `f32` - Current scroll velocity on this axis in logical pixels per second.
+    /// - `f32` - Clamped integration timestep in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32)` - Tuple of `(step_delta, next_velocity)`.
+    fn advance_smooth_scroll_axis(remaining: f32, velocity: f32, dt_secs: f32) -> (f32, f32) {
+        if remaining.abs() <= 1.0e-5 {
+            return (0.0, 0.0);
+        }
+        let omega: f32 = SMOOTH_SCROLL_SPRING_OMEGA;
+        let same_dir_vel: f32 = if remaining * velocity > 0.0 {
+            let max_v: f32 = omega * remaining.abs();
+            velocity.clamp(-max_v, max_v)
+        } else {
+            0.0
+        };
+        let decay: f32 = (-omega * dt_secs).exp();
+        let coeff: f32 = omega * remaining - same_dir_vel;
+        let next_remaining: f32 = (remaining + coeff * dt_secs) * decay;
+        let clamped_next: f32 = if remaining > 0.0 {
+            next_remaining.clamp(0.0, remaining)
+        } else {
+            next_remaining.clamp(remaining, 0.0)
+        };
+        let step: f32 = remaining - clamped_next;
+        let next_vel: f32 = (same_dir_vel + omega * coeff * dt_secs) * decay;
+        (step, next_vel)
+    }
+
+    /// Accumulates a discrete scroll delta into the critically-damped smooth-scroll queue while preserving same-direction momentum.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    /// - `Point` - Logical scroll delta `(dx, dy)` to enqueue.
+    /// - `Point` - Logical pointer anchor coordinate for scroll target resolution.
+    /// - `Option<NodeId>` - Optional locked scroll container target.
+    /// - `f32` - Per-axis maximum pending backlog magnitude in logical pixels.
+    fn enqueue_smooth_scroll(
+        &mut self,
+        delta: Point,
+        pos: Point,
+        locked: Option<NodeId>,
+        max_pending: f32,
+    ) {
+        let cur_pending: Point = self.get_smooth_scroll_pending();
+        let cur_vel: Point = self.get_smooth_scroll_velocity();
+        let (base_x, keep_vx): (f32, f32) = if cur_pending.get_x() * delta.get_x() < 0.0 {
+            (0.0, 0.0)
+        } else {
+            (cur_pending.get_x(), cur_vel.get_x())
+        };
+        let (base_y, keep_vy): (f32, f32) = if cur_pending.get_y() * delta.get_y() < 0.0 {
+            (0.0, 0.0)
+        } else {
+            (cur_pending.get_y(), cur_vel.get_y())
+        };
+        let limit: f32 = max_pending.max(SMOOTH_SCROLL_MAX_PENDING_DP);
+        let next_x: f32 = (base_x + delta.get_x()).clamp(-limit, limit);
+        let next_y: f32 = (base_y + delta.get_y()).clamp(-limit, limit);
+        self.set_smooth_scroll_pending(Point::new(next_x, next_y));
+        self.set_smooth_scroll_velocity(Point::new(keep_vx, keep_vy));
+        self.set_smooth_scroll_pos(pos);
+        self.set_smooth_scroll_target(locked);
+    }
+
+    /// Advances frame-rate-independent critically-damped interpolation for discrete wheel, scrollbar track-click, and keyboard scrolling.
     ///
     /// # Arguments
     ///
@@ -5295,6 +5376,12 @@ impl App {
         }
         let pending: Point = self.get_smooth_scroll_pending();
         let mag: f32 = pending.get_x().hypot(pending.get_y());
+        if mag <= 0.0 {
+            if self.get_smooth_scroll_velocity() != Point::default() {
+                self.set_smooth_scroll_velocity(Point::default());
+            }
+            return;
+        }
         let locked: Option<NodeId> = {
             let Self {
                 smooth_scroll_target,
@@ -5308,33 +5395,80 @@ impl App {
                 .with_read(|tree: &SceneTree| tree.is_node_interactive(tid), false);
             if !target_interactive {
                 self.set_smooth_scroll_pending(Point::default());
+                self.set_smooth_scroll_velocity(Point::default());
                 self.set_smooth_scroll_target(None);
                 return;
             }
         }
-        if mag <= 0.05 {
-            if mag > 0.0 {
-                let prev_ptr: Point = self.get_input_state().get_pointer_position();
-                let target_pos: Point = self.get_smooth_scroll_pos();
-                self.get_mut_input_state().set_pointer_position(target_pos);
-                let _: ScrollDispatchOutcome = self.handle_scroll_on_target(pending, locked);
-                self.get_mut_input_state().set_pointer_position(prev_ptr);
-                self.set_smooth_scroll_pending(Point::default());
-                self.set_smooth_scroll_target(None);
-            }
+        if mag <= SMOOTH_SCROLL_SETTLE_EPS {
+            let prev_ptr: Point = self.get_input_state().get_pointer_position();
+            let target_pos: Point = self.get_smooth_scroll_pos();
+            self.get_mut_input_state().set_pointer_position(target_pos);
+            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(pending, locked);
+            self.get_mut_input_state().set_pointer_position(prev_ptr);
+            self.set_smooth_scroll_pending(Point::default());
+            self.set_smooth_scroll_velocity(Point::default());
+            self.set_smooth_scroll_target(None);
             return;
         }
-        let frac: f32 = (1.0 - (-15.0 * dt_secs).exp()).clamp(0.001, 1.0);
-        let step_dx: f32 = pending.get_x() * frac;
-        let step_dy: f32 = pending.get_y() * frac;
+        if !dt_secs.is_finite() || dt_secs <= 0.0 {
+            return;
+        }
+        let nominal_dt: f32 = 1.0 / self.display_refresh_rate_hz().max(30.0);
+        let effective_dt: f32 = dt_secs.clamp(
+            RUNNER_MIN_FRAME_DT_SECS,
+            (nominal_dt * 1.5).min(SMOOTH_SCROLL_MAX_DT_SECS),
+        );
+        let vel: Point = self.get_smooth_scroll_velocity();
+        let (step_dx, next_vx): (f32, f32) =
+            Self::advance_smooth_scroll_axis(pending.get_x(), vel.get_x(), effective_dt);
+        let (step_dy, next_vy): (f32, f32) =
+            Self::advance_smooth_scroll_axis(pending.get_y(), vel.get_y(), effective_dt);
+        let next_rem_x: f32 = pending.get_x() - step_dx;
+        let next_rem_y: f32 = pending.get_y() - step_dy;
+        let mut settles_now: bool = next_rem_x.hypot(next_rem_y) <= SMOOTH_SCROLL_SETTLE_EPS;
+        let (mut eff_dx, mut eff_dy): (f32, f32) = if settles_now {
+            (pending.get_x(), pending.get_y())
+        } else {
+            (
+                if step_dx.abs() > SCROLL_DELTA_EPS {
+                    step_dx
+                } else {
+                    0.0
+                },
+                if step_dy.abs() > SCROLL_DELTA_EPS {
+                    step_dy
+                } else {
+                    0.0
+                },
+            )
+        };
+        if eff_dx == 0.0 && eff_dy == 0.0 {
+            let had_velocity: bool = vel.get_x().hypot(vel.get_y()) > 0.0;
+            if !had_velocity {
+                self.set_smooth_scroll_velocity(Point::new(next_vx, next_vy));
+                return;
+            }
+            let min_progress: f32 = (SCROLL_DELTA_EPS * 2.0).min(mag);
+            let scale: f32 = min_progress / mag;
+            eff_dx = pending.get_x() * scale;
+            eff_dy = pending.get_y() * scale;
+            let rem_after_min: f32 = (pending.get_x() - eff_dx).hypot(pending.get_y() - eff_dy);
+            if rem_after_min <= SMOOTH_SCROLL_SETTLE_EPS {
+                eff_dx = pending.get_x();
+                eff_dy = pending.get_y();
+                settles_now = true;
+            }
+        }
         let prev_ptr: Point = self.get_input_state().get_pointer_position();
         let target_pos: Point = self.get_smooth_scroll_pos();
         self.get_mut_input_state().set_pointer_position(target_pos);
         let outcome: ScrollDispatchOutcome =
-            self.handle_scroll_on_target(Point::new(step_dx, step_dy), locked);
+            self.handle_scroll_on_target(Point::new(eff_dx, eff_dy), locked);
         self.get_mut_input_state().set_pointer_position(prev_ptr);
-        if !outcome.get_moved() {
+        if !outcome.get_moved() || settles_now {
             self.set_smooth_scroll_pending(Point::default());
+            self.set_smooth_scroll_velocity(Point::default());
             self.set_smooth_scroll_target(None);
         } else {
             if let Some(next_target) = outcome.active_target()
@@ -5343,9 +5477,10 @@ impl App {
                 self.set_smooth_scroll_target(Some(next_target));
             }
             self.set_smooth_scroll_pending(Point::new(
-                pending.get_x() - step_dx,
-                pending.get_y() - step_dy,
+                pending.get_x() - eff_dx,
+                pending.get_y() - eff_dy,
             ));
+            self.set_smooth_scroll_velocity(Point::new(next_vx, next_vy));
         }
     }
 
@@ -5792,6 +5927,7 @@ impl App {
                     self.get_mut_gesture_arena().reset_sequence();
                     self.set_scrollbar_dragging(false);
                     self.set_scrollbar_drag_axis(SCROLLBAR_AXIS_NONE);
+                    self.set_scrollbar_grab_offset(0.0);
                     self.set_text_selecting_node(None);
                     self.cancel_pressed_node_with_event();
                 }
@@ -6230,6 +6366,7 @@ impl App {
         if self.get_scrollbar_dragging() && !show_desktop_scrollbar {
             self.set_scrollbar_dragging(false);
             self.set_scrollbar_drag_axis(SCROLLBAR_AXIS_NONE);
+            self.set_scrollbar_grab_offset(0.0);
             if matches!(
                 self.get_gesture_arena().get_active(),
                 ActiveGesture::ScrollbarDrag(_)
@@ -6239,6 +6376,7 @@ impl App {
         }
         let is_scrollbar_drag: bool = self.get_scrollbar_dragging();
         let drag_axis: u8 = self.get_scrollbar_drag_axis();
+        let grab_offset: f32 = self.get_scrollbar_grab_offset();
         let text_sel_node: Option<NodeId> = {
             let Self {
                 text_selecting_node,
@@ -6292,7 +6430,8 @@ impl App {
                                 let thumb_w: f32 =
                                     (track_w * ratio).clamp(20.0_f32.min(track_w), track_w);
                                 let travel: f32 = (track_w - thumb_w).max(1.0);
-                                let frac: f32 = ((pos.get_x() - track_x - thumb_w * 0.5) / travel)
+                                let clamped_grab: f32 = grab_offset.clamp(0.0, thumb_w);
+                                let frac: f32 = ((pos.get_x() - track_x - clamped_grab) / travel)
                                     .clamp(0.0, 1.0);
                                 tree.set_scroll_offset(
                                     pressed_id,
@@ -6313,11 +6452,12 @@ impl App {
                                     let thumb_h: f32 =
                                         (track_h * ratio).clamp(20.0_f32.min(track_h), track_h);
                                     let travel: f32 = (track_h - thumb_h).max(1.0);
-                                    let frac: f32 = ((pos.get_y() - track_y - thumb_h * 0.5)
+                                    let clamped_grab: f32 = grab_offset.clamp(0.0, thumb_h);
+                                    let frac: f32 = ((pos.get_y() - track_y - clamped_grab)
                                         / travel)
                                         .clamp(0.0, 1.0);
                                     let delta_y: f32 = frac * max_y - cur_vy;
-                                    if delta_y.abs() > 0.1
+                                    if delta_y.abs() > 0.05
                                         && let Some(height_val) = node.get_handlers().handler_for(
                                             &UiEventKind::Scroll(Point::new(0.0, delta_y)),
                                         )
@@ -6339,7 +6479,8 @@ impl App {
                                     let thumb_h: f32 =
                                         (track_h * ratio).clamp(20.0_f32.min(track_h), track_h);
                                     let travel: f32 = (track_h - thumb_h).max(1.0);
-                                    let frac: f32 = ((pos.get_y() - track_y - thumb_h * 0.5)
+                                    let clamped_grab: f32 = grab_offset.clamp(0.0, thumb_h);
+                                    let frac: f32 = ((pos.get_y() - track_y - clamped_grab)
                                         / travel)
                                         .clamp(0.0, 1.0);
                                     tree.set_scroll_offset(
@@ -6524,9 +6665,19 @@ impl App {
             } = self;
             *touch_scroll_target
         };
+        let prev_smooth_pending: Point = self.get_smooth_scroll_pending();
+        let prev_smooth_vel: Point = self.get_smooth_scroll_velocity();
+        let prev_smooth_target: Option<NodeId> = {
+            let Self {
+                smooth_scroll_target,
+                ..
+            } = self;
+            *smooth_scroll_target
+        };
         self.set_caret_blink_secs(0.0);
         self.set_scroll_velocity(Point::default());
         self.set_smooth_scroll_pending(Point::default());
+        self.set_smooth_scroll_velocity(Point::default());
         self.set_smooth_scroll_target(None);
         self.get_scene().with_write(
             |tree: &mut SceneTree| {
@@ -6617,6 +6768,10 @@ impl App {
         let show_desktop_scrollbar: bool = self.shows_desktop_scrollbars();
         let defer_focus_for_scroll_priority: bool = ptr.get_device() != PointerDevice::Mouse;
         let scene: SceneHandle = self.get_scene().clone();
+        let is_headless: bool = self.platform_kind() == PlatformKind::Headless;
+        let mut scrollbar_grab_offset: f32 = 0.0;
+        let mut scrollbar_hit_thumb: bool = false;
+        let mut scrollbar_track_scroll: Option<(NodeId, Point)> = None;
         let plan: PointerDownPlan = scene.with_write(
             |tree: &mut SceneTree| {
                 let hit: Option<NodeId> = hit_test(tree, pos);
@@ -6640,7 +6795,7 @@ impl App {
                     &mut hover_out,
                 );
                 let mut scrollbar_target: Option<(NodeId, u8)> = None;
-                let mut sb_callbacks: Vec<(UiEventHandler, UiEvent)> = hover_out;
+                let sb_callbacks: Vec<(UiEventHandler, UiEvent)> = hover_out;
                 if ptr.get_device() != PointerDevice::Touch && show_desktop_scrollbar {
                     let hit_is_interactive: bool = hit.is_some_and(|hid: NodeId| {
                         let mut cur: Option<NodeId> = Some(hid);
@@ -6691,13 +6846,12 @@ impl App {
                                 (screen_outer.get_height() - border_w * 2.0).max(1.0);
                             let view_w: f32 = layout_box.get_content_bounds().get_width().max(1.0);
                             let view_h: f32 = layout_box.get_content_bounds().get_height().max(1.0);
-                            let (cur_vy, total_h, is_virtual): (f32, f32, bool) =
+                            let (cur_vy, total_h): (f32, f32) =
                                 match node.virtual_scroll_metrics() {
-                                    Some((vy, vh)) => (vy, vh, true),
+                                    Some((vy, vh)) => (vy, vh),
                                     None => (
                                         layout_box.get_scroll_offset().get_y(),
                                         layout_box.get_content_size().get_height(),
-                                        false,
                                     ),
                                 };
                             let total_w: f32 = layout_box.get_content_size().get_width();
@@ -6719,27 +6873,25 @@ impl App {
                                 let thumb_h: f32 =
                                     (track_h * ratio).clamp(20.0_f32.min(track_h), track_h);
                                 let travel: f32 = (track_h - thumb_h).max(1.0);
-                                let frac: f32 = ((pos.get_y() - track_y - thumb_h * 0.5) / travel)
-                                    .clamp(0.0, 1.0);
-                                if is_virtual {
-                                    let delta_y: f32 = frac * max_y - cur_vy;
-                                    if let Some(height_val) = node
-                                        .get_handlers()
-                                        .handler_for(&UiEventKind::Scroll(Point::new(0.0, delta_y)))
-                                    {
-                                        sb_callbacks.push((
-                                            height_val,
-                                            UiEvent::new(
-                                                aid,
-                                                UiEventKind::Scroll(Point::new(0.0, delta_y)),
-                                            ),
-                                        ));
-                                    }
+                                let cur_frac: f32 = (cur_vy / max_y).clamp(0.0, 1.0);
+                                let thumb_start: f32 = track_y + (track_h - thumb_h) * cur_frac;
+                                let thumb_end: f32 = thumb_start + thumb_h;
+                                if pos.get_y() >= thumb_start && pos.get_y() <= thumb_end {
+                                    scrollbar_grab_offset = pos.get_y() - thumb_start;
+                                    scrollbar_hit_thumb = true;
                                 } else {
-                                    tree.set_scroll_offset(
-                                        aid,
-                                        Point::new(layout_box.get_scroll_offset().get_x(), frac * max_y),
-                                    );
+                                    let target_frac: f32 = ((pos.get_y() - track_y - thumb_h * 0.5)
+                                        / travel)
+                                        .clamp(0.0, 1.0);
+                                    let delta_to_click: f32 = target_frac * max_y - cur_vy;
+                                    let step_y: f32 = if is_headless {
+                                        delta_to_click
+                                    } else {
+                                        let page_limit: f32 =
+                                            (view_h * SCROLLBAR_TRACK_PAGE_RATIO).max(48.0);
+                                        delta_to_click.clamp(-page_limit, page_limit)
+                                    };
+                                    scrollbar_track_scroll = Some((aid, Point::new(0.0, step_y)));
                                 }
                                 scrollbar_target = Some((aid, SCROLLBAR_AXIS_VERTICAL));
                                 break;
@@ -6756,12 +6908,27 @@ impl App {
                                 let thumb_w: f32 =
                                     (track_w * ratio).clamp(20.0_f32.min(track_w), track_w);
                                 let travel: f32 = (track_w - thumb_w).max(1.0);
-                                let frac: f32 = ((pos.get_x() - track_x - thumb_w * 0.5) / travel)
-                                    .clamp(0.0, 1.0);
-                                tree.set_scroll_offset(
-                                    aid,
-                                    Point::new(frac * max_x, layout_box.get_scroll_offset().get_y()),
-                                );
+                                let cur_hx: f32 = layout_box.get_scroll_offset().get_x();
+                                let cur_frac: f32 = (cur_hx / max_x).clamp(0.0, 1.0);
+                                let thumb_start: f32 = track_x + (track_w - thumb_w) * cur_frac;
+                                let thumb_end: f32 = thumb_start + thumb_w;
+                                if pos.get_x() >= thumb_start && pos.get_x() <= thumb_end {
+                                    scrollbar_grab_offset = pos.get_x() - thumb_start;
+                                    scrollbar_hit_thumb = true;
+                                } else {
+                                    let target_frac: f32 = ((pos.get_x() - track_x - thumb_w * 0.5)
+                                        / travel)
+                                        .clamp(0.0, 1.0);
+                                    let delta_to_click: f32 = target_frac * max_x - cur_hx;
+                                    let step_x: f32 = if is_headless {
+                                        delta_to_click
+                                    } else {
+                                        let page_limit: f32 =
+                                            (view_w * SCROLLBAR_TRACK_PAGE_RATIO).max(48.0);
+                                        delta_to_click.clamp(-page_limit, page_limit)
+                                    };
+                                    scrollbar_track_scroll = Some((aid, Point::new(step_x, 0.0)));
+                                }
                                 scrollbar_target = Some((aid, SCROLLBAR_AXIS_HORIZONTAL));
                                 break;
                             }
@@ -7002,8 +7169,36 @@ impl App {
             PointerDownPlan::default(),
         );
         self.set_gesture_suppressed(plan.suppress_global_gestures);
-        self.set_scrollbar_dragging(plan.scrollbar_axis != SCROLLBAR_AXIS_NONE);
-        self.set_scrollbar_drag_axis(plan.scrollbar_axis);
+        let active_thumb_drag: bool =
+            plan.scrollbar_axis != SCROLLBAR_AXIS_NONE && scrollbar_hit_thumb;
+        self.set_scrollbar_dragging(active_thumb_drag);
+        self.set_scrollbar_drag_axis(if active_thumb_drag {
+            plan.scrollbar_axis
+        } else {
+            SCROLLBAR_AXIS_NONE
+        });
+        self.set_scrollbar_grab_offset(if active_thumb_drag {
+            scrollbar_grab_offset
+        } else {
+            0.0
+        });
+        if let Some((sb_id, track_delta)) = scrollbar_track_scroll {
+            if self.platform_kind() == PlatformKind::Headless {
+                let _: ScrollDispatchOutcome =
+                    self.handle_scroll_on_target(track_delta, Some(sb_id));
+            } else {
+                if prev_smooth_target == Some(sb_id) {
+                    self.set_smooth_scroll_pending(prev_smooth_pending);
+                    self.set_smooth_scroll_velocity(prev_smooth_vel);
+                }
+                self.enqueue_smooth_scroll(
+                    track_delta,
+                    pos,
+                    Some(sb_id),
+                    SMOOTH_SCROLL_MAX_PENDING_DP,
+                );
+            }
+        }
         if plan.arrested_fling {
             self.get_mut_gesture_arena().set_arrested_fling(true);
             self.get_mut_gesture_arena().set_suppress_click(true);
@@ -7255,6 +7450,7 @@ impl App {
         self.set_touch_vel_idle_secs(0.0);
         self.set_scrollbar_dragging(false);
         self.set_scrollbar_drag_axis(SCROLLBAR_AXIS_NONE);
+        self.set_scrollbar_grab_offset(0.0);
         self.set_text_selecting_node(None);
         if was_text_selecting && selected_non_empty {
             self.set_text_click_count(0);
@@ -7469,6 +7665,7 @@ impl App {
             self.set_scroll_velocity(Point::default());
             self.set_touch_scroll_target(None);
             self.set_smooth_scroll_pending(Point::default());
+            self.set_smooth_scroll_velocity(Point::default());
             self.set_smooth_scroll_target(None);
             let _: ScrollDispatchOutcome = self.handle_scroll_on_target(delta, None);
             return;
@@ -7479,13 +7676,15 @@ impl App {
         let gap_ns: u64 = now_ns.saturating_sub(prev_scroll_ns);
         let cur_pending: Point = self.get_smooth_scroll_pending();
         let cur_mag: f32 = cur_pending.get_x().hypot(cur_pending.get_y());
-        let is_continuous_stream: bool =
-            prev_scroll_ns > 0 && gap_ns > 0 && gap_ns <= PRECISION_SCROLL_STREAM_MAX_GAP_NS;
-        let is_fractional_precision: bool = (delta.get_x().fract().abs() > 0.01
-            || delta.get_y().fract().abs() > 0.01)
-            && mag < DISCRETE_WHEEL_DETENT_MIN_DP;
-        let is_precision_trackpad: bool =
-            (is_continuous_stream || is_fractional_precision) && cur_mag <= 0.05;
+        let is_small_delta: bool = mag < DISCRETE_WHEEL_DETENT_MIN_DP;
+        let is_continuous_stream: bool = is_small_delta
+            && prev_scroll_ns > 0
+            && gap_ns > 0
+            && gap_ns <= PRECISION_SCROLL_STREAM_MAX_GAP_NS;
+        let is_fractional_precision: bool = is_small_delta
+            && (delta.get_x().fract().abs() > 0.01 || delta.get_y().fract().abs() > 0.01);
+        let is_precision_trackpad: bool = (is_continuous_stream || is_fractional_precision)
+            && cur_mag <= SMOOTH_SCROLL_SETTLE_EPS;
         if is_precision_trackpad {
             let hz: f32 = self.get_display_refresh_rate_hz().max(MIN_REFRESH_RATE_HZ);
             let period_ns: u64 = ((1_000_000_000.0 / (hz as f64)).round() as u64).max(1);
@@ -7519,21 +7718,125 @@ impl App {
             },
             None,
         );
-        let base_x: f32 = if cur_pending.get_x() * delta.get_x() < 0.0 {
-            0.0
-        } else {
-            cur_pending.get_x()
+        self.enqueue_smooth_scroll(delta, pos, locked, SMOOTH_SCROLL_MAX_PENDING_DP);
+    }
+
+    /// Computes the exact remaining vertical scroll delta to the top (`Home`) or bottom (`End`) of the active scroll container.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    /// - `bool` - `true` for `Home` (scroll to top), `false` for `End` (scroll to bottom).
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Exact remaining logical scroll delta in pixels.
+    #[must_use]
+    fn resolve_keyboard_scroll_extent_delta(&self, to_home: bool) -> f32 {
+        let probe: Point = Point::new(0.0, if to_home { -1.0 } else { 1.0 });
+        let pointer_pos: Point = self.get_input_state().get_pointer_position();
+        let fallback: f32 = if to_home { -100_000.0 } else { 100_000.0 };
+        self.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut target: Option<NodeId> =
+                    find_scroll_chain_target(tree, hit_test(tree, pointer_pos), probe).or_else(
+                        || {
+                            let hovered: Option<NodeId> =
+                                tree.get_focus().hovered_node().filter(|id: &NodeId| {
+                                    tree.get_node(*id).is_some() && tree.is_node_visible(*id)
+                                });
+                            find_scroll_chain_target(tree, hovered, probe)
+                        },
+                    );
+                if target.is_none() {
+                    for (idx, node) in tree.get_nodes().iter().enumerate() {
+                        if !node.get_alive() {
+                            continue;
+                        }
+                        let cand_id: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        if !tree.is_node_visible(cand_id) {
+                            continue;
+                        }
+                        let metrics: ScrollAxisMetrics = node_scroll_metrics_in_tree(tree, cand_id);
+                        if metrics.get_is_scroll_box()
+                            && axis_can_scroll(
+                                metrics.get_cur_y(),
+                                metrics.get_max_y(),
+                                probe.get_y(),
+                            )
+                        {
+                            target = Some(cand_id);
+                            break;
+                        }
+                    }
+                }
+                match target {
+                    Some(tid) => {
+                        let metrics: ScrollAxisMetrics = node_scroll_metrics_in_tree(tree, tid);
+                        if to_home {
+                            -metrics.get_cur_y()
+                        } else {
+                            (metrics.get_max_y() - metrics.get_cur_y()).max(0.0)
+                        }
+                    }
+                    None => fallback,
+                }
+            },
+            fallback,
+        )
+    }
+
+    /// Dispatches keyboard-initiated scrolling (`ArrowUp`/`ArrowDown`/`PageUp`/`PageDown`/`Home`/`End`) through the smooth scroll engine on interactive platforms.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    /// - `Point` - Logical scroll delta `(dx, dy)`.
+    /// - `bool` - Whether this command targets a full-document extent (`Home`/`End`) that replaces pending backlog without truncation.
+    fn dispatch_keyboard_scroll(&mut self, delta: Point, allow_large_extent: bool) {
+        if self.platform_kind() == PlatformKind::Headless {
+            self.handle_scroll(delta);
+            return;
+        }
+        let mag: f32 = delta.get_x().hypot(delta.get_y());
+        if mag <= 0.0001 {
+            return;
+        }
+        self.clear_input_resample_ring();
+        self.set_scroll_velocity(Point::default());
+        self.set_touch_scroll_target(None);
+        let pos: Point = self.get_input_state().get_pointer_position();
+        let prev_smooth_target: Option<NodeId> = {
+            let Self {
+                smooth_scroll_target,
+                ..
+            } = self;
+            *smooth_scroll_target
         };
-        let base_y: f32 = if cur_pending.get_y() * delta.get_y() < 0.0 {
-            0.0
+        let locked: Option<NodeId> = self.get_scene().with_read(
+            |tree: &SceneTree| {
+                find_scroll_chain_target(tree, hit_test(tree, pos), delta).or_else(|| {
+                    prev_smooth_target.filter(|id: &NodeId| {
+                        tree.get_node(*id).is_some() && tree.is_node_visible(*id)
+                    })
+                })
+            },
+            None,
+        );
+        if allow_large_extent {
+            let cur_vel: Point = self.get_smooth_scroll_velocity();
+            let keep_vy: f32 = if cur_vel.get_y() * delta.get_y() > 0.0 {
+                cur_vel.get_y()
+            } else {
+                0.0
+            };
+            self.set_smooth_scroll_pending(delta);
+            self.set_smooth_scroll_velocity(Point::new(0.0, keep_vy));
+            self.set_smooth_scroll_pos(pos);
+            self.set_smooth_scroll_target(locked);
         } else {
-            cur_pending.get_y()
-        };
-        let next_x: f32 = (base_x + delta.get_x()).clamp(-2400.0, 2400.0);
-        let next_y: f32 = (base_y + delta.get_y()).clamp(-2400.0, 2400.0);
-        self.set_smooth_scroll_pending(Point::new(next_x, next_y));
-        self.set_smooth_scroll_pos(pos);
-        self.set_smooth_scroll_target(locked);
+            self.enqueue_smooth_scroll(delta, pos, locked, SMOOTH_SCROLL_MAX_PENDING_DP);
+        }
     }
 
     /// Routes scroll delta through the ancestor scroll chain with universal boundary pass-through, partial-delta handoff, and Tier 0 overlay isolation.
@@ -8090,17 +8393,20 @@ impl App {
             self.dispatch_system_event(SystemEvent::BackPressed);
         }
         if !focused_is_input {
+            let is_unmodified: bool = key.get_modifiers() == Modifiers::default();
             let key_scroll_y: f32 = match key.get_code() {
                 KeyCode::ArrowDown => 48.0,
                 KeyCode::ArrowUp => -48.0,
                 KeyCode::PageDown => 280.0,
                 KeyCode::PageUp => -280.0,
-                KeyCode::Home if key.get_modifiers() == Modifiers::default() => -100_000.0,
-                KeyCode::End if key.get_modifiers() == Modifiers::default() => 100_000.0,
+                KeyCode::Home if is_unmodified => self.resolve_keyboard_scroll_extent_delta(true),
+                KeyCode::End if is_unmodified => self.resolve_keyboard_scroll_extent_delta(false),
                 _ => 0.0,
             };
             if key_scroll_y.abs() > 0.0 {
-                self.handle_scroll(Point::new(0.0, key_scroll_y));
+                let allow_large_extent: bool =
+                    matches!(key.get_code(), KeyCode::Home | KeyCode::End);
+                self.dispatch_keyboard_scroll(Point::new(0.0, key_scroll_y), allow_large_extent);
             }
         }
         let callbacks: Vec<(UiEventHandler, UiEvent)> = scene.with_write(

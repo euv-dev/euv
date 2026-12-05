@@ -887,17 +887,28 @@ pub fn euv_web_boot() {
                 WEB_CACHED_VIEWPORT.with(Cell::get);
             let pos_x: f32 = (ui_event_primary.client_x() as f64 - left) as f32;
             let pos_y: f32 = (ui_event_primary.client_y() as f64 - top) as f32;
-            let mult: f32 = match ui_event_primary.delta_mode() {
-                1 => 20.0,
-                2 => 320.0,
-                _ => 1.0,
+            let delta_mode: u32 = ui_event_primary.delta_mode();
+            let normalize_axis: fn(f32, u32) -> f32 = |raw: f32, mode: u32| -> f32 {
+                if !raw.is_finite() || raw == 0.0 {
+                    return 0.0;
+                }
+                match mode {
+                    1 => (raw * 18.0).clamp(-64.0, 64.0),
+                    2 => (raw * 180.0).clamp(-220.0, 220.0),
+                    _ => {
+                        let abs_val: f32 = raw.abs();
+                        if abs_val < 24.0 {
+                            raw
+                        } else {
+                            let scaled: f32 = (24.0 + (abs_val - 24.0) * 0.42).min(64.0);
+                            scaled.copysign(raw)
+                        }
+                    }
+                }
             };
-            web_queue_scroll_at(
-                pos_x,
-                pos_y,
-                (ui_event_primary.delta_x() as f32) * mult,
-                (ui_event_primary.delta_y() as f32) * mult,
-            );
+            let norm_dx: f32 = normalize_axis(ui_event_primary.delta_x() as f32, delta_mode);
+            let norm_dy: f32 = normalize_axis(ui_event_primary.delta_y() as f32, delta_mode);
+            web_queue_scroll_at(pos_x, pos_y, norm_dx, norm_dy);
         }) as Box<dyn FnMut(WheelEvent)>);
     web_add_non_passive_listener(
         canvas.as_ref(),

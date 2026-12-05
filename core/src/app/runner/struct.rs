@@ -190,6 +190,11 @@ pub struct App {
     /// Active scrollbar thumb drag axis (`0` = none, `1` = vertical, `2` = horizontal).
     #[get(type(copy))]
     pub(crate) scrollbar_drag_axis: u8,
+    /// Pointer offset from the grabbed scrollbar thumb's leading edge in logical pixels, ensuring zero-jump dragging.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) scrollbar_grab_offset: f32,
     /// Active selectable `NodeKind::Text` node currently undergoing pointer drag selection.
     #[get(skip)]
     pub(crate) text_selecting_node: Option<NodeId>,
@@ -245,6 +250,11 @@ pub struct App {
     /// Remaining smooth-scroll interpolation delta for discrete mouse-wheel notches.
     #[get(type(copy))]
     pub(crate) smooth_scroll_pending: Point,
+    /// Current critically-damped velocity in logical pixels per second for C1-continuous smooth scrolling.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) smooth_scroll_velocity: Point,
     /// Pointer coordinates captured when smooth wheel scrolling started.
     #[get(type(copy))]
     pub(crate) smooth_scroll_pos: Point,

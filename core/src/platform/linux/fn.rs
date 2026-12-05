@@ -5564,7 +5564,7 @@ unsafe fn linux_x11_handle_raw_event(
                     if ev_type == X11_BUTTON_PRESS
                         && (button_node.detail == 4 || button_node.detail == 5)
                     {
-                        let step: f32 = if button_node.detail == 4 { -40.0 } else { 40.0 };
+                        let step: f32 = if button_node.detail == 4 { -52.0 } else { 52.0 };
                         let delta: Point = if (button_node.state & X11_SHIFT_MASK) != 0 {
                             Point::new(step, 0.0)
                         } else {
@@ -5574,7 +5574,7 @@ unsafe fn linux_x11_handle_raw_event(
                     } else if ev_type == X11_BUTTON_PRESS
                         && (button_node.detail == 6 || button_node.detail == 7)
                     {
-                        let dx: f32 = if button_node.detail == 6 { -40.0 } else { 40.0 };
+                        let dx: f32 = if button_node.detail == 6 { -52.0 } else { 52.0 };
                         out_events.push(WindowEvent::Scroll(wid, Point::new(dx, 0.0)));
                     } else if button_node.detail <= 3 {
                         let button: PointerButton = match button_node.detail {

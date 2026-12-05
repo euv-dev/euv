@@ -25,6 +25,7 @@ mod reactive_coherency;
 mod render;
 mod runtime_prod;
 mod scroll_chain;
+mod scroll_smooth;
 mod system;
 mod terminal;
 mod window_platform;

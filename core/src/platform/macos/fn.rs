@@ -1158,9 +1158,18 @@ fn macos_dispatch_single_event(
             }
             NS_EVENT_SCROLL_WHEEL if inside_content => {
                 let is_precise: bool = objc_send_bool0(event, precise_scroll_sel);
-                let multiplier: f32 = if is_precise { 1.0 } else { 18.0 };
-                let raw_dx: f32 = -(objc_send_f64_0(event, scroll_x_sel) as f32) * multiplier;
-                let raw_dy: f32 = -(objc_send_f64_0(event, scroll_y_sel) as f32) * multiplier;
+                let scroll_raw_x: f32 = -(objc_send_f64_0(event, scroll_x_sel) as f32);
+                let scroll_raw_y: f32 = -(objc_send_f64_0(event, scroll_y_sel) as f32);
+                let (raw_dx, raw_dy): (f32, f32) = if is_precise {
+                    (scroll_raw_x, scroll_raw_y)
+                } else {
+                    let discrete_mult: f32 = 9.0;
+                    let discrete_cap: f32 = 72.0;
+                    (
+                        (scroll_raw_x * discrete_mult).clamp(-discrete_cap, discrete_cap),
+                        (scroll_raw_y * discrete_mult).clamp(-discrete_cap, discrete_cap),
+                    )
+                };
                 let (dx, dy): (f32, f32) =
                     if mods.get_shift() && raw_dx.abs() <= 0.01 && raw_dy.abs() > 0.01 {
                         (raw_dy, 0.0)

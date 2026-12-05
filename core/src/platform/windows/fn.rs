@@ -989,7 +989,10 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
         }
         WM_MOUSEWHEEL => {
             let wheel_delta: i16 = ((w_param >> 16) & 0xFFFF) as i16;
-            let dy: f32 = -((wheel_delta as f32) / 120.0) * 40.0;
+            let step_per_detent: f32 = 52.0;
+            let max_event_delta: f32 = 156.0;
+            let dy: f32 = (-((wheel_delta as f32) / 120.0) * step_per_detent)
+                .clamp(-max_event_delta, max_event_delta);
             win32_push_event(hwnd, Win32EventPayload::Scroll(dy));
         }
         WM_KEYDOWN => {
