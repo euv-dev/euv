@@ -1,0 +1,31 @@
+{
+  "schema_version": "euv-verify-baseline/v1",
+  "recorded_commit": "23ee6046a5587883b2db6706d18bf5c187fc2bbe",
+  "recorded_platform": "macos-aarch64",
+  "recorded_profile": "opt3-lto",
+  "recorded_at_utc": "2026-12-05T14:40:46Z",
+  "tolerances": {
+    "latency_regression_pct": 5.0,
+    "max_steady_state_allocs": 0,
+    "min_wcag_contrast_ratio": 4.5,
+    "min_hidpi_sharpness_score": 10.0,
+    "max_sharpness_drop_pct": 5.0,
+    "max_temporal_3d_flicker_variance": 1.5,
+    "min_reference_ssim": 0.99,
+    "min_reference_psnr_db": 40.0,
+    "max_scrollbar_grab_jump_px": 0.001,
+    "max_idle_fps": 0.0,
+    "max_idle_cpu_percent": 1.0
+  },
+  "metrics": {
+    "frame_latency_p50_ms": 0.116,
+    "frame_latency_p95_ms": 0.2545,
+    "frame_latency_p99_ms": 0.3025,
+    "cold_ttff_ms": 0.6575,
+    "hidpi_sharpness_score": 474.6251,
+    "wcag_contrast_floor": 4.5041,
+    "temporal_3d_flicker_variance": 0.26767,
+    "reference_ssim": 1.0,
+    "reference_psnr_db": 100.0
+  }
+}

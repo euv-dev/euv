@@ -91,7 +91,7 @@ fn mount_test_app() -> (App, Signal<i32>, Signal<String>) {
     (app, count, typed)
 }
 
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 fn send_http_and_poll(
     addr: &str,
     request_bytes: Vec<u8>,
@@ -198,11 +198,14 @@ fn ai_schema_v1_protocol_describes_snapshots_queries_hit_tests_and_executes_acti
 }
 
 #[test]
-fn dev_automation_bridge_serves_ai_schema_over_loopback_when_debug_assertions_enabled() {
-    assert_eq!(DevAutomationBridge::is_enabled(), cfg!(debug_assertions));
+fn dev_automation_bridge_serves_ai_schema_over_loopback_when_devtools_enabled() {
+    assert_eq!(
+        DevAutomationBridge::is_enabled(),
+        cfg!(all(feature = "devtools", not(target_arch = "wasm32")))
+    );
     let (mut app, _, _): (App, Signal<i32>, Signal<String>) = mount_test_app();
     let mut bridge: DevAutomationBridge = DevAutomationBridge::start("127.0.0.1:0");
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
     {
         let addr: String = bridge.bound_address().unwrap().to_string();
         let buf: String = send_http_and_poll(
@@ -252,7 +255,7 @@ fn dev_automation_bridge_serves_ai_schema_over_loopback_when_debug_assertions_en
         assert!(v2_buf.contains(AI_SCHEMA_V2_PROTOCOL_VERSION));
         assert!(bridge.requests_served() >= 5);
     }
-    #[cfg(not(all(debug_assertions, not(target_arch = "wasm32"))))]
+    #[cfg(not(all(feature = "devtools", not(target_arch = "wasm32"))))]
     {
         assert!(bridge.bound_address().is_none());
         assert_eq!(bridge.poll(&mut app), 0);
@@ -262,7 +265,7 @@ fn dev_automation_bridge_serves_ai_schema_over_loopback_when_debug_assertions_en
 #[test]
 fn dev_automation_bridge_non_blocking_latency_and_backpressure_work() {
     let (mut app, _, _): (App, Signal<i32>, Signal<String>) = mount_test_app();
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
     {
         let mut bridge: DevAutomationBridge =
             DevAutomationBridge::start_with_capacity("127.0.0.1:0", 2);
@@ -323,7 +326,7 @@ fn dev_automation_bridge_non_blocking_latency_and_backpressure_work() {
         assert!(ok_count >= 2);
         assert_eq!(ok_count + rejected_count, 8);
     }
-    #[cfg(not(all(debug_assertions, not(target_arch = "wasm32"))))]
+    #[cfg(not(all(feature = "devtools", not(target_arch = "wasm32"))))]
     {
         let mut bridge: DevAutomationBridge = DevAutomationBridge::start("127.0.0.1:0");
         assert_eq!(bridge.poll_budgeted(&mut app, 500), 0);
@@ -680,7 +683,7 @@ fn ai_schema_v2_identity_unmeasured_pixel_redaction_subtree_projection_and_delta
 #[test]
 fn dev_bridge_enforces_loopback_session_capabilities_and_coalesced_observations() {
     let (mut app, _, _): (App, Signal<i32>, Signal<String>) = mount_test_app();
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
     {
         let rejected_non_loopback: DevAutomationBridge =
             DevAutomationBridge::start_read_only("0.0.0.0:0");
@@ -755,14 +758,13 @@ fn dev_bridge_enforces_loopback_session_capabilities_and_coalesced_observations(
         assert!(obs_reply.contains(r#""gap_detected":true"#));
         assert!(obs_reply.contains(r#""dropped_since_last_read":2"#));
     }
-    #[cfg(not(all(debug_assertions, not(target_arch = "wasm32"))))]
+    #[cfg(not(all(feature = "devtools", not(target_arch = "wasm32"))))]
     {
         let mut bridge: DevAutomationBridge = DevAutomationBridge::start_read_only("127.0.0.1:0");
         assert_eq!(bridge.poll(&mut app), 0);
     }
 }
 
-/// Verifies `GetConfig`, `SetConfig`, `ApplyConfig`, single-frame `ExecuteBatch`, and `euv://automation/...` URI dispatch.
 #[test]
 fn test_unified_config_batch_and_uri_protocol() {
     let (mut app, clicks, _): (App, Signal<i32>, Signal<String>) = mount_test_app();
@@ -867,12 +869,11 @@ fn test_unified_config_batch_and_uri_protocol() {
     assert_eq!(app.fps_limit(), Some(120));
 }
 
-/// Verifies `DevAutomationBridge` HTTP `GET/POST /ai/config` and `POST /ai/batch` routes enforce read-only vs `ReadAndAct` capability gating.
 #[test]
 fn test_dev_bridge_config_and_batch_http_endpoints() {
-    #[cfg(not(all(debug_assertions, not(target_arch = "wasm32"))))]
+    #[cfg(not(all(feature = "devtools", not(target_arch = "wasm32"))))]
     drop(mount_test_app());
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
     {
         let (mut app, _, _): (App, Signal<i32>, Signal<String>) = mount_test_app();
         let route_sig: Signal<String> = Signal::new("/".to_string());

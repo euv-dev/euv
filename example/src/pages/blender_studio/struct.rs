@@ -86,17 +86,54 @@ pub struct BlenderStudioTelemetry {
     pub(crate) burst_pending: u32,
 }
 
-/// Lazily materialized runtime backing both Tab 1 (Blender 3D Studio) and Tab 2 (Massive-Asset Streaming Stress Lab) on `/blender`.
+/// Page-scoped reactive UI signals controlling Jianlai actions, render modes, shader debug passes, IK, cloth, Freestyle outlines, and live rig telemetry.
+#[derive(Clone, Copy, Debug, Getter)]
+pub struct JianlaiStudioUiSignals {
+    /// Currently active NLA action index (`0..5`).
+    #[get(type(copy))]
+    pub(crate) action_idx: Signal<usize>,
+    /// Currently active Blender render mode index (`0..6`).
+    #[get(type(copy))]
+    pub(crate) render_mode_idx: Signal<usize>,
+    /// Currently active shader debug channel index (`0..4`).
+    #[get(type(copy))]
+    pub(crate) debug_channel_idx: Signal<usize>,
+    /// Live Sword-Tip IK solver enabled flag.
+    #[get(type(copy))]
+    pub(crate) ik_enabled: Signal<bool>,
+    /// Live Verlet cloth and hair ribbon physics enabled flag.
+    #[get(type(copy))]
+    pub(crate) cloth_enabled: Signal<bool>,
+    /// Live 3D 27-bone octahedral armature skeleton overlay toggle.
+    #[get(type(copy))]
+    pub(crate) show_bones: Signal<bool>,
+    /// Live Freestyle inverted-hull calligraphy ink outline toggle.
+    #[get(type(copy))]
+    pub(crate) freestyle_enabled: Signal<bool>,
+    /// Latest live Jianlai rig, physics, VFX, and geometry metrics snapshot.
+    #[get(type(copy))]
+    pub(crate) rig_metrics: Signal<JianlaiRigMetrics>,
+}
+
+/// Lazily materialized runtime backing both Tab 1 (Jianlai Ink-Wash 3D Studio) and Tab 2 (256-Sword Streaming Stress Lab) on `/blender`.
 #[derive(Data)]
 pub struct BlenderStudioRuntime {
-    /// Interactive `World3D` displayed by Tab 1 (`Blender 3D Studio`) inside `EuvViewport3D`.
+    /// Interactive `World3D` displayed by Tab 1 (`Jianlai Ink-Wash Studio`) inside `EuvViewport3D`.
     pub(crate) studio_world: Rc<RefCell<World3D>>,
-    /// 256-mesh LOD0..3 `World3D` displayed by Tab 2 (`Massive-Asset Streaming Stress Lab`) inside `EuvViewport3D`.
+    /// 256-entity sculpted celestial sword-vortex `World3D` displayed by Tab 2 (`Sword-Vortex Stress Lab`) inside `EuvViewport3D`.
     pub(crate) stress_world: Rc<RefCell<World3D>>,
     /// Shared frame-budgeted GPU upload staging belt enforcing `<= 4 MiB` and `<= 1.5 ms` caps.
     pub(crate) upload_belt: Rc<RefCell<GpuUploadBelt>>,
     /// Lock-free telemetry cell populated whenever `EuvViewport3D` submits a hardware `GpuPbrScenePass`.
     pub(crate) last_pbr_stats: Rc<Cell<GpuPbrCullStats>>,
+    /// Active reusable Jianlai Ink-Wash 3D rigging, NLA, IK, cloth, VFX, and render-mode controller.
+    #[get(skip)]
+    pub(crate) jianlai_controller: Option<JianlaiSceneController>,
+    /// Page-scoped reactive signals updated live whenever the Jianlai controller ticks.
+    #[get(type(copy))]
+    pub(crate) jianlai_ui: Option<JianlaiStudioUiSignals>,
+    /// Cached pure-Rust `.blend` SDNA capability summary extracted from `BLENDER_FIXTURE_BLEND_BYTES`.
+    pub(crate) blend_sdna_summary: String,
     /// Mounted zero-copy `.euvpak` archive packing 1,024 procedural PBR textures (with mip-tails) + 256 rigged LOD0..3 meshes.
     #[get(skip)]
     pub(crate) pak_archive: Option<Arc<EuvPakArchive>>,

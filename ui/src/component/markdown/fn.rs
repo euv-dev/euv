@@ -764,17 +764,6 @@ pub(crate) fn mount_code_split_body(
     )
 }
 
-/// Draws the crisp four-corner vector expand icon used on `EuvCodeBlock` Fullscreen buttons.
-///
-/// # Arguments
-///
-/// - `Rect` - Logical icon canvas bounds.
-/// - `&mut DisplayList` - Active draw command list.
-/// - `Color` - Stroke color.
-pub(crate) fn draw_code_fullscreen_icon(bounds: Rect, display_list: &mut DisplayList, col: Color) {
-    draw_euv_icon(EuvIconName::Maximize, bounds, display_list, col);
-}
-
 /// Compares an ASCII-lowercase table key against a candidate slice case-insensitively without heap allocation.
 ///
 /// # Arguments
@@ -4892,10 +4881,7 @@ pub(crate) fn attach_image_lightbox_trigger(
                     .set_justify_content(JustifyContent::Center)
                     .set_align_items(AlignItems::Center)
                     .set_overflow(Overflow::Hidden);
-                stage_st
-                    .get_mut_paint()
-                    .set_stop_scroll_propagation(true)
-                    .set_stop_event_propagation(true);
+                stage_st.get_mut_paint().set_stop_scroll_propagation(true);
                 let stage_node: NodeId = scene_tree.create_view(stage_st);
                 let mut img_st: Style = Style::default();
                 img_st
@@ -4949,10 +4935,12 @@ pub(crate) fn attach_image_lightbox_trigger(
                             let _: bool = open_sig.set_if_changed(false);
                         }
                     }));
+                if let Some(node) = scene_tree.get_node_mut(lb_portal) {
+                    node.get_mut_handlers().set_on_click(Some(on_scrim_click));
+                }
                 for scrim_id in [lb_portal, stage_node, chrome_id].into_iter() {
                     if let Some(node) = scene_tree.get_node_mut(scrim_id) {
                         let span_height: &mut EventHandlers = node.get_mut_handlers();
-                        span_height.set_on_click(Some(Rc::clone(&on_scrim_click)));
                         span_height.set_on_pointer_up(Some(Rc::clone(&on_drag_end)));
                         span_height.set_on_pointer_cancel(Some(Rc::clone(&on_drag_end)));
                         span_height.set_on_scroll(Some(Rc::clone(&on_wheel_zoom)));

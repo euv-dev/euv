@@ -20,7 +20,7 @@
 
 ## Overview
 
-`euv-automation` provides deterministic headless UI testing, `euv.ui-e2e.v1` flow recording and replay, layout anomaly auditing, and a debug-only async loopback HTTP bridge for inspecting live [`euv`](../README.md) scene trees. All dev-bridge endpoints are gated behind `cfg(debug_assertions)` and compile to zero bytes in release builds.
+`euv-automation` provides deterministic headless UI testing, `euv.ui-e2e.v1` flow recording and replay, layout anomaly auditing, and an opt-in `devtools` async loopback HTTP/FFI/WASM bridge for inspecting live [`euv`](../README.md) scene trees. All dev-bridge endpoints are gated behind the opt-in `devtools` feature (`default = []`) via internal compile-time isolation macros and compile to zero bytes in default production builds.
 
 ## Installation
 
@@ -45,7 +45,7 @@ fn verify_button_visible(automator: &mut UiAutomator<'_>) {
 ```sh
 cargo run -p euv-cli -- fmt --check
 cargo clippy -p euv-automation --all-features --all-targets -- -D warnings
-cargo test -p euv-automation --all-features
+cargo test -p euv-automation --features devtools
 RUSTFLAGS="-D warnings" cargo test -p euv-automation --release
 ```
 

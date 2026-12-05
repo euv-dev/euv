@@ -3714,8 +3714,14 @@ fn chrome_pre_reveal_respects_fullscreen_soft_keyboard_and_keeps_same_page_scrol
     reset_reactive_runtime();
 }
 
+fn ime_bridge_test_lock() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 #[test]
 fn router_route_switch_clears_text_input_focus_and_hides_ime() {
+    let _serial: MutexGuard<'static, ()> = ime_bridge_test_lock();
     static IME_HIDE_CALLS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
     fn capture_ime_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
         if kind == NATIVE_ACTION_IME {
@@ -3815,5 +3821,225 @@ fn router_route_switch_clears_text_input_focus_and_hides_ime() {
         saw_ime_hide,
         "route change must dispatch native ime hide action when leaving focused text input"
     );
+    reset_reactive_runtime();
+}
+
+#[test]
+fn outside_tap_dispatches_ime_hide_even_after_hardware_kb_hide() {
+    let _serial: MutexGuard<'static, ()> = ime_bridge_test_lock();
+    static IME_OUTSIDE_CALLS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+    fn capture_outside_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
+        if kind == NATIVE_ACTION_IME {
+            if let Ok(mut guard) = IME_OUTSIDE_CALLS.lock() {
+                guard.push((kind.to_string(), arg1.to_string()));
+            }
+            return true;
+        }
+        false
+    }
+    reset_reactive_runtime();
+    if let Ok(mut guard) = IME_OUTSIDE_CALLS.lock() {
+        guard.clear();
+    }
+    register_native_action_bridge(capture_outside_bridge);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(400, 800)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).expect("headless outside-tap ime app");
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .direction(FlexDirection::Column)
+                .width(Length::Px(400.0))
+                .height(Length::Px(800.0)),
+        );
+        let header: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(400.0))
+                .height(Length::Px(80.0)),
+        );
+        let input_sig: Signal<String> = Signal::new(String::new());
+        let input_node: NodeId =
+            EuvInput::new(input_sig, "Tap outside".to_string(), tokens).mount();
+        ctx.append_many(root, &[header, input_node]);
+        root
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let input_rect: Rect = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .find_map(|node: &SceneNode| {
+                    if node.get_alive() && matches!(node.get_kind(), NodeKind::Input(_)) {
+                        Some(node.get_layout_box().get_bounds())
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_default()
+        },
+        Rect::default(),
+    );
+    let ix: f32 = input_rect.get_x() + input_rect.get_width() * 0.5;
+    let iy: f32 = input_rect.get_y() + input_rect.get_height() * 0.5;
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, ix, iy),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::touch(1, ix, iy)));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert!(app.is_ime_active());
+    app.dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Disabled));
+    assert!(!app.is_ime_active());
+    if let Ok(mut guard) = IME_OUTSIDE_CALLS.lock() {
+        guard.clear();
+    }
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(2, 120.0, 24.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(2, 120.0, 24.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let focused_after: Option<NodeId> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None);
+    assert!(focused_after.is_none());
+    let saw_hide: bool = IME_OUTSIDE_CALLS
+        .lock()
+        .map(|guard: MutexGuard<'_, Vec<(String, String)>>| {
+            guard
+                .iter()
+                .any(|(kind, arg): &(String, String)| kind == NATIVE_ACTION_IME && arg == "hide")
+        })
+        .unwrap_or(false);
+    assert!(
+        saw_hide,
+        "tapping outside focused input after ImeEvent::Disabled must still dispatch native ime hide"
+    );
+    reset_reactive_runtime();
+}
+
+#[test]
+fn frozen_route_reentry_does_not_restore_input_focus_or_pop_ime() {
+    let _serial: MutexGuard<'static, ()> = ime_bridge_test_lock();
+    static IME_REENTRY_CALLS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+    fn capture_reentry_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
+        if kind == NATIVE_ACTION_IME {
+            if let Ok(mut guard) = IME_REENTRY_CALLS.lock() {
+                guard.push((kind.to_string(), arg1.to_string()));
+            }
+            return true;
+        }
+        false
+    }
+    reset_reactive_runtime();
+    if let Ok(mut guard) = IME_REENTRY_CALLS.lock() {
+        guard.clear();
+    }
+    register_native_action_bridge(capture_reentry_bridge);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let router: EuvRouter = EuvRouter::new("/forms")
+        .with_default_retention(PageRetention::Freeze)
+        .route("/forms", "Forms", move |_: &EuvRouteMatch| {
+            let input_sig: Signal<String> = Signal::new(String::new());
+            EuvInput::new(input_sig, "Frozen input".to_string(), tokens).mount()
+        })
+        .route("/settings", "Settings", move |_: &EuvRouteMatch| {
+            let ctx: Context = current_context();
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| tree.create_text("Settings".to_string(), Style::default()),
+                NodeId::default(),
+            )
+        });
+    let router_mount: EuvRouter = router.clone();
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(400, 800)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).expect("headless frozen reentry ime app");
+    let _: NodeId = app.mount(move || {
+        router_mount
+            .outlet(|_: &EuvRouteMatch| {
+                let ctx: Context = current_context();
+                ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| tree.create_view(Style::default()),
+                    NodeId::default(),
+                )
+            })
+            .mount()
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let input_node: NodeId =
+        app.get_scene()
+            .with_read(
+                |tree: &SceneTree| {
+                    tree.get_nodes().iter().enumerate().find_map(
+                        |(idx, node): (usize, &SceneNode)| {
+                            if node.get_alive() && matches!(node.get_kind(), NodeKind::Input(_)) {
+                                Some(NodeId::new(idx as u32, node.get_generation()))
+                            } else {
+                                None
+                            }
+                        },
+                    )
+                },
+                None,
+            )
+            .expect("mounted /forms input");
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.get_mut_focus().set_focused(Some(input_node));
+            if let Some(node_ref) = tree.get_node_mut(input_node) {
+                node_ref.get_mut_interaction().set_focused(true);
+            }
+        },
+        (),
+    );
+    router.push("/settings");
+    for _ in 0..8_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let focused_on_settings: Option<NodeId> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None);
+    assert!(focused_on_settings.is_none());
+    if let Ok(mut guard) = IME_REENTRY_CALLS.lock() {
+        guard.clear();
+    }
+    router.push("/forms");
+    for _ in 0..12_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let focused_after_reentry: Option<NodeId> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None);
+    assert!(
+        focused_after_reentry.is_none(),
+        "re-entering frozen /forms route without tap must not restore input focus"
+    );
+    let saw_spontaneous_show: bool = IME_REENTRY_CALLS
+        .lock()
+        .map(|guard: MutexGuard<'_, Vec<(String, String)>>| {
+            guard
+                .iter()
+                .any(|(kind, arg): &(String, String)| kind == NATIVE_ACTION_IME && arg == "show")
+        })
+        .unwrap_or(false);
+    assert!(
+        !saw_spontaneous_show,
+        "re-entering frozen /forms route without tap must not pop IME"
+    );
+    assert!(!app.is_ime_active());
     reset_reactive_runtime();
 }

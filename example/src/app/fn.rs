@@ -734,6 +734,8 @@ pub fn web_should_dispatch_text_input(ime_active: bool, mods: Modifiers, key: &s
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(start)]
 pub fn euv_web_boot() {
+    install_panic_forensics_hook();
+    install_wasm_ai_protocol_bridge();
     let external_host_mode: bool =
         Reflect::get(&global(), &JsValue::from_str(HOST_GLOBAL_MODE_KEY))
             .ok()
@@ -756,7 +758,6 @@ pub fn euv_web_boot() {
     let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>() else {
         return;
     };
-    #[cfg(debug_assertions)]
     web_attach_dev_automation_bridge(&win);
     web_attach_ime_proxy(&doc);
     register_native_action_bridge(web_native_action_bridge);
@@ -2079,6 +2080,8 @@ pub fn map_web_dom_key(key: &str, code_str: &str) -> KeyCode {
         WEB_CODE_KEY_X => return KeyCode::Character('x'),
         WEB_CODE_KEY_Z => return KeyCode::Character('z'),
         WEB_CODE_KEY_K => return KeyCode::Character('k'),
+        WEB_CODE_KEY_T => return KeyCode::Character('t'),
+        WEB_CODE_KEY_Y => return KeyCode::Character('y'),
         WEB_CODE_SPACE => return KeyCode::Space,
         WEB_KEY_ARROW_LEFT => return KeyCode::ArrowLeft,
         WEB_KEY_ARROW_RIGHT => return KeyCode::ArrowRight,
@@ -3512,42 +3515,49 @@ pub fn euv_web_resize(width: u32, height: u32, dpr: f32) -> u64 {
 /// # Returns
 ///
 /// - `Option<String>` - Serialized `AiSchemaResponse` JSON if `uri` is a valid automation URI.
-#[cfg(any(debug_assertions, test))]
+#[cfg(any(feature = "devtools", test))]
 #[must_use]
 pub fn dispatch_automation_uri(app: &mut App, state: &ShowcaseState, uri: &str) -> Option<String> {
     let hooks: AiAppHooks = state.build_ai_hooks();
     AiSchemaProtocol::handle_uri_with_hooks(app, uri, Some(&hooks))
 }
 
-/// Attaches `window.__euv_automation(json)` and `window.__euv_automation_uri(uri)` in dev Web/WebView builds (compiled out in release).
+/// Attaches `window.__euv_automation(json)` and `window.__euv_automation_uri(uri)` when `devtools` is enabled (zero-cost no-op in default production builds).
 ///
 /// # Arguments
 ///
 /// - `&Window` - Active browser or WebView window object.
-#[cfg(all(debug_assertions, target_arch = "wasm32"))]
+#[cfg(target_arch = "wasm32")]
 fn web_attach_dev_automation_bridge(win: &Window) {
-    let on_json: Closure<dyn FnMut(String) -> String> =
-        Closure::wrap(Box::new(|req_json: String| euv_dev_ai_schema(&req_json))
-            as Box<dyn FnMut(String) -> String>);
-    let _: Result<bool, JsValue> = Reflect::set(
-        win.as_ref(),
-        &JsValue::from_str(WEB_PROP_EUV_AUTOMATION),
-        on_json.as_ref(),
-    );
-    on_json.forget();
-    let on_uri: Closure<dyn FnMut(String) -> String> =
-        Closure::wrap(
-            Box::new(|uri: String| euv_dev_ai_uri(&uri)) as Box<dyn FnMut(String) -> String>
-        );
-    let _: Result<bool, JsValue> = Reflect::set(
-        win.as_ref(),
-        &JsValue::from_str(WEB_PROP_EUV_AUTOMATION_URI),
-        on_uri.as_ref(),
-    );
-    on_uri.forget();
+    euv_devtools_or_prod! {
+        devtools => {
+            let on_json: Closure<dyn FnMut(String) -> String> =
+                Closure::wrap(Box::new(|req_json: String| euv_dev_ai_schema(&req_json))
+                    as Box<dyn FnMut(String) -> String>);
+            let _: Result<bool, JsValue> = Reflect::set(
+                win.as_ref(),
+                &JsValue::from_str(WEB_PROP_EUV_AUTOMATION),
+                on_json.as_ref(),
+            );
+            on_json.forget();
+            let on_uri: Closure<dyn FnMut(String) -> String> =
+                Closure::wrap(
+                    Box::new(|uri: String| euv_dev_ai_uri(&uri)) as Box<dyn FnMut(String) -> String>
+                );
+            let _: Result<bool, JsValue> = Reflect::set(
+                win.as_ref(),
+                &JsValue::from_str(WEB_PROP_EUV_AUTOMATION_URI),
+                on_uri.as_ref(),
+            );
+            on_uri.forget();
+        },
+        prod => {
+            let _: &Window = win;
+        },
+    }
 }
 
-/// Executes an AI Schema v1/v2 JSON request against the live WebAssembly showcase in dev builds only (stripped in release).
+/// Executes an AI Schema v1/v2 JSON request against the live WebAssembly showcase when `devtools` is enabled (stripped in default production builds).
 ///
 /// # Arguments
 ///
@@ -3556,7 +3566,7 @@ fn web_attach_dev_automation_bridge(win: &Window) {
 /// # Returns
 ///
 /// - `String` - Serialized `AiSchemaResponse` JSON string.
-#[cfg(all(debug_assertions, target_arch = "wasm32"))]
+#[cfg(all(feature = "devtools", target_arch = "wasm32"))]
 #[wasm_bindgen]
 pub fn euv_dev_ai_schema(request_json: &str) -> String {
     let out: String = WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
@@ -3574,7 +3584,7 @@ pub fn euv_dev_ai_schema(request_json: &str) -> String {
     out
 }
 
-/// Executes a cross-platform `euv://automation/...` protocol URI against the live WebAssembly showcase in dev builds only (stripped in release).
+/// Executes a cross-platform `euv://automation/...` protocol URI against the live WebAssembly showcase when `devtools` is enabled (stripped in default production builds).
 ///
 /// # Arguments
 ///
@@ -3583,7 +3593,7 @@ pub fn euv_dev_ai_schema(request_json: &str) -> String {
 /// # Returns
 ///
 /// - `String` - Serialized `AiSchemaResponse` JSON string (or empty string if unrecognized).
-#[cfg(all(debug_assertions, target_arch = "wasm32"))]
+#[cfg(all(feature = "devtools", target_arch = "wasm32"))]
 #[wasm_bindgen]
 pub fn euv_dev_ai_uri(uri: &str) -> String {
     let out: String = WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {

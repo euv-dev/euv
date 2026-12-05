@@ -222,7 +222,8 @@ impl RetainedLayerRegistry {
             }
         }
         if let Some(fid) = entry_clone.focused_node()
-            && tree.get_node(fid).is_some()
+            && let Some(node) = tree.get_node(fid)
+            && !matches!(node.get_kind(), NodeKind::Input(_))
         {
             tree.get_mut_focus().set_focused(Some(fid));
         }

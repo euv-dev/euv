@@ -42,11 +42,11 @@ pub(crate) fn compute_frame_percentiles(samples: &[f32]) -> (f32, f32, f32) {
     (p50, p95, p99)
 }
 
-/// Evaluates frustum/distance LOD0..3 counts, meshlet cull counts, and instanced draw-call batching for the 256-mesh stress world when running on headless/Phase 0 backends.
+/// Evaluates frustum/distance LOD0..3 counts, meshlet cull counts, and instanced draw-call batching for the 256-entity celestial sword-vortex world when running on headless/software backends.
 ///
 /// # Arguments
 ///
-/// - `&Rc<RefCell<World3D>>` - Shared 256-mesh stress world.
+/// - `&Rc<RefCell<World3D>>` - Shared 256-entity stress world.
 /// - `f32` - Current camera fly-through phase angle in radians.
 ///
 /// # Returns
@@ -147,54 +147,80 @@ pub fn build_massive_stress_euvpak() -> (Option<Arc<EuvPakArchive>>, Vec<u64>, V
     (archive, tex_hashes, mesh_hashes, byte_len)
 }
 
-/// Builds the 256-mesh LOD0..3 instanced `World3D` scene powering Tab 2 (`Massive-Asset Streaming Stress Lab`).
+/// Builds the 256-entity sculpted celestial sword-vortex `World3D` scene powering Tab 2 (`Sword-Vortex Stress Lab`) with zero basic cubes.
 ///
 /// # Returns
 ///
-/// - `World3D` - Populated 256-object stress scene with shared LOD chains and studio lighting.
+/// - `World3D` - Populated 256-object sculpted spirit-sword, jade talisman, and monolith spire vortex world.
 #[must_use]
 pub fn build_stress_lab_world() -> World3D {
-    let mut world: World3D = World3D::default();
-    world.set_use_agx_tonemap(true);
-    let mut base_mat: PbrMaterial = PbrMaterial::default();
-    let _: &mut PbrMaterial = base_mat
-        .set_base_color(Vec3::new(0.24, 0.72, 0.94))
-        .set_metallic(0.65)
-        .set_roughness(0.28);
-    let unit_a: Mesh3D =
-        Mesh3D::box_mesh(BLENDER_STRESS_MESH_NAME, 0.85, 1.45, 0.85, true, base_mat);
-    let unit_b: Mesh3D =
-        Mesh3D::box_mesh(BLENDER_STRESS_MESH_NAME, 1.10, 0.95, 1.10, true, base_mat);
-    let mesh_id_a: usize = world.register_mesh(build_qem_lod_chain(&unit_a, 4));
-    let mesh_id_b: usize = world.register_mesh(build_qem_lod_chain(&unit_b, 4));
-    for idx in 0..BLENDER_STRESS_MESH_COUNT {
-        let gx: i32 = (idx % 16) as i32 - 8;
-        let gz: i32 = (idx / 16) as i32 - 8;
-        let px: f32 = (gx as f32) * 2.1;
-        let pz: f32 = (gz as f32) * 2.1;
-        let height_scale: f32 = 0.75 + ((idx % 5) as f32) * 0.28;
-        let swatch: [f32; 4] =
-            BLENDER_BASE_COLOR_SWATCHES[idx % BLENDER_BASE_COLOR_SWATCHES.len()].0;
-        let mut mat: PbrMaterial = PbrMaterial::default();
-        let _: &mut PbrMaterial = mat
-            .set_base_color(Vec3::new(swatch[0], swatch[1], swatch[2]))
-            .set_metallic(if idx % 2 == 0 { 0.82 } else { 0.25 })
-            .set_roughness(0.18 + ((idx % 4) as f32) * 0.18);
-        let mesh_id: usize = if idx % 2 == 0 { mesh_id_a } else { mesh_id_b };
-        let desc: SpawnObjectDesc = SpawnObjectDesc::new(&format!("Unit_{idx:03}"), mesh_id)
-            .with_transform(Transform3D::new(
-                Vec3::new(px, 0.0, pz),
-                (idx as f32) * 0.12,
-                Vec3::new(1.0, height_scale, 1.0),
-            ))
-            .with_material(mat);
-        let _: usize = world.spawn_with(&desc);
-    }
-    world.bump_world_revision();
-    world
+    build_jianlai_stress_vortex_world()
 }
 
-/// Builds a Tab 1 (`Blender 3D Studio`) `World3D` scene for `preset` using real embedded pure-Rust `.blend`, `.glb`, and `.euv3d` v2 assets.
+/// Builds a Tab 1 sculpted Jianlai `World3D`, optional `JianlaiSceneController`, provenance string, and pure-Rust `.blend` SDNA capability summary.
+///
+/// # Arguments
+///
+/// - `BlenderStudioPreset` - Target sculpted showcase stage preset.
+///
+/// # Returns
+///
+/// - `(World3D, Option<JianlaiSceneController>, String, String)` - `(world, controller, provenance, blend_sdna_summary)`.
+#[must_use]
+pub(crate) fn build_studio_preset_world_with_controller(
+    preset: BlenderStudioPreset,
+) -> (World3D, Option<JianlaiSceneController>, String, String) {
+    let blend_report: Result<BlendInspectionReport, String> =
+        BlendInspector::inspect_bytes(BLENDER_FIXTURE_BLEND_BYTES);
+    let blend_ver: String = blend_report
+        .as_ref()
+        .map(|rep: &BlendInspectionReport| rep.get_version_string().clone())
+        .unwrap_or_else(|_: &String| BLENDER_FALLBACK_VER.to_string());
+    let sdna_summary: String = blend_report
+        .as_ref()
+        .map(BlendInspectionReport::capability_summary)
+        .unwrap_or_else(|_: &String| format!("Blender v{blend_ver} offline SDNA ready"));
+    let _: Result<ImportedScene3D, String> = parse_blend_bytes(BLENDER_FIXTURE_BLEND_BYTES);
+    match preset {
+        BlenderStudioPreset::RiggedMech => {
+            let (world, controller): (World3D, JianlaiSceneController) = build_jianlai_hero_scene();
+            let metrics: JianlaiRigMetrics = controller.metrics(&world);
+            let prov: String = format!(
+                "Jianlai Ink-Wash Hero ({} bones, {} tris) + .blend v{blend_ver} SDNA offline",
+                metrics.get_bone_count(),
+                metrics.get_total_triangles(),
+            );
+            (world, Some(controller), prov, sdna_summary)
+        }
+        BlenderStudioPreset::PrincipledShowcase => {
+            let v2_len: usize = if let Ok(scene) = parse_glb_bytes(BLENDER_FIXTURE_GLB_BYTES) {
+                Euv3dPackage::bake_v2_from_scene(&scene, &Euv3dBakeConfig::default())
+                    .map(|baked: Vec<u8>| baked.len())
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let world: World3D = build_jianlai_sword_gallery_world();
+            let prov: String = format!(
+                "5 Sculpted Spirit Swords + .euv3d v2 quantized roundtrip ({v2_len} B) active"
+            );
+            (world, None, prov, sdna_summary)
+        }
+        BlenderStudioPreset::ArchitecturalMultiCam => {
+            let (mut world, mut controller): (World3D, JianlaiSceneController) =
+                build_jianlai_hero_scene();
+            controller.apply_render_mode(&mut world, JianlaiRenderMode::EeveeVolumetric);
+            controller.select_action(&mut world, JianlaiAction::MyriadSwordsReturn);
+            let prov: String = format!(
+                "Immortal Flying-Eave Pavilion Multi-Cam ({} cameras · Eevee Mist + 18-Sword Halo)",
+                world.get_scene_cameras().len(),
+            );
+            (world, Some(controller), prov, sdna_summary)
+        }
+    }
+}
+
+/// Builds a Tab 1 (`Jianlai Ink-Wash Studio`) `World3D` scene for `preset` using sculpted Jianlai geometry and real offline `.blend`/`.glb`/`.euv3d` v2 verification.
 ///
 /// # Arguments
 ///
@@ -205,144 +231,12 @@ pub fn build_stress_lab_world() -> World3D {
 /// - `(World3D, String)` - Loaded `World3D` scene and human-readable format provenance summary.
 #[must_use]
 pub fn build_studio_preset_world(preset: BlenderStudioPreset) -> (World3D, String) {
-    let blend_report: Result<BlendInspectionReport, String> =
-        BlendInspector::inspect_bytes(BLENDER_FIXTURE_BLEND_BYTES);
-    let blend_ver: String = blend_report
-        .as_ref()
-        .map(|rep: &BlendInspectionReport| rep.get_version_string().clone())
-        .unwrap_or_else(|_: &String| BLENDER_FALLBACK_VER.to_string());
-    let blend_obj_count: usize = blend_report
-        .as_ref()
-        .map(|rep: &BlendInspectionReport| rep.get_objects().len())
-        .unwrap_or(0);
-    let _: Result<ImportedScene3D, String> = parse_blend_bytes(BLENDER_FIXTURE_BLEND_BYTES);
-    let mut world: World3D = World3D::default();
-    world.set_use_agx_tonemap(true);
-    let mut sun: DirectionalLight3D = DirectionalLight3D::from_time_of_day(15.5);
-    let _: &mut DirectionalLight3D = sun.set_direction(Vec3::new(0.45, 0.78, 0.42).normalize());
-    let _: &mut World3D = world.set_sun(sun);
-    let provenance: String = match preset {
-        BlenderStudioPreset::RiggedMech => {
-            let _: Result<Vec<usize>, String> = world.load_blend_bytes(BLENDER_FIXTURE_BLEND_BYTES);
-            let spawned: Vec<usize> = world
-                .load_glb_bytes(BLENDER_FIXTURE_GLB_BYTES)
-                .unwrap_or_default();
-            format!(
-                "Pure-Rust .blend v{blend_ver} ({blend_obj_count} IDs) + .glb ({} B, {} objs) loaded offline",
-                BLENDER_FIXTURE_GLB_BYTES.len(),
-                spawned.len(),
-            )
-        }
-        BlenderStudioPreset::PrincipledShowcase => {
-            let v2_len: usize = if let Ok(scene) = parse_glb_bytes(BLENDER_FIXTURE_GLB_BYTES) {
-                if let Ok(baked) =
-                    Euv3dPackage::bake_v2_from_scene(&scene, &Euv3dBakeConfig::default())
-                {
-                    let len_val: usize = baked.len();
-                    let _: Result<Vec<usize>, String> = world.load_euv3d_bytes(&baked);
-                    len_val
-                } else {
-                    let _: Vec<usize> = world.load_imported_scene(&scene);
-                    0
-                }
-            } else {
-                0
-            };
-            let mut orb_mat: PbrMaterial = PbrMaterial::default();
-            let _: &mut PbrMaterial = orb_mat
-                .set_base_color(Vec3::new(0.94, 0.74, 0.24))
-                .set_metallic(0.92)
-                .set_roughness(0.18);
-            let orb_mesh: Mesh3D =
-                Mesh3D::box_mesh(BLENDER_MESH_PBR_ORB, 1.15, 1.15, 1.15, true, orb_mat);
-            let orb_id: usize = world.register_mesh(MeshLodChain::from_mesh(orb_mesh));
-            for (idx, (rgba, label)) in BLENDER_BASE_COLOR_SWATCHES.iter().enumerate() {
-                let mut m: PbrMaterial = PbrMaterial::default();
-                let _: &mut PbrMaterial = m
-                    .set_base_color(Vec3::new(rgba[0], rgba[1], rgba[2]))
-                    .set_metallic((idx as f32) * 0.24)
-                    .set_roughness(0.12 + (idx as f32) * 0.18);
-                let x_pos: f32 = ((idx as f32) - 2.0) * 1.9;
-                let desc: SpawnObjectDesc = SpawnObjectDesc::new(label, orb_id)
-                    .with_transform(Transform3D::new(
-                        Vec3::new(x_pos, 0.0, 2.2),
-                        (idx as f32) * 0.35,
-                        Vec3::new(0.85, 0.85, 0.85),
-                    ))
-                    .with_material(m);
-                let _: usize = world.spawn_with(&desc);
-            }
-            format!(
-                ".euv3d v2 quantized roundtrip ({v2_len} B) + 5 Principled BSDF materials active"
-            )
-        }
-        BlenderStudioPreset::ArchitecturalMultiCam => {
-            let _: Result<Vec<usize>, String> = world.load_glb_bytes(BLENDER_FIXTURE_GLB_BYTES);
-            let mut stone: PbrMaterial = PbrMaterial::default();
-            let _: &mut PbrMaterial = stone
-                .set_base_color(Vec3::new(0.84, 0.86, 0.90))
-                .set_metallic(0.08)
-                .set_roughness(0.55);
-            let plinth_mesh: Mesh3D =
-                Mesh3D::box_mesh(BLENDER_MESH_ARCH_PLINTH, 9.0, 0.4, 9.0, true, stone);
-            let col_mesh: Mesh3D =
-                Mesh3D::box_mesh(BLENDER_MESH_ARCH_COL, 0.65, 3.8, 0.65, true, stone);
-            let plinth_id: usize = world.register_mesh(MeshLodChain::from_mesh(plinth_mesh));
-            let col_id: usize = world.register_mesh(MeshLodChain::from_mesh(col_mesh));
-            let plinth_desc: SpawnObjectDesc =
-                SpawnObjectDesc::new(BLENDER_MESH_ARCH_PLINTH, plinth_id)
-                    .with_transform(Transform3D::new(
-                        Vec3::new(0.0, -0.4, 0.0),
-                        0.0,
-                        Vec3::new(1.0, 1.0, 1.0),
-                    ))
-                    .with_material(stone);
-            let _: usize = world.spawn_with(&plinth_desc);
-            let offsets: [(f32, f32); 4] = [(-3.2, -3.2), (3.2, -3.2), (-3.2, 3.2), (3.2, 3.2)];
-            for (idx, (cx, cz)) in offsets.iter().enumerate() {
-                let col_desc: SpawnObjectDesc =
-                    SpawnObjectDesc::new(&format!("Column_{idx}"), col_id)
-                        .with_transform(Transform3D::new(
-                            Vec3::new(*cx, 0.0, *cz),
-                            0.0,
-                            Vec3::new(1.0, 1.0, 1.0),
-                        ))
-                        .with_material(stone);
-                let _: usize = world.spawn_with(&col_desc);
-            }
-            if let Some(base_cam) = world.get_scene_cameras().first().cloned() {
-                let mut cam_atrium: SceneCamera3D = base_cam.clone();
-                let _: &mut SceneCamera3D = cam_atrium
-                    .set_name(BLENDER_ARCH_CAM_ATRIUM.to_string())
-                    .set_position(Vec3::new(5.5, 3.4, 6.2))
-                    .set_rotation(Quat::identity());
-                let mut cam_top: SceneCamera3D = base_cam;
-                let _: &mut SceneCamera3D = cam_top
-                    .set_name(BLENDER_ARCH_CAM_TOP.to_string())
-                    .set_position(Vec3::new(0.0, 10.0, 0.8))
-                    .set_rotation(Quat::identity());
-                world.get_mut_scene_cameras().push(cam_atrium);
-                world.get_mut_scene_cameras().push(cam_top);
-            }
-            format!(
-                "Architectural Multi-Cam atrium ({} cameras, .blend v{blend_ver} + .glb) loaded",
-                world.get_scene_cameras().len(),
-            )
-        }
-    };
-    let _: u64 = world
-        .get_mut_scene_graph()
-        .get_mut_collections()
-        .register_collection(BLENDER_COL_HERO);
-    let _: u64 = world
-        .get_mut_scene_graph()
-        .get_mut_collections()
-        .register_collection(BLENDER_COL_PROPS);
-    world.bump_world_revision();
+    let (world, _, provenance, _): (World3D, Option<JianlaiSceneController>, String, String) =
+        build_studio_preset_world_with_controller(preset);
     (world, provenance)
 }
 
-/// Applies live Principled BSDF material slider edits directly onto the studio `World3D` active material and matching scene objects.
+/// Applies live Principled BSDF material slider edits directly onto the studio `World3D` active primary material and hero surface.
 ///
 /// # Arguments
 ///
@@ -385,7 +279,36 @@ pub(crate) fn apply_studio_material_sliders(
     }
 }
 
-/// Mounts a theme-reactive KPI telemetry card reading live metric strings without rebuilding DOM/scene nodes.
+/// Applies one of the four cinematic Jianlai camera angle presets onto the interactive orbit camera signal.
+///
+/// # Arguments
+///
+/// - `Signal<EuvViewport3DCameraState>` - Orbit camera signal.
+/// - `Signal<Option<usize>>` - Active scene camera override signal.
+/// - `&Rc<RefCell<World3D>>` - Shared studio world.
+/// - `JianlaiCameraPreset` - Target cinematic framing preset.
+pub(crate) fn apply_jianlai_camera_preset(
+    cam_sig: Signal<EuvViewport3DCameraState>,
+    active_cam_sig: Signal<Option<usize>>,
+    world_rc: &Rc<RefCell<World3D>>,
+    preset: JianlaiCameraPreset,
+) {
+    let (target, yaw, pitch, dist): (Vec3, f32, f32, f32) = preset.orbit_tuple();
+    let mut cam: EuvViewport3DCameraState = cam_sig.get_untracked();
+    let _: &mut EuvViewport3DCameraState = cam
+        .set_target(target)
+        .set_yaw_rad(yaw)
+        .set_pitch_rad(pitch)
+        .set_distance(dist);
+    let _: bool = cam_sig.set(cam);
+    let _: bool = active_cam_sig.set_if_changed(None);
+    if let Ok(mut guard) = world_rc.try_borrow_mut() {
+        let _: bool = guard.set_active_scene_camera(None);
+    }
+    notify_frame_needed();
+}
+
+/// Mounts a theme-reactive KPI telemetry card reading live metric strings without rebuilding scene nodes.
 ///
 /// # Arguments
 ///
@@ -577,13 +500,15 @@ where
     }
 }
 
-/// Mounts Tab 1 (`Blender 3D Studio`) featuring hardware-accelerated `EuvViewport3D` + responsive Studio Inspector rail.
+/// Mounts Tab 1 (`Jianlai Ink-Wash Studio`) featuring hardware-accelerated `EuvViewport3D`, structured `.blend` SDNA specs, and full rigging/action/render-mode inspector.
 ///
 /// # Arguments
 ///
 /// - `&ShowcaseState` - Shared showcase state owning lazy Blender runtime & signals.
 /// - `BlenderStudioSignals` - Materialized `/blender` reactive signals.
+/// - `JianlaiStudioUiSignals` - Page-scoped Jianlai rigging, action, and render-mode signals.
 /// - `&BlenderViewportHandles` - Shared studio world, upload belt, and PBR stats tap.
+/// - `String` - Pure-Rust `.blend` SDNA capability summary.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -592,12 +517,16 @@ where
 fn mount_blender_studio_tab(
     state: &ShowcaseState,
     signals: BlenderStudioSignals,
+    jianlai_ui: JianlaiStudioUiSignals,
     handles: &BlenderViewportHandles,
+    sdna_summary: String,
     tokens: ThemeTokens,
 ) -> NodeId {
     let studio_world: Rc<RefCell<World3D>> = Rc::clone(handles.get_studio_world());
     let upload_belt: Rc<RefCell<GpuUploadBelt>> = Rc::clone(handles.get_upload_belt());
     let last_pbr_stats: Rc<Cell<GpuPbrCullStats>> = Rc::clone(handles.get_last_pbr_stats());
+    let runtime_cell: Rc<RefCell<Option<BlenderStudioRuntime>>> =
+        Rc::clone(state.get_blender_runtime_cell());
     let active_tab: Signal<usize> = signals.get_active_tab();
     let tab_style = move || -> Style {
         let display_mode: Display = if active_tab.get() == 0 {
@@ -614,7 +543,7 @@ fn mount_blender_studio_tab(
     };
     let vp_sig: Signal<Size> = use_viewport_size();
     let vp_height_style = move || -> Style {
-        let h_val: f32 = adaptive_viewport_height(vp_sig.get().get_height()).clamp(300.0, 500.0);
+        let h_val: f32 = adaptive_viewport_height(vp_sig.get().get_height()).clamp(320.0, 520.0);
         style! {
             FlexDirection::Column
             Width(Length::Percent(100.0))
@@ -624,6 +553,7 @@ fn mount_blender_studio_tab(
     let picked_sig: Signal<Option<ScenePickHit3D>> = signals.get_picked_hit();
     let selected_node_sig: Signal<Option<u32>> = signals.get_selected_node();
     let status_sig: Signal<String> = signals.get_status_line();
+    let rig_metrics_sig: Signal<JianlaiRigMetrics> = jianlai_ui.get_rig_metrics();
     let world_for_pick_label: Rc<RefCell<World3D>> = Rc::clone(&studio_world);
     let pick_readout = move || -> String {
         if let Some(hit) = picked_sig.get() {
@@ -645,6 +575,25 @@ fn mount_blender_studio_tab(
         } else {
             BLENDER_PICK_IDLE.to_string()
         }
+    };
+    let live_rig_line = move || -> String {
+        let m: JianlaiRigMetrics = rig_metrics_sig.get();
+        let skin_lbl: &str = if m.get_skinning_mode() == SkinningMode::DualQuaternion {
+            "DQS"
+        } else {
+            "LBS"
+        };
+        format!(
+            "{} · {} · {} bones · {} tris · {skin_lbl} · IK {:.3}m · Cloth {:.3}m · {} swords · {} fx",
+            m.get_render_mode().label(),
+            m.get_active_action().label(),
+            m.get_bone_count(),
+            m.get_total_triangles(),
+            m.get_ik_error_m(),
+            m.get_cloth_displacement_m(),
+            m.get_flying_swords_active(),
+            m.get_niagara_particles(),
+        )
     };
     let status_text = move || -> String { status_sig.get() };
     let mono_muted_style = move || -> Style {
@@ -688,6 +637,13 @@ fn mount_blender_studio_tab(
         Width(Length::Percent(100.0))
         Gap(SPACE_SM)
     };
+    let badge_row_style: Style = style! {
+        FlexDirection::Row
+        FlexWrap::Wrap
+        Width(Length::Percent(100.0))
+        Gap(SPACE_XS)
+        AlignItems::Center
+    };
     let vp_fill_style: Style = style! {
         Height(Length::Percent(100.0))
     };
@@ -709,29 +665,97 @@ fn mount_blender_studio_tab(
             tokens: tokens
         }
     };
+    let desc_items: Vec<EuvDescriptionItem> = vec![
+        EuvDescriptionItem::new(BLENDER_DESC_SDNA.to_string(), sdna_summary),
+        EuvDescriptionItem::new(
+            BLENDER_DESC_HERO.to_string(),
+            BLENDER_DESC_HERO_VAL.to_string(),
+        ),
+        EuvDescriptionItem::new(
+            BLENDER_DESC_STAGE.to_string(),
+            BLENDER_DESC_STAGE_VAL.to_string(),
+        ),
+        EuvDescriptionItem::new(
+            BLENDER_DESC_VFX.to_string(),
+            BLENDER_DESC_VFX_VAL.to_string(),
+        ),
+        EuvDescriptionItem::new(
+            BLENDER_DESC_SOLVERS.to_string(),
+            BLENDER_DESC_SOLVERS_VAL.to_string(),
+        ),
+        EuvDescriptionItem::new(
+            BLENDER_DESC_SHADING.to_string(),
+            BLENDER_DESC_SHADING_VAL.to_string(),
+        ),
+    ];
+    let spec_descriptions: NodeId = EuvDescriptions::new(desc_items, tokens)
+        .columns(2)
+        .bordered(true)
+        .mount();
+    let main_col_style: Style = style! {
+        FlexDirection::Column
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
     let main_card: NodeId = view! {
-        EuvCard {
-            title: BLENDER_STUDIO_CARD_TITLE.to_string()
-            tokens: tokens
-            subtitle: BLENDER_STUDIO_CARD_SUB
-            column {
-                style: vp_box_col
+        column {
+            style: main_col_style
+            EuvCard {
+                title: BLENDER_STUDIO_CARD_TITLE.to_string()
+                tokens: tokens
+                subtitle: BLENDER_STUDIO_CARD_SUB
                 column {
-                    bind_style: vp_height_style
-                    { viewport_node }
+                    style: vp_box_col
+                    row {
+                        style: badge_row_style
+                        EuvBadge {
+                            label: BLENDER_BADGE_RIG.to_string()
+                            tone: EuvTone::Primary
+                            tokens: tokens
+                        }
+                        EuvBadge {
+                            label: BLENDER_BADGE_INK.to_string()
+                            tone: EuvTone::Warning
+                            tokens: tokens
+                        }
+                        EuvBadge {
+                            label: BLENDER_BADGE_PHYS.to_string()
+                            tone: EuvTone::Success
+                            tokens: tokens
+                        }
+                        EuvBadge {
+                            label: BLENDER_BADGE_SCULPT.to_string()
+                            tone: EuvTone::Neutral
+                            tokens: tokens
+                        }
+                    }
+                    column {
+                        bind_style: vp_height_style
+                        { viewport_node }
+                    }
+                    text {
+                        bind_style: pick_text_style
+                        { live_rig_line }
+                    }
+                    text {
+                        bind_style: mono_muted_style
+                        { pick_readout }
+                    }
+                    text {
+                        bind_style: mono_muted_style
+                        { status_text }
+                    }
+                    text {
+                        bind_style: mono_muted_style
+                        { BLENDER_STUDIO_CONTROLS_HINT }
+                    }
                 }
-                text {
-                    bind_style: pick_text_style
-                    { pick_readout }
-                }
-                text {
-                    bind_style: mono_muted_style
-                    { status_text }
-                }
-                text {
-                    bind_style: mono_muted_style
-                    { BLENDER_STUDIO_CONTROLS_HINT }
-                }
+            }
+            EuvCard {
+                title: BLENDER_SPEC_CARD_TITLE.to_string()
+                tokens: tokens
+                subtitle: BLENDER_SPEC_CARD_SUB
+                { spec_descriptions }
             }
         }
     };
@@ -746,44 +770,60 @@ fn mount_blender_studio_tab(
         BLENDER_DBG_LOD.to_string(),
         BLENDER_DBG_MIPS.to_string(),
     ];
+    let sh_dbg_opts: Vec<String> = vec![
+        BLENDER_SH_DBG_NORMALS.to_string(),
+        BLENDER_SH_DBG_PBR.to_string(),
+        BLENDER_SH_DBG_DEPTH.to_string(),
+        BLENDER_SH_DBG_FREESTYLE.to_string(),
+    ];
     let cam_sig: Signal<EuvViewport3DCameraState> = signals.get_camera();
     let active_cam_sig: Signal<Option<usize>> = signals.get_active_camera();
-    let fs_sig: Signal<bool> = signals.get_fullscreen_open();
     let anim_sig: Signal<EuvViewport3DAnimState> = signals.get_anim_state();
     let tint_sig: Signal<usize> = signals.get_mat_tint_idx();
-    let world_cam0: Rc<RefCell<World3D>> = Rc::clone(&studio_world);
-    let on_cam_orbit = move |_: &UiEvent| {
-        let _: bool = active_cam_sig.set_if_changed(None);
-        if let Ok(mut guard) = world_cam0.try_borrow_mut() {
-            let _: bool = guard.set_active_scene_camera(None);
-        }
-        notify_frame_needed();
+    let w_cam0: Rc<RefCell<World3D>> = Rc::clone(&studio_world);
+    let on_cam_hero34 = move |_: &UiEvent| {
+        apply_jianlai_camera_preset(
+            cam_sig,
+            active_cam_sig,
+            &w_cam0,
+            JianlaiCameraPreset::HeroThreeQuarter,
+        );
     };
-    let world_cam1: Rc<RefCell<World3D>> = Rc::clone(&studio_world);
-    let on_cam_hero = move |_: &UiEvent| {
-        let _: bool = active_cam_sig.set_if_changed(Some(0));
-        if let Ok(mut guard) = world_cam1.try_borrow_mut() {
-            let _: bool = guard.set_active_scene_camera(Some(0));
-        }
-        notify_frame_needed();
+    let w_cam1: Rc<RefCell<World3D>> = Rc::clone(&studio_world);
+    let on_cam_low = move |_: &UiEvent| {
+        apply_jianlai_camera_preset(
+            cam_sig,
+            active_cam_sig,
+            &w_cam1,
+            JianlaiCameraPreset::LowAngleUltimate,
+        );
     };
-    let world_cam2: Rc<RefCell<World3D>> = Rc::clone(&studio_world);
+    let w_cam2: Rc<RefCell<World3D>> = Rc::clone(&studio_world);
     let on_cam_wide = move |_: &UiEvent| {
-        let _: bool = active_cam_sig.set_if_changed(Some(1));
-        if let Ok(mut guard) = world_cam2.try_borrow_mut() {
-            let _: bool = guard.set_active_scene_camera(Some(1));
-        }
-        notify_frame_needed();
+        apply_jianlai_camera_preset(
+            cam_sig,
+            active_cam_sig,
+            &w_cam2,
+            JianlaiCameraPreset::CliffPanorama,
+        );
     };
+    let w_cam3: Rc<RefCell<World3D>> = Rc::clone(&studio_world);
+    let on_cam_top = move |_: &UiEvent| {
+        apply_jianlai_camera_preset(
+            cam_sig,
+            active_cam_sig,
+            &w_cam3,
+            JianlaiCameraPreset::SwordArrayOverhead,
+        );
+    };
+    let w_cam_reset: Rc<RefCell<World3D>> = Rc::clone(&studio_world);
     let on_cam_reset = move |_: &UiEvent| {
-        let mut cam: EuvViewport3DCameraState = cam_sig.get_untracked();
-        cam.apply_preset_reset();
-        let _: bool = cam_sig.set(cam);
-        let _: bool = active_cam_sig.set_if_changed(None);
-        notify_frame_needed();
-    };
-    let on_open_fs = move |_: &UiEvent| {
-        let _: bool = fs_sig.set_if_changed(true);
+        apply_jianlai_camera_preset(
+            cam_sig,
+            active_cam_sig,
+            &w_cam_reset,
+            JianlaiCameraPreset::HeroThreeQuarter,
+        );
     };
     let on_play_pause = move |_: &UiEvent| {
         if let Some(mut cur) = anim_sig.try_get_untracked() {
@@ -792,41 +832,58 @@ fn mount_blender_studio_tab(
             let _: bool = anim_sig.set(cur);
         }
     };
-    let world_scrub_b: Rc<RefCell<World3D>> = Rc::clone(&studio_world);
+    let rt_scrub_b: Rc<RefCell<Option<BlenderStudioRuntime>>> = Rc::clone(&runtime_cell);
     let on_scrub_back = move |_: &UiEvent| {
-        if let Some(mut cur) = anim_sig.try_get_untracked() {
-            let dur: f32 = cur.get_duration_secs().max(0.1);
-            let next_t: f32 = (cur.get_timeline_secs() - 0.25).rem_euclid(dur);
-            let _: &mut EuvViewport3DAnimState = cur.set_timeline_secs(next_t);
-            let _: bool = anim_sig.set(cur);
-            if let Ok(mut guard) = world_scrub_b.try_borrow_mut() {
-                let _: usize = guard.tick_animations(0.05);
-            }
-            notify_frame_needed();
+        if let Ok(mut slot) = rt_scrub_b.try_borrow_mut()
+            && let Some(rt) = slot.as_mut()
+        {
+            rt.scrub_jianlai_timeline(-0.25);
         }
+        notify_frame_needed();
     };
-    let world_scrub_f: Rc<RefCell<World3D>> = Rc::clone(&studio_world);
+    let rt_scrub_f: Rc<RefCell<Option<BlenderStudioRuntime>>> = Rc::clone(&runtime_cell);
     let on_scrub_fwd = move |_: &UiEvent| {
-        if let Some(mut cur) = anim_sig.try_get_untracked() {
-            let dur: f32 = cur.get_duration_secs().max(0.1);
-            let next_t: f32 = (cur.get_timeline_secs() + 0.25).rem_euclid(dur);
-            let _: &mut EuvViewport3DAnimState = cur.set_timeline_secs(next_t);
-            let _: bool = anim_sig.set(cur);
-            if let Ok(mut guard) = world_scrub_f.try_borrow_mut() {
-                let _: usize = guard.tick_animations(0.25);
-            }
-            notify_frame_needed();
+        if let Ok(mut slot) = rt_scrub_f.try_borrow_mut()
+            && let Some(rt) = slot.as_mut()
+        {
+            rt.scrub_jianlai_timeline(0.25);
         }
+        notify_frame_needed();
     };
-    let on_next_clip = move |_: &UiEvent| {
-        if let Some(mut cur) = anim_sig.try_get_untracked() {
-            let len: usize = cur.get_clip_names().len().max(1);
-            let next_idx: usize = (cur.get_clip_index() + 1) % len;
-            let _: &mut EuvViewport3DAnimState =
-                cur.set_clip_index(next_idx).set_timeline_secs(0.0);
-            let _: bool = anim_sig.set(cur);
-            notify_frame_needed();
-        }
+    let action_idx_sig: Signal<usize> = jianlai_ui.get_action_idx();
+    let on_act_stance = move |_: &UiEvent| {
+        let _: bool = action_idx_sig.set_if_changed(0);
+    };
+    let on_act_dance = move |_: &UiEvent| {
+        let _: bool = action_idx_sig.set_if_changed(1);
+    };
+    let on_act_myriad = move |_: &UiEvent| {
+        let _: bool = action_idx_sig.set_if_changed(2);
+    };
+    let on_act_cleave = move |_: &UiEvent| {
+        let _: bool = action_idx_sig.set_if_changed(3);
+    };
+    let on_act_glide = move |_: &UiEvent| {
+        let _: bool = action_idx_sig.set_if_changed(4);
+    };
+    let rm_idx_sig: Signal<usize> = jianlai_ui.get_render_mode_idx();
+    let on_rm_ink = move |_: &UiEvent| {
+        let _: bool = rm_idx_sig.set_if_changed(0);
+    };
+    let on_rm_cycles = move |_: &UiEvent| {
+        let _: bool = rm_idx_sig.set_if_changed(1);
+    };
+    let on_rm_eevee = move |_: &UiEvent| {
+        let _: bool = rm_idx_sig.set_if_changed(2);
+    };
+    let on_rm_matcap = move |_: &UiEvent| {
+        let _: bool = rm_idx_sig.set_if_changed(3);
+    };
+    let on_rm_wire = move |_: &UiEvent| {
+        let _: bool = rm_idx_sig.set_if_changed(4);
+    };
+    let on_rm_debug = move |_: &UiEvent| {
+        let _: bool = rm_idx_sig.set_if_changed(5);
     };
     let on_cycle_tint = move |_: &UiEvent| {
         let next_i: usize = (tint_sig.get_untracked() + 1) % BLENDER_BASE_COLOR_SWATCHES.len();
@@ -835,24 +892,21 @@ fn mount_blender_studio_tab(
     let tint_caption = move || -> String {
         let idx: usize = tint_sig.get() % BLENDER_BASE_COLOR_SWATCHES.len();
         let name: &str = BLENDER_BASE_COLOR_SWATCHES[idx].1;
-        format!("Base Color: {name}")
+        format!("Pigment Swatch: {name}")
     };
     let anim_caption = move || -> String {
         let cur: EuvViewport3DAnimState = anim_sig.get();
+        let m: JianlaiRigMetrics = rig_metrics_sig.get();
         let state_str: &str = if cur.get_playing() {
             BLENDER_ANIM_PLAYING
         } else {
             BLENDER_ANIM_PAUSED
         };
-        let skin_str: &str = if signals.get_skinning_dqs().get() {
-            "DQS"
-        } else {
-            "LBS"
-        };
         format!(
-            "{state_str} · Clip #{} · {:.2}s · {skin_str} · Morph {:.0}%",
-            cur.get_clip_index() + 1,
-            cur.get_timeline_secs(),
+            "{state_str} · {} · {:.2}s / {:.1}s · Aura {:.0}%",
+            m.get_active_action().label(),
+            m.get_timeline_secs(),
+            m.get_clip_duration_secs(),
             signals.get_morph_weight().get() * 100.0,
         )
     };
@@ -861,7 +915,6 @@ fn mount_blender_studio_tab(
         Width(Length::Percent(100.0))
         Gap(SPACE_SM)
     };
-    let _unused_state: &ShowcaseState = state;
     let inspector_card: NodeId = view! {
         EuvCard {
             title: BLENDER_INSPECTOR_TITLE.to_string()
@@ -880,75 +933,47 @@ fn mount_blender_studio_tab(
                 }
                 text {
                     bind_style: sec_lbl_style
-                    { BLENDER_SEC_DEBUG }
-                }
-                EuvSegmented {
-                    options: dbg_opts
-                    selected: signals.get_debug_view_idx()
-                    tokens: tokens
-                }
-                text {
-                    bind_style: sec_lbl_style
-                    { BLENDER_SEC_CAMERAS }
-                }
-                EuvActionRow {
-                    EuvButton {
-                        label: BLENDER_BTN_CAM_ORBIT.to_string()
-                        tokens: tokens
-                        outline()
-                        small()
-                        on_click: on_cam_orbit
-                    }
-                    EuvButton {
-                        label: BLENDER_BTN_CAM_HERO.to_string()
-                        tokens: tokens
-                        outline()
-                        small()
-                        on_click: on_cam_hero
-                    }
-                    EuvButton {
-                        label: BLENDER_BTN_CAM_WIDE.to_string()
-                        tokens: tokens
-                        outline()
-                        small()
-                        on_click: on_cam_wide
-                    }
-                    EuvButton {
-                        label: BLENDER_BTN_CAM_RESET.to_string()
-                        tokens: tokens
-                        outline()
-                        small()
-                        on_click: on_cam_reset
-                    }
-                    EuvButton {
-                        label: BLENDER_BTN_FULLSCREEN.to_string()
-                        tokens: tokens
-                        secondary()
-                        small()
-                        on_click: on_open_fs
-                    }
-                }
-                text {
-                    bind_style: sec_lbl_style
-                    { BLENDER_SEC_COLLECTIONS }
-                }
-                EuvSwitch {
-                    checked: signals.get_col_hero_visible()
-                    label: BLENDER_SWITCH_COL_HERO.to_string()
-                    tokens: tokens
-                }
-                EuvSwitch {
-                    checked: signals.get_col_props_visible()
-                    label: BLENDER_SWITCH_COL_PROPS.to_string()
-                    tokens: tokens
-                }
-                text {
-                    bind_style: sec_lbl_style
-                    { BLENDER_SEC_ANIM }
+                    { BLENDER_SEC_ACTIONS }
                 }
                 text {
                     bind_style: mono_muted_style
                     { anim_caption }
+                }
+                EuvActionRow {
+                    EuvButton {
+                        label: BLENDER_BTN_ACT_STANCE.to_string()
+                        tokens: tokens
+                        outline()
+                        small()
+                        on_click: on_act_stance
+                    }
+                    EuvButton {
+                        label: BLENDER_BTN_ACT_DANCE.to_string()
+                        tokens: tokens
+                        outline()
+                        small()
+                        on_click: on_act_dance
+                    }
+                    EuvButton {
+                        label: BLENDER_BTN_ACT_MYRIAD.to_string()
+                        tokens: tokens
+                        small()
+                        on_click: on_act_myriad
+                    }
+                    EuvButton {
+                        label: BLENDER_BTN_ACT_CLEAVE.to_string()
+                        tokens: tokens
+                        secondary()
+                        small()
+                        on_click: on_act_cleave
+                    }
+                    EuvButton {
+                        label: BLENDER_BTN_ACT_GLIDE.to_string()
+                        tokens: tokens
+                        outline()
+                        small()
+                        on_click: on_act_glide
+                    }
                 }
                 EuvActionRow {
                     EuvButton {
@@ -972,17 +997,91 @@ fn mount_blender_studio_tab(
                         small()
                         on_click: on_scrub_fwd
                     }
+                }
+                text {
+                    bind_style: sec_lbl_style
+                    { BLENDER_SEC_RENDER_MODE }
+                }
+                EuvActionRow {
                     EuvButton {
-                        label: BLENDER_BTN_NEXT_CLIP.to_string()
+                        label: BLENDER_BTN_RM_INK.to_string()
+                        tokens: tokens
+                        secondary()
+                        small()
+                        on_click: on_rm_ink
+                    }
+                    EuvButton {
+                        label: BLENDER_BTN_RM_CYCLES.to_string()
                         tokens: tokens
                         outline()
                         small()
-                        on_click: on_next_clip
+                        on_click: on_rm_cycles
                     }
+                    EuvButton {
+                        label: BLENDER_BTN_RM_EEVEE.to_string()
+                        tokens: tokens
+                        outline()
+                        small()
+                        on_click: on_rm_eevee
+                    }
+                    EuvButton {
+                        label: BLENDER_BTN_RM_MATCAP.to_string()
+                        tokens: tokens
+                        outline()
+                        small()
+                        on_click: on_rm_matcap
+                    }
+                    EuvButton {
+                        label: BLENDER_BTN_RM_WIRE.to_string()
+                        tokens: tokens
+                        outline()
+                        small()
+                        on_click: on_rm_wire
+                    }
+                    EuvButton {
+                        label: BLENDER_BTN_RM_DEBUG.to_string()
+                        tokens: tokens
+                        outline()
+                        small()
+                        on_click: on_rm_debug
+                    }
+                }
+                text {
+                    bind_style: sec_lbl_style
+                    { BLENDER_SEC_SHADER_DEBUG }
+                }
+                EuvSegmented {
+                    options: sh_dbg_opts
+                    selected: jianlai_ui.get_debug_channel_idx()
+                    tokens: tokens
+                }
+                text {
+                    bind_style: sec_lbl_style
+                    { BLENDER_SEC_ANIM }
                 }
                 EuvSwitch {
                     checked: signals.get_skinning_dqs()
                     label: BLENDER_SWITCH_DQS.to_string()
+                    tokens: tokens
+                }
+                EuvSwitch {
+                    checked: jianlai_ui.get_show_bones()
+                    label: BLENDER_SWITCH_BONES.to_string()
+                    tokens: tokens
+                }
+                EuvSwitch {
+                    checked: jianlai_ui.get_ik_enabled()
+                    label: BLENDER_SWITCH_IK.to_string()
+                    tokens: tokens
+                }
+                EuvSwitch {
+                    checked: jianlai_ui.get_cloth_enabled()
+                    label: BLENDER_SWITCH_CLOTH.to_string()
+                    tokens: tokens
+                }
+                EuvSwitch {
+                    checked: jianlai_ui.get_freestyle_enabled()
+                    label: BLENDER_SWITCH_FREESTYLE.to_string()
                     tokens: tokens
                 }
                 text {
@@ -993,6 +1092,70 @@ fn mount_blender_studio_tab(
                     value: signals.get_morph_weight()
                     min: 0.0
                     max: 1.0
+                    tokens: tokens
+                }
+                text {
+                    bind_style: sec_lbl_style
+                    { BLENDER_SEC_CAMERAS }
+                }
+                EuvActionRow {
+                    EuvButton {
+                        label: BLENDER_BTN_CAM_ORBIT.to_string()
+                        tokens: tokens
+                        outline()
+                        small()
+                        on_click: on_cam_hero34
+                    }
+                    EuvButton {
+                        label: BLENDER_BTN_CAM_HERO.to_string()
+                        tokens: tokens
+                        outline()
+                        small()
+                        on_click: on_cam_low
+                    }
+                    EuvButton {
+                        label: BLENDER_BTN_CAM_WIDE.to_string()
+                        tokens: tokens
+                        outline()
+                        small()
+                        on_click: on_cam_wide
+                    }
+                    EuvButton {
+                        label: BLENDER_BTN_CAM_TOP.to_string()
+                        tokens: tokens
+                        outline()
+                        small()
+                        on_click: on_cam_top
+                    }
+                    EuvButton {
+                        label: BLENDER_BTN_CAM_RESET.to_string()
+                        tokens: tokens
+                        outline()
+                        small()
+                        on_click: on_cam_reset
+                    }
+                }
+                text {
+                    bind_style: sec_lbl_style
+                    { BLENDER_SEC_DEBUG }
+                }
+                EuvSegmented {
+                    options: dbg_opts
+                    selected: signals.get_debug_view_idx()
+                    tokens: tokens
+                }
+                text {
+                    bind_style: sec_lbl_style
+                    { BLENDER_SEC_COLLECTIONS }
+                }
+                EuvSwitch {
+                    checked: signals.get_col_hero_visible()
+                    label: BLENDER_SWITCH_COL_HERO.to_string()
+                    tokens: tokens
+                }
+                EuvSwitch {
+                    checked: signals.get_col_props_visible()
+                    label: BLENDER_SWITCH_COL_PROPS.to_string()
                     tokens: tokens
                 }
                 text {
@@ -1064,13 +1227,13 @@ fn mount_blender_studio_tab(
     }
 }
 
-/// Mounts Tab 2 (`Massive-Asset Streaming Stress Lab`) featuring the 1,024-texture + 256-mesh `.euvpak` viewport, controls, and live telemetry HUD.
+/// Mounts Tab 2 (`Sword-Vortex Stress Lab`) featuring the 256-entity sculpted floating spirit sword / jade talisman / monolith spire vortex viewport, controls, and live telemetry HUD.
 ///
 /// # Arguments
 ///
 /// - `&ShowcaseState` - Shared showcase state owning lazy Blender runtime & signals.
 /// - `BlenderStudioSignals` - Materialized `/blender` reactive signals.
-/// - `&BlenderViewportHandles` - Shared 256-mesh stress world, upload belt, and PBR stats tap.
+/// - `&BlenderViewportHandles` - Shared 256-entity stress world, upload belt, and PBR stats tap.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -1103,6 +1266,7 @@ fn mount_blender_stress_tab(
     let vp_height_style = move || -> Style {
         let h_val: f32 = adaptive_viewport_height(vp_sig.get().get_height()).clamp(280.0, 460.0);
         style! {
+            FlexDirection::Column
             Width(Length::Percent(100.0))
             Height(Length::Px(h_val))
         }
@@ -1184,10 +1348,6 @@ fn mount_blender_stress_tab(
     let on_trigger_burst = move |_: &UiEvent| {
         state_burst.trigger_blender_streaming_burst();
     };
-    let stress_fs_sig: Signal<bool> = signals.get_stress_fullscreen_open();
-    let on_stress_fs = move |_: &UiEvent| {
-        let _: bool = stress_fs_sig.set_if_changed(true);
-    };
     let vram_opts: Vec<String> = vec![
         BLENDER_VRAM_MOBILE.to_string(),
         BLENDER_VRAM_STANDARD.to_string(),
@@ -1241,15 +1401,6 @@ fn mount_blender_stress_tab(
                     options: dbg_opts
                     selected: signals.get_debug_view_idx()
                     tokens: tokens
-                }
-                EuvActionRow {
-                    EuvButton {
-                        label: BLENDER_BTN_FULLSCREEN.to_string()
-                        tokens: tokens
-                        secondary()
-                        small()
-                        on_click: on_stress_fs
-                    }
                 }
             }
         }
@@ -1378,7 +1529,7 @@ fn mount_blender_stress_tab(
             move || -> String {
                 let l: [u32; 4] = tele_sig.get().get_lod_counts();
                 let vis: u32 = l[0] + l[1] + l[2] + l[3];
-                format!("{vis} visible / 256 rigged")
+                format!("{vis} visible / 256 sculpted")
             },
             tokens,
         ),
@@ -1470,12 +1621,13 @@ fn mount_blender_stress_tab(
     }
 }
 
-/// Creates the reactive synchronization scope wiring `/blender` presets, debug shading, VRAM budget, collections, skinning, morphs, and Principled BSDF sliders directly into `BlenderStudioRuntime`.
+/// Creates the reactive synchronization scope wiring `/blender` presets, Jianlai NLA actions, 6 Blender render modes, 4 shader debug channels, IK, Verlet cloth, bones overlay, Freestyle outlines, collections, skinning, morphs, and material overrides into `BlenderStudioRuntime`.
 ///
 /// # Arguments
 ///
 /// - `&ShowcaseState` - Shared showcase state owning lazy Blender runtime.
 /// - `BlenderStudioSignals` - Materialized `/blender` reactive signals.
+/// - `JianlaiStudioUiSignals` - Page-scoped Jianlai controls and telemetry signals.
 /// - `Rc<RefCell<World3D>>` - Shared Tab 1 studio `World3D`.
 ///
 /// # Returns
@@ -1484,21 +1636,71 @@ fn mount_blender_stress_tab(
 fn create_blender_sync_scope(
     state: &ShowcaseState,
     signals: BlenderStudioSignals,
+    jianlai_ui: JianlaiStudioUiSignals,
     studio_world: Rc<RefCell<World3D>>,
 ) -> Scope {
     let state_preset: ShowcaseState = state.clone();
     let state_vram: ShowcaseState = state.clone();
+    let rt_action: Rc<RefCell<Option<BlenderStudioRuntime>>> =
+        Rc::clone(state.get_blender_runtime_cell());
+    let rt_render: Rc<RefCell<Option<BlenderStudioRuntime>>> =
+        Rc::clone(state.get_blender_runtime_cell());
+    let rt_dbg_ch: Rc<RefCell<Option<BlenderStudioRuntime>>> =
+        Rc::clone(state.get_blender_runtime_cell());
+    let rt_rig: Rc<RefCell<Option<BlenderStudioRuntime>>> =
+        Rc::clone(state.get_blender_runtime_cell());
     let prev_preset: Rc<Cell<usize>> = Rc::new(Cell::new(signals.get_preset_idx().get_untracked()));
     let prev_vram: Rc<Cell<usize>> =
         Rc::new(Cell::new(signals.get_vram_budget_idx().get_untracked()));
+    let prev_action: Rc<Cell<usize>> =
+        Rc::new(Cell::new(jianlai_ui.get_action_idx().get_untracked()));
+    let prev_rm: Rc<Cell<usize>> =
+        Rc::new(Cell::new(jianlai_ui.get_render_mode_idx().get_untracked()));
+    let prev_dbg_ch: Rc<Cell<usize>> = Rc::new(Cell::new(
+        jianlai_ui.get_debug_channel_idx().get_untracked(),
+    ));
+    let mat_initialized: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let world_col: Rc<RefCell<World3D>> = Rc::clone(&studio_world);
-    let world_anim: Rc<RefCell<World3D>> = Rc::clone(&studio_world);
     let world_mat: Rc<RefCell<World3D>> = studio_world;
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let next_preset: usize = signals.get_preset_idx().get();
             if prev_preset.replace(next_preset) != next_preset {
                 state_preset.switch_blender_preset(next_preset);
+                notify_frame_needed();
+            }
+        });
+        let _: Effect = Effect::new(move || {
+            let next_act: usize = jianlai_ui.get_action_idx().get();
+            if prev_action.replace(next_act) != next_act {
+                if let Ok(mut slot) = rt_action.try_borrow_mut()
+                    && let Some(rt) = slot.as_mut()
+                {
+                    rt.select_jianlai_action(JianlaiAction::from_index(next_act));
+                }
+                notify_frame_needed();
+            }
+        });
+        let _: Effect = Effect::new(move || {
+            let next_rm: usize = jianlai_ui.get_render_mode_idx().get();
+            if prev_rm.replace(next_rm) != next_rm {
+                if let Ok(mut slot) = rt_render.try_borrow_mut()
+                    && let Some(rt) = slot.as_mut()
+                {
+                    rt.set_jianlai_render_mode(JianlaiRenderMode::from_index(next_rm));
+                }
+                notify_frame_needed();
+            }
+        });
+        let _: Effect = Effect::new(move || {
+            let next_ch: usize = jianlai_ui.get_debug_channel_idx().get();
+            if prev_dbg_ch.replace(next_ch) != next_ch {
+                if let Ok(mut slot) = rt_dbg_ch.try_borrow_mut()
+                    && let Some(rt) = slot.as_mut()
+                {
+                    rt.set_jianlai_render_mode(JianlaiRenderMode::ShaderDebugPass);
+                    rt.set_jianlai_debug_channel(JianlaiDebugChannel::from_index(next_ch));
+                }
                 notify_frame_needed();
             }
         });
@@ -1527,30 +1729,19 @@ fn create_blender_sync_scope(
         let _: Effect = Effect::new(move || {
             let use_dqs: bool = signals.get_skinning_dqs().get();
             let morph_w: f32 = signals.get_morph_weight().get().clamp(0.0, 1.0);
-            let mode: SkinningMode = if use_dqs {
-                SkinningMode::DualQuaternion
-            } else {
-                SkinningMode::LinearBlend
-            };
-            if let Ok(mut guard) = world_anim.try_borrow_mut() {
-                let skin_count: usize = guard.get_skins().len();
-                for skin_idx in 0..skin_count {
-                    let _: bool = guard.set_skinning_mode(skin_idx, mode);
-                }
-                let node_count: usize = guard.get_scene_graph().get_nodes().len();
-                for node_idx in 0..node_count {
-                    let nid: u32 = node_idx as u32;
-                    if !guard
-                        .get_scene_graph()
-                        .morph_weights_for_node(nid)
-                        .is_empty()
-                    {
-                        guard
-                            .get_mut_scene_graph()
-                            .update_morph_weights(nid, &[morph_w]);
-                    }
-                }
-                let _: usize = guard.update_deformed_meshes();
+            let ik_on: bool = jianlai_ui.get_ik_enabled().get();
+            let cloth_on: bool = jianlai_ui.get_cloth_enabled().get();
+            let bones_on: bool = jianlai_ui.get_show_bones().get();
+            let freestyle_on: bool = jianlai_ui.get_freestyle_enabled().get();
+            if let Ok(mut slot) = rt_rig.try_borrow_mut()
+                && let Some(rt) = slot.as_mut()
+            {
+                rt.set_jianlai_skinning_dqs(use_dqs);
+                rt.set_jianlai_morph_aura(morph_w);
+                rt.set_jianlai_ik_enabled(ik_on);
+                rt.set_jianlai_cloth_enabled(cloth_on);
+                rt.set_jianlai_bones_visible(bones_on);
+                rt.set_jianlai_freestyle_enabled(freestyle_on);
             }
             notify_frame_needed();
         });
@@ -1562,6 +1753,9 @@ fn create_blender_sync_scope(
             let roughness: f32 = signals.get_mat_roughness().get();
             let clearcoat: f32 = signals.get_mat_clearcoat().get();
             let emissive: f32 = signals.get_mat_emissive().get();
+            if !mat_initialized.replace(true) {
+                return;
+            }
             apply_studio_material_sliders(
                 &world_mat,
                 (base_c, metallic, roughness, clearcoat, emissive),
@@ -1572,7 +1766,7 @@ fn create_blender_sync_scope(
     scope
 }
 
-/// Mounts the flagship `/blender` Blender 3D Studio & Massive-Asset Streaming Stress Lab page with zero boot cost and responsive desktop/mobile layout.
+/// Mounts the flagship `/blender` Jianlai Ink-Wash Donghua 3D Studio & Celestial Sword-Vortex Streaming Lab page with zero boot cost and responsive desktop/mobile layout.
 ///
 /// # Arguments
 ///
@@ -1585,14 +1779,59 @@ fn create_blender_sync_scope(
 pub fn mount_blender_studio_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let handles: BlenderViewportHandles = state.ensure_blender_studio_ready();
     let signals: BlenderStudioSignals = state.blender_group();
+    let (init_metrics, sdna_summary): (JianlaiRigMetrics, String) = {
+        if let Ok(slot) = state.get_blender_runtime_cell().try_borrow()
+            && let Some(rt) = slot.as_ref()
+        {
+            (
+                rt.current_jianlai_metrics(),
+                rt.get_blend_sdna_summary().clone(),
+            )
+        } else {
+            (
+                JianlaiRigMetrics::default(),
+                BLENDER_DEFAULT_STATUS.to_string(),
+            )
+        }
+    };
+    let jianlai_ui: JianlaiStudioUiSignals = JianlaiStudioUiSignals::create(init_metrics);
+    if let Ok(mut slot) = state.get_blender_runtime_cell().try_borrow_mut()
+        && let Some(rt) = slot.as_mut()
+    {
+        rt.attach_jianlai_ui(jianlai_ui);
+    }
+    let _: bool = signals.get_skinning_dqs().set_if_changed(true);
+    let mut init_anim: EuvViewport3DAnimState = signals.get_anim_state().get_untracked();
+    let _: &mut EuvViewport3DAnimState = init_anim
+        .set_playing(true)
+        .set_clip_names(
+            JIANLAI_ACTION_LABELS
+                .iter()
+                .map(|lbl: &&str| (*lbl).to_string())
+                .collect(),
+        )
+        .set_duration_secs(JianlaiAction::InkStance.duration_secs())
+        .set_skinning_mode(SkinningMode::DualQuaternion);
+    let _: bool = signals.get_anim_state().set(init_anim);
+    apply_jianlai_camera_preset(
+        signals.get_camera(),
+        signals.get_active_camera(),
+        handles.get_studio_world(),
+        JianlaiCameraPreset::HeroThreeQuarter,
+    );
     let tab_labels: Vec<String> = vec![
         BLENDER_TAB_STUDIO.to_string(),
         BLENDER_TAB_STRESS.to_string(),
     ];
-    let studio_tab: NodeId = mount_blender_studio_tab(state, signals, &handles, tokens);
+    let studio_tab: NodeId =
+        mount_blender_studio_tab(state, signals, jianlai_ui, &handles, sdna_summary, tokens);
     let stress_tab: NodeId = mount_blender_stress_tab(state, signals, &handles, tokens);
-    let sync_scope: Scope =
-        create_blender_sync_scope(state, signals, Rc::clone(handles.get_studio_world()));
+    let sync_scope: Scope = create_blender_sync_scope(
+        state,
+        signals,
+        jianlai_ui,
+        Rc::clone(handles.get_studio_world()),
+    );
     let pump_style: Style = style! {
         Position::Absolute
         Inset(Some(0.0), None, None, Some(0.0))

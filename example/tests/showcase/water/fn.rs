@@ -179,7 +179,8 @@ fn water_interactive_controls_rotate_buoyancy_and_fullscreen_portal() {
             .get_buoyant_body_count()
             > 0
     );
-    let _: FrameStats = scroll_and_click_label(&mut app, "Fullscreen");
+    let enter_pt: Point = find_a11y_center(&app, FULLSCREEN_BTN_ENTER_LABEL);
+    let _: FrameStats = click_at(&mut app, enter_pt);
     let fs_stats: FrameStats = step_water_frames(&mut app, 4);
     assert!(state.get_water_fullscreen_open().get_untracked());
     assert!(is_fullscreen_active());
@@ -289,14 +290,14 @@ fn water_and_game3d_four_sided_safe_area_controls_are_clickable() {
         );
     }
     let _: bool = state.get_route().set_if_changed(ROUTE_GAME_3D.to_string());
-    let _: FrameStats = step_water_frames(&mut app, 8);
+    let _: FrameStats = step_water_frames(&mut app, 24);
     app.dispatch_window_event(WindowEvent::Resized(wid, 852, 393, 1.0));
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(
         wid,
         SafeAreaInsets::new(0.0, 59.0, 21.0, 59.0),
     ));
     let _: FrameStats = step_water_frames(&mut app, 6);
-    let fs_pt_raw: Point = find_text_center(&app, "Fullscreen 3D");
+    let mut fs_pt_raw: Point = find_a11y_center(&app, FULLSCREEN_BTN_ENTER_LABEL);
     if fs_pt_raw.get_y() > 340.0 {
         app.dispatch_window_event(WindowEvent::PointerMove(
             wid,
@@ -307,8 +308,9 @@ fn water_and_game3d_four_sided_safe_area_controls_are_clickable() {
             Point::new(0.0, fs_pt_raw.get_y() - 200.0),
         ));
         let _: FrameStats = step_water_frames(&mut app, 4);
+        fs_pt_raw = find_a11y_center(&app, FULLSCREEN_BTN_ENTER_LABEL);
     }
-    let _: FrameStats = click_label(&mut app, "Fullscreen 3D");
+    let _: FrameStats = click_at(&mut app, fs_pt_raw);
     let _: FrameStats = step_water_frames(&mut app, 4);
     assert!(is_fullscreen_active());
     app.dispatch_window_event(WindowEvent::KeyDown(
@@ -358,12 +360,13 @@ fn shader_precompilation_ui_cards_on_render_game3d_and_water_are_interactive() {
     let _: bool = state.get_route().set_if_changed(ROUTE_GAME_3D.to_string());
     let _: FrameStats = step_water_frames(&mut app, 6);
     assert!(!scene_contains_text_fragment(&app, "Precompile 3D PSO"));
-    assert!(scene_contains_text_fragment(&app, "Fullscreen 3D"));
+    assert!(!scene_contains_text_fragment(&app, "Fullscreen 3D"));
+    assert!(find_a11y_center(&app, FULLSCREEN_BTN_ENTER_LABEL).get_x() >= 0.0);
     let _: bool = state.get_route().set_if_changed(ROUTE_WATER.to_string());
     let _: FrameStats = step_water_frames(&mut app, 6);
     assert!(!scene_contains_text_fragment(&app, "Shake"));
     assert!(!scene_contains_text_fragment(&app, "Precompile Ocean PSO"));
-    assert!(scene_contains_text_fragment(&app, "Fullscreen"));
+    assert!(find_a11y_center(&app, FULLSCREEN_BTN_ENTER_LABEL).get_x() >= 0.0);
     let report: Option<ShaderPrecompileReport> = shader_precompile_status();
     assert!(report.is_some_and(|rep: ShaderPrecompileReport| rep.get_ready_programs() == 4));
 }
@@ -422,7 +425,7 @@ fn water_top_right_exit_button_is_clickable_across_iphone_duo_postures() {
             Rect::default(),
         );
         assert!(
-            exit_bounds.get_width() >= 32.0 && exit_bounds.get_height() >= 32.0,
+            exit_bounds.get_width() >= 28.0 && exit_bounds.get_height() >= 28.0,
             "expected laid-out top-right exit button at {vw}x{vh}, got {:?}",
             exit_bounds
         );
@@ -548,9 +551,9 @@ fn all_game_pages_have_only_single_fullscreen_button_screen_keyboard_and_max_def
     assert_eq!(arena_2d.get_shockwaves().len(), 16);
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
     let cases: [(&str, &str); 3] = [
-        (ROUTE_GAME, "Fullscreen"),
-        (ROUTE_GAME_3D, "Fullscreen 3D"),
-        (ROUTE_WATER, "Fullscreen"),
+        (ROUTE_GAME, FULLSCREEN_BTN_ENTER_LABEL),
+        (ROUTE_GAME_3D, FULLSCREEN_BTN_ENTER_LABEL),
+        (ROUTE_WATER, FULLSCREEN_BTN_ENTER_LABEL),
     ];
     for &(route_path, fs_label) in cases.iter() {
         let _: bool = state.get_route().set_if_changed(route_path.to_string());

@@ -1,9 +1,79 @@
 /// Default aspect ratio for `EuvRaytraceViewport`.
 pub(crate) const RT_VP_DEFAULT_ASPECT: f32 = 16.0 / 9.0;
-/// Default render target width in pixels for responsive interactive ray tracing.
-pub(crate) const RT_VP_DEFAULT_RENDER_W: u32 = 160;
-/// Default render target height in pixels for responsive interactive ray tracing.
-pub(crate) const RT_VP_DEFAULT_RENDER_H: u32 = 90;
+/// Default render target width in pixels on native targets for crisp HiDPI ray tracing.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RT_VP_DEFAULT_RENDER_W: u32 = 576;
+/// Default render target height in pixels on native targets for crisp HiDPI ray tracing.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RT_VP_DEFAULT_RENDER_H: u32 = 324;
+/// Default render target width in pixels on WASM targets balancing sharpness and responsiveness.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const RT_VP_DEFAULT_RENDER_W: u32 = 512;
+/// Default render target height in pixels on WASM targets balancing sharpness and responsiveness.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const RT_VP_DEFAULT_RENDER_H: u32 = 288;
+/// Minimum dynamic auto-fitted width in pixels on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RT_VP_AUTO_MIN_W: u32 = 512;
+/// Minimum dynamic auto-fitted height in pixels on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RT_VP_AUTO_MIN_H: u32 = 288;
+/// Maximum dynamic auto-fitted inline width in pixels on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RT_VP_AUTO_MAX_INLINE_W: u32 = 768;
+/// Maximum dynamic auto-fitted inline height in pixels on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RT_VP_AUTO_MAX_INLINE_H: u32 = 432;
+/// Maximum dynamic auto-fitted fullscreen width in pixels on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RT_VP_AUTO_MAX_FS_W: u32 = 960;
+/// Maximum dynamic auto-fitted fullscreen height in pixels on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RT_VP_AUTO_MAX_FS_H: u32 = 540;
+/// Initial anti-aliased multi-sample pass count for crisp denoised Frame 0 on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RT_VP_INITIAL_SAMPLES: u32 = 4;
+/// Progressive refinement increment in samples per manual refinement step on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RT_VP_REFINE_STEP_SAMPLES: u32 = 4;
+/// Maximum accumulated samples per pixel before progressive convergence settles on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RT_VP_MAX_SPP: u32 = 16;
+/// Minimum dynamic auto-fitted width in pixels on WASM targets.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const RT_VP_AUTO_MIN_W: u32 = 480;
+/// Minimum dynamic auto-fitted height in pixels on WASM targets.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const RT_VP_AUTO_MIN_H: u32 = 270;
+/// Maximum dynamic auto-fitted inline width in pixels on WASM targets.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const RT_VP_AUTO_MAX_INLINE_W: u32 = 544;
+/// Maximum dynamic auto-fitted inline height in pixels on WASM targets.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const RT_VP_AUTO_MAX_INLINE_H: u32 = 306;
+/// Maximum dynamic auto-fitted fullscreen width in pixels on WASM targets.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const RT_VP_AUTO_MAX_FS_W: u32 = 576;
+/// Maximum dynamic auto-fitted fullscreen height in pixels on WASM targets.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const RT_VP_AUTO_MAX_FS_H: u32 = 324;
+/// Initial anti-aliased multi-sample pass count for crisp denoised Frame 0 on WASM targets.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const RT_VP_INITIAL_SAMPLES: u32 = 2;
+/// Progressive refinement increment in samples per manual refinement step on WASM targets.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const RT_VP_REFINE_STEP_SAMPLES: u32 = 2;
+/// Maximum accumulated samples per pixel before progressive convergence settles on WASM targets.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const RT_VP_MAX_SPP: u32 = 8;
+/// Minimum explicitly overridden framebuffer width in pixels.
+pub(crate) const RT_VP_MIN_CUSTOM_W: u32 = 48;
+/// Minimum explicitly overridden framebuffer height in pixels.
+pub(crate) const RT_VP_MIN_CUSTOM_H: u32 = 32;
+/// Maximum explicitly overridden framebuffer width in pixels.
+pub(crate) const RT_VP_MAX_CUSTOM_W: u32 = 1280;
+/// Maximum explicitly overridden framebuffer height in pixels.
+pub(crate) const RT_VP_MAX_CUSTOM_H: u32 = 720;
 /// Default minimum inline viewport height in logical pixels.
 pub(crate) const RT_VP_DEFAULT_MIN_HEIGHT: f32 = 340.0;
 /// Default progressive tile size in pixels for interactive preview updates.
@@ -42,4 +112,4 @@ pub(crate) const RT_VP_DENOISE_ON: &str = "SVGF On";
 pub(crate) const RT_VP_DENOISE_OFF: &str = "SVGF Off";
 /// On-canvas keyboard shortcut legend for the raytrace viewport.
 pub(crate) const RT_VP_KEYS_HINT: &str =
-    "Drag: Orbit · 1/2/3: Scene · M: Mode · D: SVGF · R: Reset · F: Fullscreen";
+    "Drag: Orbit · 1/2/3: Scene · M: Mode · D: SVGF · Space: Refine · R: Reset · F: Fullscreen";

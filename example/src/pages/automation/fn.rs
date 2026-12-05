@@ -1,34 +1,26 @@
 use super::*;
 
-/// Returns the active AI Schema v2 protocol identifier (`euv.ai.schema.v2` in debug, `stripped-in-release` in release).
+/// Returns the active AI Schema v2 protocol identifier (`euv.ai.schema.v2` under `devtools`, `stripped-in-release` in default production builds).
 ///
 /// # Returns
 ///
 /// - `&'static str` - Protocol version string.
 pub(crate) fn automation_protocol_label() -> &'static str {
-    #[cfg(debug_assertions)]
-    {
-        AUTOMATION_SCHEMA_V2
-    }
-    #[cfg(not(debug_assertions))]
-    {
-        AUTOMATION_SCHEMA_STRIPPED
+    euv_devtools_or_prod! {
+        devtools => AUTOMATION_SCHEMA_V2,
+        prod => AUTOMATION_SCHEMA_STRIPPED,
     }
 }
 
-/// Returns the active AI Schema v1 compatibility identifier (`euv.ai.schema.v1` in debug, `stripped-in-release` in release).
+/// Returns the active AI Schema v1 compatibility identifier (`euv.ai.schema.v1` under `devtools`, `stripped-in-release` in default production builds).
 ///
 /// # Returns
 ///
 /// - `&'static str` - Protocol v1 compatibility string.
 pub(crate) fn automation_compat_protocol_label() -> &'static str {
-    #[cfg(debug_assertions)]
-    {
-        AI_SCHEMA_PROTOCOL_VERSION
-    }
-    #[cfg(not(debug_assertions))]
-    {
-        AUTOMATION_SCHEMA_STRIPPED
+    euv_devtools_or_prod! {
+        devtools => AI_SCHEMA_PROTOCOL_VERSION,
+        prod => AUTOMATION_SCHEMA_STRIPPED,
     }
 }
 

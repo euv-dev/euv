@@ -118,6 +118,16 @@ pub struct BlendInspectionReport {
     pub(crate) armatures: Vec<String>,
     /// Discovered Blender Animation Action names (`AC`).
     pub(crate) actions: Vec<String>,
+    /// Discovered Blender Shape Key datablock names (`KE`).
+    pub(crate) shape_keys: Vec<String>,
+    /// Discovered Blender World environment names (`WO`).
+    pub(crate) worlds: Vec<String>,
+    /// Discovered Blender Freestyle LineStyle names (`LS`).
+    pub(crate) line_styles: Vec<String>,
+    /// Discovered Blender Curve / Spline names (`CU`).
+    pub(crate) curves: Vec<String>,
+    /// Discovered Blender Particle / Hair Settings names (`PA`).
+    pub(crate) particle_settings: Vec<String>,
     /// Discovered Blender Image names (`IM`).
     pub(crate) images: Vec<String>,
     /// Discovered Blender NodeTree names (`NT`).

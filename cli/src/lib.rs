@@ -15,6 +15,7 @@ mod fmt;
 mod hot;
 mod platform;
 mod update_server;
+mod verify;
 
 #[cfg(test)]
 #[path = "../tests/mod.rs"]
@@ -22,7 +23,7 @@ mod tests;
 
 pub use {
     args::*, blender::*, builder::*, command::*, config::*, dx::*, fmt::*, hot::*, platform::*,
-    update_server::*,
+    update_server::*, verify::*,
 };
 
 #[cfg(feature = "update-server")]
@@ -66,6 +67,13 @@ use std::{
 use {
     clap::{ArgAction, Args, Parser, Subcommand, ValueEnum},
     crate_cli::{UnifiedFmtReport, execute_unified_fmt, format_workspace_text_files},
+    euv_automation::{
+        InteractionLogicSuiteReport, MeasuredValue, PerfNonRegressionSuiteReport,
+        UiConsistencySuiteReport, VerifyBaselineV1, VerifyProtocolReportV1, VerifyRunConfig,
+        VerifySuiteFilter, VerifySuiteStatus, VerifySuitesReport, VerifyVerdict,
+        VisualQualitySuiteReport, apply_baseline_evaluation, run_headless_verify_protocol,
+        validate_verify_report_structure,
+    },
     euv_core::{
         ArtifactKind, BLEND_MAGIC, BakedAssetBundle3D, BlendCompression, BlendInspectionReport,
         BlobArtifact, ClientNegotiation, CollectionEntry3D, DEFAULT_MAX_ARTIFACT_BYTES,

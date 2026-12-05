@@ -646,7 +646,7 @@ endstream endobj\n\
 endstream endobj\n\
 5 0 obj << /Type /Page >> stream\n\
 (3. Production Telemetry & Release Stripping) Tj\n\
-(AI Schema introspection and UI automation hooks compile strictly under debug_assertions for zero Release overhead.) Tj\n\
+(AI Schema introspection and UI automation hooks compile strictly under the devtools feature for zero Release overhead.) Tj\n\
 endstream endobj\n\
 %%EOF\n";
         MediaCodecRegistry::parse_pdf(raw_pdf.as_bytes()).unwrap_or_default()

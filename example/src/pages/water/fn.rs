@@ -42,8 +42,7 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             let _: bool = perm_status_sig.set_if_changed(msg.to_string());
         });
     }
-    let fs_enter_btn: NodeId =
-        mount_game_fullscreen_enter_button(BTN_WATER_FULLSCREEN, fs_open_sig, tokens);
+    let fs_enter_btn: NodeId = mount_game_fullscreen_enter_button(fs_open_sig, tokens);
     let vp_sig: Signal<Size> = use_viewport_size();
     let vp_frame_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
@@ -255,7 +254,7 @@ fn mount_water_fullscreen_portal(
     let open: Signal<bool> = state.get_water_fullscreen_open();
     let host: GameEngineHost = state.get_water_host().clone();
     let stats_sig: Signal<GyroLiquidStats> = state.get_water_stats();
-    let ctx: Context = current_context();
+    let mut ctx: Context = current_context();
     bind_fullscreen_context(&ctx);
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
@@ -268,9 +267,6 @@ fn mount_water_fullscreen_portal(
         StopScrollPropagation(true)
         StopEventPropagation(true)
     });
-    let on_fs_exit_top = move |_: &UiEvent| {
-        let _: bool = open.set_if_changed(false);
-    };
     let hud_telemetry = move || -> String {
         let source_val: GyroLiquidStats = stats_sig.get();
         format!(
@@ -309,61 +305,17 @@ fn mount_water_fullscreen_portal(
             TextOverflow::Clip
         }
     };
-    let exit_hov: Signal<bool> = Signal::new(false);
-    let exit_press: Signal<bool> = Signal::new(false);
-    let on_exit_enter = move |_: &UiEvent| {
-        let _: bool = exit_hov.set_if_changed(true);
-    };
-    let on_exit_leave = move |_: &UiEvent| {
-        let _: bool = exit_hov.set_if_changed(false);
-        let _: bool = exit_press.set_if_changed(false);
-    };
-    let on_exit_down = move |_: &UiEvent| {
-        let _: bool = exit_press.set_if_changed(true);
-    };
-    let on_exit_up = move |_: &UiEvent| {
-        let _: bool = exit_press.set_if_changed(false);
-    };
-    let hud_exit_icon_btn_style = move || -> Style {
-        let dark_tok: ThemeTokens =
-            ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
-        let dark_p: ThemePalette = dark_tok.get_palette();
-        let dark_g: ThemeGeometry = dark_tok.get_geometry();
-        let surface: SurfaceColors = dark_p.interaction_colors(
-            InteractionRole::OutlineSurface,
-            false,
-            exit_hov.get(),
-            exit_press.get(),
-        );
-        let fs_lay: FullscreenSafeLayout =
-            resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
-        let hp: Edges = fs_lay.get_header_padding();
+    let exit_btn: NodeId = EuvFullscreenButton::exit(tokens)
+        .fullscreen_sig(open)
+        .mount();
+    let exit_wrap_style = move || -> Style {
+        let (top_inset, right_inset): (f32, f32) =
+            resolve_fullscreen_corner_insets(vp_sig.get(), safe_sig.get());
         style! {
             Position::Absolute
-            Inset(Some(hp.get_top()), Some(hp.get_right()), None, None)
-            FlexDirection::Row
-            Width(Length::Px(FS_EXIT_BTN_SIZE))
-            Height(Length::Px(FS_EXIT_BTN_SIZE))
-            JustifyContent::Center
-            AlignItems::Center
-            Radius(WATER_FS_PILL_RADIUS)
-            Background(surface.get_bg().with_alpha(232))
-            Border::new(dark_g.get_border_width(), surface.get_border())
-            CursorIcon::Pointer
-            PointerEvents::Auto
-            StopEventPropagation(true)
+            Inset(Some(top_inset), Some(right_inset), None, None)
             ZIndex(2)
         }
-    };
-    let paint_exit_icon = move |bounds: Rect, display_list: &mut DisplayList| {
-        let dark_tok: ThemeTokens =
-            ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark);
-        draw_euv_icon(
-            EuvIconName::Minimize,
-            bounds,
-            display_list,
-            dark_tok.get_palette().get_foreground(),
-        );
     };
     let init_dark_p: ThemePalette =
         ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark)
@@ -386,10 +338,6 @@ fn mount_water_fullscreen_portal(
         StopEventPropagation(true)
         ZIndex(Z_INDEX_FULLSCREEN)
     };
-    let canvas_style: Style = style! {
-        Width(Length::Px(WATER_FS_EXIT_ICON_SIZE))
-        Height(Length::Px(WATER_FS_EXIT_ICON_SIZE))
-    };
     let portal: NodeId = view! {
         portal {
             style: portal_style
@@ -401,23 +349,21 @@ fn mount_water_fullscreen_portal(
                     { hud_telemetry }
                 }
             }
-            row {
-                bind_style: hud_exit_icon_btn_style
-                role: A11yRole::Button
-                a11y_label: BTN_WATER_EXIT_FS.to_string()
-                on_pointer_enter: on_exit_enter
-                on_pointer_leave: on_exit_leave
-                on_pointer_down: on_exit_down
-                on_pointer_up: on_exit_up
-                on_click: on_fs_exit_top
-                canvas {
-                    caching: CanvasCaching::RetainedStatic
-                    style: canvas_style
-                    painter: paint_exit_icon
-                }
+            view {
+                bind_style: exit_wrap_style
+                { exit_btn }
             }
         }
     };
+    ctx.on_key(portal, move |ui_event: &UiEvent| {
+        if matches!(
+            ui_event.get_kind(),
+            UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+        ) && open.get_untracked()
+        {
+            let _: bool = open.set_if_changed(false);
+        }
+    });
     let handle: SceneHandle = ctx.get_scene().clone();
     let prev_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -446,8 +392,6 @@ fn mount_water_fullscreen_portal(
                     tree.cancel_subtree_transitions(portal);
                     if !is_open {
                         tree.clear_subtree_hover(portal);
-                        let _: bool = exit_hov.set_if_changed(false);
-                        let _: bool = exit_press.set_if_changed(false);
                     }
                     if let Some(item_count) = tree.get_node_mut(inline_viewport) {
                         let mut computed_style: Style = item_count.get_style();

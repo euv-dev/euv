@@ -15,8 +15,13 @@ autotests = false
 [lib]
 crate-type = ["rlib"]
 
+[features]
+default = []
+devtools = ["euv/devtools"]
+
 [dependencies]
 euv = { workspace = true }
+euv-ui = { workspace = true }
 
 serde = { workspace = true }
 serde_json = { workspace = true }

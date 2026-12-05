@@ -7540,7 +7540,19 @@ fn router_page_switch_prewarms_and_preserves_scroll_focus_timeline_and_retained_
             (-1.0, None, None),
         );
     assert!((scroll_y - 240.0).abs() <= 1.0);
-    assert_eq!(focused_now, Some(input_a));
+    assert!(focused_now.is_none());
+    let draft_val: String = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(input_a)
+                .and_then(|node: &SceneNode| match node.get_kind() {
+                    NodeKind::Input(st) => Some(st.get_value().to_string()),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        },
+        String::new(),
+    );
+    assert_eq!(draft_val, "draft-a");
     assert!(resumed_elapsed.is_some_and(|error_val: f32| error_val >= 0.34));
 }
 

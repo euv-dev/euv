@@ -428,6 +428,63 @@ pub(crate) fn rasterize_metaballs_2d_impl(
             }
         }
     }
+    let grad_scale: (f32, f32) = (
+        (px_per_m_x * radius * 0.14).max(1.2),
+        (px_per_m_y * radius * 0.14).max(1.2),
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    if height >= 32 && total >= 4096 {
+        let view: LiquidRgbaMutView = LiquidRgbaMutView {
+            ptr: out_rgba.as_mut_ptr(),
+        };
+        global_engine_worker_pool().parallel_for_chunks(
+            height,
+            8,
+            |y0: usize, y1: usize, _: usize| {
+                let byte_offset: usize = y0 * width * 4;
+                let byte_len: usize = (y1 - y0) * width * 4;
+                // SAFETY: Each worker owns strictly disjoint output rows `[y0..y1)`.
+                let row_rgba: &mut [u8] =
+                    unsafe { from_raw_parts_mut(view.ptr().add(byte_offset), byte_len) };
+                shade_metaball_row_band(&field, desc, iso, grad_scale, (y0, y1), row_rgba);
+            },
+        );
+        scratch.set_raster_field(field);
+        return;
+    }
+    shade_metaball_row_band(
+        &field,
+        desc,
+        iso,
+        grad_scale,
+        (0, height),
+        &mut out_rgba[..total * 4],
+    );
+    scratch.set_raster_field(field);
+}
+
+/// Shades a contiguous row band `[rows.0..rows.1)` of a 2D metaball scalar field into anti-aliased RGBA8 pixels.
+///
+/// # Arguments
+///
+/// - `&[f32]` - Full-frame 2D metaball scalar density buffer (`width * height`).
+/// - `&LiquidRaster2DDesc` - Output dimensions and optical shading palette.
+/// - `f32` - Sanitized scalar isosurface threshold.
+/// - `(f32, f32)` - Resolution-independent gradient scale `(scale_x, scale_y)`.
+/// - `(usize, usize)` - Contiguous `(y_start, y_end)` row band.
+/// - `&mut [u8]` - Disjoint destination RGBA8 slice sized `(y_end - y_start) * width * 4`.
+pub(crate) fn shade_metaball_row_band(
+    field: &[f32],
+    desc: &LiquidRaster2DDesc,
+    iso: f32,
+    grad_scale: (f32, f32),
+    rows: (usize, usize),
+    out_rgba: &mut [u8],
+) {
+    let width: usize = desc.get_width();
+    let height: usize = desc.get_height();
+    let (y_start, y_end): (usize, usize) = rows;
+    let (grad_scale_x, grad_scale_y): (f32, f32) = grad_scale;
     let bg: [u8; 4] = desc.get_background_rgba();
     let bg_r: f32 = bg[0] as f32 / 255.0;
     let bg_g: f32 = bg[1] as f32 / 255.0;
@@ -436,15 +493,17 @@ pub(crate) fn rasterize_metaballs_2d_impl(
     let shallow: Vec3 = desc.get_shallow_color();
     let spec_col: Vec3 = desc.get_specular_color();
     let light_dir: Vec3 = Vec3::new(-0.45, 0.72, 0.52).normalize();
+    let half_v: Vec3 = light_dir.add(Vec3::new(0.0, 0.0, 1.0)).normalize();
     let aa_band: f32 = (iso * 0.22).max(0.03);
-    for py in 0..height {
+    for py in y_start..y_end {
         let row: usize = py * width;
+        let row_local: usize = (py - y_start) * width;
         let row_up: usize = py.saturating_sub(1) * width;
         let row_dn: usize = (py + 1).min(height - 1) * width;
         for px in 0..width {
             let idx: usize = row + px;
             let val: f32 = field[idx];
-            let base: usize = idx * 4;
+            let base: usize = (row_local + px) * 4;
             let cov: f32 = ((val - (iso - aa_band)) / (2.0 * aa_band)).clamp(0.0, 1.0);
             if cov <= 1e-4 {
                 out_rgba[base] = bg[0];
@@ -457,17 +516,16 @@ pub(crate) fn rasterize_metaballs_2d_impl(
             let xr: usize = (px + 1).min(width - 1);
             let gx: f32 = field[row + xl] - field[row + xr];
             let gy: f32 = field[row_dn + px] - field[row_up + px];
-            let normal: Vec3 = Vec3::new(gx * 2.5, gy * 2.5, 0.45).normalize();
+            let normal: Vec3 = Vec3::new(gx * grad_scale_x, gy * grad_scale_y, 0.48).normalize();
             let depth_t: f32 = ((val - iso) / (iso * 2.5)).clamp(0.0, 1.0);
             let tint: Vec3 = shallow.lerp(deep, depth_t);
             let fresnel: f32 =
                 (0.04 + 0.96 * (1.0 - normal.get_z().clamp(0.0, 1.0)).powi(4)).clamp(0.0, 1.0);
             let diff: f32 = (0.45 + 0.55 * normal.dot(light_dir).max(0.0)).clamp(0.0, 1.0);
-            let half_v: Vec3 = light_dir.add(Vec3::new(0.0, 0.0, 1.0)).normalize();
-            let spec: f32 = normal.dot(half_v).max(0.0).powi(18);
+            let spec: f32 = normal.dot(half_v).max(0.0).powi(28);
             let col: Vec3 = tint
                 .scale(diff)
-                .add(spec_col.scale(0.32 * fresnel + 0.72 * spec));
+                .add(spec_col.scale(0.34 * fresnel + 0.78 * spec));
             let r: f32 = bg_r + (col.get_x().clamp(0.0, 1.0) - bg_r) * cov;
             let g: f32 = bg_g + (col.get_y().clamp(0.0, 1.0) - bg_g) * cov;
             let b: f32 = bg_b + (col.get_z().clamp(0.0, 1.0) - bg_b) * cov;
@@ -477,5 +535,4 @@ pub(crate) fn rasterize_metaballs_2d_impl(
             out_rgba[base + 3] = 255;
         }
     }
-    scratch.set_raster_field(field);
 }

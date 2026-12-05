@@ -168,13 +168,13 @@ pub(crate) const ANDROID_MIPMAP_ADAPTIVE_DENSITIES: &[(&str, u32)] = &[
     ("mipmap-xxhdpi", 324),
     ("mipmap-xxxhdpi", 432),
 ];
-/// Android adaptive icon background color resource XML (`#09090B`).
+/// Android adaptive icon background color resource XML (`#FFFFFF`).
 pub(crate) const ANDROID_IC_LAUNCHER_BG_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="euv_ic_launcher_bg">#09090B</color>
+    <color name="euv_ic_launcher_bg">#FFFFFF</color>
 </resources>
 "#;
-/// Android API 26+ `<adaptive-icon>` XML referencing `#09090B` background and crisp foreground mipmap.
+/// Android API 26+ `<adaptive-icon>` XML referencing `#FFFFFF` background and crisp foreground mipmap.
 pub(crate) const ANDROID_ADAPTIVE_LAUNCHER_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/euv_ic_launcher_bg" />
@@ -185,6 +185,15 @@ pub(crate) const ANDROID_ADAPTIVE_LAUNCHER_XML: &str = r#"<?xml version="1.0" en
 pub(crate) const MOBILE_AI_SCHEMA_V1_MARKER: &[u8] = b"euv.ai.schema.v1";
 /// Dev-only AI Schema v2 marker bytes prohibited in release binaries.
 pub(crate) const MOBILE_AI_SCHEMA_V2_MARKER: &[u8] = b"euv.ai.schema.v2";
+/// Additional `devtools`-only protocol and bridge markers prohibited in mobile release binaries.
+pub(crate) const MOBILE_DEVTOOLS_EXTRA_MARKERS: [&[u8]; 6] = [
+    b"euv-verify-protocol",
+    b"euv-display-snapshot",
+    b"euv-event-trace",
+    b"euv-runtime-telemetry",
+    b"__euvAiProtocol",
+    b"euv_ai_protocol_dispatch",
+];
 /// Minimal valid 1x1 transparent RGBA PNG used as fallback when no icon callback is supplied.
 pub(crate) const MOBILE_FALLBACK_ICON_PNG_BYTES: &[u8] = &[
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,

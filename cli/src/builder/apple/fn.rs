@@ -362,7 +362,7 @@ panic = \"abort\"\n"
     for (icon_name, size_px) in APPLE_IOS_ICON_FILES.iter().copied() {
         let icon_path: PathBuf = app_bundle.join(icon_name);
         write_icon_or_fallback(icon_writer, &icon_path, size_px)?;
-        flatten_png_file_to_opaque_rgb(&icon_path, ICON_OBSIDIAN_BG_RGB)?;
+        convert_png_file_to_apple_app_icon(&icon_path, size_px, false)?;
     }
     Ok(())
 }
@@ -435,7 +435,7 @@ panic = \"abort\"\n"
     )?;
     let watch_icon_path: PathBuf = iconset_dir.join(APPLE_APP_ICON_PNG_FILE);
     write_icon_or_fallback(icon_writer, &watch_icon_path, APPLE_WATCHOS_ICON_SIZE)?;
-    flatten_png_file_to_opaque_rgb(&watch_icon_path, ICON_OBSIDIAN_BG_RGB)
+    convert_png_file_to_apple_app_icon(&watch_icon_path, APPLE_WATCHOS_ICON_SIZE, true)
 }
 
 /// Compiles the iOS Rust staticlib, links Objective-C `main.m` with all 10 frameworks, strips, and signs.

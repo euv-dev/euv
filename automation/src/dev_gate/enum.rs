@@ -12,7 +12,7 @@ pub enum DevBridgeCapability {
 }
 
 /// Decoded HTTP request routed off-thread into the bounded UI command queue.
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 #[derive(Debug)]
 pub(crate) enum BridgeWorkerRoute {
     /// Immediate response produced entirely on the background worker thread (e.g. OPTIONS, health, coalesced observation, or 400/401/403/429).

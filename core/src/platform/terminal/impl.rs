@@ -140,6 +140,9 @@ impl TerminalRawGuard {
             saved_win_modes,
             sink: None,
         };
+        if os_raw_active {
+            set_terminal_panic_restore_enabled(true);
+        }
         guard.emit_enter_sequences();
         guard
     }
@@ -262,6 +265,7 @@ impl TerminalRawGuard {
             }
         }
         self.set_os_raw_active(false);
+        set_terminal_panic_restore_enabled(false);
     }
 }
 

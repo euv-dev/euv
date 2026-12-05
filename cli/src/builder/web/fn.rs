@@ -129,10 +129,11 @@ pub fn render_zero_js_web_html(
     html.push_str(&wasm_href);
     html.push_str(WEB_SHELL_PRELOAD_CLOSE);
     let manifest_href: String = format!("{normalized_base}{WEB_MANIFEST_JSON}");
+    let apple_touch_href: String = format!("{normalized_base}{WEB_APPLE_TOUCH_PNG}");
     html.push_str(WEB_SHELL_FAVICON_OPEN);
     html.push_str(logo_data_uri);
     html.push_str(WEB_SHELL_APPLE_ICON_MID);
-    html.push_str(logo_data_uri);
+    html.push_str(&apple_touch_href);
     html.push_str(WEB_SHELL_MANIFEST_OPEN);
     html.push_str(&manifest_href);
     html.push_str(WEB_SHELL_TITLE_OPEN);
@@ -539,7 +540,7 @@ pub fn build_web_bundle(config: &WebBuildConfig) -> io::Result<WebBuildReport> {
         let wasm_file: String = format!("{lib_name}{WEB_EXT_WASM}");
         let dest_wasm: PathBuf = out_dir.join(&wasm_file);
         let wasm_bytes: u64 = fs::copy(&compiled_wasm, &dest_wasm)?;
-        if config.get_release() && config.get_verify() {
+        if config.get_release() {
             let _: AiSchemaScanReport = verify_no_ai_schema_leak(&dest_wasm)?;
         }
         let icon_paths: Vec<PathBuf> = write_web_raw_icons(&out_dir, custom_icon)?;

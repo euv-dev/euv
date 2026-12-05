@@ -2338,8 +2338,24 @@ impl EuvRouterOutlet {
                         (0.0, 0.0, 0.0, slide_base)
                     };
                 if let Some(prev_entry) = leave_entry {
-                    let had_focus_before_leave: bool = scene.with_read(
-                        |tree: &SceneTree| tree.get_focus().focused_node().is_some(),
+                    let blurred_input_before_capture: bool = scene.with_write(
+                        |tree: &mut SceneTree| {
+                            let focused_opt: Option<NodeId> = tree.get_focus().focused_node();
+                            let is_input_focused: bool = focused_opt.is_some_and(|fid: NodeId| {
+                                tree.get_node(fid).is_some_and(|node_ref: &SceneNode| {
+                                    matches!(node_ref.get_kind(), NodeKind::Input(_))
+                                })
+                            });
+                            if is_input_focused && let Some(focused_id) = focused_opt {
+                                tree.get_mut_focus().set_focused(None);
+                                if let Some(node_ref) = tree.get_node_mut(focused_id) {
+                                    node_ref.get_mut_interaction().set_focused(false);
+                                }
+                                tree.mark_dirty(focused_id, DIRTY_PAINT);
+                            }
+                            let _: bool = tree.set_keyboard_inset(false, 0.0, 0.0, 0.0);
+                            is_input_focused
+                        },
                         false,
                     );
                     mount_env.ctx.emit_subtree_disappear(prev_entry.wrapper);
@@ -2452,12 +2468,11 @@ impl EuvRouterOutlet {
                                 }
                                 tree.mark_dirty(focused_id, DIRTY_PAINT);
                             }
-                            let _: bool = tree.set_keyboard_inset(false, 0.0, 0.0, 0.0);
                             focused_opt.is_some()
                         },
                         false,
                     );
-                    if had_focus_before_leave
+                    if blurred_input_before_capture
                         || blurred_prev_focus
                         || mount_env.ctx.get_keyboard_visible().get_untracked()
                     {

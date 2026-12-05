@@ -134,11 +134,6 @@ impl EuvMermaid {
                 });
             }
         };
-        let paint_fs_icon = move |bounds: Rect, command_list: &mut DisplayList| {
-            let live_eva: CodeThemePalette =
-                CodeThemePalette::resolve(live_tokens_untracked(base_tokens).get_mode());
-            draw_code_fullscreen_icon(bounds, command_list, live_eva.get_function());
-        };
         let diag_fs: Rc<MermaidDiagram> = Rc::clone(&diagram);
         let fs_src_copy: Rc<str> = Rc::clone(&source_rc);
         let fs_cb_copy: Option<MarkdownStrCallback> = on_copy.clone();
@@ -149,7 +144,6 @@ impl EuvMermaid {
             let live_p: ThemePalette = live_tok.get_palette();
             let live_g: ThemeGeometry = live_tok.get_geometry();
             let modal_ctrl_h: f32 = live_g.get_control_sm();
-            let close_surface: SurfaceColors = live_p.surface(SurfaceRole::Primary);
             let live_eva: CodeThemePalette = CodeThemePalette::resolve(live_tok.get_mode());
             let diag_modal: Rc<MermaidDiagram> = Rc::clone(&diag_fs);
             let modal_base_w: f32 = nat_sz.get_width().max(640.0);
@@ -240,14 +234,13 @@ impl EuvMermaid {
                     draw_euv_icon(EuvIconName::Copy, bounds, draw_list, cur_eva.get_function());
                 }
             };
-            let paint_close_icon = move |bounds: Rect, display_list_next: &mut DisplayList| {
-                let cur_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
-                let close_fg: Color = cur_p.surface(SurfaceRole::Primary).get_fg();
-                draw_euv_icon(EuvIconName::Minimize, bounds, display_list_next, close_fg);
-            };
             let on_close_fs = move |_: &UiEvent| {
                 let _: bool = fs_open.set_if_changed(false);
             };
+            let close_fs_btn: NodeId = EuvFullscreenButton::exit(base_tokens)
+                .a11y_label(MERMAID_BUTTON_CLOSE)
+                .on_click(on_close_fs)
+                .mount();
             let on_zoom_out = move |_: &UiEvent| {
                 let _: bool = {
                     if let Some(mut updated_value) = zoom_sig.try_get_untracked() {
@@ -409,16 +402,6 @@ impl EuvMermaid {
                 Width(Length::Px(14.0))
                 Height(Length::Px(14.0))
             };
-            let row_twelfth_style: Style = style! {
-                Width(Length::Px(modal_ctrl_h))
-                Height(Length::Px(modal_ctrl_h))
-                JustifyContent::Center
-                AlignItems::Center
-                Radius(live_g.get_radius_sm())
-                Overflow::Hidden
-                CursorIcon::Pointer
-                Background(close_surface.get_bg())
-            };
             let view_secondary_style: Style = style! {
                 Width(Length::Percent(100.0))
                 Height(Length::Px(1.0))
@@ -510,16 +493,7 @@ impl EuvMermaid {
                                     painter: paint_modal_copy_icon
                                 }
                             }
-                            row {
-                                style: row_twelfth_style
-                                role: A11yRole::Button
-                                a11y_label: MERMAID_BUTTON_CLOSE.to_string()
-                                on_click: on_close_fs
-                                canvas {
-                                    style: canvas_tertiary_style
-                                    painter: paint_close_icon
-                                }
-                            }
+                            { close_fs_btn }
                         }
                     }
                     view {
@@ -719,6 +693,10 @@ impl EuvMermaid {
             StopEventPropagation(true)
             ZIndex(Z_INDEX_FULLSCREEN)
         };
+        let inline_fs_btn: NodeId = EuvFullscreenButton::enter(base_tokens)
+            .a11y_label(MERMAID_BUTTON_FULLSCREEN)
+            .on_click(on_open_fs)
+            .mount();
         let root: NodeId = view! {
             column {
                 style: column_style
@@ -742,16 +720,7 @@ impl EuvMermaid {
                     }
                     row {
                         style: row_quaternary_style
-                        row {
-                            style: row_fifth_style
-                            role: A11yRole::Button
-                            a11y_label: MERMAID_BUTTON_FULLSCREEN.to_string()
-                            on_click: on_open_fs
-                            canvas {
-                                style: canvas_style
-                                painter: paint_fs_icon
-                            }
-                        }
+                        { inline_fs_btn }
                         row {
                             node_ref: inline_copy_btn
                             style: row_fifth_style

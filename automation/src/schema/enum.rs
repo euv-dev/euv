@@ -319,4 +319,23 @@ pub enum AiSchemaRequest {
         #[serde(default)]
         app_build: String,
     },
+    /// Executes the live `EuvVerifyProtocol v1` verification suite directly inside the running host.
+    #[serde(alias = "verify_protocol")]
+    VerifyProtocol {
+        /// Optional suite selector (`all`, `ui`, `interaction`, `perf`, `visual`, `3d`).
+        #[serde(default)]
+        suite: VerifySuiteFilter,
+    },
+    /// Captures a mathematical `VerifyDisplaySnapshotV1` (`SceneTree` + `DisplayList` digest).
+    #[serde(alias = "display_snapshot")]
+    DisplaySnapshot,
+    /// Captures the bounded chronological `VerifyEventTraceV1` ring buffer.
+    #[serde(alias = "event_trace")]
+    EventTrace,
+    /// Captures live frame phase timings, FPS, allocations, and error counts (`VerifyRuntimeTelemetryV1`).
+    #[serde(alias = "runtime_telemetry")]
+    RuntimeTelemetry,
+    /// Captures retained forced-backtrace panic forensics records (`VerifyPanicForensicsReportV1`).
+    #[serde(alias = "panic_forensics")]
+    PanicForensics,
 }

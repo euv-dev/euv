@@ -253,19 +253,23 @@ fn automation_page_renders_ai_schema_v2_and_clean_anomaly_check() {
     for _ in 0..20 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
-    let has_schema_v2: bool = app.get_scene().with_read(
+    let expected_schema_marker: &str = euv_devtools_or_prod! {
+        devtools => "euv.ai.schema.v2",
+        prod => "stripped-in-release",
+    };
+    let has_schema_marker: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_nodes().iter().any(|scene_node: &SceneNode| {
                 scene_node.get_alive()
                     && matches!(
                         scene_node.get_kind(),
-                        NodeKind::Text(time_step) if time_step.contains("euv.ai.schema.v2")
+                        NodeKind::Text(time_step) if time_step.contains(expected_schema_marker)
                     )
             })
         },
         false,
     );
-    assert!(has_schema_v2);
+    assert!(has_schema_marker);
     let _: FrameStats = scroll_and_click_label(&mut app, "Run Layout Anomaly Check");
     let anomaly_texts: Vec<String> = app.get_scene().with_read(
         |tree: &SceneTree| {

@@ -55,7 +55,8 @@ impl DevBridgeSession {
 }
 
 /// Security state helpers evaluated off-thread by the HTTP worker.
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(feature = "devtools")]
+#[cfg(not(target_arch = "wasm32"))]
 /// Inherent implementation of [`DevBridgeSecurityState`].
 impl DevBridgeSecurityState {
     /// Creates default security state for `read_only_default`.
@@ -166,7 +167,8 @@ impl DevBridgeSecurityState {
 }
 
 /// Coalesced latest-frame observation mailbox implementation.
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(feature = "devtools")]
+#[cfg(not(target_arch = "wasm32"))]
 /// Inherent implementation of [`DevBridgeObservationSlot`].
 impl DevBridgeObservationSlot {
     /// Publishes a new observation frame, coalescing unread intermediate frames and tracking dropped count.
@@ -228,7 +230,8 @@ impl DevBridgeObservationSlot {
 }
 
 /// Background non-blocking HTTP/JSON worker implementation isolating all network I/O, auth checks, observation reads, and serialization off the UI thread.
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(feature = "devtools")]
+#[cfg(not(target_arch = "wasm32"))]
 /// Inherent implementation of [`BridgeWorkerState`].
 impl BridgeWorkerState {
     /// Returns `true` when `addr` strictly targets a loopback interface (`127.*`, `[::1]`, or `localhost`).
@@ -424,7 +427,7 @@ impl BridgeWorkerState {
                 continue;
             }
             progressed = true;
-            let Some((method, path, body, token)) = Self::parse_http_buffer(
+            let Some((method, path, query, body, token)) = Self::parse_http_buffer(
                 &client.raw_bytes,
                 client.header_end,
                 client.content_length,
@@ -436,7 +439,7 @@ impl BridgeWorkerState {
             let auth_rej_now: u64 = auth_rejected.load(Ordering::Acquire);
             let depth_now: usize = pending_count.load(Ordering::Acquire);
             let route: BridgeWorkerRoute = Self::route_http_request(
-                (&method, &path, &body, token.as_deref()),
+                (&method, &path, &query, &body, token.as_deref()),
                 (served_now, rejected_now, auth_rej_now, depth_now),
                 security,
                 observation_slot,
@@ -581,7 +584,7 @@ impl BridgeWorkerState {
         reading.clear();
     }
 
-    /// Extracts `(method, path, body, optional_session_token)` from a buffered HTTP/1.1 request payload.
+    /// Extracts `(method, path, query, body, optional_session_token)` from a buffered HTTP/1.1 request payload.
     ///
     /// # Arguments
     ///
@@ -591,13 +594,13 @@ impl BridgeWorkerState {
     ///
     /// # Returns
     ///
-    /// - `Option<(String, String, String, Option<String>)>` - Parsed `(method, path, body, token)` tuple when non-empty.
+    /// - `Option<(String, String, String, String, Option<String>)>` - Parsed `(method, path, query, body, token)` tuple when non-empty.
     #[must_use]
     fn parse_http_buffer(
         raw_bytes: &[u8],
         header_end: Option<usize>,
         content_length: usize,
-    ) -> Option<(String, String, String, Option<String>)> {
+    ) -> Option<(String, String, String, String, Option<String>)> {
         if raw_bytes.is_empty() {
             return None;
         }
@@ -609,11 +612,10 @@ impl BridgeWorkerState {
         let mut parts: SplitWhitespace<'_> = first_line.split_whitespace();
         let method: String = parts.next().unwrap_or("GET").to_string();
         let raw_path: &str = parts.next().unwrap_or("/");
-        let path: String = raw_path
-            .split_once('?')
-            .map(|(text_value, _): (&str, &str)| text_value)
-            .unwrap_or(raw_path)
-            .to_string();
+        let (path_slice, query_slice): (&str, &str) =
+            raw_path.split_once('?').unwrap_or((raw_path, ""));
+        let path: String = path_slice.to_string();
+        let query: String = query_slice.to_string();
         let mut token: Option<String> = None;
         for line in lines {
             if let Some((entry_index, item_val)) = line.split_once(':') {
@@ -644,7 +646,7 @@ impl BridgeWorkerState {
         } else {
             String::new()
         };
-        Some((method, path, body, token))
+        Some((method, path, query, body, token))
     }
 
     /// Returns `true` when `req` mutates runtime state or runs actions/scripts/flows.
@@ -709,7 +711,7 @@ impl BridgeWorkerState {
     ///
     /// # Arguments
     ///
-    /// - `(&str, &str, &str, Option<&str>)` - `(method, path, body, optional_session_token)`.
+    /// - `(&str, &str, &str, &str, Option<&str>)` - `(method, path, query, body, optional_session_token)`.
     /// - `(u64, u64, u64, usize)` - `(served_now, rejected_now, auth_rejected_now, depth_now)`.
     /// - `&Arc<Mutex<DevBridgeSecurityState>>` - Shared security policy state.
     /// - `&Arc<Mutex<DevBridgeObservationSlot>>` - Shared coalesced observation mailbox.
@@ -720,13 +722,13 @@ impl BridgeWorkerState {
     /// - `BridgeWorkerRoute` - Immediate off-thread HTTP reply or decoded UI-thread request.
     #[must_use]
     fn route_http_request(
-        http_req: (&str, &str, &str, Option<&str>),
+        http_req: (&str, &str, &str, &str, Option<&str>),
         counters: (u64, u64, u64, usize),
         security: &Arc<Mutex<DevBridgeSecurityState>>,
         observation_slot: &Arc<Mutex<DevBridgeObservationSlot>>,
         auth_rejected: &Arc<AtomicU64>,
     ) -> BridgeWorkerRoute {
-        let (method, path, body, token): (&str, &str, &str, Option<&str>) = http_req;
+        let (method, path, query, body, token): (&str, &str, &str, &str, Option<&str>) = http_req;
         let (served_now, rejected_now, auth_rej_now, depth_now): (u64, u64, u64, usize) = counters;
         if method.eq_ignore_ascii_case(HTTP_METHOD_OPTIONS) {
             return BridgeWorkerRoute::Immediate {
@@ -810,6 +812,59 @@ impl BridgeWorkerState {
                 return denied;
             }
             return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::AccessibilityTree));
+        }
+        if path == HTTP_PATH_VERIFY_PROTOCOL {
+            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+                return denied;
+            }
+            let query_suite: Option<VerifySuiteFilter> = query
+                .split('&')
+                .find_map(|pair: &str| pair.strip_prefix(HTTP_QUERY_SUITE_PREFIX))
+                .and_then(VerifySuiteFilter::parse_filter);
+            let body_suite: Option<VerifySuiteFilter> = if !body.is_empty() {
+                from_str::<Value>(body).ok().and_then(|val: Value| {
+                    val.get(VERIFY_SUITE_ARG_KEY)
+                        .and_then(Value::as_str)
+                        .and_then(VerifySuiteFilter::parse_filter)
+                })
+            } else {
+                None
+            };
+            let suite: VerifySuiteFilter =
+                query_suite.or(body_suite).unwrap_or(VerifySuiteFilter::All);
+            return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::VerifyProtocol {
+                suite,
+            }));
+        }
+        if path == HTTP_PATH_DISPLAY_SNAPSHOT {
+            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+                return denied;
+            }
+            return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::DisplaySnapshot));
+        }
+        if path == HTTP_PATH_EVENT_TRACE {
+            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+                return denied;
+            }
+            return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::EventTrace));
+        }
+        if path == HTTP_PATH_RUNTIME_TELEMETRY {
+            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+                return denied;
+            }
+            return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::RuntimeTelemetry));
+        }
+        if path == HTTP_PATH_PANIC_FORENSICS {
+            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+                return denied;
+            }
+            let feed: VerifyPanicForensicsReportV1 = capture_panic_forensics_report();
+            let data: Value = to_value(feed).unwrap_or(Value::Null);
+            let resp: AiSchemaResponse = AiSchemaResponse::success_v2(data);
+            return BridgeWorkerRoute::Immediate {
+                raw_http: Self::format_json_http(HTTP_STATUS_OK, &resp),
+                count_served: true,
+            };
         }
         if (path == HTTP_PATH_QUERY || path == HTTP_PATH_AI_QUERY) && !body.is_empty() {
             return match from_str::<AiSchemaRequest>(body) {
@@ -1049,14 +1104,15 @@ impl BridgeWorkerState {
 }
 
 /// Dev-mode live non-blocking async HTTP/JSON AI Schema inspector implementation.
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(feature = "devtools")]
+#[cfg(not(target_arch = "wasm32"))]
 /// Inherent implementation of [`DevAutomationBridge`].
 impl DevAutomationBridge {
-    /// Returns `true` in dev builds (`debug_assertions` enabled) and `false` in release builds.
+    /// Returns `true` when the `devtools` feature is enabled on native targets and `false` otherwise.
     ///
     /// # Returns
     ///
-    /// - `bool` - Always `true` in dev builds.
+    /// - `bool` - Always `true` when `devtools` is enabled on native targets.
     #[must_use]
     pub const fn is_enabled() -> bool {
         true
@@ -1230,6 +1286,24 @@ impl DevAutomationBridge {
         let Self { hooks: slot, .. } = &mut self;
         *slot = Some(hooks);
         self
+    }
+
+    /// Lazily constructs and attaches host-application hooks only when `devtools` is enabled (zero-cost no-op in default production builds).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source dev bridge.
+    /// - `F` - Lazy hook builder closure evaluated only under `devtools`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated dev bridge.
+    #[must_use]
+    pub fn with_hooks_builder<F>(self, build: F) -> Self
+    where
+        F: FnOnce() -> AiAppHooks,
+    {
+        self.with_hooks(build())
     }
 
     /// Enables or disables read-only default enforcement for mutating action endpoints.
@@ -1619,7 +1693,8 @@ impl DevAutomationBridge {
 }
 
 /// Clean shutdown of the resident background worker thread when `DevAutomationBridge` is dropped.
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(feature = "devtools")]
+#[cfg(not(target_arch = "wasm32"))]
 /// Implements [`Drop`] for [`DevAutomationBridge`].
 impl Drop for DevAutomationBridge {
     /// Signals the background HTTP worker to exit and joins its thread cleanly.
@@ -1643,17 +1718,17 @@ impl Drop for DevAutomationBridge {
 }
 
 /// Zero-cost release/WASM no-op implementation of `DevAutomationBridge`.
-#[cfg(not(all(debug_assertions, not(target_arch = "wasm32"))))]
+#[cfg(any(target_arch = "wasm32", not(feature = "devtools")))]
 /// Inherent implementation of [`DevAutomationBridge`].
 impl DevAutomationBridge {
-    /// Returns `true` when `debug_assertions` is enabled (`false` in release builds).
+    /// Returns `true` when `devtools` is enabled on native targets (`false` in default/WASM builds).
     ///
     /// # Returns
     ///
     /// - `bool` - Whether dev automation is active.
     #[must_use]
     pub const fn is_enabled() -> bool {
-        cfg!(debug_assertions)
+        false
     }
 
     /// Zero-cost no-op constructor in release builds.
@@ -1711,6 +1786,24 @@ impl DevAutomationBridge {
     /// - `Self` - Zero-sized bridge stub.
     #[must_use]
     pub fn with_hooks(self, _hooks: AiAppHooks) -> Self {
+        self
+    }
+
+    /// Zero-cost no-op lazy hook builder in default production and WebAssembly builds (never evaluates `build`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Bridge stub.
+    /// - `F` - Ignored lazy hook builder closure.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Zero-sized bridge stub.
+    #[must_use]
+    pub fn with_hooks_builder<F>(self, _build: F) -> Self
+    where
+        F: FnOnce() -> AiAppHooks,
+    {
         self
     }
 

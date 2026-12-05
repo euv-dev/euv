@@ -24,7 +24,56 @@ pub const CITY_GROUND_Z_MIN: f32 = -320.0;
 pub const CITY_GROUND_Z_MAX: f32 = 320.0;
 /// Eastern shoreline X threshold beyond which the open sunlit coastal ocean bay begins.
 pub const CITY_EAST_OCEAN_MIN_X: f32 = 144.0;
+/// Local-space central high-mounted twin exhaust tip coordinates `[x, y, z]` for Lamborghini supercars.
+pub const LAMBORGHINI_EXHAUST_TIPS_LOCAL: [[f32; 3]; 2] = [[-0.20, 0.56, 2.44], [0.20, 0.56, 2.44]];
+/// Local-space outboard quad dual-pair exhaust tip coordinates `[x, y, z]` for Ford Mustang S650 supercars.
+pub const MUSTANG_S650_EXHAUST_TIPS_LOCAL: [[f32; 3]; 4] = [
+    [-0.64, 0.31, 2.42],
+    [-0.46, 0.31, 2.42],
+    [0.46, 0.31, 2.42],
+    [0.64, 0.31, 2.42],
+];
+/// Human-readable label for `CameraMode3D::Chase`.
+pub const CAMERA_LABEL_CHASE: &str = "Chase Dynamic";
+/// Human-readable label for `CameraMode3D::Hood`.
+pub const CAMERA_LABEL_HOOD: &str = "Close Low Hood";
+/// Human-readable label for `CameraMode3D::Cockpit`.
+pub const CAMERA_LABEL_COCKPIT: &str = "Cockpit Driver";
+/// Human-readable label for `CameraMode3D::Orbit`.
+pub const CAMERA_LABEL_ORBIT: &str = "Cinematic Orbit";
+/// Human-readable label for `CameraMode3D::Aerial`.
+pub const CAMERA_LABEL_AERIAL: &str = "Overhead Helicopter";
+/// Human-readable label for `CameraMode3D::FreeFly`.
+pub const CAMERA_LABEL_FREE_FLY: &str = "Free Fly";
+/// Human-readable label for `CameraMode3D::CinematicDolly`.
+pub const CAMERA_LABEL_CINEMATIC_DOLLY: &str = "Cinematic Dolly";
+/// Human-readable label for `CameraMode3D::CitySkylinePanorama`.
+pub const CAMERA_LABEL_CITY_SKYLINE: &str = "City Skyline";
+/// Human-readable label for `CameraMode3D::CityRiverfrontBridge`.
+pub const CAMERA_LABEL_CITY_RIVERFRONT: &str = "Riverfront Bridge";
+/// Human-readable label for `CameraMode3D::CityDowntownIntersection`.
+pub const CAMERA_LABEL_CITY_DOWNTOWN: &str = "Downtown Street";
+/// Human-readable label for `CameraMode3D::CityAerialDroneOrbit`.
+pub const CAMERA_LABEL_CITY_DRONE: &str = "Aerial Drone Orbit";
+/// Human-readable label for `TimeOfDayPreset3D::MorningSunrise`.
+pub const TIME_LABEL_MORNING_SUNRISE: &str = "Morning Sunrise";
+/// Human-readable label for `TimeOfDayPreset3D::BrightNoon`.
+pub const TIME_LABEL_BRIGHT_NOON: &str = "Bright Noon";
+/// Human-readable label for `TimeOfDayPreset3D::GoldenSunset`.
+pub const TIME_LABEL_GOLDEN_SUNSET: &str = "Golden Sunset";
+/// Human-readable label for `TimeOfDayPreset3D::NeonMidnight`.
+pub const TIME_LABEL_NEON_MIDNIGHT: &str = "Neon Midnight";
+/// Human-readable label for `WeatherPreset3D::ClearSunny`.
+pub const WEATHER_LABEL_CLEAR_SUNNY: &str = "Clear Sunny";
+/// Human-readable label for `WeatherPreset3D::PartlyCloudy`.
+pub const WEATHER_LABEL_PARTLY_CLOUDY: &str = "Partly Cloudy";
+/// Human-readable label for `WeatherPreset3D::MistyFog`.
+pub const WEATHER_LABEL_MISTY_FOG: &str = "Misty Fog";
+/// Human-readable label for `WeatherPreset3D::Rainstorm`.
+pub const WEATHER_LABEL_RAINSTORM: &str = "Rainstorm";
 
+/// Default atmospheric preset hour for Morning Sunrise (`6.4`).
+pub(crate) const ATMOSPHERE_HOUR_SUNRISE: f32 = 6.4;
 /// Default atmospheric preset hour for golden-hour Sunset (`0`).
 pub(crate) const ATMOSPHERE_HOUR_SUNSET: f32 = 17.2;
 /// Atmospheric preset hour for cyberpunk Rainy Night (`1`).
@@ -33,8 +82,96 @@ pub(crate) const ATMOSPHERE_HOUR_RAINY_NIGHT: f32 = 21.4;
 pub(crate) const ATMOSPHERE_HOUR_NOON: f32 = 12.5;
 /// Atmospheric preset hour for deep neon Midnight (`3`).
 pub(crate) const ATMOSPHERE_HOUR_MIDNIGHT: f32 = 23.0;
-/// Maximum simultaneous ambient Niagara rain streaks in Rainy Night mode.
-pub(crate) const RAINY_NIGHT_MAX_PARTICLES: usize = 20;
+/// Maximum simultaneous ambient Niagara rain streaks in Rainstorm mode.
+pub(crate) const RAINY_NIGHT_MAX_PARTICLES: usize = 96;
+/// Asset name for the sculpted multi-ring volumetric exhaust afterburner flame cone mesh.
+pub(crate) const EXHAUST_FLAME_CONE_MESH_NAME: &str = "exhaust_afterburner_cone";
+/// Scene object name prefix for volumetric exhaust flame cone layers.
+pub(crate) const EXHAUST_FLAME_OBJ_PREFIX: &str = "exhaust_flame_";
+/// Maximum exhaust pipes supported simultaneously across all hero vehicles (quad pipes on Mustang S650).
+pub(crate) const EXHAUST_MAX_PIPES: usize = 4;
+/// Number of layered volumetric flame cones rendered per active exhaust tip (inner core, plasma mid, outer sheath).
+pub(crate) const EXHAUST_LAYERS_PER_PIPE: usize = 3;
+/// Total pre-allocated volumetric exhaust flame cone scene objects (`EXHAUST_MAX_PIPES * EXHAUST_LAYERS_PER_PIPE`).
+pub(crate) const EXHAUST_TOTAL_FLAME_OBJECTS: usize = EXHAUST_MAX_PIPES * EXHAUST_LAYERS_PER_PIPE;
+/// Maximum active Niagara particles allowed when emitting continuous boost afterburner plumes.
+pub(crate) const EXHAUST_BOOST_MAX_PARTICLES: usize = 240;
+/// Maximum active Niagara particles allowed when emitting idle/cruise translucent exhaust vapor.
+pub(crate) const EXHAUST_VAPOR_MAX_PARTICLES: usize = 64;
+/// Sustained equilibrium nitro/turbo reserve plateau during continuous Shift overdrive boost (never drains to zero).
+pub(crate) const VEHICLE_BOOST_SUSTAIN_CHARGE: f32 = 0.86;
+/// Exponential spool-up rate per second for smooth Shift turbocharger build-up.
+pub(crate) const VEHICLE_BOOST_SPOOL_UP_RATE: f32 = 4.8;
+/// Exponential spool-down rate per second when releasing Shift boost.
+pub(crate) const VEHICLE_BOOST_SPOOL_DOWN_RATE: f32 = 4.2;
+/// Exponential approach rate per second for the live overdrive gauge plateau while boosting.
+pub(crate) const VEHICLE_BOOST_GAUGE_APPROACH_RATE: f32 = 2.4;
+/// Natural aerodynamic overspeed bleed coefficient per second above normal top speed after releasing Shift.
+pub(crate) const VEHICLE_OVERSPEED_AERO_BLEED: f32 = 0.45;
+/// Duration in seconds of crisp off-throttle lift or upshift exhaust backfire pop bursts.
+pub(crate) const VEHICLE_BACKFIRE_DURATION_SECS: f32 = 0.22;
+/// Minimum continuous stalled duration in seconds below `NPC_STUCK_SPEED_MPS` before triggering 3-point reverse unstick recovery.
+pub(crate) const NPC_STUCK_TRIGGER_SECS: f32 = 0.75;
+/// Speed threshold in meters per second below which an intending-to-move NPC accumulates `stuck_timer`.
+pub(crate) const NPC_STUCK_SPEED_MPS: f32 = 1.2;
+/// Duration in seconds of the active Ackermann reverse-and-turn unstick maneuver.
+pub(crate) const NPC_UNSTICK_REVERSE_SECS: f32 = 1.4;
+/// Target reverse speed in meters per second during active 3-point unstick recovery.
+pub(crate) const NPC_UNSTICK_REVERSE_SPEED_MPS: f32 = -6.5;
+/// Active Ackermann reverse steering yaw rate magnitude in radians per second during unstick recovery.
+pub(crate) const NPC_UNSTICK_YAW_RATE_RAD_S: f32 = 1.85;
+/// Duration in seconds to hold a verified obstacle-free escape heading after reversing clear of a wall.
+pub(crate) const NPC_ESCAPE_HOLD_SECS: f32 = 1.35;
+/// Near obstacle feeler probe distance in meters for the 5-ray NPC avoidance fan.
+pub(crate) const NPC_FEELER_NEAR_M: f32 = 3.5;
+/// Far obstacle feeler probe distance in meters for the 5-ray NPC avoidance fan.
+pub(crate) const NPC_FEELER_FAR_M: f32 = 9.5;
+/// Five-ray obstacle feeler heading offsets in radians (`-55°, -25°, 0°, +25°, +55°`).
+pub(crate) const NPC_FEELER_ANGLES_RAD: [f32; 5] =
+    [-0.959_931, -0.436_332, 0.0, 0.436_332, 0.959_931];
+/// Eight candidate forward escape heading offsets in radians (`±35°, ±70°, ±105°, ±140°`) scanned after reverse unstick.
+pub(crate) const NPC_ESCAPE_CANDIDATE_ANGLES_RAD: [f32; 8] = [
+    0.610_865, -0.610_865, 1.221_73, -1.221_73, 1.832_596, -1.832_596, 2.443_461, -2.443_461,
+];
+/// Six-speed gearbox upshift speed thresholds in meters per second for realistic RPM and shift backfire pops.
+pub(crate) const VEHICLE_GEAR_THRESHOLDS_MPS: [f32; 6] = [0.0, 11.0, 20.0, 29.0, 38.0, 45.0];
+/// Scene object name prefix for neon overhead arch glows dynamically scaled by time of day.
+pub(crate) const CITY_OBJ_ARCH_GLOW_PREFIX: &str = "arch_glow_";
+/// Scene object name prefix for neon streetlamp heads dynamically scaled by time of day.
+pub(crate) const CITY_OBJ_LAMP_HEAD_PREFIX: &str = "lamp_head_";
+/// Car camera cycle order for the `C` key (`Chase`, `Hood`, `Cockpit`, `Orbit`, `Aerial`).
+pub(crate) const CAR_CAMERA_CYCLE: [CameraMode3D; 5] = [
+    CameraMode3D::Chase,
+    CameraMode3D::Hood,
+    CameraMode3D::Cockpit,
+    CameraMode3D::Orbit,
+    CameraMode3D::Aerial,
+];
+/// Asset name for the sculpted multi-spoke rotating wheel mesh for Lamborghini supercars.
+pub(crate) const WHEEL_MESH_LAMBORGHINI: &str = "wheel_lamborghini_spoke";
+/// Asset name for the sculpted multi-spoke rotating wheel mesh for Mustang S650 supercars.
+pub(crate) const WHEEL_MESH_MUSTANG: &str = "wheel_mustang_spoke";
+/// Asset name for the sculpted multi-spoke rotating wheel mesh for NPC executive sedans.
+pub(crate) const WHEEL_MESH_NPC_SEDAN: &str = "wheel_npc_sedan_spoke";
+/// Asset name for the sculpted multi-spoke rotating wheel mesh for NPC sport coupes.
+pub(crate) const WHEEL_MESH_NPC_COUPE: &str = "wheel_npc_coupe_spoke";
+/// Asset name for the sculpted multi-spoke rotating wheel mesh for NPC luxury SUVs.
+pub(crate) const WHEEL_MESH_NPC_SUV: &str = "wheel_npc_suv_spoke";
+/// Scene object name prefix for dynamic rotating player vehicle wheels.
+pub(crate) const PLAYER_WHEEL_OBJ_PREFIX: &str = "player_wheel_";
+/// Scene object name prefix for dynamic rotating NPC vehicle wheels.
+pub(crate) const NPC_WHEEL_OBJ_PREFIX: &str = "npc_wheel_";
+/// Maximum physical front-wheel steering angle magnitude in radians (`~27.5 degrees`).
+pub(crate) const VEHICLE_MAX_FRONT_STEER_RAD: f32 = 0.48;
+/// Exponential smoothing rate per second for front-wheel steering actuation.
+pub(crate) const VEHICLE_FRONT_STEER_RESP_RATE: f32 = 16.0;
+/// City camera cycle order for the `K` key (`Skyline`, `Riverfront`, `Downtown`, `Drone Orbit`).
+pub(crate) const CITY_CAMERA_CYCLE: [CameraMode3D; 4] = [
+    CameraMode3D::CitySkylinePanorama,
+    CameraMode3D::CityRiverfrontBridge,
+    CameraMode3D::CityDowntownIntersection,
+    CameraMode3D::CityAerialDroneOrbit,
+];
 /// Asset name for instanced Vice Boulevard coastal palm trees.
 pub(crate) const CITY_PALM_MESH_NAME: &str = "vice_palm_tree";
 /// Asset name for distant skyline silhouette towers framing the horizon.
@@ -69,6 +206,12 @@ pub(crate) const CITY_MESH_BOUTIQUE: &str = "building_boutique_podium";
 pub(crate) const CITY_MESH_AVENTADOR: &str = "hero_aventador_svj";
 /// Asset name for the Ford Mustang Shelby GT500 Cobra hero supercar mesh.
 pub(crate) const CITY_MESH_SHELBY: &str = "hero_shelby_cobra";
+/// Asset name for the sculpted wheel-less NPC executive sedan mesh.
+pub(crate) const CITY_MESH_NPC_SEDAN: &str = "npc_sculpted_sedan";
+/// Asset name for the sculpted wheel-less NPC sport coupe mesh.
+pub(crate) const CITY_MESH_NPC_COUPE: &str = "npc_sculpted_coupe";
+/// Asset name for the sculpted wheel-less NPC luxury SUV mesh.
+pub(crate) const CITY_MESH_NPC_SUV: &str = "npc_sculpted_suv";
 /// Scene object name for the drivable player hero vehicle.
 pub(crate) const CITY_OBJ_PLAYER_CAR: &str = "player_gt_car";
 /// Half-width in meters of the solid coastal Vice Boulevard city island along X (`[-52, +52]`).
@@ -189,14 +332,10 @@ pub(crate) const VEHICLE_BRAKE_DECEL_MPS2: f32 = 42.0;
 pub(crate) const VEHICLE_BOOST_THRUST_MULT: f32 = 1.75;
 /// Player supercar maximum forward speed while Shift boost is active in meters per second.
 pub(crate) const VEHICLE_BOOST_TOP_SPEED_MPS: f32 = 50.0;
-/// Nitro boost charge consumption rate per second while actively boosting.
-pub(crate) const VEHICLE_BOOST_DRAIN_PER_SEC: f32 = 0.16;
 /// Passive nitro boost charge regeneration rate per second during normal driving.
 pub(crate) const VEHICLE_BOOST_REGEN_PER_SEC: f32 = 0.24;
 /// Accelerated nitro boost charge regeneration rate per second while powersliding.
 pub(crate) const VEHICLE_BOOST_DRIFT_REGEN_PER_SEC: f32 = 0.60;
-/// Minimum nitro boost charge required to re-ignite boost after depletion.
-pub(crate) const VEHICLE_BOOST_MIN_REIGNITE: f32 = 0.08;
 /// Normal lateral tire friction damping rate per second for sharp cornering.
 pub(crate) const VEHICLE_NORMAL_LAT_GRIP: f32 = 9.5;
 /// Reduced rear-axle lateral tire friction rate per second while Space handbrake drift is active.

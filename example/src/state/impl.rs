@@ -176,6 +176,8 @@ impl Engine3dSignals {
             engine3d_camera_mode: Signal::new(0),
             engine3d_tsr_idx: Signal::new(0),
             engine3d_atmosphere_idx: Signal::new(0),
+            engine3d_time_preset_idx: Signal::new(TimeOfDayPreset3D::GoldenSunset.as_u8()),
+            engine3d_weather_idx: Signal::new(WeatherPreset3D::ClearSunny.as_u8()),
             engine3d_fullscreen_open: Signal::new(false),
             engine3d_vehicle_idx: Signal::new(0),
             engine3d_touch_boost: Signal::new(false),
@@ -2423,6 +2425,26 @@ impl ShowcaseState {
         self.engine3d_group().get_engine3d_atmosphere_idx()
     }
 
+    /// Returns the active 3D time-of-day preset index signal (`0=MorningSunrise, 1=BrightNoon, 2=GoldenSunset, 3=NeonMidnight`).
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<u8>` - 3D time-of-day preset index signal.
+    #[must_use]
+    pub fn get_engine3d_time_preset_idx(&self) -> Signal<u8> {
+        self.engine3d_group().get_engine3d_time_preset_idx()
+    }
+
+    /// Returns the active 3D weather preset index signal (`0=ClearSunny, 1=PartlyCloudy, 2=MistyFog, 3=Rainstorm`).
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<u8>` - 3D weather preset index signal.
+    #[must_use]
+    pub fn get_engine3d_weather_idx(&self) -> Signal<u8> {
+        self.engine3d_group().get_engine3d_weather_idx()
+    }
+
     /// Returns the `/game3d` fullscreen portal visibility toggle signal.
     ///
     /// # Arguments
@@ -3728,7 +3750,6 @@ impl ShowcaseState {
     /// # Returns
     ///
     /// - `AiAppHooks` - Configured AI automation hooks bound to this state.
-    #[cfg(any(debug_assertions, test))]
     #[must_use]
     pub fn build_ai_hooks(&self) -> AiAppHooks {
         let route_get: Signal<String> = self.get_route();
@@ -3790,7 +3811,7 @@ impl ShowcaseState {
                     .unwrap_or(0.0);
                 match cmd {
                     "camera_mode" => {
-                        let next_cam: u8 = (num_val.round() as u8).min(3);
+                        let next_cam: u8 = (num_val.round() as u8).min(10);
                         let _: bool = geometry_val.get_engine3d_camera_mode().set_if_changed(next_cam);
                         Ok(AiSchemaProtocol::parse_json_value(&format!(
                             "{{\"camera_mode\":{next_cam}}}"
@@ -4051,7 +4072,7 @@ impl ShowcaseState {
                             Ok(Value::from(tod))
                         }
                         "engine3d.camera_mode" => {
-                            let mode: u8 = (as_usize(value)? as u8).min(3);
+                            let mode: u8 = (as_usize(value)? as u8).min(10);
                             let _: bool = node_style.get_engine3d_camera_mode().set_if_changed(mode);
                             Ok(Value::from(mode))
                         }
@@ -5780,6 +5801,9 @@ impl DemoOpenWorld3DScene {
             frame_fence: 0,
             last_camera_mode: 0,
             last_atmosphere_idx: 0,
+            last_time_preset_idx: TimeOfDayPreset3D::GoldenSunset.as_u8(),
+            last_weather_idx: WeatherPreset3D::ClearSunny.as_u8(),
+            paused: false,
             last_vehicle_idx: 0,
             ticks: 0,
             cached_world_frame: None,
@@ -5957,6 +5981,8 @@ impl DemoOpenWorld3DScene {
             engine3d_camera_mode: camera_mode_signal,
             engine3d_tsr_idx: Signal::new(0),
             engine3d_atmosphere_idx: Signal::new(0),
+            engine3d_time_preset_idx: Signal::new(TimeOfDayPreset3D::GoldenSunset.as_u8()),
+            engine3d_weather_idx: Signal::new(WeatherPreset3D::ClearSunny.as_u8()),
             engine3d_fullscreen_open: Signal::new(false),
             engine3d_vehicle_idx: Signal::new(0),
             engine3d_touch_boost: Signal::new(false),
@@ -6032,14 +6058,44 @@ impl GameScene for DemoOpenWorld3DScene {
             let preset_hour: f32 = self
                 .get_mut_world()
                 .apply_atmosphere_preset(atmo_idx.min(3) as u8);
+            let synced_tod: u8 = self.get_world().time_of_day_preset().as_u8();
+            let synced_weather: u8 = self.get_world().weather_preset().as_u8();
+            self.set_last_time_preset_idx(synced_tod);
+            self.set_last_weather_idx(synced_weather);
+            let _: bool = signals
+                .get_engine3d_time_preset_idx()
+                .set_if_changed(synced_tod);
+            let _: bool = signals
+                .get_engine3d_weather_idx()
+                .set_if_changed(synced_weather);
             let _: bool = signals
                 .get_engine3d_time_of_day()
                 .set_if_changed(preset_hour);
+            self.get_mut_gpu_target().mark_hud_dirty();
         } else {
-            let hour: f32 = signals.get_engine3d_time_of_day().get_untracked();
-            if (hour - self.get_world().get_sun().get_time_of_day()).abs() > 0.05 {
+            let tod_idx: u8 = signals.get_engine3d_time_preset_idx().get_untracked();
+            if tod_idx != self.get_last_time_preset_idx() {
+                self.set_last_time_preset_idx(tod_idx);
+                let preset_hour: f32 = self
+                    .get_mut_world()
+                    .set_time_of_day_preset(TimeOfDayPreset3D::from_u8(tod_idx));
+                let _: bool = signals
+                    .get_engine3d_time_of_day()
+                    .set_if_changed(preset_hour);
+                self.get_mut_gpu_target().mark_hud_dirty();
+            } else {
+                let hour: f32 = signals.get_engine3d_time_of_day().get_untracked();
+                if (hour - self.get_world().get_sun().get_time_of_day()).abs() > 0.05 {
+                    self.get_mut_world()
+                        .set_sun(DirectionalLight3D::from_time_of_day(hour));
+                }
+            }
+            let weather_idx: u8 = signals.get_engine3d_weather_idx().get_untracked();
+            if weather_idx != self.get_last_weather_idx() {
+                self.set_last_weather_idx(weather_idx);
                 self.get_mut_world()
-                    .set_sun(DirectionalLight3D::from_time_of_day(hour));
+                    .set_weather_preset(WeatherPreset3D::from_u8(weather_idx));
+                self.get_mut_gpu_target().mark_hud_dirty();
             }
         }
         let mods: Modifiers = input.get_modifiers();
@@ -6050,8 +6106,47 @@ impl GameScene for DemoOpenWorld3DScene {
             if input.is_key_just_pressed(KeyCode::Character('c'))
                 || input.is_key_just_pressed(KeyCode::Character('C'))
             {
-                let next_cam: u8 = (signals.get_engine3d_camera_mode().get_untracked() + 1) % 4;
+                let next_cam: u8 = self.get_mut_world().cycle_car_camera_mode().as_u8();
                 let _: bool = signals.get_engine3d_camera_mode().set_if_changed(next_cam);
+                self.get_mut_gpu_target().mark_hud_dirty();
+            }
+            if input.is_key_just_pressed(KeyCode::Character('k'))
+                || input.is_key_just_pressed(KeyCode::Character('K'))
+            {
+                let next_cam: u8 = self.get_mut_world().cycle_city_camera_mode().as_u8();
+                let _: bool = signals.get_engine3d_camera_mode().set_if_changed(next_cam);
+                self.get_mut_gpu_target().mark_hud_dirty();
+            }
+            if input.is_key_just_pressed(KeyCode::Character('t'))
+                || input.is_key_just_pressed(KeyCode::Character('T'))
+            {
+                let next_tod: TimeOfDayPreset3D = self.get_mut_world().cycle_time_of_day_preset();
+                let tod_idx: u8 = next_tod.as_u8();
+                let hour_now: f32 = self.get_world().get_sun().get_time_of_day();
+                self.set_last_time_preset_idx(tod_idx);
+                let _: bool = signals
+                    .get_engine3d_time_preset_idx()
+                    .set_if_changed(tod_idx);
+                let _: bool = signals.get_engine3d_time_of_day().set_if_changed(hour_now);
+                self.get_mut_gpu_target().mark_hud_dirty();
+            }
+            if input.is_key_just_pressed(KeyCode::Character('y'))
+                || input.is_key_just_pressed(KeyCode::Character('Y'))
+            {
+                let next_weather: WeatherPreset3D = self.get_mut_world().cycle_weather_preset();
+                let weather_idx: u8 = next_weather.as_u8();
+                self.set_last_weather_idx(weather_idx);
+                let _: bool = signals
+                    .get_engine3d_weather_idx()
+                    .set_if_changed(weather_idx);
+                self.get_mut_gpu_target().mark_hud_dirty();
+            }
+            if input.is_key_just_pressed(KeyCode::Character('p'))
+                || input.is_key_just_pressed(KeyCode::Character('P'))
+            {
+                let next_paused: bool = !self.get_paused();
+                self.set_paused(next_paused);
+                self.get_mut_gpu_target().mark_hud_dirty();
             }
             if input.is_key_just_pressed(KeyCode::Character('f'))
                 || input.is_key_just_pressed(KeyCode::Character('F'))
@@ -6070,6 +6165,7 @@ impl GameScene for DemoOpenWorld3DScene {
             if input.is_key_just_pressed(KeyCode::Character('r'))
                 || input.is_key_just_pressed(KeyCode::Character('R'))
             {
+                self.set_paused(false);
                 let _: bool = self.get_mut_world().reset_player_vehicle();
             }
         }
@@ -6096,9 +6192,15 @@ impl GameScene for DemoOpenWorld3DScene {
         if signals.get_engine3d_touch_drift().get_untracked() {
             effective_input.set_virtual_drift(true);
         }
+        let is_paused: bool = self.get_paused();
         let (speed_kmh, boost_pct, drive_state): (u16, u8, u8) = {
             let Self { world, actions, .. } = self;
-            world.step_simulation(dt, &effective_input, actions);
+            if !is_paused {
+                world.step_simulation(dt, &effective_input, actions);
+            } else if cam_cut {
+                let idle_in: InputState = InputState::new();
+                world.step_simulation(0.0001, &idle_in, actions);
+            }
             let kmh: u16 = world.player_speed_kmh().round().clamp(0.0, 999.0) as u16;
             let pct: u8 = (world.player_boost_charge() * 100.0)
                 .round()
@@ -6106,7 +6208,8 @@ impl GameScene for DemoOpenWorld3DScene {
             let reverse_active: bool = world.player_forward_speed_mps() < -0.5;
             let state_bits: u8 = u8::from(world.player_boost_active())
                 | (u8::from(world.player_drift_active()) << 1)
-                | (u8::from(reverse_active) << 2);
+                | (u8::from(reverse_active) << 2)
+                | (u8::from(is_paused) << 3);
             (kmh, pct, state_bits)
         };
         let _: bool = signals.get_engine3d_speed_kmh().set_if_changed(speed_kmh);
@@ -6454,7 +6557,9 @@ impl GameScene for DemoOpenWorld3DScene {
         let tris_k: f32 = (stats.get_triangles_drawn() as f32) * 0.001;
         let speed_kmh: u16 = self.get_last_hud_speed_kmh();
         let drive_bits: u8 = self.get_last_hud_drive_state();
-        let drive_tag: &str = if (drive_bits & 3) == 3 {
+        let drive_tag: &str = if (drive_bits & 8) != 0 {
+            GAME3D_DRIVE_STATE_PAUSED
+        } else if (drive_bits & 3) == 3 {
             GAME3D_DRIVE_STATE_BOOST_DRIFT
         } else if (drive_bits & 1) != 0 {
             GAME3D_DRIVE_STATE_BOOST
@@ -6465,22 +6570,25 @@ impl GameScene for DemoOpenWorld3DScene {
         } else {
             GAME3D_DRIVE_STATE_CRUISE
         };
+        let cam_label: &str = self.get_world().camera_mode_label();
+        let time_label: &str = self.get_world().time_of_day_label();
+        let weather_label: &str = self.get_world().weather_label();
         let hud_text: String = if direct_gpu_submitted {
             if compact_hud {
-                format!("{speed_kmh} km/h · {drive_tag} · {fps:.0} FPS · {render_ms:.1}ms",)
+                format!("{speed_kmh} km/h · {drive_tag} · {cam_label} · {fps:.0} FPS",)
             } else {
                 format!(
-                    "{speed_kmh} km/h · {drive_tag} · {fps:.0} FPS · GPU PBR {:?} · {}x{} · {render_ms:.2}ms · {tris_k:.1}k tris · Exp {exp_val:.2}",
+                    "{speed_kmh} km/h · {drive_tag} · {cam_label} · {time_label} · {weather_label} · {fps:.0} FPS · GPU PBR {:?} · {}x{} · {render_ms:.2}ms · {tris_k:.1}k tris · Exp {exp_val:.2}",
                     quality.get_preset(),
                     stats.get_render_width(),
                     stats.get_render_height(),
                 )
             }
         } else if compact_hud {
-            format!("{speed_kmh} km/h · {drive_tag} · {fps:.0} FPS · {render_ms:.1}ms",)
+            format!("{speed_kmh} km/h · {drive_tag} · {cam_label} · {fps:.0} FPS",)
         } else {
             format!(
-                "{speed_kmh} km/h · {drive_tag} · {fps:.0} FPS · {:?} {aa_tag} · {}x{} · {render_ms:.1}ms · {rays_k:.1}k rays · Exp {exp_val:.2}",
+                "{speed_kmh} km/h · {drive_tag} · {cam_label} · {time_label} · {weather_label} · {fps:.0} FPS · {:?} {aa_tag} · {}x{} · {render_ms:.1}ms · {rays_k:.1}k rays · Exp {exp_val:.2}",
                 quality.get_preset(),
                 stats.get_render_width(),
                 stats.get_render_height(),

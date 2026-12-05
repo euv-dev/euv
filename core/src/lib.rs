@@ -6,11 +6,13 @@
 //! backends for Web, Android, iOS, iPadOS, macOS, Windows, and Linux.
 
 mod app;
+mod build_mode;
 mod dynamic;
 mod font;
 mod game;
 mod layout;
 mod media;
+mod panic_forensics;
 mod parallel;
 mod platform;
 mod reactive;
@@ -26,8 +28,8 @@ mod window;
 mod tests;
 
 pub use {
-    app::*, dynamic::*, font::*, game::*, layout::*, media::*, parallel::*, platform::*,
-    reactive::*, render::*, runtime::*, scene::*, style::*, system::*, window::*,
+    app::*, dynamic::*, font::*, game::*, layout::*, media::*, panic_forensics::*, parallel::*,
+    platform::*, reactive::*, render::*, runtime::*, scene::*, style::*, system::*, window::*,
 };
 
 #[cfg(target_arch = "aarch64")]
@@ -64,7 +66,7 @@ use std::ptr::copy_nonoverlapping;
 #[cfg(any(all(unix, not(target_os = "android")), windows))]
 use std::ptr::null;
 #[cfg(target_arch = "wasm32")]
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::{
     any::{Any, TypeId},
     borrow::Cow,
@@ -77,7 +79,7 @@ use std::{
     marker::PhantomData,
     mem::{MaybeUninit, align_of, size_of, swap, take, transmute},
     ops::{Add, Mul, Sub},
-    panic::{AssertUnwindSafe, catch_unwind},
+    panic::{AssertUnwindSafe, PanicHookInfo, catch_unwind, set_hook, take_hook},
     path::{Path, PathBuf},
     ptr::{drop_in_place, null_mut},
     rc::Rc,
@@ -88,6 +90,7 @@ use std::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
+    backtrace::Backtrace,
     env,
     fs::{self, File},
     hint::spin_loop,
@@ -99,7 +102,7 @@ use std::{
     str::Lines,
     sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
     thread::{Builder, JoinHandle, available_parallelism, current, sleep},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 #[cfg(any(unix, windows))]
 use std::{ffi::c_void, ptr::NonNull};

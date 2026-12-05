@@ -15,116 +15,128 @@ pub const DEV_BRIDGE_DEFAULT_BUDGET_US: u64 = 2_000;
 /// HTTP header carrying a short-lived dev automation capability session token.
 pub const DEV_BRIDGE_HEADER_SESSION_TOKEN: &str = "x-euv-session-token";
 
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_METHOD_OPTIONS: &str = "OPTIONS";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_PATH_SCHEMA: &str = "/schema";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_PATH_AI_SCHEMA: &str = "/ai/schema";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_PATH_SNAPSHOT: &str = "/snapshot";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_PATH_AI_SNAPSHOT: &str = "/ai/snapshot";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_PATH_AI_SNAPSHOT_V2: &str = "/ai/snapshot/v2";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_PATH_AI_OBSERVATION: &str = "/ai/observation";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_PATH_AI_A11Y: &str = "/ai/a11y";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_PATH_AI_HEALTH: &str = "/ai/health";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_PATH_QUERY: &str = "/query";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_PATH_AI_QUERY: &str = "/ai/query";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_PATH_AI_ACTION: &str = "/ai/action";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_PATH_AI_CONFIG: &str = "/ai/config";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_PATH_AI_BATCH: &str = "/ai/batch";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_PATH_AI_SCRIPT: &str = "/ai/script";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_PATH_AI_E2E: &str = "/ai/e2e";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+pub(crate) const HTTP_PATH_VERIFY_PROTOCOL: &str = "/euv/verify-protocol";
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+pub(crate) const HTTP_PATH_DISPLAY_SNAPSHOT: &str = "/euv/display-snapshot";
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+pub(crate) const HTTP_PATH_EVENT_TRACE: &str = "/euv/event-trace";
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+pub(crate) const HTTP_PATH_RUNTIME_TELEMETRY: &str = "/euv/runtime-telemetry";
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+pub(crate) const HTTP_PATH_PANIC_FORENSICS: &str = "/euv/panic-forensics";
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+pub(crate) const HTTP_QUERY_SUITE_PREFIX: &str = "suite=";
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_HEADER_CONTENT_LENGTH: &str = "content-length";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_HEADER_AUTHORIZATION: &str = "authorization";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_BEARER_PREFIX: &str = "Bearer ";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_HEADER_SEP_BYTES: &[u8] = b"\r\n\r\n";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_STATUS_OK: &str = "200 OK";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_STATUS_BAD_REQUEST: &str = "400 Bad Request";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_STATUS_UNAUTHORIZED: &str = "401 Unauthorized";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_STATUS_FORBIDDEN: &str = "403 Forbidden";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_STATUS_TOO_MANY_REQUESTS: &str = "429 Too Many Requests";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_STATUS_SERVICE_UNAVAILABLE: &str = "503 Service Unavailable";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_STATUS_GATEWAY_TIMEOUT: &str = "504 Gateway Timeout";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_MAX_CONCURRENT_SOCKETS: usize = 64;
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_READ_TIMEOUT_MS: u64 = 500;
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_UI_REPLY_TIMEOUT_MS: u64 = 5_000;
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_WRITE_TIMEOUT_MS: u64 = 250;
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const BRIDGE_WORKER_NAME: &str = "euv-dev-bridge";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const BRIDGE_IDLE_SLEEP_US: u64 = 250;
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const DEFAULT_APP_SCOPE: &str = "euv-dev-app";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const LOOPBACK_IPV4_PREFIX: &str = "127.";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const LOOPBACK_LOCALHOST: &str = "localhost";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const LOOPBACK_IPV6_BRACKET: &str = "[::1]";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HTTP_OPTIONS_RESPONSE: &str = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Euv-Session-Token\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const ERR_INVALID_ACTION_JSON: &str = "Invalid AI action JSON";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const ERR_INVALID_CONFIG_JSON: &str = "Invalid AI config JSON";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const ERR_INVALID_BATCH_JSON: &str = "Invalid AI batch JSON";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const ERR_INVALID_SCRIPT_JSON: &str = "Invalid AI test script JSON";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const ERR_INVALID_E2E_JSON: &str = "Invalid UI E2E flow JSON";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const ERR_QUEUE_SATURATED: &str = "Dev automation control queue is saturated";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const ERR_BRIDGE_SHUTDOWN: &str = "Dev automation bridge is shutting down";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const ERR_UI_TIMEOUT: &str = "UI thread did not respond within timeout";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const ERR_ACTION_FORBIDDEN: &str = "Action request denied: read-only capability session";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const ERR_SESSION_UNAUTHORIZED: &str =
     "Action request requires an active ReadAndAct session token";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const ERR_SESSION_EXPIRED: &str = "Session capability token has expired";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const ERR_NO_OBSERVATION: &str = "No observation frame has been published yet";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const ERR_CODE_INVALID_JSON: &str = "INVALID_JSON";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const ERR_CODE_BRIDGE_SHUTDOWN: &str = "BRIDGE_SHUTDOWN";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const HEALTH_STATUS_OK: &str = "ok";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const ERR_CODE_UI_TIMEOUT: &str = "UI_TIMEOUT";
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) const ERR_CODE_NO_OBSERVATION: &str = "NO_OBSERVATION";

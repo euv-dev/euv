@@ -16,17 +16,16 @@ pub const FLAG_HYBRID: &str = "--hybrid";
 pub const FLAG_INTERACTIVE: &str = "--interactive";
 /// Command-line flag capturing raw RGBA screenshots of all showcase routes into the following directory.
 pub const FLAG_CAPTURE_DIR: &str = "--capture-dir";
-/// Dev-only CLI flag printing the live AI Schema v1 runtime & layout snapshot JSON.
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+/// Devtools-only CLI flag printing the live AI Schema v1 runtime & layout snapshot JSON.
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub const FLAG_AI_SCHEMA: &str = "--ai-schema";
-/// Dev-only CLI flag executing a single AI Schema v1 JSON request against the headless showcase.
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+/// Devtools-only CLI flag executing a single AI Schema v1 JSON request against the headless showcase.
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub const FLAG_AI_QUERY: &str = "--ai-query";
-/// Dev-only CLI flag executing a single `euv://automation/...` protocol URI against the headless showcase.
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+/// Devtools-only CLI flag executing a single `euv://automation/...` protocol URI against the headless showcase.
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub const FLAG_AI_URI: &str = "--ai-uri";
-/// Environment variable overriding the dev automation bridge bind address (defaults to `127.0.0.1:4174`).
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+/// Environment variable overriding the devtools automation bridge bind address (defaults to `127.0.0.1:4174`).
 pub const ENV_AI_INSPECTOR_ADDR: &str = "EUV_AI_INSPECTOR_ADDR";
 /// CoreFoundation run-loop mode active exclusively during macOS modal window live-resize and tracking loops.
 #[cfg(target_os = "macos")]
@@ -34,11 +33,11 @@ pub const MACOS_EVENT_TRACKING_RUN_LOOP_MODE: &str = "NSEventTrackingRunLoopMode
 /// UTF-8 encoding identifier (`kCFStringEncodingUTF8`) for CoreFoundation string construction on macOS.
 #[cfg(target_os = "macos")]
 pub const MACOS_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
-/// Browser `window` property exposing the dev-only JSON automation protocol entrypoint on Web/WebView.
-#[cfg(all(debug_assertions, target_arch = "wasm32"))]
+/// Browser `window` property exposing the devtools-only JSON automation protocol entrypoint on Web/WebView.
+#[cfg(all(feature = "devtools", target_arch = "wasm32"))]
 pub(crate) const WEB_PROP_EUV_AUTOMATION: &str = "__euv_automation";
-/// Browser `window` property exposing the dev-only `euv://automation/...` URI dispatcher on Web/WebView.
-#[cfg(all(debug_assertions, target_arch = "wasm32"))]
+/// Browser `window` property exposing the devtools-only `euv://automation/...` URI dispatcher on Web/WebView.
+#[cfg(all(feature = "devtools", target_arch = "wasm32"))]
 pub(crate) const WEB_PROP_EUV_AUTOMATION_URI: &str = "__euv_automation_uri";
 /// DOM KeyboardEvent key name for Enter.
 pub(crate) const WEB_KEY_ENTER: &str = "Enter";
@@ -98,6 +97,10 @@ pub(crate) const WEB_CODE_KEY_X: &str = "KeyX";
 pub(crate) const WEB_CODE_KEY_Z: &str = "KeyZ";
 /// DOM physical KeyboardEvent code for `K`.
 pub(crate) const WEB_CODE_KEY_K: &str = "KeyK";
+/// DOM physical KeyboardEvent code for `T`.
+pub(crate) const WEB_CODE_KEY_T: &str = "KeyT";
+/// DOM physical KeyboardEvent code for `Y`.
+pub(crate) const WEB_CODE_KEY_Y: &str = "KeyY";
 /// DOM physical KeyboardEvent code for Space.
 pub(crate) const WEB_CODE_SPACE: &str = "Space";
 /// DOM physical KeyboardEvent code for left Shift modifier.

@@ -1002,11 +1002,8 @@ impl EuvGameViewportFrame {
             Overflow::Hidden
         };
         let fs_exit_wrap_style = move || -> Style {
-            let safe_lay: FullscreenSafeLayout =
-                resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
-            let pad: Edges = safe_lay.get_header_padding();
-            let top_inset: f32 = pad.get_top().max(SPACE_SM);
-            let right_inset: f32 = pad.get_right().max(SPACE_SM);
+            let (top_inset, right_inset): (f32, f32) =
+                resolve_fullscreen_corner_insets(vp_sig.get(), safe_sig.get());
             style! {
                 Position::Absolute
                 Inset(Some(top_inset), Some(right_inset), None, None)

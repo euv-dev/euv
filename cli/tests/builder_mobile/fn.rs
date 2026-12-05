@@ -241,6 +241,20 @@ fn android_stored_zip_appender_and_ai_schema_gate() {
         2
     );
     assert!(assert_release_binary_ai_schema_clean(&dirty_bin).is_err());
+    let extra_markers: [&[u8]; 6] = [
+        b"euv-verify-protocol",
+        b"euv-display-snapshot",
+        b"euv-event-trace",
+        b"euv-runtime-telemetry",
+        b"__euvAiProtocol",
+        b"euv_ai_protocol_dispatch",
+    ];
+    for (idx, marker) in extra_markers.iter().enumerate() {
+        assert_eq!(count_ai_schema_markers(marker), 1);
+        let marker_bin: PathBuf = root.join(format!("dirty-extra-{idx}.so"));
+        fs::write(&marker_bin, marker).unwrap();
+        assert!(assert_release_binary_ai_schema_clean(&marker_bin).is_err());
+    }
     let _: io::Result<()> = fs::remove_dir_all(&root);
 }
 
@@ -545,5 +559,142 @@ fn multi_abi_android_apple_variants_and_real_workspace_semver() {
         ]
     );
     assert_eq!(report.get_version(), &workspace_ver);
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+}
+
+fn assert_mobile_studio_card_png(path: &Path, expected_dim: u32) {
+    let raw: Vec<u8> = fs::read(path).unwrap();
+    assert_eq!(raw[25], 2);
+    let img: RgbaImage = decode_png_rgba(&raw).unwrap();
+    assert_eq!(img.get_width(), expected_dim);
+    assert_eq!(img.get_height(), expected_dim);
+    let dim_u: usize = expected_dim as usize;
+    let ring: usize = cmp::max(1, dim_u / 10);
+    let pixels: &[u8] = img.get_pixels();
+    let mut y: usize = 0;
+    while y < dim_u {
+        let mut x: usize = 0;
+        while x < dim_u {
+            let in_x_ring: bool = x < ring || x >= dim_u - ring;
+            let in_y_ring: bool = y < ring || y >= dim_u - ring;
+            if in_x_ring || in_y_ring {
+                let off: usize = (y * dim_u + x) * 4;
+                assert_eq!(pixels[off + 3], 255);
+                assert!(pixels[off] >= 240 && pixels[off + 1] >= 240 && pixels[off + 2] >= 240);
+            }
+            x += 1;
+        }
+        y += 1;
+    }
+}
+
+#[test]
+fn mobile_builders_emit_crisp_light_studio_icons_across_ios_watchos_android_and_harmony() {
+    let root: PathBuf = create_temp_workspace("mobile-studio-icons", "0.56.0");
+    let icon_writer: &MobileIconWriter<'_> =
+        &|path: &Path, size_px: u32| -> io::Result<()> { write_icon_png(path, size_px, None) };
+    let mut ios_cfg: AppleBuildConfig = AppleBuildConfig::default();
+    let _: &mut AppleBuildConfig = ios_cfg
+        .set_workspace_root(root.clone())
+        .set_target_kind(AppleTargetKind::IosSim)
+        .set_shell_only(true)
+        .set_no_launch(true);
+    let ios_report: AppleBuildReport = build_apple_bundle(&ios_cfg, Some(icon_writer)).unwrap();
+    for &(name, dim) in IOS_BUNDLE_ICON_SPECS.iter() {
+        assert_mobile_studio_card_png(&ios_report.get_app_bundle_path().join(name), dim);
+    }
+    let mut watch_cfg: AppleBuildConfig = AppleBuildConfig::default();
+    let _: &mut AppleBuildConfig = watch_cfg
+        .set_workspace_root(root.clone())
+        .set_target_kind(AppleTargetKind::WatchOsSim)
+        .set_shell_only(true);
+    let _: AppleBuildReport = build_apple_bundle(&watch_cfg, Some(icon_writer)).unwrap();
+    assert_mobile_studio_card_png(
+        &root.join(
+            "dist/wearable/watchos/EuvWatchApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+        ),
+        1024,
+    );
+    let mut android_cfg: AndroidBuildConfig = AndroidBuildConfig::default();
+    let _: &mut AndroidBuildConfig = android_cfg
+        .set_workspace_root(root.clone())
+        .set_target_kind(AndroidTargetKind::Phone)
+        .set_shell_only(true);
+    let android_report: AndroidBuildReport =
+        build_android_apk(&android_cfg, Some(icon_writer)).unwrap();
+    let bg_xml: String = fs::read_to_string(
+        android_report
+            .get_build_dir()
+            .join("res/values/ic_launcher_background.xml"),
+    )
+    .unwrap();
+    assert!(bg_xml.contains("#FFFFFF"));
+    assert!(!bg_xml.contains("#09090B"));
+    let fg_img: RgbaImage = decode_png_rgba(
+        &fs::read(
+            android_report
+                .get_build_dir()
+                .join("res/mipmap-xxxhdpi/ic_launcher_foreground.png"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(fg_img.get_width(), 432);
+    let fg_px: &[u8] = fg_img.get_pixels();
+    let safe_r: f64 = 432.0 * (33.0 / 108.0);
+    let mut fy: usize = 0;
+    while fy < 432 {
+        let dy: f64 = (fy as f64) + 0.5 - 216.0;
+        let mut fx: usize = 0;
+        while fx < 432 {
+            let dx: f64 = (fx as f64) + 0.5 - 216.0;
+            if dx.hypot(dy) > safe_r {
+                assert_eq!(fg_px[(fy * 432 + fx) * 4 + 3], 0);
+            }
+            fx += 1;
+        }
+        fy += 1;
+    }
+    let round_img: RgbaImage = decode_png_rgba(
+        &fs::read(
+            android_report
+                .get_build_dir()
+                .join("res/mipmap-xxxhdpi/ic_launcher_round.png"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let round_px: &[u8] = round_img.get_pixels();
+    assert_eq!(round_px[3], 0);
+    let disc_off: usize = (16 * 192 + 96) * 4;
+    assert_eq!(round_px[disc_off + 3], 255);
+    assert!(
+        round_px[disc_off] >= 240 && round_px[disc_off + 1] >= 240 && round_px[disc_off + 2] >= 240
+    );
+    let legacy_img: RgbaImage = decode_png_rgba(
+        &fs::read(
+            android_report
+                .get_build_dir()
+                .join("res/mipmap-xxxhdpi/ic_launcher.png"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let legacy_px: &[u8] = legacy_img.get_pixels();
+    assert_eq!(legacy_px[3], 255);
+    assert!(legacy_px[0] >= 240 && legacy_px[1] >= 240 && legacy_px[2] >= 240);
+    let mut harmony_cfg: HarmonyBuildConfig = HarmonyBuildConfig::default();
+    let _: &mut HarmonyBuildConfig = harmony_cfg
+        .set_workspace_root(root.clone())
+        .set_device_kind(HarmonyDeviceKind::Phone)
+        .set_shell_only(true);
+    let harmony_report: HarmonyBuildReport =
+        build_harmony_app(&harmony_cfg, Some(icon_writer)).unwrap();
+    assert_mobile_studio_card_png(
+        &harmony_report
+            .get_out_dir()
+            .join("AppScope/resources/base/media/app_icon.png"),
+        512,
+    );
     let _: io::Result<()> = fs::remove_dir_all(&root);
 }

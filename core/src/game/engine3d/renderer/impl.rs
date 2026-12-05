@@ -4380,12 +4380,55 @@ impl Renderer3D {
         let fy_win: f32 = sy - sy_fl;
         let fw_su: f32 = world_px_size * 0.48;
         let fw_sy: f32 = world_px_size * 0.33;
-        let pane_u: f32 = Self::box_pulse(su, 0.14, 0.86, fw_su);
-        let pane_v: f32 = Self::box_pulse(sy, 0.18, 0.84, fw_sy);
-        let pane_w: f32 = (pane_u * pane_v).clamp(0.0, 1.0);
+        let is_glass: bool = refl >= 0.55;
+        let is_brick: bool = !is_glass && base.get_x() > base.get_y() * 1.20;
+        let is_stone: bool = !is_glass && !is_brick && base.get_x() >= base.get_z() * 1.04;
+        let mat_t: f32 = ((depth - 45.0) * (1.0 / 120.0)).clamp(0.0, 1.0);
+        let mat_fade: f32 = 1.0 - mat_t * mat_t * (3.0 - 2.0 * mat_t);
+        let (win_lo_u, win_hi_u, win_lo_v, win_hi_v): (f32, f32, f32, f32) = if is_glass {
+            (0.11, 0.89, 0.15, 0.87)
+        } else {
+            (0.22, 0.78, 0.24, 0.82)
+        };
+        let pane_u: f32 = Self::box_pulse(su, win_lo_u, win_hi_u, fw_su);
+        let pane_v: f32 = Self::box_pulse(sy, win_lo_v, win_hi_v, fw_sy);
+        let mullion_cut: f32 = if is_glass && mat_fade > 0.01 {
+            1.0 - Self::box_pulse(su, 0.48, 0.52, fw_su) * mat_fade * 0.75
+        } else {
+            1.0
+        };
+        let pane_w: f32 = (pane_u * pane_v * mullion_cut).clamp(0.0, 1.0);
         let spandrel_cov: f32 = Self::box_pulse(sy, 0.14, 0.88, fw_sy);
-        let spandrel_shade: f32 = 0.70 + 0.14 * spandrel_cov;
-        let wall_base: Vec3 = base.scale(spandrel_shade);
+        let spandrel_shade: f32 = 0.70 + 0.18 * spandrel_cov;
+        let wall_base: Vec3 = if is_glass || mat_fade <= 0.01 {
+            base.scale(spandrel_shade)
+        } else if is_brick {
+            let b_row: f32 = (world_y * 6.2).floor();
+            let b_u: f32 = u_coord * 2.1 + 0.5 * (b_row * 0.5).fract();
+            let m_u: f32 = Self::box_pulse(b_u, 0.0, 0.085, world_px_size * 2.1);
+            let m_v: f32 = Self::box_pulse(world_y * 6.2, 0.0, 0.14, world_px_size * 6.2);
+            let mortar: f32 = (m_u + m_v - m_u * m_v).clamp(0.0, 1.0) * mat_fade;
+            let b_h: f32 = Self::sky_hash_2d(b_u.floor() as i32, b_row as i32);
+            let b_ct: f32 = ((world_px_size * 6.2 - 0.14) * (1.0 / 0.22)).clamp(0.0, 1.0);
+            let b_coh: f32 = 1.0 - b_ct * b_ct * (3.0 - 2.0 * b_ct);
+            let brick_t: Vec3 = base.scale(0.84 + 0.32 * (0.5 + (b_h - 0.5) * b_coh));
+            brick_t.lerp(Vec3::new(0.46, 0.43, 0.39), mortar * 0.72)
+        } else if is_stone {
+            let s_row: f32 = (world_y * 1.35).floor();
+            let s_u: f32 = u_coord * 0.72 + 0.5 * (s_row * 0.5).fract();
+            let j_u: f32 = Self::box_pulse(s_u, 0.0, 0.045, world_px_size * 0.72);
+            let j_v: f32 = Self::box_pulse(world_y * 1.35, 0.0, 0.060, world_px_size * 1.35);
+            let joint: f32 = (j_u + j_v - j_u * j_v).clamp(0.0, 1.0) * mat_fade;
+            let s_h: f32 = Self::sky_hash_2d(s_u.floor() as i32, s_row as i32);
+            let cornice: f32 = Self::box_pulse(sy, 0.0, 0.09, fw_sy) * mat_fade;
+            let stone_c: Vec3 = base.scale(0.88 + 0.22 * s_h).scale(1.0 - 0.32 * joint);
+            stone_c.lerp(stone_c.scale(1.18), cornice * 0.65)
+        } else {
+            let flute: f32 =
+                Self::box_pulse(u_coord * 2.4, 0.0, 0.32, world_px_size * 2.4) * mat_fade;
+            let panel_v: f32 = Self::box_pulse(sy, 0.0, 0.05, fw_sy) * mat_fade;
+            base.scale((0.88 + 0.18 * flute) * (1.0 - 0.30 * panel_v))
+        };
         if pane_w <= 0.01 {
             return (wall_base, emissive, refl * 0.72 * spec_aa_damp);
         }
@@ -4579,11 +4622,132 @@ impl Renderer3D {
         let seam_cov: f32 = (seam_u + seam_v - seam_u * seam_v).clamp(0.0, 1.0);
         let tile_seam: f32 = 1.0 - 0.26 * seam_cov;
         if abs_u > 14.2 {
-            let plaza_base: Vec3 = if d_spine < 64.0 {
-                Vec3::new(0.32, 0.34, 0.37)
+            let r_cx: f32 = -92.0 + 9.0 * (wpz * 0.022).sin() + 3.5 * (wpz * 0.048).cos();
+            let d_ns: f32 = if wpz.abs() < 274.0 {
+                (wpx - r_cx).abs()
             } else {
-                Vec3::new(0.26, 0.28, 0.32)
+                999.0
             };
+            let r_est_off: f32 = 4.5 * (wpx * 0.032).sin();
+            let d_en: f32 = if wpx >= r_cx - 6.0 && wpx <= 146.0 {
+                (wpz - (-266.0 + r_est_off)).abs()
+            } else {
+                999.0
+            };
+            let d_es: f32 = if wpx >= r_cx - 6.0 && wpx <= 146.0 {
+                (wpz - (266.0 + r_est_off)).abs()
+            } else {
+                999.0
+            };
+            let d_river: f32 = d_ns.min(d_en.min(d_es));
+            let bridge_deck: f32 = if d_ns < 11.4 {
+                Self::box_band(wpz, -122.4, -113.6, fw_z)
+                    .max(Self::box_band(wpz, -4.4, 4.4, fw_z))
+                    .max(Self::box_band(wpz, 113.6, 122.4, fw_z))
+            } else {
+                0.0
+            };
+            let riv_water_w: f32 =
+                (1.0 - Self::box_step(d_river, 6.8, fw_xz)) * (1.0 - bridge_deck);
+            if riv_water_w >= 0.995 {
+                let rw_a: f32 = Self::sky_value_noise(
+                    wpx * 0.25 + world_time * 0.14,
+                    wpz * 0.15 - world_time * 0.52,
+                ) * 2.2;
+                let rp: f32 =
+                    (wpx * 0.48 + wpz * 0.32 + rw_a - world_time * 1.85).sin() * 0.5 + 0.5;
+                let caust_raw: f32 = (wpx * 1.35 + wpz * 0.95 + rw_a - world_time * 2.1).sin();
+                let caust: f32 = (caust_raw * caust_raw)
+                    * (1.0 - ((depth - 35.0) * (1.0 / 95.0)).clamp(0.0, 1.0));
+                let bt: f32 = ((d_river - 1.2) * (1.0 / 5.4)).clamp(0.0, 1.0);
+                let bank_t: f32 = bt * bt * (3.0 - 2.0 * bt);
+                let riv_col: Vec3 = Vec3::new(0.014, 0.115, 0.148)
+                    .lerp(Vec3::new(0.048, 0.255, 0.235), bank_t)
+                    .scale(0.88 + 0.24 * rp)
+                    .add(Vec3::new(0.035, 0.125, 0.110).scale(caust));
+                let foam_t: f32 = ((d_river - 5.8) * (1.0 / 0.95)).clamp(0.0, 1.0);
+                let foam_w: f32 = foam_t * foam_t * (3.0 - 2.0 * foam_t) * 0.55;
+                let final_riv: Vec3 = riv_col.lerp(Vec3::new(0.84, 0.90, 0.94), foam_w);
+                let riv_refl: f32 = ((f_water * (1.0 - foam_w)) * inv_refl_f).clamp(0.0, 1.0);
+                return (final_riv, riv_refl);
+            }
+            let cob_row: f32 = (wpz * 1.65).floor();
+            let cob_u: f32 = wpx * 1.25 + 0.5 * (cob_row * 0.5).fract();
+            let cob_su: f32 = Self::box_pulse(cob_u, 0.0, 0.075, fw_x * 1.25);
+            let cob_sv: f32 = Self::box_pulse(wpz * 1.65, 0.0, 0.085, fw_z * 1.65);
+            let cob_joint: f32 = (cob_su + cob_sv - cob_su * cob_sv).clamp(0.0, 1.0);
+            let cob_h: f32 = Self::sky_hash_2d(cob_u.floor() as i32, cob_row as i32);
+            let cob_ct: f32 = ((fw_xz - 0.08) * (1.0 / 0.18)).clamp(0.0, 1.0);
+            let cob_var: f32 = 0.90
+                + 0.20 * (0.5 + (cob_h - 0.5) * (1.0 - cob_ct * cob_ct * (3.0 - 2.0 * cob_ct)));
+            let plaza_base: Vec3 = if d_spine < 64.0 {
+                Vec3::new(0.37, 0.36, 0.34)
+            } else {
+                Vec3::new(0.30, 0.31, 0.33)
+            };
+            let cobble_col: Vec3 = plaza_base
+                .scale(cob_var * (1.0 - 0.34 * cob_joint) * (1.0 + grain_n * 0.14 * micro_fade));
+            let wp_a: f32 = ((-53.0 - wpx) * (1.0 / 6.0)).clamp(0.0, 1.0);
+            let wp_b: f32 = ((wpx + 132.0) * (1.0 / 8.0)).clamp(0.0, 1.0);
+            let wp_c: f32 = ((286.0 - wpz.abs()) * 0.1).clamp(0.0, 1.0);
+            let west_park: f32 = (wp_a * wp_a * (3.0 - 2.0 * wp_a))
+                * (wp_b * wp_b * (3.0 - 2.0 * wp_b))
+                * (wp_c * wp_c * (3.0 - 2.0 * wp_c));
+            let est_d: f32 = (wpz + 266.0).abs().min((wpz - 266.0).abs());
+            let ep_a: f32 = ((24.0 - est_d) * (1.0 / 7.0)).clamp(0.0, 1.0);
+            let ep_b: f32 = ((wpx + 130.0) * 0.1).clamp(0.0, 1.0);
+            let ep_c: f32 = ((144.0 - wpx) * (1.0 / 6.0)).clamp(0.0, 1.0);
+            let est_park: f32 = (ep_a * ep_a * (3.0 - 2.0 * ep_a))
+                * (ep_b * ep_b * (3.0 - 2.0 * ep_b))
+                * (ep_c * ep_c * (3.0 - 2.0 * ep_c));
+            let rim_x: f32 = ((-136.0 - wpx) * (1.0 / 9.0)).clamp(0.0, 1.0);
+            let rim_z: f32 = ((wpz.abs() - 286.0) * 0.1).clamp(0.0, 1.0);
+            let rim_green: f32 =
+                (rim_x * rim_x * (3.0 - 2.0 * rim_x)).max(rim_z * rim_z * (3.0 - 2.0 * rim_z));
+            let im_s: f32 = ((49.0 - d_spine) * 0.2).clamp(0.0, 1.0);
+            let im_a: f32 = (((wpx - 38.0).abs() - 4.0) * (1.0 / 3.5)).clamp(0.0, 1.0);
+            let im_b: f32 = (((wpx - 91.0).abs() - 4.0) * (1.0 / 3.5)).clamp(0.0, 1.0);
+            let im_z: f32 = ((126.0 - wpz.abs()) * 0.125).clamp(0.0, 1.0);
+            let im_n: f32 = ((Self::sky_value_noise(wpx * 0.045 + 1.2, wpz * 0.045 - 2.8) - 0.36)
+                * (1.0 / 0.18))
+                .clamp(0.0, 1.0);
+            let inner_meadow: f32 = im_s * im_a * im_b * im_z * im_n;
+            let park_w: f32 = west_park
+                .max(est_park)
+                .max(rim_green * 0.68)
+                .max(inner_meadow)
+                .clamp(0.0, 1.0)
+                * (1.0 - bridge_deck);
+            let grass_n1: f32 = Self::sky_value_noise(wpx * 0.085 + 3.4, wpz * 0.085 - 1.9);
+            let grass_n2: f32 = Self::sky_value_noise(wpx * 0.42 - 7.1, wpz * 0.42 + 4.8);
+            let grass_col: Vec3 = Vec3::new(0.068, 0.165, 0.056)
+                .lerp(
+                    Vec3::new(0.145, 0.255, 0.082),
+                    grass_n1 * 0.62 + grass_n2 * 0.38,
+                )
+                .scale(0.92 + 0.16 * grain_n * micro_fade);
+            let mut land_col: Vec3 = cobble_col.lerp(grass_col, park_w);
+            let shore_t: f32 = ((8.6 - d_river) * (1.0 / 1.5)).clamp(0.0, 1.0);
+            let shore_sand_w: f32 = shore_t
+                * shore_t
+                * (3.0 - 2.0 * shore_t)
+                * (1.0 - riv_water_w)
+                * (1.0 - bridge_deck);
+            let emb_stone_w: f32 = Self::box_band(d_river, 8.2, 10.2, fw_xz) * (1.0 - bridge_deck);
+            let pebble_col: Vec3 = Vec3::new(0.32, 0.29, 0.23).scale(0.78 + 0.40 * agg_h);
+            let emb_col: Vec3 = Vec3::new(0.30, 0.31, 0.29)
+                .lerp(
+                    Vec3::new(0.12, 0.20, 0.10),
+                    0.35 * cob_joint + 0.25 * grass_n2,
+                )
+                .scale(1.0 - 0.32 * cob_joint);
+            land_col = land_col.lerp(pebble_col, shore_sand_w);
+            land_col = land_col.lerp(emb_col, emb_stone_w * 0.88);
+            if bridge_deck > 0.005 {
+                let br_col: Vec3 =
+                    Vec3::new(0.35, 0.34, 0.32).scale(cob_var * (1.0 - 0.28 * cob_joint));
+                land_col = land_col.lerp(br_col, bridge_deck);
+            }
             let east_mask: f32 = d_bay_t * d_bay_t * (3.0 - 2.0 * d_bay_t);
             let seawall_coping: f32 = Self::box_band(wpx, 142.4, 144.0, fw_x) * east_mask;
             let seawall_lip: f32 = Self::box_band(wpx, 143.65, 144.0, fw_x) * east_mask;
@@ -4591,11 +4755,17 @@ impl Renderer3D {
             let coping_col: Vec3 = Vec3::new(0.42, 0.44, 0.46)
                 .lerp(Vec3::new(0.22, 0.24, 0.27), seawall_lip)
                 .scale(1.0 - 0.28 * sea_spray);
-            let land_col: Vec3 = plaza_base
-                .scale(tile_seam)
-                .lerp(coping_col, seawall_coping)
-                .scale(1.0 + grain_n * 0.10 * micro_fade);
-            let land_refl: f32 = ((0.025 + 0.04 * fresnel_t) * inv_refl_f).clamp(0.0, 1.0);
+            land_col = land_col.lerp(coping_col, seawall_coping);
+            let land_refl: f32 =
+                (((0.025 + 0.04 * fresnel_t) * (1.0 - park_w * 0.7)) * inv_refl_f).clamp(0.0, 1.0);
+            if riv_water_w > 0.005 {
+                let riv_shallow: Vec3 = Vec3::new(0.048, 0.255, 0.235);
+                let riv_refl: f32 = (f_water * inv_refl_f).clamp(0.0, 1.0);
+                return (
+                    land_col.lerp(riv_shallow, riv_water_w),
+                    land_refl * (1.0 - riv_water_w) + riv_refl * riv_water_w,
+                );
+            }
             if bay_w <= 1.0e-4 {
                 return (land_col, land_refl);
             }
@@ -4763,11 +4933,31 @@ impl Renderer3D {
         if curb_w <= 1.0e-4 && walk_w <= 1.0e-4 {
             return (final_road_col, road_refl);
         }
-        let curb_col: Vec3 = Vec3::new(0.38, 0.40, 0.44).scale(1.0 + grain_n * 0.10 * micro_fade);
-        let walk_col: Vec3 =
-            Vec3::new(0.25, 0.27, 0.31).scale(tile_seam * (1.0 + grain_n * 0.10 * micro_fade));
+        let curb_joint: f32 = Self::box_pulse(road_s * 0.833, 0.0, 0.045, fw_s * 0.833);
+        let curb_bevel: f32 = Self::box_band(abs_u, 10.22, 10.42, fw_u);
+        let curb_col: Vec3 = Vec3::new(0.42, 0.43, 0.45)
+            .lerp(Vec3::new(0.50, 0.51, 0.52), curb_bevel)
+            .scale((1.0 - 0.28 * curb_joint) * (1.0 + grain_n * 0.14 * micro_fade));
+        let slab_s: f32 = road_s * 0.50;
+        let slab_u: f32 = (abs_u - 10.8) * 0.625;
+        let slab_js: f32 = Self::box_pulse(slab_s, 0.0, 0.036, fw_s * 0.50);
+        let slab_ju: f32 = Self::box_pulse(slab_u, 0.0, 0.045, fw_u * 0.625);
+        let slab_joint: f32 = (slab_js + slab_ju - slab_js * slab_ju).clamp(0.0, 1.0);
+        let slab_h: f32 = Self::sky_hash_2d(slab_s.floor() as i32, slab_u.floor() as i32);
+        let tactile_w: f32 = Self::box_band(abs_u, 10.84, 11.16, fw_u);
+        let walk_slab: Vec3 = Vec3::new(0.32, 0.33, 0.35)
+            .scale(
+                (0.92 + 0.16 * slab_h)
+                    * (1.0 - 0.34 * slab_joint)
+                    * (1.0 + grain_n * 0.16 * micro_fade),
+            )
+            .lerp(
+                Vec3::new(0.56, 0.46, 0.24).scale(0.90 + 0.18 * grain_n * micro_fade),
+                tactile_w * 0.58,
+            );
+        let walk_col: Vec3 = walk_slab.scale(tile_seam * 0.15 + 0.85);
         let final_col: Vec3 = final_road_col.lerp(curb_col, curb_w).lerp(walk_col, walk_w);
-        let walk_refl: f32 = ((0.025 + 0.04 * fresnel_t) * inv_refl_f).clamp(0.0, 1.0);
+        let walk_refl: f32 = ((0.03 + 0.05 * fresnel_t) * inv_refl_f).clamp(0.0, 1.0);
         let final_refl: f32 = road_refl * om_curb + walk_refl * curb_w;
         (final_col, final_refl)
     }
@@ -6972,6 +7162,273 @@ impl Renderer3D {
         Self::shade_run_32_loop::<2>(frame_context, tri, span, run, out)
     }
 
+    /// Evaluates procedural PBR surface modulation for `MasonryBrick`, `StoneCobble`, `OrganicFoliage`, `VolumetricCloud`, and `RiverWater`.
+    ///
+    /// # Arguments
+    ///
+    /// - `SurfaceDetailMode` - Active procedural surface detail mode.
+    /// - `(Vec3, Vec3, Vec3)` - `(world_pos, surface_normal, view_to_cam)`.
+    /// - `(&DeferredFrameContext, f32)` - `(frame_context, linear_depth)`.
+    /// - `(Vec3, Vec3, f32)` - `(base_albedo, emissive, reflectivity)`.
+    ///
+    /// # Returns
+    ///
+    /// - `(Vec3, Vec3, f32)` - Updated `(albedo, emissive, reflectivity)`.
+    #[inline(always)]
+    #[must_use]
+    fn eval_eco_material_detail(
+        mode: SurfaceDetailMode,
+        geom: (Vec3, Vec3, Vec3),
+        ctx: (&DeferredFrameContext, f32),
+        surf: (Vec3, Vec3, f32),
+    ) -> (Vec3, Vec3, f32) {
+        let (world_p, norm, view_dir): (Vec3, Vec3, Vec3) = geom;
+        let (frame_context, depth): (&DeferredFrameContext, f32) = ctx;
+        let (base, emissive, refl): (Vec3, Vec3, f32) = surf;
+        let px_size: f32 = (depth * frame_context.inv_height * 2.10).max(0.015);
+        match mode {
+            SurfaceDetailMode::MasonryBrick => {
+                let (wt_x, wt_z): (f32, f32) = Self::facade_wall_tangent(norm);
+                let is_vert: bool = norm.get_y().abs() < 0.65;
+                let u_coord: f32 = if is_vert {
+                    world_p.get_x() * wt_x + world_p.get_z() * wt_z
+                } else {
+                    world_p.get_x()
+                };
+                let v_coord: f32 = if is_vert {
+                    world_p.get_y()
+                } else {
+                    world_p.get_z()
+                };
+                let mt: f32 = ((depth - 45.0) * (1.0 / 130.0)).clamp(0.0, 1.0);
+                let m_fade: f32 = 1.0 - mt * mt * (3.0 - 2.0 * mt);
+                let row: f32 = (v_coord * 6.0).floor();
+                let bu: f32 = u_coord * 2.2 + 0.5 * (row * 0.5).fract();
+                let mu: f32 = Self::box_pulse(bu, 0.0, 0.09, px_size * 2.2);
+                let mv: f32 = Self::box_pulse(v_coord * 6.0, 0.0, 0.15, px_size * 6.0);
+                let mortar: f32 = (mu + mv - mu * mv).clamp(0.0, 1.0) * m_fade;
+                let bh: f32 = Self::sky_hash_2d(bu.floor() as i32, row as i32);
+                let mut col: Vec3 = base
+                    .scale(0.82 + 0.34 * bh)
+                    .lerp(Vec3::new(0.48, 0.45, 0.40), mortar * 0.75);
+                let mut out_em: Vec3 = emissive;
+                let mut out_refl: f32 = refl * 0.5;
+                if norm.get_y().abs() < 0.35 && world_p.get_y() > 2.4 && m_fade > 0.02 {
+                    let wu: f32 = Self::box_pulse(u_coord * 0.38, 0.24, 0.76, px_size * 0.38);
+                    let wv: f32 =
+                        Self::box_pulse(world_p.get_y() * 0.31, 0.24, 0.80, px_size * 0.31);
+                    let win_w: f32 = wu * wv * m_fade;
+                    let wh: f32 = Self::sky_hash_2d(
+                        (u_coord * 0.38).floor() as i32,
+                        (world_p.get_y() * 0.31).floor() as i32,
+                    );
+                    let apt_em: Vec3 = if wh < 0.38 {
+                        Vec3::new(1.12, 0.78, 0.38)
+                    } else if wh < 0.52 {
+                        Vec3::new(0.82, 0.86, 0.92)
+                    } else {
+                        Vec3::zero()
+                    };
+                    col = col.lerp(Vec3::new(0.08, 0.12, 0.18), win_w);
+                    out_em = out_em.add(apt_em.scale(win_w * 0.65));
+                    out_refl = out_refl + (0.45 - out_refl) * win_w;
+                }
+                (col, out_em, out_refl)
+            }
+            SurfaceDetailMode::StoneCobble => {
+                let (wt_x, wt_z): (f32, f32) = Self::facade_wall_tangent(norm);
+                let is_vert: bool = norm.get_y().abs() < 0.65;
+                let u_coord: f32 = if is_vert {
+                    world_p.get_x() * wt_x + world_p.get_z() * wt_z
+                } else {
+                    world_p.get_x()
+                };
+                let v_coord: f32 = if is_vert {
+                    world_p.get_y()
+                } else {
+                    world_p.get_z()
+                };
+                let st: f32 = ((depth - 50.0) * (1.0 / 140.0)).clamp(0.0, 1.0);
+                let s_fade: f32 = 1.0 - st * st * (3.0 - 2.0 * st);
+                let row: f32 = (v_coord * 1.65).floor();
+                let su: f32 = u_coord * 0.95 + 0.5 * (row * 0.5).fract();
+                let ju: f32 = Self::box_pulse(su, 0.0, 0.06, px_size * 0.95);
+                let jv: f32 = Self::box_pulse(v_coord * 1.65, 0.0, 0.08, px_size * 1.65);
+                let joint: f32 = (ju + jv - ju * jv).clamp(0.0, 1.0) * s_fade;
+                let sh: f32 = Self::sky_hash_2d(su.floor() as i32, row as i32);
+                let sn: f32 = Self::sky_value_noise(u_coord * 3.6, v_coord * 3.6);
+                let moss_h: f32 = ((1.35 - world_p.get_y()) * 0.8).clamp(0.0, 1.0);
+                let moss_n: f32 = ((sn - 0.38) * (1.0 / 0.34)).clamp(0.0, 1.0);
+                let moss: f32 = moss_h * moss_n * s_fade;
+                let col: Vec3 = base
+                    .scale((0.86 + 0.26 * sh + (sn - 0.5) * 0.14 * s_fade) * (1.0 - 0.36 * joint))
+                    .lerp(Vec3::new(0.11, 0.21, 0.08), moss * 0.45);
+                (col, emissive, refl * 0.4)
+            }
+            SurfaceDetailMode::OrganicFoliage => {
+                let n1: f32 = Self::sky_value_noise(
+                    world_p.get_x() * 2.2 + world_p.get_y() * 1.7,
+                    world_p.get_z() * 2.2 - world_p.get_y() * 1.3,
+                );
+                let n2: f32 = Self::sky_value_noise(
+                    world_p.get_x() * 6.8 - 2.1,
+                    world_p.get_z() * 6.8 + world_p.get_y() * 4.5,
+                );
+                let crown_lift: f32 = (world_p.get_y() * (1.0 / 6.5)).clamp(0.0, 1.0) * 0.16;
+                let col: Vec3 = base.scale(0.78 + 0.34 * (n1 * 0.62 + n2 * 0.38) + crown_lift);
+                let sun_dir: Vec3 = frame_context.sun.get_direction();
+                let back_dir: Vec3 = sun_dir.scale(-1.0).add(norm.scale(0.35)).normalize();
+                let back_dot: f32 = view_dir.dot(back_dir).max(0.0);
+                let sss_fol: f32 =
+                    back_dot * back_dot * back_dot * (0.35 + 0.65 * sun_dir.get_y().max(0.0));
+                let out_em: Vec3 =
+                    emissive.add(col.mul(frame_context.sun.get_color()).scale(sss_fol * 0.36));
+                (col, out_em, 0.04)
+            }
+            SurfaceDetailMode::VolumetricCloud => {
+                let w_time: f32 = frame_context.world_time_secs;
+                let puff: f32 = Self::sky_value_noise(
+                    world_p.get_x() * 0.14 - w_time * 0.03,
+                    world_p.get_z() * 0.14 + world_p.get_y() * 0.22,
+                );
+                let top_lit: f32 =
+                    (norm.get_y() * 0.55 + 0.50 + (puff - 0.5) * 0.25).clamp(0.0, 1.0);
+                let sun_dir: Vec3 = frame_context.sun.get_direction();
+                let sun_col: Vec3 = frame_context.sun.get_color();
+                let sun_fwd: f32 = view_dir.scale(-1.0).dot(sun_dir).clamp(0.0, 1.0);
+                let silver: f32 = sun_fwd * sun_fwd * sun_fwd * sun_fwd;
+                let sun_luma: f32 =
+                    (sun_col.get_x() * 0.30 + sun_col.get_y() * 0.55 + sun_col.get_z() * 0.15)
+                        .clamp(0.16, 1.45);
+                let under_c: Vec3 = frame_context
+                    .sun
+                    .get_sky_zenith()
+                    .scale(0.58)
+                    .add(frame_context.sun.get_sky_horizon().scale(0.42))
+                    .lerp(Vec3::new(0.48, 0.56, 0.70).scale(sun_luma), 0.52);
+                let crown_c: Vec3 = Vec3::new(1.04, 1.03, 1.01)
+                    .scale(sun_luma)
+                    .add(sun_col.scale(0.16 + 0.32 * silver));
+                let col: Vec3 = under_c.lerp(crown_c, top_lit);
+                (col, col.scale(0.52), 0.0)
+            }
+            SurfaceDetailMode::RiverWater => {
+                let w_time: f32 = frame_context.world_time_secs;
+                let rw_a: f32 = Self::sky_value_noise(
+                    world_p.get_x() * 0.35 + w_time * 0.22,
+                    world_p.get_z() * 0.28 - w_time * 0.95,
+                ) * 2.0;
+                let caust_raw: f32 =
+                    (world_p.get_x() * 1.2 + world_p.get_z() * 0.9 + rw_a - w_time * 1.9).sin();
+                let caust: f32 = caust_raw * caust_raw;
+                let col: Vec3 =
+                    Vec3::new(0.022, 0.168, 0.185).add(Vec3::new(0.032, 0.115, 0.105).scale(caust));
+                (col, emissive, 0.85)
+            }
+            _ => (base, emissive, refl),
+        }
+    }
+
+    /// Outlined leaf kernel for procedural masonry, stone, organic foliage, volumetric cloud, and river material triangles.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DeferredFrameContext` - Per-frame shading context.
+    /// - `&GShadeTri` - Triangle PBR record.
+    /// - `(usize, usize, Vec3, Vec3)` - `(px_start, count, start_raw_ray, ray_dx)`.
+    /// - `&RunScratch32` - L1-hot run scratch.
+    /// - `&mut RunRowOut<'_>` - Writable scanline output slices.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when bloom radiance was emitted.
+    #[inline(never)]
+    fn shade_run_eco_material_32(
+        frame_context: &DeferredFrameContext,
+        tri: &GShadeTri,
+        span: (usize, usize, Vec3, Vec3),
+        run: &RunScratch32,
+        out: &mut RunRowOut<'_>,
+    ) -> bool {
+        let (px_start, count, start_raw_ray, ray_dx): (usize, usize, Vec3, Vec3) = span;
+        let mut raw_ray: Vec3 = start_raw_ray;
+        let mut any_bloom: bool = false;
+        let aces_lut: &[u8] = out.aces_lut;
+        let sun_dir: Vec3 = frame_context.sun.get_direction();
+        let sun_col: Vec3 = frame_context.sun.get_color();
+        let sky_horizon: Vec3 = frame_context.sun.get_sky_horizon();
+        let is_cloud: bool = tri.surface_detail == SurfaceDetailMode::VolumetricCloud;
+        for off in 0..count {
+            let px: usize = px_start + off;
+            let depth: f32 = run.depths[off];
+            let world_p: Vec3 = frame_context.camera_position.add(raw_ray.scale(depth));
+            let view_to_cam: Vec3 = raw_ray.normalize().scale(-1.0);
+            let (surf_base, surf_em, surf_refl): (Vec3, Vec3, f32) = Self::eval_eco_material_detail(
+                tri.surface_detail,
+                (world_p, tri.shade_n, view_to_cam),
+                (frame_context, depth),
+                (tri.mat_base, tri.mat_emissive, tri.mat_refl),
+            );
+            let ndv: f32 = tri.shade_n.dot(view_to_cam).clamp(0.02, 1.0);
+            let om: f32 = 1.0 - ndv;
+            let om2: f32 = om * om;
+            let fresnel_t: f32 = om2 * om2 * om;
+            let direct: Vec3 = if is_cloud {
+                sun_col.scale((tri.n_dot_l * 0.45 + 0.25) * 0.42)
+            } else {
+                sun_col.scale(tri.n_dot_l * run.shadow[off] * tri.diffuse_scale)
+            };
+            let indirect: Vec3 = tri.ambient_sky.scale(0.44 * run.ao[off]).add(Vec3::new(
+                run.gi_r[off],
+                run.gi_g[off],
+                run.gi_b[off],
+            ));
+            let mut radiance: Vec3 = surf_base.mul(direct.add(indirect)).add(surf_em);
+            if !is_cloud && surf_refl > 0.25 && tri.do_refl {
+                let refl: Vec3 = Vec3::new(run.refl_r[off], run.refl_g[off], run.refl_b[off]);
+                let blend: f32 = (surf_refl * (0.18 + 0.82 * fresnel_t)).clamp(0.0, 0.78);
+                radiance = radiance.lerp(refl, blend);
+            }
+            if frame_context.fog_on {
+                let py_world: f32 = world_p.get_y();
+                let height_atten: f32 = if py_world > 0.0 {
+                    (1.0 / (1.0 + py_world * 0.045)).max(0.32)
+                } else {
+                    1.0
+                };
+                let fd: f32 = depth * frame_context.inv_fog_distance * height_atten;
+                let fog_t: f32 = (fd / (1.0 + fd)).clamp(0.0, 0.85);
+                let v_dot_l: f32 = view_to_cam.dot(sun_dir);
+                let sa: f32 = (-v_dot_l).max(0.0);
+                let sa2: f32 = sa * sa;
+                let shaft: f32 = sa2 * sa2 * fog_t * (0.35 + 0.65 * run.shadow[off]);
+                let fog_col: Vec3 = sky_horizon.add(sun_col.scale(shaft * 0.55));
+                radiance = radiance.lerp(fog_col, fog_t);
+            }
+            let exposed: Vec3 = radiance.scale(frame_context.exposure_scale);
+            let rgba: [u8; 4] = Self::lut_aces3d_rgba8(aces_lut, exposed);
+            let cidx: usize = px * 4;
+            out.color[cidx..(cidx + 4)].copy_from_slice(&rgba);
+            out.luma[px] =
+                (((rgba[0] as u32) * 77 + (rgba[1] as u32) * 150 + (rgba[2] as u32) * 29) >> 8)
+                    as u8;
+            if out.write_bloom && (px & 3) == 0 {
+                let bidx: usize = out.bloom_off + (px >> 2);
+                if bidx < out.bloom_band.len() {
+                    let er: f32 = (exposed.get_x() - 1.15).max(0.0);
+                    let eg: f32 = (exposed.get_y() - 1.15).max(0.0);
+                    let eb: f32 = (exposed.get_z() - 1.15).max(0.0);
+                    out.bloom_band[bidx] = [er, eg, eb, 0.0];
+                    if er + eg + eb > 0.0 {
+                        any_bloom = true;
+                    }
+                }
+            }
+            raw_ray = raw_ray.add(ray_dx);
+        }
+        any_bloom
+    }
+
     /// Stage A probe-only leaf kernel upsampling up to 32 consecutive pixels of `tid` into L1-hot `RunScratch32` with zero PBR register pressure.
     ///
     /// # Arguments
@@ -7290,6 +7747,15 @@ impl Renderer3D {
                 2
             } else if tri.surface_detail == SurfaceDetailMode::RoadSurface && sn.get_y() > 0.92 {
                 1
+            } else if matches!(
+                tri.surface_detail,
+                SurfaceDetailMode::MasonryBrick
+                    | SurfaceDetailMode::StoneCobble
+                    | SurfaceDetailMode::OrganicFoliage
+                    | SurfaceDetailMode::VolumetricCloud
+                    | SurfaceDetailMode::RiverWater
+            ) {
+                4
             } else {
                 0
             };
@@ -7307,6 +7773,13 @@ impl Renderer3D {
                 break;
             }
             let hit: bool = match detail_kind {
+                4 => Self::shade_run_eco_material_32(
+                    frame_context,
+                    tri,
+                    (px0, count, *raw_ray_ref, ray_dx),
+                    run,
+                    &mut out_row,
+                ),
                 3 => Self::shade_run_ocean_32(
                     frame_context,
                     tri,
@@ -7809,6 +8282,21 @@ impl Renderer3D {
                                 surf_base,
                             );
                             surf_base = nb;
+                            surf_refl = nr;
+                        }
+                        SurfaceDetailMode::MasonryBrick
+                        | SurfaceDetailMode::StoneCobble
+                        | SurfaceDetailMode::OrganicFoliage
+                        | SurfaceDetailMode::VolumetricCloud
+                        | SurfaceDetailMode::RiverWater => {
+                            let (nb, ne, nr): (Vec3, Vec3, f32) = Self::eval_eco_material_detail(
+                                tri.surface_detail,
+                                (world_p_px, tri.shade_n, view_to_cam),
+                                (frame_context, depth),
+                                (surf_base, surf_emissive, surf_refl),
+                            );
+                            surf_base = nb;
+                            surf_emissive = ne;
                             surf_refl = nr;
                         }
                         _ => {}

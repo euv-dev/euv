@@ -9,6 +9,7 @@ mod doc_kit;
 mod form;
 mod form_extra;
 mod forms_kit;
+mod fullscreen_btn;
 mod layout;
 mod layout_kit;
 mod markdown;
@@ -27,9 +28,10 @@ mod viewport3d;
 
 pub use {
     ai_dev::*, button::*, card::*, chart::*, data_display::*, data_kit::*, display::*, doc_kit::*,
-    form::*, form_extra::*, forms_kit::*, layout::*, layout_kit::*, markdown::*, media::*,
-    mermaid::*, nav_extra::*, navigation::*, overlay::*, overlay_extra::*, scene_studio::*,
-    shadcn_complete::*, shadcn_extra::*, streaming_md::*, surface::*, viewport3d::*,
+    form::*, form_extra::*, forms_kit::*, fullscreen_btn::*, layout::*, layout_kit::*, markdown::*,
+    media::*, mermaid::*, nav_extra::*, navigation::*, overlay::*, overlay_extra::*,
+    scene_studio::*, shadcn_complete::*, shadcn_extra::*, streaming_md::*, surface::*,
+    viewport3d::*,
 };
 
 pub(crate) use shadcn_complete::contains_ascii_ignore_case;

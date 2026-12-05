@@ -24,7 +24,7 @@ pub(crate) const AI_SEC_CHAT_TITLE: &str = "AI Chat Thread, Message & Composer";
 pub(crate) const AI_SEC_CHAT_SUB: &str = "Multi-turn thread with tool-call pills, file attachments, citation popovers, standalone message spotlight, and model-switching composer.";
 /// Chat composer placeholder hint.
 pub(crate) const AI_CHAT_PLACEHOLDER: &str =
-    "Ask about euv v0.56.0 streaming Markdown, ray tracing, or fluid kits...";
+    "Ask about euv v0.57.0 streaming Markdown, ray tracing, or fluid kits...";
 /// Empty thread headline text.
 pub(crate) const AI_CHAT_EMPTY_TITLE: &str = "Start a conversation";
 /// Empty thread subtitle text.
@@ -36,7 +36,7 @@ pub(crate) const AI_SEC_DEV_SUB: &str = "Rich-text formatting toolbar, word-leve
 /// Diff viewer old revision title.
 pub(crate) const AI_DIFF_OLD_TITLE: &str = "v0.55.0 · settings/fn.rs";
 /// Diff viewer new revision title.
-pub(crate) const AI_DIFF_NEW_TITLE: &str = "v0.56.0 · settings/fn.rs";
+pub(crate) const AI_DIFF_NEW_TITLE: &str = "v0.57.0 · settings/fn.rs";
 /// JSON tree inspector title.
 pub(crate) const AI_JSON_TITLE: &str = "Runtime Telemetry Snapshot";
 /// Virtual log viewer title.
@@ -72,7 +72,7 @@ pub(crate) const AI_TS_1: &str = "14:20";
 pub(crate) const AI_TS_2: &str = "14:21";
 /// User prompt text for initial thread turn.
 pub(crate) const AI_MSG_USER_TEXT: &str =
-    "Summarize how `euv-ui` streams Markdown with zero layout jitter and list key v0.56.0 metrics.";
+    "Summarize how `euv-ui` streams Markdown with zero layout jitter and list key v0.57.0 metrics.";
 /// Assistant response text for initial thread turn.
 pub(crate) const AI_MSG_ASST_TEXT: &str = "The incremental engine freezes committed block IDs and heals only the live tail [1].\n\n- **Parser**: O(Delta) chunk state machine\n- **Math**: Native vector `EuvMathCanvas` boxes\n- **Logs**: 10,000 virtualized rows at O(viewport) cost [2]";
 /// Standalone `EuvChatMessage` spotlight content.
@@ -110,7 +110,7 @@ pub(crate) const AI_DIFF_OLD_SNIPPET: &str = "fn mount_theme_picker(scheme: Sign
 /// Updated Rust snippet for `EuvDiffViewer`.
 pub(crate) const AI_DIFF_NEW_SNIPPET: &str = "fn mount_theme_picker(scheme: Signal<DesignScheme>, tokens: ThemeTokens) -> NodeId {\n    let open: Signal<bool> = Signal::new(false);\n    let selected: Signal<String> = sync_scheme_signal(scheme);\n    let options: Vec<EuvRichSelectOption> = build_scheme_rich_options();\n    EuvRichSelect::new(options, selected, open, tokens)\n        .max_menu_height(260.0)\n        .mount()\n}";
 /// Structured JSON payload displayed in `EuvJsonTree`.
-pub(crate) const AI_JSON_SAMPLE: &str = r#"{"release":"0.56.0","architecture":{"webView":false,"vdom":false,"themes":34},"engines":{"raytrace":{"integrators":["PathTrace","Whitted","RTAO","Hybrid"],"denoiser":"SVGF"},"fluid":{"solvers":["Ocean3D","SPH","MAC2D","MAC3D"]},"algorithms":["AStar","JPS","FlowField","ORCA","WFC","Boids","IK","GJK_EPA","VerletCloth"]},"qa":{"anomalyErrors":0,"wcagAaMin":4.5}}"#;
+pub(crate) const AI_JSON_SAMPLE: &str = r#"{"release":"0.57.0","architecture":{"webView":false,"vdom":false,"themes":34},"engines":{"raytrace":{"integrators":["PathTrace","Whitted","RTAO","Hybrid"],"denoiser":"SVGF"},"fluid":{"solvers":["Ocean3D","SPH","MAC2D","MAC3D"]},"algorithms":["AStar","JPS","FlowField","ORCA","WFC","Boids","IK","GJK_EPA","VerletCloth"]},"qa":{"anomalyErrors":0,"wcagAaMin":4.5}}"#;
 /// Log source 1.
 pub(crate) const AI_LOG_SRC_RT: &str = "euv::raytrace";
 /// Log source 2.

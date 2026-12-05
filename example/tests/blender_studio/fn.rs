@@ -250,3 +250,65 @@ fn blender_tab2_trigger_burst_button_has_clickable_height_and_width() {
     }
     reset_reactive_runtime();
 }
+
+#[test]
+fn blender_jianlai_studio_actions_render_modes_and_rig_controls_work_end_to_end() {
+    reset_reactive_runtime();
+    set_reduced_motion(true);
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
+    let _: bool = state.get_route().set_if_changed(ROUTE_BLENDER.to_string());
+    let _: FrameStats = step_blender_frames(&mut app, 6);
+    if let Some(rt) = state.get_blender_runtime_cell().borrow_mut().as_mut() {
+        let init_m: JianlaiRigMetrics = rt.current_jianlai_metrics();
+        assert_eq!(init_m.get_bone_count(), JIANLAI_BONE_COUNT);
+        assert!(init_m.get_hero_triangles() >= 1_200);
+        assert!(init_m.get_total_triangles() >= 8_000);
+        rt.select_jianlai_action(JianlaiAction::MyriadSwordsReturn);
+        rt.step_frame(1.0 / 30.0, true, false, None);
+        assert_eq!(
+            rt.current_jianlai_metrics().get_flying_swords_active(),
+            JIANLAI_MYRIAD_SWORD_COUNT
+        );
+        rt.select_jianlai_action(JianlaiAction::SkyCleavingSwordQi);
+        for _ in 0..24usize {
+            rt.step_frame(1.0 / 30.0, true, false, None);
+        }
+        assert!(rt.current_jianlai_metrics().get_niagara_particles() > 0);
+        rt.set_jianlai_render_mode(JianlaiRenderMode::WireframeArmature);
+        assert_eq!(
+            rt.current_jianlai_metrics().get_render_mode(),
+            JianlaiRenderMode::WireframeArmature
+        );
+        rt.set_jianlai_render_mode(JianlaiRenderMode::ShaderDebugPass);
+        rt.set_jianlai_debug_channel(JianlaiDebugChannel::FreestyleInkContour);
+        assert_eq!(
+            rt.current_jianlai_metrics().get_debug_channel(),
+            JianlaiDebugChannel::FreestyleInkContour
+        );
+        rt.set_jianlai_render_mode(JianlaiRenderMode::InkWashDonghua);
+        rt.set_jianlai_skinning_dqs(false);
+        assert_eq!(
+            rt.current_jianlai_metrics().get_skinning_mode(),
+            SkinningMode::LinearBlend
+        );
+        rt.set_jianlai_skinning_dqs(true);
+        rt.set_jianlai_bones_visible(true);
+        assert!(rt.current_jianlai_metrics().get_show_bones());
+        rt.set_jianlai_morph_aura(0.85);
+        assert!((rt.current_jianlai_metrics().get_morph_aura_weight() - 0.85).abs() < 1.0e-4);
+    } else {
+        panic!("blender runtime initialized");
+    }
+    for preset_idx in [1usize, 2usize, 0usize] {
+        state.switch_blender_preset(preset_idx);
+        let frame: FrameStats = step_blender_frames(&mut app, 4);
+        assert_ne!(frame.get_frame_hash(), 0);
+    }
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+    assert_eq!(report.get_error_count(), 0);
+    reset_reactive_runtime();
+}

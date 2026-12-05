@@ -4,6 +4,7 @@ mod chart_layout;
 mod chrome_policy;
 mod components;
 mod forms_kit;
+mod fullscreen_btn;
 mod hidpi_lossless;
 mod layout_data_kit;
 mod markdown_fixes;

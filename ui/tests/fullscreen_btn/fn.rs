@@ -1,0 +1,575 @@
+use super::*;
+
+fn count_text_descendants(tree: &SceneTree, root: NodeId) -> usize {
+    let mut count: usize = 0;
+    let mut stack: Vec<NodeId> = vec![root];
+    while let Some(nid) = stack.pop() {
+        if let Some(node) = tree.get_node(nid) {
+            if matches!(node.get_kind(), NodeKind::Text(_)) {
+                count += 1;
+            }
+            stack.extend(tree.children_iter(nid));
+        }
+    }
+    count
+}
+
+fn count_canvas_children(tree: &SceneTree, root: NodeId) -> usize {
+    tree.children_iter(root)
+        .filter(|&cid: &NodeId| {
+            tree.get_node(cid)
+                .is_some_and(|child: &SceneNode| matches!(child.get_kind(), NodeKind::Canvas(_)))
+        })
+        .count()
+}
+
+fn click_node_center(app: &mut App, node_id: NodeId) {
+    let center: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let bounds: Rect = tree
+                .node_screen_bounds(node_id)
+                .expect("fullscreen button bounds");
+            Point::new(
+                bounds.get_x() + bounds.get_width() * 0.5,
+                bounds.get_y() + bounds.get_height() * 0.5,
+            )
+        },
+        Point::default(),
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    let ptr: PointerEvent = PointerEvent::mouse(center.get_x(), center.get_y());
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, ptr));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr));
+    let _: FrameStats = app.step_frame().expect("click frame");
+}
+
+fn find_visible_button_by_label(app: &App, label: &str, ordinal: usize) -> Option<NodeId> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut seen: usize = 0;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if node.a11y_props_ref().is_some_and(|props: &A11yProps| {
+                    props.get_role() == A11yRole::Button && props.get_label().as_str() == label
+                }) {
+                    if seen == ordinal {
+                        return Some(nid);
+                    }
+                    seen += 1;
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
+#[test]
+fn fullscreen_button_is_icon_only_with_zero_text_children_and_matches_echart_icons() {
+    reset_reactive_runtime();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let geometry: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let enter_surface: SurfaceColors =
+        resolve_fullscreen_button_surface(palette, EuvFullscreenButtonMode::Enter, false, false);
+    let exit_surface: SurfaceColors =
+        resolve_fullscreen_button_surface(palette, EuvFullscreenButtonMode::Exit, false, false);
+    let bounds: Rect = Rect::new(0.0, 0.0, FULLSCREEN_BTN_ICON_SIZE, FULLSCREEN_BTN_ICON_SIZE);
+    let mut dl_enter: DisplayList = DisplayList::default();
+    let mut dl_chart_enter: DisplayList = DisplayList::default();
+    draw_fullscreen_expand_icon(bounds, &mut dl_enter, enter_surface.get_fg());
+    draw_chart_toolbox_icon(
+        ChartToolboxIcon::Fullscreen,
+        bounds,
+        &mut dl_chart_enter,
+        enter_surface.get_fg(),
+    );
+    assert_eq!(dl_enter.get_commands(), dl_chart_enter.get_commands());
+    let mut dl_exit: DisplayList = DisplayList::default();
+    let mut dl_chart_exit: DisplayList = DisplayList::default();
+    draw_fullscreen_collapse_icon(bounds, &mut dl_exit, exit_surface.get_fg());
+    draw_chart_toolbox_icon(
+        ChartToolboxIcon::ExitFullscreen,
+        bounds,
+        &mut dl_chart_exit,
+        exit_surface.get_fg(),
+    );
+    assert_eq!(dl_exit.get_commands(), dl_chart_exit.get_commands());
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(640, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("app init");
+    let enter_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let exit_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let enter_ref: Rc<Cell<NodeId>> = Rc::clone(&enter_cell);
+    let exit_ref: Rc<Cell<NodeId>> = Rc::clone(&exit_cell);
+    let _: NodeId = app.mount(move || {
+        let enter_btn: NodeId = EuvFullscreenButton::enter(tokens).mount();
+        let exit_btn: NodeId = EuvFullscreenButton::exit(tokens).mount();
+        enter_ref.set(enter_btn);
+        exit_ref.set(exit_btn);
+        let row_st: Style = style! {
+            FlexDirection::Row
+            Gap(SPACE_SM)
+            Padding(Edges::all(SPACE_MD))
+        };
+        view! {
+            row {
+                style: row_st
+                { enter_btn }
+                { exit_btn }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("frame");
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let cases: [(NodeId, &str, SurfaceColors); 2] = [
+                (enter_cell.get(), FULLSCREEN_BTN_ENTER_LABEL, enter_surface),
+                (exit_cell.get(), FULLSCREEN_BTN_EXIT_LABEL, exit_surface),
+            ];
+            for (nid, expected_label, expected_surface) in cases {
+                assert_eq!(count_text_descendants(tree, nid), 0);
+                assert_eq!(count_canvas_children(tree, nid), 1);
+                let node: &SceneNode = tree.get_node(nid).expect("button node");
+                let a11y: &A11yProps = node.a11y_props_ref().expect("a11y props");
+                assert_eq!(a11y.get_role(), A11yRole::Button);
+                assert_eq!(a11y.get_label().as_str(), expected_label);
+                assert!(node.get_interaction().get_focusable());
+                let st: &Style = node.style_ref();
+                assert_eq!(
+                    st.get_layout().get_width(),
+                    Length::Px(geometry.get_control_sm())
+                );
+                assert_eq!(
+                    st.get_layout().get_height(),
+                    Length::Px(geometry.get_control_sm())
+                );
+                assert_eq!(
+                    st.get_paint().get_radius(),
+                    CornerRadius::all(geometry.get_radius_sm())
+                );
+                assert_eq!(
+                    st.get_paint().background_color(),
+                    Some(expected_surface.get_bg())
+                );
+                assert_eq!(
+                    st.get_paint().get_border(),
+                    Border::new(geometry.get_border_width(), expected_surface.get_border())
+                );
+                assert_eq!(st.get_paint().get_cursor(), CursorIcon::Pointer);
+                assert!(st.get_paint().get_stop_event_propagation());
+                let canvas_id: NodeId = tree.children_iter(nid).next().expect("icon canvas");
+                let canvas_node: &SceneNode = tree.get_node(canvas_id).expect("canvas node");
+                assert_eq!(
+                    canvas_node.style_ref().get_layout().get_width(),
+                    Length::Px(FULLSCREEN_BTN_ICON_SIZE)
+                );
+                assert_eq!(
+                    canvas_node.style_ref().get_layout().get_height(),
+                    Length::Px(FULLSCREEN_BTN_ICON_SIZE)
+                );
+            }
+        },
+        (),
+    );
+}
+
+#[test]
+fn fullscreen_button_colors_are_wcag_compliant_and_hover_invariant_across_all_34_themes() {
+    let modes: [ThemeMode; 2] = [ThemeMode::Light, ThemeMode::Dark];
+    let btn_modes: [EuvFullscreenButtonMode; 2] = [
+        EuvFullscreenButtonMode::Enter,
+        EuvFullscreenButtonMode::Exit,
+    ];
+    let mut checked: usize = 0;
+    for scheme in DesignScheme::all() {
+        for mode in modes {
+            let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
+            let palette: ThemePalette = tokens.get_palette();
+            for btn_mode in btn_modes {
+                let idle: SurfaceColors =
+                    resolve_fullscreen_button_surface(palette, btn_mode, false, false);
+                let hover: SurfaceColors =
+                    resolve_fullscreen_button_surface(palette, btn_mode, true, false);
+                let pressed: SurfaceColors =
+                    resolve_fullscreen_button_surface(palette, btn_mode, true, true);
+                assert_eq!(
+                    idle.get_bg().get_alpha(),
+                    255,
+                    "background must be opaque for {scheme:?} {mode:?} {btn_mode:?}"
+                );
+                assert_eq!(
+                    hover.get_fg(),
+                    idle.get_fg(),
+                    "icon fg must be hover-invariant for {scheme:?} {mode:?} {btn_mode:?}"
+                );
+                assert_eq!(
+                    pressed.get_fg(),
+                    idle.get_fg(),
+                    "icon fg must be press-invariant for {scheme:?} {mode:?} {btn_mode:?}"
+                );
+                assert_eq!(
+                    hover.get_border(),
+                    idle.get_border(),
+                    "border must be hover-invariant for {scheme:?} {mode:?} {btn_mode:?}"
+                );
+                assert_eq!(
+                    pressed.get_border(),
+                    idle.get_border(),
+                    "border must be press-invariant for {scheme:?} {mode:?} {btn_mode:?}"
+                );
+                for (state_name, surf) in [("idle", idle), ("hover", hover), ("pressed", pressed)] {
+                    let ratio: f32 = contrast_ratio(surf.get_fg(), surf.get_bg());
+                    assert!(
+                        ratio >= CONTRAST_MIN_TEXT,
+                        "WCAG contrast {ratio:.2} < {CONTRAST_MIN_TEXT} on {scheme:?} {mode:?} {btn_mode:?} ({state_name})"
+                    );
+                }
+            }
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 34);
+}
+
+#[test]
+fn fullscreen_button_toggle_updates_mode_a11y_and_exits_on_escape_and_back() {
+    reset_reactive_runtime();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, ThemeMode::Dark);
+    let palette: ThemePalette = tokens.get_palette();
+    let enter_bg: Color =
+        resolve_fullscreen_button_surface(palette, EuvFullscreenButtonMode::Enter, false, false)
+            .get_bg();
+    let exit_bg: Color =
+        resolve_fullscreen_button_surface(palette, EuvFullscreenButtonMode::Exit, false, false)
+            .get_bg();
+    let fs_sig: Signal<bool> = Signal::new(false);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(480, 320).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("app init");
+    let btn_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let btn_ref: Rc<Cell<NodeId>> = Rc::clone(&btn_cell);
+    let _: NodeId = app.mount(move || {
+        let toggle_btn: NodeId = EuvFullscreenButton::toggle(fs_sig, tokens).mount();
+        btn_ref.set(toggle_btn);
+        let wrap_st: Style = style! {
+            Padding(Edges::all(SPACE_MD))
+        };
+        view! {
+            row {
+                style: wrap_st
+                { toggle_btn }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("init frame");
+    let btn_id: NodeId = btn_cell.get();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let node: &SceneNode = tree.get_node(btn_id).expect("toggle node");
+            assert_eq!(count_text_descendants(tree, btn_id), 0);
+            assert_eq!(
+                node.a11y_props_ref().expect("a11y").get_label().as_str(),
+                FULLSCREEN_BTN_ENTER_LABEL
+            );
+            assert_eq!(
+                node.style_ref().get_paint().background_color(),
+                Some(enter_bg)
+            );
+        },
+        (),
+    );
+    let exit_hover_bg: Color =
+        resolve_fullscreen_button_surface(palette, EuvFullscreenButtonMode::Exit, true, false)
+            .get_bg();
+    let exit_border: Border = Border::new(
+        tokens.get_geometry().get_border_width(),
+        resolve_fullscreen_button_surface(palette, EuvFullscreenButtonMode::Exit, false, false)
+            .get_border(),
+    );
+    click_node_center(&mut app, btn_id);
+    assert!(fs_sig.get_untracked());
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let node: &SceneNode = tree.get_node(btn_id).expect("toggle node");
+            assert_eq!(count_text_descendants(tree, btn_id), 0);
+            assert_eq!(
+                node.a11y_props_ref().expect("a11y").get_label().as_str(),
+                FULLSCREEN_BTN_EXIT_LABEL
+            );
+            assert_eq!(
+                node.style_ref().get_paint().background_color(),
+                Some(exit_hover_bg)
+            );
+            assert_eq!(node.style_ref().get_paint().get_border(), exit_border);
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(0.0, 0.0)));
+    let _: FrameStats = app.step_frame().expect("leave frame");
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let node: &SceneNode = tree.get_node(btn_id).expect("toggle node");
+            assert_eq!(
+                node.style_ref().get_paint().background_color(),
+                Some(exit_bg)
+            );
+            assert_eq!(node.style_ref().get_paint().get_border(), exit_border);
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("escape frame");
+    assert!(!fs_sig.get_untracked());
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("enter key frame");
+    assert!(fs_sig.get_untracked());
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("back key frame");
+    assert!(!fs_sig.get_untracked());
+}
+
+#[test]
+fn all_ui_fullscreen_components_share_identical_icon_only_enter_and_exit_buttons() {
+    reset_reactive_runtime();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Stripe, ThemeMode::Light);
+    let geometry: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let enter_surf: SurfaceColors =
+        resolve_fullscreen_button_surface(palette, EuvFullscreenButtonMode::Enter, false, false);
+    let exit_surf: SurfaceColors =
+        resolve_fullscreen_button_surface(palette, EuvFullscreenButtonMode::Exit, false, false);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(960, 1200).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("app init");
+    let vp3d_cam: Signal<EuvViewport3DCameraState> =
+        Signal::new(EuvViewport3DCameraState::default());
+    let vp3d_fs: Signal<bool> = Signal::new(false);
+    let frame_fs: Signal<bool> = Signal::new(false);
+    let _: NodeId = app.mount(move || {
+        let opt: EuvChartOption = EuvChartOption::new()
+            .title(EuvChartTitle::new("Parity Chart"))
+            .toolbox(EuvChartToolbox::full())
+            .x_axis(EuvChartAxis::category(vec![
+                "Q1".to_string(),
+                "Q2".to_string(),
+            ]))
+            .y_axis(EuvChartAxis::value())
+            .add_series(EuvChartSeries::new(
+                "Rev",
+                EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![12.0, 24.0])),
+            ));
+        let chart_node: NodeId = EuvEChart::new(opt, tokens)
+            .style(style! {
+                Height(Length::Px(140.0))
+            })
+            .mount();
+        let mermaid_node: NodeId =
+            EuvMermaid::new("flowchart LR\nA --> B".to_string(), tokens).mount();
+        let code_node: NodeId = EuvCodeBlock::new("fn parity() {}".to_string(), tokens)
+            .language("rust")
+            .mount();
+        let table_node: NodeId = EuvTable::new(
+            vec!["Col".to_string()],
+            vec![vec!["Val".to_string()]],
+            tokens,
+        )
+        .mount();
+        let md_table_node: NodeId =
+            EuvMarkdown::new("| A | B |\n|---|---|\n| 1 | 2 |".to_string(), tokens).mount();
+        let stage_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+        };
+        let dummy_stage: NodeId = view! {
+            view {
+                style: stage_st
+            }
+        };
+        let frame_node: NodeId = EuvGameViewportFrame::new(dummy_stage, tokens)
+            .min_height(140.0)
+            .fullscreen_sig(frame_fs)
+            .mount();
+        let vp3d_st: Style = style! {
+            Height(Length::Px(140.0))
+        };
+        let vp3d_node: NodeId = view! {
+            EuvViewport3D {
+                title: "Parity 3D".to_string()
+                camera: vp3d_cam
+                fullscreen: vp3d_fs
+                tokens: tokens
+                style: Some(vp3d_st)
+            }
+        };
+        let col_st: Style = style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+            Padding(Edges::all(SPACE_SM))
+        };
+        view! {
+            scroll {
+                style: col_st
+                { chart_node }
+                { mermaid_node }
+                { code_node }
+                { table_node }
+                { md_table_node }
+                { frame_node }
+                { vp3d_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let enter_ids: Vec<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut ids: Vec<NodeId> = Vec::new();
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if node.a11y_props_ref().is_some_and(|props: &A11yProps| {
+                    props.get_role() == A11yRole::Button
+                        && props.get_label().as_str() == FULLSCREEN_BTN_ENTER_LABEL
+                }) {
+                    ids.push(nid);
+                }
+            }
+            ids
+        },
+        Vec::new(),
+    );
+    assert_eq!(enter_ids.len(), 7);
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for &nid in enter_ids.iter() {
+                assert_eq!(count_text_descendants(tree, nid), 0);
+                assert_eq!(count_canvas_children(tree, nid), 1);
+                let st: &Style = tree.get_node(nid).expect("enter btn").style_ref();
+                assert_eq!(
+                    st.get_layout().get_width(),
+                    Length::Px(geometry.get_control_sm())
+                );
+                assert_eq!(
+                    st.get_layout().get_height(),
+                    Length::Px(geometry.get_control_sm())
+                );
+                assert_eq!(
+                    st.get_paint().get_radius(),
+                    CornerRadius::all(geometry.get_radius_sm())
+                );
+                assert_eq!(st.get_paint().background_color(), Some(enter_surf.get_bg()));
+                assert_eq!(
+                    st.get_paint().get_border(),
+                    Border::new(geometry.get_border_width(), enter_surf.get_border())
+                );
+            }
+        },
+        (),
+    );
+    for ord in 0..5usize {
+        let enter_btn: NodeId = find_visible_button_by_label(&app, FULLSCREEN_BTN_ENTER_LABEL, ord)
+            .expect("component enter fullscreen button");
+        click_node_center(&mut app, enter_btn);
+        assert!(is_fullscreen_active());
+        let exit_btn: NodeId = find_visible_button_by_label(&app, "Close", 0)
+            .or_else(|| find_visible_button_by_label(&app, FULLSCREEN_BTN_EXIT_LABEL, 0))
+            .expect("component exit fullscreen button");
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                assert_eq!(count_text_descendants(tree, exit_btn), 0);
+                assert_eq!(count_canvas_children(tree, exit_btn), 1);
+                let st: &Style = tree.get_node(exit_btn).expect("exit btn").style_ref();
+                assert_eq!(
+                    st.get_layout().get_width(),
+                    Length::Px(geometry.get_control_sm())
+                );
+                assert_eq!(
+                    st.get_layout().get_height(),
+                    Length::Px(geometry.get_control_sm())
+                );
+                assert_eq!(
+                    st.get_paint().get_radius(),
+                    CornerRadius::all(geometry.get_radius_sm())
+                );
+                assert_eq!(st.get_paint().background_color(), Some(exit_surf.get_bg()));
+                assert_eq!(
+                    st.get_paint().get_border(),
+                    Border::new(geometry.get_border_width(), exit_surf.get_border())
+                );
+            },
+            (),
+        );
+        click_node_center(&mut app, exit_btn);
+        assert!(!is_fullscreen_active());
+    }
+    for sig in [frame_fs, vp3d_fs] {
+        let _: bool = sig.set_if_changed(true);
+        let _: FrameStats = app.step_frame().expect("open viewport fs");
+        assert!(is_fullscreen_active());
+        let exit_btn: NodeId = find_visible_button_by_label(&app, FULLSCREEN_BTN_EXIT_LABEL, 0)
+            .expect("viewport exit fullscreen button");
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                assert_eq!(count_text_descendants(tree, exit_btn), 0);
+                assert_eq!(count_canvas_children(tree, exit_btn), 1);
+                let st: &Style = tree.get_node(exit_btn).expect("exit btn").style_ref();
+                assert_eq!(
+                    st.get_layout().get_width(),
+                    Length::Px(geometry.get_control_sm())
+                );
+                assert_eq!(
+                    st.get_layout().get_height(),
+                    Length::Px(geometry.get_control_sm())
+                );
+                assert_eq!(
+                    st.get_paint().get_radius(),
+                    CornerRadius::all(geometry.get_radius_sm())
+                );
+                assert_eq!(st.get_paint().background_color(), Some(exit_surf.get_bg()));
+                assert_eq!(
+                    st.get_paint().get_border(),
+                    Border::new(geometry.get_border_width(), exit_surf.get_border())
+                );
+            },
+            (),
+        );
+        click_node_center(&mut app, exit_btn);
+        assert!(!is_fullscreen_active());
+    }
+    reset_fullscreen_state();
+}

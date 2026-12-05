@@ -1,5 +1,23 @@
 use super::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+// SAFETY: `EngineWorkerPool::parallel_for_chunks` assigns disjoint row spans `[y0..y1)` to each worker.
+unsafe impl Sync for LiquidRgbaMutView {}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl LiquidRgbaMutView {
+    /// Returns the base mutable byte pointer while capturing the `Sync` wrapper by reference.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut u8` - Base pointer to destination RGBA8 bytes.
+    #[must_use]
+    pub(crate) fn ptr(&self) -> *mut u8 {
+        let Self { ptr } = *self;
+        ptr
+    }
+}
+
 /// Default 3D metaball + Marching Cubes surface reconstruction configuration.
 impl Default for LiquidMesherConfig {
     /// Returns a balanced default `LiquidMesherConfig` with vertex welding and scalar-gradient normals enabled.

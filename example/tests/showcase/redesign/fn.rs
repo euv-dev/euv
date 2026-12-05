@@ -572,13 +572,50 @@ fn redesign_game3d_and_charts_button_variant_hierarchy_and_theme_coherence() {
         state.get_theme().select_scheme(scheme);
         let _: bool = state.get_theme().get_mode().set_if_changed(mode);
         let _: FrameStats = settle_route_frames(&mut app);
-        let primary_bg: Color = ThemeTokens::resolve(scheme, mode)
-            .get_palette()
-            .get_primary();
-        let fs_bg: Color = find_button_background_by_label(&app, BTN_GAME3D_FULLSCREEN);
+        let expected_bg: Color = resolve_fullscreen_button_surface(
+            ThemeTokens::resolve(scheme, mode).get_palette(),
+            EuvFullscreenButtonMode::Enter,
+            false,
+            false,
+        )
+        .get_bg();
+        let (fs_bg, text_children): (Option<Color>, usize) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if node.a11y_props_ref().is_some_and(|props: &A11yProps| {
+                        props.get_role() == A11yRole::Button
+                            && props.get_label().as_str() == FULLSCREEN_BTN_ENTER_LABEL
+                    }) {
+                        let txt_cnt: usize = tree
+                            .children_iter(nid)
+                            .filter(|&cid: &NodeId| {
+                                tree.get_node(cid).is_some_and(|child: &SceneNode| {
+                                    matches!(child.get_kind(), NodeKind::Text(_))
+                                })
+                            })
+                            .count();
+                        return (node.style_ref().get_paint().background_color(), txt_cnt);
+                    }
+                }
+                (None, usize::MAX)
+            },
+            (None, usize::MAX),
+        );
         assert_eq!(
-            fs_bg, primary_bg,
-            "Fullscreen 3D must be the primary CTA ({scheme:?} {mode:?})"
+            fs_bg,
+            Some(expected_bg),
+            "Game3D fullscreen icon button must match unified EuvFullscreenButton surface ({scheme:?} {mode:?})"
+        );
+        assert_eq!(
+            text_children, 0,
+            "Game3D fullscreen button must be pure icon-only with zero text children ({scheme:?} {mode:?})"
         );
     }
     state.get_theme().select_scheme(DesignScheme::Shadcn);
@@ -1000,9 +1037,7 @@ fn v056_three_pure_component_studios_interact_and_enforce_single_viewport_fullsc
                         {
                             canvases += 1;
                         }
-                        if a11y.get_role() == A11yRole::Button
-                            && lbl_low == "enter fullscreen viewport"
-                        {
+                        if a11y.get_role() == A11yRole::Button && lbl_low == "fullscreen" {
                             fs_btns += 1;
                         }
                     }

@@ -229,6 +229,12 @@ pub struct Engine3dSignals {
     /// Active 3D atmosphere mood preset (`0=Sunset, 1=Rainy Night, 2=Noon, 3=Midnight`).
     #[get(type(copy))]
     pub(crate) engine3d_atmosphere_idx: Signal<usize>,
+    /// Active 3D time-of-day preset index (`0=MorningSunrise, 1=BrightNoon, 2=GoldenSunset, 3=NeonMidnight`).
+    #[get(type(copy))]
+    pub(crate) engine3d_time_preset_idx: Signal<u8>,
+    /// Active 3D weather preset index (`0=ClearSunny, 1=PartlyCloudy, 2=MistyFog, 3=Rainstorm`).
+    #[get(type(copy))]
+    pub(crate) engine3d_weather_idx: Signal<u8>,
     /// Fullscreen portal visibility flag for the 3D open-world viewport.
     #[get(type(copy))]
     pub(crate) engine3d_fullscreen_open: Signal<bool>,
@@ -866,6 +872,15 @@ pub struct DemoOpenWorld3DScene {
     /// Last applied 3D atmosphere preset index so manual time-of-day slider drags are preserved.
     #[get(type(copy))]
     pub(crate) last_atmosphere_idx: usize,
+    /// Last applied 3D time-of-day preset index cycled via the `T` shortcut.
+    #[get(type(copy))]
+    pub(crate) last_time_preset_idx: u8,
+    /// Last applied 3D weather preset index cycled via the `Y` shortcut.
+    #[get(type(copy))]
+    pub(crate) last_weather_idx: u8,
+    /// Whether the 3D driving simulation is currently paused via the `P` shortcut.
+    #[get(type(copy))]
+    pub(crate) paused: bool,
     /// Last applied hero supercar selection index (`0=Aventador V12, 1=Shelby Cobra`).
     #[get(type(copy))]
     pub(crate) last_vehicle_idx: usize,

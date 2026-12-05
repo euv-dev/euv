@@ -20,10 +20,20 @@ pub enum SurfaceDetailMode {
     /// Pure physically based Cook-Torrance GGX material without procedural pattern overlays.
     #[default]
     None,
-    /// Procedural glass facade grid with emissive office windows for architectural towers.
+    /// Procedural multi-archetype architectural facade with reflective curtain-wall glass, limestone ashlar, brick courses, and fluted concrete panels.
     ArchitecturalFacade,
-    /// Procedural urban road surface with curb/sidewalk borders and asphalt micro-grain.
+    /// Procedural urban ground surface with wet asphalt, chamfered granite curbs, concrete slab sidewalks, cobblestone plazas, park grass, and winding river channel.
     RoadSurface,
     /// Animated photorealistic Beer-Lambert liquid ocean water with Gerstner waves, Fresnel reflections, sun glitter, and shoreline foam.
     OceanWater,
+    /// Procedural running-bond architectural brick and terracotta masonry with mortar courses and subtle apartment windows.
+    MasonryBrick,
+    /// Procedural coursed travertine/granite ashlar stonework with beveled mortar joints and damp mossy crevices.
+    StoneCobble,
+    /// Procedural organic botanical foliage and meadow shading with cellular leaf variation and sunlit subsurface translucency.
+    OrganicFoliage,
+    /// Soft volumetric cumulus cloud shading with sunlit silver-lining forward scattering and cool atmospheric undersides.
+    VolumetricCloud,
+    /// Animated shimmering turquoise river water surface with directional current ripples, sky reflections, and caustics.
+    RiverWater,
 }

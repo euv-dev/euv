@@ -35,6 +35,16 @@ pub(crate) const AI_SCHEMA_V1_MARKER: &[u8] = b"euv.ai.schema.v1";
 /// Dev-only AI Schema v2 marker bytes scanned in release artifacts.
 pub(crate) const AI_SCHEMA_V2_MARKER: &[u8] = b"euv.ai.schema.v2";
 
+/// Additional `devtools`-only protocol and bridge markers forbidden in default release artifacts.
+pub(crate) const DEVTOOLS_EXTRA_MARKERS: [&[u8]; 6] = [
+    b"euv-verify-protocol",
+    b"euv-display-snapshot",
+    b"euv-event-trace",
+    b"euv-runtime-telemetry",
+    b"__euvAiProtocol",
+    b"euv_ai_protocol_dispatch",
+];
+
 /// Archive extension identifying PKZIP output files.
 pub(crate) const ARCHIVE_EXT_ZIP: &str = ".zip";
 
