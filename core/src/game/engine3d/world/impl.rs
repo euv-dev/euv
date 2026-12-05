@@ -658,6 +658,306 @@ impl OrientedBox3D {
         }
         true
     }
+
+    /// Computes the four horizontal XZ corner coordinates of an oriented box centered at `center`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Box center position.
+    /// - `(f32, f32)` - Normalized horizontal local X axis `(ux, uz)`.
+    /// - `(f32, f32)` - Normalized horizontal local Z axis `(vx, vz)`.
+    /// - `(f32, f32)` - Positive horizontal half-extents `(hx, hz)`.
+    ///
+    /// # Returns
+    ///
+    /// - `[(f32, f32); 4]` - Four world-space XZ corners of the box.
+    #[inline]
+    #[must_use]
+    fn xz_corners(
+        center: Vec3,
+        u_vec: (f32, f32),
+        v_vec: (f32, f32),
+        half_xz: (f32, f32),
+    ) -> [(f32, f32); 4] {
+        let cx: f32 = center.get_x();
+        let cz: f32 = center.get_z();
+        let (hx, hz): (f32, f32) = half_xz;
+        [
+            (
+                cx + u_vec.0 * hx + v_vec.0 * hz,
+                cz + u_vec.1 * hx + v_vec.1 * hz,
+            ),
+            (
+                cx + u_vec.0 * hx - v_vec.0 * hz,
+                cz + u_vec.1 * hx - v_vec.1 * hz,
+            ),
+            (
+                cx - u_vec.0 * hx + v_vec.0 * hz,
+                cz - u_vec.1 * hx + v_vec.1 * hz,
+            ),
+            (
+                cx - u_vec.0 * hx - v_vec.0 * hz,
+                cz - u_vec.1 * hx - v_vec.1 * hz,
+            ),
+        ]
+    }
+
+    /// Computes an exact horizontal XZ Separating Axis Theorem contact manifold between two world-space `OrientedBox3D` vehicle volumes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Second oriented bounding box (`B`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(Vec3, f32, Vec3)>` - `(unit_normal_b_to_a, penetration_m, world_contact_point)` when overlapping vertically and horizontally.
+    #[must_use]
+    pub fn intersect_oriented_box_xz(&self, other: &Self) -> Option<(Vec3, f32, Vec3)> {
+        let a_bounds: AxisAlignedBox3D = self.to_world_bounds();
+        let b_bounds: AxisAlignedBox3D = other.to_world_bounds();
+        if a_bounds.get_max().get_y() <= b_bounds.get_min().get_y()
+            || b_bounds.get_max().get_y() <= a_bounds.get_min().get_y()
+        {
+            return None;
+        }
+        let norm_xz: fn(Vec3, (f32, f32)) -> (f32, f32) =
+            |axis: Vec3, fallback: (f32, f32)| -> (f32, f32) {
+                let len: f32 = (axis.get_x() * axis.get_x() + axis.get_z() * axis.get_z()).sqrt();
+                if len > 1.0e-5 {
+                    (axis.get_x() / len, axis.get_z() / len)
+                } else {
+                    fallback
+                }
+            };
+        let a_axes: [Vec3; 3] = self.get_axes();
+        let b_axes: [Vec3; 3] = other.get_axes();
+        let ua: (f32, f32) = norm_xz(a_axes[0], (1.0, 0.0));
+        let va: (f32, f32) = norm_xz(a_axes[2], (0.0, 1.0));
+        let ub: (f32, f32) = norm_xz(b_axes[0], (1.0, 0.0));
+        let vb: (f32, f32) = norm_xz(b_axes[2], (0.0, 1.0));
+        let hxa: f32 = self.get_half_extents().get_x();
+        let hza: f32 = self.get_half_extents().get_z();
+        let hxb: f32 = other.get_half_extents().get_x();
+        let hzb: f32 = other.get_half_extents().get_z();
+        let ca: Vec3 = self.get_center();
+        let cb: Vec3 = other.get_center();
+        let dx: f32 = ca.get_x() - cb.get_x();
+        let dz: f32 = ca.get_z() - cb.get_z();
+        let sat_axes: [(f32, f32); 4] = [ua, va, ub, vb];
+        let mut best_pen: f32 = f32::INFINITY;
+        let mut best_nx: f32 = 1.0;
+        let mut best_nz: f32 = 0.0;
+        let mut best_idx: usize = 0;
+        for (axis_idx, &(ax, az)) in sat_axes.iter().enumerate() {
+            let ra: f32 = hxa * (ua.0 * ax + ua.1 * az).abs() + hza * (va.0 * ax + va.1 * az).abs();
+            let rb: f32 = hxb * (ub.0 * ax + ub.1 * az).abs() + hzb * (vb.0 * ax + vb.1 * az).abs();
+            let center_proj: f32 = dx * ax + dz * az;
+            let overlap: f32 = (ra + rb) - center_proj.abs();
+            if overlap <= 1.0e-5 {
+                return None;
+            }
+            if overlap < best_pen {
+                best_pen = overlap;
+                let sign: f32 = if center_proj >= 0.0 { 1.0 } else { -1.0 };
+                best_nx = ax * sign;
+                best_nz = az * sign;
+                best_idx = axis_idx;
+            }
+        }
+        let (inc_corners, dir_x, dir_z): ([(f32, f32); 4], f32, f32) = if best_idx < 2 {
+            (Self::xz_corners(cb, ub, vb, (hxb, hzb)), best_nx, best_nz)
+        } else {
+            (Self::xz_corners(ca, ua, va, (hxa, hza)), -best_nx, -best_nz)
+        };
+        let mut max_proj: f32 = f32::NEG_INFINITY;
+        for &(px, pz) in inc_corners.iter() {
+            let proj: f32 = px * dir_x + pz * dir_z;
+            if proj > max_proj {
+                max_proj = proj;
+            }
+        }
+        let mut sum_x: f32 = 0.0;
+        let mut sum_z: f32 = 0.0;
+        let mut count: f32 = 0.0;
+        for &(px, pz) in inc_corners.iter() {
+            let proj: f32 = px * dir_x + pz * dir_z;
+            if proj >= max_proj - 0.08 {
+                sum_x += px;
+                sum_z += pz;
+                count += 1.0;
+            }
+        }
+        let inv_cnt: f32 = if count > 0.0 { 1.0 / count } else { 1.0 };
+        let contact_y: f32 = (ca.get_y() + cb.get_y()) * 0.5;
+        let contact: Vec3 = Vec3::new(sum_x * inv_cnt, contact_y, sum_z * inv_cnt);
+        Some((Vec3::new(best_nx, 0.0, best_nz), best_pen, contact))
+    }
+}
+
+/// Default full-tank stationary player chassis dynamics state.
+impl Default for PlayerVehiclePhysics3D {
+    /// Initializes a stationary player vehicle with a full nitro boost tank.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Stationary `PlayerVehiclePhysics3D` with `boost_charge = 1.0`.
+    fn default() -> Self {
+        Self {
+            vel: Vec3::zero(),
+            yaw_rate: 0.0,
+            body_roll_rad: 0.0,
+            body_pitch_rad: 0.0,
+            boost_active: false,
+            boost_charge: 1.0,
+            drift_active: false,
+            drift_slip_angle: 0.0,
+            drift_duration: 0.0,
+            drift_peak_slip: 0.0,
+            camera_fov_boost: 0.0,
+            camera_shake: 0.0,
+        }
+    }
+}
+
+/// Constructors and navigation route helpers for dynamic rigid-body `NpcVehicle3D` units.
+impl NpcVehicle3D {
+    /// Creates a rigid-body NPC vehicle initially cruising along the 962m boulevard loop with full freedom to be knocked off-road.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Owning scene object index.
+    /// - `f32` - Initial loop centerline arc progress in meters.
+    /// - `f32` - Initial lateral lane offset in meters.
+    /// - `f32` - Signed cruising speed in meters per second.
+    /// - `f32` - Initial facing yaw in radians.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized boulevard-cruising rigid-body NPC vehicle.
+    #[must_use]
+    pub(crate) fn new_boulevard(
+        object_index: usize,
+        start_s: f32,
+        lane_u: f32,
+        signed_speed_mps: f32,
+        face_yaw: f32,
+    ) -> Self {
+        let dir: f32 = if signed_speed_mps >= 0.0 { 1.0 } else { -1.0 };
+        let speed: f32 = signed_speed_mps.abs();
+        let fwd: Vec3 = Vec3::new(-face_yaw.sin(), 0.0, -face_yaw.cos());
+        let (target_pos, _): (Vec3, f32) = World3D::loop_pose_at(start_s + dir * 10.0, lane_u);
+        Self {
+            object_index,
+            vel: fwd.scale(speed),
+            yaw_rate: 0.0,
+            mass: VEHICLE_NPC_MASS_KG,
+            cruise_speed: speed,
+            recovery_timer: 0.0,
+            free_roam_mode: false,
+            loop_arc_s: start_s,
+            loop_lane_u: lane_u,
+            loop_dir: dir,
+            nav_target: target_pos,
+            waypoint_idx: 0,
+            route_id: 0,
+        }
+    }
+
+    /// Creates an unrestricted off-road free-roaming rigid-body NPC vehicle navigating open city plazas and courtyards.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Owning scene object index.
+    /// - `u8` - Assigned open-city waypoint route identifier.
+    /// - `usize` - Starting waypoint index along the route.
+    /// - `f32` - Target cruising speed in meters per second.
+    /// - `f32` - Initial facing yaw in radians.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized off-road free-roaming rigid-body NPC vehicle.
+    #[must_use]
+    pub(crate) fn new_free_roam(
+        object_index: usize,
+        route_id: u8,
+        waypoint_idx: usize,
+        cruise_speed: f32,
+        face_yaw: f32,
+    ) -> Self {
+        let waypoints: &[(f32, f32)] = Self::route_waypoints(route_id);
+        let safe_idx: usize = waypoint_idx % waypoints.len();
+        let (tx, tz): (f32, f32) = waypoints[safe_idx];
+        let fwd: Vec3 = Vec3::new(-face_yaw.sin(), 0.0, -face_yaw.cos());
+        Self {
+            object_index,
+            vel: fwd.scale(cruise_speed),
+            yaw_rate: 0.0,
+            mass: VEHICLE_NPC_MASS_KG,
+            cruise_speed,
+            recovery_timer: 0.0,
+            free_roam_mode: true,
+            loop_arc_s: 0.0,
+            loop_lane_u: 0.0,
+            loop_dir: 1.0,
+            nav_target: Vec3::new(tx, 0.0, tz),
+            waypoint_idx: safe_idx,
+            route_id,
+        }
+    }
+
+    /// Returns the static open-city off-road waypoint slice for `route_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Open-city route identifier (`0..=2`).
+    ///
+    /// # Returns
+    ///
+    /// - `&'static [(f32, f32)]` - Ordered `(x, z)` waypoints outside the asphalt road.
+    #[must_use]
+    pub(crate) fn route_waypoints(route_id: u8) -> &'static [(f32, f32)] {
+        match route_id {
+            1 => &NPC_OUTER_PLAZA_WAYPOINTS,
+            2 => &NPC_COURTYARD_CROSS_WAYPOINTS,
+            _ => &NPC_INNER_PLAZA_WAYPOINTS,
+        }
+    }
+
+    /// Selects the closest off-road open-city route and waypoint to `pos` so knocked NPCs smoothly resume roaming without ever snapping back to a road lane.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Current world-space vehicle position.
+    ///
+    /// # Returns
+    ///
+    /// - `(u8, usize, Vec3)` - `(route_id, waypoint_idx, waypoint_pos)`.
+    #[must_use]
+    pub(crate) fn nearest_open_waypoint(pos: Vec3) -> (u8, usize, Vec3) {
+        let mut best_route: u8 = 0;
+        let mut best_idx: usize = 0;
+        let mut best_pos: Vec3 = Vec3::new(
+            NPC_INNER_PLAZA_WAYPOINTS[0].0,
+            0.0,
+            NPC_INNER_PLAZA_WAYPOINTS[0].1,
+        );
+        let mut best_dist_sq: f32 = f32::INFINITY;
+        for route_id in 0..3_u8 {
+            let pts: &[(f32, f32)] = Self::route_waypoints(route_id);
+            for (idx, &(wx, wz)) in pts.iter().enumerate() {
+                let dx: f32 = wx - pos.get_x();
+                let dz: f32 = wz - pos.get_z();
+                let dist_sq: f32 = dx * dx + dz * dz;
+                if dist_sq > 25.0 && dist_sq < best_dist_sq {
+                    best_dist_sq = dist_sq;
+                    best_route = route_id;
+                    best_idx = idx;
+                    best_pos = Vec3::new(wx, 0.0, wz);
+                }
+            }
+        }
+        (best_route, best_idx, best_pos)
+    }
 }
 
 /// Conversion helpers for `CameraMode3D`.
@@ -998,6 +1298,7 @@ impl Default for World3D {
             niagara: NiagaraSystem3D::default(),
             atmosphere_preset: 0,
             traffic_vehicles: Vec::new(),
+            player_physics: PlayerVehiclePhysics3D::default(),
             world_time_secs: 0.0,
             scene_graph: SceneGraph3D::default(),
             principled_materials: Vec::new(),
@@ -1171,6 +1472,24 @@ impl World3D {
             obj.set_world_bounds(world_bounds);
             let next_epoch: u32 = obj.get_teleport_epoch().wrapping_add(1);
             obj.set_teleport_epoch(next_epoch);
+        }
+        if self.vehicle_index() == Some(obj_idx) {
+            let Self { player_physics, .. } = self;
+            let saved_charge: f32 = player_physics.get_boost_charge();
+            *player_physics = PlayerVehiclePhysics3D::default();
+            player_physics.set_boost_charge(saved_charge);
+        } else {
+            let Self {
+                traffic_vehicles, ..
+            } = self;
+            for npc in traffic_vehicles.iter_mut() {
+                if npc.get_object_index() == obj_idx {
+                    npc.set_vel(Vec3::zero());
+                    npc.set_yaw_rate(0.0);
+                    npc.set_recovery_timer(0.0);
+                    break;
+                }
+            }
         }
         if ray_caster {
             if is_dynamic {
@@ -2337,14 +2656,107 @@ impl World3D {
         *hero_vehicle_style = style;
     }
 
-    /// Builds a coastal closed-loop 962m metropolitan open-world circuit featuring six sculpted architectural building archetypes, an inner landmark skyline island, an open sunlit eastern ocean waterfront promenade, continuous zero-teleport AI traffic, and selectable Aventador SVJ / Shelby GT500 Cobra hero supercars.
+    /// Constructs a fresh `OpenWorldCityTemplate3D` containing procedural meshes, BVHs, and pre-baked static GPU vertex buffers.
+    ///
+    /// # Returns
+    ///
+    /// - `OpenWorldCityTemplate3D` - Complete immutable open-world city prototype.
+    #[must_use]
+    fn build_open_world_city_template() -> OpenWorldCityTemplate3D {
+        let world: Self = Self::build_open_world_city_uncached();
+        let rev: u64 = Self::allocate_gpu_mesh_revision();
+        let (gpu_mesh_buffer, gpu_mesh_ranges): (Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) =
+            world.build_gpu_mesh_buffer(rev);
+        OpenWorldCityTemplate3D {
+            world,
+            gpu_mesh_buffer,
+            gpu_mesh_ranges,
+        }
+    }
+
+    /// Invokes `visitor` with a shared reference to the cached Vice Boulevard city template, constructing procedural meshes, BVHs, and static GPU vertex buffers once on first call.
+    ///
+    /// # Arguments
+    ///
+    /// - `F` - Closure consuming `&OpenWorldCityTemplate3D`.
+    ///
+    /// # Returns
+    ///
+    /// - `R` - Value returned by `visitor`.
+    fn with_open_world_city_template<F, R>(visitor: F) -> R
+    where
+        F: FnOnce(&OpenWorldCityTemplate3D) -> R,
+    {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let tpl: &OpenWorldCityTemplate3D =
+                OPEN_WORLD_CITY_TEMPLATE.get_or_init(Self::build_open_world_city_template);
+            visitor(tpl)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            OPEN_WORLD_CITY_TEMPLATE_WASM.with(
+                |slot: &RefCell<Option<OpenWorldCityTemplate3D>>| -> R {
+                    if let Ok(mut guard) = slot.try_borrow_mut() {
+                        if guard.is_none() {
+                            *guard = Some(Self::build_open_world_city_template());
+                        }
+                        if let Some(tpl) = guard.as_ref() {
+                            return visitor(tpl);
+                        }
+                    }
+                    let fallback: OpenWorldCityTemplate3D = Self::build_open_world_city_template();
+                    visitor(&fallback)
+                },
+            )
+        }
+    }
+
+    /// Builds a coastal closed-loop 962m metropolitan open-world circuit featuring six sculpted architectural building archetypes, an inner landmark skyline island, an open sunlit eastern ocean waterfront promenade, dynamic rigid-body boulevard and off-road NPC traffic, and selectable Aventador SVJ / Shelby GT500 Cobra hero supercars.
     ///
     /// # Returns
     ///
     /// - `Self` - Populated open-world 3D coastal city ready for real-time PBR + Ray Tracing.
     #[must_use]
     pub fn create_open_world_city() -> Self {
+        Self::with_open_world_city_template(|tpl: &OpenWorldCityTemplate3D| tpl.world.clone())
+    }
+
+    /// Clones the cached Vice Boulevard open-world city together with its pre-baked static GPU vertex buffer in O(1) `Arc::clone`, avoiding main-thread vertex packing stutters on `/game3d` entry.
+    ///
+    /// # Returns
+    ///
+    /// - `(Self, Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>)` - Ready-to-render 3D city plus shared static GPU mesh buffer and per-mesh vertex ranges.
+    #[must_use]
+    pub fn create_open_world_city_with_gpu_cache()
+    -> (Self, Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) {
+        Self::with_open_world_city_template(|tpl: &OpenWorldCityTemplate3D| {
+            (
+                tpl.world.clone(),
+                Arc::clone(&tpl.gpu_mesh_buffer),
+                tpl.gpu_mesh_ranges.clone(),
+            )
+        })
+    }
+
+    /// Constructs the procedural Vice Boulevard 3D city from scratch with pre-sized buffers for one-time initialization into `OPEN_WORLD_CITY_TEMPLATE`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Freshly assembled open-world 3D city with static and dynamic BVHs built.
+    #[must_use]
+    fn build_open_world_city_uncached() -> Self {
         let mut world: Self = Self::default();
+        world.get_mut_mesh_library().reserve(16);
+        world.get_mut_objects().reserve(144);
+        world.get_mut_point_lights().reserve(16);
+        world.get_mut_spot_lights().reserve(4);
+        {
+            let Self {
+                traffic_vehicles, ..
+            } = &mut world;
+            traffic_vehicles.reserve(8);
+        }
         let ground_w: f32 = CITY_GROUND_X_MAX - CITY_GROUND_X_MIN;
         let ground_d: f32 = CITY_GROUND_Z_MAX - CITY_GROUND_Z_MIN;
         let ground_cx: f32 = (CITY_GROUND_X_MIN + CITY_GROUND_X_MAX) * 0.5;
@@ -2724,7 +3136,67 @@ impl World3D {
             let Self {
                 traffic_vehicles, ..
             } = &mut world;
-            traffic_vehicles.push((obj_id, start_s, lane_u, speed_mps));
+            traffic_vehicles.push(NpcVehicle3D::new_boulevard(
+                obj_id, start_s, lane_u, speed_mps, face_yaw,
+            ));
+        }
+        let offroad_specs: [(Vec3, f32, u8, usize, f32, usize, Color); 4] = [
+            (
+                Vec3::new(38.0, 0.0, -40.0),
+                0.0,
+                0,
+                0,
+                10.5,
+                aventador_mesh,
+                Color::hex(0x14B8A6),
+            ),
+            (
+                Vec3::new(91.0, 0.0, 40.0),
+                PI,
+                0,
+                3,
+                10.0,
+                shelby_mesh,
+                Color::hex(0xFB7185),
+            ),
+            (
+                Vec3::new(-72.0, 0.0, -30.0),
+                PI,
+                1,
+                1,
+                11.0,
+                aventador_mesh,
+                Color::hex(0xEAB308),
+            ),
+            (
+                Vec3::new(38.0, 0.0, 78.0),
+                -FRAC_PI_2,
+                2,
+                1,
+                9.5,
+                shelby_mesh,
+                Color::hex(0x6366F1),
+            ),
+        ];
+        for (o_idx, &(o_pos, o_yaw, route_id, wp_idx, o_speed, o_mesh, o_col)) in
+            offroad_specs.iter().enumerate()
+        {
+            let traffic_serial: usize = traffic_specs.len() + o_idx;
+            let omat: PbrMaterial = PbrMaterial::pbr(o_col, 0.84, 0.13, 0.76);
+            let obj_id: usize = world.spawn_object(
+                &format!("ai_traffic_{traffic_serial}"),
+                o_mesh,
+                Transform3D::new(o_pos, o_yaw, Vec3::splat(1.04)),
+                omat,
+                true,
+            );
+            let _: bool = world.set_object_dynamic(obj_id, true);
+            let Self {
+                traffic_vehicles, ..
+            } = &mut world;
+            traffic_vehicles.push(NpcVehicle3D::new_free_roam(
+                obj_id, route_id, wp_idx, o_speed, o_yaw,
+            ));
         }
         let lamp_palette: [Color; 4] = [
             Color::hex(0x38BDF8),
@@ -2794,17 +3266,220 @@ impl World3D {
         world
     }
 
-    /// Returns the number of autonomous cruising traffic vehicles registered in this world.
+    /// Returns the number of autonomous rigid-body NPC vehicles registered in this world.
     ///
     /// # Returns
     ///
-    /// - `usize` - Active cruising traffic vehicle count.
+    /// - `usize` - Active autonomous NPC vehicle count.
     #[must_use]
     pub fn traffic_vehicle_count(&self) -> usize {
         let Self {
             traffic_vehicles, ..
         } = self;
         traffic_vehicles.len()
+    }
+
+    /// Returns the scene object index for dynamic NPC vehicle `slot`.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - NPC traffic slot index.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<usize>` - Owning object index in `World3D::objects`, if `slot` is valid.
+    #[must_use]
+    pub fn traffic_vehicle_object_index(&self, slot: usize) -> Option<usize> {
+        let Self {
+            traffic_vehicles, ..
+        } = self;
+        traffic_vehicles
+            .get(slot)
+            .map(NpcVehicle3D::get_object_index)
+    }
+
+    /// Returns the live rigid-body horizontal velocity of NPC vehicle `slot` in meters per second.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - NPC traffic slot index.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Vec3>` - World-space velocity vector in meters per second.
+    #[must_use]
+    pub fn traffic_vehicle_velocity(&self, slot: usize) -> Option<Vec3> {
+        let Self {
+            traffic_vehicles, ..
+        } = self;
+        traffic_vehicles.get(slot).map(NpcVehicle3D::get_vel)
+    }
+
+    /// Returns the active angular spin rate of NPC vehicle `slot` in radians per second.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - NPC traffic slot index.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f32>` - Yaw spin rate in radians per second.
+    #[must_use]
+    pub fn traffic_vehicle_yaw_rate(&self, slot: usize) -> Option<f32> {
+        let Self {
+            traffic_vehicles, ..
+        } = self;
+        traffic_vehicles.get(slot).map(NpcVehicle3D::get_yaw_rate)
+    }
+
+    /// Returns whether NPC vehicle `slot` is operating in unrestricted off-road free-roam mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - NPC traffic slot index.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - `true` when freely roaming off-road plazas and city grounds.
+    #[must_use]
+    pub fn traffic_vehicle_is_free_roam(&self, slot: usize) -> Option<bool> {
+        let Self {
+            traffic_vehicles, ..
+        } = self;
+        traffic_vehicles
+            .get(slot)
+            .map(NpcVehicle3D::get_free_roam_mode)
+    }
+
+    /// Returns the player vehicle's live world-space horizontal velocity vector in meters per second.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Player vehicle velocity `(vx, 0.0, vz)` in meters per second.
+    #[must_use]
+    pub fn player_velocity(&self) -> Vec3 {
+        let Self { player_physics, .. } = self;
+        player_physics.get_vel()
+    }
+
+    /// Returns the player vehicle's live horizontal speed in meters per second.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Horizontal speed magnitude in meters per second.
+    #[must_use]
+    pub fn player_speed_mps(&self) -> f32 {
+        let v: Vec3 = self.player_velocity();
+        (v.get_x() * v.get_x() + v.get_z() * v.get_z()).sqrt()
+    }
+
+    /// Returns the player vehicle's live speed in kilometers per hour.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Speed in kilometers per hour.
+    #[must_use]
+    pub fn player_speed_kmh(&self) -> f32 {
+        self.player_speed_mps() * 3.6
+    }
+
+    /// Returns the player vehicle's active yaw angular velocity in radians per second.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Active yaw rate in radians per second.
+    #[must_use]
+    pub fn player_yaw_rate(&self) -> f32 {
+        let Self { player_physics, .. } = self;
+        player_physics.get_yaw_rate()
+    }
+
+    /// Returns `true` when Shift nitro boost is currently delivering extra thrust.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether nitro boost is active.
+    #[must_use]
+    pub fn player_boost_active(&self) -> bool {
+        let Self { player_physics, .. } = self;
+        player_physics.get_boost_active()
+    }
+
+    /// Returns the player vehicle's normalized remaining nitro boost charge in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Normalized boost charge in `[0.0, 1.0]`.
+    #[must_use]
+    pub fn player_boost_charge(&self) -> f32 {
+        let Self { player_physics, .. } = self;
+        player_physics.get_boost_charge()
+    }
+
+    /// Returns `true` when Space handbrake powerslide drift is currently active.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether handbrake drift is active.
+    #[must_use]
+    pub fn player_drift_active(&self) -> bool {
+        let Self { player_physics, .. } = self;
+        player_physics.get_drift_active()
+    }
+
+    /// Returns the player vehicle's signed lateral slip angle in radians.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Signed lateral slip angle `atan2(v_lateral, |v_forward|)` in radians.
+    #[must_use]
+    pub fn player_drift_slip_angle_rad(&self) -> f32 {
+        let Self { player_physics, .. } = self;
+        player_physics.get_drift_slip_angle()
+    }
+
+    /// Returns the player vehicle's visual lateral chassis body roll angle in radians.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Body roll angle in radians.
+    #[must_use]
+    pub fn player_body_roll_rad(&self) -> f32 {
+        let Self { player_physics, .. } = self;
+        player_physics.get_body_roll_rad()
+    }
+
+    /// Returns the player vehicle's visual longitudinal chassis pitch angle in radians.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Body pitch angle in radians.
+    #[must_use]
+    pub fn player_body_pitch_rad(&self) -> f32 {
+        let Self { player_physics, .. } = self;
+        player_physics.get_body_pitch_rad()
+    }
+
+    /// Returns the player chase camera's active dynamic FOV boost offset in degrees.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Dynamic FOV boost offset in degrees.
+    #[must_use]
+    pub fn player_camera_fov_boost(&self) -> f32 {
+        let Self { player_physics, .. } = self;
+        player_physics.get_camera_fov_boost()
+    }
+
+    /// Returns the player camera's active impact shake intensity in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Camera impact shake amplitude.
+    #[must_use]
+    pub fn player_camera_shake(&self) -> f32 {
+        let Self { player_physics, .. } = self;
+        player_physics.get_camera_shake()
     }
 
     /// Applies an atmospheric mood preset (`0=Sunset, 1=RainyNight, 2=Noon, 3=Midnight`), updating sun lighting and ambient Niagara rain streaks.
@@ -3698,237 +4373,1696 @@ impl World3D {
         self.mesh_oriented_box_collision(oriented_box, Some(ignore_idx))
     }
 
-    /// Tests whether a candidate traffic-vehicle transform overlaps any static obstacle mesh or symmetrically intersects any other dynamic vehicle's oriented bounding box.
+    /// Tests a world-space `OrientedBox3D` against every static solid (`!is_dynamic && (solid_collider || ray_trace_caster)`) obstacle mesh, returning the deepest penetration contact.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - World reference.
-    /// - `Transform3D` - Candidate traffic vehicle transform.
-    /// - `AxisAlignedBox3D` - Candidate traffic vehicle local mesh bounds.
-    /// - `usize` - Traffic vehicle object index to exclude.
+    /// - `OrientedBox3D` - Candidate oriented bounding box in world space.
+    /// - `Option<usize>` - Optional scene object index to exclude.
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when the candidate pose collides with a static obstacle or another dynamic vehicle OBB.
+    /// - `Option<MeshCollisionHit3D>` - Deepest static-world collision hit, or `None` when clear.
     #[must_use]
-    fn traffic_pose_blocked(
+    fn mesh_oriented_box_static_collision(
         &self,
-        candidate_tr: Transform3D,
-        local_bounds: AxisAlignedBox3D,
-        traffic_idx: usize,
-    ) -> bool {
-        let cand_obb: OrientedBox3D = candidate_tr.to_oriented_box(local_bounds);
-        if self
-            .mesh_oriented_box_collision(cand_obb, Some(traffic_idx))
-            .is_some()
-        {
-            return true;
-        }
+        candidate: OrientedBox3D,
+        ignore_idx: Option<usize>,
+    ) -> Option<MeshCollisionHit3D> {
+        let query_bounds: AxisAlignedBox3D = candidate.to_world_bounds();
+        let mut deepest: Option<MeshCollisionHit3D> = None;
         let objects: &[SceneObject3D] = self.get_objects().as_slice();
         let mesh_lib: &[MeshLodChain] = self.get_mesh_library().as_slice();
-        let cand_bounds: AxisAlignedBox3D = cand_obb.to_world_bounds();
-        for (other_idx, other_obj) in objects.iter().enumerate() {
-            let is_solid_other: bool =
-                other_obj.get_solid_collider() || other_obj.get_ray_trace_caster();
-            if other_idx == traffic_idx || !other_obj.get_is_dynamic() || !is_solid_other {
+        for (idx, obj) in objects.iter().enumerate() {
+            let is_solid: bool = obj.get_solid_collider() || obj.get_ray_trace_caster();
+            if ignore_idx == Some(idx) || obj.get_is_dynamic() || !is_solid {
                 continue;
             }
-            if !Self::boxes_overlap(cand_bounds, other_obj.get_world_bounds()) {
+            let obj_bounds: AxisAlignedBox3D = obj.get_world_bounds();
+            if !Self::boxes_overlap(query_bounds, obj_bounds) {
                 continue;
             }
-            let other_local: AxisAlignedBox3D = mesh_lib
-                .get(other_obj.get_mesh_id())
+            let Some(mesh) = mesh_lib
+                .get(obj.get_mesh_id())
                 .and_then(|chain_item: &MeshLodChain| chain_item.get_levels().first())
-                .map(Mesh3D::get_bounds)
-                .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)));
-            let other_obb: OrientedBox3D = other_obj.get_transform().to_oriented_box(other_local);
-            if cand_obb.intersects_oriented_box(&other_obb) {
-                return true;
+            else {
+                continue;
+            };
+            let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
+            let indices: &[[u32; 3]] = mesh.get_indices().as_slice();
+            let model_mat: Mat4 = obj.get_transform().to_mat4();
+            let meshlets: &[Meshlet3D] = mesh.get_meshlets().as_slice();
+            let mut hit_this_obj: bool = false;
+            if meshlets.is_empty() {
+                for tri in indices.iter() {
+                    let (i0, i1, i2): (usize, usize, usize) =
+                        (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                    if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
+                        let w0: Vec3 = model_mat.mul_point3(verts[i0].get_position());
+                        let w1: Vec3 = model_mat.mul_point3(verts[i1].get_position());
+                        let w2: Vec3 = model_mat.mul_point3(verts[i2].get_position());
+                        if let Some((normal, pen, contact)) =
+                            candidate.intersect_triangle_world(w0, w1, w2)
+                        {
+                            hit_this_obj = true;
+                            let replace: bool = deepest
+                                .map(|prev: MeshCollisionHit3D| pen > prev.get_penetration())
+                                .unwrap_or(true);
+                            if replace {
+                                deepest = Some(MeshCollisionHit3D::new(idx, normal, pen, contact));
+                            }
+                        }
+                    }
+                }
+            } else {
+                for ml in meshlets.iter() {
+                    let ml_bounds: AxisAlignedBox3D = model_mat.transform_bounds(ml.get_bounds());
+                    if !Self::boxes_overlap(query_bounds, ml_bounds) {
+                        continue;
+                    }
+                    let start: usize = ml.get_first_tri() as usize;
+                    let end: usize = start
+                        .saturating_add(ml.get_tri_count() as usize)
+                        .min(indices.len());
+                    for tri in indices[start..end].iter() {
+                        let (i0, i1, i2): (usize, usize, usize) =
+                            (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                        if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
+                            let w0: Vec3 = model_mat.mul_point3(verts[i0].get_position());
+                            let w1: Vec3 = model_mat.mul_point3(verts[i1].get_position());
+                            let w2: Vec3 = model_mat.mul_point3(verts[i2].get_position());
+                            if let Some((normal, pen, contact)) =
+                                candidate.intersect_triangle_world(w0, w1, w2)
+                            {
+                                hit_this_obj = true;
+                                let replace: bool = deepest
+                                    .map(|prev: MeshCollisionHit3D| pen > prev.get_penetration())
+                                    .unwrap_or(true);
+                                if replace {
+                                    deepest =
+                                        Some(MeshCollisionHit3D::new(idx, normal, pen, contact));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !hit_this_obj
+                && mesh.get_is_closed()
+                && Self::point_in_bounds(candidate.get_center(), obj_bounds)
+                && let Some(inside_hit) =
+                    Self::point_inside_closed_mesh_mtv(idx, candidate, verts, indices, model_mat)
+            {
+                let replace: bool = deepest
+                    .map(|prev: MeshCollisionHit3D| {
+                        inside_hit.get_penetration() > prev.get_penetration()
+                    })
+                    .unwrap_or(true);
+                if replace {
+                    deepest = Some(inside_hit);
+                }
             }
         }
-        false
+        deepest
     }
 
-    /// Advances drivable vehicle/camera controls with continuous real-mesh oriented bounding box-vs-triangle collision, wall sliding, raycast camera boom, and synchronized spinning bounds.
+    /// Iteratively pushes a penetrating vehicle horizontally out of static world obstacles along the minimum-translation-vector normal.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable world.
-    /// - `f32` - Delta time in seconds.
-    /// - `&InputState` - Real-time polled keyboard/pointer input.
-    /// - `&ActionMap` - Action bindings for WASD/Arrows movement.
-    pub fn step_simulation(&mut self, dt: f32, input: &InputState, actions: &ActionMap) {
-        if dt > 0.0 {
-            self.set_world_time_secs(self.get_world_time_secs() + dt);
-        }
-        let move_vec: Point = actions.movement_vector(input);
-        let steer: f32 = move_vec.get_x();
-        let throttle: f32 = -move_vec.get_y();
-        let mut any_dynamic_moved: bool = false;
-        let mut any_static_moved: bool = false;
-        let ground_limits: Option<(f32, f32, f32, f32)> = self.ground_play_bounds();
-        let car_opt: Option<usize> = self.vehicle_index();
-        if let Some(car_idx) = car_opt
-            && let Some((mut transform_val, mesh_id, car_is_dynamic)) =
-                self.get_objects().get(car_idx).map(|car: &SceneObject3D| {
-                    (car.get_transform(), car.get_mesh_id(), car.get_is_dynamic())
-                })
-        {
-            let mut car_moved: bool = false;
-            let mesh_bounds: AxisAlignedBox3D = self
-                .get_mesh_library()
-                .get(mesh_id)
-                .and_then(|char_item: &MeshLodChain| char_item.get_levels().first())
-                .map(Mesh3D::get_bounds)
-                .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-2.0), Vec3::splat(2.0)));
-            let init_obb: OrientedBox3D = transform_val.to_oriented_box(mesh_bounds);
-            let ground_margin: f32 = init_obb
-                .get_half_extents()
-                .get_x()
-                .max(init_obb.get_half_extents().get_z());
-            if self.depenetrate_vehicle_horizontally(
-                &mut transform_val,
-                mesh_bounds,
-                car_idx,
+    /// - `&mut Transform3D` - Candidate vehicle transform adjusted in place when penetrating.
+    /// - `AxisAlignedBox3D` - Vehicle local mesh bounds.
+    /// - `usize` - Vehicle object index to ignore.
+    /// - `Option<(f32, f32, f32, f32)>` - Optional playable horizontal ground bounds.
+    /// - `f32` - Horizontal ground margin in meters.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the transform was moved to clear static penetration.
+    fn depenetrate_vehicle_static_horizontally(
+        &self,
+        transform_val: &mut Transform3D,
+        mesh_bounds: AxisAlignedBox3D,
+        vehicle_idx: usize,
+        ground_limits: Option<(f32, f32, f32, f32)>,
+        ground_margin: f32,
+    ) -> bool {
+        let mut adjusted: bool = false;
+        for _ in 0..COLLISION_MTV_MAX_ITERS {
+            let Some(hit) = self.mesh_oriented_box_static_collision(
+                transform_val.to_oriented_box(mesh_bounds),
+                Some(vehicle_idx),
+            ) else {
+                break;
+            };
+            let raw_hn: Vec3 = Vec3::new(hit.get_normal().get_x(), 0.0, hit.get_normal().get_z());
+            let hn: Vec3 = if raw_hn.length_sq() > 1.0e-4 {
+                raw_hn.normalize()
+            } else {
+                self.horizontal_collision_normal(
+                    transform_val.to_oriented_box(mesh_bounds),
+                    hit.get_object_index(),
+                )
+            };
+            if hn.length_sq() <= 1.0e-6 {
+                break;
+            }
+            let push_dist: f32 = hit.get_penetration() + COLLISION_MTV_PUSH_EPS;
+            let cur_pos: Vec3 = transform_val.get_position();
+            let pushed_pos: Vec3 = Self::clamp_horizontal_to_ground(
+                Vec3::new(
+                    cur_pos.get_x() + hn.get_x() * push_dist,
+                    cur_pos.get_y(),
+                    cur_pos.get_z() + hn.get_z() * push_dist,
+                ),
                 ground_limits,
                 ground_margin,
-            ) {
-                car_moved = true;
+            );
+            transform_val.set_position(pushed_pos);
+            adjusted = true;
+        }
+        adjusted
+    }
+
+    /// Wraps an angle in radians into `(-PI, PI]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Unwrapped angle in radians.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Shortest signed equivalent angle in `(-PI, PI]`.
+    #[inline]
+    #[must_use]
+    fn wrap_angle_rad(angle: f32) -> f32 {
+        let two_pi: f32 = 2.0 * PI;
+        let wrapped: f32 = (angle + PI).rem_euclid(two_pi) - PI;
+        if wrapped <= -PI {
+            wrapped + two_pi
+        } else {
+            wrapped
+        }
+    }
+
+    /// Returns the local mesh bounding box for `mesh_id`, falling back to a unit vehicle box.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Mesh identifier inside `World3D::mesh_library`.
+    ///
+    /// # Returns
+    ///
+    /// - `AxisAlignedBox3D` - Local mesh bounds.
+    #[must_use]
+    fn local_bounds_for_mesh(&self, mesh_id: usize) -> AxisAlignedBox3D {
+        self.get_mesh_library()
+            .get(mesh_id)
+            .and_then(|chain_item: &MeshLodChain| chain_item.get_levels().first())
+            .map(Mesh3D::get_bounds)
+            .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)))
+    }
+
+    /// Computes the true physical XZ contact point between a vehicle OBB and a static obstacle face so head-on wall impacts resolve cleanly at bumper center while angled hits and off-center corner clips preserve their exact rotational lever arm.
+    ///
+    /// # Arguments
+    ///
+    /// - `OrientedBox3D` - Colliding vehicle oriented bounding box.
+    /// - `Vec3` - Unit outward horizontal wall normal pointing from obstacle into vehicle.
+    /// - `AxisAlignedBox3D` - World-space bounding box of the colliding static obstacle.
+    /// - `Vec3` - Fallback triangle contact point.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Physical world-space contact point on the colliding bumper or corner.
+    #[must_use]
+    fn compute_static_contact_point(
+        obb: OrientedBox3D,
+        hn: Vec3,
+        obstacle_bounds: AxisAlignedBox3D,
+        fallback_contact: Vec3,
+    ) -> Vec3 {
+        let axes: [Vec3; 3] = obb.get_axes();
+        let half: Vec3 = obb.get_half_extents();
+        let center: Vec3 = obb.get_center();
+        let ux: f32 = axes[0].get_x() * half.get_x();
+        let uz: f32 = axes[0].get_z() * half.get_x();
+        let vx: f32 = axes[2].get_x() * half.get_z();
+        let vz: f32 = axes[2].get_z() * half.get_z();
+        let cx: f32 = center.get_x();
+        let cz: f32 = center.get_z();
+        let corners: [(f32, f32); 4] = [
+            (cx + ux + vx, cz + uz + vz),
+            (cx + ux - vx, cz + uz - vz),
+            (cx - ux + vx, cz - uz + vz),
+            (cx - ux - vx, cz - uz - vz),
+        ];
+        let bmin: Vec3 = obstacle_bounds.get_min();
+        let bmax: Vec3 = obstacle_bounds.get_max();
+        let pad: f32 = 0.15;
+        let in_obstacle: fn(f32, f32, Vec3, Vec3, f32) -> bool =
+            |px: f32, pz: f32, lo: Vec3, hi: Vec3, margin: f32| -> bool {
+                px >= lo.get_x() - margin
+                    && px <= hi.get_x() + margin
+                    && pz >= lo.get_z() - margin
+                    && pz <= hi.get_z() + margin
+            };
+        let mut best_in_proj: f32 = f32::NEG_INFINITY;
+        let mut any_in: bool = false;
+        let mut best_all_proj: f32 = f32::NEG_INFINITY;
+        for &(px, pz) in corners.iter() {
+            let proj: f32 = -(px * hn.get_x() + pz * hn.get_z());
+            if proj > best_all_proj {
+                best_all_proj = proj;
             }
-            if steer.abs() > 0.05 {
-                let steer_direction: f32 = if throttle < -0.05 { -1.0 } else { 1.0 };
-                let total_yaw: f32 = -steer * steer_direction * 1.85 * dt;
-                let rot_steps: usize = ((total_yaw.abs() / COLLISION_ROT_MAX_STEP_RAD).ceil()
-                    as usize)
-                    .clamp(1, COLLISION_ROT_MAX_SUBSTEPS);
-                let step_yaw: f32 = total_yaw / (rot_steps as f32);
-                for _ in 0..rot_steps {
-                    let mut rotated: Transform3D = transform_val;
-                    rotated.set_yaw_rad(transform_val.get_yaw_rad() + step_yaw);
-                    if let Some(rot_hit) =
-                        self.collides_with_obstacles(rotated, mesh_bounds, car_idx)
-                    {
-                        if rot_hit.get_penetration() <= COLLISION_ROT_MAX_PUSH_M {
-                            let mut pushed_rot: Transform3D = rotated;
-                            let _: bool = self.depenetrate_vehicle_horizontally(
-                                &mut pushed_rot,
-                                mesh_bounds,
-                                car_idx,
-                                ground_limits,
-                                ground_margin,
-                            );
-                            let shift_m: f32 = pushed_rot
-                                .get_position()
-                                .sub(rotated.get_position())
-                                .length();
-                            if shift_m <= COLLISION_ROT_MAX_PUSH_M
-                                && self
-                                    .collides_with_obstacles(pushed_rot, mesh_bounds, car_idx)
-                                    .is_none()
-                            {
-                                transform_val = pushed_rot;
-                                car_moved = true;
-                                continue;
-                            }
-                        }
-                        break;
-                    }
-                    transform_val = rotated;
-                    car_moved = true;
+            if in_obstacle(px, pz, bmin, bmax, pad) {
+                any_in = true;
+                if proj > best_in_proj {
+                    best_in_proj = proj;
                 }
             }
-            if throttle.abs() > 0.05 {
-                let fwd_x: f32 = -transform_val.get_yaw_rad().sin();
-                let fwd_z: f32 = -transform_val.get_yaw_rad().cos();
-                let total_disp: Vec3 = Vec3::new(fwd_x, 0.0, fwd_z).scale(24.0 * throttle * dt);
-                let oriented_box_now: OrientedBox3D = transform_val.to_oriented_box(mesh_bounds);
-                let min_half: f32 = oriented_box_now
-                    .get_half_extents()
-                    .get_x()
-                    .min(oriented_box_now.get_half_extents().get_z())
-                    .max(0.25);
-                let max_step_len: f32 = (min_half * 0.25).min(COLLISION_CCD_MAX_STEP_M);
-                let substeps: usize = ((total_disp.length() / max_step_len).ceil() as usize)
-                    .clamp(1, COLLISION_CCD_MAX_SUBSTEPS);
-                let step_delta: Vec3 = total_disp.scale(1.0 / (substeps as f32));
-                for _ in 0..substeps {
-                    let cur: Vec3 = transform_val.get_position();
-                    let next_pos: Vec3 = Self::clamp_horizontal_to_ground(
+        }
+        let target_proj: f32 = if any_in { best_in_proj } else { best_all_proj };
+        let mut sum_x: f32 = 0.0;
+        let mut sum_z: f32 = 0.0;
+        let mut cnt: f32 = 0.0;
+        for &(px, pz) in corners.iter() {
+            if any_in && !in_obstacle(px, pz, bmin, bmax, pad) {
+                continue;
+            }
+            let proj: f32 = -(px * hn.get_x() + pz * hn.get_z());
+            if proj >= target_proj - 0.16 {
+                sum_x += px;
+                sum_z += pz;
+                cnt += 1.0;
+            }
+        }
+        if cnt > 0.0 {
+            Vec3::new(sum_x / cnt, fallback_contact.get_y().max(0.45), sum_z / cnt)
+        } else {
+            fallback_contact
+        }
+    }
+
+    /// Applies a physically based rigid-body restitution, Coulomb wall-scrape friction, and off-center corner spin torque impulse against an immovable static wall.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Vehicle center position in world space.
+    /// - `&mut Vec3` - Mutable vehicle horizontal velocity updated in place.
+    /// - `&mut f32` - Mutable vehicle yaw angular velocity updated in place.
+    /// - `(f32, f32)` - `(inv_mass, inv_inertia_yaw)` rigid-body inertial properties.
+    /// - `Vec3` - Unit horizontal outward wall normal pointing into the vehicle.
+    /// - `Vec3` - World-space contact point on the colliding wall surface.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Positive normal impact approach speed in meters per second (`0.0` when separating).
+    fn apply_static_wall_impulse(
+        car_pos: Vec3,
+        vel: &mut Vec3,
+        yaw_rate: &mut f32,
+        inertia_pair: (f32, f32),
+        hn: Vec3,
+        contact_point: Vec3,
+    ) -> f32 {
+        let (inv_m, inv_i): (f32, f32) = inertia_pair;
+        let raw_rx: f32 = contact_point.get_x() - car_pos.get_x();
+        let raw_rz: f32 = contact_point.get_z() - car_pos.get_z();
+        let r_len: f32 = (raw_rx * raw_rx + raw_rz * raw_rz).sqrt();
+        let (rx, rz): (f32, f32) = if r_len > 2.6 {
+            let scale_r: f32 = 2.6 / r_len;
+            (raw_rx * scale_r, raw_rz * scale_r)
+        } else {
+            (raw_rx, raw_rz)
+        };
+        let v_pt_x: f32 = vel.get_x() + (*yaw_rate) * rz;
+        let v_pt_z: f32 = vel.get_z() - (*yaw_rate) * rx;
+        let v_n: f32 = v_pt_x * hn.get_x() + v_pt_z * hn.get_z();
+        if v_n >= 0.0 {
+            return 0.0;
+        }
+        let approach_speed: f32 = -v_n;
+        let restitution: f32 = if approach_speed > 1.2 {
+            COLLISION_WALL_RESTITUTION
+        } else {
+            0.0
+        };
+        let r_cross_n: f32 = rz * hn.get_x() - rx * hn.get_z();
+        let denom_n: f32 = inv_m + (r_cross_n * r_cross_n) * inv_i;
+        let j_n: f32 = (-(1.0 + restitution) * v_n / denom_n.max(1.0e-6)).max(0.0);
+        vel.set_x(vel.get_x() + hn.get_x() * j_n * inv_m);
+        vel.set_z(vel.get_z() + hn.get_z() * j_n * inv_m);
+        *yaw_rate = (*yaw_rate + r_cross_n * j_n * inv_i)
+            .clamp(-VEHICLE_MAX_YAW_RATE_RAD_S, VEHICLE_MAX_YAW_RATE_RAD_S);
+        let vt_x: f32 = v_pt_x - hn.get_x() * v_n;
+        let vt_z: f32 = v_pt_z - hn.get_z() * v_n;
+        let vt_len: f32 = (vt_x * vt_x + vt_z * vt_z).sqrt();
+        if vt_len > 1.0e-4 && j_n > 0.0 {
+            let tx: f32 = vt_x / vt_len;
+            let tz: f32 = vt_z / vt_len;
+            let r_cross_t: f32 = rz * tx - rx * tz;
+            let denom_t: f32 = inv_m + (r_cross_t * r_cross_t) * inv_i;
+            let max_jt: f32 = COLLISION_WALL_FRICTION * j_n;
+            let j_t: f32 = (-vt_len / denom_t.max(1.0e-6)).clamp(-max_jt, max_jt);
+            vel.set_x(vel.get_x() + tx * j_t * inv_m);
+            vel.set_z(vel.get_z() + tz * j_t * inv_m);
+            *yaw_rate = (*yaw_rate + r_cross_t * j_t * inv_i)
+                .clamp(-VEHICLE_MAX_YAW_RATE_RAD_S, VEHICLE_MAX_YAW_RATE_RAD_S);
+        }
+        approach_speed
+    }
+
+    /// Integrates a rigid-body vehicle over `sub_dt` with substepped continuous static-world collision detection, realistic bounce/scrape/spin impulses, and zero-penetration enforcement.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Transform3D` - Flat horizontal vehicle transform updated in place.
+    /// - `&mut Vec3` - Mutable horizontal vehicle velocity updated on wall impacts.
+    /// - `&mut f32` - Mutable yaw spin rate updated on off-center impacts.
+    /// - `(f32, f32)` - `(inv_mass, inv_inertia_yaw)` inertial properties.
+    /// - `(usize, AxisAlignedBox3D)` - `(vehicle_obj_idx, local_mesh_bounds)`.
+    /// - `VehicleCcdStepCtx3D` - Substep duration, optional playable ground bounds, and vehicle margin.
+    ///
+    /// # Returns
+    ///
+    /// - `(bool, f32, Vec3, Vec3)` - `(moved, peak_impact_mps, impact_contact, impact_normal)`.
+    fn step_rigid_vehicle_static_ccd(
+        &self,
+        tr: &mut Transform3D,
+        vel: &mut Vec3,
+        yaw_rate: &mut f32,
+        inertia_pair: (f32, f32),
+        vehicle_spec: (usize, AxisAlignedBox3D),
+        step_ctx: VehicleCcdStepCtx3D,
+    ) -> (bool, f32, Vec3, Vec3) {
+        let (vehicle_idx, mesh_bounds): (usize, AxisAlignedBox3D) = vehicle_spec;
+        let VehicleCcdStepCtx3D {
+            sub_dt,
+            ground_limits,
+            ground_margin,
+        } = step_ctx;
+        let mut moved: bool = self.depenetrate_vehicle_static_horizontally(
+            tr,
+            mesh_bounds,
+            vehicle_idx,
+            ground_limits,
+            ground_margin,
+        );
+        let mut peak_impact: f32 = 0.0;
+        let mut peak_contact: Vec3 = tr.get_position();
+        let mut peak_normal: Vec3 = Vec3::new(0.0, 0.0, 1.0);
+        let speed: f32 = (vel.get_x() * vel.get_x() + vel.get_z() * vel.get_z()).sqrt();
+        let linear_dist: f32 = speed * sub_dt;
+        let angular_dist: f32 = yaw_rate.abs() * sub_dt;
+        if linear_dist <= 1.0e-6 && angular_dist <= 1.0e-6 {
+            return (moved, peak_impact, peak_contact, peak_normal);
+        }
+        let obb_now: OrientedBox3D = tr.to_oriented_box(mesh_bounds);
+        let min_half: f32 = obb_now
+            .get_half_extents()
+            .get_x()
+            .min(obb_now.get_half_extents().get_z())
+            .max(0.25);
+        let max_lin_step: f32 = (min_half * 0.25).min(COLLISION_CCD_MAX_STEP_M);
+        let lin_steps: usize =
+            ((linear_dist / max_lin_step).ceil() as usize).clamp(1, COLLISION_CCD_MAX_SUBSTEPS);
+        let rot_steps: usize = ((angular_dist / COLLISION_ROT_MAX_STEP_RAD).ceil() as usize)
+            .clamp(1, COLLISION_ROT_MAX_SUBSTEPS);
+        let substeps: usize = lin_steps.max(rot_steps);
+        let step_dt: f32 = sub_dt / (substeps as f32);
+        for _ in 0..substeps {
+            let d_yaw: f32 = (*yaw_rate) * step_dt;
+            if d_yaw.abs() > 1.0e-6 {
+                let mut rotated: Transform3D = *tr;
+                rotated.set_yaw_rad(tr.get_yaw_rad() + d_yaw);
+                if let Some(rot_hit) = self.mesh_oriented_box_static_collision(
+                    rotated.to_oriented_box(mesh_bounds),
+                    Some(vehicle_idx),
+                ) {
+                    if rot_hit.get_penetration() <= COLLISION_ROT_MAX_PUSH_M {
+                        let mut pushed_rot: Transform3D = rotated;
+                        let _: bool = self.depenetrate_vehicle_static_horizontally(
+                            &mut pushed_rot,
+                            mesh_bounds,
+                            vehicle_idx,
+                            ground_limits,
+                            ground_margin,
+                        );
+                        let shift_m: f32 = pushed_rot
+                            .get_position()
+                            .sub(rotated.get_position())
+                            .length();
+                        if shift_m <= COLLISION_ROT_MAX_PUSH_M
+                            && self
+                                .mesh_oriented_box_static_collision(
+                                    pushed_rot.to_oriented_box(mesh_bounds),
+                                    Some(vehicle_idx),
+                                )
+                                .is_none()
+                        {
+                            *tr = pushed_rot;
+                            moved = true;
+                        } else {
+                            *yaw_rate *= -0.2;
+                        }
+                    } else {
+                        *yaw_rate *= -0.2;
+                    }
+                } else {
+                    *tr = rotated;
+                    moved = true;
+                }
+            }
+            let step_dx: f32 = vel.get_x() * step_dt;
+            let step_dz: f32 = vel.get_z() * step_dt;
+            if step_dx * step_dx + step_dz * step_dz <= 1.0e-12 {
+                continue;
+            }
+            let cur_pos: Vec3 = tr.get_position();
+            let raw_next: Vec3 = Vec3::new(
+                cur_pos.get_x() + step_dx,
+                cur_pos.get_y(),
+                cur_pos.get_z() + step_dz,
+            );
+            let next_pos: Vec3 =
+                Self::clamp_horizontal_to_ground(raw_next, ground_limits, ground_margin);
+            if (next_pos.get_x() - raw_next.get_x()).abs() > 1.0e-4 {
+                vel.set_x(-vel.get_x() * COLLISION_WALL_RESTITUTION);
+            }
+            if (next_pos.get_z() - raw_next.get_z()).abs() > 1.0e-4 {
+                vel.set_z(-vel.get_z() * COLLISION_WALL_RESTITUTION);
+            }
+            let mut cand: Transform3D = *tr;
+            cand.set_position(next_pos);
+            if let Some(hit) = self.mesh_oriented_box_static_collision(
+                cand.to_oriented_box(mesh_bounds),
+                Some(vehicle_idx),
+            ) {
+                let raw_hn: Vec3 =
+                    Vec3::new(hit.get_normal().get_x(), 0.0, hit.get_normal().get_z());
+                let hn: Vec3 = if raw_hn.length_sq() > 1.0e-4 {
+                    raw_hn.normalize()
+                } else {
+                    self.horizontal_collision_normal(
+                        cand.to_oriented_box(mesh_bounds),
+                        hit.get_object_index(),
+                    )
+                };
+                if hn.length_sq() > 1.0e-6 {
+                    let obs_bounds: AxisAlignedBox3D = self
+                        .get_objects()
+                        .get(hit.get_object_index())
+                        .map(SceneObject3D::get_world_bounds)
+                        .unwrap_or_else(|| {
+                            AxisAlignedBox3D::new(
+                                hit.get_contact_point().sub(Vec3::splat(0.5)),
+                                hit.get_contact_point().add(Vec3::splat(0.5)),
+                            )
+                        });
+                    let phys_contact: Vec3 = Self::compute_static_contact_point(
+                        cand.to_oriented_box(mesh_bounds),
+                        hn,
+                        obs_bounds,
+                        hit.get_contact_point(),
+                    );
+                    let impact_v: f32 = Self::apply_static_wall_impulse(
+                        cur_pos,
+                        vel,
+                        yaw_rate,
+                        inertia_pair,
+                        hn,
+                        phys_contact,
+                    );
+                    if impact_v > peak_impact {
+                        peak_impact = impact_v;
+                        peak_contact = phys_contact;
+                        peak_normal = hn;
+                    }
+                    let slide_dx: f32 = vel.get_x() * step_dt;
+                    let slide_dz: f32 = vel.get_z() * step_dt;
+                    let push_eps: f32 = COLLISION_MTV_PUSH_EPS;
+                    let slide_pos: Vec3 = Self::clamp_horizontal_to_ground(
                         Vec3::new(
-                            cur.get_x() + step_delta.get_x(),
-                            cur.get_y(),
-                            cur.get_z() + step_delta.get_z(),
+                            cur_pos.get_x() + slide_dx + hn.get_x() * push_eps,
+                            cur_pos.get_y(),
+                            cur_pos.get_z() + slide_dz + hn.get_z() * push_eps,
                         ),
                         ground_limits,
                         ground_margin,
                     );
-                    let mut cand: Transform3D = transform_val;
-                    cand.set_position(next_pos);
-                    if let Some(hit) = self.collides_with_obstacles(cand, mesh_bounds, car_idx) {
-                        let raw_hn: Vec3 =
-                            Vec3::new(hit.get_normal().get_x(), 0.0, hit.get_normal().get_z());
-                        let hn: Vec3 = if raw_hn.length_sq() > 1.0e-4 {
-                            raw_hn.normalize()
+                    let mut slide_tr: Transform3D = *tr;
+                    slide_tr.set_position(slide_pos);
+                    if self
+                        .mesh_oriented_box_static_collision(
+                            slide_tr.to_oriented_box(mesh_bounds),
+                            Some(vehicle_idx),
+                        )
+                        .is_none()
+                    {
+                        *tr = slide_tr;
+                        moved = true;
+                        continue;
+                    }
+                }
+                break;
+            }
+            *tr = cand;
+            moved = true;
+        }
+        if self.depenetrate_vehicle_static_horizontally(
+            tr,
+            mesh_bounds,
+            vehicle_idx,
+            ground_limits,
+            ground_margin,
+        ) {
+            moved = true;
+        }
+        (moved, peak_impact, peak_contact, peak_normal)
+    }
+
+    /// Emits bright metallic collision sparks via `World3D::niagara` at a rigid-body impact point.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - World-space contact point.
+    /// - `Vec3` - Outward impact normal.
+    /// - `f32` - Normalized impact intensity in `[0.0, 1.0]`.
+    fn emit_collision_sparks(&mut self, contact: Vec3, normal: Vec3, intensity: f32) {
+        if self.get_niagara().get_active_count() >= 56 {
+            return;
+        }
+        let burst: usize = ((3.0 + intensity * 6.0).round() as usize).clamp(2, 9);
+        let mut cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
+        cfg.set_origin(Vec3::new(
+            contact.get_x(),
+            contact.get_y().max(0.45),
+            contact.get_z(),
+        ));
+        cfg.set_base_velocity(normal.scale(4.5 + intensity * 7.5).add(Vec3::new(
+            0.0,
+            2.8 + intensity * 2.5,
+            0.0,
+        )));
+        cfg.set_velocity_spread(3.8 + intensity * 2.5);
+        cfg.set_start_color(Color::rgba(255, 232, 130, 255));
+        cfg.set_end_color(Color::rgba(255, 92, 24, 90));
+        cfg.set_start_size_m(0.12);
+        cfg.set_end_size_m(0.03);
+        cfg.set_min_lifetime(0.22);
+        cfg.set_max_lifetime(0.55);
+        cfg.set_emissive_boost(2.6);
+        self.get_mut_niagara().emit_burst(burst, &cfg);
+    }
+
+    /// Emits dual rear-wheel tire smoke puffs via `World3D::niagara` while powersliding.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Player vehicle world position.
+    /// - `Vec3` - Unit forward heading vector.
+    /// - `Vec3` - Unit right lateral vector.
+    /// - `f32` - Absolute slip angle in radians.
+    fn emit_drift_smoke(
+        &mut self,
+        car_origin: Vec3,
+        car_fwd: Vec3,
+        car_right: Vec3,
+        slip_abs: f32,
+    ) {
+        if self.get_niagara().get_active_count() >= 48 {
+            return;
+        }
+        let intensity: f32 = ((slip_abs - 0.10) / 0.50).clamp(0.25, 1.0);
+        let rear_center: Vec3 = car_origin
+            .sub(car_fwd.scale(1.85))
+            .add(Vec3::new(0.0, 0.22, 0.0));
+        for side in [-0.88_f32, 0.88_f32] {
+            let wheel_pos: Vec3 = rear_center.add(car_right.scale(side));
+            let mut smoke_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
+            smoke_cfg.set_origin(wheel_pos);
+            smoke_cfg.set_base_velocity(car_fwd.scale(-2.4).add(Vec3::new(
+                0.0,
+                0.85 + intensity * 0.5,
+                0.0,
+            )));
+            smoke_cfg.set_velocity_spread(1.25);
+            smoke_cfg.set_start_color(Color::rgba(226, 232, 240, 175));
+            smoke_cfg.set_end_color(Color::rgba(148, 163, 184, 30));
+            smoke_cfg.set_start_size_m(0.22 + intensity * 0.12);
+            smoke_cfg.set_end_size_m(0.52 + intensity * 0.18);
+            smoke_cfg.set_min_lifetime(0.35);
+            smoke_cfg.set_max_lifetime(0.75);
+            smoke_cfg.set_emissive_boost(0.35);
+            self.get_mut_niagara().emit_burst(1, &smoke_cfg);
+        }
+    }
+
+    /// Emits luminous dual exhaust nitro boost flames via `World3D::niagara`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Player vehicle world position.
+    /// - `Vec3` - Unit forward heading vector.
+    /// - `Vec3` - Unit right lateral vector.
+    fn emit_boost_flame(&mut self, car_origin: Vec3, car_fwd: Vec3, car_right: Vec3) {
+        if self.get_niagara().get_active_count() >= 52 {
+            return;
+        }
+        let exhaust_center: Vec3 = car_origin
+            .sub(car_fwd.scale(2.35))
+            .add(Vec3::new(0.0, 0.44, 0.0));
+        for side in [-0.46_f32, 0.46_f32] {
+            let pipe_pos: Vec3 = exhaust_center.add(car_right.scale(side));
+            let mut flame_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
+            flame_cfg.set_origin(pipe_pos);
+            flame_cfg.set_base_velocity(car_fwd.scale(-10.5).add(Vec3::new(0.0, 0.65, 0.0)));
+            flame_cfg.set_velocity_spread(1.1);
+            flame_cfg.set_start_color(Color::rgba(120, 225, 255, 245));
+            flame_cfg.set_end_color(Color::rgba(255, 118, 28, 70));
+            flame_cfg.set_start_size_m(0.18);
+            flame_cfg.set_end_size_m(0.05);
+            flame_cfg.set_min_lifetime(0.14);
+            flame_cfg.set_max_lifetime(0.30);
+            flame_cfg.set_emissive_boost(2.8);
+            self.get_mut_niagara().emit_burst(1, &flame_cfg);
+        }
+    }
+
+    /// Measures the closest slower or stationary dynamic vehicle directly ahead of `npc_idx` along its forward lane corridor for cautious AI braking.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Querying NPC scene object index.
+    /// - `Vec3` - NPC world center position.
+    /// - `Vec3` - Unit forward direction of the NPC.
+    /// - `Vec3` - Unit right vector of the NPC.
+    /// - `f32` - Current forward speed of the NPC in meters per second.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f32>` - Forward center-to-center distance in meters to the closest blocking vehicle ahead within `16.0m`.
+    #[must_use]
+    fn npc_forward_blocking_gap(
+        &self,
+        npc_idx: usize,
+        pos: Vec3,
+        fwd: Vec3,
+        right: Vec3,
+        npc_fwd_speed: f32,
+    ) -> Option<f32> {
+        let mut closest: Option<f32> = None;
+        let objects: &[SceneObject3D] = self.get_objects().as_slice();
+        let player_opt: Option<usize> = self.vehicle_index();
+        let player_vel: Vec3 = self.player_velocity();
+        let Self {
+            traffic_vehicles, ..
+        } = self;
+        for (other_idx, other_obj) in objects.iter().enumerate() {
+            let other_solid: bool =
+                other_obj.get_solid_collider() || other_obj.get_ray_trace_caster();
+            if other_idx == npc_idx || !other_obj.get_is_dynamic() || !other_solid {
+                continue;
+            }
+            let other_pos: Vec3 = other_obj.get_transform().get_position();
+            let diff: Vec3 = Vec3::new(
+                other_pos.get_x() - pos.get_x(),
+                0.0,
+                other_pos.get_z() - pos.get_z(),
+            );
+            let fwd_d: f32 = diff.dot(fwd);
+            if fwd_d <= 0.5 || fwd_d >= 16.0 {
+                continue;
+            }
+            let lat_d: f32 = diff.dot(right).abs();
+            if lat_d > 2.75 {
+                continue;
+            }
+            let other_vel: Vec3 = if player_opt == Some(other_idx) {
+                player_vel
+            } else {
+                traffic_vehicles
+                    .iter()
+                    .find(|n: &&NpcVehicle3D| n.get_object_index() == other_idx)
+                    .map(NpcVehicle3D::get_vel)
+                    .unwrap_or_else(Vec3::zero)
+            };
+            let other_fwd_speed: f32 = other_vel.dot(fwd);
+            if other_fwd_speed < npc_fwd_speed - 0.5 || other_fwd_speed.abs() < 1.5 {
+                closest = Some(closest.map(|prev: f32| prev.min(fwd_d)).unwrap_or(fwd_d));
+            }
+        }
+        closest
+    }
+
+    /// Resolves all dynamic vehicle-vs-vehicle rigid-body OBB SAT collisions (Player-vs-NPC and NPC-vs-NPC) with positional separation, momentum transfer, spin torque, off-road knockback, and collision sparks.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<(f32, f32, f32, f32)>` - Optional playable horizontal ground bounds.
+    ///
+    /// # Returns
+    ///
+    /// - `(bool, f32, Vec3, Vec3)` - `(any_moved, player_impact_mps, impact_contact, impact_normal)`.
+    fn resolve_dynamic_vehicle_collisions(
+        &mut self,
+        ground_limits: Option<(f32, f32, f32, f32)>,
+    ) -> (bool, f32, Vec3, Vec3) {
+        let player_opt: Option<usize> = self.vehicle_index();
+        let npc_count: usize = self.traffic_vehicle_count();
+        let total_bodies: usize = npc_count + usize::from(player_opt.is_some());
+        if total_bodies < 2 {
+            return (false, 0.0, Vec3::zero(), Vec3::new(0.0, 0.0, 1.0));
+        }
+        let mut any_moved: bool = false;
+        let mut player_peak_impact: f32 = 0.0;
+        let mut player_peak_contact: Vec3 = Vec3::zero();
+        let mut player_peak_normal: Vec3 = Vec3::new(0.0, 0.0, 1.0);
+        let player_offset: usize = usize::from(player_opt.is_some());
+        for _ in 0..2_usize {
+            for idx_a in 0..total_bodies {
+                for idx_b in (idx_a + 1)..total_bodies {
+                    let is_a_player: bool = player_opt.is_some() && idx_a == 0;
+                    let obj_a: usize = if is_a_player {
+                        match player_opt {
+                            Some(p_idx) => p_idx,
+                            None => continue,
+                        }
+                    } else {
+                        match self.traffic_vehicle_object_index(idx_a - player_offset) {
+                            Some(n_idx) => n_idx,
+                            None => continue,
+                        }
+                    };
+                    let npc_slot_b: usize = idx_b - player_offset;
+                    let Some(obj_b) = self.traffic_vehicle_object_index(npc_slot_b) else {
+                        continue;
+                    };
+                    let Some((mut tr_a, mesh_a)) = self
+                        .get_objects()
+                        .get(obj_a)
+                        .map(|o: &SceneObject3D| (o.get_transform(), o.get_mesh_id()))
+                    else {
+                        continue;
+                    };
+                    let Some((mut tr_b, mesh_b)) = self
+                        .get_objects()
+                        .get(obj_b)
+                        .map(|o: &SceneObject3D| (o.get_transform(), o.get_mesh_id()))
+                    else {
+                        continue;
+                    };
+                    let bounds_a: AxisAlignedBox3D = self.local_bounds_for_mesh(mesh_a);
+                    let bounds_b: AxisAlignedBox3D = self.local_bounds_for_mesh(mesh_b);
+                    let obb_a: OrientedBox3D = tr_a.to_oriented_box(bounds_a);
+                    let obb_b: OrientedBox3D = tr_b.to_oriented_box(bounds_b);
+                    let Some((normal_ba, pen, contact)) = obb_a.intersect_oriented_box_xz(&obb_b)
+                    else {
+                        continue;
+                    };
+                    let (mut vel_a, mut omega_a, mass_a, inv_i_a): (Vec3, f32, f32, f32) =
+                        if is_a_player {
+                            (
+                                self.player_velocity(),
+                                self.player_yaw_rate(),
+                                VEHICLE_PLAYER_MASS_KG,
+                                1.0 / VEHICLE_PLAYER_INERTIA_YAW,
+                            )
                         } else {
-                            self.horizontal_collision_normal(
-                                cand.to_oriented_box(mesh_bounds),
-                                hit.get_object_index(),
+                            let Self {
+                                traffic_vehicles, ..
+                            } = self;
+                            let npc_a: NpcVehicle3D = traffic_vehicles[idx_a - player_offset];
+                            (
+                                npc_a.get_vel(),
+                                npc_a.get_yaw_rate(),
+                                npc_a.get_mass(),
+                                1.0 / VEHICLE_NPC_INERTIA_YAW,
                             )
                         };
-                        if hn.length_sq() > 1.0e-6 {
-                            let into: f32 = step_delta.dot(hn);
-                            let slide_delta: Vec3 = if into < 0.0 {
-                                step_delta.sub(hn.scale(into))
-                            } else {
-                                Vec3::zero()
-                            };
-                            if slide_delta.length_sq() > 1.0e-8 {
-                                let slide_pos: Vec3 = Self::clamp_horizontal_to_ground(
-                                    Vec3::new(
-                                        cur.get_x() + slide_delta.get_x(),
-                                        cur.get_y(),
-                                        cur.get_z() + slide_delta.get_z(),
-                                    ),
-                                    ground_limits,
-                                    ground_margin,
-                                );
-                                let mut slide_tr: Transform3D = transform_val;
-                                slide_tr.set_position(slide_pos);
-                                if self
-                                    .collides_with_obstacles(slide_tr, mesh_bounds, car_idx)
-                                    .is_none()
-                                {
-                                    transform_val = slide_tr;
-                                    car_moved = true;
-                                    continue;
-                                }
-                            }
-                        }
-                        break;
+                    let (mut vel_b, mut omega_b, mass_b, inv_i_b): (Vec3, f32, f32, f32) = {
+                        let Self {
+                            traffic_vehicles, ..
+                        } = self;
+                        let npc_b: NpcVehicle3D = traffic_vehicles[npc_slot_b];
+                        (
+                            npc_b.get_vel(),
+                            npc_b.get_yaw_rate(),
+                            npc_b.get_mass(),
+                            1.0 / VEHICLE_NPC_INERTIA_YAW,
+                        )
+                    };
+                    let inv_m_a: f32 = 1.0 / mass_a.max(100.0);
+                    let inv_m_b: f32 = 1.0 / mass_b.max(100.0);
+                    let inv_m_sum: f32 = inv_m_a + inv_m_b;
+                    let total_push: f32 = pen + COLLISION_MTV_PUSH_EPS;
+                    let share_a: f32 = total_push * (inv_m_a / inv_m_sum);
+                    let share_b: f32 = total_push * (inv_m_b / inv_m_sum);
+                    let margin_a: f32 = obb_a
+                        .get_half_extents()
+                        .get_x()
+                        .max(obb_a.get_half_extents().get_z());
+                    let margin_b: f32 = obb_b
+                        .get_half_extents()
+                        .get_x()
+                        .max(obb_b.get_half_extents().get_z());
+                    let cand_pos_a: Vec3 = Self::clamp_horizontal_to_ground(
+                        tr_a.get_position().add(normal_ba.scale(share_a)),
+                        ground_limits,
+                        margin_a,
+                    );
+                    let cand_pos_b: Vec3 = Self::clamp_horizontal_to_ground(
+                        tr_b.get_position().sub(normal_ba.scale(share_b)),
+                        ground_limits,
+                        margin_b,
+                    );
+                    let mut cand_tr_a: Transform3D = tr_a;
+                    cand_tr_a.set_position(cand_pos_a);
+                    let mut cand_tr_b: Transform3D = tr_b;
+                    cand_tr_b.set_position(cand_pos_b);
+                    let a_static_ok: bool = self
+                        .mesh_oriented_box_static_collision(
+                            cand_tr_a.to_oriented_box(bounds_a),
+                            Some(obj_a),
+                        )
+                        .is_none();
+                    let b_static_ok: bool = self
+                        .mesh_oriented_box_static_collision(
+                            cand_tr_b.to_oriented_box(bounds_b),
+                            Some(obj_b),
+                        )
+                        .is_none();
+                    if a_static_ok && b_static_ok {
+                        tr_a = cand_tr_a;
+                        tr_b = cand_tr_b;
+                    } else if b_static_ok {
+                        let full_b: Vec3 = Self::clamp_horizontal_to_ground(
+                            tr_b.get_position().sub(normal_ba.scale(total_push)),
+                            ground_limits,
+                            margin_b,
+                        );
+                        tr_b.set_position(full_b);
+                    } else if a_static_ok {
+                        let full_a: Vec3 = Self::clamp_horizontal_to_ground(
+                            tr_a.get_position().add(normal_ba.scale(total_push)),
+                            ground_limits,
+                            margin_a,
+                        );
+                        tr_a.set_position(full_a);
                     } else {
-                        transform_val = cand;
-                        car_moved = true;
+                        tr_a = cand_tr_a;
+                        tr_b = cand_tr_b;
+                        let _: bool = self.depenetrate_vehicle_static_horizontally(
+                            &mut tr_a,
+                            bounds_a,
+                            obj_a,
+                            ground_limits,
+                            margin_a,
+                        );
+                        let _: bool = self.depenetrate_vehicle_static_horizontally(
+                            &mut tr_b,
+                            bounds_b,
+                            obj_b,
+                            ground_limits,
+                            margin_b,
+                        );
+                    }
+                    let pos_a: Vec3 = tr_a.get_position();
+                    let pos_b: Vec3 = tr_b.get_position();
+                    let ra_x: f32 = (contact.get_x() - pos_a.get_x()).clamp(-2.6, 2.6);
+                    let ra_z: f32 = (contact.get_z() - pos_a.get_z()).clamp(-2.6, 2.6);
+                    let rb_x: f32 = (contact.get_x() - pos_b.get_x()).clamp(-2.6, 2.6);
+                    let rb_z: f32 = (contact.get_z() - pos_b.get_z()).clamp(-2.6, 2.6);
+                    let va_pt_x: f32 = vel_a.get_x() + omega_a * ra_z;
+                    let va_pt_z: f32 = vel_a.get_z() - omega_a * ra_x;
+                    let vb_pt_x: f32 = vel_b.get_x() + omega_b * rb_z;
+                    let vb_pt_z: f32 = vel_b.get_z() - omega_b * rb_x;
+                    let vrel_x: f32 = va_pt_x - vb_pt_x;
+                    let vrel_z: f32 = va_pt_z - vb_pt_z;
+                    let vrel_n: f32 = vrel_x * normal_ba.get_x() + vrel_z * normal_ba.get_z();
+                    let mut impact_dv_a: f32 = 0.0;
+                    let mut impact_dv_b: f32 = 0.0;
+                    if vrel_n < 0.0 {
+                        let ra_cross_n: f32 = ra_z * normal_ba.get_x() - ra_x * normal_ba.get_z();
+                        let rb_cross_n: f32 = rb_z * normal_ba.get_x() - rb_x * normal_ba.get_z();
+                        let denom_n: f32 = inv_m_a
+                            + inv_m_b
+                            + (ra_cross_n * ra_cross_n) * inv_i_a
+                            + (rb_cross_n * rb_cross_n) * inv_i_b;
+                        let restitution: f32 = if -vrel_n > 1.5 {
+                            COLLISION_CAR_RESTITUTION
+                        } else {
+                            0.05
+                        };
+                        let j_n: f32 =
+                            (-(1.0 + restitution) * vrel_n / denom_n.max(1.0e-6)).max(0.0);
+                        vel_a.set_x(vel_a.get_x() + normal_ba.get_x() * j_n * inv_m_a);
+                        vel_a.set_z(vel_a.get_z() + normal_ba.get_z() * j_n * inv_m_a);
+                        omega_a = (omega_a + ra_cross_n * j_n * inv_i_a)
+                            .clamp(-VEHICLE_MAX_YAW_RATE_RAD_S, VEHICLE_MAX_YAW_RATE_RAD_S);
+                        vel_b.set_x(vel_b.get_x() - normal_ba.get_x() * j_n * inv_m_b);
+                        vel_b.set_z(vel_b.get_z() - normal_ba.get_z() * j_n * inv_m_b);
+                        omega_b = (omega_b - rb_cross_n * j_n * inv_i_b)
+                            .clamp(-VEHICLE_MAX_YAW_RATE_RAD_S, VEHICLE_MAX_YAW_RATE_RAD_S);
+                        impact_dv_a = j_n * inv_m_a;
+                        impact_dv_b = j_n * inv_m_b;
+                        let vt_x: f32 = vrel_x - normal_ba.get_x() * vrel_n;
+                        let vt_z: f32 = vrel_z - normal_ba.get_z() * vrel_n;
+                        let vt_len: f32 = (vt_x * vt_x + vt_z * vt_z).sqrt();
+                        if vt_len > 1.0e-4 && j_n > 0.0 {
+                            let tx: f32 = vt_x / vt_len;
+                            let tz: f32 = vt_z / vt_len;
+                            let ra_cross_t: f32 = ra_z * tx - ra_x * tz;
+                            let rb_cross_t: f32 = rb_z * tx - rb_x * tz;
+                            let denom_t: f32 = inv_m_a
+                                + inv_m_b
+                                + (ra_cross_t * ra_cross_t) * inv_i_a
+                                + (rb_cross_t * rb_cross_t) * inv_i_b;
+                            let max_jt: f32 = COLLISION_CAR_FRICTION * j_n;
+                            let j_t: f32 = (-vt_len / denom_t.max(1.0e-6)).clamp(-max_jt, max_jt);
+                            vel_a.set_x(vel_a.get_x() + tx * j_t * inv_m_a);
+                            vel_a.set_z(vel_a.get_z() + tz * j_t * inv_m_a);
+                            omega_a = (omega_a + ra_cross_t * j_t * inv_i_a)
+                                .clamp(-VEHICLE_MAX_YAW_RATE_RAD_S, VEHICLE_MAX_YAW_RATE_RAD_S);
+                            vel_b.set_x(vel_b.get_x() - tx * j_t * inv_m_b);
+                            vel_b.set_z(vel_b.get_z() - tz * j_t * inv_m_b);
+                            omega_b = (omega_b - rb_cross_t * j_t * inv_i_b)
+                                .clamp(-VEHICLE_MAX_YAW_RATE_RAD_S, VEHICLE_MAX_YAW_RATE_RAD_S);
+                        }
+                        let closing: f32 = -vrel_n;
+                        if is_a_player && closing > player_peak_impact {
+                            player_peak_impact = closing;
+                            player_peak_contact = contact;
+                            player_peak_normal = normal_ba;
+                        }
+                        if closing > 2.5 {
+                            let spark_int: f32 = ((closing - 2.0) / 24.0).clamp(0.15, 1.0);
+                            self.emit_collision_sparks(contact, normal_ba, spark_int);
+                        }
+                    }
+                    let wb_a: AxisAlignedBox3D = tr_a.transform_bounds(bounds_a);
+                    let wb_b: AxisAlignedBox3D = tr_b.transform_bounds(bounds_b);
+                    if let Some(o_a) = self.get_mut_objects().get_mut(obj_a) {
+                        o_a.set_transform(tr_a);
+                        o_a.set_world_bounds(wb_a);
+                    }
+                    if let Some(o_b) = self.get_mut_objects().get_mut(obj_b) {
+                        o_b.set_transform(tr_b);
+                        o_b.set_world_bounds(wb_b);
+                    }
+                    if is_a_player {
+                        let Self { player_physics, .. } = self;
+                        player_physics.set_vel(vel_a);
+                        player_physics.set_yaw_rate(omega_a);
+                    } else {
+                        let slot_a: usize = idx_a - player_offset;
+                        let Self {
+                            traffic_vehicles, ..
+                        } = self;
+                        let npc_a: &mut NpcVehicle3D = &mut traffic_vehicles[slot_a];
+                        npc_a.set_vel(vel_a);
+                        npc_a.set_yaw_rate(omega_a);
+                        if impact_dv_a > 1.5 {
+                            let rec_s: f32 = (1.4 + impact_dv_a * 0.08).clamp(1.2, 2.8);
+                            npc_a.set_recovery_timer(npc_a.get_recovery_timer().max(rec_s));
+                            npc_a.set_free_roam_mode(true);
+                        }
+                    }
+                    {
+                        let Self {
+                            traffic_vehicles, ..
+                        } = self;
+                        let npc_b: &mut NpcVehicle3D = &mut traffic_vehicles[npc_slot_b];
+                        npc_b.set_vel(vel_b);
+                        npc_b.set_yaw_rate(omega_b);
+                        if impact_dv_b > 1.5 {
+                            let rec_s: f32 = (1.4 + impact_dv_b * 0.08).clamp(1.2, 2.8);
+                            npc_b.set_recovery_timer(npc_b.get_recovery_timer().max(rec_s));
+                            npc_b.set_free_roam_mode(true);
+                        }
+                    }
+                    any_moved = true;
+                }
+            }
+        }
+        (
+            any_moved,
+            player_peak_impact,
+            player_peak_contact,
+            player_peak_normal,
+        )
+    }
+
+    /// Advances drivable vehicle chassis dynamics (`Shift` boost, `Space` drift, Ackermann reverse), dynamic rigid-body NPC traffic, 2-body OBB SAT collisions, raycast chase camera, Niagara particles, and animations.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Delta time in seconds.
+    /// - `&InputState` - Real-time polled keyboard/pointer input.
+    /// - `&ActionMap` - Action bindings for WASD/Arrows, Boost, and Drift controls.
+    pub fn step_simulation(&mut self, dt: f32, input: &InputState, actions: &ActionMap) {
+        if dt <= 0.0 || !dt.is_finite() {
+            return;
+        }
+        self.set_world_time_secs(self.get_world_time_secs() + dt);
+        let kb_steer: f32 = if actions.is_active(GameAction::MoveRight, input) {
+            1.0
+        } else {
+            0.0
+        } - if actions.is_active(GameAction::MoveLeft, input) {
+            1.0
+        } else {
+            0.0
+        };
+        let kb_throttle: f32 = if actions.is_active(GameAction::MoveUp, input) {
+            1.0
+        } else {
+            0.0
+        } - if actions.is_active(GameAction::MoveDown, input) {
+            1.0
+        } else {
+            0.0
+        };
+        let v_stick: Point = input.get_virtual_axis();
+        let steer: f32 = (kb_steer + v_stick.get_x()).clamp(-1.0, 1.0);
+        let throttle: f32 = (kb_throttle - v_stick.get_y()).clamp(-1.0, 1.0);
+        let boost_pressed: bool = actions.is_active(GameAction::Boost, input)
+            || input.get_modifiers().get_shift()
+            || input.get_virtual_boost();
+        let drift_pressed: bool = actions.is_active(GameAction::Drift, input)
+            || input.is_key_down(KeyCode::Space)
+            || input.get_virtual_drift();
+        let mut any_dynamic_moved: bool = false;
+        let mut any_static_moved: bool = false;
+        let ground_limits: Option<(f32, f32, f32, f32)> = self.ground_play_bounds();
+        let car_opt: Option<usize> = self.vehicle_index();
+        let sim_substeps: usize = ((dt / 0.02).ceil() as usize).clamp(1, 6);
+        let sub_dt: f32 = dt / (sim_substeps as f32);
+        let mut player_moved_any: bool = false;
+        for _ in 0..sim_substeps {
+            if let Some(car_idx) = car_opt
+                && let Some((cur_tr, mesh_id, car_is_dynamic)) =
+                    self.get_objects().get(car_idx).map(|car: &SceneObject3D| {
+                        (car.get_transform(), car.get_mesh_id(), car.get_is_dynamic())
+                    })
+            {
+                let mesh_bounds: AxisAlignedBox3D = self.local_bounds_for_mesh(mesh_id);
+                let mut phys: PlayerVehiclePhysics3D = {
+                    let Self { player_physics, .. } = self;
+                    *player_physics
+                };
+                let mut flat_tr: Transform3D = Transform3D::new(
+                    Vec3::new(
+                        cur_tr.get_position().get_x(),
+                        0.0,
+                        cur_tr.get_position().get_z(),
+                    ),
+                    cur_tr.get_yaw_rad(),
+                    cur_tr.get_scale(),
+                );
+                let flat_obb: OrientedBox3D = flat_tr.to_oriented_box(mesh_bounds);
+                let ground_margin: f32 = flat_obb
+                    .get_half_extents()
+                    .get_x()
+                    .max(flat_obb.get_half_extents().get_z());
+                let yaw_now: f32 = flat_tr.get_yaw_rad();
+                let fwd: Vec3 = Vec3::new(-yaw_now.sin(), 0.0, -yaw_now.cos());
+                let right: Vec3 = Vec3::new(yaw_now.cos(), 0.0, -yaw_now.sin());
+                let mut vel: Vec3 = phys.get_vel();
+                let mut v_fwd: f32 = vel.dot(fwd);
+                let mut v_lat: f32 = vel.dot(right);
+                let speed_now: f32 = (v_fwd * v_fwd + v_lat * v_lat).sqrt();
+                let was_boosting: bool = phys.get_boost_active();
+                let mut boost_charge: f32 = phys.get_boost_charge();
+                let can_boost: bool = if was_boosting {
+                    boost_charge > 0.0
+                } else {
+                    boost_charge >= VEHICLE_BOOST_MIN_REIGNITE
+                };
+                let boost_active: bool = boost_pressed && can_boost && throttle >= -0.05;
+                let was_drifting: bool = phys.get_drift_active();
+                let drift_active: bool = drift_pressed
+                    && speed_now > VEHICLE_DRIFT_MIN_SPEED_MPS
+                    && v_fwd > VEHICLE_DRIFT_MIN_FWD_MPS;
+                if boost_active {
+                    boost_charge = (boost_charge - VEHICLE_BOOST_DRAIN_PER_SEC * sub_dt).max(0.0);
+                } else {
+                    let regen_rate: f32 = if drift_active {
+                        VEHICLE_BOOST_DRIFT_REGEN_PER_SEC
+                    } else {
+                        VEHICLE_BOOST_REGEN_PER_SEC
+                    };
+                    boost_charge = (boost_charge + regen_rate * sub_dt).min(1.0);
+                }
+                let mut drift_duration: f32 = phys.get_drift_duration();
+                let mut drift_peak_slip: f32 = phys.get_drift_peak_slip();
+                let mut exit_kick_triggered: bool = false;
+                if drift_active {
+                    drift_duration += sub_dt;
+                } else if was_drifting {
+                    if drift_duration >= VEHICLE_DRIFT_EXIT_MIN_SECS
+                        && drift_peak_slip >= VEHICLE_DRIFT_EXIT_MIN_SLIP_RAD
+                        && v_fwd > 4.0
+                    {
+                        let slip_snap: f32 = v_lat.abs() * 0.45;
+                        v_fwd = (v_fwd + VEHICLE_DRIFT_EXIT_KICK_MPS + slip_snap)
+                            .min(VEHICLE_BOOST_TOP_SPEED_MPS);
+                        exit_kick_triggered = true;
+                    }
+                    drift_duration = 0.0;
+                    drift_peak_slip = 0.0;
+                } else {
+                    drift_duration = 0.0;
+                    drift_peak_slip = 0.0;
+                }
+                let eff_throttle: f32 = if boost_active && throttle >= 0.0 {
+                    throttle.max(1.0)
+                } else {
+                    throttle
+                };
+                let top_fwd: f32 = if boost_active {
+                    VEHICLE_BOOST_TOP_SPEED_MPS
+                } else {
+                    VEHICLE_NORMAL_TOP_SPEED_MPS
+                };
+                let long_accel: f32 = if eff_throttle > 0.05 {
+                    if v_fwd < -0.5 {
+                        VEHICLE_BRAKE_DECEL_MPS2
+                    } else {
+                        let launch: f32 = VEHICLE_NORMAL_ACCEL_MPS2
+                            + VEHICLE_LAUNCH_BONUS_MPS2
+                                * (-(v_fwd.abs()) / VEHICLE_LAUNCH_TAPER_MPS).exp();
+                        let mult: f32 = if boost_active {
+                            VEHICLE_BOOST_THRUST_MULT
+                        } else {
+                            1.0
+                        };
+                        let speed_ratio: f32 = (v_fwd / top_fwd).clamp(0.0, 1.0);
+                        let taper: f32 = (1.0 - speed_ratio * speed_ratio * 0.65).max(0.18);
+                        eff_throttle * launch * mult * taper
+                    }
+                } else if eff_throttle < -0.05 {
+                    if v_fwd > 0.5 {
+                        -VEHICLE_BRAKE_DECEL_MPS2
+                    } else {
+                        let launch: f32 = VEHICLE_NORMAL_ACCEL_MPS2
+                            + VEHICLE_LAUNCH_BONUS_MPS2
+                                * (-(v_fwd.abs()) / VEHICLE_LAUNCH_TAPER_MPS).exp();
+                        let speed_ratio: f32 =
+                            ((-v_fwd) / VEHICLE_REVERSE_TOP_SPEED_MPS).clamp(0.0, 1.0);
+                        let taper: f32 = (1.0 - speed_ratio * speed_ratio * 0.65).max(0.2);
+                        eff_throttle * launch * taper
+                    }
+                } else {
+                    let handbrake_drag: f32 = if drift_pressed { 4.5 } else { 0.0 };
+                    let drag: f32 = (VEHICLE_ROLLING_DRAG + handbrake_drag) * v_fwd
+                        + VEHICLE_AERO_DRAG * v_fwd * v_fwd.abs();
+                    -drag
+                };
+                v_fwd += long_accel * sub_dt;
+                if eff_throttle.abs() <= 0.05 && v_fwd.abs() < 0.08 && v_lat.abs() < 0.08 {
+                    v_fwd = 0.0;
+                    v_lat = 0.0;
+                } else {
+                    let max_allowed_fwd: f32 = if boost_active || exit_kick_triggered {
+                        VEHICLE_BOOST_TOP_SPEED_MPS
+                    } else if v_fwd > VEHICLE_NORMAL_TOP_SPEED_MPS {
+                        (v_fwd - 10.0 * sub_dt).max(VEHICLE_NORMAL_TOP_SPEED_MPS)
+                    } else {
+                        VEHICLE_NORMAL_TOP_SPEED_MPS
+                    };
+                    v_fwd = v_fwd.clamp(-VEHICLE_REVERSE_TOP_SPEED_MPS, max_allowed_fwd);
+                }
+                let slip_before: f32 = v_lat.atan2(v_fwd.abs().max(1.0));
+                let lat_grip: f32 = if drift_active {
+                    let extra_scrub: f32 = ((slip_before.abs() - 0.66).max(0.0)) * 5.2;
+                    VEHICLE_DRIFT_LAT_GRIP + extra_scrub
+                } else {
+                    VEHICLE_NORMAL_LAT_GRIP
+                };
+                v_lat *= (-lat_grip * sub_dt).exp();
+                let mut yaw_rate: f32 = phys.get_yaw_rate();
+                let steer_sign: f32 =
+                    if v_fwd < -0.35 || (v_fwd.abs() <= 0.35 && eff_throttle < -0.05) {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                let active_speed: f32 = (v_fwd * v_fwd + v_lat * v_lat).sqrt();
+                let base_auth: f32 = (0.90 + 0.10 * (active_speed / 8.0).min(1.0)).min(1.0);
+                let high_speed_calm: f32 = if drift_active {
+                    1.0
+                } else {
+                    (1.0 - ((active_speed - 28.0).max(0.0) / 60.0)).clamp(0.72, 1.0)
+                };
+                let steer_authority: f32 = base_auth * high_speed_calm;
+                let yaw_gain: f32 = if drift_active {
+                    VEHICLE_DRIFT_YAW_GAIN
+                } else {
+                    VEHICLE_NORMAL_YAW_GAIN
+                };
+                let target_yaw_rate: f32 = if steer.abs() > 0.05 {
+                    -steer * steer_sign * yaw_gain * steer_authority
+                } else {
+                    0.0
+                };
+                let yaw_resp: f32 = if drift_active { 12.0 } else { 32.0 };
+                let yaw_blend: f32 = 1.0 - (-yaw_resp * sub_dt).exp();
+                yaw_rate += (target_yaw_rate - yaw_rate) * yaw_blend;
+                if drift_active {
+                    let slip_excess: f32 = (slip_before.abs() - 0.56).max(0.0);
+                    if slip_excess > 0.0 {
+                        let align_torque: f32 = -slip_before.signum() * slip_excess * 5.8;
+                        yaw_rate += align_torque * sub_dt;
+                    }
+                    if steer.abs() > 0.05 && slip_before.abs() < 0.28 {
+                        let kick_dir: f32 = -steer.signum();
+                        v_lat += -kick_dir * 6.5 * sub_dt;
+                    }
+                }
+                if steer.abs() <= 0.05 && yaw_rate.abs() < 0.01 && active_speed < 0.1 {
+                    yaw_rate = 0.0;
+                }
+                yaw_rate = yaw_rate.clamp(-VEHICLE_MAX_YAW_RATE_RAD_S, VEHICLE_MAX_YAW_RATE_RAD_S);
+                vel = fwd.scale(v_fwd).add(right.scale(v_lat));
+                let (ccd_moved, wall_impact, wall_contact, wall_normal): (bool, f32, Vec3, Vec3) =
+                    self.step_rigid_vehicle_static_ccd(
+                        &mut flat_tr,
+                        &mut vel,
+                        &mut yaw_rate,
+                        (
+                            1.0 / VEHICLE_PLAYER_MASS_KG,
+                            1.0 / VEHICLE_PLAYER_INERTIA_YAW,
+                        ),
+                        (car_idx, mesh_bounds),
+                        VehicleCcdStepCtx3D {
+                            sub_dt,
+                            ground_limits,
+                            ground_margin,
+                        },
+                    );
+                let final_yaw: f32 = flat_tr.get_yaw_rad();
+                let final_fwd: Vec3 = Vec3::new(-final_yaw.sin(), 0.0, -final_yaw.cos());
+                let final_right: Vec3 = Vec3::new(final_yaw.cos(), 0.0, -final_yaw.sin());
+                let post_vfwd: f32 = vel.dot(final_fwd);
+                let post_vlat: f32 = vel.dot(final_right);
+                let post_slip: f32 = if post_vfwd.abs() + post_vlat.abs() > 1.0 {
+                    post_vlat.atan2(post_vfwd.abs().max(1.0))
+                } else {
+                    0.0
+                };
+                if drift_active {
+                    drift_peak_slip = drift_peak_slip.max(post_slip.abs());
+                }
+                let mut cam_shake: f32 = phys.get_camera_shake() * (-7.5 * sub_dt).exp();
+                if cam_shake < 0.004 {
+                    cam_shake = 0.0;
+                }
+                let mut body_pitch: f32 = phys.get_body_pitch_rad();
+                if wall_impact > 2.8 {
+                    let imp_norm: f32 = ((wall_impact - 2.0) / 26.0).clamp(0.0, 1.0);
+                    cam_shake = cam_shake.max(imp_norm * 0.65);
+                    if wall_normal.dot(final_fwd) < -0.35 {
+                        body_pitch = (body_pitch - imp_norm * 0.055).clamp(-0.08, 0.06);
+                    }
+                    self.emit_collision_sparks(wall_contact, wall_normal, imp_norm);
+                }
+                let target_roll: f32 = if post_vlat.abs() > 0.25 {
+                    (-post_vlat * 0.011).clamp(-0.085, 0.085)
+                } else {
+                    0.0
+                };
+                let target_pitch: f32 = if boost_active {
+                    0.036
+                } else if long_accel > 8.0 {
+                    0.018
+                } else if long_accel < -15.0 {
+                    -0.028
+                } else {
+                    0.0
+                };
+                let susp_blend: f32 = 1.0 - (-10.0 * sub_dt).exp();
+                let mut body_roll: f32 = phys.get_body_roll_rad()
+                    + (target_roll - phys.get_body_roll_rad()) * susp_blend;
+                body_pitch += (target_pitch - body_pitch) * susp_blend;
+                if body_roll.abs() < 0.0005 && target_roll == 0.0 {
+                    body_roll = 0.0;
+                }
+                if body_pitch.abs() < 0.0005 && target_pitch == 0.0 {
+                    body_pitch = 0.0;
+                }
+                let target_fov_boost: f32 = if boost_active {
+                    CAMERA_BOOST_FOV_MAX_DEG
+                } else if exit_kick_triggered {
+                    CAMERA_BOOST_FOV_MAX_DEG * 0.6
+                } else if drift_active && post_slip.abs() > 0.18 {
+                    3.2
+                } else {
+                    0.0
+                };
+                let fov_blend: f32 = 1.0 - (-5.5 * sub_dt).exp();
+                let mut cam_fov_boost: f32 = phys.get_camera_fov_boost()
+                    + (target_fov_boost - phys.get_camera_fov_boost()) * fov_blend;
+                if cam_fov_boost < 0.02 && target_fov_boost == 0.0 {
+                    cam_fov_boost = 0.0;
+                }
+                phys.set_vel(vel);
+                phys.set_yaw_rate(yaw_rate);
+                phys.set_body_roll_rad(body_roll);
+                phys.set_body_pitch_rad(body_pitch);
+                phys.set_boost_active(boost_active);
+                phys.set_boost_charge(boost_charge);
+                phys.set_drift_active(drift_active);
+                phys.set_drift_slip_angle(post_slip);
+                phys.set_drift_duration(drift_duration);
+                phys.set_drift_peak_slip(drift_peak_slip);
+                phys.set_camera_fov_boost(cam_fov_boost);
+                phys.set_camera_shake(cam_shake);
+                {
+                    let Self { player_physics, .. } = self;
+                    *player_physics = phys;
+                }
+                let lift_y: f32 = (body_roll.abs() * 0.55 + body_pitch.abs() * 0.95).min(0.06);
+                let mut visual_tr: Transform3D = Transform3D {
+                    position: Vec3::new(
+                        flat_tr.get_position().get_x(),
+                        lift_y,
+                        flat_tr.get_position().get_z(),
+                    ),
+                    rotation: Quat::from_euler_yxz(final_yaw, body_pitch, body_roll),
+                    scale: flat_tr.get_scale(),
+                };
+                if (body_roll != 0.0 || body_pitch != 0.0)
+                    && self
+                        .mesh_oriented_box_static_collision(
+                            visual_tr.to_oriented_box(mesh_bounds),
+                            Some(car_idx),
+                        )
+                        .is_some()
+                {
+                    visual_tr = flat_tr;
+                }
+                let tr_changed: bool = ccd_moved || visual_tr != cur_tr;
+                if tr_changed {
+                    let world_b: AxisAlignedBox3D = visual_tr.transform_bounds(mesh_bounds);
+                    if let Some(car_mut) = self.get_mut_objects().get_mut(car_idx) {
+                        car_mut.set_transform(visual_tr);
+                        car_mut.set_world_bounds(world_b);
+                    }
+                    player_moved_any = true;
+                    if car_is_dynamic {
+                        any_dynamic_moved = true;
+                    } else {
+                        any_static_moved = true;
                     }
                 }
             }
-            if car_moved {
-                let world_b: AxisAlignedBox3D = transform_val.transform_bounds(mesh_bounds);
-                if let Some(car_mut) = self.get_mut_objects().get_mut(car_idx) {
-                    car_mut.set_transform(transform_val);
-                    car_mut.set_world_bounds(world_b);
-                }
-                if car_is_dynamic {
-                    any_dynamic_moved = true;
+            let traffic_count: usize = self.traffic_vehicle_count();
+            for slot_idx in 0..traffic_count {
+                let mut npc: NpcVehicle3D = {
+                    let Self {
+                        traffic_vehicles, ..
+                    } = self;
+                    traffic_vehicles[slot_idx]
+                };
+                let npc_idx: usize = npc.get_object_index();
+                let Some((cur_tr, mesh_id, is_dynamic)) =
+                    self.get_objects().get(npc_idx).map(|obj: &SceneObject3D| {
+                        (obj.get_transform(), obj.get_mesh_id(), obj.get_is_dynamic())
+                    })
+                else {
+                    continue;
+                };
+                let local_bounds: AxisAlignedBox3D = self.local_bounds_for_mesh(mesh_id);
+                let mut tr: Transform3D = Transform3D::new(
+                    Vec3::new(
+                        cur_tr.get_position().get_x(),
+                        0.0,
+                        cur_tr.get_position().get_z(),
+                    ),
+                    cur_tr.get_yaw_rad(),
+                    cur_tr.get_scale(),
+                );
+                let obb_npc: OrientedBox3D = tr.to_oriented_box(local_bounds);
+                let margin: f32 = obb_npc
+                    .get_half_extents()
+                    .get_x()
+                    .max(obb_npc.get_half_extents().get_z());
+                let pos: Vec3 = tr.get_position();
+                let yaw: f32 = tr.get_yaw_rad();
+                let fwd: Vec3 = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
+                let right: Vec3 = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
+                let mut vel: Vec3 = npc.get_vel();
+                let mut yaw_rate: f32 = npc.get_yaw_rate();
+                let mut recovery: f32 = npc.get_recovery_timer();
+                if recovery > 0.0 {
+                    recovery = (recovery - sub_dt).max(0.0);
+                    let mut v_fwd: f32 = vel.dot(fwd);
+                    let mut v_lat: f32 = vel.dot(right);
+                    v_fwd *= (-1.15 * sub_dt).exp();
+                    v_lat *= (-2.85 * sub_dt).exp();
+                    vel = fwd.scale(v_fwd).add(right.scale(v_lat));
+                    yaw_rate *= (-2.3 * sub_dt).exp();
+                    if recovery <= 0.0 && yaw_rate.abs() < 0.8 {
+                        let (route_id, wp_idx, wp_pos): (u8, usize, Vec3) =
+                            NpcVehicle3D::nearest_open_waypoint(pos);
+                        npc.set_route_id(route_id);
+                        npc.set_waypoint_idx(wp_idx);
+                        npc.set_nav_target(wp_pos);
+                    }
                 } else {
-                    any_static_moved = true;
+                    let mut v_fwd: f32 = vel.dot(fwd);
+                    let mut v_lat: f32 = vel.dot(right);
+                    let target_pt: Vec3 = if npc.get_free_roam_mode() {
+                        let cur_tgt: Vec3 = npc.get_nav_target();
+                        let to_t: Vec3 = Vec3::new(
+                            cur_tgt.get_x() - pos.get_x(),
+                            0.0,
+                            cur_tgt.get_z() - pos.get_z(),
+                        );
+                        if to_t.length_sq() < 49.0 {
+                            let wps: &[(f32, f32)] =
+                                NpcVehicle3D::route_waypoints(npc.get_route_id());
+                            let next_wp: usize = (npc.get_waypoint_idx() + 1) % wps.len();
+                            let next_pt: Vec3 = Vec3::new(wps[next_wp].0, 0.0, wps[next_wp].1);
+                            npc.set_waypoint_idx(next_wp);
+                            npc.set_nav_target(next_pt);
+                            next_pt
+                        } else {
+                            cur_tgt
+                        }
+                    } else {
+                        let cur_s: f32 = npc.get_loop_arc_s();
+                        let lane_u: f32 = npc.get_loop_lane_u();
+                        let dir: f32 = npc.get_loop_dir();
+                        let (_, base_yaw_at_s): (Vec3, f32) = Self::loop_pose_at(cur_s, lane_u);
+                        let tan_yaw: f32 = if dir >= 0.0 {
+                            base_yaw_at_s
+                        } else {
+                            base_yaw_at_s + PI
+                        };
+                        let tan_dir: Vec3 = Vec3::new(-tan_yaw.sin(), 0.0, -tan_yaw.cos());
+                        let prog: f32 = vel.dot(tan_dir).max(0.0) * sub_dt;
+                        let next_s: f32 = (cur_s + dir * prog).rem_euclid(CITY_LOOP_TOTAL_LENGTH);
+                        npc.set_loop_arc_s(next_s);
+                        let look_s: f32 = (next_s + dir * 11.0).rem_euclid(CITY_LOOP_TOTAL_LENGTH);
+                        let (look_pt, _): (Vec3, f32) = Self::loop_pose_at(look_s, lane_u);
+                        npc.set_nav_target(look_pt);
+                        look_pt
+                    };
+                    let to_target: Vec3 = Vec3::new(
+                        target_pt.get_x() - pos.get_x(),
+                        0.0,
+                        target_pt.get_z() - pos.get_z(),
+                    );
+                    let desired_yaw: f32 = if to_target.length_sq() > 1.0e-4 {
+                        (-to_target.get_x()).atan2(-to_target.get_z())
+                    } else {
+                        yaw
+                    };
+                    let mut yaw_err: f32 = Self::wrap_angle_rad(desired_yaw - yaw);
+                    let mut obstacle_slow: f32 = 1.0;
+                    if npc.get_free_roam_mode() {
+                        let probe_dist: f32 = (v_fwd.abs() * 0.55 + 5.5).clamp(5.0, 11.0);
+                        let probe_tr: Transform3D =
+                            Transform3D::new(pos.add(fwd.scale(probe_dist)), yaw, tr.get_scale());
+                        if self
+                            .mesh_oriented_box_static_collision(
+                                probe_tr.to_oriented_box(local_bounds),
+                                Some(npc_idx),
+                            )
+                            .is_some()
+                        {
+                            let left_yaw: f32 = yaw + 0.55;
+                            let right_yaw: f32 = yaw - 0.55;
+                            let left_fwd: Vec3 = Vec3::new(-left_yaw.sin(), 0.0, -left_yaw.cos());
+                            let right_fwd: Vec3 =
+                                Vec3::new(-right_yaw.sin(), 0.0, -right_yaw.cos());
+                            let left_clear: bool = self
+                                .mesh_oriented_box_static_collision(
+                                    Transform3D::new(
+                                        pos.add(left_fwd.scale(probe_dist)),
+                                        left_yaw,
+                                        tr.get_scale(),
+                                    )
+                                    .to_oriented_box(local_bounds),
+                                    Some(npc_idx),
+                                )
+                                .is_none();
+                            let right_clear: bool = self
+                                .mesh_oriented_box_static_collision(
+                                    Transform3D::new(
+                                        pos.add(right_fwd.scale(probe_dist)),
+                                        right_yaw,
+                                        tr.get_scale(),
+                                    )
+                                    .to_oriented_box(local_bounds),
+                                    Some(npc_idx),
+                                )
+                                .is_none();
+                            if left_clear && !right_clear {
+                                yaw_err = 0.85;
+                                obstacle_slow = 0.65;
+                            } else if right_clear && !left_clear {
+                                yaw_err = -0.85;
+                                obstacle_slow = 0.65;
+                            } else if left_clear {
+                                yaw_err = if yaw_err >= 0.0 { 0.85 } else { -0.85 };
+                                obstacle_slow = 0.7;
+                            } else {
+                                yaw_err = 1.1;
+                                obstacle_slow = 0.25;
+                            }
+                        }
+                    }
+                    let mut target_speed: f32 = npc.get_cruise_speed() * obstacle_slow;
+                    if let Some(gap_m) =
+                        self.npc_forward_blocking_gap(npc_idx, pos, fwd, right, v_fwd)
+                    {
+                        if gap_m < 9.5 {
+                            target_speed = 0.0;
+                        } else if gap_m < 14.5 {
+                            target_speed *= ((gap_m - 9.5) / 5.0).clamp(0.0, 1.0);
+                        }
+                    }
+                    let speed_diff: f32 = target_speed - v_fwd;
+                    let accel_rate: f32 = if speed_diff < 0.0 { 36.0 } else { 18.0 };
+                    v_fwd += speed_diff.clamp(-accel_rate * sub_dt, accel_rate * sub_dt);
+                    if target_speed <= 0.05 && v_fwd.abs() < 0.15 {
+                        v_fwd = 0.0;
+                    }
+                    v_lat *= (-8.5 * sub_dt).exp();
+                    let target_omega: f32 = (yaw_err * 3.8).clamp(-2.6, 2.6);
+                    let omega_blend: f32 = 1.0 - (-12.0 * sub_dt).exp();
+                    yaw_rate += (target_omega - yaw_rate) * omega_blend;
+                    if v_fwd.abs() < 0.1 {
+                        yaw_rate *= (-8.0 * sub_dt).exp();
+                    }
+                    vel = fwd.scale(v_fwd).add(right.scale(v_lat));
                 }
-                let car_yaw: f32 = transform_val.get_yaw_rad();
-                let car_origin: Vec3 = transform_val.get_position();
-                let car_fwd: Vec3 = Vec3::new(-car_yaw.sin(), 0.0, -car_yaw.cos());
-                let car_right: Vec3 = Vec3::new(car_yaw.cos(), 0.0, -car_yaw.sin());
+                let (npc_moved, npc_wall_imp, npc_wall_cp, npc_wall_n): (bool, f32, Vec3, Vec3) =
+                    self.step_rigid_vehicle_static_ccd(
+                        &mut tr,
+                        &mut vel,
+                        &mut yaw_rate,
+                        (
+                            1.0 / npc.get_mass().max(100.0),
+                            1.0 / VEHICLE_NPC_INERTIA_YAW,
+                        ),
+                        (npc_idx, local_bounds),
+                        VehicleCcdStepCtx3D {
+                            sub_dt,
+                            ground_limits,
+                            ground_margin: margin,
+                        },
+                    );
+                if npc_wall_imp > 3.5 {
+                    let spark_int: f32 = ((npc_wall_imp - 2.5) / 22.0).clamp(0.15, 0.9);
+                    self.emit_collision_sparks(npc_wall_cp, npc_wall_n, spark_int);
+                    if npc.get_free_roam_mode() && recovery <= 0.0 {
+                        let wps: &[(f32, f32)] = NpcVehicle3D::route_waypoints(npc.get_route_id());
+                        let next_wp: usize = (npc.get_waypoint_idx() + 1) % wps.len();
+                        npc.set_waypoint_idx(next_wp);
+                        npc.set_nav_target(Vec3::new(wps[next_wp].0, 0.0, wps[next_wp].1));
+                    }
+                }
+                npc.set_vel(vel);
+                npc.set_yaw_rate(yaw_rate);
+                npc.set_recovery_timer(recovery);
+                {
+                    let Self {
+                        traffic_vehicles, ..
+                    } = self;
+                    traffic_vehicles[slot_idx] = npc;
+                }
+                if npc_moved {
+                    let world_b: AxisAlignedBox3D = tr.transform_bounds(local_bounds);
+                    if let Some(obj) = self.get_mut_objects().get_mut(npc_idx) {
+                        obj.set_transform(tr);
+                        obj.set_world_bounds(world_b);
+                    }
+                    if is_dynamic {
+                        any_dynamic_moved = true;
+                    } else {
+                        any_static_moved = true;
+                    }
+                }
+            }
+            let (dyn_moved, dyn_imp, _dyn_cp, _dyn_n): (bool, f32, Vec3, Vec3) =
+                self.resolve_dynamic_vehicle_collisions(ground_limits);
+            if dyn_moved {
+                any_dynamic_moved = true;
+                player_moved_any = true;
+            }
+            if dyn_imp > 2.5 {
+                let imp_norm: f32 = ((dyn_imp - 2.0) / 24.0).clamp(0.0, 1.0);
+                let Self { player_physics, .. } = self;
+                let next_shake: f32 = player_physics.get_camera_shake().max(imp_norm * 0.70);
+                player_physics.set_camera_shake(next_shake);
+            }
+        }
+        if let Some(car_idx) = car_opt
+            && let Some((car_tr, mesh_id)) = self
+                .get_objects()
+                .get(car_idx)
+                .map(|car: &SceneObject3D| (car.get_transform(), car.get_mesh_id()))
+        {
+            let car_bounds: AxisAlignedBox3D = self.local_bounds_for_mesh(mesh_id);
+            let mut safe_tr: Transform3D = car_tr;
+            let car_obb: OrientedBox3D = safe_tr.to_oriented_box(car_bounds);
+            let car_margin: f32 = car_obb
+                .get_half_extents()
+                .get_x()
+                .max(car_obb.get_half_extents().get_z());
+            if self.depenetrate_vehicle_horizontally(
+                &mut safe_tr,
+                car_bounds,
+                car_idx,
+                ground_limits,
+                car_margin,
+            ) {
+                let wb: AxisAlignedBox3D = safe_tr.transform_bounds(car_bounds);
+                if let Some(car_mut) = self.get_mut_objects().get_mut(car_idx) {
+                    car_mut.set_transform(safe_tr);
+                    car_mut.set_world_bounds(wb);
+                }
+                player_moved_any = true;
+                any_dynamic_moved = true;
+            }
+            let final_car_tr: Transform3D = self.get_objects()[car_idx].get_transform();
+            let car_pos: Vec3 = final_car_tr.get_position();
+            let yaw: f32 = final_car_tr.get_yaw_rad();
+            let car_fwd: Vec3 = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
+            let car_right: Vec3 = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
+            let phys: PlayerVehiclePhysics3D = {
+                let Self { player_physics, .. } = self;
+                *player_physics
+            };
+            if player_moved_any || phys.get_boost_active() || phys.get_drift_active() {
                 let beam_dir: Vec3 = Vec3::new(car_fwd.get_x(), -0.14, car_fwd.get_z()).normalize();
                 if self.get_spot_lights().len() >= 2 {
-                    let front_center: Vec3 = car_origin
+                    let front_center: Vec3 = car_pos
                         .add(car_fwd.scale(2.2))
                         .add(Vec3::new(0.0, 0.95, 0.0));
                     let left_pos: Vec3 = front_center.sub(car_right.scale(0.85));
@@ -3943,16 +6077,43 @@ impl World3D {
                     && tail_light.get_color().get_x() > 0.90
                     && tail_light.get_color().get_y() < 0.15
                 {
-                    let rear_pos: Vec3 = car_origin
+                    let rear_pos: Vec3 = car_pos
                         .sub(car_fwd.scale(2.9))
                         .add(Vec3::new(0.0, 0.95, 0.0));
                     tail_light.set_position(rear_pos);
+                    if phys.get_boost_active() {
+                        tail_light.set_color(Vec3::new(1.0, 0.14, 0.06));
+                        tail_light.set_intensity(4.5);
+                        tail_light.set_radius(10.5);
+                    } else if phys.get_drift_active() || throttle < -0.15 {
+                        tail_light.set_color(Vec3::new(1.0, 0.06, 0.18));
+                        tail_light.set_intensity(3.85);
+                        tail_light.set_radius(9.6);
+                    } else {
+                        tail_light.set_color(Vec3::new(1.0, 0.09, 0.27));
+                        tail_light.set_intensity(1.85);
+                        tail_light.set_radius(8.5);
+                    }
                 }
-                if throttle.abs() > 0.25
+                if phys.get_boost_active() && (self.get_world_revision() & 1) == 0 {
+                    self.emit_boost_flame(car_pos, car_fwd, car_right);
+                }
+                if phys.get_drift_active()
+                    && phys.get_drift_slip_angle().abs() > 0.12
+                    && (self.get_world_revision() & 1) == 0
+                {
+                    self.emit_drift_smoke(
+                        car_pos,
+                        car_fwd,
+                        car_right,
+                        phys.get_drift_slip_angle().abs(),
+                    );
+                } else if throttle.abs() > 0.25
+                    && !phys.get_boost_active()
                     && (self.get_world_revision() & 3) == 0
                     && self.get_niagara().get_active_count() < 24
                 {
-                    let exhaust_pos: Vec3 = car_origin
+                    let exhaust_pos: Vec3 = car_pos
                         .sub(car_fwd.scale(2.3))
                         .add(Vec3::new(0.0, 0.42, 0.0));
                     let mut spark_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
@@ -3963,10 +6124,9 @@ impl World3D {
                     self.get_mut_niagara().emit_burst(1, &spark_cfg);
                 }
             }
-            let car_tr: Transform3D = self.get_objects()[car_idx].get_transform();
-            let car_pos: Vec3 = car_tr.get_position();
-            let yaw: f32 = car_tr.get_yaw_rad();
             let cam_mode: u8 = self.get_camera_mode();
+            let fov_boost: f32 = phys.get_camera_fov_boost();
+            let chase_pullback: f32 = fov_boost * 0.14;
             let (mut desired_eye, look_target): (Vec3, Vec3) = match cam_mode {
                 1 => {
                     let eye: Vec3 = Vec3::new(
@@ -4001,14 +6161,14 @@ impl World3D {
                 }
                 4 => {
                     let cur_cam: Camera3D = self.get_camera();
-                    let fwd: Vec3 = cur_cam.forward();
-                    let right: Vec3 = cur_cam.right();
+                    let fwd_c: Vec3 = cur_cam.forward();
+                    let right_c: Vec3 = cur_cam.right();
                     let moved: Vec3 = cur_cam
                         .get_position()
-                        .add(fwd.scale(throttle * 18.0 * dt))
-                        .add(right.scale(steer * 14.0 * dt));
+                        .add(fwd_c.scale(throttle * 18.0 * dt))
+                        .add(right_c.scale(steer * 14.0 * dt));
                     let eye: Vec3 = Vec3::new(moved.get_x(), moved.get_y().max(1.5), moved.get_z());
-                    (eye, eye.add(fwd.scale(16.0)))
+                    (eye, eye.add(fwd_c.scale(16.0)))
                 }
                 5 => {
                     let orbit: f32 = self.get_camera_orbit_rad() + dt * 0.28;
@@ -4021,10 +6181,11 @@ impl World3D {
                     (eye, Vec3::new(car_pos.get_x(), 1.8, car_pos.get_z() - 3.0))
                 }
                 _ => {
+                    let chase_dist: f32 = 9.8 + chase_pullback;
                     let eye: Vec3 = Vec3::new(
-                        car_pos.get_x() + yaw.sin() * 9.8,
-                        4.25,
-                        car_pos.get_z() + yaw.cos() * 9.8,
+                        car_pos.get_x() + yaw.sin() * chase_dist,
+                        4.25 + chase_pullback * 0.12,
+                        car_pos.get_z() + yaw.cos() * chase_dist,
                     );
                     let tgt: Vec3 = Vec3::new(
                         car_pos.get_x() - yaw.sin() * 16.0,
@@ -4034,6 +6195,15 @@ impl World3D {
                     (eye, tgt)
                 }
             };
+            let shake_amp: f32 = phys.get_camera_shake();
+            if shake_amp > 0.005 {
+                let phase: f32 = self.get_world_time_secs() * 54.0;
+                let sx: f32 = phase.sin() * shake_amp * 0.34;
+                let sy: f32 = (phase * 1.37).cos() * shake_amp * 0.22;
+                desired_eye = desired_eye
+                    .add(car_right.scale(sx))
+                    .add(Vec3::new(0.0, sy, 0.0));
+            }
             let boom_anchor: Vec3 =
                 Vec3::new(car_pos.get_x(), car_pos.get_y() + 1.8, car_pos.get_z());
             let boom_vec: Vec3 = desired_eye.sub(boom_anchor);
@@ -4061,104 +6231,10 @@ impl World3D {
             let look_dir: Vec3 = look_target.sub(cam.get_position()).normalize();
             cam.set_yaw(look_dir.get_z().atan2(look_dir.get_x()));
             cam.set_pitch(look_dir.get_y().clamp(-0.92, 0.92).asin());
+            cam.set_fov_deg(CAMERA_BASE_FOV_DEG + fov_boost);
             self.set_camera(cam);
             if cam != prev_cam {
                 self.bump_world_revision();
-            }
-        }
-        let traffic_count: usize = self.traffic_vehicle_count();
-        let bumper_clearance_m: f32 = 0.75;
-        for slot_idx in 0..traffic_count {
-            let (traffic_idx, mut cur_s, lane_u, speed_mps): (usize, f32, f32, f32) = {
-                let Self {
-                    traffic_vehicles, ..
-                } = self;
-                traffic_vehicles[slot_idx]
-            };
-            let Some((mut tr, mesh_id, is_dynamic)) =
-                self.get_objects()
-                    .get(traffic_idx)
-                    .map(|obj: &SceneObject3D| {
-                        (obj.get_transform(), obj.get_mesh_id(), obj.get_is_dynamic())
-                    })
-            else {
-                continue;
-            };
-            let local_bounds: AxisAlignedBox3D = self
-                .get_mesh_library()
-                .get(mesh_id)
-                .and_then(|chain_item: &MeshLodChain| chain_item.get_levels().first())
-                .map(Mesh3D::get_bounds)
-                .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)));
-            let traffic_obb: OrientedBox3D = tr.to_oriented_box(local_bounds);
-            let traffic_margin: f32 = traffic_obb
-                .get_half_extents()
-                .get_x()
-                .max(traffic_obb.get_half_extents().get_z());
-            let mut moved_traffic: bool = self.depenetrate_vehicle_horizontally(
-                &mut tr,
-                local_bounds,
-                traffic_idx,
-                ground_limits,
-                traffic_margin,
-            );
-            let total_ds: f32 = speed_mps * dt;
-            if total_ds.abs() <= 1e-6 && !moved_traffic {
-                continue;
-            }
-            let dir_sign: f32 = if speed_mps >= 0.0 { 1.0 } else { -1.0 };
-            if total_ds.abs() > 1e-6 {
-                let substeps: usize = ((total_ds.abs() / COLLISION_CCD_MAX_STEP_M).ceil() as usize)
-                    .clamp(1, COLLISION_CCD_MAX_SUBSTEPS);
-                let step_ds: f32 = total_ds / (substeps as f32);
-                let scale_vec: Vec3 = tr.get_scale();
-                for _ in 0..substeps {
-                    let next_s: f32 = (cur_s + step_ds).rem_euclid(CITY_LOOP_TOTAL_LENGTH);
-                    let (cand_pos, base_yaw): (Vec3, f32) = Self::loop_pose_at(next_s, lane_u);
-                    let face_yaw: f32 = if speed_mps >= 0.0 {
-                        base_yaw
-                    } else {
-                        base_yaw + PI
-                    };
-                    let cand_tr: Transform3D = Transform3D::new(cand_pos, face_yaw, scale_vec);
-                    let probe_s: f32 =
-                        (next_s + dir_sign * bumper_clearance_m).rem_euclid(CITY_LOOP_TOTAL_LENGTH);
-                    let (probe_pos, probe_base_yaw): (Vec3, f32) =
-                        Self::loop_pose_at(probe_s, lane_u);
-                    let probe_yaw: f32 = if speed_mps >= 0.0 {
-                        probe_base_yaw
-                    } else {
-                        probe_base_yaw + PI
-                    };
-                    let probe_tr: Transform3D = Transform3D::new(probe_pos, probe_yaw, scale_vec);
-                    let blocked: bool =
-                        self.traffic_pose_blocked(cand_tr, local_bounds, traffic_idx)
-                            || self.traffic_pose_blocked(probe_tr, local_bounds, traffic_idx);
-                    if blocked {
-                        break;
-                    }
-                    cur_s = next_s;
-                    tr = cand_tr;
-                    moved_traffic = true;
-                }
-            }
-            if moved_traffic {
-                {
-                    let Self {
-                        traffic_vehicles, ..
-                    } = self;
-                    traffic_vehicles[slot_idx].1 = cur_s;
-                }
-                let world_b: AxisAlignedBox3D = tr.transform_bounds(local_bounds);
-                if let Some(obj) = self.get_mut_objects().get_mut(traffic_idx) {
-                    obj.set_transform(tr);
-                    obj.set_world_bounds(world_b);
-                }
-                if is_dynamic {
-                    any_dynamic_moved = true;
-                } else {
-                    any_static_moved = true;
-                }
             }
         }
         let Self {

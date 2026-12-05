@@ -83,3 +83,22 @@ pub(crate) struct SampleExtrema {
     /// Arithmetic mean across all Y samples.
     pub(crate) mean_y: f32,
 }
+
+/// Pre-planned non-overlapping Cartesian axis tick or axis name label deferred until foreground paint.
+#[derive(Clone, Data, Debug)]
+pub(crate) struct PlannedAxisLabel {
+    /// Tight non-overlapping label bounding rectangle in logical canvas coordinates.
+    #[get(type(copy))]
+    pub(crate) rect: Rect,
+    /// Fitted display caption string.
+    pub(crate) text: String,
+    /// Font size in logical pixels.
+    #[get(type(copy))]
+    pub(crate) font_size: f32,
+    /// Typography weight.
+    #[get(type(copy))]
+    pub(crate) weight: FontWeight,
+    /// Horizontal text alignment.
+    #[get(type(copy))]
+    pub(crate) align: TextAlign,
+}

@@ -1180,41 +1180,304 @@ impl EuvAppShell {
         )
     }
 
-    /// Unconditionally reveals top and bottom navigation chrome after a route switch and re-anchors scroll auto-hide tracking onto the destination page.
+    /// Returns whether a horizontal swipe drag of `raw_dx` from `current_path` moves toward a valid adjacent route in `swipe_routes`.
     ///
     /// # Arguments
     ///
-    /// - `&SceneHandle` - Active scene tree handle.
-    /// - `(bool, NodeId, NodeId)` - Tuple `(has_managed_outlet, main_content, main_area)`.
-    /// - `&Rc<RefCell<Vec<NodeId>>>` - Already-hooked outlet scroll containers.
-    /// - `&ChromeScrollObserver` - Scroll auto-hide observer.
-    /// - `&Rc<Cell<ChromeScrollAutoHideState>>` - Shared scroll auto-hide tracker cell.
-    /// - `Signal<bool>` - Shell `chrome_hidden` signal.
-    fn reveal_chrome_on_route_change(
-        scene: &SceneHandle,
-        scroll_host: (bool, NodeId, NodeId),
-        hooked_scroll_nodes: &Rc<RefCell<Vec<NodeId>>>,
-        scroll_observer: &ChromeScrollObserver,
-        scroll_hide_state: &Rc<Cell<ChromeScrollAutoHideState>>,
-        chrome_hidden: Signal<bool>,
-    ) {
-        let (has_managed_outlet, main_content, main_area): (bool, NodeId, NodeId) = scroll_host;
-        request_cancel_scroll_inertia();
-        let _: bool = chrome_hidden.set_if_changed(false);
-        if has_managed_outlet {
-            Self::attach_outlet_scroll_observers(
-                scene,
-                main_content,
-                hooked_scroll_nodes,
-                scroll_observer,
-            );
+    /// - `&[String]` - Ordered horizontal swipe route paths.
+    /// - `&str` - Active route path.
+    /// - `f32` - Signed horizontal drag offset in logical pixels (`< 0.0` advances forward, `> 0.0` moves backward).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an adjacent route exists in the drag direction.
+    #[must_use]
+    fn has_adjacent_swipe_route(swipe_routes: &[String], current_path: &str, raw_dx: f32) -> bool {
+        if raw_dx.abs() <= 1.0 || swipe_routes.is_empty() {
+            return false;
         }
-        let (active_node, seed_y): (NodeId, f32) =
-            Self::active_scroll_anchor(scene, has_managed_outlet, main_content, main_area);
+        let Some(cur_idx) = swipe_routes
+            .iter()
+            .position(|path: &String| path.as_str() == current_path)
+        else {
+            return false;
+        };
+        if raw_dx < 0.0 {
+            cur_idx + 1 < swipe_routes.len()
+        } else {
+            cur_idx > 0
+        }
+    }
+}
+
+/// Synchronous chrome pre-reveal and outlet scroll-observer synchronization helpers for `ShellChromePreRevealTargets`.
+impl ShellChromePreRevealTargets {
+    /// Returns whether `node_id` is currently hidden, off-screen, partially transparent, non-interactive, or running a node transition.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree reference.
+    /// - `NodeId` - Target chrome container node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the node must be synchronously snapped to settled visible state.
+    #[must_use]
+    fn node_needs_reveal_sync(tree: &SceneTree, node_id: NodeId) -> bool {
+        let has_transition: bool = tree
+            .get_transitions()
+            .iter()
+            .any(|transition: &NodeTransition| transition.get_node() == node_id);
+        if has_transition {
+            return true;
+        }
+        tree.get_node(node_id).is_some_and(|node: &SceneNode| {
+            let lay: LayoutStyle = node.style_ref().get_layout();
+            let paint: PaintStyle = node.style_ref().get_paint();
+            lay.get_display() != Display::Flex
+                || paint.get_pointer_events() != PointerEvents::Auto
+                || (paint.get_opacity() - 1.0).abs() > 0.001
+                || paint.get_transform() != Transform2D::default()
+        })
+    }
+
+    /// Synchronously reveals top and bottom navigation chrome BEFORE a detected route transition constructs or presents the destination page.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shell chrome pre-reveal targets handle.
+    /// - `bool` - Whether an open mobile drawer should be closed as part of this route switch.
+    pub(crate) fn pre_reveal_for_route_switch(&self, close_drawer: bool) {
+        request_cancel_scroll_inertia();
+        if close_drawer {
+            let _: bool = self.get_menu_open().set_if_changed(false);
+        }
+        let is_fullscreen: bool =
+            self.get_fs_active_sig().get_untracked() || self.get_ctx_fs_sig().get_untracked();
+        if is_fullscreen {
+            self.get_scroll_hide_state()
+                .set(ChromeScrollAutoHideState::default());
+            return;
+        }
+        let auto_hide_active: bool = self
+            .get_auto_hide_chrome_signal()
+            .map_or(self.get_auto_hide_enabled(), |sig: Signal<bool>| {
+                sig.get_untracked()
+            });
+        let was_chrome_hidden: bool = self.get_chrome_hidden().get_untracked();
+        let was_top_hidden: bool = self.get_prev_top_hidden().replace(false);
+        let was_dock_hidden: bool = self.get_prev_dock_hidden().replace(false);
+        let any_top_or_chrome_hidden: bool = was_chrome_hidden || was_top_hidden;
+        let mut revealed_any: bool = any_top_or_chrome_hidden || was_dock_hidden;
+        let suppress_ticks: u8 = if revealed_any {
+            SHELL_ROUTE_REVEAL_SUPPRESS_TICKS
+        } else {
+            0
+        };
         let mut next_tracker: ChromeScrollAutoHideState = ChromeScrollAutoHideState::default();
-        next_tracker.reset_for_route_reveal(active_node, seed_y, 0);
-        scroll_hide_state.set(next_tracker);
-        notify_frame_needed();
+        next_tracker.reset_with_suppression(suppress_ticks);
+        self.get_scroll_hide_state().set(next_tracker);
+        if !auto_hide_active && !revealed_any {
+            return;
+        }
+        let box_size: Size = self.get_vp_sig().get_untracked();
+        let safe: SafeAreaInsets = self.get_safe_sig().get_untracked();
+        let is_keyboard_visible: bool = self.get_keyboard_vis_sig().get_untracked();
+        let breakpoint_tier: Breakpoint = self.get_bp_sig().get_untracked();
+        let vp_w: f32 = box_size.get_width().max(CHROME_MIN_VIEWPORT_CLAMP);
+        let vp_h: f32 = box_size.get_height().max(CHROME_MIN_VIEWPORT_CLAMP);
+        let shell_mode: EuvShellLayoutMode = EuvShellLayoutMode::from_viewport_width(vp_w);
+        let is_desktop: bool = shell_mode.is_desktop();
+        let is_mobile: bool = shell_mode.is_mobile();
+        let chrome_metrics: ShellViewportMetrics = ShellViewportMetrics::new(
+            vp_w,
+            vp_h,
+            safe,
+            self.get_has_bottom_nav(),
+            false,
+            false,
+            breakpoint_tier.is_compact(),
+        );
+        let chrome: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(&chrome_metrics);
+        let show_bottom_nav: bool = chrome.get_show_dock() && !is_keyboard_visible;
+        let overlay_top_bar: bool = auto_hide_active && chrome.get_top_bar_allow_auto_hide();
+        let top_inset: f32 = safe.get_top().max(0.0);
+        let mobile_bar_h: f32 = chrome.get_mobile_header_height();
+        let mobile_bar_pad: Edges = chrome.get_mobile_header_padding();
+        let desktop_corner_top: f32 = if top_inset <= 0.0 && mobile_bar_pad.get_top() > 0.0 {
+            mobile_bar_pad.get_top()
+        } else {
+            0.0
+        };
+        let desktop_bar_h: f32 = if chrome.get_top_bar_in_safe_area() {
+            mobile_bar_h
+        } else if top_inset > 0.0 {
+            top_inset + SHELL_DESKTOP_HEADER_HEIGHT
+        } else {
+            desktop_corner_top + SHELL_DESKTOP_HEADER_HEIGHT
+        };
+        let active_top_h: f32 = if is_desktop {
+            desktop_bar_h
+        } else {
+            mobile_bar_h
+        };
+        let active_top_node: NodeId = if is_desktop {
+            self.get_desktop_top_chrome()
+        } else {
+            self.get_top_bar_chrome()
+        };
+        let top_chrome_portal: NodeId = self.get_top_chrome_portal();
+        let top_bar_chrome: NodeId = self.get_top_bar_chrome();
+        let desktop_top_chrome: NodeId = self.get_desktop_top_chrome();
+        let bottom_bar_host: NodeId = self.get_bottom_bar_host();
+        let bottom_nav: Option<NodeId> = self.get_bottom_nav();
+        let content_column: NodeId = self.get_content_column();
+        let div_h: f32 = self.get_div_h();
+        let dock_host_pad: Edges = self.get_dock_host_pad();
+        let live_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
+        self.get_handle().with_write(
+            |tree: &mut SceneTree| {
+                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                let mask_all: u16 = dirty_l | DIRTY_PAINT;
+                let portal_needs_sync: bool = overlay_top_bar
+                    && tree
+                        .get_node(top_chrome_portal)
+                        .is_some_and(|node: &SceneNode| {
+                            node.style_ref().get_layout().get_display() != Display::Flex
+                                || node.style_ref().get_paint().get_pointer_events()
+                                    != PointerEvents::Auto
+                        });
+                let top_needs_sync: bool = Self::node_needs_reveal_sync(tree, active_top_node);
+                let dock_needs_sync: bool =
+                    show_bottom_nav && Self::node_needs_reveal_sync(tree, bottom_bar_host);
+                if portal_needs_sync && let Some(portal_node) = tree.get_node_mut(top_chrome_portal)
+                {
+                    let portal_st: &mut Style = portal_node.get_mut_style();
+                    portal_st
+                        .get_mut_layout()
+                        .set_display(Display::Flex)
+                        .set_width(Length::Px(vp_w))
+                        .set_height(Length::Px(active_top_h + div_h));
+                    portal_st
+                        .get_mut_paint()
+                        .set_pointer_events(PointerEvents::Auto);
+                    tree.mark_dirty(top_chrome_portal, mask_all);
+                    revealed_any = true;
+                }
+                if top_needs_sync || was_top_hidden {
+                    EuvAppShell::sync_top_chrome_bar(
+                        tree,
+                        top_bar_chrome,
+                        is_mobile,
+                        false,
+                        false,
+                        mobile_bar_h + div_h,
+                    );
+                    EuvAppShell::sync_top_chrome_bar(
+                        tree,
+                        desktop_top_chrome,
+                        is_desktop,
+                        false,
+                        false,
+                        desktop_bar_h + div_h,
+                    );
+                    revealed_any = true;
+                }
+                if dock_needs_sync || (show_bottom_nav && was_dock_hidden) {
+                    tree.cancel_node_transitions(bottom_bar_host);
+                    if let Some(dock_node) = tree.get_node_mut(bottom_bar_host) {
+                        let dock_st: &mut Style = dock_node.get_mut_style();
+                        dock_st
+                            .get_mut_layout()
+                            .set_display(Display::Flex)
+                            .set_width(Length::Px(chrome.get_dock_width()))
+                            .set_height(Length::Px(chrome.get_dock_height()))
+                            .set_left(Some(chrome.get_dock_left()))
+                            .set_bottom(chrome.get_dock_bottom())
+                            .set_right(None)
+                            .set_top(chrome.get_dock_top());
+                        EuvAppShell::apply_dock_host_surface(
+                            dock_st,
+                            chrome.get_dock_frameless(),
+                            dock_host_pad,
+                            live_tok,
+                        );
+                        dock_st
+                            .get_mut_paint()
+                            .set_pointer_events(PointerEvents::Auto)
+                            .set_opacity(1.0)
+                            .set_transform(Transform2D::default());
+                    }
+                    tree.mark_dirty(bottom_bar_host, mask_all);
+                    if let Some(bn_node) = bottom_nav {
+                        tree.mark_dirty(bn_node, mask_all);
+                    }
+                    revealed_any = true;
+                }
+                if let Some(col_node) = tree.get_node_mut(content_column)
+                    && col_node
+                        .style_ref()
+                        .get_paint()
+                        .get_stop_scroll_propagation()
+                {
+                    col_node
+                        .get_mut_style()
+                        .get_mut_paint()
+                        .set_stop_scroll_propagation(false);
+                    tree.mark_dirty(content_column, DIRTY_PAINT);
+                    revealed_any = true;
+                }
+            },
+            (),
+        );
+        let _: bool = self.get_chrome_hidden().set_if_changed(false);
+        if revealed_any {
+            notify_frame_needed();
+        }
+    }
+
+    /// Attaches scroll auto-hide observers onto newly mounted outlet scroll views and re-anchors scroll tracking onto the active destination page with downward suppression.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shell chrome pre-reveal targets handle.
+    pub(crate) fn sync_outlet_scroll_observers(&self) {
+        if !self.get_has_managed_outlet() {
+            return;
+        }
+        let auto_hide_active: bool = self
+            .get_auto_hide_chrome_signal()
+            .map_or(self.get_auto_hide_enabled(), |sig: Signal<bool>| {
+                sig.get_untracked()
+            });
+        if !auto_hide_active {
+            return;
+        }
+        EuvAppShell::attach_outlet_scroll_observers(
+            self.get_handle(),
+            self.get_main_content(),
+            self.get_hooked_scroll_nodes(),
+            self.get_scroll_observer(),
+        );
+        let prev_suppress: u8 = self.get_scroll_hide_state().get().get_suppress_hide_ticks();
+        let (active_node, seed_y): (NodeId, f32) = EuvAppShell::active_scroll_anchor(
+            self.get_handle(),
+            true,
+            self.get_main_content(),
+            self.get_main_area(),
+        );
+        let mut next_tracker: ChromeScrollAutoHideState = ChromeScrollAutoHideState::default();
+        if active_node != NodeId::default() {
+            let suppress_ticks: u8 = if seed_y > SHELL_AUTO_HIDE_TOP_REVEAL_Y {
+                prev_suppress
+            } else {
+                0
+            };
+            next_tracker.reset_for_route_reveal(active_node, seed_y, suppress_ticks);
+        } else {
+            next_tracker.reset_with_suppression(prev_suppress);
+        }
+        self.get_scroll_hide_state().set(next_tracker);
     }
 }
 
@@ -2332,7 +2595,54 @@ impl EuvAppShell {
         let drawer_da_state: Rc<Cell<bool>> = drawer_drag_active;
         let drawer_dm_state: Rc<Cell<bool>> = drawer_drag_moved;
         let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let prev_top_hidden: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let prev_dock_hidden: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let pre_reveal_targets: ShellChromePreRevealTargets = ShellChromePreRevealTargets {
+            handle: handle.clone(),
+            bp_sig,
+            vp_sig,
+            safe_sig,
+            keyboard_vis_sig,
+            fs_active_sig,
+            ctx_fs_sig,
+            auto_hide_enabled,
+            auto_hide_chrome_signal,
+            chrome_hidden,
+            menu_open,
+            has_bottom_nav,
+            bottom_nav,
+            top_chrome_portal,
+            top_bar_chrome,
+            desktop_top_chrome,
+            bottom_bar_host,
+            content_column,
+            has_managed_outlet,
+            main_content,
+            main_area,
+            div_h,
+            dock_host_pad,
+            tokens,
+            prev_top_hidden: Rc::clone(&prev_top_hidden),
+            prev_dock_hidden: Rc::clone(&prev_dock_hidden),
+            scroll_hide_state: Rc::clone(&scroll_hide_state),
+            hooked_scroll_nodes: Rc::clone(&hooked_scroll_nodes),
+            scroll_observer: scroll_observer.clone(),
+        };
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let pre_reveal_hook: ShellChromePreRevealTargets = pre_reveal_targets.clone();
+            let scroll_sync_hook: ShellChromePreRevealTargets = pre_reveal_targets.clone();
+            let chrome_hook_id: u64 = register_shell_chrome_hooks(
+                chrome_hidden,
+                move |close_drawer: bool| {
+                    pre_reveal_hook.pre_reveal_for_route_switch(close_drawer);
+                },
+                move || {
+                    scroll_sync_hook.sync_outlet_scroll_observers();
+                },
+            );
+            on_cleanup(move || {
+                unregister_shell_chrome_hooks(chrome_hook_id);
+            });
             let _: Effect =
                 EuvOverlayStack::bind_signal(menu_open, SHELL_DRAWER_OVERLAY_NAME, Z_INDEX_DRAWER);
             let _: Effect = Effect::new(move || {
@@ -2461,8 +2771,7 @@ impl EuvAppShell {
                 let scene_crumb_hook: SceneHandle = handle.clone();
                 let hooked_for_crumb: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&hooked_scroll_nodes);
                 let obs_for_crumb: ChromeScrollObserver = scroll_observer.clone();
-                let hide_state_for_crumb: Rc<Cell<ChromeScrollAutoHideState>> =
-                    Rc::clone(&scroll_hide_state);
+                let pre_reveal_crumb: ShellChromePreRevealTargets = pre_reveal_targets.clone();
                 let prev_crumb: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
                 let brand_for_crumb: String = brand_owned;
                 let _: Effect = Effect::new(move || {
@@ -2485,14 +2794,8 @@ impl EuvAppShell {
                         )
                         .unwrap_or(false);
                     if crumb_changed {
-                        Self::reveal_chrome_on_route_change(
-                            &scene_crumb_hook,
-                            (has_managed_outlet, main_content, main_area),
-                            &hooked_for_crumb,
-                            &obs_for_crumb,
-                            &hide_state_for_crumb,
-                            chrome_hidden,
-                        );
+                        pre_reveal_crumb.pre_reveal_for_route_switch(true);
+                        pre_reveal_crumb.sync_outlet_scroll_observers();
                     } else if auto_hide_capable && has_managed_outlet {
                         Self::attach_outlet_scroll_observers(
                             &scene_crumb_hook,
@@ -2550,8 +2853,6 @@ impl EuvAppShell {
                 });
             }
             let mut scratch_children: Vec<NodeId> = Vec::new();
-            let prev_top_hidden: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-            let prev_dock_hidden: Rc<Cell<bool>> = Rc::new(Cell::new(false));
             let prev_fullscreen: Rc<Cell<bool>> = Rc::new(Cell::new(false));
             let prev_vp_size: Rc<Cell<Size>> = Rc::new(Cell::new(vp_sig.get_untracked()));
             let hooked_for_layout: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&hooked_scroll_nodes);
@@ -3306,9 +3607,11 @@ impl EuvAppShell {
             ));
             let handle_swipe: SceneHandle = handle.clone();
             let drag_was_active: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let drag_pre_revealed: Rc<Cell<bool>> = Rc::new(Cell::new(false));
             let swipe_route_committed: Rc<Cell<bool>> = Rc::new(Cell::new(false));
             let swipe_route_committed_drag: Rc<Cell<bool>> = Rc::clone(&swipe_route_committed);
             let swipe_routes_drag: Rc<[String]> = Rc::clone(&swipe_routes_rc);
+            let pre_reveal_drag: ShellChromePreRevealTargets = pre_reveal_targets.clone();
             let _: Effect = Effect::new(move || {
                 let raw_dx: f32 = swipe_drag_sig.get();
                 let app_state: AppState = app_state_sig.get();
@@ -3316,14 +3619,29 @@ impl EuvAppShell {
                 let overlay_count: usize = overlay_count_sig.get();
                 let swipe_enabled: bool =
                     swipe_routes_enabled.is_none_or(|sig: Signal<bool>| sig.get());
-                if has_managed_outlet
-                    || menu_open.get_untracked()
-                    || overlay_count > 0
-                    || is_fullscreen
-                    || app_state != AppState::Active
-                    || !swipe_enabled
-                    || swipe_routes_drag.is_empty()
-                {
+                let drag_eligible: bool = !menu_open.get_untracked()
+                    && overlay_count == 0
+                    && !is_fullscreen
+                    && app_state == AppState::Active
+                    && swipe_enabled
+                    && !swipe_routes_drag.is_empty();
+                if drag_eligible && raw_dx.abs() > 1.0 {
+                    let has_adjacent: bool =
+                        route_signal.is_some_and(|route_sig: Signal<String>| {
+                            let cur_path: String = route_sig.get_untracked();
+                            Self::has_adjacent_swipe_route(&swipe_routes_drag, &cur_path, raw_dx)
+                        });
+                    if has_adjacent {
+                        if !drag_pre_revealed.replace(true) {
+                            pre_reveal_drag.pre_reveal_for_route_switch(false);
+                        }
+                    } else {
+                        drag_pre_revealed.set(false);
+                    }
+                } else {
+                    drag_pre_revealed.set(false);
+                }
+                if has_managed_outlet || !drag_eligible {
                     if drag_was_active.replace(false) {
                         handle_swipe.with_write(
                             |tree: &mut SceneTree| {
@@ -3408,6 +3726,7 @@ impl EuvAppShell {
             let handle_swipe_reset: SceneHandle = handle.clone();
             let hide_state_for_gesture: Rc<Cell<ChromeScrollAutoHideState>> =
                 Rc::clone(&scroll_hide_state);
+            let pre_reveal_gesture: ShellChromePreRevealTargets = pre_reveal_targets.clone();
             let _: Effect = Effect::new(move || {
                 if let Some(ui_event_local) = gesture_sig.get() {
                     let seq: u64 = ui_event_local.get_sequence();
@@ -3454,6 +3773,9 @@ impl EuvAppShell {
                                 && cur_idx + 1 < swipe_routes_rc.len()
                             {
                                 let next_path: String = swipe_routes_rc[cur_idx + 1].clone();
+                                if cur_path.as_str() != next_path.as_str() {
+                                    pre_reveal_gesture.pre_reveal_for_route_switch(true);
+                                }
                                 if route_sig.set_if_changed(next_path) {
                                     swipe_route_committed.set(true);
                                     handle_swipe_reset.with_write(
@@ -3475,6 +3797,9 @@ impl EuvAppShell {
                             } else if ui_event_local.get_kind() == GestureEventKind::SwipeRight {
                                 if cur_idx > 0 {
                                     let prev_path: String = swipe_routes_rc[cur_idx - 1].clone();
+                                    if cur_path.as_str() != prev_path.as_str() {
+                                        pre_reveal_gesture.pre_reveal_for_route_switch(true);
+                                    }
                                     if route_sig.set_if_changed(prev_path) {
                                         swipe_route_committed.set(true);
                                         handle_swipe_reset.with_write(
@@ -3781,23 +4106,12 @@ impl EuvAppShell {
             });
             let reveal_epoch_sig: Signal<u64> = use_shell_chrome_reveal_epoch();
             let last_reveal_epoch: Cell<u64> = Cell::new(reveal_epoch_sig.get_untracked());
-            let handle_reveal_scroll: SceneHandle = handle.clone();
-            let hooked_for_reveal: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&hooked_scroll_nodes);
-            let scroll_obs_for_reveal: ChromeScrollObserver = scroll_observer.clone();
-            let hide_state_for_reveal: Rc<Cell<ChromeScrollAutoHideState>> =
-                Rc::clone(&scroll_hide_state);
+            let pre_reveal_epoch: ShellChromePreRevealTargets = pre_reveal_targets.clone();
             let _: Effect = Effect::new(move || {
                 let next_epoch: u64 = reveal_epoch_sig.get();
                 if last_reveal_epoch.replace(next_epoch) != next_epoch {
-                    let _: bool = menu_open.set_if_changed(false);
-                    Self::reveal_chrome_on_route_change(
-                        &handle_reveal_scroll,
-                        (has_managed_outlet, main_content, main_area),
-                        &hooked_for_reveal,
-                        &scroll_obs_for_reveal,
-                        &hide_state_for_reveal,
-                        chrome_hidden,
-                    );
+                    pre_reveal_epoch.pre_reveal_for_route_switch(true);
+                    pre_reveal_epoch.sync_outlet_scroll_observers();
                 }
             });
             if let Some(route_sig) = route_signal {
@@ -3806,10 +4120,9 @@ impl EuvAppShell {
                 let saved_scrolls: Rc<RefCell<HashMap<String, Point>>> =
                     Rc::new(RefCell::new(HashMap::new()));
                 let handle_route_scroll: SceneHandle = handle.clone();
-                let hooked_for_route: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&hooked_scroll_nodes);
-                let scroll_obs_for_route: ChromeScrollObserver = scroll_observer.clone();
                 let hide_state_for_route: Rc<Cell<ChromeScrollAutoHideState>> =
                     Rc::clone(&scroll_hide_state);
+                let pre_reveal_route: ShellChromePreRevealTargets = pre_reveal_targets;
                 let _: Effect = Effect::new(move || {
                     let next_r: String = route_sig.get();
                     let prev_changed: Option<String> = prev_route.try_borrow_mut().ok().and_then(
@@ -3824,8 +4137,7 @@ impl EuvAppShell {
                         },
                     );
                     if let Some(old_r) = prev_changed {
-                        let _: bool = menu_open.set_if_changed(false);
-                        let _: bool = chrome_hidden.set_if_changed(false);
+                        pre_reveal_route.pre_reveal_for_route_switch(true);
                         if !has_managed_outlet {
                             let mut restored_y: f32 = 0.0;
                             handle_route_scroll.with_write(
@@ -3849,20 +4161,24 @@ impl EuvAppShell {
                                 },
                                 (),
                             );
+                            let prev_suppress: u8 =
+                                hide_state_for_route.get().get_suppress_hide_ticks();
+                            let suppress_ticks: u8 = if restored_y > SHELL_AUTO_HIDE_TOP_REVEAL_Y {
+                                prev_suppress
+                            } else {
+                                0
+                            };
                             let mut next_tracker: ChromeScrollAutoHideState =
                                 ChromeScrollAutoHideState::default();
-                            next_tracker.reset_for_route_reveal(main_area, restored_y, 0);
+                            next_tracker.reset_for_route_reveal(
+                                main_area,
+                                restored_y,
+                                suppress_ticks,
+                            );
                             hide_state_for_route.set(next_tracker);
                             notify_frame_needed();
                         } else {
-                            Self::reveal_chrome_on_route_change(
-                                &handle_route_scroll,
-                                (has_managed_outlet, main_content, main_area),
-                                &hooked_for_route,
-                                &scroll_obs_for_route,
-                                &hide_state_for_route,
-                                chrome_hidden,
-                            );
+                            pre_reveal_route.sync_outlet_scroll_observers();
                         }
                     }
                 });

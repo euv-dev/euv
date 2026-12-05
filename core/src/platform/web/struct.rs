@@ -231,6 +231,8 @@ pub(crate) struct WebGl2InstancedPipeline {
     pub(crate) blur_offset_loc: Option<WebGlUniformLocation>,
     /// `u_blur_pass_mode` uniform location on `blur_program`.
     pub(crate) blur_mode_loc: Option<WebGlUniformLocation>,
+    /// `u_clip_uv` uniform location on `blur_program` clamping Dual-Kawase taps inside the active clip region.
+    pub(crate) blur_clip_uv_loc: Option<WebGlUniformLocation>,
     /// Offscreen scene FBO capturing pre-blur UI layers.
     pub(crate) blur_scene_fbo: Option<WebGlFramebuffer>,
     /// Offscreen scene RGBA8 color texture bound to `blur_scene_fbo`.
@@ -675,4 +677,27 @@ pub(crate) struct WebDeviceMotionState {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) pending_sample: DeviceMotionSample,
+}
+
+/// Cached CSS geometry, opacity, and visibility snapshot deduplicating DOM style writes for the pooled WebView `<iframe>`.
+#[derive(Clone, Copy, Debug, Getter, PartialEq)]
+pub(crate) struct WebWebViewFrameCache {
+    /// Last applied horizontal translation in logical CSS pixels.
+    #[get(pub(crate), type(copy))]
+    pub(crate) left_px: f32,
+    /// Last applied vertical translation in logical CSS pixels.
+    #[get(pub(crate), type(copy))]
+    pub(crate) top_px: f32,
+    /// Last applied CSS width in logical pixels.
+    #[get(pub(crate), type(copy))]
+    pub(crate) width_px: f32,
+    /// Last applied CSS height in logical pixels.
+    #[get(pub(crate), type(copy))]
+    pub(crate) height_px: f32,
+    /// Last applied opacity in `0.0..=1.0`.
+    #[get(pub(crate), type(copy))]
+    pub(crate) alpha_val: f32,
+    /// Whether the pooled `<iframe>` is currently displayed.
+    #[get(pub(crate), type(copy))]
+    pub(crate) visible: bool,
 }

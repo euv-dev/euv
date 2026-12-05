@@ -37,3 +37,18 @@ pub(crate) struct FullscreenWatcherGuard {
     /// Flag cleared by `on_cleanup` when the watched `SceneTree` root scope is disposed.
     pub(crate) alive: Rc<Cell<bool>>,
 }
+
+/// Registered synchronous shell chrome hooks auto-pruned when the owning shell disposes or its reactive runtime resets.
+#[derive(Clone, CustomDebug)]
+pub(crate) struct ShellChromePreRevealEntry {
+    /// Monotonic registration identifier used to unregister on shell cleanup.
+    pub(crate) id: u64,
+    /// Shell liveness probe signal; when `try_get()` returns `None` the entry is stale and pruned automatically.
+    pub(crate) liveness_sig: Signal<bool>,
+    /// Synchronous callback immediately revealing top and bottom navigation chrome before a route switch begins.
+    #[debug(skip)]
+    pub(crate) pre_reveal: Rc<dyn Fn(bool)>,
+    /// Lightweight callback attaching scroll auto-hide observers onto newly mounted outlet page scroll views.
+    #[debug(skip)]
+    pub(crate) sync_scroll_observers: Rc<dyn Fn()>,
+}

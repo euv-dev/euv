@@ -68,5 +68,7 @@ use {
     js_sys::{Function, Promise, Reflect},
     wasm_bindgen::{JsCast, JsValue, closure::Closure},
     wasm_bindgen_futures::{JsFuture, spawn_local},
-    web_sys::{Document, History, HtmlCanvasElement, MediaQueryList, Storage, Window, window},
+    web_sys::{
+        Document, History, HtmlCanvasElement, MediaQueryList, Performance, Storage, Window, window,
+    },
 };

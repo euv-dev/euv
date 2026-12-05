@@ -13,21 +13,23 @@ use super::*;
 pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
+    let sys_theme_sig: Signal<ThemeMode> = use_system_theme();
     let initial_mode_idx: usize = match mode_sig.get_untracked() {
         ThemeMode::Light => 0,
         ThemeMode::Dark => 1,
     };
     let mode_sel_sig: Signal<usize> = Signal::new(initial_mode_idx);
+    let expected_sys_mode: Rc<Cell<Option<ThemeMode>>> = Rc::new(Cell::new(None));
+    let expected_sys_in: Rc<Cell<Option<ThemeMode>>> = Rc::clone(&expected_sys_mode);
+    let expected_sys_out: Rc<Cell<Option<ThemeMode>>> = Rc::clone(&expected_sys_mode);
     let (mode_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let live_mode: ThemeMode = mode_sig.get();
             let cur_sel: usize = mode_sel_sig.get_untracked();
-            if cur_sel == 2 {
-                let sys_mode: ThemeMode = use_system_theme().get_untracked();
-                if live_mode == sys_mode {
-                    return;
-                }
+            if cur_sel == 2 && expected_sys_in.get() == Some(live_mode) {
+                return;
             }
+            expected_sys_in.set(None);
             let target_sel: usize = match live_mode {
                 ThemeMode::Light => 0,
                 ThemeMode::Dark => 1,
@@ -37,11 +39,14 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
         Effect::new(move || {
             let sel: usize = mode_sel_sig.get();
             if sel == 0 {
+                expected_sys_out.set(None);
                 let _: bool = mode_sig.set_if_changed(ThemeMode::Light);
             } else if sel == 1 {
+                expected_sys_out.set(None);
                 let _: bool = mode_sig.set_if_changed(ThemeMode::Dark);
             } else {
-                let sys: ThemeMode = use_system_theme().get();
+                let sys: ThemeMode = sys_theme_sig.get();
+                expected_sys_out.set(Some(sys));
                 let _: bool = mode_sig.set_if_changed(sys);
             }
         })
@@ -161,6 +166,8 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
             width: 1.6,
         });
     };
+    let mut owned_theme_nodes: Vec<NodeId> = Vec::with_capacity(all_schemes.len() * 4 + 16);
+    let mut scheme_option_rows: Vec<(DesignScheme, NodeId)> = Vec::with_capacity(all_schemes.len());
     let mut scheme_check_canvases: Vec<NodeId> = Vec::with_capacity(all_schemes.len());
     let scheme_option_nodes: Vec<NodeId> = all_schemes
         .into_iter()
@@ -248,6 +255,8 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                     draw_euv_icon(EuvIconName::Check, bounds, draw_commands, fg);
                 }
             };
+            let mut opt_dot_id: NodeId = NodeId::default();
+            let mut opt_lbl_id: NodeId = NodeId::default();
             let mut chk_id: NodeId = NodeId::default();
             let canvas_secondary_style: Style = style! {
                 Width(Length::Px(13.0))
@@ -263,9 +272,11 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                     on_pointer_enter: on_enter
                     on_pointer_leave: on_leave
                     view {
+                        node_ref: opt_dot_id
                         bind_style: dot_style
                     }
                     text {
+                        node_ref: opt_lbl_id
                         bind_style: lbl_style
                         { lbl_str }
                     }
@@ -276,6 +287,11 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                     }
                 }
             };
+            owned_theme_nodes.push(row_node);
+            owned_theme_nodes.push(opt_dot_id);
+            owned_theme_nodes.push(opt_lbl_id);
+            owned_theme_nodes.push(chk_id);
+            scheme_option_rows.push((scheme, row_node));
             scheme_check_canvases.push(chk_id);
             row_node
         })
@@ -309,7 +325,10 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
         }
     };
     let mut scheme_select_trigger: NodeId = NodeId::default();
+    let mut trigger_dot_node: NodeId = NodeId::default();
+    let mut trigger_label_node: NodeId = NodeId::default();
     let mut select_chevron_canvas: NodeId = NodeId::default();
+    let mut menu_wrap_node: NodeId = NodeId::default();
     let column_ninth_style: Style = style! {
         Width(Length::Percent(100.0))
         Gap(SPACE_XS)
@@ -350,9 +369,11 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                 row {
                     style: row_secondary_style
                     view {
+                        node_ref: trigger_dot_node
                         bind_style: trigger_dot_style
                     }
                     text {
+                        node_ref: trigger_label_node
                         bind_style: trigger_label_style
                         { trigger_label_text }
                     }
@@ -365,6 +386,7 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                 }
             }
             column {
+                node_ref: menu_wrap_node
                 bind_style: menu_wrap_style
                 role: A11yRole::Menu
                 a11y_label: SETTINGS_SCHEME_SELECT_A11Y.to_string()
@@ -375,27 +397,56 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
             }
         }
     };
+    owned_theme_nodes.push(scheme_select_trigger);
+    owned_theme_nodes.push(trigger_dot_node);
+    owned_theme_nodes.push(trigger_label_node);
+    owned_theme_nodes.push(select_chevron_canvas);
+    owned_theme_nodes.push(menu_wrap_node);
     let s_ctx: Context = current_context();
     let sc_chk: SceneHandle = s_ctx.get_scene().clone();
+    let sc_open: SceneHandle = sc_chk.clone();
+    let shared_option_rows: Rc<[(DesignScheme, NodeId)]> = Rc::from(scheme_option_rows);
+    let shared_check_canvases: Rc<[NodeId]> = Rc::from(scheme_check_canvases);
+    let prev_menu_open: Cell<bool> = Cell::new(false);
     let (scheme_dd_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = EuvOverlayStack::bind_signal(
             scheme_open_sig,
             SETTINGS_SCHEME_OVERLAY_NAME,
             Z_INDEX_DRAWER - 10,
         );
+        let _: Effect = Effect::new(move || {
+            let is_open: bool = scheme_open_sig.get();
+            let was_open: bool = prev_menu_open.replace(is_open);
+            if was_open == is_open {
+                return;
+            }
+            sc_open.mutate(move |tree: &mut SceneTree| {
+                if is_open {
+                    start_theme_dropdown_enter_transition(tree, menu_wrap_node);
+                } else {
+                    cancel_theme_transition(tree, menu_wrap_node);
+                }
+            });
+        });
         Effect::new(move || {
-            let _: DesignScheme = scheme_sig.get();
+            let cur_scheme: DesignScheme = scheme_sig.get();
             let _: ThemeMode = mode_sig.get();
             let _: ThemeTokens = use_live_tokens(tokens);
-            sc_chk.with_write(
-                |tree: &mut SceneTree| {
-                    tree.mark_dirty(select_chevron_canvas, DIRTY_PAINT);
-                    for &cid in scheme_check_canvases.iter() {
-                        tree.mark_dirty(cid, DIRTY_PAINT);
+            let rows_ref: Rc<[(DesignScheme, NodeId)]> = Rc::clone(&shared_option_rows);
+            let checks_ref: Rc<[NodeId]> = Rc::clone(&shared_check_canvases);
+            sc_chk.mutate(move |tree: &mut SceneTree| {
+                tree.mark_dirty(select_chevron_canvas, DIRTY_PAINT);
+                for &(opt_scheme, row_id) in rows_ref.iter() {
+                    if let Some(node) = tree.get_node_mut(row_id)
+                        && let Some(a11y) = node.get_mut_a11y().as_mut()
+                    {
+                        let _: &mut A11yProps = a11y.set_checked(Some(opt_scheme == cur_scheme));
                     }
-                },
-                (),
-            );
+                }
+                for &cid in checks_ref.iter() {
+                    tree.mark_dirty(cid, DIRTY_PAINT);
+                }
+            });
         })
     });
     let mut s_ctx_key: Context = current_context();
@@ -473,6 +524,15 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
         FlexWrap::Wrap
         Gap(SPACE_SM)
     };
+    let mut mode_head_node: NodeId = NodeId::default();
+    let mut mode_sub_node: NodeId = NodeId::default();
+    let mut scheme_head_node: NodeId = NodeId::default();
+    let mut scheme_sub_node: NodeId = NodeId::default();
+    let mut contrast_title_node: NodeId = NodeId::default();
+    let mut contrast_sub_node: NodeId = NodeId::default();
+    let mut contrast_sample_node: NodeId = NodeId::default();
+    let mut contrast_head_node: NodeId = NodeId::default();
+    let mut contrast_body_node: NodeId = NodeId::default();
     let card_node: NodeId = view! {
         EuvCard {
             title: SETTINGS_APPEARANCE_TITLE.to_string()
@@ -481,10 +541,12 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
             column {
                 style: column_eighth_style
                 text {
+                    node_ref: mode_head_node
                     bind_style: section_heading_style
                     { SETTINGS_MODE_HEADING }
                 }
                 text {
+                    node_ref: mode_sub_node
                     bind_style: section_sub_style
                     { SETTINGS_MODE_SUB }
                 }
@@ -493,10 +555,12 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
             column {
                 style: column_eighth_style
                 text {
+                    node_ref: scheme_head_node
                     bind_style: section_heading_style
                     { SETTINGS_SCHEME_HEADING }
                 }
                 text {
+                    node_ref: scheme_sub_node
                     bind_style: section_sub_style
                     { SETTINGS_SCHEME_SUB }
                 }
@@ -505,20 +569,25 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
             column {
                 style: column_eighth_style
                 text {
+                    node_ref: contrast_title_node
                     bind_style: section_heading_style
                     { SETTINGS_CONTRAST_TITLE }
                 }
                 text {
+                    node_ref: contrast_sub_node
                     bind_style: section_sub_style
                     { SETTINGS_CONTRAST_SUB }
                 }
                 view {
+                    node_ref: contrast_sample_node
                     bind_style: contrast_sample_style
                     text {
+                        node_ref: contrast_head_node
                         bind_style: contrast_head_style
                         { SETTINGS_CONTRAST_SAMPLE_HEAD }
                     }
                     text {
+                        node_ref: contrast_body_node
                         bind_style: contrast_body_style
                         { SETTINGS_CONTRAST_SAMPLE_BODY }
                     }
@@ -568,10 +637,35 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
             }
         }
     };
+    owned_theme_nodes.push(mode_head_node);
+    owned_theme_nodes.push(mode_sub_node);
+    owned_theme_nodes.push(scheme_head_node);
+    owned_theme_nodes.push(scheme_sub_node);
+    owned_theme_nodes.push(contrast_title_node);
+    owned_theme_nodes.push(contrast_sub_node);
+    owned_theme_nodes.push(contrast_sample_node);
+    owned_theme_nodes.push(contrast_head_node);
+    owned_theme_nodes.push(contrast_body_node);
     let ctx: Context = current_context();
+    let sc_anim: SceneHandle = ctx.get_scene().clone();
+    let prev_card_theme_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+    let (theme_anim_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let old_key: ThemeKey = prev_card_theme_key.replace(live_tok.key());
+            if old_key == live_tok.key() {
+                return;
+            }
+            sc_anim.mutate(move |tree: &mut SceneTree| {
+                start_theme_icon_transition(tree, trigger_dot_node);
+            });
+        })
+    });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
+            mark_theme_owned(tree, owned_theme_nodes.as_slice());
             tree.attach_scope(card_node, mode_scope);
+            tree.attach_scope(card_node, theme_anim_scope);
         },
         (),
     );
@@ -1234,7 +1328,7 @@ pub fn mount_settings_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let hot_update_card: NodeId = mount_settings_hot_update_card(state, tokens);
     let runtime_card: NodeId = mount_settings_runtime_card(state, action_log, tokens);
     let top_grid: NodeId = mount_responsive_grid(vec![chrome_card, motion_card], 2);
-    view! {
+    let page_node: NodeId = view! {
         EuvPage {
             title: SETTINGS_TITLE.to_string()
             subtitle: SETTINGS_SUBTITLE.to_string()
@@ -1245,5 +1339,28 @@ pub fn mount_settings_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             { hot_update_card }
             { runtime_card }
         }
-    }
+    };
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let prev_page_theme_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+    let ctx: Context = current_context();
+    let sc_page: SceneHandle = ctx.get_scene().clone();
+    let (page_theme_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let old_key: ThemeKey = prev_page_theme_key.replace(live_tok.key());
+            if old_key == live_tok.key() {
+                return;
+            }
+            sc_page.mutate(move |tree: &mut SceneTree| {
+                start_theme_surface_transition(tree, page_node);
+            });
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(page_node, page_theme_scope);
+        },
+        (),
+    );
+    page_node
 }

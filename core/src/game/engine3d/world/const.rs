@@ -173,3 +173,96 @@ pub(crate) const COLLISION_MTV_MAX_ITERS: usize = 6;
 pub(crate) const COLLISION_MTV_PUSH_EPS: f32 = 0.015;
 /// Maximum single-step horizontal push-out permitted when resolving steering contact against a wall.
 pub(crate) const COLLISION_ROT_MAX_PUSH_M: f32 = 0.35;
+/// Player supercar base acceleration in meters per second squared.
+pub(crate) const VEHICLE_NORMAL_ACCEL_MPS2: f32 = 26.5;
+/// Additional low-speed launch torque in meters per second squared tapering off with speed.
+pub(crate) const VEHICLE_LAUNCH_BONUS_MPS2: f32 = 30.0;
+/// Velocity decay scale in meters per second for first-gear launch torque taper.
+pub(crate) const VEHICLE_LAUNCH_TAPER_MPS: f32 = 10.0;
+/// Player supercar maximum forward speed without boost in meters per second.
+pub(crate) const VEHICLE_NORMAL_TOP_SPEED_MPS: f32 = 32.0;
+/// Player supercar maximum reverse speed in meters per second.
+pub(crate) const VEHICLE_REVERSE_TOP_SPEED_MPS: f32 = 16.0;
+/// Service braking deceleration in meters per second squared.
+pub(crate) const VEHICLE_BRAKE_DECEL_MPS2: f32 = 42.0;
+/// Nitro boost thrust multiplier applied to forward engine acceleration.
+pub(crate) const VEHICLE_BOOST_THRUST_MULT: f32 = 1.75;
+/// Player supercar maximum forward speed while Shift boost is active in meters per second.
+pub(crate) const VEHICLE_BOOST_TOP_SPEED_MPS: f32 = 50.0;
+/// Nitro boost charge consumption rate per second while actively boosting.
+pub(crate) const VEHICLE_BOOST_DRAIN_PER_SEC: f32 = 0.16;
+/// Passive nitro boost charge regeneration rate per second during normal driving.
+pub(crate) const VEHICLE_BOOST_REGEN_PER_SEC: f32 = 0.24;
+/// Accelerated nitro boost charge regeneration rate per second while powersliding.
+pub(crate) const VEHICLE_BOOST_DRIFT_REGEN_PER_SEC: f32 = 0.60;
+/// Minimum nitro boost charge required to re-ignite boost after depletion.
+pub(crate) const VEHICLE_BOOST_MIN_REIGNITE: f32 = 0.08;
+/// Normal lateral tire friction damping rate per second for sharp cornering.
+pub(crate) const VEHICLE_NORMAL_LAT_GRIP: f32 = 9.5;
+/// Reduced rear-axle lateral tire friction rate per second while Space handbrake drift is active.
+pub(crate) const VEHICLE_DRIFT_LAT_GRIP: f32 = 1.55;
+/// Minimum total speed in meters per second required to initiate Space handbrake drift.
+pub(crate) const VEHICLE_DRIFT_MIN_SPEED_MPS: f32 = 5.0;
+/// Minimum forward velocity component in meters per second required to sustain forward drift.
+pub(crate) const VEHICLE_DRIFT_MIN_FWD_MPS: f32 = 2.0;
+/// Base steering yaw rate authority in radians per second during normal grip driving.
+pub(crate) const VEHICLE_NORMAL_YAW_GAIN: f32 = 2.05;
+/// Amplified steering yaw rate authority in radians per second during Space handbrake drift.
+pub(crate) const VEHICLE_DRIFT_YAW_GAIN: f32 = 2.85;
+/// Minimum sustained drift duration in seconds required to earn an exit-drift speed kick.
+pub(crate) const VEHICLE_DRIFT_EXIT_MIN_SECS: f32 = 0.35;
+/// Minimum peak slip angle in radians required to earn an exit-drift speed kick.
+pub(crate) const VEHICLE_DRIFT_EXIT_MIN_SLIP_RAD: f32 = 0.20;
+/// Forward speed surge in meters per second delivered on releasing a sustained powerslide.
+pub(crate) const VEHICLE_DRIFT_EXIT_KICK_MPS: f32 = 5.5;
+/// Linear rolling resistance drag coefficient per second.
+pub(crate) const VEHICLE_ROLLING_DRAG: f32 = 0.95;
+/// Quadratic aerodynamic drag coefficient per meter.
+pub(crate) const VEHICLE_AERO_DRAG: f32 = 0.018;
+/// Simulated chassis mass in kilograms for the player supercar.
+pub(crate) const VEHICLE_PLAYER_MASS_KG: f32 = 1_500.0;
+/// Simulated chassis yaw moment of inertia in kilogram-square-meters for the player supercar.
+pub(crate) const VEHICLE_PLAYER_INERTIA_YAW: f32 = 3_200.0;
+/// Simulated chassis mass in kilograms for dynamic NPC rigid-body vehicles.
+pub(crate) const VEHICLE_NPC_MASS_KG: f32 = 1_350.0;
+/// Simulated chassis yaw moment of inertia in kilogram-square-meters for dynamic NPC vehicles.
+pub(crate) const VEHICLE_NPC_INERTIA_YAW: f32 = 2_800.0;
+/// Coefficient of restitution for car-vs-building rigid-body collisions.
+pub(crate) const COLLISION_WALL_RESTITUTION: f32 = 0.28;
+/// Coulomb wall-scrape tangential friction coefficient for car-vs-building collisions.
+pub(crate) const COLLISION_WALL_FRICTION: f32 = 0.35;
+/// Coefficient of restitution for dynamic car-vs-car rigid-body OBB impacts.
+pub(crate) const COLLISION_CAR_RESTITUTION: f32 = 0.42;
+/// Coulomb tangential friction coefficient for dynamic car-vs-car OBB impacts.
+pub(crate) const COLLISION_CAR_FRICTION: f32 = 0.30;
+/// Maximum angular spin speed in radians per second clamped after rigid-body impulses.
+pub(crate) const VEHICLE_MAX_YAW_RATE_RAD_S: f32 = 6.5;
+/// Maximum dynamic chase camera FOV widen in degrees during nitro boost.
+pub(crate) const CAMERA_BOOST_FOV_MAX_DEG: f32 = 11.0;
+/// Base chase camera field of view in degrees.
+pub(crate) const CAMERA_BASE_FOV_DEG: f32 = 60.0;
+/// Open inner landmark island courtyard plaza loop waypoints `(x, z)` entirely off the asphalt road (`|road_u| > 10.2`).
+pub(crate) const NPC_INNER_PLAZA_WAYPOINTS: [(f32, f32); 6] = [
+    (38.0, -137.0),
+    (91.0, -137.0),
+    (91.0, -12.0),
+    (91.0, 128.0),
+    (38.0, 128.0),
+    (38.0, -12.0),
+];
+/// Open west outer urban plaza waypoints `(x, z)` entirely outside the asphalt loop (`|road_u| > 10.2`).
+pub(crate) const NPC_OUTER_PLAZA_WAYPOINTS: [(f32, f32); 4] = [
+    (-72.0, -118.0),
+    (-72.0, 118.0),
+    (-112.0, 118.0),
+    (-112.0, -118.0),
+];
+/// Open cross-courtyard waypoints `(x, z)` weaving through inner landmark island plazas (`|road_u| > 10.2`).
+pub(crate) const NPC_COURTYARD_CROSS_WAYPOINTS: [(f32, f32); 6] = [
+    (38.0, 78.0),
+    (91.0, 78.0),
+    (91.0, -55.0),
+    (38.0, -55.0),
+    (38.0, -96.0),
+    (91.0, -96.0),
+];

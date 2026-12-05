@@ -22,10 +22,12 @@ pub(crate) fn render_treemap_series(
         return;
     }
     let mut walk: TreemapWalk<'_> = TreemapWalk {
+        plot,
         show_headers: tm.get_show_headers(),
         cell_gap: tm.get_cell_gap().clamp(0.0, 8.0),
         corner_radius: tm.get_corner_radius().clamp(0.0, 12.0),
         meta,
+        frame,
         hit_idx: 0,
         hits,
     };
@@ -82,6 +84,9 @@ fn render_treemap_level(
     let rects: Vec<(usize, Rect)> = squarify_rects(&indexed, bounds);
     let pal_len: usize = palette.len().max(1);
     let gap: f32 = walk.cell_gap;
+    let hdr_text_h: f32 = measure_chart_text_height(9.5);
+    let leaf_name_h: f32 = measure_chart_text_height(10.0);
+    let leaf_val_h: f32 = measure_chart_text_height(9.0);
     for (orig_i, raw_rect) in rects.into_iter() {
         let node: &EuvChartHierarchyNode = &nodes[orig_i];
         let inset: f32 = (gap * 0.5)
@@ -114,7 +119,10 @@ fn render_treemap_level(
         });
         let val: f32 = node.total_value();
         if has_children {
-            let header_h: f32 = if walk.show_headers && rect.get_height() >= 30.0 {
+            let header_h: f32 = if walk.show_headers
+                && rect.get_height() >= LAYOUT_TREEMAP_HEADER_H + 14.0
+                && rect.get_width() >= 24.0
+            {
                 LAYOUT_TREEMAP_HEADER_H
             } else {
                 0.0
@@ -126,21 +134,31 @@ fn render_treemap_level(
                     radius: CornerRadius::new(walk.corner_radius, walk.corner_radius, 0.0, 0.0),
                     border: Border::default(),
                 });
-                if rect.get_width() >= 28.0 {
-                    draw_label(
-                        display_list,
-                        Rect::new(
-                            rect.get_x() + 4.0,
-                            rect.get_y() + 2.0,
-                            rect.get_width() - 8.0,
-                            14.0,
-                        ),
-                        node.get_name().clone(),
-                        9.5,
-                        FontWeight::SemiBold,
-                        TextAlign::Left,
-                        contrast_ink_for(base_col),
+                let hdr_avail_w: f32 = rect.get_width() - 8.0;
+                if let Some(fitted_hdr) =
+                    fit_chart_text_to_width(node.get_name(), hdr_avail_w, 9.5, FontWeight::SemiBold)
+                {
+                    let hdr_sz: Size =
+                        measure_chart_text_size(&fitted_hdr, 9.5, FontWeight::SemiBold);
+                    let hdr_rect: Rect = Rect::new(
+                        rect.get_x() + 4.0,
+                        rect.get_y() + ((header_h - hdr_text_h) * 0.5).max(1.0),
+                        hdr_sz.get_width().min(hdr_avail_w),
+                        hdr_text_h.min(header_h - 1.0),
                     );
+                    if hdr_rect.bottom() <= rect.get_y() + header_h + 0.1
+                        && walk.frame.try_claim_label(hdr_rect, walk.plot, 1.0)
+                    {
+                        draw_label(
+                            display_list,
+                            hdr_rect,
+                            fitted_hdr,
+                            9.5,
+                            FontWeight::SemiBold,
+                            TextAlign::Left,
+                            contrast_ink_for(base_col),
+                        );
+                    }
                 }
             }
             let inner: Rect = Rect::new(
@@ -159,36 +177,61 @@ fn render_treemap_level(
             );
         } else {
             let ink: Color = contrast_ink_for(base_col);
-            if rect.get_width() >= 34.0 && rect.get_height() >= 18.0 {
-                draw_label(
-                    display_list,
-                    Rect::new(
-                        rect.get_x() + 4.0,
-                        rect.get_y() + 4.0,
-                        rect.get_width() - 8.0,
-                        13.0,
-                    ),
-                    node.get_name().clone(),
-                    10.0,
-                    FontWeight::SemiBold,
-                    TextAlign::Left,
-                    ink,
+            let inner_w: f32 = rect.get_width() - 8.0;
+            let inner_h: f32 = rect.get_height() - 6.0;
+            if inner_w >= 16.0
+                && inner_h >= leaf_name_h
+                && let Some(fitted_name) =
+                    fit_chart_text_to_width(node.get_name(), inner_w, 10.0, FontWeight::SemiBold)
+            {
+                let name_sz: Size =
+                    measure_chart_text_size(&fitted_name, 10.0, FontWeight::SemiBold);
+                let name_rect: Rect = Rect::new(
+                    rect.get_x() + 4.0,
+                    rect.get_y() + 3.0,
+                    name_sz.get_width().min(inner_w),
+                    leaf_name_h,
                 );
-                if rect.get_height() >= 34.0 {
+                if name_rect.bottom() <= rect.bottom() - 2.0
+                    && walk.frame.try_claim_label(name_rect, walk.plot, 1.0)
+                {
                     draw_label(
                         display_list,
-                        Rect::new(
-                            rect.get_x() + 4.0,
-                            rect.get_y() + 18.0,
-                            rect.get_width() - 8.0,
-                            12.0,
-                        ),
-                        format_chart_number(val, ""),
-                        9.0,
-                        FontWeight::Normal,
+                        name_rect,
+                        fitted_name,
+                        10.0,
+                        FontWeight::SemiBold,
                         TextAlign::Left,
-                        ink.multiply_alpha(0.85),
+                        ink,
                     );
+                    if inner_h >= leaf_name_h + leaf_val_h + 2.0 {
+                        let val_text: String = format_chart_number(val, "");
+                        if let Some(fitted_val) =
+                            fit_chart_text_to_width(&val_text, inner_w, 9.0, FontWeight::Normal)
+                        {
+                            let val_sz: Size =
+                                measure_chart_text_size(&fitted_val, 9.0, FontWeight::Normal);
+                            let val_rect: Rect = Rect::new(
+                                rect.get_x() + 4.0,
+                                name_rect.bottom() + 2.0,
+                                val_sz.get_width().min(inner_w),
+                                leaf_val_h,
+                            );
+                            if val_rect.bottom() <= rect.bottom() - 2.0
+                                && walk.frame.try_claim_label(val_rect, walk.plot, 1.0)
+                            {
+                                draw_label(
+                                    display_list,
+                                    val_rect,
+                                    fitted_val,
+                                    9.0,
+                                    FontWeight::Normal,
+                                    TextAlign::Left,
+                                    ink.multiply_alpha(0.85),
+                                );
+                            }
+                        }
+                    }
                 }
             }
             let idx: usize = walk.hit_idx;
@@ -326,7 +369,7 @@ where
     ((s2 * max_a) / sum2).max(sum2 / (s2 * min_a))
 }
 
-/// Renders a layered topological `Sankey` flow diagram with smooth cubic Bézier ribbons.
+/// Renders a layered topological `Sankey` flow diagram with smooth cubic Bézier ribbons and collision-free labels.
 ///
 /// # Arguments
 ///
@@ -390,10 +433,42 @@ pub(crate) fn render_sankey_series(
     }
     let max_depth: usize = depths.iter().copied().max().unwrap_or(0);
     let col_count: usize = max_depth + 1;
-    let node_w: f32 = sankey.get_node_width().clamp(6.0, 28.0);
-    let node_gap: f32 = sankey.get_node_gap().clamp(3.0, 24.0);
-    let inner_x0: f32 = plot.get_x() + 6.0;
-    let usable_w: f32 = (plot.get_width() - 12.0 - node_w).max(20.0);
+    let node_w: f32 = sankey.get_node_width().clamp(6.0, 26.0);
+    let node_gap: f32 = sankey.get_node_gap().clamp(4.0, 24.0);
+    let mut max_left_lbl_w: f32 = 0.0;
+    let mut max_right_lbl_w: f32 = 0.0;
+    for (idx, node) in nodes.iter().enumerate() {
+        let lbl_w: f32 =
+            measure_chart_text_size(node.get_name(), 9.5, FontWeight::Medium).get_width();
+        if depths[idx] == 0 {
+            max_left_lbl_w = max_left_lbl_w.max(lbl_w);
+        }
+        if depths[idx] == max_depth {
+            max_right_lbl_w = max_right_lbl_w.max(lbl_w);
+        }
+    }
+    let (left_gutter, right_gutter): (f32, f32) = if col_count >= 2 {
+        let max_side: f32 = (plot.get_width() * 0.22).max(24.0);
+        (
+            if max_left_lbl_w > 0.0 {
+                (max_left_lbl_w + 8.0).min(max_side)
+            } else {
+                6.0
+            },
+            if max_right_lbl_w > 0.0 {
+                (max_right_lbl_w + 8.0).min(max_side)
+            } else {
+                6.0
+            },
+        )
+    } else {
+        (
+            6.0,
+            (max_right_lbl_w + 8.0).min((plot.get_width() * 0.55).max(24.0)),
+        )
+    };
+    let inner_x0: f32 = plot.get_x() + left_gutter;
+    let usable_w: f32 = (plot.get_width() - left_gutter - right_gutter - node_w).max(20.0);
     let pal_len: usize = frame.get_palette().len().max(1);
     let mut boxes: Vec<SankeyNodeBox> = Vec::with_capacity(n_count);
     for step_index in 0..n_count {
@@ -417,7 +492,8 @@ pub(crate) fn render_sankey_series(
             .sum();
         max_col_flow = max_col_flow.max(sum);
     }
-    for col in 0..col_count {
+    let mut col_xs: Vec<f32> = vec![inner_x0; col_count];
+    for (col, col_x_slot) in col_xs.iter_mut().enumerate() {
         let col_indices: Vec<usize> = (0..n_count)
             .filter(|&cursor_index: &usize| boxes[cursor_index].depth == col)
             .collect();
@@ -429,21 +505,40 @@ pub(crate) fn render_sankey_series(
         } else {
             inner_x0 + usable_w * ((col as f32) / ((col_count - 1) as f32))
         };
-        let total_gaps: f32 = node_gap * ((col_indices.len().saturating_sub(1)) as f32);
-        let avail_h: f32 = (plot.get_height() - total_gaps - 8.0).max(20.0);
+        *col_x_slot = col_x;
+        let max_inner_h: f32 = (plot.get_height() - 8.0).max(16.0);
+        let gap_count: f32 = (col_indices.len().saturating_sub(1)) as f32;
+        let eff_gap: f32 = if gap_count > 0.0 {
+            node_gap.min(((max_inner_h * 0.35) / gap_count).max(2.0))
+        } else {
+            0.0
+        };
+        let total_gaps: f32 = eff_gap * gap_count;
+        let avail_h: f32 = (max_inner_h - total_gaps).max(8.0);
         let col_sum: f32 = col_indices
             .iter()
             .map(|&item_index_primary: &usize| boxes[item_index_primary].flow)
             .sum();
         let scale: f32 = avail_h / max_col_flow.max(col_sum);
-        let used_h: f32 = col_sum * scale + total_gaps;
+        let min_node_h: f32 = 6.0_f32.min((avail_h / (col_indices.len() as f32)).max(2.0));
+        let mut heights: Vec<f32> = col_indices
+            .iter()
+            .map(|&idx: &usize| (boxes[idx].flow * scale).max(min_node_h))
+            .collect();
+        let raw_h_sum: f32 = heights.iter().copied().sum();
+        if raw_h_sum > avail_h && raw_h_sum > 1e-4 {
+            let shrink: f32 = avail_h / raw_h_sum;
+            for h_slot in heights.iter_mut() {
+                *h_slot = (*h_slot * shrink).max(2.0);
+            }
+        }
+        let used_h: f32 = heights.iter().copied().sum::<f32>() + total_gaps;
         let mut y_cur: f32 = plot.get_y() + ((plot.get_height() - used_h) * 0.5).max(4.0);
-        for &idx in col_indices.iter() {
-            let height_val: f32 = (boxes[idx].flow * scale).max(6.0);
+        for (&idx, &height_val) in col_indices.iter().zip(heights.iter()) {
             boxes[idx].rect = Rect::new(col_x, y_cur, node_w, height_val);
             boxes[idx].out_cursor_y = y_cur;
             boxes[idx].in_cursor_y = y_cur;
-            y_cur += height_val + node_gap;
+            y_cur += height_val + eff_gap;
         }
     }
     let ribbon_alpha: f32 = sankey.get_ribbon_opacity().clamp(0.1, 0.85);
@@ -493,7 +588,9 @@ pub(crate) fn render_sankey_series(
             col.multiply_alpha(ribbon_alpha),
         );
     }
-    let label_col: Color = frame.get_tokens().get_palette().get_foreground();
+    let theme_palette: ThemePalette = frame.get_tokens().get_palette();
+    let label_col: Color = theme_palette.get_foreground();
+    let badge_bg: Color = theme_palette.get_card().multiply_alpha(0.84);
     for (item_index_secondary, bounds_val) in boxes.iter().enumerate() {
         display_list.push(DrawCommand::FillRoundedRect {
             rect: bounds_val.rect,
@@ -501,32 +598,6 @@ pub(crate) fn render_sankey_series(
             radius: CornerRadius::all(2.0),
             border: Border::default(),
         });
-        let right_label: bool = bounds_val.depth < max_depth;
-        let (lx, align): (f32, TextAlign) = if right_label {
-            (
-                bounds_val.rect.get_x() + bounds_val.rect.get_width() + 5.0,
-                TextAlign::Left,
-            )
-        } else {
-            (
-                (bounds_val.rect.get_x() - 78.0).max(plot.get_x()),
-                TextAlign::Right,
-            )
-        };
-        draw_label(
-            display_list,
-            Rect::new(
-                lx,
-                bounds_val.rect.get_y() + (bounds_val.rect.get_height() - 12.0) * 0.5,
-                74.0,
-                12.0,
-            ),
-            nodes[item_index_secondary].get_name().clone(),
-            9.5,
-            FontWeight::Medium,
-            align,
-            label_col,
-        );
         hits.push(EuvChartDatumHit::rect_hit(
             (
                 meta.get_index(),
@@ -546,9 +617,322 @@ pub(crate) fn render_sankey_series(
             bounds_val.rect,
         ));
     }
+    let lbl_h: f32 = measure_chart_text_height(9.5);
+    for col in 0..col_count {
+        let mut col_nodes: Vec<usize> = (0..n_count)
+            .filter(|&idx: &usize| boxes[idx].depth == col && !nodes[idx].get_name().is_empty())
+            .collect();
+        if col_nodes.is_empty() {
+            continue;
+        }
+        col_nodes.sort_by(|&a_i: &usize, &b_i: &usize| {
+            let ay: f32 = boxes[a_i].rect.get_y() + boxes[a_i].rect.get_height() * 0.5;
+            let by: f32 = boxes[b_i].rect.get_y() + boxes[b_i].rect.get_height() * 0.5;
+            ay.partial_cmp(&by).unwrap_or(Ordering::Equal)
+        });
+        let mut slots: Vec<(f32, f32)> = col_nodes
+            .iter()
+            .map(|&idx: &usize| {
+                let cy: f32 = boxes[idx].rect.get_y() + boxes[idx].rect.get_height() * 0.5;
+                (cy - lbl_h * 0.5, lbl_h)
+            })
+            .collect();
+        relax_vertical_column(&mut slots, plot.get_y() + 2.0, plot.bottom() - 2.0, 2.0);
+        for (&idx, &(ly, _)) in col_nodes.iter().zip(slots.iter()) {
+            let b_rect: Rect = boxes[idx].rect;
+            let (slot_x, slot_w, align, needs_backdrop): (f32, f32, TextAlign, bool) =
+                if col == 0 && col_count >= 2 {
+                    let avail_x0: f32 = plot.get_x() + 2.0;
+                    let avail_x1: f32 = b_rect.get_x() - 5.0;
+                    (
+                        avail_x0,
+                        (avail_x1 - avail_x0).max(0.0),
+                        TextAlign::Right,
+                        false,
+                    )
+                } else if col == max_depth {
+                    let avail_x0: f32 = b_rect.right() + 5.0;
+                    let avail_x1: f32 = plot.right() - 2.0;
+                    (
+                        avail_x0,
+                        (avail_x1 - avail_x0).max(0.0),
+                        TextAlign::Left,
+                        false,
+                    )
+                } else {
+                    let next_x: f32 = col_xs.get(col + 1).copied().unwrap_or(plot.right() - 2.0);
+                    let right_x0: f32 = b_rect.right() + 5.0;
+                    let right_w: f32 = (next_x - 5.0 - right_x0).max(0.0);
+                    let prev_x1: f32 = col_xs
+                        .get(col.saturating_sub(1))
+                        .copied()
+                        .unwrap_or(plot.get_x() + 2.0)
+                        + node_w;
+                    let left_w: f32 = (b_rect.get_x() - 5.0 - (prev_x1 + 5.0)).max(0.0);
+                    if right_w >= left_w {
+                        (right_x0, right_w, TextAlign::Left, true)
+                    } else {
+                        (prev_x1 + 5.0, left_w, TextAlign::Right, true)
+                    }
+                };
+            if slot_w < 14.0 {
+                continue;
+            }
+            if let Some(fitted) =
+                fit_chart_text_to_width(nodes[idx].get_name(), slot_w, 9.5, FontWeight::Medium)
+            {
+                let sz: Size = measure_chart_text_size(&fitted, 9.5, FontWeight::Medium);
+                let draw_w: f32 = sz.get_width().min(slot_w);
+                let draw_x: f32 = if align == TextAlign::Right {
+                    slot_x + slot_w - draw_w
+                } else {
+                    slot_x
+                };
+                let lbl_rect: Rect = Rect::new(draw_x, ly, draw_w, lbl_h);
+                if frame.try_claim_label(lbl_rect, plot, 1.5) {
+                    if needs_backdrop {
+                        let bg_rect: Rect = Rect::new(
+                            (lbl_rect.get_x() - 2.0).max(plot.get_x() + 1.0),
+                            (lbl_rect.get_y() - 1.0).max(plot.get_y() + 1.0),
+                            (lbl_rect.get_width() + 4.0).min(
+                                plot.right()
+                                    - 1.0
+                                    - (lbl_rect.get_x() - 2.0).max(plot.get_x() + 1.0),
+                            ),
+                            (lbl_rect.get_height() + 2.0).min(
+                                plot.bottom()
+                                    - 1.0
+                                    - (lbl_rect.get_y() - 1.0).max(plot.get_y() + 1.0),
+                            ),
+                        );
+                        display_list.push(DrawCommand::FillRoundedRect {
+                            rect: bg_rect,
+                            color: badge_bg,
+                            radius: CornerRadius::all(3.0),
+                            border: Border::default(),
+                        });
+                    }
+                    draw_label(
+                        display_list,
+                        lbl_rect,
+                        fitted,
+                        9.5,
+                        FontWeight::Medium,
+                        align,
+                        label_col,
+                    );
+                }
+            }
+        }
+    }
 }
 
-/// Renders a relational `Graph` network with deterministic Fruchterman-Reingold force-directed or circular layout.
+/// Tests whether two 2D triangles overlap or approach closer than `gap` using the Separating Axis Theorem.
+///
+/// # Arguments
+///
+/// - `[Point; 3]` - First triangle vertices.
+/// - `[Point; 3]` - Second triangle vertices.
+/// - `f32` - Minimum required clearance in logical pixels.
+///
+/// # Returns
+///
+/// - `bool` - True when the two triangles overlap or violate `gap`.
+#[must_use]
+fn triangles_overlap(tri_a: [Point; 3], tri_b: [Point; 3], gap: f32) -> bool {
+    let tris: [[Point; 3]; 2] = [tri_a, tri_b];
+    for tri in tris.iter() {
+        for edge_i in 0..3 {
+            let p0: Point = tri[edge_i];
+            let p1: Point = tri[(edge_i + 1) % 3];
+            let ex: f32 = p1.get_x() - p0.get_x();
+            let ey: f32 = p1.get_y() - p0.get_y();
+            let len: f32 = (ex * ex + ey * ey).sqrt();
+            if len < 1e-4 {
+                continue;
+            }
+            let nx: f32 = -ey / len;
+            let ny: f32 = ex / len;
+            let mut min_a: f32 = f32::INFINITY;
+            let mut max_a: f32 = f32::NEG_INFINITY;
+            for pt in tri_a.iter() {
+                let proj: f32 = pt.get_x() * nx + pt.get_y() * ny;
+                min_a = min_a.min(proj);
+                max_a = max_a.max(proj);
+            }
+            let mut min_b: f32 = f32::INFINITY;
+            let mut max_b: f32 = f32::NEG_INFINITY;
+            for pt in tri_b.iter() {
+                let proj: f32 = pt.get_x() * nx + pt.get_y() * ny;
+                min_b = min_b.min(proj);
+                max_b = max_b.max(proj);
+            }
+            if max_a + gap <= min_b || max_b + gap <= min_a {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Tests whether all three vertices of `tri` sit strictly inside `bounds` with `pad` inset.
+///
+/// # Arguments
+///
+/// - `[Point; 3]` - Triangle vertices.
+/// - `Rect` - Enclosing boundary rectangle.
+/// - `f32` - Required inner inset in logical pixels.
+///
+/// # Returns
+///
+/// - `bool` - True when every vertex fits inside the inset rectangle.
+#[must_use]
+fn triangle_inside_rect(tri: [Point; 3], bounds: Rect, pad: f32) -> bool {
+    let min_x: f32 = bounds.get_x() + pad;
+    let max_x: f32 = bounds.right() - pad;
+    let min_y: f32 = bounds.get_y() + pad;
+    let max_y: f32 = bounds.bottom() - pad;
+    for pt in tri.iter() {
+        if pt.get_x() < min_x || pt.get_x() > max_x || pt.get_y() < min_y || pt.get_y() > max_y {
+            return false;
+        }
+    }
+    true
+}
+
+/// Computes the Euclidean distance from `point` to the finite line segment `[seg_a, seg_b]`.
+///
+/// # Arguments
+///
+/// - `Point` - Query point.
+/// - `Point` - Segment start endpoint.
+/// - `Point` - Segment end endpoint.
+///
+/// # Returns
+///
+/// - `f32` - Minimum distance in logical pixels.
+#[must_use]
+fn point_to_segment_dist(point: Point, seg_a: Point, seg_b: Point) -> f32 {
+    let dx: f32 = seg_b.get_x() - seg_a.get_x();
+    let dy: f32 = seg_b.get_y() - seg_a.get_y();
+    let len_sq: f32 = dx * dx + dy * dy;
+    let t_val: f32 = if len_sq <= 1e-5 {
+        0.0
+    } else {
+        (((point.get_x() - seg_a.get_x()) * dx + (point.get_y() - seg_a.get_y()) * dy) / len_sq)
+            .clamp(0.0, 1.0)
+    };
+    let cx: f32 = seg_a.get_x() + dx * t_val;
+    let cy: f32 = seg_a.get_y() + dy * t_val;
+    ((point.get_x() - cx).powi(2) + (point.get_y() - cy).powi(2)).sqrt()
+}
+
+/// Tests whether `point` lies inside or on the boundary of triangle `tri`.
+///
+/// # Arguments
+///
+/// - `Point` - Query point.
+/// - `[Point; 3]` - Triangle vertices.
+///
+/// # Returns
+///
+/// - `bool` - True when `point` is enclosed by `tri`.
+#[must_use]
+fn point_in_triangle(point: Point, tri: [Point; 3]) -> bool {
+    let c0: f32 = (tri[1].get_x() - tri[0].get_x()) * (point.get_y() - tri[0].get_y())
+        - (tri[1].get_y() - tri[0].get_y()) * (point.get_x() - tri[0].get_x());
+    let c1: f32 = (tri[2].get_x() - tri[1].get_x()) * (point.get_y() - tri[1].get_y())
+        - (tri[2].get_y() - tri[1].get_y()) * (point.get_x() - tri[1].get_x());
+    let c2: f32 = (tri[0].get_x() - tri[2].get_x()) * (point.get_y() - tri[2].get_y())
+        - (tri[0].get_y() - tri[2].get_y()) * (point.get_x() - tri[2].get_x());
+    let has_neg: bool = c0.min(c1).min(c2) < 0.0;
+    let has_pos: bool = c0.max(c1).max(c2) > 0.0;
+    !(has_neg && has_pos)
+}
+
+/// Tests whether triangle `tri` intersects or enters the clearance halo of any circular graph node.
+///
+/// # Arguments
+///
+/// - `[Point; 3]` - Arrowhead triangle vertices.
+/// - `&[(f32, f32)]` - Graph node center coordinates.
+/// - `&[f32]` - Graph node radii.
+/// - `f32` - Extra clearance beyond each node radius in logical pixels.
+///
+/// # Returns
+///
+/// - `bool` - True when any edge or interior of `tri` violates a node disc.
+#[must_use]
+fn triangle_hits_any_node(
+    tri: [Point; 3],
+    positions: &[(f32, f32)],
+    radii: &[f32],
+    clearance: f32,
+) -> bool {
+    for (&(cx, cy), &rad) in positions.iter().zip(radii.iter()) {
+        let center: Point = Point::new(cx, cy);
+        let min_d: f32 = rad + clearance;
+        if point_in_triangle(center, tri) {
+            return true;
+        }
+        if point_to_segment_dist(center, tri[0], tri[1]) < min_d
+            || point_to_segment_dist(center, tri[1], tri[2]) < min_d
+            || point_to_segment_dist(center, tri[2], tri[0]) < min_d
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Tests whether `cand` intersects any obstacle rectangle expanded by `pad` on each side.
+///
+/// # Arguments
+///
+/// - `Rect` - Candidate label rectangle.
+/// - `&[Rect]` - Obstacle bounding rectangles.
+/// - `f32` - Minimum clearance margin in logical pixels.
+///
+/// # Returns
+///
+/// - `bool` - True when any obstacle overlaps `cand`.
+#[must_use]
+fn rect_hits_any_obstacle(cand: Rect, obstacles: &[Rect], pad: f32) -> bool {
+    for &obs in obstacles.iter() {
+        let x_overlap: bool = cand.get_x() < obs.right() + pad && cand.right() + pad > obs.get_x();
+        let y_overlap: bool =
+            cand.get_y() < obs.bottom() + pad && cand.bottom() + pad > obs.get_y();
+        if x_overlap && y_overlap {
+            return true;
+        }
+    }
+    false
+}
+
+/// Computes the tight axis-aligned bounding box enclosing triangle `tri`.
+///
+/// # Arguments
+///
+/// - `[Point; 3]` - Triangle vertices.
+///
+/// # Returns
+///
+/// - `Rect` - Axis-aligned bounding rectangle.
+#[must_use]
+fn triangle_bbox(tri: [Point; 3]) -> Rect {
+    let min_x: f32 = tri[0].get_x().min(tri[1].get_x()).min(tri[2].get_x());
+    let max_x: f32 = tri[0].get_x().max(tri[1].get_x()).max(tri[2].get_x());
+    let min_y: f32 = tri[0].get_y().min(tri[1].get_y()).min(tri[2].get_y());
+    let max_y: f32 = tri[0].get_y().max(tri[1].get_y()).max(tri[2].get_y());
+    Rect::new(
+        min_x,
+        min_y,
+        (max_x - min_x).max(1.0),
+        (max_y - min_y).max(1.0),
+    )
+}
+
+/// Renders a relational `Graph` network with node-radius-aware collision relaxation, separated bidirectional arcs, and non-overlapping arrowheads and labels.
 ///
 /// # Arguments
 ///
@@ -575,25 +959,47 @@ pub(crate) fn render_graph_series(
     for (item_index, node) in nodes.iter().enumerate() {
         let _: Option<usize> = id_map.insert(node.get_id().as_str(), item_index);
     }
-    let max_node_r: f32 = nodes
+    let raw_radii: Vec<f32> = nodes
         .iter()
         .map(|node_item: &EuvChartGraphNode| node_item.get_size().clamp(5.0, 22.0))
-        .fold(10.0_f32, f32::max);
-    let pad_x: f32 = (max_node_r + 18.0).max(28.0);
-    let pad_top: f32 = (max_node_r + 10.0).max(28.0);
-    let pad_bot: f32 = (max_node_r + 22.0).max(32.0);
+        .collect();
+    let sum_disc_area: f32 = raw_radii
+        .iter()
+        .map(|&rad: &f32| PI * (rad + 6.0) * (rad + 6.0))
+        .sum();
+    let budget_area: f32 = (plot.get_width() * plot.get_height() * 0.24).max(120.0);
+    let r_scale: f32 = if sum_disc_area > budget_area {
+        (budget_area / sum_disc_area).sqrt().clamp(0.42, 1.0)
+    } else {
+        1.0
+    };
+    let max_allowed_r: f32 = (plot.get_width().min(plot.get_height()) * 0.085).clamp(5.5, 22.0);
+    let radii: Vec<f32> = raw_radii
+        .iter()
+        .map(|&rad: &f32| (rad * r_scale).clamp(4.5, max_allowed_r))
+        .collect();
+    let max_node_r: f32 = radii.iter().copied().fold(6.0_f32, f32::max);
+    let pad_x: f32 = (max_node_r + 18.0)
+        .min(plot.get_width() * 0.22)
+        .max(max_node_r + 5.0);
+    let pad_top: f32 = (max_node_r + 14.0)
+        .min(plot.get_height() * 0.20)
+        .max(max_node_r + 5.0);
+    let pad_bot: f32 = (max_node_r + 22.0)
+        .min(plot.get_height() * 0.24)
+        .max(max_node_r + 5.0);
     let inner: Rect = Rect::new(
         plot.get_x() + pad_x,
         plot.get_y() + pad_top,
-        (plot.get_width() - pad_x * 2.0).max(40.0),
-        (plot.get_height() - pad_top - pad_bot).max(40.0),
+        (plot.get_width() - pad_x * 2.0).max(20.0),
+        (plot.get_height() - pad_top - pad_bot).max(20.0),
     );
     let mut positions: Vec<(f32, f32)> = Vec::with_capacity(item_count);
     match graph.get_layout() {
         EuvChartGraphLayout::Circular => {
             let cx: f32 = inner.get_x() + inner.get_width() * 0.5;
             let cy: f32 = inner.get_y() + inner.get_height() * 0.5;
-            let rad: f32 = inner.get_width().min(inner.get_height()) * 0.44;
+            let rad: f32 = (inner.get_width().min(inner.get_height()) * 0.44).max(10.0);
             for outer_index in 0..item_count {
                 let ang: f32 = -FRAC_PI_2 + TAU * ((outer_index as f32) / (item_count as f32));
                 positions.push((cx + rad * ang.cos(), cy + rad * ang.sin()));
@@ -689,57 +1095,215 @@ pub(crate) fn render_graph_series(
             }
         }
     }
-    let edge_col: Color = frame
-        .get_tokens()
-        .get_palette()
-        .get_muted_foreground()
-        .multiply_alpha(0.55);
-    for edge in graph.get_edges().iter() {
+    let min_gap: f32 = if graph.get_directed() {
+        (plot.get_width().min(plot.get_height()) * 0.08).clamp(12.0, 22.0)
+    } else {
+        (plot.get_width().min(plot.get_height()) * 0.05).clamp(8.0, 14.0)
+    };
+    for _ in 0..36 {
+        let mut moved: bool = false;
+        for i in 0..item_count {
+            for j in (i + 1)..item_count {
+                let dx: f32 = positions[i].0 - positions[j].0;
+                let dy: f32 = positions[i].1 - positions[j].1;
+                let dist: f32 = (dx * dx + dy * dy).sqrt();
+                let target_dist: f32 = radii[i] + radii[j] + min_gap;
+                if dist < target_dist {
+                    let (ux, uy): (f32, f32) = if dist > 1e-3 {
+                        (dx / dist, dy / dist)
+                    } else {
+                        let ang: f32 = ((i * 7 + j * 13 + 1) as f32) * LAYOUT_GOLDEN_ANGLE;
+                        (ang.cos(), ang.sin())
+                    };
+                    let push: f32 = (target_dist - dist) * 0.52;
+                    positions[i].0 += ux * push;
+                    positions[i].1 += uy * push;
+                    positions[j].0 -= ux * push;
+                    positions[j].1 -= uy * push;
+                    moved = true;
+                }
+            }
+        }
+        for i in 0..item_count {
+            let margin: f32 = radii[i] + 4.5;
+            let min_px: f32 = plot.get_x() + margin;
+            let max_px: f32 = (plot.right() - margin).max(min_px);
+            let min_py: f32 = plot.get_y() + margin;
+            let max_py: f32 = (plot.bottom() - margin).max(min_py);
+            positions[i].0 = positions[i].0.clamp(min_px, max_px);
+            positions[i].1 = positions[i].1.clamp(min_py, max_py);
+        }
+        if !moved {
+            break;
+        }
+    }
+    let mut pair_edges: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    for (edge_idx, edge) in graph.get_edges().iter().enumerate() {
         let Some(&s_i) = id_map.get(edge.get_source().as_str()) else {
             continue;
         };
         let Some(&t_i) = id_map.get(edge.get_target().as_str()) else {
             continue;
         };
+        if s_i == t_i {
+            continue;
+        }
+        let pair_key: (usize, usize) = if s_i < t_i { (s_i, t_i) } else { (t_i, s_i) };
+        pair_edges.entry(pair_key).or_default().push(edge_idx);
+    }
+    let edge_col: Color = frame
+        .get_tokens()
+        .get_palette()
+        .get_muted_foreground()
+        .multiply_alpha(0.62);
+    let mut placed_arrows: Vec<[Point; 3]> = Vec::new();
+    let mut edge_captions: Vec<(Point, Point, String)> = Vec::new();
+    let curve_nudges: [f32; 7] = [0.0, 0.14, -0.14, 0.26, -0.26, 0.38, -0.38];
+    let end_extras: [f32; 3] = [0.0, 3.0, 6.0];
+    for (edge_idx, edge) in graph.get_edges().iter().enumerate() {
+        let Some(&s_i) = id_map.get(edge.get_source().as_str()) else {
+            continue;
+        };
+        let Some(&t_i) = id_map.get(edge.get_target().as_str()) else {
+            continue;
+        };
+        if s_i == t_i {
+            continue;
+        }
         let p0: Point = Point::new(positions[s_i].0, positions[s_i].1);
         let p2: Point = Point::new(positions[t_i].0, positions[t_i].1);
-        let width_val: f32 = edge.get_weight().clamp(1.0, 4.0);
-        let dx: f32 = p2.get_x() - p0.get_x();
-        let dy: f32 = p2.get_y() - p0.get_y();
-        let dist: f32 = (dx * dx + dy * dy).sqrt().max(1e-3);
-        let target_r: f32 = nodes[t_i].get_size().clamp(4.0, 22.0);
-        let trim_tip: Point = Point::new(
-            p2.get_x() - (dx / dist) * (target_r + 2.0),
-            p2.get_y() - (dy / dist) * (target_r + 2.0),
-        );
-        if edge.get_curveness().abs() > 0.01 {
-            let ctrl: Point = Point::new(
-                (p0.get_x() + p2.get_x()) * 0.5 - dy * edge.get_curveness(),
-                (p0.get_y() + p2.get_y()) * 0.5 + dx * edge.get_curveness(),
-            );
-            let pts: Vec<Point> = sample_quad_bezier(p0, ctrl, trim_tip, DRAW_BEZIER_SEGMENTS);
-            draw_polyline(display_list, &pts, edge_col, width_val, false);
-            if graph.get_directed() && pts.len() >= 2 {
-                draw_arrow_head(display_list, pts[pts.len() - 2], trim_tip, 7.0, edge_col);
+        let lo_i: usize = s_i.min(t_i);
+        let hi_i: usize = s_i.max(t_i);
+        let cdx: f32 = positions[hi_i].0 - positions[lo_i].0;
+        let cdy: f32 = positions[hi_i].1 - positions[lo_i].1;
+        let cdist: f32 = (cdx * cdx + cdy * cdy).sqrt().max(1e-3);
+        let cnx: f32 = -cdy / cdist;
+        let cny: f32 = cdx / cdist;
+        let peers: &[usize] = pair_edges
+            .get(&(lo_i, hi_i))
+            .map(|list: &Vec<usize>| list.as_slice())
+            .unwrap_or(&[]);
+        let peer_count: usize = peers.len().max(1);
+        let peer_slot: usize = peers
+            .iter()
+            .position(|&idx: &usize| idx == edge_idx)
+            .unwrap_or(0);
+        let base_curve: f32 = if peer_count == 1 {
+            if s_i < t_i {
+                edge.get_curveness()
+            } else {
+                -edge.get_curveness()
             }
         } else {
-            display_list.push(DrawCommand::Line {
-                from: p0,
-                to: trim_tip,
-                color: edge_col,
-                width: width_val,
-            });
-            if graph.get_directed() {
-                draw_arrow_head(display_list, p0, trim_tip, 7.0, edge_col);
+            let centered: f32 = (peer_slot as f32) - ((peer_count - 1) as f32) * 0.5;
+            let mag_step: f32 = (28.0 / cdist).clamp(0.20, 0.42);
+            if peer_count == 2 {
+                centered * 2.0 * mag_step
+            } else {
+                centered * mag_step
+            }
+        };
+        let width_val: f32 = edge.get_weight().clamp(1.0, 3.6);
+        let start_r: f32 = radii[s_i] + 2.5;
+        let base_end_r: f32 = radii[t_i] + 3.0;
+        let free_span: f32 = (cdist - radii[s_i] - radii[t_i] - 5.0).max(0.0);
+        let base_arrow: f32 = (free_span * 0.42).clamp(4.5, 7.2);
+        let mid_x: f32 = (p0.get_x() + p2.get_x()) * 0.5;
+        let mid_y: f32 = (p0.get_y() + p2.get_y()) * 0.5;
+        let mut chosen_pts: Vec<Point> = Vec::new();
+        let mut chosen_tri: Option<[Point; 3]> = None;
+        let mut chosen_arrow_len: f32 = base_arrow;
+        if graph.get_directed() {
+            'search_arrow: for &extra_end in end_extras.iter() {
+                let end_r: f32 = base_end_r + extra_end;
+                for &delta in curve_nudges.iter() {
+                    let cand_curve: f32 = base_curve + delta;
+                    let ctrl: Point = Point::new(
+                        (mid_x + cnx * cdist * cand_curve)
+                            .clamp(plot.get_x() + 6.0, plot.right() - 6.0),
+                        (mid_y + cny * cdist * cand_curve)
+                            .clamp(plot.get_y() + 6.0, plot.bottom() - 6.0),
+                    );
+                    let pts: Vec<Point> = sample_trimmed_quad_bezier(
+                        p0,
+                        ctrl,
+                        p2,
+                        start_r,
+                        end_r,
+                        DRAW_BEZIER_SEGMENTS,
+                    );
+                    if pts.len() < 2 {
+                        continue;
+                    }
+                    let from_pt: Point = pts[pts.len() - 2];
+                    let tip_pt: Point = pts[pts.len() - 1];
+                    let arrow_sizes: [f32; 2] = [base_arrow, (base_arrow * 0.78).max(4.0)];
+                    for &arr_sz in arrow_sizes.iter() {
+                        if let Some(tri) = compute_arrow_triangle(from_pt, tip_pt, arr_sz)
+                            && triangle_inside_rect(tri, plot, 1.0)
+                            && !triangle_hits_any_node(tri, &positions, &radii, 1.2)
+                            && !placed_arrows
+                                .iter()
+                                .any(|&prev: &[Point; 3]| triangles_overlap(tri, prev, 0.5))
+                        {
+                            chosen_pts = pts;
+                            chosen_tri = Some(tri);
+                            chosen_arrow_len = arr_sz;
+                            break 'search_arrow;
+                        }
+                    }
+                }
+            }
+        }
+        if chosen_pts.is_empty() {
+            let ctrl: Point = Point::new(
+                (mid_x + cnx * cdist * base_curve).clamp(plot.get_x() + 6.0, plot.right() - 6.0),
+                (mid_y + cny * cdist * base_curve).clamp(plot.get_y() + 6.0, plot.bottom() - 6.0),
+            );
+            chosen_pts =
+                sample_trimmed_quad_bezier(p0, ctrl, p2, start_r, base_end_r, DRAW_BEZIER_SEGMENTS);
+        }
+        if chosen_pts.len() >= 2 {
+            let shaft_pts: Vec<Point> = if chosen_tri.is_some() {
+                trim_polyline_tail(&chosen_pts, chosen_arrow_len * DRAW_ARROW_SHAFT_PULLBACK)
+            } else {
+                chosen_pts.clone()
+            };
+            if shaft_pts.len() >= 2 {
+                draw_polyline(display_list, &shaft_pts, edge_col, width_val, false);
+            }
+            if let Some(tri) = chosen_tri {
+                display_list.push(DrawCommand::Triangle {
+                    p0: tri[0],
+                    p1: tri[1],
+                    p2: tri[2],
+                    color: edge_col,
+                });
+                placed_arrows.push(tri);
+            }
+            if !edge.get_label().is_empty() {
+                let mid_idx: usize = chosen_pts.len() / 2;
+                let prev_pt: Point = chosen_pts[mid_idx.saturating_sub(1)];
+                let next_pt: Point = chosen_pts[(mid_idx + 1).min(chosen_pts.len() - 1)];
+                edge_captions.push((
+                    chosen_pts[mid_idx],
+                    Point::new(
+                        next_pt.get_x() - prev_pt.get_x(),
+                        next_pt.get_y() - prev_pt.get_y(),
+                    ),
+                    edge.get_label().clone(),
+                ));
             }
         }
     }
     let halo: Color = frame.get_tokens().get_palette().get_card();
     let label_col: Color = frame.get_tokens().get_palette().get_foreground();
+    let edge_lbl_col: Color = frame.get_tokens().get_palette().get_muted_foreground();
     let pal_len: usize = frame.get_palette().len().max(1);
+    let mut node_obstacles: Vec<Rect> = Vec::with_capacity(item_count + placed_arrows.len());
     for (item_index_next, node) in nodes.iter().enumerate() {
         let pos: Point = Point::new(positions[item_index_next].0, positions[item_index_next].1);
-        let radius_val: f32 = node.get_size().clamp(5.0, 22.0);
+        let radius_val: f32 = radii[item_index_next];
         let col: Color = node
             .color_opt()
             .unwrap_or(frame.get_palette()[node.get_category() % pal_len]);
@@ -751,22 +1315,13 @@ pub(crate) fn render_graph_series(
             col,
             halo,
         );
-        if graph.get_show_labels() && !node.get_name().is_empty() {
-            draw_label(
-                display_list,
-                Rect::new(
-                    pos.get_x() - 36.0,
-                    pos.get_y() + radius_val + 2.0,
-                    72.0,
-                    12.0,
-                ),
-                node.get_name().clone(),
-                9.5,
-                FontWeight::Medium,
-                TextAlign::Center,
-                label_col,
-            );
-        }
+        let obs_r: f32 = radius_val + 2.0;
+        node_obstacles.push(Rect::new(
+            pos.get_x() - obs_r,
+            pos.get_y() - obs_r,
+            obs_r * 2.0,
+            obs_r * 2.0,
+        ));
         hits.push(EuvChartDatumHit::point_hit(
             (
                 meta.get_index(),
@@ -783,9 +1338,187 @@ pub(crate) fn render_graph_series(
             (radius_val + 6.0).max(10.0),
         ));
     }
+    for &tri in placed_arrows.iter() {
+        node_obstacles.push(triangle_bbox(tri));
+    }
+    if graph.get_show_labels() {
+        let max_lbl_w: f32 = (plot.get_width() * 0.34).clamp(48.0, 120.0);
+        for (item_index_next, node) in nodes.iter().enumerate() {
+            if node.get_name().is_empty() {
+                continue;
+            }
+            let pos: Point = Point::new(positions[item_index_next].0, positions[item_index_next].1);
+            let radius_val: f32 = radii[item_index_next];
+            let Some(fitted) =
+                fit_chart_text_to_width(node.get_name(), max_lbl_w, 9.5, FontWeight::Medium)
+            else {
+                continue;
+            };
+            let sz: Size = measure_chart_text_size(&fitted, 9.5, FontWeight::Medium);
+            let lw: f32 = sz.get_width();
+            let lh: f32 = sz.get_height();
+            let min_lx: f32 = plot.get_x() + 2.0;
+            let max_lx: f32 = (plot.right() - 2.0 - lw).max(min_lx);
+            let min_ly: f32 = plot.get_y() + 2.0;
+            let max_ly: f32 = (plot.bottom() - 2.0 - lh).max(min_ly);
+            let candidates: [(f32, f32, TextAlign); 4] = [
+                (
+                    (pos.get_x() - lw * 0.5).clamp(min_lx, max_lx),
+                    pos.get_y() + radius_val + 3.0,
+                    TextAlign::Center,
+                ),
+                (
+                    (pos.get_x() - lw * 0.5).clamp(min_lx, max_lx),
+                    pos.get_y() - radius_val - 3.0 - lh,
+                    TextAlign::Center,
+                ),
+                (
+                    pos.get_x() + radius_val + 4.0,
+                    (pos.get_y() - lh * 0.5).clamp(min_ly, max_ly),
+                    TextAlign::Left,
+                ),
+                (
+                    pos.get_x() - radius_val - 4.0 - lw,
+                    (pos.get_y() - lh * 0.5).clamp(min_ly, max_ly),
+                    TextAlign::Right,
+                ),
+            ];
+            for &(cand_x, cand_y, align) in candidates.iter() {
+                let cand: Rect = Rect::new(cand_x, cand_y, lw, lh);
+                if cand.get_x() < plot.get_x() + 1.5
+                    || cand.right() > plot.right() - 1.5
+                    || cand.get_y() < plot.get_y() + 1.5
+                    || cand.bottom() > plot.bottom() - 1.5
+                {
+                    continue;
+                }
+                if rect_hits_any_obstacle(cand, &node_obstacles, 1.0) {
+                    continue;
+                }
+                if frame.try_claim_label(cand, plot, 2.0) {
+                    draw_label(
+                        display_list,
+                        cand,
+                        fitted,
+                        9.5,
+                        FontWeight::Medium,
+                        align,
+                        label_col,
+                    );
+                    break;
+                }
+            }
+        }
+    }
+    let max_edge_lbl_w: f32 = (plot.get_width() * 0.25).clamp(36.0, 92.0);
+    for (mid_pt, tang, text) in edge_captions.into_iter() {
+        let Some(fitted) = fit_chart_text_to_width(&text, max_edge_lbl_w, 8.5, FontWeight::Normal)
+        else {
+            continue;
+        };
+        let sz: Size = measure_chart_text_size(&fitted, 8.5, FontWeight::Normal);
+        let t_len: f32 = (tang.get_x() * tang.get_x() + tang.get_y() * tang.get_y())
+            .sqrt()
+            .max(1e-3);
+        let nx: f32 = -tang.get_y() / t_len;
+        let ny: f32 = tang.get_x() / t_len;
+        let offsets: [f32; 3] = [9.0, -9.0, 0.0];
+        for &off in offsets.iter() {
+            let cx: f32 = mid_pt.get_x() + nx * off - sz.get_width() * 0.5;
+            let cy: f32 = mid_pt.get_y() + ny * off - sz.get_height() * 0.5;
+            let cand: Rect = Rect::new(cx, cy, sz.get_width(), sz.get_height());
+            if cand.get_x() < plot.get_x() + 1.5
+                || cand.right() > plot.right() - 1.5
+                || cand.get_y() < plot.get_y() + 1.5
+                || cand.bottom() > plot.bottom() - 1.5
+            {
+                continue;
+            }
+            if rect_hits_any_obstacle(cand, &node_obstacles, 1.5) {
+                continue;
+            }
+            if frame.try_claim_label(cand, plot, 2.0) {
+                draw_label(
+                    display_list,
+                    cand,
+                    fitted,
+                    8.5,
+                    FontWeight::Normal,
+                    TextAlign::Center,
+                    edge_lbl_col,
+                );
+                break;
+            }
+        }
+    }
 }
 
-/// Renders an orthogonal (`LeftRight`/`TopBottom`) or `Radial` hierarchical node-link `Tree` series.
+/// Computes the exact maximum safe radial tree radius so every outer node label fits strictly inside `plot`.
+///
+/// # Arguments
+///
+/// - `&[TreeLayoutNode]` - Flattened tree nodes with normalized `order` and `depth`.
+/// - `usize` - Maximum tree depth (`>= 1`).
+/// - `Rect` - Active plot rectangle.
+/// - `f32` - Node circle radius in logical pixels.
+/// - `bool` - Whether node labels are displayed.
+///
+/// # Returns
+///
+/// - `f32` - Maximum safe outer radius in logical pixels.
+#[must_use]
+fn solve_radial_tree_radius(
+    flat: &[TreeLayoutNode],
+    max_depth: usize,
+    plot: Rect,
+    node_r: f32,
+    show_labels: bool,
+) -> f32 {
+    let half_w: f32 = plot.get_width() * 0.5 - 3.0;
+    let half_h: f32 = plot.get_height() * 0.5 - 3.0;
+    let mut best_r: f32 = (half_w.min(half_h) - node_r - 6.0).max(16.0);
+    if !show_labels {
+        return best_r;
+    }
+    let max_lbl_w: f32 = (plot.get_width() * 0.24).clamp(32.0, 92.0);
+    let lbl_h: f32 = measure_chart_text_height(9.5);
+    for item in flat.iter() {
+        if item.depth == 0 || item.name.is_empty() {
+            continue;
+        }
+        let d_frac: f32 = (item.depth as f32) / (max_depth as f32);
+        if d_frac <= 1e-4 {
+            continue;
+        }
+        let ang: f32 = -FRAC_PI_2 + item.order * TAU;
+        let cos_a: f32 = ang.cos();
+        let sin_a: f32 = ang.sin();
+        let lw: f32 = measure_chart_text_size(&item.name, 9.5, FontWeight::Medium)
+            .get_width()
+            .min(max_lbl_w);
+        let x_extra: f32 = if cos_a.abs() > 0.20 {
+            node_r + 5.0 + lw
+        } else {
+            lw * 0.5 + 2.0
+        };
+        if cos_a.abs() > 1e-3 {
+            let rx: f32 = ((half_w - x_extra) / (d_frac * cos_a.abs())).max(16.0);
+            best_r = best_r.min(rx);
+        }
+        let y_extra: f32 = if sin_a.abs() > 0.25 {
+            node_r + 4.0 + lbl_h
+        } else {
+            lbl_h * 0.5 + 2.0
+        };
+        if sin_a.abs() > 1e-3 {
+            let ry: f32 = ((half_h - y_extra) / (d_frac * sin_a.abs())).max(16.0);
+            best_r = best_r.min(ry);
+        }
+    }
+    best_r.max(16.0)
+}
+
+/// Renders an orthogonal (`LeftRight`/`TopBottom`) or `Radial` hierarchical node-link `Tree` series with measured label clearances.
 ///
 /// # Arguments
 ///
@@ -820,34 +1553,82 @@ pub(crate) fn render_tree_series(
         item.order = (item.order + 0.5) / total_leaves;
     }
     let red_val: f32 = tree.get_symbol_size().clamp(3.0, 12.0);
-    let pad_left: f32 = 26.0;
-    let pad_right: f32 =
-        if tree.get_show_labels() && tree.get_layout() == EuvChartTreeLayout::OrthogonalLeftRight {
-            74.0
-        } else {
-            34.0
-        };
-    let pad_y: f32 = (red_val + 16.0).max(22.0);
-    let inner_w: f32 = (plot.get_width() - pad_left - pad_right).max(40.0);
-    let inner_h: f32 = (plot.get_height() - pad_y * 2.0).max(40.0);
+    let lbl_h: f32 = measure_chart_text_height(9.5);
+    let show_labels: bool = tree.get_show_labels();
+    let max_leaf_w: f32 = flat
+        .iter()
+        .filter(|node_i: &&TreeLayoutNode| node_i.is_leaf)
+        .map(|node_i: &TreeLayoutNode| {
+            measure_chart_text_size(&node_i.name, 9.5, FontWeight::Medium).get_width()
+        })
+        .fold(0.0_f32, f32::max);
+    let root_w: f32 = flat
+        .first()
+        .map(|node_i: &TreeLayoutNode| {
+            measure_chart_text_size(&node_i.name, 9.5, FontWeight::Medium).get_width()
+        })
+        .unwrap_or(0.0);
+    let (pad_left, pad_right, pad_top, pad_bot): (f32, f32, f32, f32) = match tree.get_layout() {
+        EuvChartTreeLayout::OrthogonalLeftRight => {
+            let p_left: f32 = if show_labels {
+                (root_w * 0.5 + 6.0)
+                    .min(plot.get_width() * 0.18)
+                    .max(red_val + 8.0)
+            } else {
+                red_val + 8.0
+            };
+            let p_right: f32 = if show_labels {
+                (max_leaf_w + red_val + 10.0)
+                    .min(plot.get_width() * 0.34)
+                    .max(24.0)
+            } else {
+                red_val + 8.0
+            };
+            let p_v: f32 = if show_labels {
+                (red_val + lbl_h + 6.0).max(20.0)
+            } else {
+                red_val + 10.0
+            };
+            (p_left, p_right, p_v, p_v)
+        }
+        EuvChartTreeLayout::OrthogonalTopBottom => {
+            let max_any_w: f32 = flat
+                .iter()
+                .map(|node_i: &TreeLayoutNode| {
+                    measure_chart_text_size(&node_i.name, 9.5, FontWeight::Medium).get_width()
+                })
+                .fold(0.0_f32, f32::max);
+            let p_side: f32 = if show_labels {
+                (max_any_w * 0.5 + 6.0)
+                    .min(plot.get_width() * 0.22)
+                    .max(red_val + 8.0)
+            } else {
+                red_val + 8.0
+            };
+            let p_v: f32 = if show_labels {
+                (red_val + lbl_h + 7.0).max(22.0)
+            } else {
+                red_val + 10.0
+            };
+            (p_side, p_side, p_v, p_v)
+        }
+        EuvChartTreeLayout::Radial => (12.0, 12.0, 12.0, 12.0),
+    };
+    let inner_w: f32 = (plot.get_width() - pad_left - pad_right).max(28.0);
+    let inner_h: f32 = (plot.get_height() - pad_top - pad_bot).max(28.0);
     let cx: f32 = plot.get_x() + plot.get_width() * 0.5;
     let cy: f32 = plot.get_y() + plot.get_height() * 0.5;
-    let max_safe_r: f32 = (plot.get_height() * 0.5 - red_val - 20.0)
-        .min(plot.get_width() * 0.5 - 36.0)
-        .max(20.0);
-    let max_r: f32 = (plot.get_width().min(plot.get_height()) * 0.42)
-        .min(max_safe_r)
-        .max(20.0);
+    let max_r: f32 = solve_radial_tree_radius(&flat, max_depth, plot, red_val, show_labels);
     for item in flat.iter_mut() {
         let d_frac: f32 = (item.depth as f32) / (max_depth as f32);
         item.pos = match tree.get_layout() {
             EuvChartTreeLayout::OrthogonalLeftRight => Point::new(
                 plot.get_x() + pad_left + d_frac * inner_w,
-                plot.get_y() + pad_y + item.order * inner_h,
+                plot.get_y() + pad_top + item.order * inner_h,
             ),
             EuvChartTreeLayout::OrthogonalTopBottom => Point::new(
                 plot.get_x() + pad_left + item.order * inner_w,
-                plot.get_y() + pad_y + d_frac * inner_h,
+                plot.get_y() + pad_top + d_frac * inner_h,
             ),
             EuvChartTreeLayout::Radial => {
                 if item.depth == 0 {
@@ -895,6 +1676,7 @@ pub(crate) fn render_tree_series(
     let halo: Color = frame.get_tokens().get_palette().get_card();
     let label_col: Color = frame.get_tokens().get_palette().get_foreground();
     let pal_len: usize = frame.get_palette().len().max(1);
+    let mut node_obstacles: Vec<Rect> = Vec::with_capacity(flat.len());
     for (item_index, item) in flat.iter().enumerate() {
         let col: Color = item
             .color
@@ -907,33 +1689,13 @@ pub(crate) fn render_tree_series(
             col,
             halo,
         );
-        if tree.get_show_labels() && !item.name.is_empty() {
-            let (lx, ly, align): (f32, f32, TextAlign) = match tree.get_layout() {
-                EuvChartTreeLayout::OrthogonalLeftRight => (
-                    item.pos.get_x() + red_val + 4.0,
-                    item.pos.get_y() - 7.0,
-                    TextAlign::Left,
-                ),
-                EuvChartTreeLayout::OrthogonalTopBottom | EuvChartTreeLayout::Radial => (
-                    item.pos.get_x() - 32.0,
-                    item.pos.get_y() + red_val + 2.0,
-                    TextAlign::Center,
-                ),
-            };
-            let clamped_ly: f32 = ly.clamp(
-                plot.get_y() + 2.0,
-                (plot.bottom() - 16.0).max(plot.get_y() + 2.0),
-            );
-            draw_label(
-                display_list,
-                Rect::new(lx, clamped_ly, 64.0, 14.0),
-                item.name.clone(),
-                9.5,
-                FontWeight::Medium,
-                align,
-                label_col,
-            );
-        }
+        let obs_r: f32 = red_val + 1.5;
+        node_obstacles.push(Rect::new(
+            item.pos.get_x() - obs_r,
+            item.pos.get_y() - obs_r,
+            obs_r * 2.0,
+            obs_r * 2.0,
+        ));
         hits.push(EuvChartDatumHit::point_hit(
             (meta.get_index(), meta.get_name().to_string(), item_index),
             (
@@ -945,6 +1707,119 @@ pub(crate) fn render_tree_series(
             item.pos,
             (red_val + 6.0).max(10.0),
         ));
+    }
+    if show_labels {
+        let max_lbl_w: f32 = match tree.get_layout() {
+            EuvChartTreeLayout::OrthogonalLeftRight => (plot.get_width() * 0.30).clamp(40.0, 110.0),
+            EuvChartTreeLayout::OrthogonalTopBottom => (plot.get_width() * 0.24).clamp(36.0, 96.0),
+            EuvChartTreeLayout::Radial => (plot.get_width() * 0.24).clamp(32.0, 92.0),
+        };
+        for item in flat.iter() {
+            if item.name.is_empty() {
+                continue;
+            }
+            let avail_right_w: f32 =
+                (plot.right() - 2.0 - (item.pos.get_x() + red_val + 4.0)).max(14.0);
+            let fit_budget: f32 =
+                if tree.get_layout() == EuvChartTreeLayout::OrthogonalLeftRight && item.is_leaf {
+                    avail_right_w.min(max_lbl_w)
+                } else {
+                    max_lbl_w
+                };
+            let Some(fitted) =
+                fit_chart_text_to_width(&item.name, fit_budget, 9.5, FontWeight::Medium)
+            else {
+                continue;
+            };
+            let sz: Size = measure_chart_text_size(&fitted, 9.5, FontWeight::Medium);
+            let lw: f32 = sz.get_width();
+            let lh: f32 = sz.get_height();
+            let min_lx: f32 = plot.get_x() + 2.0;
+            let max_lx: f32 = (plot.right() - 2.0 - lw).max(min_lx);
+            let min_ly: f32 = plot.get_y() + 2.0;
+            let max_ly: f32 = (plot.bottom() - 2.0 - lh).max(min_ly);
+            let right_c: (f32, f32, TextAlign) = (
+                item.pos.get_x() + red_val + 4.0,
+                (item.pos.get_y() - lh * 0.5).clamp(min_ly, max_ly),
+                TextAlign::Left,
+            );
+            let left_c: (f32, f32, TextAlign) = (
+                item.pos.get_x() - red_val - 4.0 - lw,
+                (item.pos.get_y() - lh * 0.5).clamp(min_ly, max_ly),
+                TextAlign::Right,
+            );
+            let above_c: (f32, f32, TextAlign) = (
+                (item.pos.get_x() - lw * 0.5).clamp(min_lx, max_lx),
+                item.pos.get_y() - red_val - 3.0 - lh,
+                TextAlign::Center,
+            );
+            let below_c: (f32, f32, TextAlign) = (
+                (item.pos.get_x() - lw * 0.5).clamp(min_lx, max_lx),
+                item.pos.get_y() + red_val + 3.0,
+                TextAlign::Center,
+            );
+            let candidates: [(f32, f32, TextAlign); 4] = match tree.get_layout() {
+                EuvChartTreeLayout::OrthogonalLeftRight => {
+                    if item.is_leaf {
+                        [right_c, above_c, below_c, left_c]
+                    } else {
+                        [above_c, below_c, left_c, right_c]
+                    }
+                }
+                EuvChartTreeLayout::OrthogonalTopBottom => {
+                    if item.depth == 0 {
+                        [above_c, right_c, left_c, below_c]
+                    } else if item.is_leaf {
+                        [below_c, above_c, right_c, left_c]
+                    } else {
+                        [right_c, left_c, above_c, below_c]
+                    }
+                }
+                EuvChartTreeLayout::Radial => {
+                    if item.depth == 0 {
+                        [above_c, below_c, right_c, left_c]
+                    } else {
+                        let ang: f32 = -FRAC_PI_2 + item.order * TAU;
+                        let cos_a: f32 = ang.cos();
+                        let sin_a: f32 = ang.sin();
+                        if cos_a > 0.25 {
+                            [right_c, above_c, below_c, left_c]
+                        } else if cos_a < -0.25 {
+                            [left_c, above_c, below_c, right_c]
+                        } else if sin_a < 0.0 {
+                            [above_c, right_c, left_c, below_c]
+                        } else {
+                            [below_c, right_c, left_c, above_c]
+                        }
+                    }
+                }
+            };
+            for &(cand_x, cand_y, align) in candidates.iter() {
+                let cand: Rect = Rect::new(cand_x, cand_y, lw, lh);
+                if cand.get_x() < plot.get_x() + 1.5
+                    || cand.right() > plot.right() - 1.5
+                    || cand.get_y() < plot.get_y() + 1.5
+                    || cand.bottom() > plot.bottom() - 1.5
+                {
+                    continue;
+                }
+                if rect_hits_any_obstacle(cand, &node_obstacles, 1.0) {
+                    continue;
+                }
+                if frame.try_claim_label(cand, plot, 2.0) {
+                    draw_label(
+                        display_list,
+                        cand,
+                        fitted,
+                        9.5,
+                        FontWeight::Medium,
+                        align,
+                        label_col,
+                    );
+                    break;
+                }
+            }
+        }
     }
 }
 
@@ -969,6 +1844,7 @@ fn collect_tree_nodes(
     out: &mut Vec<TreeLayoutNode>,
 ) -> f32 {
     let my_idx: usize = out.len();
+    let children: &[EuvChartHierarchyNode] = node.get_children().as_slice();
     out.push(TreeLayoutNode {
         name: node.get_name().clone(),
         value: node.total_value(),
@@ -977,8 +1853,8 @@ fn collect_tree_nodes(
         order: 0.0,
         pos: Point::default(),
         parent,
+        is_leaf: children.is_empty(),
     });
-    let children: &[EuvChartHierarchyNode] = node.get_children().as_slice();
     let order_val: f32 = if children.is_empty() {
         let cur: f32 = *leaf_cursor as f32;
         *leaf_cursor += 1;
@@ -999,7 +1875,7 @@ fn collect_tree_nodes(
     order_val
 }
 
-/// Renders a multi-axis `Parallel` coordinates polyline series colored by category or `VisualMap`.
+/// Renders a multi-axis `Parallel` coordinates polyline series colored by category or `VisualMap` with measured axis-label clearances.
 ///
 /// # Arguments
 ///
@@ -1022,14 +1898,6 @@ pub(crate) fn render_parallel_series(
         return;
     }
     let theme_palette: ThemePalette = frame.get_tokens().get_palette();
-    let pad_x: f32 = 28.0;
-    let pad_top: f32 = 38.0;
-    let pad_bot: f32 = 16.0;
-    let x0: f32 = plot.get_x() + pad_x;
-    let width_val: f32 = (plot.get_width() - pad_x * 2.0).max(40.0);
-    let y0: f32 = plot.get_y() + pad_top;
-    let height_val: f32 = (plot.get_height() - pad_top - pad_bot).max(40.0);
-    let y1: f32 = y0 + height_val;
     let mut bounds: Vec<(f32, f32)> = Vec::with_capacity(axes.len());
     for (dim_i, ax) in axes.iter().enumerate() {
         let (o_min, o_max): (Option<f32>, Option<f32>) = ax.bounds_opt();
@@ -1051,6 +1919,54 @@ pub(crate) fn render_parallel_series(
         });
         bounds.push((r_lo, r_hi));
     }
+    let title_h: f32 = measure_chart_text_height(9.5);
+    let val_h: f32 = measure_chart_text_height(8.5);
+    let first_w: f32 = measure_chart_text_size(axes[0].get_name(), 9.5, FontWeight::SemiBold)
+        .get_width()
+        .max(
+            measure_chart_text_size(
+                &format_chart_number(bounds[0].1, ""),
+                8.5,
+                FontWeight::Normal,
+            )
+            .get_width(),
+        )
+        .max(
+            measure_chart_text_size(
+                &format_chart_number(bounds[0].0, ""),
+                8.5,
+                FontWeight::Normal,
+            )
+            .get_width(),
+        );
+    let last_idx: usize = axes.len() - 1;
+    let last_w: f32 = measure_chart_text_size(axes[last_idx].get_name(), 9.5, FontWeight::SemiBold)
+        .get_width()
+        .max(
+            measure_chart_text_size(
+                &format_chart_number(bounds[last_idx].1, ""),
+                8.5,
+                FontWeight::Normal,
+            )
+            .get_width(),
+        )
+        .max(
+            measure_chart_text_size(
+                &format_chart_number(bounds[last_idx].0, ""),
+                8.5,
+                FontWeight::Normal,
+            )
+            .get_width(),
+        );
+    let pad_left: f32 = (first_w * 0.5 + 4.0).min(plot.get_width() * 0.18).max(18.0);
+    let pad_right: f32 = (last_w * 0.5 + 4.0).min(plot.get_width() * 0.18).max(18.0);
+    let pad_top: f32 = 4.0 + title_h + 3.0 + val_h + 5.0;
+    let pad_bot: f32 = 5.0 + val_h + 4.0;
+    let x0: f32 = plot.get_x() + pad_left;
+    let width_val: f32 = (plot.get_width() - pad_left - pad_right).max(32.0);
+    let y0: f32 = plot.get_y() + pad_top;
+    let height_val: f32 = (plot.get_height() - pad_top - pad_bot).max(24.0);
+    let y1: f32 = y0 + height_val;
     for dim_i in 0..axes.len() {
         let ax_x: f32 = x0 + width_val * ((dim_i as f32) / ((axes.len() - 1) as f32));
         display_list.push(DrawCommand::Line {
@@ -1100,36 +2016,74 @@ pub(crate) fn render_parallel_series(
             ));
         }
     }
+    let axis_step: f32 = width_val / ((axes.len() - 1) as f32);
+    let slot_w: f32 = (axis_step - 4.0).max(20.0);
     for (dim_i, ax) in axes.iter().enumerate() {
         let ax_x: f32 = x0 + width_val * ((dim_i as f32) / ((axes.len() - 1) as f32));
-        draw_label(
-            display_list,
-            Rect::new(ax_x - 36.0, plot.get_y() + 4.0, 72.0, 14.0),
-            ax.get_name().clone(),
-            9.5,
-            FontWeight::SemiBold,
-            TextAlign::Center,
-            theme_palette.get_foreground(),
-        );
+        if let Some(fitted_name) =
+            fit_chart_text_to_width(ax.get_name(), slot_w, 9.5, FontWeight::SemiBold)
+        {
+            let name_sz: Size = measure_chart_text_size(&fitted_name, 9.5, FontWeight::SemiBold);
+            let max_nx: f32 = (plot.right() - 2.0 - name_sz.get_width()).max(plot.get_x() + 2.0);
+            let nx: f32 = (ax_x - name_sz.get_width() * 0.5).clamp(plot.get_x() + 2.0, max_nx);
+            let name_rect: Rect = Rect::new(nx, plot.get_y() + 4.0, name_sz.get_width(), title_h);
+            if frame.try_claim_label(name_rect, plot, 2.0) {
+                draw_label(
+                    display_list,
+                    name_rect,
+                    fitted_name,
+                    9.5,
+                    FontWeight::SemiBold,
+                    TextAlign::Center,
+                    theme_palette.get_foreground(),
+                );
+            }
+        }
         let (lo, hi): (f32, f32) = bounds[dim_i];
-        draw_label(
-            display_list,
-            Rect::new(ax_x - 20.0, plot.get_y() + 20.0, 40.0, 13.0),
-            format_chart_number(hi, ""),
-            8.5,
-            FontWeight::Normal,
-            TextAlign::Center,
-            theme_palette.get_muted_foreground(),
-        );
-        draw_label(
-            display_list,
-            Rect::new(ax_x + 4.0, y1 - 11.0, 38.0, 13.0),
-            format_chart_number(lo, ""),
-            8.5,
-            FontWeight::Normal,
-            TextAlign::Left,
-            theme_palette.get_muted_foreground(),
-        );
+        let hi_text: String = format_chart_number(hi, "");
+        if let Some(fitted_hi) = fit_chart_text_to_width(&hi_text, slot_w, 8.5, FontWeight::Normal)
+        {
+            let hi_sz: Size = measure_chart_text_size(&fitted_hi, 8.5, FontWeight::Normal);
+            let max_hx: f32 = (plot.right() - 2.0 - hi_sz.get_width()).max(plot.get_x() + 2.0);
+            let hx: f32 = (ax_x - hi_sz.get_width() * 0.5).clamp(plot.get_x() + 2.0, max_hx);
+            let hi_rect: Rect = Rect::new(
+                hx,
+                plot.get_y() + 4.0 + title_h + 3.0,
+                hi_sz.get_width(),
+                val_h,
+            );
+            if frame.try_claim_label(hi_rect, plot, 2.0) {
+                draw_label(
+                    display_list,
+                    hi_rect,
+                    fitted_hi,
+                    8.5,
+                    FontWeight::Normal,
+                    TextAlign::Center,
+                    theme_palette.get_muted_foreground(),
+                );
+            }
+        }
+        let lo_text: String = format_chart_number(lo, "");
+        if let Some(fitted_lo) = fit_chart_text_to_width(&lo_text, slot_w, 8.5, FontWeight::Normal)
+        {
+            let lo_sz: Size = measure_chart_text_size(&fitted_lo, 8.5, FontWeight::Normal);
+            let max_lx: f32 = (plot.right() - 2.0 - lo_sz.get_width()).max(plot.get_x() + 2.0);
+            let lx: f32 = (ax_x - lo_sz.get_width() * 0.5).clamp(plot.get_x() + 2.0, max_lx);
+            let lo_y: f32 = (y1 + 5.0).min(plot.bottom() - 2.0 - val_h);
+            let lo_rect: Rect = Rect::new(lx, lo_y, lo_sz.get_width(), val_h);
+            if frame.try_claim_label(lo_rect, plot, 2.0) {
+                draw_label(
+                    display_list,
+                    lo_rect,
+                    fitted_lo,
+                    8.5,
+                    FontWeight::Normal,
+                    TextAlign::Center,
+                    theme_palette.get_muted_foreground(),
+                );
+            }
+        }
     }
 }
 
@@ -1209,7 +2163,7 @@ fn project_geo_point(proj: GeoProjection, lon: f32, lat: f32) -> Point {
     )
 }
 
-/// Renders a `Geo` choropleth map plus any Geo-bound `Scatter`, `EffectScatter`, and `Lines` overlays.
+/// Renders a `Geo` choropleth map plus any Geo-bound `Scatter`, `EffectScatter`, and `Lines` overlays with collision-free labels and trimmed arrowheads.
 ///
 /// # Arguments
 ///
@@ -1251,7 +2205,7 @@ pub(crate) fn render_geo_system(
         max_lat = 75.0;
     }
     let pad_x: f32 = 12.0;
-    let pad_top: f32 = 22.0;
+    let pad_top: f32 = 14.0;
     let pad_bot: f32 = 12.0;
     let inner_w: f32 = (plot.get_width() - pad_x * 2.0).max(20.0);
     let inner_h: f32 = (plot.get_height() - pad_top - pad_bot).max(20.0);
@@ -1306,6 +2260,7 @@ pub(crate) fn render_geo_system(
     }
     let fallback_land: Color = theme_palette.get_secondary();
     let border_col: Color = theme_palette.get_card();
+    let mut region_labels: Vec<(Point, String, Color)> = Vec::new();
     for (r_i, reg) in regions.iter().enumerate() {
         let lookup: Option<&(f32, Option<Color>, usize, String)> = region_values
             .get(&reg.get_name().to_ascii_lowercase())
@@ -1344,16 +2299,8 @@ pub(crate) fn render_geo_system(
                 proj.viewport.get_y() + proj.viewport.get_height() * 0.5,
             )
         };
-        if show_map_labels && vp_w >= 260.0 {
-            draw_label(
-                display_list,
-                Rect::new(anchor.get_x() - 34.0, anchor.get_y() - 6.0, 68.0, 12.0),
-                reg.get_code().clone(),
-                8.5,
-                FontWeight::SemiBold,
-                TextAlign::Center,
-                contrast_ink_for(fill),
-            );
+        if show_map_labels && vp_w >= 200.0 && !reg.get_code().is_empty() {
+            region_labels.push((anchor, reg.get_code().clone(), contrast_ink_for(fill)));
         }
         if let Some(&(tex_v, _, s_i, ref s_name)) = lookup {
             hits.push(EuvChartDatumHit::point_hit(
@@ -1371,6 +2318,7 @@ pub(crate) fn render_geo_system(
     }
     let halo: Color = theme_palette.get_card();
     let pal_len: usize = frame.get_palette().len().max(1);
+    let mut geo_arrows: Vec<[Point; 3]> = Vec::new();
     for (s_i, scale_val) in series.iter().enumerate() {
         if !visible.get(s_i).copied().unwrap_or(true) {
             continue;
@@ -1382,26 +2330,134 @@ pub(crate) fn render_geo_system(
             EuvChartSeriesData::Lines(lines)
                 if lines.get_coordinate_system() == EuvChartCoordinateSystem::Geo =>
             {
+                let mut pair_groups: HashMap<[i32; 4], Vec<usize>> = HashMap::new();
                 for (a_i, arc) in lines.get_arcs().iter().enumerate() {
-                    let p0: Point = project_geo_point(proj, arc.get_from_x(), arc.get_from_y());
-                    let p2: Point = project_geo_point(proj, arc.get_to_x(), arc.get_to_y());
-                    let dx: f32 = p2.get_x() - p0.get_x();
-                    let dy: f32 = p2.get_y() - p0.get_y();
+                    let k0: (i32, i32) = (
+                        (arc.get_from_x() * 10.0).round() as i32,
+                        (arc.get_from_y() * 10.0).round() as i32,
+                    );
+                    let k1: (i32, i32) = (
+                        (arc.get_to_x() * 10.0).round() as i32,
+                        (arc.get_to_y() * 10.0).round() as i32,
+                    );
+                    let key: [i32; 4] = if k0 <= k1 {
+                        [k0.0, k0.1, k1.0, k1.1]
+                    } else {
+                        [k1.0, k1.1, k0.0, k0.1]
+                    };
+                    pair_groups.entry(key).or_default().push(a_i);
+                }
+                for (a_i, arc) in lines.get_arcs().iter().enumerate() {
+                    let raw_p0: Point = project_geo_point(proj, arc.get_from_x(), arc.get_from_y());
+                    let raw_p2: Point = project_geo_point(proj, arc.get_to_x(), arc.get_to_y());
+                    let p0: Point = Point::new(
+                        raw_p0.get_x().clamp(plot.get_x() + 4.0, plot.right() - 4.0),
+                        raw_p0
+                            .get_y()
+                            .clamp(plot.get_y() + 4.0, plot.bottom() - 4.0),
+                    );
+                    let p2: Point = Point::new(
+                        raw_p2.get_x().clamp(plot.get_x() + 4.0, plot.right() - 4.0),
+                        raw_p2
+                            .get_y()
+                            .clamp(plot.get_y() + 4.0, plot.bottom() - 4.0),
+                    );
+                    let k0: (i32, i32) = (
+                        (arc.get_from_x() * 10.0).round() as i32,
+                        (arc.get_from_y() * 10.0).round() as i32,
+                    );
+                    let k1: (i32, i32) = (
+                        (arc.get_to_x() * 10.0).round() as i32,
+                        (arc.get_to_y() * 10.0).round() as i32,
+                    );
+                    let key: [i32; 4] = if k0 <= k1 {
+                        [k0.0, k0.1, k1.0, k1.1]
+                    } else {
+                        [k1.0, k1.1, k0.0, k0.1]
+                    };
+                    let peers: &[usize] = pair_groups
+                        .get(&key)
+                        .map(|list: &Vec<usize>| list.as_slice())
+                        .unwrap_or(&[]);
+                    let peer_count: usize = peers.len().max(1);
+                    let peer_slot: usize = peers
+                        .iter()
+                        .position(|&idx: &usize| idx == a_i)
+                        .unwrap_or(0);
+                    let (lo_pt, hi_pt): (Point, Point) = if k0 <= k1 { (p0, p2) } else { (p2, p0) };
+                    let cdx: f32 = hi_pt.get_x() - lo_pt.get_x();
+                    let cdy: f32 = hi_pt.get_y() - lo_pt.get_y();
+                    let cdist: f32 = (cdx * cdx + cdy * cdy).sqrt().max(1e-3);
+                    let cnx: f32 = -cdy / cdist;
+                    let cny: f32 = cdx / cdist;
+                    let signed_curve: f32 = if peer_count == 1 {
+                        if k0 <= k1 {
+                            lines.get_curveness()
+                        } else {
+                            -lines.get_curveness()
+                        }
+                    } else {
+                        let centered: f32 = (peer_slot as f32) - ((peer_count - 1) as f32) * 0.5;
+                        let step: f32 = lines.get_curveness().abs().clamp(0.18, 0.36);
+                        if peer_count == 2 {
+                            centered * 2.0 * step
+                        } else {
+                            centered * step
+                        }
+                    };
                     let ctrl: Point = Point::new(
-                        (p0.get_x() + p2.get_x()) * 0.5 - dy * lines.get_curveness(),
-                        (p0.get_y() + p2.get_y()) * 0.5 + dx * lines.get_curveness(),
+                        ((p0.get_x() + p2.get_x()) * 0.5 + cnx * cdist * signed_curve)
+                            .clamp(plot.get_x() + 6.0, plot.right() - 6.0),
+                        ((p0.get_y() + p2.get_y()) * 0.5 + cny * cdist * signed_curve)
+                            .clamp(plot.get_y() + 6.0, plot.bottom() - 6.0),
                     );
                     let stroke: Color = arc.color_opt().unwrap_or(base_col);
-                    let pts: Vec<Point> = sample_quad_bezier(p0, ctrl, p2, DRAW_BEZIER_SEGMENTS);
-                    draw_polyline(
-                        display_list,
-                        &pts,
-                        stroke,
-                        lines.get_line_width().max(1.4),
-                        false,
+                    let trim_r: f32 = if cdist > 20.0 { 5.0 } else { 2.0 };
+                    let pts: Vec<Point> = sample_trimmed_quad_bezier(
+                        p0,
+                        ctrl,
+                        p2,
+                        trim_r,
+                        trim_r,
+                        DRAW_BEZIER_SEGMENTS,
                     );
-                    if lines.get_show_arrows() && pts.len() >= 2 {
-                        draw_arrow_head(display_list, pts[pts.len() - 2], p2, 7.5, stroke);
+                    if pts.len() < 2 {
+                        continue;
+                    }
+                    let arrow_len: f32 = 7.0_f32.min((cdist - trim_r * 2.0) * 0.4).clamp(4.0, 7.0);
+                    let arrow_tri: Option<[Point; 3]> = if lines.get_show_arrows() {
+                        compute_arrow_triangle(pts[pts.len() - 2], pts[pts.len() - 1], arrow_len)
+                            .filter(|&tri: &[Point; 3]| {
+                                triangle_inside_rect(tri, plot, 1.0)
+                                    && !geo_arrows
+                                        .iter()
+                                        .any(|&prev: &[Point; 3]| triangles_overlap(tri, prev, 0.5))
+                            })
+                    } else {
+                        None
+                    };
+                    let shaft_pts: Vec<Point> = if arrow_tri.is_some() {
+                        trim_polyline_tail(&pts, arrow_len * DRAW_ARROW_SHAFT_PULLBACK)
+                    } else {
+                        pts.clone()
+                    };
+                    if shaft_pts.len() >= 2 {
+                        draw_polyline(
+                            display_list,
+                            &shaft_pts,
+                            stroke,
+                            lines.get_line_width().max(1.4),
+                            false,
+                        );
+                    }
+                    if let Some(tri) = arrow_tri {
+                        display_list.push(DrawCommand::Triangle {
+                            p0: tri[0],
+                            p1: tri[1],
+                            p2: tri[2],
+                            color: stroke,
+                        });
+                        geo_arrows.push(tri);
                     }
                     hits.push(EuvChartDatumHit::point_hit(
                         (s_i, scale_val.get_name().clone(), a_i),
@@ -1423,24 +2479,40 @@ pub(crate) fn render_geo_system(
                 let is_effect: bool =
                     matches!(scale_val.get_data(), EuvChartSeriesData::EffectScatter(_));
                 for (pt_i, target_point) in scale_factor.get_points().iter().enumerate() {
-                    let center: Point =
+                    let raw_center: Point =
                         project_geo_point(proj, target_point.get_x(), target_point.get_y());
                     let radius_val: f32 = if target_point.get_size() > 0.5 {
                         target_point.get_size().clamp(3.0, 20.0)
                     } else {
                         scale_factor.get_default_size().clamp(3.0, 16.0)
                     };
+                    let center: Point = Point::new(
+                        raw_center.get_x().clamp(
+                            plot.get_x() + radius_val + 2.0,
+                            plot.right() - radius_val - 2.0,
+                        ),
+                        raw_center.get_y().clamp(
+                            plot.get_y() + radius_val + 2.0,
+                            plot.bottom() - radius_val - 2.0,
+                        ),
+                    );
                     let fill: Color = match (*frame.try_get_visual_eval(), target_point.value_opt())
                     {
                         (Some(vm), Some(mv)) => vm.map_color(mv),
                         _ => base_col,
                     };
                     if is_effect {
+                        let max_rip_r: f32 = (center.get_x() - plot.get_x() - 1.5)
+                            .min(plot.right() - 1.5 - center.get_x())
+                            .min(center.get_y() - plot.get_y() - 1.5)
+                            .min(plot.bottom() - 1.5 - center.get_y())
+                            .max(radius_val);
                         let rings: usize = scale_factor.get_ripple_rings().clamp(1, 4);
                         for ring in (1..=rings).rev() {
                             let frac: f32 = (ring as f32) / (rings as f32);
-                            let rr: f32 =
-                                radius_val * (1.0 + (scale_factor.get_ripple_scale() - 1.0) * frac);
+                            let rr: f32 = (radius_val
+                                * (1.0 + (scale_factor.get_ripple_scale() - 1.0) * frac))
+                                .min(max_rip_r);
                             draw_arc_stroke(
                                 display_list,
                                 center,
@@ -1461,20 +2533,47 @@ pub(crate) fn render_geo_system(
                         halo,
                     );
                     if scale_factor.get_show_labels() && !target_point.get_label().is_empty() {
-                        draw_label(
-                            display_list,
-                            Rect::new(
-                                center.get_x() - 32.0,
-                                (center.get_y() - radius_val - 15.0).max(plot.get_y() + 4.0),
-                                64.0,
-                                14.0,
-                            ),
-                            target_point.get_label().clone(),
+                        let max_w: f32 = (plot.get_width() * 0.28).clamp(36.0, 96.0);
+                        if let Some(fitted) = fit_chart_text_to_width(
+                            target_point.get_label(),
+                            max_w,
                             9.0,
                             FontWeight::SemiBold,
-                            TextAlign::Center,
-                            theme_palette.get_foreground(),
-                        );
+                        ) {
+                            let sz: Size =
+                                measure_chart_text_size(&fitted, 9.0, FontWeight::SemiBold);
+                            let origins: [Point; 4] = [
+                                Point::new(
+                                    center.get_x() - sz.get_width() * 0.5,
+                                    center.get_y() - radius_val - sz.get_height() - 3.0,
+                                ),
+                                Point::new(
+                                    center.get_x() - sz.get_width() * 0.5,
+                                    center.get_y() + radius_val + 3.0,
+                                ),
+                                Point::new(
+                                    center.get_x() + radius_val + 4.0,
+                                    center.get_y() - sz.get_height() * 0.5,
+                                ),
+                                Point::new(
+                                    center.get_x() - radius_val - 4.0 - sz.get_width(),
+                                    center.get_y() - sz.get_height() * 0.5,
+                                ),
+                            ];
+                            if let Some(placed) =
+                                frame.try_place_label_clamped(&origins, sz, plot, 2.0)
+                            {
+                                draw_label(
+                                    display_list,
+                                    placed,
+                                    fitted,
+                                    9.0,
+                                    FontWeight::SemiBold,
+                                    TextAlign::Center,
+                                    theme_palette.get_foreground(),
+                                );
+                            }
+                        }
                     }
                     hits.push(EuvChartDatumHit::point_hit(
                         (s_i, scale_val.get_name().clone(), pt_i),
@@ -1493,6 +2592,28 @@ pub(crate) fn render_geo_system(
                 }
             }
             _ => {}
+        }
+    }
+    for (anchor, code, ink) in region_labels.into_iter() {
+        let sz: Size = measure_chart_text_size(&code, 8.5, FontWeight::SemiBold);
+        let max_rx: f32 = (plot.right() - 2.0 - sz.get_width()).max(plot.get_x() + 2.0);
+        let max_ry: f32 = (plot.bottom() - 2.0 - sz.get_height()).max(plot.get_y() + 2.0);
+        let cand: Rect = Rect::new(
+            (anchor.get_x() - sz.get_width() * 0.5).clamp(plot.get_x() + 2.0, max_rx),
+            (anchor.get_y() - sz.get_height() * 0.5).clamp(plot.get_y() + 2.0, max_ry),
+            sz.get_width(),
+            sz.get_height(),
+        );
+        if frame.try_claim_label(cand, plot, 2.0) {
+            draw_label(
+                display_list,
+                cand,
+                code,
+                8.5,
+                FontWeight::SemiBold,
+                TextAlign::Center,
+                ink,
+            );
         }
     }
 }

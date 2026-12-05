@@ -1,7 +1,7 @@
 pub(crate) const OVERVIEW_TITLE: &str = "Overview";
 pub(crate) const OVERVIEW_SUBTITLE: &str =
     "Pure Rust native UI showcase — modular, uncoupled, and responsive from 360px to 4K.";
-pub(crate) const HERO_BADGE_VER: &str = "Euv 0.54";
+pub(crate) const HERO_BADGE_VER: &str = "Euv 0.55";
 pub(crate) const HERO_BADGE_ZERO_WV: &str = "Zero WebView";
 pub(crate) const HERO_BADGE_TARGETS: &str = "13 Targets";
 pub(crate) const HERO_BADGE_FREEZE: &str = "Freeze Router";

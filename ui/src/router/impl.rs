@@ -299,16 +299,17 @@ impl EuvRouter {
                     (path, back, fwd, len)
                 });
         if let Some((path, back, fwd, len)) = snapshot {
-            let mut path_changed: bool = false;
+            let will_change_path: bool =
+                self.get_current_path().get_untracked().as_str() != path.as_str();
+            if will_change_path {
+                request_shell_chrome_reveal();
+            }
             batch(|| {
-                path_changed = self.get_current_path().set_if_changed(path);
+                let _: bool = self.get_current_path().set_if_changed(path);
                 let _: bool = self.get_can_go_back().set_if_changed(back);
                 let _: bool = self.get_can_go_forward().set_if_changed(fwd);
                 let _: bool = self.get_history_len().set_if_changed(len);
             });
-            if path_changed {
-                request_shell_chrome_reveal();
-            }
         }
     }
 
@@ -1521,6 +1522,12 @@ impl EuvRouterOutlet {
                                 green_val_secondary.clone()
                             },
                         );
+                    let starting_new_drag_preview: bool = prev_preview_opt
+                        .as_ref()
+                        .is_none_or(|prev: &EuvDragPreviewState| prev.target_path != adj_path);
+                    if starting_new_drag_preview {
+                        request_shell_chrome_pre_reveal(false);
+                    }
                     if let Some(old_prev) = prev_preview_opt.as_ref()
                         && old_prev.target_path != adj_path
                     {
@@ -1603,6 +1610,7 @@ impl EuvRouterOutlet {
                             if let Ok(mut map) = cache_drag.try_borrow_mut() {
                                 let _: Option<EuvCachedPage> = map.insert(adj_path.clone(), built);
                             }
+                            sync_shell_chrome_scroll_observers();
                             tw
                         }
                     };
@@ -1840,6 +1848,7 @@ impl EuvRouterOutlet {
                     });
                 if route_changed {
                     if prev_path_opt.is_some() {
+                        request_shell_chrome_pre_reveal(true);
                         let _: usize = EuvOverlayStack::dismiss_all();
                     }
                     armed_exit_route.set(None);
@@ -2247,6 +2256,7 @@ impl EuvRouterOutlet {
                     if let Ok(mut active_slot) = active_key_cell.try_borrow_mut() {
                         *active_slot = Some(active_path);
                     }
+                    sync_shell_chrome_scroll_observers();
                     if let Ok(map) = cache.try_borrow() {
                         router.publish_lifecycle_telemetry(&map);
                     }
@@ -2587,6 +2597,9 @@ impl EuvRouterOutlet {
                 }
                 if let Ok(mut active_slot) = active_key_cell.try_borrow_mut() {
                     *active_slot = Some(active_path);
+                }
+                if route_changed {
+                    sync_shell_chrome_scroll_observers();
                 }
                 if let Ok(map) = cache.try_borrow() {
                     router.publish_lifecycle_telemetry(&map);

@@ -6,3 +6,7 @@ pub(crate) const BTN_GAME3D_FULLSCREEN: &str = "Fullscreen 3D";
 pub(crate) const GAME3D_VEHICLE_LABEL: &str = "Hero Car";
 pub(crate) const GAME3D_VEHICLE_AVENTADOR: &str = "Aventador V12";
 pub(crate) const GAME3D_VEHICLE_SHELBY: &str = "Shelby Cobra";
+pub(crate) const BTN_GAME3D_BOOST: &str = "Boost";
+pub(crate) const BTN_GAME3D_DRIFT: &str = "Drift";
+pub(crate) const GAME3D_A11Y_BOOST: &str = "Hold to trigger Shift nitro boost";
+pub(crate) const GAME3D_A11Y_DRIFT: &str = "Hold to trigger Space handbrake drift";

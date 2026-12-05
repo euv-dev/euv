@@ -864,7 +864,9 @@ impl App {
             .get_context()
             .get_display_refresh_rate()
             .set_if_changed(clamped);
-        if self.get_fps_accum_frames() == 0 {
+        if self.get_fps_accum_frames() == 0
+            && (!self.get_is_idle_frame() || self.get_last_rendered_revision() == 0)
+        {
             let idle_fps: f32 = match self.fps_limit() {
                 Some(cap) => (cap as f32).min(clamped),
                 None => clamped,
@@ -886,7 +888,9 @@ impl App {
         let rounded: f32 = (measured_hz.max(MIN_REFRESH_RATE_HZ) * 10.0).round() * 0.1;
         if (rounded - self.get_display_refresh_rate_hz()).abs() >= 1.5 {
             self.update_display_refresh_rate_hz(rounded);
-        } else if self.get_fps_accum_frames() == 0 {
+        } else if self.get_fps_accum_frames() == 0
+            && (!self.get_is_idle_frame() || self.get_last_rendered_revision() == 0)
+        {
             let effective: f32 = match self.fps_limit() {
                 Some(cap) => (cap as f32).min(rounded),
                 None => rounded,
@@ -1590,6 +1594,48 @@ impl App {
             || self.get_idle_badge_paint_pending()
     }
 
+    /// Computes elapsed milliseconds since the most recent active (non-idle-badge) frame presentation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Elapsed milliseconds since the previous active frame presentation.
+    #[must_use]
+    fn idle_settle_elapsed_ms(&self) -> u64 {
+        #[cfg(not(target_arch = "wasm32"))]
+        let elapsed_ms: u64 = self
+            .get_last_active_present_at()
+            .map(|stamp: Instant| stamp.elapsed().as_millis() as u64)
+            .unwrap_or_else(|| (self.get_idle_secs_since_present() * 1000.0).round() as u64);
+        #[cfg(target_arch = "wasm32")]
+        let elapsed_ms: u64 = (self.get_idle_secs_since_present() * 1000.0).round() as u64;
+        elapsed_ms
+    }
+
+    /// Returns `true` when an active static scene has remained unchanged for at least the idle settle threshold (`350 ms`) and is ready to paint `Idle`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `transition_to_idle_if_settled` should be invoked immediately without waiting longer.
+    #[must_use]
+    pub fn has_idle_settle_elapsed(&self) -> bool {
+        if !self.get_running()
+            || self.get_background_frozen()
+            || self.get_is_idle_frame()
+            || self.has_pending_work()
+        {
+            return false;
+        }
+        self.idle_settle_elapsed_ms() >= IDLE_SETTLE_MS
+    }
+
     /// Returns the remaining milliseconds before a static scene should paint the `Idle` badge and park permanently, or `None` when active or already idle.
     ///
     /// # Arguments
@@ -1608,13 +1654,7 @@ impl App {
         {
             return None;
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        let elapsed_ms: u64 = self
-            .get_last_active_present_at()
-            .map(|stamp: Instant| stamp.elapsed().as_millis() as u64)
-            .unwrap_or_else(|| (self.get_idle_secs_since_present() * 1000.0).round() as u64);
-        #[cfg(target_arch = "wasm32")]
-        let elapsed_ms: u64 = (self.get_idle_secs_since_present() * 1000.0).round() as u64;
+        let elapsed_ms: u64 = self.idle_settle_elapsed_ms();
         Some(IDLE_SETTLE_MS.saturating_sub(elapsed_ms).max(1))
     }
 
@@ -1641,11 +1681,14 @@ impl App {
         self.set_fps_accum_frames(0);
         self.set_active_present_fps(0.0);
         let idle_changed: bool = self.get_context().get_is_idle().set_if_changed(true);
-        let fps_changed: bool = self.get_context().get_present_fps().set_if_changed(0.0);
-        flush_effects();
+        let present_fps_changed: bool = self.get_context().get_present_fps().set_if_changed(0.0);
+        let live_fps_changed: bool = self.get_context().get_live_fps().set_if_changed(0.0);
+        self.flush_reactive_and_scene_updates();
+        let fps_changed: bool = present_fps_changed || live_fps_changed;
         let state_changed: bool = idle_changed || fps_changed;
         if state_changed || self.has_dirty_scene() {
             self.set_idle_badge_paint_pending(true);
+            notify_frame_needed();
             true
         } else {
             false
@@ -2788,6 +2831,39 @@ impl App {
         for host in self.get_game_hosts().iter() {
             host.ingest_event(&event);
         }
+        if self.get_idle_badge_paint_pending() {
+            let cancels_idle_badge: bool = match &event {
+                WindowEvent::Resized(..)
+                | WindowEvent::SafeAreaChanged(..)
+                | WindowEvent::ThemeChanged(..)
+                | WindowEvent::PointerDown(..)
+                | WindowEvent::PointerUp(..)
+                | WindowEvent::Scroll(..)
+                | WindowEvent::KeyDown(..)
+                | WindowEvent::KeyUp(..)
+                | WindowEvent::TextInput(..)
+                | WindowEvent::Ime(..)
+                | WindowEvent::RedrawRequested(_)
+                | WindowEvent::DeepLink(_) => true,
+                WindowEvent::System(sys_ev) => !matches!(
+                    sys_ev,
+                    SystemEvent::DeviceMotion(_)
+                        | SystemEvent::FocusChanged(_)
+                        | SystemEvent::NetworkStatusChanged(_)
+                        | SystemEvent::LowPowerModeChanged(_)
+                        | SystemEvent::ClipboardChanged
+                        | SystemEvent::MemoryWarning(_)
+                ),
+                WindowEvent::Focused(..)
+                | WindowEvent::CloseRequested(_)
+                | WindowEvent::PointerMove(..)
+                | WindowEvent::PointerCancel(..)
+                | WindowEvent::Lifecycle(_) => false,
+            };
+            if cancels_idle_badge {
+                self.set_idle_badge_paint_pending(false);
+            }
+        }
         match event {
             WindowEvent::Resized(wid, width, height, scale) => {
                 let safe_scale: f32 = scale.max(0.5);
@@ -2890,7 +2966,18 @@ impl App {
                 self.set_running(false);
             }
             WindowEvent::PointerMove(_, ptr) => {
+                let rev_before: u64 = if self.get_idle_badge_paint_pending() {
+                    self.get_scene().with_read(SceneTree::get_revision, 0)
+                } else {
+                    0
+                };
                 self.handle_pointer_move_event(ptr);
+                if self.get_idle_badge_paint_pending() {
+                    let rev_after: u64 = self.get_scene().with_read(SceneTree::get_revision, 0);
+                    if rev_after != rev_before || !self.get_active_pointers().is_empty() {
+                        self.set_idle_badge_paint_pending(false);
+                    }
+                }
             }
             WindowEvent::PointerDown(_, ptr) => {
                 self.handle_pointer_down_event(ptr);
@@ -3706,11 +3793,15 @@ impl App {
                 self.set_fps_accum_frames(0);
                 self.set_active_present_fps(0.0);
                 fps_changed = self.get_context().get_present_fps().set_if_changed(0.0);
+                fps_changed |= self.get_context().get_live_fps().set_if_changed(0.0);
+            } else if idle_changed {
+                fps_changed |= self.get_context().get_live_fps().set_if_changed(0.0);
             }
             if idle_changed || fps_changed {
-                flush_effects();
+                self.flush_reactive_and_scene_updates();
                 if self.has_dirty_scene() {
                     self.set_idle_badge_paint_pending(true);
+                    notify_frame_needed();
                 }
             }
             if prev_rev > 0
@@ -3989,9 +4080,9 @@ impl App {
             .record_submitted(Some(present_ts_ns));
         frame_stats.set_submit_outcome(FrameSubmitOutcome::Submitted);
         let was_idle_badge_paint: bool = self.get_idle_badge_paint_pending()
-            && !had_input_events
             && !active_anim_after
             && !active_scroll_after
+            && self.get_active_pointers().is_empty()
             && viewport == self.get_last_rendered_viewport()
             && scale.to_bits() == self.get_last_rendered_scale().to_bits();
         self.set_idle_badge_paint_pending(false);
@@ -4009,6 +4100,10 @@ impl App {
         }
         if was_idle_badge_paint {
             self.set_is_idle_frame(true);
+            self.set_active_present_fps(0.0);
+            let _: bool = self.get_context().get_is_idle().set_if_changed(true);
+            let _: bool = self.get_context().get_present_fps().set_if_changed(0.0);
+            let _: bool = self.get_context().get_live_fps().set_if_changed(0.0);
         } else {
             self.set_idle_secs_since_present(0.0);
             #[cfg(not(target_arch = "wasm32"))]
@@ -4038,6 +4133,10 @@ impl App {
                     let _: bool = self
                         .get_context()
                         .get_present_fps()
+                        .set_if_changed(instant_fps);
+                    let _: bool = self
+                        .get_context()
+                        .get_live_fps()
                         .set_if_changed(instant_fps);
                 }
             }
@@ -4347,6 +4446,30 @@ impl App {
                     live_timer_paused = true;
                 }
                 let settle_delay: Option<u64> = self.idle_settle_delay_ms();
+                if settle_delay.is_some()
+                    && self.has_idle_settle_elapsed()
+                    && self.transition_to_idle_if_settled()
+                {
+                    let wake_now: Instant = Instant::now();
+                    prev_instant = wake_now;
+                    next_deadline = wake_now;
+                    if self.get_running() && !self.get_background_frozen() {
+                        if idle_pump_paused {
+                            let Self { platform, .. } = self;
+                            platform.set_frame_pump_paused(false);
+                            idle_pump_paused = false;
+                        }
+                        #[cfg(target_os = "macos")]
+                        if live_timer_paused {
+                            if !live_timer.is_null() {
+                                macos_set_live_resize_timer_paused(live_timer, false);
+                            }
+                            macos_set_vsync_runloop_source_active(true);
+                            live_timer_paused = false;
+                        }
+                    }
+                    continue;
+                }
                 let idle_res: Result<bool, PlatformError> = match settle_delay {
                     Some(delay_ms) => {
                         self.wait_idle_events_timeout(delay_ms.min(u32::MAX as u64) as u32)
@@ -4355,7 +4478,10 @@ impl App {
                 };
                 match idle_res {
                     Ok(received) => {
-                        if settle_delay.is_some() && !received && !self.has_pending_work() {
+                        if settle_delay.is_some()
+                            && !self.has_pending_work()
+                            && (!received || self.has_idle_settle_elapsed())
+                        {
                             let _: bool = self.transition_to_idle_if_settled();
                         }
                     }
@@ -4367,7 +4493,7 @@ impl App {
                 let wake_now: Instant = Instant::now();
                 prev_instant = wake_now;
                 next_deadline = wake_now;
-                if self.get_running() && !self.get_background_frozen() {
+                if self.get_running() && !self.get_background_frozen() && self.has_pending_work() {
                     if idle_pump_paused {
                         let Self { platform, .. } = self;
                         platform.set_frame_pump_paused(false);

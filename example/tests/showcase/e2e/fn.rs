@@ -4437,3 +4437,343 @@ fn game3d_vehicle_toggle_switches_aventador_and_shelby_cobra() {
     ));
     assert_eq!(state.get_engine3d_vehicle_idx().get_untracked(), 0);
 }
+
+#[test]
+fn game3d_boost_drift_controls_and_live_telemetry_update() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 900, 1.0));
+    let _: bool = state.get_route().set(ROUTE_GAME_3D.to_string());
+    for _ in 0..6_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert_eq!(state.get_engine3d_speed_kmh().get_untracked(), 0);
+    assert_eq!(state.get_engine3d_boost_pct().get_untracked(), 100);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(
+            KeyCode::Character('w'),
+            Modifiers::new(true, false, false, false),
+            false,
+        ),
+    ));
+    for _ in 0..35_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let boosted_kmh: u16 = state.get_engine3d_speed_kmh().get_untracked();
+    let boosted_pct: u8 = state.get_engine3d_boost_pct().get_untracked();
+    let boost_state_bits: u8 = state.get_engine3d_drive_state().get_untracked();
+    assert!(
+        boosted_kmh >= 80,
+        "Shift boost on /game3d must drive live speed telemetry >= 80 km/h (got {boosted_kmh})"
+    );
+    assert!(boosted_pct < 100);
+    assert_eq!(boost_state_bits & 1, 1);
+    app.dispatch_window_event(WindowEvent::KeyUp(
+        wid,
+        KeyEvent::new(
+            KeyCode::Unknown,
+            Modifiers::new(false, false, false, false),
+            false,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('a'), Modifiers::default(), false),
+    ));
+    let _: bool = state.get_engine3d_touch_drift().set_if_changed(true);
+    let mut saw_drift: bool = false;
+    for _ in 0..20_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        if (state.get_engine3d_drive_state().get_untracked() & 2) != 0 {
+            saw_drift = true;
+        }
+    }
+    assert!(
+        saw_drift,
+        "touch Drift trigger must engage live drift state"
+    );
+    let _: bool = state.get_engine3d_touch_drift().set_if_changed(false);
+    app.dispatch_window_event(WindowEvent::KeyUp(
+        wid,
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyUp(
+        wid,
+        KeyEvent::new(KeyCode::Character('a'), Modifiers::default(), false),
+    ));
+    reset_reactive_runtime();
+}
+
+#[test]
+fn game3d_entry_route_switch_zero_hitch_and_cached_reentry() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 900, 1.0));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let entry_start: Instant = Instant::now();
+    let _: bool = state.get_route().set(ROUTE_GAME_3D.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let first_entry_ms: f64 = entry_start.elapsed().as_secs_f64() * 1_000.0;
+    assert!(
+        first_entry_ms < 80.0,
+        "initial /game3d route-switch mount frame must stay hitch-free (took {first_entry_ms:.2} ms)"
+    );
+    for _ in 0..4_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert_eq!(
+        state.get_engine3d_import_status().get_untracked().as_str(),
+        DEFAULT_ENGINE3D_STATUS
+    );
+    let _: bool = state.get_route().set(ROUTE_OVERVIEW.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let reentry_start: Instant = Instant::now();
+    let _: bool = state.get_route().set(ROUTE_GAME_3D.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let reentry_ms: f64 = reentry_start.elapsed().as_secs_f64() * 1_000.0;
+    assert!(
+        reentry_ms < 60.0,
+        "cached /game3d re-entry must stay instant (took {reentry_ms:.2} ms)"
+    );
+    let cached_clone_start: Instant = Instant::now();
+    let (_world, _buf, _ranges): (World3D, Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) =
+        World3D::create_open_world_city_with_gpu_cache();
+    let cached_clone_ms: f64 = cached_clone_start.elapsed().as_secs_f64() * 1_000.0;
+    assert!(
+        cached_clone_ms < 25.0,
+        "cached World3D + GPU mesh buffer hydration must complete fast (took {cached_clone_ms:.2} ms)"
+    );
+    reset_reactive_runtime();
+}
+
+#[test]
+fn render_page_has_zero_graphic_over_text_overlaps_and_strict_blur_zorder_below_chrome() {
+    reset_reactive_runtime();
+    set_reduced_motion(false);
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: bool = state.get_route().set(ROUTE_RENDER.to_string());
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let cases: [(&str, u32, u32, SafeAreaInsets, bool); 4] = [
+        ("desktop-fixed", 1280, 800, SafeAreaInsets::default(), false),
+        (
+            "desktop-autohide",
+            1280,
+            800,
+            SafeAreaInsets::default(),
+            true,
+        ),
+        ("tablet-fixed", 820, 1180, SafeAreaInsets::default(), false),
+        (
+            "mobile-autohide",
+            390,
+            844,
+            SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+            true,
+        ),
+    ];
+    for (label, vw, vh, sa, auto_hide) in cases {
+        let _: bool = state.get_auto_hide_chrome().set_if_changed(auto_hide);
+        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
+        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, sa));
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                for nid in tree.scroll_nodes().to_vec() {
+                    tree.set_scroll_offset(nid, Point::new(0.0, 0.0));
+                }
+            },
+            (),
+        );
+        for _ in 0..12 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let region: Rect = Rect::new(0.0, 0.0, vw as f32, vh as f32);
+        let unscrolled_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+        assert!(
+            unscrolled_report.is_clean(),
+            "{label} unscrolled audit failed: {}",
+            unscrolled_report.summary()
+        );
+        let unscrolled_dl: &DisplayList = app.get_renderer().get_display_list();
+        let unscrolled_canvas_findings: Vec<UiAnomalyFinding> =
+            UiAnomalyAuditor::audit_canvas_graphic_text_overlaps(unscrolled_dl, region);
+        assert!(
+            unscrolled_canvas_findings.is_empty(),
+            "{label} unscrolled canvas overlaps: {unscrolled_canvas_findings:?}"
+        );
+        let target_blur_y: Option<f32> =
+            unscrolled_dl
+                .get_commands()
+                .iter()
+                .find_map(|command_item: &DrawCommand| match command_item {
+                    DrawCommand::BackdropBlur { rect, .. } => Some(rect.get_y()),
+                    _ => None,
+                });
+        let scroll_delta: f32 = target_blur_y.map_or(420.0, |by: f32| (by - 28.0).max(0.0));
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                for nid in tree.scroll_nodes().to_vec() {
+                    if let Some(node) = tree.get_node(nid) {
+                        let b: Rect = node.get_layout_box().get_bounds();
+                        let ch: f32 = node.get_layout_box().get_content_size().get_height();
+                        if b.get_width() > 280.0 && ch > b.get_height() + 40.0 {
+                            tree.set_scroll_offset(nid, Point::new(0.0, scroll_delta));
+                        }
+                    }
+                }
+            },
+            (),
+        );
+        for _ in 0..8 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let scrolled_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+        assert!(
+            scrolled_report.is_clean(),
+            "{label} scrolled audit failed: {}",
+            scrolled_report.summary()
+        );
+        let dl: &DisplayList = app.get_renderer().get_display_list();
+        let scrolled_canvas_findings: Vec<UiAnomalyFinding> =
+            UiAnomalyAuditor::audit_canvas_graphic_text_overlaps(dl, region);
+        assert!(
+            scrolled_canvas_findings.is_empty(),
+            "{label} scrolled canvas overlaps: {scrolled_canvas_findings:?}"
+        );
+        let blur_idx_opt: Option<usize> = dl
+            .get_commands()
+            .iter()
+            .position(|cmd: &DrawCommand| matches!(cmd, DrawCommand::BackdropBlur { .. }));
+        if let Some(blur_idx) = blur_idx_opt {
+            let topbar_text_idx: Option<usize> = dl.get_commands().iter().enumerate().find_map(
+                |(idx, cmd): (usize, &DrawCommand)| match cmd {
+                    DrawCommand::TextRun { rect, text, .. }
+                        if rect.get_y() < sa.get_top() + 56.0
+                            && (text.contains("Euv Studio") || text == "Render") =>
+                    {
+                        Some(idx)
+                    }
+                    _ => None,
+                },
+            );
+            if let Some(tb_idx) = topbar_text_idx {
+                assert!(
+                    blur_idx < tb_idx,
+                    "{label} BackdropBlur #{blur_idx} must precede topbar text #{tb_idx}"
+                );
+            }
+            let mut hw: HardwareRenderer = HardwareRenderer::with_backend(
+                GraphicsBackend::Metal,
+                vw,
+                vh,
+                RenderConfig::hardware(),
+                false,
+            );
+            let (_, _): (usize, usize) = hw
+                .render(dl, DamageRegion::full())
+                .expect("hardware render");
+            let hw_batches: &[GpuBatch] = hw.active_batches_slice();
+            let hw_blur_pos: Option<usize> = hw_batches.iter().position(|batch_item: &GpuBatch| {
+                batch_item
+                    .get_primitives()
+                    .iter()
+                    .any(|prim_item: &GpuPrimitiveInstance| {
+                        prim_item.prim_kind() == PrimKind::BackdropBlur
+                    })
+            });
+            assert!(hw_blur_pos.is_some());
+            let mut hy: HybridRenderer = HybridRenderer::with_backend(
+                GraphicsBackend::Metal,
+                vw,
+                vh,
+                RenderConfig::hybrid(),
+            );
+            let (_, _): (usize, usize) =
+                hy.render(dl, DamageRegion::full()).expect("hybrid render");
+            let hy_batches: &[GpuBatch] = hy.get_last_batches().as_slice();
+            let hy_blur_pos: Option<usize> = hy_batches.iter().position(|batch_item: &GpuBatch| {
+                batch_item
+                    .get_primitives()
+                    .iter()
+                    .any(|prim_item: &GpuPrimitiveInstance| {
+                        prim_item.prim_kind() == PrimKind::ImageTexture
+                            && prim_item.texture_slot() == 2
+                    })
+            });
+            assert!(hy_blur_pos.is_some());
+            if let Some(hy_pos) = hy_blur_pos {
+                assert!(
+                    hy_pos + 1 < hy_batches.len(),
+                    "{label} HybridRenderer blur tile must stay strictly before trailing chrome batches"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn all_showcase_routes_have_zero_canvas_graphic_over_text_overlaps_across_viewports() {
+    reset_reactive_runtime();
+    set_reduced_motion(true);
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let viewports: [(&str, u32, u32, SafeAreaInsets); 3] = [
+        ("desktop", 1280, 800, SafeAreaInsets::default()),
+        ("tablet", 820, 1180, SafeAreaInsets::default()),
+        (
+            "mobile",
+            390,
+            844,
+            SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+        ),
+    ];
+    let mut violations: Vec<String> = Vec::new();
+    for (vp_label, vw, vh, sa) in viewports {
+        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
+        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, sa));
+        let region: Rect = Rect::new(0.0, 0.0, vw as f32, vh as f32);
+        for spec in SHOWCASE_ROUTES.iter() {
+            let _: bool = state
+                .get_route()
+                .set_if_changed(spec.get_path().to_string());
+            for _ in 0..40 {
+                let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+                if !app.has_active_animations() {
+                    break;
+                }
+            }
+            let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+            if report.get_error_count() > 0 {
+                violations.push(format!(
+                    "[{vp_label}] {} audit_app: {}",
+                    spec.get_path(),
+                    report.summary()
+                ));
+            }
+            let dl: &DisplayList = app.get_renderer().get_display_list();
+            let canvas_findings: Vec<UiAnomalyFinding> =
+                UiAnomalyAuditor::audit_canvas_graphic_text_overlaps(dl, region);
+            if !canvas_findings.is_empty() {
+                violations.push(format!(
+                    "[{vp_label}] {} canvas graphic-over-text ({}): {}",
+                    spec.get_path(),
+                    canvas_findings.len(),
+                    canvas_findings[0]
+                ));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "Showcase canvas/blur audit failures:\n{}",
+        violations.join("\n")
+    );
+}

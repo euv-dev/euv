@@ -1144,3 +1144,139 @@ fn rule9_display_list_z_order_catches_circle_and_gradient_occluders() {
                 == UiAnomalyRule::DisplayListZOrder)
     );
 }
+
+#[test]
+fn rule9_catches_opaque_line_backdrop_blur_and_canvas_graphic_text_overlaps() {
+    let region: Rect = Rect::new(0.0, 0.0, 320.0, 200.0);
+    let mut dl_line_blur: DisplayList = DisplayList::default();
+    dl_line_blur.reset(Size::new(320.0, 200.0), 1.0);
+    let mut text_style: TextStyle = TextStyle::default();
+    text_style.set_color(Color::hex(0x18181B));
+    dl_line_blur.push(DrawCommand::TextRun {
+        rect: Rect::new(20.0, 20.0, 120.0, 18.0),
+        text: "Navbar Title".to_string(),
+        style: text_style,
+    });
+    dl_line_blur.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(10.0, 10.0, 160.0, 40.0),
+        radius: CornerRadius::default(),
+        blur_radius: 16.0,
+    });
+    dl_line_blur.push(DrawCommand::TextRun {
+        rect: Rect::new(20.0, 90.0, 140.0, 18.0),
+        text: "Slashed Label".to_string(),
+        style: text_style,
+    });
+    dl_line_blur.push(DrawCommand::Line {
+        from: Point::new(40.0, 80.0),
+        to: Point::new(120.0, 120.0),
+        color: Color::hex(0xF59E0B),
+        width: 3.0,
+    });
+    let z_findings: Vec<UiAnomalyFinding> =
+        UiAnomalyAuditor::audit_text_not_occluded_by_later_fills(&dl_line_blur, region);
+    assert_eq!(z_findings.len(), 2);
+    let mut dl_canvas: DisplayList = DisplayList::default();
+    dl_canvas.reset(Size::new(320.0, 200.0), 1.0);
+    dl_canvas.push(DrawCommand::PushClip(Rect::new(0.0, 0.0, 300.0, 160.0)));
+    dl_canvas.push(DrawCommand::Line {
+        from: Point::new(60.0, 8.0),
+        to: Point::new(60.0, 150.0),
+        color: Color::rgba(148, 163, 184, 120),
+        width: 1.0,
+    });
+    dl_canvas.push(DrawCommand::TextRun {
+        rect: Rect::new(16.0, 10.0, 240.0, 18.0),
+        text: "Unshielded Canvas HUD".to_string(),
+        style: text_style,
+    });
+    dl_canvas.push(DrawCommand::PopClip);
+    let overlap_findings: Vec<UiAnomalyFinding> =
+        UiAnomalyAuditor::audit_canvas_graphic_text_overlaps(&dl_canvas, region);
+    assert_eq!(overlap_findings.len(), 1);
+    let mut dl_shielded: DisplayList = DisplayList::default();
+    dl_shielded.reset(Size::new(320.0, 200.0), 1.0);
+    dl_shielded.push(DrawCommand::PushClip(Rect::new(0.0, 0.0, 300.0, 160.0)));
+    dl_shielded.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(0.0, 0.0, 300.0, 30.0),
+        color: Color::rgb(255, 255, 255),
+        radius: CornerRadius::default(),
+        border: Border::default(),
+    });
+    dl_shielded.push(DrawCommand::TextRun {
+        rect: Rect::new(12.0, 7.0, 240.0, 16.0),
+        text: "Shielded Canvas HUD".to_string(),
+        style: text_style,
+    });
+    dl_shielded.push(DrawCommand::PushClip(Rect::new(0.0, 31.0, 300.0, 129.0)));
+    dl_shielded.push(DrawCommand::Line {
+        from: Point::new(60.0, 39.0),
+        to: Point::new(60.0, 150.0),
+        color: Color::rgba(148, 163, 184, 120),
+        width: 1.0,
+    });
+    dl_shielded.push(DrawCommand::PopClip);
+    dl_shielded.push(DrawCommand::PopClip);
+    let clean_findings: Vec<UiAnomalyFinding> =
+        UiAnomalyAuditor::audit_canvas_graphic_text_overlaps(&dl_shielded, region);
+    assert!(clean_findings.is_empty());
+}
+
+#[test]
+fn audit_backdrop_blur_layering_detects_blur_after_chrome_and_accepts_blur_before_chrome() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let mut root_style: Style = Style::default();
+    root_style
+        .get_mut_layout()
+        .set_width(Length::Px(320.0))
+        .set_height(Length::Px(240.0));
+    tree.set_style(root, root_style);
+    let mut bar_style: Style = Style::default();
+    bar_style
+        .get_mut_layout()
+        .set_position(Position::Absolute)
+        .set_top(Some(0.0))
+        .set_left(Some(0.0))
+        .set_width(Length::Px(320.0))
+        .set_height(Length::Px(52.0))
+        .set_z_index(60);
+    let bar_id: NodeId = tree.create_node(NodeKind::View, bar_style);
+    tree.append_child(root, bar_id);
+    let mut layout_engine: LayoutEngine = LayoutEngine::default();
+    layout_engine.compute(&mut tree, Size::new(320.0, 240.0));
+    let mut text_style: TextStyle = TextStyle::default();
+    text_style.set_color(Color::rgb(255, 255, 255));
+    let mut bad_dl: DisplayList = DisplayList::default();
+    bad_dl.reset(Size::new(320.0, 240.0), 1.0);
+    bad_dl.push(DrawCommand::TextRun {
+        rect: Rect::new(16.0, 14.0, 120.0, 20.0),
+        text: "Top Navbar".to_string(),
+        style: text_style,
+    });
+    bad_dl.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(0.0, 0.0, 320.0, 80.0),
+        radius: CornerRadius::default(),
+        blur_radius: 16.0,
+    });
+    let bad_findings: Vec<UiAnomalyFinding> =
+        UiAnomalyAuditor::audit_backdrop_blur_layering(&tree, &bad_dl, Size::new(320.0, 240.0));
+    assert_eq!(bad_findings.len(), 1);
+    let mut good_dl: DisplayList = DisplayList::default();
+    good_dl.reset(Size::new(320.0, 240.0), 1.0);
+    good_dl.push(DrawCommand::PushClip(Rect::new(0.0, 52.0, 320.0, 188.0)));
+    good_dl.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(0.0, 20.0, 320.0, 100.0),
+        radius: CornerRadius::default(),
+        blur_radius: 16.0,
+    });
+    good_dl.push(DrawCommand::PopClip);
+    good_dl.push(DrawCommand::TextRun {
+        rect: Rect::new(16.0, 14.0, 120.0, 20.0),
+        text: "Top Navbar".to_string(),
+        style: text_style,
+    });
+    let good_findings: Vec<UiAnomalyFinding> =
+        UiAnomalyAuditor::audit_backdrop_blur_layering(&tree, &good_dl, Size::new(320.0, 240.0));
+    assert!(good_findings.is_empty());
+}

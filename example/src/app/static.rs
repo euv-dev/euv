@@ -19,6 +19,8 @@ thread_local! {
     pub(crate) static WEB_IDLE_SETTLE_CALLBACK: RefCell<Option<Closure<dyn FnMut()>>> = const { RefCell::new(None) };
     /// Active one-shot browser `setTimeout` handle (`None` once settled or while actively animating).
     pub(crate) static WEB_IDLE_SETTLE_TIMER_ID: Cell<Option<i32>> = const { Cell::new(None) };
+    /// Browser `performance.now()` timestamp in milliseconds of the most recent active (non-idle-badge) frame presentation.
+    pub(crate) static WEB_LAST_ACTIVE_PRESENT_MS: Cell<f64> = const { Cell::new(0.0) };
     /// Last browser rAF timestamp in milliseconds (`0.0` on boot or foreground resume to prevent dt spikes).
     pub(crate) static WEB_RAF_LAST_TS: Cell<f64> = const { Cell::new(0.0) };
     /// Accumulated seconds for host display refresh-rate detection in the browser rAF loop.

@@ -90,83 +90,6 @@ pub fn render_echart_in_viewport(
         .iter()
         .map(|source_val: &EuvChartSeries| state.is_series_visible(source_val.get_name().as_str()))
         .collect();
-    let mut content: Rect = Rect::new(
-        bounds.get_x() + ENGINE_CANVAS_PAD,
-        bounds.get_y() + ENGINE_CANVAS_PAD,
-        (bounds.get_width() - ENGINE_CANVAS_PAD * 2.0).max(20.0),
-        (bounds.get_height() - ENGINE_CANVAS_PAD * 2.0).max(20.0),
-    );
-    let chrome_x: f32 = vis.get_x() + ENGINE_CANVAS_PAD;
-    let chrome_w: f32 = (vis.get_width() - ENGINE_CANVAS_PAD * 2.0).max(20.0);
-    let mut title_draw_rect: Option<(Rect, f32, bool)> = None;
-    if let Some(title) = option.title_opt()
-        && (!title.get_text().is_empty() || !title.get_subtext().is_empty())
-    {
-        let title_w: f32 = if option.toolbox_opt().is_some_and(EuvChartToolbox::get_show)
-            && title.get_align() != EuvChartAlign::Right
-        {
-            (chrome_w - 96.0).max(80.0)
-        } else {
-            chrome_w
-        };
-        let has_sub: bool = !title.get_subtext().is_empty();
-        let used_h: f32 = if has_sub { 40.0 } else { 24.0 };
-        title_draw_rect = Some((
-            Rect::new(chrome_x, content.get_y(), title_w, used_h),
-            used_h,
-            has_sub,
-        ));
-        content = Rect::new(
-            content.get_x(),
-            content.get_y() + used_h,
-            content.get_width(),
-            (content.get_height() - used_h).max(20.0),
-        );
-    }
-    let mut deferred_legend: Option<(Rect, &EuvChartLegend)> = None;
-    if let Some(legend) = option.legend_opt()
-        && legend.get_show()
-    {
-        let leg_probe: Rect = Rect::new(chrome_x, content.get_y(), chrome_w, content.get_height());
-        let (reserved_rect, next_content): (Rect, Rect) = reserve_legend_rect(
-            content,
-            leg_probe,
-            legend,
-            (&effective_series, &visible),
-            &palette,
-        );
-        deferred_legend = Some((reserved_rect, legend));
-        content = next_content;
-    }
-    let has_slider: bool = option
-        .get_data_zoom()
-        .iter()
-        .any(|dz: &EuvChartDataZoom| dz.get_kind() == EuvChartDataZoomKind::Slider);
-    let slider_area: Option<Rect> = if has_slider && content.get_height() > 96.0 {
-        let sh: f32 = ENGINE_SLIDER_HEIGHT;
-        let slider_x: f32 = (vis.get_x() + ENGINE_CANVAS_PAD + 8.0).clamp(
-            content.get_x(),
-            (content.right() - 40.0).max(content.get_x()),
-        );
-        let slider_w: f32 = (vis.get_width() - (ENGINE_CANVAS_PAD + 8.0) * 2.0)
-            .min(content.right() - slider_x)
-            .max(40.0);
-        let area: Rect = Rect::new(
-            slider_x,
-            content.get_y() + content.get_height() - sh,
-            slider_w,
-            sh,
-        );
-        content = Rect::new(
-            content.get_x(),
-            content.get_y(),
-            content.get_width(),
-            (content.get_height() - sh - ENGINE_SLIDER_TOP_GAP).max(20.0),
-        );
-        Some(area)
-    } else {
-        None
-    };
     let (vm_min, vm_max): (f32, f32) = compute_visual_data_range(&effective_series, &visible);
     let visual_eval: Option<EuvChartVisualEvaluator> =
         if option.visual_map_opt().is_some() || needs_implicit_visual_map(&effective_series) {
@@ -179,18 +102,22 @@ pub fn render_echart_in_viewport(
         } else {
             None
         };
-    if let Some(vm) = option.visual_map_opt()
-        && vm.get_show()
+    let mut occupied_init: OccupiedLabels = OccupiedLabels::default();
+    let region: ChartRegionLayout = ChartRegionSolver::solve(
+        option,
+        bounds,
+        vis,
+        (&effective_series, &visible),
+        &palette,
+        visual_eval.as_ref(),
+        &mut occupied_init,
+    );
+    let occupied_cell: RefCell<OccupiedLabels> = RefCell::new(occupied_init);
+    let content: Rect = region.get_content_rect();
+    if let Some(vm_layout) = region.visual_map_ref()
         && let Some(eval) = visual_eval.as_ref()
     {
-        let vm_area: Rect = Rect::new(chrome_x, content.get_y(), chrome_w, content.get_height());
-        let next_vm: Rect = render_visual_map_chrome(display_list, vm_area, vm, eval, tokens);
-        content = Rect::new(
-            content.get_x(),
-            next_vm.get_y(),
-            content.get_width(),
-            next_vm.get_height(),
-        );
+        paint_visual_map_layout(display_list, vm_layout, eval, tokens);
     }
     let frame: ChartDrawFrame<'_> = ChartDrawFrame::new(
         tokens,
@@ -199,6 +126,7 @@ pub fn render_echart_in_viewport(
         option.dataset_opt(),
         state.hover_pos_opt(),
         state.selected_pie_slice_opt(),
+        &occupied_cell,
     );
     let mut plot_rect: Rect = content;
     let mut cartesian_rendered: bool = false;
@@ -283,7 +211,7 @@ pub fn render_echart_in_viewport(
                     cal,
                     meta,
                     hm,
-                    &eval_fallback,
+                    (&eval_fallback, &frame),
                     result.get_mut_hits(),
                 );
             }
@@ -417,51 +345,18 @@ pub fn render_echart_in_viewport(
         plot_rect = render_cartesian_subplots(display_list, content, sub_in, &frame, &mut result);
     }
     result.set_plot_rect(plot_rect);
-    if let Some((t_rect, _used_h, has_sub)) = title_draw_rect
-        && let Some(title) = option.title_opt()
-    {
-        let align: TextAlign = match title.get_align() {
-            EuvChartAlign::Left => TextAlign::Left,
-            EuvChartAlign::Center => TextAlign::Center,
-            EuvChartAlign::Right => TextAlign::Right,
-        };
-        draw_label(
-            display_list,
-            Rect::new(t_rect.get_x(), t_rect.get_y(), t_rect.get_width(), 20.0),
-            title.get_text().clone(),
-            13.5,
-            FontWeight::SemiBold,
-            align,
-            theme_palette.get_foreground(),
-        );
-        if has_sub {
-            draw_label(
-                display_list,
-                Rect::new(
-                    t_rect.get_x(),
-                    t_rect.get_y() + 21.0,
-                    t_rect.get_width(),
-                    16.0,
-                ),
-                title.get_subtext().clone(),
-                10.5,
-                FontWeight::Normal,
-                align,
-                theme_palette.get_muted_foreground(),
-            );
-        }
+    if let Some(title_block) = region.title_ref() {
+        paint_title_block(display_list, title_block, tokens);
     }
-    if let Some((leg_rect, legend)) = deferred_legend {
-        let _: Rect = render_legend_chrome(
+    if let Some(leg_layout) = region.legend_ref() {
+        paint_legend_layout(
             display_list,
-            leg_rect,
-            legend,
-            (&effective_series, &visible),
-            (&palette, tokens),
+            leg_layout,
+            tokens,
             result.get_mut_legend_hits(),
         );
     }
-    if let Some(s_rect) = slider_area {
+    if let Some(s_rect) = region.slider_rect_opt() {
         let preview_vals: Vec<f32> =
             extract_primary_preview_values(&effective_series, &visible, option.dataset_opt());
         let slider_geom: EuvChartSliderRects =
@@ -1054,107 +949,901 @@ fn compute_visual_data_range(series: &[EuvChartSeries], visible: &[bool]) -> (f3
     }
 }
 
-/// Reserves layout space for legend chrome without emitting draw commands yet so legends can paint at the top Z-layer.
+/// Resolves the top-right toolbox reservation rectangle when a visible toolbox shares the top header band with a title.
 ///
 /// # Arguments
 ///
-/// - `Rect` - Full content area whose height or width will be reduced.
-/// - `Rect` - Pinned horizontal chrome probe rectangle inside the visible viewport.
+/// - `Option<&EuvChartToolbox>` - Optional toolbox configuration.
+/// - `f32` - Left chrome origin X in logical pixels.
+/// - `f32` - Available chrome width in logical pixels.
+/// - `f32` - Top chrome origin Y in logical pixels.
+///
+/// # Returns
+///
+/// - `Option<Rect>` - Reserved toolbox bounds on the top-right, or `None` when hidden.
+#[must_use]
+pub(crate) fn resolve_toolbox_reservation(
+    toolbox_opt: Option<&EuvChartToolbox>,
+    chrome_x: f32,
+    chrome_w: f32,
+    top_y: f32,
+) -> Option<Rect> {
+    let tb: &EuvChartToolbox = toolbox_opt?;
+    if !tb.get_show() {
+        return None;
+    }
+    let btn_count: usize = usize::from(tb.get_restore())
+        + usize::from(tb.get_magic_type())
+        + usize::from(tb.get_data_view())
+        + usize::from(tb.get_fullscreen());
+    if btn_count == 0 {
+        return None;
+    }
+    let raw_w: f32 = (btn_count as f32) * ENGINE_TOOLBOX_BUTTON_PITCH + 4.0;
+    let tb_w: f32 = raw_w.min((chrome_w * 0.44).max(36.0));
+    Some(Rect::new(
+        chrome_x + chrome_w - tb_w,
+        top_y,
+        tb_w,
+        ENGINE_TOOLBOX_HEIGHT,
+    ))
+}
+
+/// Resolves exact measured, truncation-safe bounding rectangles for chart Title and Subtitle strictly clear of Toolbox.
+///
+/// # Arguments
+///
+/// - `&EuvChartTitle` - Title configuration.
+/// - `f32` - Left chrome origin X in logical pixels.
+/// - `f32` - Full available chrome width in logical pixels.
+/// - `f32` - Top Y origin in logical pixels.
+/// - `f32` - Right-side width reserved for a co-located Toolbox (`0.0` when absent).
+///
+/// # Returns
+///
+/// - `ResolvedTitleBlock` - Measured non-overlapping title and subtitle geometry.
+#[must_use]
+pub(crate) fn resolve_title_block(
+    title: &EuvChartTitle,
+    chrome_x: f32,
+    chrome_w: f32,
+    top_y: f32,
+    toolbox_reserve_w: f32,
+) -> ResolvedTitleBlock {
+    let align: TextAlign = match title.get_align() {
+        EuvChartAlign::Left => TextAlign::Left,
+        EuvChartAlign::Center => TextAlign::Center,
+        EuvChartAlign::Right => TextAlign::Right,
+    };
+    let avail_w: f32 = (chrome_w - toolbox_reserve_w).max(48.0);
+    let max_right: f32 = chrome_x + avail_w;
+    let title_h: f32 = measure_chart_text_height(13.5);
+    let sub_h: f32 = measure_chart_text_height(10.5);
+    let mut cur_y: f32 = top_y;
+    let (title_text, title_rect): (String, Rect) = if !title.get_text().is_empty() {
+        let fitted: String = fit_chart_text_to_width(
+            title.get_text().as_str(),
+            avail_w,
+            13.5,
+            FontWeight::SemiBold,
+        )
+        .unwrap_or_default();
+        if fitted.is_empty() {
+            (String::new(), Rect::default())
+        } else {
+            let box_w: f32 = measure_chart_text_size(fitted.as_str(), 13.5, FontWeight::SemiBold)
+                .get_width()
+                .min(avail_w);
+            let tx: f32 = match align {
+                TextAlign::Left => chrome_x,
+                TextAlign::Right => (max_right - box_w).max(chrome_x),
+                TextAlign::Center => {
+                    let centered: f32 = chrome_x + (chrome_w - box_w) * 0.5;
+                    centered.clamp(chrome_x, (max_right - box_w).max(chrome_x))
+                }
+            };
+            let rect: Rect = Rect::new(tx, cur_y, box_w, title_h);
+            cur_y = rect.bottom() + 3.0;
+            (fitted, rect)
+        }
+    } else {
+        (String::new(), Rect::default())
+    };
+    let (subtext, subtext_rect): (String, Rect) = if !title.get_subtext().is_empty() {
+        let fitted: String = fit_chart_text_to_width(
+            title.get_subtext().as_str(),
+            avail_w,
+            10.5,
+            FontWeight::Normal,
+        )
+        .unwrap_or_default();
+        if fitted.is_empty() {
+            (String::new(), Rect::default())
+        } else {
+            let box_w: f32 = measure_chart_text_size(fitted.as_str(), 10.5, FontWeight::Normal)
+                .get_width()
+                .min(avail_w);
+            let sx: f32 = match align {
+                TextAlign::Left => chrome_x,
+                TextAlign::Right => (max_right - box_w).max(chrome_x),
+                TextAlign::Center => {
+                    let centered: f32 = chrome_x + (chrome_w - box_w) * 0.5;
+                    centered.clamp(chrome_x, (max_right - box_w).max(chrome_x))
+                }
+            };
+            let rect: Rect = Rect::new(sx, cur_y, box_w, sub_h);
+            cur_y = rect.bottom();
+            (fitted, rect)
+        }
+    } else {
+        (String::new(), Rect::default())
+    };
+    let total_h: f32 = (cur_y - top_y).max(title_h);
+    ResolvedTitleBlock {
+        title_text,
+        title_rect,
+        subtext,
+        subtext_rect,
+        align,
+        block_rect: Rect::new(chrome_x, top_y, avail_w, total_h),
+    }
+}
+
+/// Measures and lays out multi-row or vertical-column legend chips strictly outside `remaining`.
+///
+/// # Arguments
+///
+/// - `Rect` - Current remaining inner rectangle.
+/// - `(f32, f32)` - Tuple `(vis_chrome_x, vis_chrome_w)` inside the visible scroll viewport.
 /// - `&EuvChartLegend` - Legend configuration.
 /// - `(&[EuvChartSeries], &[bool])` - Effective chart series and visibility flags.
 /// - `&[Color]` - Resolved categorical color palette.
 ///
 /// # Returns
 ///
-/// - `(Rect, Rect)` - Tuple `(legend_draw_rect, remaining_content_rect)`.
+/// - `(Option<ResolvedLegendLayout>, Rect)` - Tuple `(optional_legend_layout, updated_remaining)`.
 #[must_use]
-fn reserve_legend_rect(
-    content: Rect,
-    chrome_probe: Rect,
+pub(crate) fn resolve_legend_layout(
+    remaining: Rect,
+    vis_chrome: (f32, f32),
     legend: &EuvChartLegend,
     series_vis: (&[EuvChartSeries], &[bool]),
     palette: &[Color],
-) -> (Rect, Rect) {
+) -> (Option<ResolvedLegendLayout>, Rect) {
     let (series, visible): (&[EuvChartSeries], &[bool]) = series_vis;
     let entries: Vec<(usize, String, Color, bool)> =
         build_legend_entries(legend, series, visible, palette);
     if entries.is_empty() {
-        return (Rect::default(), content);
+        return (None, remaining);
     }
+    let (vis_x, vis_w): (f32, f32) = vis_chrome;
+    let dock_x: f32 = vis_x.max(remaining.get_x());
+    let dock_right: f32 = (vis_x + vis_w).min(remaining.right());
+    let dock_w: f32 = (dock_right - dock_x).max(24.0);
+    let text_h: f32 = measure_chart_text_height(10.0);
     let pos: EuvChartPosition = legend.get_position();
     match pos {
         EuvChartPosition::Top | EuvChartPosition::Bottom => {
-            let mut row_x: f32 = chrome_probe.get_x();
-            let mut rows: usize = 1;
-            for (_, name, _, _) in entries.iter() {
-                let chip_w: f32 = ((name.chars().count() as f32) * 6.5 + 24.0).clamp(44.0, 156.0);
-                if row_x + chip_w > chrome_probe.right() && row_x > chrome_probe.get_x() {
-                    row_x = chrome_probe.get_x();
-                    rows += 1;
+            let max_rows: usize =
+                (((remaining.get_height() * 0.36) / ENGINE_LEGEND_ROW_H).floor() as usize).max(1);
+            let mut row_x: f32 = dock_x;
+            let mut row_idx: usize = 0;
+            let mut staged: Vec<LegendChipDraft> = Vec::with_capacity(entries.len());
+            for (s_idx, name, col, is_vis) in entries.into_iter() {
+                let max_text_w: f32 = (dock_w - 20.0).max(16.0);
+                let Some(disp) =
+                    fit_chart_text_to_width(name.as_str(), max_text_w, 10.0, FontWeight::Medium)
+                else {
+                    continue;
+                };
+                let text_w: f32 = measure_chart_text_size(disp.as_str(), 10.0, FontWeight::Medium)
+                    .get_width()
+                    .min(max_text_w);
+                let chip_w: f32 = (16.0 + text_w + 4.0).min(dock_w);
+                if row_x + chip_w > dock_right + 0.1 && row_x > dock_x {
+                    row_idx += 1;
+                    if row_idx >= max_rows {
+                        break;
+                    }
+                    row_x = dock_x;
                 }
+                staged.push(LegendChipDraft {
+                    series_index: s_idx,
+                    name,
+                    display_text: disp,
+                    color: col,
+                    visible: is_vis,
+                    row_x,
+                    row_idx,
+                    chip_w,
+                });
                 row_x += chip_w + 8.0;
             }
-            let total_h: f32 = (rows as f32) * ENGINE_LEGEND_ROW_H + 6.0;
-            if pos == EuvChartPosition::Top {
-                let leg_rect: Rect = Rect::new(
-                    chrome_probe.get_x(),
-                    content.get_y(),
-                    chrome_probe.get_width(),
-                    total_h,
-                );
-                let rem: Rect = Rect::new(
-                    content.get_x(),
-                    content.get_y() + total_h,
-                    content.get_width(),
-                    (content.get_height() - total_h).max(20.0),
-                );
-                (leg_rect, rem)
-            } else {
-                let leg_rect: Rect = Rect::new(
-                    chrome_probe.get_x(),
-                    content.get_y() + content.get_height() - total_h,
-                    chrome_probe.get_width(),
-                    total_h,
-                );
-                let rem: Rect = Rect::new(
-                    content.get_x(),
-                    content.get_y(),
-                    content.get_width(),
-                    (content.get_height() - total_h).max(20.0),
-                );
-                (leg_rect, rem)
+            if staged.is_empty() {
+                return (None, remaining);
             }
+            let used_rows: usize = staged
+                .iter()
+                .map(|item: &LegendChipDraft| item.get_row_idx() + 1)
+                .max()
+                .unwrap_or(1);
+            let total_h: f32 = (used_rows as f32) * ENGINE_LEGEND_ROW_H + 2.0;
+            let start_y: f32 = if pos == EuvChartPosition::Top {
+                remaining.get_y()
+            } else {
+                (remaining.bottom() - total_h).max(remaining.get_y())
+            };
+            let mut chips: Vec<ResolvedLegendChip> = Vec::with_capacity(staged.len());
+            for item in staged.into_iter() {
+                let cx: f32 = item.get_row_x();
+                let r_i: usize = item.get_row_idx();
+                let cw: f32 = item.get_chip_w();
+                let series_index: usize = item.get_series_index();
+                let color: Color = item.get_color();
+                let visible: bool = item.get_visible();
+                let cy: f32 = start_y + (r_i as f32) * ENGINE_LEGEND_ROW_H;
+                let chip_rect: Rect = Rect::new(cx, cy, cw, 18.0);
+                let swatch_rect: Rect = Rect::new(cx + 2.0, cy + 5.0, 10.0, 8.0);
+                let text_rect: Rect = Rect::new(
+                    cx + 16.0,
+                    cy + ((18.0 - text_h) * 0.5).max(1.0),
+                    (cw - 18.0).max(4.0),
+                    text_h,
+                );
+                chips.push(ResolvedLegendChip {
+                    series_index,
+                    name: item.name,
+                    display_text: item.display_text,
+                    color,
+                    visible,
+                    chip_rect,
+                    swatch_rect,
+                    text_rect,
+                });
+            }
+            let next_rem: Rect = if pos == EuvChartPosition::Top {
+                let next_y: f32 =
+                    (start_y + total_h + ENGINE_REGION_GAP).min(remaining.bottom() - 20.0);
+                Rect::new(
+                    remaining.get_x(),
+                    next_y,
+                    remaining.get_width(),
+                    (remaining.bottom() - next_y).max(20.0),
+                )
+            } else {
+                let next_h: f32 = (start_y - ENGINE_REGION_GAP - remaining.get_y()).max(20.0);
+                Rect::new(
+                    remaining.get_x(),
+                    remaining.get_y(),
+                    remaining.get_width(),
+                    next_h,
+                )
+            };
+            (Some(ResolvedLegendLayout { chips }), next_rem)
         }
         EuvChartPosition::Left | EuvChartPosition::Right => {
-            let side_w: f32 = ENGINE_LEGEND_SIDE_W.min(chrome_probe.get_width() * 0.34);
-            if pos == EuvChartPosition::Left {
-                let leg_rect: Rect = Rect::new(
-                    chrome_probe.get_x(),
-                    content.get_y(),
-                    side_w,
-                    content.get_height(),
-                );
-                let rem: Rect = Rect::new(
-                    content.get_x() + side_w + 6.0,
-                    content.get_y(),
-                    (content.get_width() - side_w - 6.0).max(20.0),
-                    content.get_height(),
-                );
-                (leg_rect, rem)
+            let max_side_w: f32 = ENGINE_LEGEND_SIDE_W.min((dock_w * 0.32).max(52.0));
+            let mut max_needed_w: f32 = 52.0;
+            for (_, name, _, _) in entries.iter() {
+                let w: f32 = measure_chart_text_size(name.as_str(), 10.0, FontWeight::Medium)
+                    .get_width()
+                    + 20.0;
+                max_needed_w = max_needed_w.max(w);
+            }
+            let side_w: f32 = max_needed_w.min(max_side_w).max(48.0);
+            let start_x: f32 = if pos == EuvChartPosition::Left {
+                dock_x
             } else {
-                let leg_rect: Rect = Rect::new(
-                    chrome_probe.right() - side_w,
-                    content.get_y(),
-                    side_w,
-                    content.get_height(),
+                (dock_right - side_w).max(dock_x)
+            };
+            let mut chips: Vec<ResolvedLegendChip> = Vec::with_capacity(entries.len());
+            for (idx, (s_idx, name, col, is_vis)) in entries.into_iter().enumerate() {
+                let cy: f32 = remaining.get_y() + (idx as f32) * ENGINE_LEGEND_ROW_H;
+                if cy + 18.0 > remaining.bottom() {
+                    break;
+                }
+                let avail_txt_w: f32 = (side_w - 18.0).max(16.0);
+                let Some(disp) =
+                    fit_chart_text_to_width(name.as_str(), avail_txt_w, 10.0, FontWeight::Medium)
+                else {
+                    continue;
+                };
+                let text_w: f32 = measure_chart_text_size(disp.as_str(), 10.0, FontWeight::Medium)
+                    .get_width()
+                    .min(avail_txt_w);
+                let chip_rect: Rect = Rect::new(start_x, cy, side_w, 18.0);
+                let swatch_rect: Rect = Rect::new(start_x + 2.0, cy + 5.0, 10.0, 8.0);
+                let text_rect: Rect = Rect::new(
+                    start_x + 16.0,
+                    cy + ((18.0 - text_h) * 0.5).max(1.0),
+                    text_w.max(4.0),
+                    text_h,
                 );
-                let rem: Rect = Rect::new(
-                    content.get_x(),
-                    content.get_y(),
-                    (content.get_width() - side_w - 6.0).max(20.0),
-                    content.get_height(),
+                chips.push(ResolvedLegendChip {
+                    series_index: s_idx,
+                    name,
+                    display_text: disp,
+                    color: col,
+                    visible: is_vis,
+                    chip_rect,
+                    swatch_rect,
+                    text_rect,
+                });
+            }
+            if chips.is_empty() {
+                return (None, remaining);
+            }
+            let next_rem: Rect = if pos == EuvChartPosition::Left {
+                let next_x: f32 =
+                    (start_x + side_w + ENGINE_REGION_GAP + 2.0).min(remaining.right() - 20.0);
+                Rect::new(
+                    next_x,
+                    remaining.get_y(),
+                    (remaining.right() - next_x).max(20.0),
+                    remaining.get_height(),
+                )
+            } else {
+                let next_w: f32 = (start_x - ENGINE_REGION_GAP - 2.0 - remaining.get_x()).max(20.0);
+                Rect::new(
+                    remaining.get_x(),
+                    remaining.get_y(),
+                    next_w,
+                    remaining.get_height(),
+                )
+            };
+            (Some(ResolvedLegendLayout { chips }), next_rem)
+        }
+    }
+}
+
+/// Measures and lays out continuous or piecewise `EuvChartVisualMap` chrome along any edge (`Top`, `Bottom`, `Left`, `Right`).
+///
+/// # Arguments
+///
+/// - `Rect` - Current remaining inner rectangle.
+/// - `(f32, f32)` - Tuple `(vis_chrome_x, vis_chrome_w)` inside the visible scroll viewport.
+/// - `&EuvChartVisualMap` - Visual-map configuration.
+/// - `&EuvChartVisualEvaluator` - Resolved visual-map color evaluator.
+///
+/// # Returns
+///
+/// - `(ResolvedVisualMapLayout, Rect)` - Tuple `(resolved_visual_map_layout, updated_remaining)`.
+#[must_use]
+pub(crate) fn resolve_visual_map_layout(
+    remaining: Rect,
+    vis_chrome: (f32, f32),
+    vm: &EuvChartVisualMap,
+    eval: &EuvChartVisualEvaluator,
+) -> (ResolvedVisualMapLayout, Rect) {
+    let (vis_x, vis_w): (f32, f32) = vis_chrome;
+    let dock_x: f32 = vis_x.max(remaining.get_x());
+    let dock_right: f32 = (vis_x + vis_w).min(remaining.right());
+    let dock_w: f32 = (dock_right - dock_x).max(24.0);
+    let pos: EuvChartPosition = vm.get_position();
+    let kind: EuvChartVisualMapKind = vm.get_kind();
+    let lbl_h: f32 = measure_chart_text_height(9.0);
+    match (kind, pos) {
+        (EuvChartVisualMapKind::Continuous, EuvChartPosition::Top | EuvChartPosition::Bottom) => {
+            let min_text: String = format_chart_number(eval.get_min(), "");
+            let max_text: String = format_chart_number(eval.get_max(), "");
+            let min_w: f32 =
+                measure_chart_text_size(min_text.as_str(), 9.0, FontWeight::Medium).get_width();
+            let max_w: f32 =
+                measure_chart_text_size(max_text.as_str(), 9.0, FontWeight::Medium).get_width();
+            let gap: f32 = 6.0;
+            let bar_w: f32 = (dock_w - min_w - max_w - gap * 2.0)
+                .clamp(48.0, 180.0)
+                .min((dock_w - min_w - max_w - gap * 2.0).max(24.0));
+            let total_w: f32 = (min_w + gap + bar_w + gap + max_w).min(dock_w);
+            let start_x: f32 = dock_x + ((dock_w - total_w) * 0.5).max(0.0);
+            let bar_h: f32 = ENGINE_VISUAL_BAR_HEIGHT.max(lbl_h + 4.0);
+            let strip_y: f32 = if pos == EuvChartPosition::Top {
+                remaining.get_y()
+            } else {
+                (remaining.bottom() - bar_h).max(remaining.get_y())
+            };
+            let text_y: f32 = strip_y + ((bar_h - lbl_h) * 0.5).max(1.0);
+            let grad_x: f32 = start_x + min_w + gap;
+            let grad_y: f32 = strip_y + ((bar_h - 10.0) * 0.5).max(2.0);
+            let min_rect: Rect = Rect::new(start_x, text_y, min_w, lbl_h);
+            let bar_rect: Rect = Rect::new(grad_x, grad_y, bar_w, 10.0);
+            let max_x: f32 = grad_x + bar_w + gap;
+            let max_rect: Rect = Rect::new(
+                max_x,
+                text_y,
+                max_w.min((dock_right - max_x).max(8.0)),
+                lbl_h,
+            );
+            let next_rem: Rect = if pos == EuvChartPosition::Top {
+                let next_y: f32 =
+                    (strip_y + bar_h + ENGINE_REGION_GAP).min(remaining.bottom() - 20.0);
+                Rect::new(
+                    remaining.get_x(),
+                    next_y,
+                    remaining.get_width(),
+                    (remaining.bottom() - next_y).max(20.0),
+                )
+            } else {
+                let next_h: f32 = (strip_y - ENGINE_REGION_GAP - remaining.get_y()).max(20.0);
+                Rect::new(
+                    remaining.get_x(),
+                    remaining.get_y(),
+                    remaining.get_width(),
+                    next_h,
+                )
+            };
+            (
+                ResolvedVisualMapLayout {
+                    kind,
+                    vertical: false,
+                    bar_rect,
+                    min_text,
+                    min_rect,
+                    max_text,
+                    max_rect,
+                    pieces: Vec::new(),
+                },
+                next_rem,
+            )
+        }
+        (EuvChartVisualMapKind::Continuous, EuvChartPosition::Left | EuvChartPosition::Right) => {
+            let min_text: String = format_chart_number(eval.get_min(), "");
+            let max_text: String = format_chart_number(eval.get_max(), "");
+            let min_w: f32 =
+                measure_chart_text_size(min_text.as_str(), 9.0, FontWeight::Medium).get_width();
+            let max_w: f32 =
+                measure_chart_text_size(max_text.as_str(), 9.0, FontWeight::Medium).get_width();
+            let col_w: f32 = min_w.max(max_w).max(28.0).min((dock_w * 0.24).max(28.0));
+            let col_x: f32 = if pos == EuvChartPosition::Left {
+                dock_x
+            } else {
+                (dock_right - col_w).max(dock_x)
+            };
+            let grad_h: f32 = (remaining.get_height() - lbl_h * 2.0 - 16.0).clamp(32.0, 120.0);
+            let total_h: f32 = lbl_h + 4.0 + grad_h + 4.0 + lbl_h;
+            let start_y: f32 =
+                remaining.get_y() + ((remaining.get_height() - total_h) * 0.5).max(0.0);
+            let max_rect: Rect = Rect::new(col_x, start_y, col_w, lbl_h);
+            let bar_rect: Rect = Rect::new(
+                col_x + (col_w - 10.0) * 0.5,
+                max_rect.bottom() + 4.0,
+                10.0,
+                grad_h,
+            );
+            let min_rect: Rect = Rect::new(col_x, bar_rect.bottom() + 4.0, col_w, lbl_h);
+            let next_rem: Rect = if pos == EuvChartPosition::Left {
+                let next_x: f32 =
+                    (col_x + col_w + ENGINE_REGION_GAP + 2.0).min(remaining.right() - 20.0);
+                Rect::new(
+                    next_x,
+                    remaining.get_y(),
+                    (remaining.right() - next_x).max(20.0),
+                    remaining.get_height(),
+                )
+            } else {
+                let next_w: f32 = (col_x - ENGINE_REGION_GAP - 2.0 - remaining.get_x()).max(20.0);
+                Rect::new(
+                    remaining.get_x(),
+                    remaining.get_y(),
+                    next_w,
+                    remaining.get_height(),
+                )
+            };
+            (
+                ResolvedVisualMapLayout {
+                    kind,
+                    vertical: true,
+                    bar_rect,
+                    min_text,
+                    min_rect,
+                    max_text,
+                    max_rect,
+                    pieces: Vec::new(),
+                },
+                next_rem,
+            )
+        }
+        (EuvChartVisualMapKind::Piecewise, EuvChartPosition::Top | EuvChartPosition::Bottom) => {
+            let row_h: f32 = (lbl_h + 4.0).max(18.0);
+            let max_rows: usize =
+                (((remaining.get_height() * 0.30) / row_h).floor() as usize).max(1);
+            let mut row_x: f32 = dock_x;
+            let mut row_idx: usize = 0;
+            let mut staged: Vec<(String, Color, f32, usize, f32)> = Vec::new();
+            for piece in eval.get_pieces().iter() {
+                let raw: String = format_visual_piece_label(piece);
+                let max_txt_w: f32 = (dock_w - 18.0).max(16.0);
+                let Some(disp) =
+                    fit_chart_text_to_width(raw.as_str(), max_txt_w, 9.0, FontWeight::Medium)
+                else {
+                    continue;
+                };
+                let txt_w: f32 = measure_chart_text_size(disp.as_str(), 9.0, FontWeight::Medium)
+                    .get_width()
+                    .min(max_txt_w);
+                let chip_w: f32 = (14.0 + txt_w + 4.0).min(dock_w);
+                if row_x + chip_w > dock_right + 0.1 && row_x > dock_x {
+                    row_idx += 1;
+                    if row_idx >= max_rows {
+                        break;
+                    }
+                    row_x = dock_x;
+                }
+                staged.push((disp, piece.get_color(), row_x, row_idx, txt_w));
+                row_x += chip_w + 8.0;
+            }
+            let used_rows: usize = staged
+                .iter()
+                .map(|item: &(String, Color, f32, usize, f32)| item.3 + 1)
+                .max()
+                .unwrap_or(1);
+            let total_h: f32 = (used_rows as f32) * row_h + 2.0;
+            let start_y: f32 = if pos == EuvChartPosition::Top {
+                remaining.get_y()
+            } else {
+                (remaining.bottom() - total_h).max(remaining.get_y())
+            };
+            let mut pieces: Vec<ResolvedVisualPieceChip> = Vec::with_capacity(staged.len());
+            for (disp, col, cx, r_i, txt_w) in staged.into_iter() {
+                let cy: f32 = start_y + (r_i as f32) * row_h;
+                pieces.push(ResolvedVisualPieceChip {
+                    text: disp,
+                    color: col,
+                    swatch_rect: Rect::new(cx, cy + ((row_h - 10.0) * 0.5).max(1.0), 10.0, 10.0),
+                    text_rect: Rect::new(
+                        cx + 14.0,
+                        cy + ((row_h - lbl_h) * 0.5).max(1.0),
+                        txt_w.max(4.0),
+                        lbl_h,
+                    ),
+                });
+            }
+            let next_rem: Rect = if pos == EuvChartPosition::Top {
+                let next_y: f32 =
+                    (start_y + total_h + ENGINE_REGION_GAP).min(remaining.bottom() - 20.0);
+                Rect::new(
+                    remaining.get_x(),
+                    next_y,
+                    remaining.get_width(),
+                    (remaining.bottom() - next_y).max(20.0),
+                )
+            } else {
+                let next_h: f32 = (start_y - ENGINE_REGION_GAP - remaining.get_y()).max(20.0);
+                Rect::new(
+                    remaining.get_x(),
+                    remaining.get_y(),
+                    remaining.get_width(),
+                    next_h,
+                )
+            };
+            (
+                ResolvedVisualMapLayout {
+                    kind,
+                    vertical: false,
+                    bar_rect: Rect::default(),
+                    min_text: String::new(),
+                    min_rect: Rect::default(),
+                    max_text: String::new(),
+                    max_rect: Rect::default(),
+                    pieces,
+                },
+                next_rem,
+            )
+        }
+        (EuvChartVisualMapKind::Piecewise, EuvChartPosition::Left | EuvChartPosition::Right) => {
+            let row_h: f32 = (lbl_h + 4.0).max(18.0);
+            let max_col_w: f32 = (dock_w * 0.28).clamp(48.0, 124.0);
+            let mut needed_w: f32 = 48.0;
+            for piece in eval.get_pieces().iter() {
+                let raw: String = format_visual_piece_label(piece);
+                let w: f32 = measure_chart_text_size(raw.as_str(), 9.0, FontWeight::Medium)
+                    .get_width()
+                    + 18.0;
+                needed_w = needed_w.max(w);
+            }
+            let col_w: f32 = needed_w.min(max_col_w);
+            let col_x: f32 = if pos == EuvChartPosition::Left {
+                dock_x
+            } else {
+                (dock_right - col_w).max(dock_x)
+            };
+            let mut pieces: Vec<ResolvedVisualPieceChip> = Vec::new();
+            for (idx, piece) in eval.get_pieces().iter().enumerate() {
+                let cy: f32 = remaining.get_y() + (idx as f32) * row_h;
+                if cy + row_h > remaining.bottom() {
+                    break;
+                }
+                let raw: String = format_visual_piece_label(piece);
+                let avail_w: f32 = (col_w - 16.0).max(12.0);
+                let Some(disp) =
+                    fit_chart_text_to_width(raw.as_str(), avail_w, 9.0, FontWeight::Medium)
+                else {
+                    continue;
+                };
+                let txt_w: f32 = measure_chart_text_size(disp.as_str(), 9.0, FontWeight::Medium)
+                    .get_width()
+                    .min(avail_w);
+                pieces.push(ResolvedVisualPieceChip {
+                    text: disp,
+                    color: piece.get_color(),
+                    swatch_rect: Rect::new(col_x, cy + ((row_h - 10.0) * 0.5).max(1.0), 10.0, 10.0),
+                    text_rect: Rect::new(
+                        col_x + 14.0,
+                        cy + ((row_h - lbl_h) * 0.5).max(1.0),
+                        txt_w.max(4.0),
+                        lbl_h,
+                    ),
+                });
+            }
+            let next_rem: Rect = if pos == EuvChartPosition::Left {
+                let next_x: f32 =
+                    (col_x + col_w + ENGINE_REGION_GAP + 2.0).min(remaining.right() - 20.0);
+                Rect::new(
+                    next_x,
+                    remaining.get_y(),
+                    (remaining.right() - next_x).max(20.0),
+                    remaining.get_height(),
+                )
+            } else {
+                let next_w: f32 = (col_x - ENGINE_REGION_GAP - 2.0 - remaining.get_x()).max(20.0);
+                Rect::new(
+                    remaining.get_x(),
+                    remaining.get_y(),
+                    next_w,
+                    remaining.get_height(),
+                )
+            };
+            (
+                ResolvedVisualMapLayout {
+                    kind,
+                    vertical: true,
+                    bar_rect: Rect::default(),
+                    min_text: String::new(),
+                    min_rect: Rect::default(),
+                    max_text: String::new(),
+                    max_rect: Rect::default(),
+                    pieces,
+                },
+                next_rem,
+            )
+        }
+    }
+}
+
+/// Formats one piecewise visual-map bucket caption.
+///
+/// # Arguments
+///
+/// - `&EuvChartVisualPiece` - Piecewise bucket descriptor.
+///
+/// # Returns
+///
+/// - `String` - Human-readable bucket label.
+#[must_use]
+fn format_visual_piece_label(piece: &EuvChartVisualPiece) -> String {
+    if piece.get_label().is_empty() {
+        format!(
+            "{}..{}",
+            piece
+                .min_opt()
+                .map(|v: f32| format_chart_number(v, ""))
+                .unwrap_or_default(),
+            piece
+                .max_opt()
+                .map(|v: f32| format_chart_number(v, ""))
+                .unwrap_or_default()
+        )
+    } else {
+        piece.get_label().clone()
+    }
+}
+
+/// Paints a pre-resolved non-overlapping title and subtitle block onto `display_list`.
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Target draw command buffer.
+/// - `&ResolvedTitleBlock` - Pre-resolved title geometry.
+/// - `ThemeTokens` - Active UI theme tokens.
+fn paint_title_block(
+    display_list: &mut DisplayList,
+    title_block: &ResolvedTitleBlock,
+    tokens: ThemeTokens,
+) {
+    let theme_palette: ThemePalette = tokens.get_palette();
+    if !title_block.get_title_text().is_empty() {
+        draw_label(
+            display_list,
+            title_block.get_title_rect(),
+            title_block.get_title_text().clone(),
+            13.5,
+            FontWeight::SemiBold,
+            title_block.get_align(),
+            theme_palette.get_foreground(),
+        );
+    }
+    if !title_block.get_subtext().is_empty() {
+        draw_label(
+            display_list,
+            title_block.get_subtext_rect(),
+            title_block.get_subtext().clone(),
+            10.5,
+            FontWeight::Normal,
+            title_block.get_align(),
+            theme_palette.get_muted_foreground(),
+        );
+    }
+}
+
+/// Paints a pre-resolved multi-row or vertical-column legend and records clickable legend hits.
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Target draw command buffer.
+/// - `&ResolvedLegendLayout` - Pre-resolved legend geometry.
+/// - `ThemeTokens` - Active UI theme tokens.
+/// - `&mut Vec<EuvChartLegendHit>` - Output interactive legend hit boxes.
+fn paint_legend_layout(
+    display_list: &mut DisplayList,
+    legend_layout: &ResolvedLegendLayout,
+    tokens: ThemeTokens,
+    out_hits: &mut Vec<EuvChartLegendHit>,
+) {
+    let theme_palette: ThemePalette = tokens.get_palette();
+    let fg: Color = theme_palette.get_foreground();
+    let muted: Color = theme_palette.get_muted_foreground();
+    for chip in legend_layout.get_chips().iter() {
+        let is_vis: bool = chip.get_visible();
+        let sw_col: Color = if is_vis {
+            chip.get_color()
+        } else {
+            muted.multiply_alpha(0.35)
+        };
+        let txt_col: Color = if is_vis {
+            fg
+        } else {
+            muted.multiply_alpha(0.55)
+        };
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: chip.get_swatch_rect(),
+            color: sw_col,
+            radius: CornerRadius::all(2.5),
+            border: Border::default(),
+        });
+        draw_label(
+            display_list,
+            chip.get_text_rect(),
+            chip.get_display_text().clone(),
+            10.0,
+            FontWeight::Medium,
+            TextAlign::Left,
+            txt_col,
+        );
+        if !is_vis {
+            let mid_y: f32 = chip.get_text_rect().get_y() + chip.get_text_rect().get_height() * 0.5;
+            display_list.push(DrawCommand::Line {
+                from: Point::new(chip.get_text_rect().get_x(), mid_y),
+                to: Point::new(chip.get_text_rect().right(), mid_y),
+                color: muted.multiply_alpha(0.6),
+                width: 1.0,
+            });
+        }
+        out_hits.push(EuvChartLegendHit {
+            series_index: chip.get_series_index(),
+            name: chip.get_name().clone(),
+            color: chip.get_color(),
+            visible: is_vis,
+            rect: chip.get_chip_rect(),
+        });
+    }
+}
+
+/// Paints a pre-resolved continuous or piecewise visual-map chrome region onto `display_list`.
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Target draw command buffer.
+/// - `&ResolvedVisualMapLayout` - Pre-resolved visual-map layout.
+/// - `&EuvChartVisualEvaluator` - Color scale evaluator.
+/// - `ThemeTokens` - Active UI theme tokens.
+fn paint_visual_map_layout(
+    display_list: &mut DisplayList,
+    vm: &ResolvedVisualMapLayout,
+    eval: &EuvChartVisualEvaluator,
+    tokens: ThemeTokens,
+) {
+    let theme_palette: ThemePalette = tokens.get_palette();
+    match vm.get_kind() {
+        EuvChartVisualMapKind::Continuous => {
+            let bar: Rect = vm.get_bar_rect();
+            let steps: usize = 24;
+            if vm.get_vertical() {
+                let seg_h: f32 = bar.get_height() / (steps as f32);
+                for item_index in 0..steps {
+                    let frac: f32 = 1.0 - (item_index as f32) / ((steps - 1) as f32);
+                    let item_val: f32 = eval.get_min() + (eval.get_max() - eval.get_min()) * frac;
+                    display_list.push(DrawCommand::FillRoundedRect {
+                        rect: Rect::new(
+                            bar.get_x(),
+                            bar.get_y() + (item_index as f32) * seg_h,
+                            bar.get_width(),
+                            seg_h + 0.6,
+                        ),
+                        color: eval.map_color(item_val),
+                        radius: CornerRadius::all(0.0),
+                        border: Border::default(),
+                    });
+                }
+            } else {
+                let seg_w: f32 = bar.get_width() / (steps as f32);
+                for item_index in 0..steps {
+                    let frac: f32 = (item_index as f32) / ((steps - 1) as f32);
+                    let item_val: f32 = eval.get_min() + (eval.get_max() - eval.get_min()) * frac;
+                    display_list.push(DrawCommand::FillRoundedRect {
+                        rect: Rect::new(
+                            bar.get_x() + (item_index as f32) * seg_w,
+                            bar.get_y(),
+                            seg_w + 0.6,
+                            bar.get_height(),
+                        ),
+                        color: eval.map_color(item_val),
+                        radius: CornerRadius::all(0.0),
+                        border: Border::default(),
+                    });
+                }
+            }
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: bar,
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all(3.0),
+                border: Border::new(1.0, theme_palette.get_border()),
+            });
+            let min_align: TextAlign = if vm.get_vertical() {
+                TextAlign::Center
+            } else {
+                TextAlign::Right
+            };
+            let max_align: TextAlign = if vm.get_vertical() {
+                TextAlign::Center
+            } else {
+                TextAlign::Left
+            };
+            draw_label(
+                display_list,
+                vm.get_min_rect(),
+                vm.get_min_text().clone(),
+                9.0,
+                FontWeight::Medium,
+                min_align,
+                theme_palette.get_muted_foreground(),
+            );
+            draw_label(
+                display_list,
+                vm.get_max_rect(),
+                vm.get_max_text().clone(),
+                9.0,
+                FontWeight::Medium,
+                max_align,
+                theme_palette.get_muted_foreground(),
+            );
+        }
+        EuvChartVisualMapKind::Piecewise => {
+            for piece in vm.get_pieces().iter() {
+                display_list.push(DrawCommand::FillRoundedRect {
+                    rect: piece.get_swatch_rect(),
+                    color: piece.get_color(),
+                    radius: CornerRadius::all(2.0),
+                    border: Border::default(),
+                });
+                draw_label(
+                    display_list,
+                    piece.get_text_rect(),
+                    piece.get_text().clone(),
+                    9.0,
+                    FontWeight::Medium,
+                    TextAlign::Left,
+                    theme_palette.get_muted_foreground(),
                 );
-                (leg_rect, rem)
             }
         }
     }
@@ -1297,186 +1986,6 @@ pub fn compute_chart_min_content_size(option: &EuvChartOption) -> Size {
     Size::new(min_w.clamp(260.0, 1440.0), min_h.clamp(220.0, 680.0))
 }
 
-/// Renders interactive legend chips along the requested dock edge and returns the remaining inner rect.
-///
-/// # Arguments
-///
-/// - `&mut DisplayList` - Target draw command buffer.
-/// - `Rect` - Available content rectangle.
-/// - `&EuvChartLegend` - Legend configuration.
-/// - `(&[EuvChartSeries], &[bool])` - Effective chart series and visibility flags.
-/// - `(&[Color], ThemeTokens)` - Resolved categorical palette and UI theme tokens.
-/// - `&mut Vec<EuvChartLegendHit>` - Output clickable legend chip boxes.
-///
-/// # Returns
-///
-/// - `Rect` - Remaining content area after reserving legend chrome.
-#[must_use]
-fn render_legend_chrome(
-    display_list: &mut DisplayList,
-    area: Rect,
-    legend: &EuvChartLegend,
-    series_vis: (&[EuvChartSeries], &[bool]),
-    style: (&[Color], ThemeTokens),
-    out_hits: &mut Vec<EuvChartLegendHit>,
-) -> Rect {
-    let (series, visible): (&[EuvChartSeries], &[bool]) = series_vis;
-    let (palette, tokens): (&[Color], ThemeTokens) = style;
-    let entries: Vec<(usize, String, Color, bool)> =
-        build_legend_entries(legend, series, visible, palette);
-    if entries.is_empty() {
-        return area;
-    }
-    let theme_palette: ThemePalette = tokens.get_palette();
-    let fg: Color = theme_palette.get_foreground();
-    let muted: Color = theme_palette.get_muted_foreground();
-    let pos: EuvChartPosition = legend.get_position();
-    match pos {
-        EuvChartPosition::Top | EuvChartPosition::Bottom => {
-            let mut row_x: f32 = area.get_x();
-            let mut rows: usize = 1;
-            let mut layout: Vec<(f32, usize, f32)> = Vec::with_capacity(entries.len());
-            for (_, name, _, _) in entries.iter() {
-                let chip_w: f32 = ((name.chars().count() as f32) * 6.5 + 24.0).clamp(44.0, 156.0);
-                if row_x + chip_w > area.get_x() + area.get_width() && row_x > area.get_x() {
-                    row_x = area.get_x();
-                    rows += 1;
-                }
-                layout.push((row_x, rows - 1, chip_w));
-                row_x += chip_w + 8.0;
-            }
-            let total_h: f32 = (rows as f32) * ENGINE_LEGEND_ROW_H + 6.0;
-            let start_y: f32 = if pos == EuvChartPosition::Top {
-                area.get_y()
-            } else {
-                area.get_y() + area.get_height() - total_h + 2.0
-            };
-            for (idx, &(s_idx, ref name, col, is_vis)) in entries.iter().enumerate() {
-                let (cx, row_i, cw): (f32, usize, f32) = layout[idx];
-                let cy: f32 = start_y + (row_i as f32) * ENGINE_LEGEND_ROW_H;
-                let chip_rect: Rect = Rect::new(cx, cy, cw, 20.0);
-                let sw_col: Color = if is_vis {
-                    col
-                } else {
-                    muted.multiply_alpha(0.35)
-                };
-                let txt_col: Color = if is_vis {
-                    fg
-                } else {
-                    muted.multiply_alpha(0.55)
-                };
-                display_list.push(DrawCommand::FillRoundedRect {
-                    rect: Rect::new(cx + 2.0, cy + 6.0, 10.0, 8.0),
-                    color: sw_col,
-                    radius: CornerRadius::all(2.5),
-                    border: Border::default(),
-                });
-                draw_label(
-                    display_list,
-                    Rect::new(cx + 16.0, cy + 3.0, cw - 18.0, 15.0),
-                    name.clone(),
-                    10.0,
-                    FontWeight::Medium,
-                    TextAlign::Left,
-                    txt_col,
-                );
-                if !is_vis {
-                    display_list.push(DrawCommand::Line {
-                        from: Point::new(cx + 16.0, cy + 10.0),
-                        to: Point::new(cx + cw - 4.0, cy + 10.0),
-                        color: muted.multiply_alpha(0.6),
-                        width: 1.0,
-                    });
-                }
-                out_hits.push(EuvChartLegendHit {
-                    series_index: s_idx,
-                    name: name.clone(),
-                    color: col,
-                    visible: is_vis,
-                    rect: chip_rect,
-                });
-            }
-            if pos == EuvChartPosition::Top {
-                Rect::new(
-                    area.get_x(),
-                    area.get_y() + total_h,
-                    area.get_width(),
-                    (area.get_height() - total_h).max(20.0),
-                )
-            } else {
-                Rect::new(
-                    area.get_x(),
-                    area.get_y(),
-                    area.get_width(),
-                    (area.get_height() - total_h).max(20.0),
-                )
-            }
-        }
-        EuvChartPosition::Left | EuvChartPosition::Right => {
-            let side_w: f32 = ENGINE_LEGEND_SIDE_W.min(area.get_width() * 0.34);
-            let start_x: f32 = if pos == EuvChartPosition::Left {
-                area.get_x()
-            } else {
-                area.get_x() + area.get_width() - side_w
-            };
-            for (idx, &(s_idx, ref name, col, is_vis)) in entries.iter().enumerate() {
-                let cy: f32 = area.get_y() + (idx as f32) * ENGINE_LEGEND_ROW_H;
-                if cy + 16.0 > area.get_y() + area.get_height() {
-                    break;
-                }
-                let chip_rect: Rect = Rect::new(start_x, cy, side_w, 18.0);
-                let sw_col: Color = if is_vis {
-                    col
-                } else {
-                    muted.multiply_alpha(0.35)
-                };
-                let txt_col: Color = if is_vis {
-                    fg
-                } else {
-                    muted.multiply_alpha(0.55)
-                };
-                display_list.push(DrawCommand::FillRoundedRect {
-                    rect: Rect::new(start_x + 2.0, cy + 5.0, 10.0, 8.0),
-                    color: sw_col,
-                    radius: CornerRadius::all(2.5),
-                    border: Border::default(),
-                });
-                draw_label(
-                    display_list,
-                    Rect::new(start_x + 16.0, cy + 3.0, (side_w - 18.0).max(20.0), 13.0),
-                    name.clone(),
-                    10.0,
-                    FontWeight::Medium,
-                    TextAlign::Left,
-                    txt_col,
-                );
-                out_hits.push(EuvChartLegendHit {
-                    series_index: s_idx,
-                    name: name.clone(),
-                    color: col,
-                    visible: is_vis,
-                    rect: chip_rect,
-                });
-            }
-            if pos == EuvChartPosition::Left {
-                Rect::new(
-                    area.get_x() + side_w + 6.0,
-                    area.get_y(),
-                    (area.get_width() - side_w - 6.0).max(20.0),
-                    area.get_height(),
-                )
-            } else {
-                Rect::new(
-                    area.get_x(),
-                    area.get_y(),
-                    (area.get_width() - side_w - 6.0).max(20.0),
-                    area.get_height(),
-                )
-            }
-        }
-    }
-}
-
 /// Builds ordered legend entries `(series_idx, name, color, visible)` from `legend` and `series`.
 ///
 /// # Arguments
@@ -1537,143 +2046,6 @@ fn build_legend_entries(
         }
     }
     out
-}
-
-/// Renders a continuous gradient bar or piecewise range legend for `EuvChartVisualMap`.
-///
-/// # Arguments
-///
-/// - `&mut DisplayList` - Target draw command buffer.
-/// - `Rect` - Available content area.
-/// - `&EuvChartVisualMap` - Visual-map configuration.
-/// - `&EuvChartVisualEvaluator` - Resolved color stops and pieces.
-/// - `ThemeTokens` - Active UI theme tokens.
-///
-/// # Returns
-///
-/// - `Rect` - Remaining content area after reserving visual-map chrome.
-#[must_use]
-fn render_visual_map_chrome(
-    display_list: &mut DisplayList,
-    area: Rect,
-    vm: &EuvChartVisualMap,
-    eval: &EuvChartVisualEvaluator,
-    tokens: ThemeTokens,
-) -> Rect {
-    let theme_palette: ThemePalette = tokens.get_palette();
-    let bar_h: f32 = ENGINE_VISUAL_BAR_HEIGHT;
-    let strip_y: f32 = if vm.get_position() == EuvChartPosition::Top {
-        area.get_y()
-    } else {
-        area.get_y() + area.get_height() - bar_h
-    };
-    match vm.get_kind() {
-        EuvChartVisualMapKind::Continuous => {
-            let grad_w: f32 = (area.get_width() * 0.42).clamp(90.0, 200.0);
-            let grad_x: f32 = area.get_x() + (area.get_width() - grad_w) * 0.5;
-            let grad_y: f32 = strip_y + 6.0;
-            let steps: usize = 24;
-            let seg_w: f32 = grad_w / (steps as f32);
-            for item_index in 0..steps {
-                let blend_factor: f32 = (item_index as f32) / ((steps - 1) as f32);
-                let item_val: f32 =
-                    eval.get_min() + (eval.get_max() - eval.get_min()) * blend_factor;
-                let col: Color = eval.map_color(item_val);
-                display_list.push(DrawCommand::FillRoundedRect {
-                    rect: Rect::new(
-                        grad_x + (item_index as f32) * seg_w,
-                        grad_y,
-                        seg_w + 0.6,
-                        10.0,
-                    ),
-                    color: col,
-                    radius: CornerRadius::all(0.0),
-                    border: Border::default(),
-                });
-            }
-            display_list.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(grad_x, grad_y, grad_w, 10.0),
-                color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all(3.0),
-                border: Border::new(1.0, theme_palette.get_border()),
-            });
-            draw_label(
-                display_list,
-                Rect::new((grad_x - 42.0).max(area.get_x()), grad_y - 2.0, 38.0, 14.0),
-                format_chart_number(eval.get_min(), ""),
-                9.0,
-                FontWeight::Medium,
-                TextAlign::Right,
-                theme_palette.get_muted_foreground(),
-            );
-            draw_label(
-                display_list,
-                Rect::new(grad_x + grad_w + 4.0, grad_y - 2.0, 42.0, 14.0),
-                format_chart_number(eval.get_max(), ""),
-                9.0,
-                FontWeight::Medium,
-                TextAlign::Left,
-                theme_palette.get_muted_foreground(),
-            );
-        }
-        EuvChartVisualMapKind::Piecewise => {
-            let mut cx: f32 = area.get_x() + 4.0;
-            let cy: f32 = strip_y + 4.0;
-            for piece in eval.get_pieces().iter() {
-                let text_value: String = if piece.get_label().is_empty() {
-                    format!(
-                        "{}..{}",
-                        piece
-                            .min_opt()
-                            .map(|v: f32| format_chart_number(v, ""))
-                            .unwrap_or_default(),
-                        piece
-                            .max_opt()
-                            .map(|v: f32| format_chart_number(v, ""))
-                            .unwrap_or_default()
-                    )
-                } else {
-                    piece.get_label().clone()
-                };
-                let chip_w: f32 =
-                    ((text_value.chars().count() as f32) * 6.0 + 20.0).clamp(40.0, 120.0);
-                if cx + chip_w > area.get_x() + area.get_width() {
-                    break;
-                }
-                display_list.push(DrawCommand::FillRoundedRect {
-                    rect: Rect::new(cx, cy + 3.0, 10.0, 10.0),
-                    color: piece.get_color(),
-                    radius: CornerRadius::all(2.0),
-                    border: Border::default(),
-                });
-                draw_label(
-                    display_list,
-                    Rect::new(cx + 14.0, cy + 1.0, chip_w - 14.0, 14.0),
-                    text_value,
-                    9.0,
-                    FontWeight::Medium,
-                    TextAlign::Left,
-                    theme_palette.get_muted_foreground(),
-                );
-                cx += chip_w + 8.0;
-            }
-        }
-    }
-    if vm.get_position() == EuvChartPosition::Top {
-        Rect::new(
-            area.get_x(),
-            area.get_y() + bar_h + 4.0,
-            area.get_width(),
-            (area.get_height() - bar_h - 4.0).max(20.0),
-        )
-    } else {
-        Rect::new(
-            area.get_x(),
-            area.get_y(),
-            area.get_width(),
-            (area.get_height() - bar_h - 2.0).max(20.0),
-        )
-    }
 }
 
 /// Computes the minimum top margin above a Cartesian plot rectangle so top axis names, top X-axis ticks, data labels, symbols, ripple rings, and `MarkPoint`/`MarkLine` badges never clip.
@@ -1840,35 +2212,9 @@ fn render_cartesian_subplots(
     let mut visible_plot_clips: Vec<Rect> = Vec::with_capacity(grid_count);
     let mut subplot_bundles: Vec<DeferredSubplotAxes> = Vec::with_capacity(grid_count);
     let band_h: f32 = area.get_height() / (grid_count as f32);
-    let any_right_axis: bool = y_axes
-        .iter()
-        .any(|alpha_val: &EuvChartAxis| alpha_val.position_opt() == Some(EuvChartPosition::Right));
-    let has_right_y: bool = y_axes.len() > 1 || any_right_axis;
     for (g_i, green_val) in grids.iter().enumerate() {
         let sub_y: f32 = area.get_y() + (g_i as f32) * band_h;
-        let left_m: f32 = if green_val.get_contain_label() {
-            green_val.get_left().max(48.0)
-        } else {
-            green_val.get_left()
-        }
-        .min(area.get_width() * 0.28);
-        let right_m: f32 = if has_right_y {
-            green_val.get_right().max(46.0)
-        } else {
-            green_val.get_right()
-        }
-        .min(area.get_width() * 0.25);
-        let required_top: f32 =
-            compute_subplot_top_headroom(g_i, &x_axes, &y_axes, series, visible);
-        let top_m: f32 = green_val.get_top().max(required_top).min(band_h * 0.34);
-        let bot_m: f32 = green_val.get_bottom().max(26.0).min(band_h * 0.34);
-        let pr: Rect = Rect::new(
-            area.get_x() + left_m,
-            sub_y + top_m,
-            (area.get_width() - left_m - right_m).max(32.0),
-            (band_h - top_m - bot_m).max(32.0),
-        );
-        plot_rects.push(pr);
+        let sub_bounds: Rect = Rect::new(area.get_x(), sub_y, area.get_width(), band_h);
         let g_x_axes: Vec<EuvChartAxis> = x_axes
             .iter()
             .filter(|first_val: &&EuvChartAxis| first_val.get_grid_index() == g_i)
@@ -1893,11 +2239,8 @@ fn render_cartesian_subplots(
             })
             .map(|(outer_index, _): (usize, &EuvChartAxis)| y_scales[outer_index].clone())
             .collect();
-        let grid_clip: Rect =
-            compute_visible_plot_clip(pr, input.visible_viewport, &g_y_axes, pr.get_y());
-        let vis_clip: Rect =
-            compute_visible_plot_clip(pr, input.visible_viewport, &g_y_axes, sub_y + 2.0);
-        visible_plot_clips.push(vis_clip);
+        let required_top: f32 =
+            compute_subplot_top_headroom(g_i, &x_axes, &y_axes, series, visible);
         let bundle: CartesianAxesBundle<'_> = CartesianAxesBundle {
             x_axes: &g_x_axes,
             x_scales: &g_x_scales,
@@ -1905,12 +2248,48 @@ fn render_cartesian_subplots(
             y_scales: &g_y_scales,
             show_border: green_val.get_show_border(),
         };
+        let (left_m, right_m, top_m, bot_m): (f32, f32, f32, f32) =
+            measure_cartesian_subplot_margins(green_val, sub_bounds, required_top, &bundle);
+        let pr: Rect = Rect::new(
+            area.get_x() + left_m,
+            sub_y + top_m,
+            (area.get_width() - left_m - right_m).max(32.0),
+            (band_h - top_m - bot_m).max(32.0),
+        );
+        plot_rects.push(pr);
+        let planned_labels: Vec<PlannedAxisLabel> = plan_cartesian_axes_labels(
+            pr,
+            sub_bounds,
+            input.visible_viewport,
+            (left_m, right_m),
+            &bundle,
+            frame,
+        );
+        let grid_clip: Rect = compute_visible_plot_clip(
+            pr,
+            input.visible_viewport,
+            &g_y_axes,
+            pr.get_y(),
+            (left_m, right_m),
+        );
+        let vis_clip: Rect = compute_visible_plot_clip(
+            pr,
+            input.visible_viewport,
+            &g_y_axes,
+            sub_y + 2.0,
+            (left_m, right_m),
+        );
+        visible_plot_clips.push(vis_clip);
         display_list.push(DrawCommand::PushClip(grid_clip));
         render_cartesian_grid_backdrop(display_list, pr, &bundle, frame.get_tokens());
         display_list.push(DrawCommand::PopClip);
         subplot_bundles.push(DeferredSubplotAxes {
             plot_rect: pr,
             subplot_top: sub_y,
+            subplot_bottom: sub_bounds.bottom(),
+            left_axis_w: left_m,
+            right_axis_w: right_m,
+            planned_labels,
             x_axes: g_x_axes,
             x_scales: g_x_scales,
             y_axes: g_y_axes,
@@ -2093,11 +2472,14 @@ fn render_cartesian_subplots(
         render_cartesian_axes_foreground(
             display_list,
             sub.plot_rect,
-            sub.subplot_top,
+            (
+                (sub.subplot_top, sub.subplot_bottom),
+                (sub.left_axis_w, sub.right_axis_w),
+            ),
             input.visible_viewport,
             &bundle,
-            frame.get_tokens(),
-            input.backing_bg,
+            sub.planned_labels.as_slice(),
+            (frame.get_tokens(), input.backing_bg),
         );
     }
     result.set_x_scales(x_scales);
@@ -2806,35 +3188,54 @@ fn render_tooltip_card(
     let theme_palette: ThemePalette = tokens.get_palette();
     let geometry: ThemeGeometry = tokens.get_geometry();
     let header: &str = matched[0].get_category_label().as_str();
-    let max_rows: usize = matched.len().min(6);
-    let mut est_chars: usize = header.chars().count();
-    for hit in matched[..max_rows].iter() {
-        let len: usize =
-            hit.get_series_name().chars().count() + hit.get_detail().chars().count() + 4;
-        est_chars = est_chars.max(len);
-    }
     let pad_x: f32 = SPACE_MD;
     let pad_y: f32 = SPACE_SM;
-    let card_w: f32 = ((est_chars as f32) * 6.4 + pad_x * 2.0 + 14.0)
-        .clamp(124.0, ENGINE_TOOLTIP_MAX_W)
-        .min((bounds.get_width() - 24.0).max(96.0));
+    let margin: f32 = ENGINE_CANVAS_MIN_PAD;
+    let max_card_h: f32 = (bounds.get_height() - margin * 2.0).max(36.0);
     let header_h: f32 = if header.is_empty() { 0.0 } else { 18.0 };
-    let card_h: f32 = header_h + (max_rows as f32) * 16.0 + pad_y * 2.0;
-    let tooltip_margin_x: f32 = 12.0;
-    let tooltip_margin_top: f32 = 10.0;
-    let tooltip_margin_bottom: f32 = 14.0;
-    let raw_x: f32 = if hover.get_x() + 14.0 + card_w <= bounds.right() - tooltip_margin_x {
-        hover.get_x() + 14.0
+    let row_pitch: f32 = 16.0;
+    let fit_rows: usize =
+        (((max_card_h - header_h - pad_y * 2.0) / row_pitch).floor() as usize).clamp(1, 6);
+    let max_rows: usize = matched.len().min(fit_rows);
+    let header_w: f32 = measure_chart_text_width(header, 10.5, FontWeight::SemiBold);
+    let mut max_name_w: f32 = 0.0;
+    let mut max_val_w: f32 = 0.0;
+    for hit in matched[..max_rows].iter() {
+        max_name_w = max_name_w.max(measure_chart_text_width(
+            hit.get_series_name().as_str(),
+            10.0,
+            FontWeight::Normal,
+        ));
+        max_val_w = max_val_w.max(measure_chart_text_width(
+            hit.get_detail().as_str(),
+            10.0,
+            FontWeight::SemiBold,
+        ));
+    }
+    let dot_offset: f32 = 12.0;
+    let col_gap: f32 = 10.0;
+    let natural_inner_w: f32 = header_w.max(dot_offset + max_name_w + col_gap + max_val_w + 4.0);
+    let max_avail_w: f32 = (bounds.get_width() - margin * 2.0).max(88.0);
+    let card_w: f32 = (natural_inner_w + pad_x * 2.0)
+        .clamp(112.0, ENGINE_TOOLTIP_MAX_W)
+        .min(max_avail_w);
+    let card_h: f32 = (header_h + (max_rows as f32) * row_pitch + pad_y * 2.0).min(max_card_h);
+    let right_x: f32 = hover.get_x() + 14.0;
+    let left_x: f32 = hover.get_x() - card_w - 14.0;
+    let raw_x: f32 = if right_x + card_w <= bounds.right() - margin {
+        right_x
+    } else if left_x >= bounds.get_x() + margin {
+        left_x
     } else {
-        hover.get_x() - card_w - 14.0
+        right_x
     };
     let card_x: f32 = raw_x.clamp(
-        bounds.get_x() + tooltip_margin_x,
-        (bounds.right() - card_w - tooltip_margin_x).max(bounds.get_x() + tooltip_margin_x),
+        bounds.get_x() + margin,
+        (bounds.right() - card_w - margin).max(bounds.get_x() + margin),
     );
     let card_y: f32 = (hover.get_y() - card_h * 0.5).clamp(
-        bounds.get_y() + tooltip_margin_top,
-        (bounds.bottom() - card_h - tooltip_margin_bottom).max(bounds.get_y() + tooltip_margin_top),
+        bounds.get_y() + margin,
+        (bounds.bottom() - card_h - margin).max(bounds.get_y() + margin),
     );
     let card_rect: Rect = Rect::new(card_x, card_y, card_w, card_h);
     let rad: CornerRadius = CornerRadius::all(geometry.get_radius_md());
@@ -2851,11 +3252,15 @@ fn render_tooltip_card(
     });
     let inner_w: f32 = (card_w - pad_x * 2.0).max(48.0);
     let mut cy: f32 = card_y + pad_y;
-    if !header.is_empty() {
+    if !header.is_empty()
+        && let Some(fitted_header) =
+            fit_chart_text_to_width(header, inner_w, 10.5, FontWeight::SemiBold)
+    {
+        let h_h: f32 = measure_chart_text_height(10.5);
         draw_label(
             display_list,
-            Rect::new(card_x + pad_x, cy, inner_w, 14.0),
-            header.to_string(),
+            Rect::new(card_x + pad_x, cy, inner_w, h_h),
+            fitted_header,
             10.5,
             FontWeight::SemiBold,
             TextAlign::Left,
@@ -2863,34 +3268,53 @@ fn render_tooltip_card(
         );
         cy += header_h;
     }
-    let dot_offset: f32 = 11.0;
     let row_text_w: f32 = (inner_w - dot_offset).max(36.0);
+    let val_share: f32 = (max_val_w + 4.0)
+        .min((row_text_w - col_gap) * 0.62)
+        .max((row_text_w - col_gap) * 0.32);
+    let val_w: f32 = val_share.max(16.0);
+    let name_w: f32 = (row_text_w - val_w - col_gap).max(16.0);
+    let row_h: f32 = measure_chart_text_height(10.0);
     for hit in matched[..max_rows].iter() {
         display_list.push(DrawCommand::Circle {
-            center: Point::new(card_x + pad_x + 3.5, cy + 6.5),
+            center: Point::new(card_x + pad_x + 3.5, cy + row_h * 0.5),
             radius: 3.5,
             color: hit.get_color(),
         });
-        let name_w: f32 = (row_text_w * 0.56).floor().max(20.0);
-        let val_w: f32 = (row_text_w - name_w).max(16.0);
-        draw_label(
-            display_list,
-            Rect::new(card_x + pad_x + dot_offset, cy, name_w, 14.0),
-            hit.get_series_name().clone(),
+        if let Some(fitted_name) = fit_chart_text_to_width(
+            hit.get_series_name().as_str(),
+            name_w,
             10.0,
             FontWeight::Normal,
-            TextAlign::Left,
-            theme_palette.get_muted_foreground(),
-        );
-        draw_label(
-            display_list,
-            Rect::new(card_x + pad_x + dot_offset + name_w, cy, val_w, 14.0),
-            hit.get_detail().clone(),
-            10.0,
-            FontWeight::SemiBold,
-            TextAlign::Right,
-            theme_palette.get_foreground(),
-        );
-        cy += 16.0;
+        ) {
+            draw_label(
+                display_list,
+                Rect::new(card_x + pad_x + dot_offset, cy, name_w, row_h),
+                fitted_name,
+                10.0,
+                FontWeight::Normal,
+                TextAlign::Left,
+                theme_palette.get_muted_foreground(),
+            );
+        }
+        if let Some(fitted_val) =
+            fit_chart_text_to_width(hit.get_detail().as_str(), val_w, 10.0, FontWeight::SemiBold)
+        {
+            draw_label(
+                display_list,
+                Rect::new(
+                    card_x + pad_x + dot_offset + name_w + col_gap,
+                    cy,
+                    val_w,
+                    row_h,
+                ),
+                fitted_val,
+                10.0,
+                FontWeight::SemiBold,
+                TextAlign::Right,
+                theme_palette.get_foreground(),
+            );
+        }
+        cy += row_pitch;
     }
 }

@@ -67,6 +67,14 @@ pub struct InputState {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) virtual_dash: bool,
+    /// Virtual touch/gamepad sustained nitro boost trigger state.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) virtual_boost: bool,
+    /// Virtual touch/gamepad handbrake drift trigger state.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) virtual_drift: bool,
     /// Latest keyboard modifier flags reported by key or pointer events.
     #[new(skip)]
     #[get(type(copy))]

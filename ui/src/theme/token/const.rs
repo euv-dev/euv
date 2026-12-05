@@ -88,6 +88,33 @@ pub const MOTION_EASE_ENTER: Easing = Easing::EaseOutQuint;
 /// Unified global exit easing: crisp symmetric monotonic exit with strictly zero overshoot.
 pub const MOTION_EASE_EXIT: Easing = Easing::EaseOutCubic;
 
+/// Starting opacity used by the unified theme surface re-tint transition (`0.88 -> 1.0`, preserving WCAG contrast on every frame).
+pub const THEME_TRANSITION_FROM_OPACITY: f32 = 0.88;
+
+/// Starting opacity used by unified theme icon and swatch transitions (`0.45 -> 1.0`).
+pub const THEME_ICON_FROM_OPACITY: f32 = 0.45;
+
+/// Starting scale used by unified theme icon and swatch transitions (`0.86 -> 1.0`, zero overshoot).
+pub const THEME_ICON_FROM_SCALE: f32 = 0.86;
+
+/// Maximum directional horizontal slide distance in logical pixels for `EuvSegmented` pill activation transitions.
+pub const SEGMENTED_PILL_SLIDE_OFFSET_PX: f32 = 10.0;
+
+/// Starting opacity for `EuvSegmented` active pill transitions (`0.90 -> 1.0`, preserving WCAG contrast on every frame).
+pub const SEGMENTED_PILL_FROM_OPACITY: f32 = 0.90;
+
+/// Starting uniform scale for `EuvSegmented` active pill transitions (`0.97 -> 1.0`, zero overshoot).
+pub const SEGMENTED_PILL_FROM_SCALE: f32 = 0.97;
+
+/// Vertical slide offset in logical pixels for theme dropdown menu enter transitions.
+pub const THEME_DROPDOWN_SLIDE_OFFSET_Y: f32 = 6.0;
+
+/// Starting opacity for theme dropdown menu enter transitions (`0.88 -> 1.0`, preserving WCAG contrast on frame 0).
+pub const THEME_DROPDOWN_FROM_OPACITY: f32 = 0.88;
+
+/// Starting uniform scale for theme dropdown menu enter transitions (`0.97 -> 1.0`).
+pub const THEME_DROPDOWN_CLOSED_SCALE: f32 = 0.97;
+
 /// Minimum WCAG 2.1 contrast ratio for normal body / label text.
 pub const CONTRAST_MIN_TEXT: f32 = 4.5;
 

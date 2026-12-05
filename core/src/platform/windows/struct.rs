@@ -838,6 +838,56 @@ pub(crate) struct Win32D3d11PbrResources {
     pub(crate) textures: HashMap<u32, Win32D3d11ResidentMipTexture>,
 }
 
+/// Lazily initialized Windows D3D11 offscreen Dual-Kawase `BackdropBlur` pipeline and ping-pong RTV/SRV targets.
+#[derive(Data, Debug, Default)]
+pub(crate) struct Win32D3d11BlurPipeline {
+    /// Compiled `HLSL_BACKDROP_BLUR_SHADER::VSBlur` vertex shader (`ID3D11VertexShader*`).
+    #[get(type(copy))]
+    pub(crate) blur_vs: usize,
+    /// Compiled `HLSL_BACKDROP_BLUR_SHADER::PSBlurDownsample` pixel shader (`ID3D11PixelShader*`).
+    #[get(type(copy))]
+    pub(crate) blur_down_ps: usize,
+    /// Compiled `HLSL_BACKDROP_BLUR_SHADER::PSBlurUpsample` pixel shader (`ID3D11PixelShader*`).
+    #[get(type(copy))]
+    pub(crate) blur_up_ps: usize,
+    /// 32-byte `GpuBlurUniforms` constant buffer (`ID3D11Buffer*`) bound at PS `b0`.
+    #[get(type(copy))]
+    pub(crate) blur_cb: usize,
+    /// Offscreen full-resolution scene color `ID3D11Texture2D*` capturing layers strictly below each blur.
+    #[get(type(copy))]
+    pub(crate) scene_tex: usize,
+    /// Render target view for `scene_tex`.
+    #[get(type(copy))]
+    pub(crate) scene_rtv: usize,
+    /// Shader resource view for `scene_tex`.
+    #[get(type(copy))]
+    pub(crate) scene_srv: usize,
+    /// Offscreen half-resolution downsample `ID3D11Texture2D*`.
+    #[get(type(copy))]
+    pub(crate) half_tex: usize,
+    /// Render target view for `half_tex`.
+    #[get(type(copy))]
+    pub(crate) half_rtv: usize,
+    /// Shader resource view for `half_tex`.
+    #[get(type(copy))]
+    pub(crate) half_srv: usize,
+    /// Offscreen full-resolution upsample `ID3D11Texture2D*` bound on UI `t4` during blur draws.
+    #[get(type(copy))]
+    pub(crate) full_tex: usize,
+    /// Render target view for `full_tex`.
+    #[get(type(copy))]
+    pub(crate) full_rtv: usize,
+    /// Shader resource view for `full_tex`.
+    #[get(type(copy))]
+    pub(crate) full_srv: usize,
+    /// Allocated full-resolution target width in physical pixels.
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Allocated full-resolution target height in physical pixels.
+    #[get(type(copy))]
+    pub(crate) height: u32,
+}
+
 /// Live dynamic-loaded D3D11 + DXGI 1.6 waitable swapchain and instanced uber-shader presenter.
 #[derive(Data, Debug, Default)]
 pub(crate) struct Win32D3d11SwapChain {
@@ -948,16 +998,21 @@ pub(crate) struct Win32D3d11SwapChain {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) scene: Option<Win32D3d11ScenePipeline>,
+    /// Lazily initialized offscreen D3D11 Dual-Kawase `BackdropBlur` pipeline enforcing strict Z-order isolation.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) blur: Option<Win32D3d11BlurPipeline>,
     /// Reusable flat primitive staging buffer avoiding per-frame allocations on direct submission.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) scratch_prims: Vec<GpuPrimitiveInstance>,
-    /// Reusable draw-range metadata buffer paired with `scratch_prims`.
+    /// Reusable draw-range metadata buffer paired with `scratch_prims` (`(base, count, scissor, scroll, has_blur)`).
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) scratch_ranges: Vec<(u32, u32, Rect, [f32; 2])>,
+    pub(crate) scratch_ranges: Vec<(u32, u32, Rect, [f32; 2], bool)>,
 }
 
 /// Native Win32 window record storing `HWND`, `HINSTANCE`, reveal state, fullscreen geometry, and GPU/GDI telemetry.

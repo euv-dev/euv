@@ -235,6 +235,21 @@ pub struct Engine3dSignals {
     /// Active hero supercar selection index (`0=Aventador V12, 1=Shelby Cobra`).
     #[get(type(copy))]
     pub(crate) engine3d_vehicle_idx: Signal<usize>,
+    /// Active touch/pointer nitro boost trigger state for `/game3d`.
+    #[get(type(copy))]
+    pub(crate) engine3d_touch_boost: Signal<bool>,
+    /// Active touch/pointer handbrake drift trigger state for `/game3d`.
+    #[get(type(copy))]
+    pub(crate) engine3d_touch_drift: Signal<bool>,
+    /// Quantized live player vehicle speed in kilometers per hour (`0..=999`).
+    #[get(type(copy))]
+    pub(crate) engine3d_speed_kmh: Signal<u16>,
+    /// Quantized remaining nitro boost charge percentage (`0..=100`).
+    #[get(type(copy))]
+    pub(crate) engine3d_boost_pct: Signal<u8>,
+    /// Active driving state bitmask (`0=Cruise, 1=Boost, 2=Drift, 3=Boost+Drift`).
+    #[get(type(copy))]
+    pub(crate) engine3d_drive_state: Signal<u8>,
 }
 
 /// Lazily initialized signals powering the `/dynamic` OTA & WASM showcase page.
@@ -780,6 +795,19 @@ pub struct DemoPhysicsScene {
     pub(crate) fullscreen_open_cell: Rc<Cell<Option<Signal<bool>>>>,
 }
 
+/// Pre-built Vice Boulevard 3D city bundle assembled off-thread or from the cached world template so `/game3d` entry installs in O(1) without main-thread mesh or GPU buffer packing stutters.
+#[derive(Clone, Debug)]
+pub(crate) struct OpenWorldCityBundle3D {
+    /// Fully initialized open-world 3D city with static and dynamic BVHs built.
+    pub(crate) world: World3D,
+    /// Shared static GPU vertex buffer ready for immediate direct-GPU submission.
+    pub(crate) gpu_mesh_buffer: Arc<GpuWorld3dMeshBuffer>,
+    /// Per-mesh `(vertex_start, vertex_count)` table paired with `gpu_mesh_buffer`.
+    pub(crate) gpu_mesh_ranges: Vec<(u32, u32)>,
+    /// Pre-captured initial discontinuous world snapshot avoiding UI-thread capture latency.
+    pub(crate) initial_snapshot: World3DSnapshot,
+}
+
 /// Interactive AAA 3D open-world city scene with PBR shading, BVH ray tracing, model importing, and runtime settings.
 #[derive(Clone, Data, Debug)]
 pub struct DemoOpenWorld3DScene {
@@ -796,8 +824,12 @@ pub struct DemoOpenWorld3DScene {
     pub(crate) state_scope: Scope,
     /// Shared flag enabling off-main-thread `World3D::create_open_world_city()` initialization on interactive native apps.
     pub(crate) bg_workers_enabled: Rc<Cell<bool>>,
-    /// Active background task constructing the Vice Boulevard 3D city meshes and BVH off the UI thread.
-    pub(crate) bg_city_task: Option<BackgroundTask<World3D>>,
+    /// Active background task constructing the Vice Boulevard 3D city meshes, BVH, GPU mesh buffer, and initial snapshot off the UI thread.
+    #[get(skip)]
+    pub(crate) bg_city_task: Option<BackgroundTask<OpenWorldCityBundle3D>>,
+    /// Remaining route-entry deferral frames (`1 -> 0`) on single-threaded hosts so the initial `/game3d` route transition paints with zero main-thread hitch before hydrating `World3D`.
+    #[get(type(copy))]
+    pub(crate) entry_defer_frames: u8,
     /// Last processed import counter.
     #[get(type(copy))]
     pub(crate) last_import_seq: u64,
@@ -866,4 +898,10 @@ pub struct DemoOpenWorld3DScene {
     /// Mesh library length cached in `gpu_mesh_buffer` so imported models trigger an immediate refresh.
     #[get(type(copy))]
     pub(crate) gpu_mesh_lib_len: usize,
+    /// Last quantized speed in km/h drawn to the in-canvas 3D HUD overlay.
+    #[get(type(copy))]
+    pub(crate) last_hud_speed_kmh: u16,
+    /// Last driving mode bitmask drawn to the in-canvas 3D HUD overlay.
+    #[get(type(copy))]
+    pub(crate) last_hud_drive_state: u8,
 }

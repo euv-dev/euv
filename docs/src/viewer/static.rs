@@ -17,4 +17,6 @@ thread_local! {
     pub(crate) static WEB_DOCS_RAF_ACCUM_SECS: Cell<f64> = const { Cell::new(0.0) };
     /// Accumulated active browser rAF frame count in the docs viewer.
     pub(crate) static WEB_DOCS_RAF_ACCUM_FRAMES: Cell<u32> = const { Cell::new(0) };
+    /// Monotonic browser timestamp (`performance.now()` ms) of the last non-idle presented frame in the docs viewer.
+    pub(crate) static WEB_DOCS_LAST_ACTIVE_PRESENT_MS: Cell<f64> = const { Cell::new(0.0) };
 }

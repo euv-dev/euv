@@ -18,4 +18,7 @@ thread_local! {
         });
     /// Reusable contiguous RGBA8 staging buffer for partial dirty-rectangle `CanvasRenderingContext2d::putImageData` blits.
     pub(crate) static WEB_SUBRECT_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    /// Cached frame geometry, opacity, and visibility snapshot deduplicating DOM style writes for the pooled WebView `<iframe>`.
+    pub(crate) static WEB_WEBVIEW_FRAME_CACHE: Cell<Option<WebWebViewFrameCache>> =
+        const { Cell::new(None) };
 }

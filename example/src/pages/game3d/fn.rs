@@ -1,5 +1,105 @@
 use super::*;
 
+/// Mounts a compact, theme-token-driven press-and-hold driving action trigger (`Boost` or `Drift`) safe for both touch and pointer input.
+///
+/// # Arguments
+///
+/// - `&str` - Visible trigger label.
+/// - `&str` - Accessible button description.
+/// - `Signal<bool>` - Reactive held-state signal bound to the simulation input.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted hold-action trigger node.
+fn mount_game3d_hold_trigger(
+    label: &str,
+    a11y: &str,
+    active_sig: Signal<bool>,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let label_text: String = label.to_string();
+    let label_a11y: String = a11y.to_string();
+    let hovered_sig: Signal<bool> = Signal::new(false);
+    let on_enter = move |_: &UiEvent| {
+        let _: bool = hovered_sig.set_if_changed(true);
+    };
+    let on_leave = move |_: &UiEvent| {
+        let _: bool = hovered_sig.set_if_changed(false);
+        let _: bool = active_sig.set_if_changed(false);
+    };
+    let on_down = move |_: &UiEvent| {
+        let _: bool = active_sig.set_if_changed(true);
+    };
+    let on_up = move |_: &UiEvent| {
+        let _: bool = active_sig.set_if_changed(false);
+    };
+    let on_cancel = move |_: &UiEvent| {
+        let _: bool = active_sig.set_if_changed(false);
+    };
+    let trigger_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        let live_p: ThemePalette = live.get_palette();
+        let live_g: ThemeGeometry = live.get_geometry();
+        let is_active: bool = active_sig.get();
+        let surface: SurfaceColors = live_p.interaction_colors(
+            InteractionRole::SecondarySurface,
+            is_active,
+            hovered_sig.get(),
+            is_active,
+        );
+        style! {
+            FlexDirection::Row
+            FlexShrink(0.0)
+            Height(Length::Px(34.0))
+            Padding(Edges::symmetric(0.0, SPACE_MD))
+            JustifyContent::Center
+            AlignItems::Center
+            Radius(live_g.get_radius_md())
+            Background(surface.get_bg())
+            Border::new(live_g.get_border_width(), surface.get_border())
+            CursorIcon::Pointer
+            PointerEvents::Auto
+            StopEventPropagation(true)
+        }
+    };
+    let trigger_text_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        let surface: SurfaceColors = live.get_palette().interaction_colors(
+            InteractionRole::SecondarySurface,
+            active_sig.get(),
+            false,
+            false,
+        );
+        style! {
+            FontSize(12.5)
+            FontWeight::SemiBold
+            TextColor(surface.get_fg())
+            TextOverflow::Clip
+        }
+    };
+    let mut trigger_node: NodeId = NodeId::default();
+    let node: NodeId = view! {
+        row {
+            node_ref: trigger_node
+            bind_style: trigger_style
+            role: A11yRole::Switch
+            a11y_label: label_a11y
+            on_pointer_enter: on_enter
+            on_pointer_leave: on_leave
+            on_pointer_down: on_down
+            on_pointer_up: on_up
+            text {
+                bind_style: trigger_text_style
+                { label_text }
+            }
+        }
+    };
+    let mut ctx: Context = current_context();
+    ctx.on_pointer_cancel(trigger_node, on_cancel);
+    node
+}
+
 /// Mounts the 3D Open-World RT Engine studio with a full-width Cinematic RT viewport, single fullscreen toggle button, and keyboard/screen controls.
 ///
 /// # Arguments
@@ -20,6 +120,11 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let tsr_idx: Signal<usize> = state.get_engine3d_tsr_idx();
     let fs_3d_open: Signal<bool> = state.get_engine3d_fullscreen_open();
     let vehicle_idx: Signal<usize> = state.get_engine3d_vehicle_idx();
+    let touch_boost: Signal<bool> = state.get_engine3d_touch_boost();
+    let touch_drift: Signal<bool> = state.get_engine3d_touch_drift();
+    let speed_sig: Signal<u16> = state.get_engine3d_speed_kmh();
+    let boost_pct_sig: Signal<u8> = state.get_engine3d_boost_pct();
+    let drive_state_sig: Signal<u8> = state.get_engine3d_drive_state();
     let vehicle_options: Vec<String> = vec![
         GAME3D_VEHICLE_AVENTADOR.to_string(),
         GAME3D_VEHICLE_SHELBY.to_string(),
@@ -31,12 +136,31 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             tokens: tokens
         }
     };
+    let boost_btn: NodeId =
+        mount_game3d_hold_trigger(BTN_GAME3D_BOOST, GAME3D_A11Y_BOOST, touch_boost, tokens);
+    let drift_btn: NodeId =
+        mount_game3d_hold_trigger(BTN_GAME3D_DRIFT, GAME3D_A11Y_DRIFT, touch_drift, tokens);
     let vehicle_bar_style: Style = style! {
         FlexDirection::Row
+        FlexWrap::Wrap
         Width(Length::Percent(100.0))
         JustifyContent::SpaceBetween
         AlignItems::Center
         Gap(SPACE_SM)
+    };
+    let vehicle_left_style: Style = style! {
+        FlexDirection::Row
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        AlignItems::Center
+        Gap(SPACE_SM)
+        MinWidth(Length::Px(220.0))
+    };
+    let drive_actions_style: Style = style! {
+        FlexDirection::Row
+        FlexShrink(0.0)
+        AlignItems::Center
+        Gap(SPACE_XS)
     };
     let vehicle_label_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
@@ -57,14 +181,43 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let vehicle_action_bar: NodeId = view! {
         row {
             style: vehicle_bar_style
-            text {
-                bind_style: vehicle_label_style
-                { GAME3D_VEHICLE_LABEL }
+            row {
+                style: vehicle_left_style
+                text {
+                    bind_style: vehicle_label_style
+                    { GAME3D_VEHICLE_LABEL }
+                }
+                column {
+                    style: vehicle_pill_slot_style
+                    { vehicle_pill }
+                }
             }
-            column {
-                style: vehicle_pill_slot_style
-                { vehicle_pill }
+            row {
+                style: drive_actions_style
+                { boost_btn }
+                { drift_btn }
             }
+        }
+    };
+    let telemetry_text = move || -> String {
+        let kmh: u16 = speed_sig.get();
+        let nitro: u8 = boost_pct_sig.get();
+        let mode_str: &str = match drive_state_sig.get() {
+            1 => GAME3D_DRIVE_STATE_BOOST,
+            2 => GAME3D_DRIVE_STATE_DRIFT,
+            3 => GAME3D_DRIVE_STATE_BOOST_DRIFT,
+            _ => GAME3D_DRIVE_STATE_CRUISE,
+        };
+        format!("{kmh} km/h · Nitro {nitro}% · {mode_str}")
+    };
+    let telemetry_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.5)
+            FontWeight::SemiBold
+            FontFamily::Monospace
+            TextColor(live.get_palette().get_foreground())
         }
     };
     let viewport: NodeId = host.mount_viewport(style! {
@@ -160,6 +313,10 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 style: column_style
                 { viewport_frame }
                 { vehicle_action_bar }
+                text {
+                    bind_style: telemetry_style
+                    { telemetry_text }
+                }
                 text {
                     bind_style: hint_style
                     { GAME3D_CONTROLS_HINT }

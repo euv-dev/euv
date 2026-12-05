@@ -218,6 +218,9 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 @property (nonatomic, copy) NSString *activeWebUrl;
 @property (nonatomic, assign) BOOL webSheetOpen;
 @property (nonatomic, assign) NSUInteger webNavGeneration;
+@property (nonatomic, assign) CGRect lastWebContainerFrame;
+@property (nonatomic, assign) CGFloat lastWebContainerAlpha;
+@property (nonatomic, assign) BOOL lastWebContainerVisible;
 @property (nonatomic, assign) NSUInteger idleSettleGeneration;
 @end
 
@@ -443,6 +446,12 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
             }
             if (euv_ios_transition_to_idle_if_settled(strongSelf.handle) != 0) {
                 [strongSelf wakeDisplayLink];
+            } else if (strongSelf.displayLink && strongSelf.displayLink.paused) {
+                if (euv_ios_needs_frame(strongSelf.handle) != 0) {
+                    [strongSelf wakeDisplayLink];
+                } else {
+                    [strongSelf scheduleIdleSettleCheckIfNeeded];
+                }
             }
         }
     );
@@ -1106,6 +1115,13 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
             _maxRenderMs = 0.0;
         }
     }
+    if (presented && _handle && _displayLink && _displayLink.paused) {
+        if (euv_ios_needs_frame(_handle) != 0) {
+            [self wakeDisplayLink];
+        } else {
+            [self scheduleIdleSettleCheckIfNeeded];
+        }
+    }
     return presented;
 }
 
@@ -1260,7 +1276,9 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     }
     [self ensureEmbeddedWebView];
     _webSheetOpen = YES;
-    [self bringSubviewToFront:_webContainerView];
+    if ([self.subviews lastObject] != _webContainerView) {
+        [self bringSubviewToFront:_webContainerView];
+    }
     if (![_activeWebUrl isEqualToString:urlString]) {
         _webNavGeneration += 1;
         _activeWebUrl = [urlString copy];
@@ -1277,21 +1295,53 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 
 - (void)updateEmbeddedWebViewFrameX:(CGFloat)x y:(CGFloat)y width:(CGFloat)w height:(CGFloat)h alpha:(CGFloat)alpha {
     if (!_webSheetOpen || !_webContainerView || !_embeddedWebView) return;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
     if (w < 1.0 || h < 1.0 || alpha <= 0.005) {
+        if (!_lastWebContainerVisible && _lastWebContainerAlpha <= 0.005) {
+            return;
+        }
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
         _webContainerView.hidden = YES;
         _webContainerView.alpha = 0.0;
         _webContainerView.userInteractionEnabled = NO;
-    } else {
+        [CATransaction commit];
+        _lastWebContainerVisible = NO;
+        _lastWebContainerAlpha = 0.0;
+        return;
+    }
+    CGRect targetFrame = CGRectMake(x, y, w, h);
+    BOOL frameSame = _lastWebContainerVisible
+        && fabs(_lastWebContainerFrame.origin.x - x) <= 0.25
+        && fabs(_lastWebContainerFrame.origin.y - y) <= 0.25
+        && fabs(_lastWebContainerFrame.size.width - w) <= 0.25
+        && fabs(_lastWebContainerFrame.size.height - h) <= 0.25;
+    BOOL sizeSame = _lastWebContainerVisible
+        && fabs(_lastWebContainerFrame.size.width - w) <= 0.25
+        && fabs(_lastWebContainerFrame.size.height - h) <= 0.25;
+    BOOL alphaSame = _lastWebContainerVisible && fabs(_lastWebContainerAlpha - alpha) <= 0.005;
+    if (frameSame && alphaSame) {
+        return;
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!_lastWebContainerVisible) {
         _webContainerView.hidden = NO;
-        _webContainerView.frame = CGRectMake(x, y, w, h);
-        _webContainerView.alpha = alpha;
-        _webContainerView.userInteractionEnabled = (alpha >= 0.98);
+    }
+    if (!frameSame) {
+        _webContainerView.frame = targetFrame;
+    }
+    if (!sizeSame) {
         _embeddedWebView.frame = _webContainerView.bounds;
         _webProgressView.frame = CGRectMake(0.0, 0.0, w, 2.5);
     }
+    if (!alphaSame) {
+        _webContainerView.alpha = alpha;
+        _webContainerView.userInteractionEnabled = (alpha >= 0.98);
+    }
     [CATransaction commit];
+    _lastWebContainerFrame = targetFrame;
+    _lastWebContainerAlpha = alpha;
+    _lastWebContainerVisible = YES;
 }
 
 - (void)reloadEmbeddedWebViewFallbackUrl:(NSString *)fallbackUrl {
@@ -1311,13 +1361,21 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     _webSheetOpen = NO;
     _webNavGeneration += 1;
     _activeWebUrl = nil;
+    _lastWebContainerVisible = NO;
+    _lastWebContainerAlpha = 0.0;
+    _lastWebContainerFrame = CGRectZero;
     if (_webProgressView) {
         _webProgressView.hidden = YES;
         _webProgressView.progress = 0.0f;
     }
     if (_embeddedWebView) {
         [_embeddedWebView stopLoading];
-        [_embeddedWebView loadHTMLString:@"" baseURL:nil];
+        NSURL *blankUrl = [NSURL URLWithString:@"about:blank"];
+        if (blankUrl) {
+            [_embeddedWebView loadRequest:[NSURLRequest requestWithURL:blankUrl]];
+        } else {
+            [_embeddedWebView loadHTMLString:@"" baseURL:nil];
+        }
         _embeddedWebView.backgroundColor = [UIColor clearColor];
         _embeddedWebView.scrollView.backgroundColor = [UIColor clearColor];
     }

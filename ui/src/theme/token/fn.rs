@@ -255,3 +255,154 @@ pub fn motion_duration(base_secs: f32) -> f32 {
         base_secs
     }
 }
+
+/// Builds the unified smooth theme surface re-tint transition (`MOTION_STANDARD_SECS`, `MOTION_EASE_ENTER`, zero overshoot).
+///
+/// # Arguments
+///
+/// - `NodeId` - Target visible surface or card container node handle.
+///
+/// # Returns
+///
+/// - `NodeTransition` - Monotonic paint-only composite fade transition respecting Reduced Motion.
+#[must_use]
+pub fn theme_surface_transition(node: NodeId) -> NodeTransition {
+    NodeTransition::fade(
+        node,
+        THEME_TRANSITION_FROM_OPACITY,
+        1.0,
+        motion_duration(MOTION_STANDARD_SECS),
+        false,
+    )
+    .with_easing(MOTION_EASE_ENTER)
+}
+
+/// Builds the unified smooth theme icon or swatch transition (`MOTION_STANDARD_SECS`, `MOTION_EASE_ENTER`, zero overshoot).
+///
+/// # Arguments
+///
+/// - `NodeId` - Target visible icon canvas or color swatch dot node handle.
+///
+/// # Returns
+///
+/// - `NodeTransition` - Monotonic fade + micro-scale transition respecting Reduced Motion.
+#[must_use]
+pub fn theme_icon_transition(node: NodeId) -> NodeTransition {
+    NodeTransition::fade(
+        node,
+        THEME_ICON_FROM_OPACITY,
+        1.0,
+        motion_duration(MOTION_STANDARD_SECS),
+        false,
+    )
+    .with_scale(THEME_ICON_FROM_SCALE, 1.0)
+    .with_easing(MOTION_EASE_ENTER)
+}
+
+/// Builds the unified smooth `EuvSegmented` active pill selection transition (`MOTION_STANDARD_SECS`, `MOTION_EASE_ENTER`, zero overshoot).
+///
+/// # Arguments
+///
+/// - `NodeId` - Newly active segment tab node handle.
+/// - `f32` - Directional horizontal starting offset in logical pixels clamped to `[-SEGMENTED_PILL_SLIDE_OFFSET_PX, SEGMENTED_PILL_SLIDE_OFFSET_PX]`.
+///
+/// # Returns
+///
+/// - `NodeTransition` - Monotonic directional glide + fade + micro-scale transition respecting Reduced Motion.
+#[must_use]
+pub fn segmented_pill_transition(node: NodeId, from_offset_x: f32) -> NodeTransition {
+    let clamped_x: f32 = from_offset_x.clamp(
+        -SEGMENTED_PILL_SLIDE_OFFSET_PX,
+        SEGMENTED_PILL_SLIDE_OFFSET_PX,
+    );
+    NodeTransition::slide_fade(
+        node,
+        Point::new(clamped_x, 0.0),
+        Point::new(0.0, 0.0),
+        SEGMENTED_PILL_FROM_OPACITY,
+        1.0,
+        motion_duration(MOTION_STANDARD_SECS),
+        false,
+    )
+    .with_scale(SEGMENTED_PILL_FROM_SCALE, 1.0)
+    .with_easing(MOTION_EASE_ENTER)
+}
+
+/// Builds the unified smooth dropdown enter transition shared by theme palette selectors (`MOTION_STANDARD_SECS`, `MOTION_EASE_ENTER`).
+///
+/// # Arguments
+///
+/// - `NodeId` - Target dropdown menu panel node handle.
+///
+/// # Returns
+///
+/// - `NodeTransition` - Monotonic downward slide + fade + scale transition respecting Reduced Motion.
+#[must_use]
+pub fn theme_dropdown_enter_transition(node: NodeId) -> NodeTransition {
+    NodeTransition::slide_fade(
+        node,
+        Point::new(0.0, -THEME_DROPDOWN_SLIDE_OFFSET_Y),
+        Point::new(0.0, 0.0),
+        THEME_DROPDOWN_FROM_OPACITY,
+        1.0,
+        motion_duration(MOTION_STANDARD_SECS),
+        false,
+    )
+    .with_scale(THEME_DROPDOWN_CLOSED_SCALE, 1.0)
+    .with_easing(MOTION_EASE_ENTER)
+}
+
+/// Starts `theme_surface_transition(node)` on `tree` only when `node` is alive and currently visible.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Target surface container node handle.
+pub fn start_theme_surface_transition(tree: &mut SceneTree, node: NodeId) {
+    if tree.is_node_visible(node) {
+        tree.start_transition(theme_surface_transition(node));
+    }
+}
+
+/// Starts `theme_icon_transition(node)` on `tree` only when `node` is alive and currently visible.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Target icon canvas or swatch node handle.
+pub fn start_theme_icon_transition(tree: &mut SceneTree, node: NodeId) {
+    if tree.is_node_visible(node) {
+        tree.start_transition(theme_icon_transition(node));
+    }
+}
+
+/// Starts `theme_dropdown_enter_transition(node)` on `tree` only when `node` is alive and currently visible.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Target dropdown panel node handle.
+pub fn start_theme_dropdown_enter_transition(tree: &mut SceneTree, node: NodeId) {
+    if tree.is_node_visible(node) {
+        tree.start_transition(theme_dropdown_enter_transition(node));
+    }
+}
+
+/// Cancels any active theme transition on `node` and restores full opacity and identity transform.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Target node handle.
+pub fn cancel_theme_transition(tree: &mut SceneTree, node: NodeId) {
+    tree.cancel_node_transitions(node);
+    if let Some(target) = tree.get_node_mut(node) {
+        let paint: &mut PaintStyle = target.get_mut_style().get_mut_paint();
+        if (paint.get_opacity() - 1.0).abs() > f32::EPSILON
+            || paint.get_transform() != Transform2D::default()
+        {
+            let _: &mut PaintStyle = paint.set_opacity(1.0).set_transform(Transform2D::default());
+            tree.mark_dirty(node, DIRTY_COMPOSITE);
+        }
+    }
+}

@@ -252,6 +252,7 @@ struct BlurUniforms {
     texel_size: vec2<f32>,
     blur_offset: f32,
     pass_mode: u32,
+    clip_uv: vec4<f32>,
 };
 struct BlurVertexOut {
     @builtin(position) pos: vec4<f32>,
@@ -260,6 +261,13 @@ struct BlurVertexOut {
 @group(0) @binding(0) var<uniform> u_blur: BlurUniforms;
 @group(0) @binding(1) var u_blur_sampler: sampler;
 @group(0) @binding(2) var u_blur_src: texture_2d<f32>;
+fn blur_clip_bounds() -> vec4<f32> {
+    let half_px = u_blur.texel_size * 0.5;
+    let has_clip = u_blur.clip_uv.z > u_blur.clip_uv.x && u_blur.clip_uv.w > u_blur.clip_uv.y;
+    let lo = select(half_px, clamp(u_blur.clip_uv.xy + half_px, vec2<f32>(0.0), vec2<f32>(1.0)), has_clip);
+    let hi = select(vec2<f32>(1.0) - half_px, clamp(u_blur.clip_uv.zw - half_px, lo, vec2<f32>(1.0)), has_clip);
+    return vec4<f32>(lo, hi);
+}
 @vertex
 fn vs_blur(@builtin(vertex_index) vid: u32) -> BlurVertexOut {
     var verts = array<vec2<f32>, 3>(
@@ -275,25 +283,34 @@ fn vs_blur(@builtin(vertex_index) vid: u32) -> BlurVertexOut {
 }
 @fragment
 fn fs_blur_downsample(in: BlurVertexOut) -> @location(0) vec4<f32> {
+    let cb = blur_clip_bounds();
+    let lo = cb.xy;
+    let hi = cb.zw;
     let half_px = u_blur.texel_size * max(u_blur.blur_offset, 0.5);
-    var sum = textureSample(u_blur_src, u_blur_sampler, in.uv) * 4.0;
-    sum += textureSample(u_blur_src, u_blur_sampler, in.uv - half_px);
-    sum += textureSample(u_blur_src, u_blur_sampler, in.uv + half_px);
-    sum += textureSample(u_blur_src, u_blur_sampler, in.uv + vec2<f32>(half_px.x, -half_px.y));
-    sum += textureSample(u_blur_src, u_blur_sampler, in.uv - vec2<f32>(half_px.x, -half_px.y));
+    var sum = textureSample(u_blur_src, u_blur_sampler, clamp(in.uv, lo, hi)) * 4.0;
+    sum += textureSample(u_blur_src, u_blur_sampler, clamp(in.uv - half_px, lo, hi));
+    sum += textureSample(u_blur_src, u_blur_sampler, clamp(in.uv + half_px, lo, hi));
+    sum += textureSample(u_blur_src, u_blur_sampler, clamp(in.uv + vec2<f32>(half_px.x, -half_px.y), lo, hi));
+    sum += textureSample(u_blur_src, u_blur_sampler, clamp(in.uv - vec2<f32>(half_px.x, -half_px.y), lo, hi));
     return sum * 0.125;
 }
 @fragment
 fn fs_blur_upsample(in: BlurVertexOut) -> @location(0) vec4<f32> {
+    if (u_blur.pass_mode == 2u) {
+        return textureSample(u_blur_src, u_blur_sampler, in.uv);
+    }
+    let cb = blur_clip_bounds();
+    let lo = cb.xy;
+    let hi = cb.zw;
     let hp = u_blur.texel_size * max(u_blur.blur_offset, 0.5);
-    var sum = textureSample(u_blur_src, u_blur_sampler, in.uv + vec2<f32>(-hp.x * 2.0, 0.0));
-    sum += textureSample(u_blur_src, u_blur_sampler, in.uv + vec2<f32>(-hp.x, hp.y)) * 2.0;
-    sum += textureSample(u_blur_src, u_blur_sampler, in.uv + vec2<f32>(0.0, hp.y * 2.0));
-    sum += textureSample(u_blur_src, u_blur_sampler, in.uv + vec2<f32>(hp.x, hp.y)) * 2.0;
-    sum += textureSample(u_blur_src, u_blur_sampler, in.uv + vec2<f32>(hp.x * 2.0, 0.0));
-    sum += textureSample(u_blur_src, u_blur_sampler, in.uv + vec2<f32>(hp.x, -hp.y)) * 2.0;
-    sum += textureSample(u_blur_src, u_blur_sampler, in.uv + vec2<f32>(0.0, -hp.y * 2.0));
-    sum += textureSample(u_blur_src, u_blur_sampler, in.uv + vec2<f32>(-hp.x, -hp.y)) * 2.0;
+    var sum = textureSample(u_blur_src, u_blur_sampler, clamp(in.uv + vec2<f32>(-hp.x * 2.0, 0.0), lo, hi));
+    sum += textureSample(u_blur_src, u_blur_sampler, clamp(in.uv + vec2<f32>(-hp.x, hp.y), lo, hi)) * 2.0;
+    sum += textureSample(u_blur_src, u_blur_sampler, clamp(in.uv + vec2<f32>(0.0, hp.y * 2.0), lo, hi));
+    sum += textureSample(u_blur_src, u_blur_sampler, clamp(in.uv + vec2<f32>(hp.x, hp.y), lo, hi)) * 2.0;
+    sum += textureSample(u_blur_src, u_blur_sampler, clamp(in.uv + vec2<f32>(hp.x * 2.0, 0.0), lo, hi));
+    sum += textureSample(u_blur_src, u_blur_sampler, clamp(in.uv + vec2<f32>(hp.x, -hp.y), lo, hi)) * 2.0;
+    sum += textureSample(u_blur_src, u_blur_sampler, clamp(in.uv + vec2<f32>(0.0, -hp.y * 2.0), lo, hi));
+    sum += textureSample(u_blur_src, u_blur_sampler, clamp(in.uv + vec2<f32>(-hp.x, -hp.y), lo, hi)) * 2.0;
     return sum * (1.0 / 12.0);
 }
 "#;
@@ -558,11 +575,19 @@ struct BlurUniforms {
     float2 texel_size;
     float blur_offset;
     uint pass_mode;
+    float4 clip_uv;
 };
 struct BlurOut {
     float4 position [[position]];
     float2 uv;
 };
+static inline float4 euv_blur_clip_bounds(constant BlurUniforms& u_blur) {
+    float2 half_px = u_blur.texel_size * 0.5f;
+    bool has_clip = u_blur.clip_uv.z > u_blur.clip_uv.x && u_blur.clip_uv.w > u_blur.clip_uv.y;
+    float2 lo = has_clip ? clamp(u_blur.clip_uv.xy + half_px, float2(0.0f), float2(1.0f)) : half_px;
+    float2 hi = has_clip ? clamp(u_blur.clip_uv.zw - half_px, lo, float2(1.0f)) : (float2(1.0f) - half_px);
+    return float4(lo, hi);
+}
 vertex BlurOut euv_blur_vertex(uint vid [[vertex_id]]) {
     float2 verts[3] = {
         float2(-1.0f, -1.0f),
@@ -581,12 +606,15 @@ fragment float4 euv_blur_downsample(
     texture2d<float> src_tex [[texture(0)]]
 ) {
     constexpr sampler s(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
+    float4 cb = euv_blur_clip_bounds(u_blur);
+    float2 lo = cb.xy;
+    float2 hi = cb.zw;
     float2 hp = u_blur.texel_size * max(u_blur.blur_offset, 0.5f);
-    float4 sum = src_tex.sample(s, in.uv) * 4.0f;
-    sum += src_tex.sample(s, in.uv - hp);
-    sum += src_tex.sample(s, in.uv + hp);
-    sum += src_tex.sample(s, in.uv + float2(hp.x, -hp.y));
-    sum += src_tex.sample(s, in.uv - float2(hp.x, -hp.y));
+    float4 sum = src_tex.sample(s, clamp(in.uv, lo, hi)) * 4.0f;
+    sum += src_tex.sample(s, clamp(in.uv - hp, lo, hi));
+    sum += src_tex.sample(s, clamp(in.uv + hp, lo, hi));
+    sum += src_tex.sample(s, clamp(in.uv + float2(hp.x, -hp.y), lo, hi));
+    sum += src_tex.sample(s, clamp(in.uv - float2(hp.x, -hp.y), lo, hi));
     return sum * 0.125f;
 }
 fragment float4 euv_blur_upsample(
@@ -595,15 +623,21 @@ fragment float4 euv_blur_upsample(
     texture2d<float> src_tex [[texture(0)]]
 ) {
     constexpr sampler s(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
+    if (u_blur.pass_mode == 2u) {
+        return src_tex.sample(s, in.uv);
+    }
+    float4 cb = euv_blur_clip_bounds(u_blur);
+    float2 lo = cb.xy;
+    float2 hi = cb.zw;
     float2 hp = u_blur.texel_size * max(u_blur.blur_offset, 0.5f);
-    float4 sum = src_tex.sample(s, in.uv + float2(-hp.x * 2.0f, 0.0f));
-    sum += src_tex.sample(s, in.uv + float2(-hp.x, hp.y)) * 2.0f;
-    sum += src_tex.sample(s, in.uv + float2(0.0f, hp.y * 2.0f));
-    sum += src_tex.sample(s, in.uv + float2(hp.x, hp.y)) * 2.0f;
-    sum += src_tex.sample(s, in.uv + float2(hp.x * 2.0f, 0.0f));
-    sum += src_tex.sample(s, in.uv + float2(hp.x, -hp.y)) * 2.0f;
-    sum += src_tex.sample(s, in.uv + float2(0.0f, -hp.y * 2.0f));
-    sum += src_tex.sample(s, in.uv + float2(-hp.x, -hp.y)) * 2.0f;
+    float4 sum = src_tex.sample(s, clamp(in.uv + float2(-hp.x * 2.0f, 0.0f), lo, hi));
+    sum += src_tex.sample(s, clamp(in.uv + float2(-hp.x, hp.y), lo, hi)) * 2.0f;
+    sum += src_tex.sample(s, clamp(in.uv + float2(0.0f, hp.y * 2.0f), lo, hi));
+    sum += src_tex.sample(s, clamp(in.uv + float2(hp.x, hp.y), lo, hi)) * 2.0f;
+    sum += src_tex.sample(s, clamp(in.uv + float2(hp.x * 2.0f, 0.0f), lo, hi));
+    sum += src_tex.sample(s, clamp(in.uv + float2(hp.x, -hp.y), lo, hi)) * 2.0f;
+    sum += src_tex.sample(s, clamp(in.uv + float2(0.0f, -hp.y * 2.0f), lo, hi));
+    sum += src_tex.sample(s, clamp(in.uv + float2(-hp.x, -hp.y), lo, hi)) * 2.0f;
     return sum * (1.0f / 12.0f);
 }
 "#;
@@ -885,27 +919,36 @@ uniform sampler2D u_blur_tex;
 uniform vec2 u_texel_size;
 uniform float u_blur_offset;
 uniform int u_blur_pass_mode;
+uniform vec4 u_clip_uv;
 in vec2 v_uv;
 out vec4 frag_color;
 void main() {
+    if (u_blur_pass_mode == 2) {
+        frag_color = texture(u_blur_tex, v_uv);
+        return;
+    }
+    vec2 half_px = u_texel_size * 0.5;
+    bool has_clip = (u_clip_uv.z > u_clip_uv.x) && (u_clip_uv.w > u_clip_uv.y);
+    vec2 lo = has_clip ? clamp(u_clip_uv.xy + half_px, vec2(0.0), vec2(1.0)) : half_px;
+    vec2 hi = has_clip ? clamp(u_clip_uv.zw - half_px, lo, vec2(1.0)) : (vec2(1.0) - half_px);
     vec2 hp = u_texel_size * max(u_blur_offset, 0.5);
     if (u_blur_pass_mode == 0) {
-        vec4 sum = texture(u_blur_tex, v_uv) * 4.0;
-        sum += texture(u_blur_tex, v_uv - hp);
-        sum += texture(u_blur_tex, v_uv + hp);
-        sum += texture(u_blur_tex, v_uv + vec2(hp.x, -hp.y));
-        sum += texture(u_blur_tex, v_uv - vec2(hp.x, -hp.y));
+        vec4 sum = texture(u_blur_tex, clamp(v_uv, lo, hi)) * 4.0;
+        sum += texture(u_blur_tex, clamp(v_uv - hp, lo, hi));
+        sum += texture(u_blur_tex, clamp(v_uv + hp, lo, hi));
+        sum += texture(u_blur_tex, clamp(v_uv + vec2(hp.x, -hp.y), lo, hi));
+        sum += texture(u_blur_tex, clamp(v_uv - vec2(hp.x, -hp.y), lo, hi));
         frag_color = sum * 0.125;
         return;
     }
-    vec4 sum = texture(u_blur_tex, v_uv + vec2(-hp.x * 2.0, 0.0));
-    sum += texture(u_blur_tex, v_uv + vec2(-hp.x, hp.y)) * 2.0;
-    sum += texture(u_blur_tex, v_uv + vec2(0.0, hp.y * 2.0));
-    sum += texture(u_blur_tex, v_uv + vec2(hp.x, hp.y)) * 2.0;
-    sum += texture(u_blur_tex, v_uv + vec2(hp.x * 2.0, 0.0));
-    sum += texture(u_blur_tex, v_uv + vec2(hp.x, -hp.y)) * 2.0;
-    sum += texture(u_blur_tex, v_uv + vec2(0.0, -hp.y * 2.0));
-    sum += texture(u_blur_tex, v_uv + vec2(-hp.x, -hp.y)) * 2.0;
+    vec4 sum = texture(u_blur_tex, clamp(v_uv + vec2(-hp.x * 2.0, 0.0), lo, hi));
+    sum += texture(u_blur_tex, clamp(v_uv + vec2(-hp.x, hp.y), lo, hi)) * 2.0;
+    sum += texture(u_blur_tex, clamp(v_uv + vec2(0.0, hp.y * 2.0), lo, hi));
+    sum += texture(u_blur_tex, clamp(v_uv + vec2(hp.x, hp.y), lo, hi)) * 2.0;
+    sum += texture(u_blur_tex, clamp(v_uv + vec2(hp.x * 2.0, 0.0), lo, hi));
+    sum += texture(u_blur_tex, clamp(v_uv + vec2(hp.x, -hp.y), lo, hi)) * 2.0;
+    sum += texture(u_blur_tex, clamp(v_uv + vec2(0.0, -hp.y * 2.0), lo, hi));
+    sum += texture(u_blur_tex, clamp(v_uv + vec2(-hp.x, -hp.y), lo, hi)) * 2.0;
     frag_color = sum * (1.0 / 12.0);
 }
 "#;
@@ -1173,6 +1216,7 @@ cbuffer BlurUniforms : register(b0) {
     float2 texel_size;
     float blur_offset;
     uint pass_mode;
+    float4 clip_uv;
 };
 Texture2D<float4> SrcTex : register(t0);
 SamplerState LinearSampler : register(s0);
@@ -1180,6 +1224,13 @@ struct BlurPSInput {
     float4 pos : SV_POSITION;
     float2 uv : TEXCOORD0;
 };
+float4 BlurClipBounds() {
+    float2 half_px = texel_size * 0.5;
+    bool has_clip = (clip_uv.z > clip_uv.x) && (clip_uv.w > clip_uv.y);
+    float2 lo = has_clip ? clamp(clip_uv.xy + half_px, float2(0.0, 0.0), float2(1.0, 1.0)) : half_px;
+    float2 hi = has_clip ? clamp(clip_uv.zw - half_px, lo, float2(1.0, 1.0)) : (float2(1.0, 1.0) - half_px);
+    return float4(lo, hi);
+}
 BlurPSInput VSBlur(uint vid : SV_VertexID) {
     static const float2 verts[3] = {
         float2(-1.0, -1.0),
@@ -1193,24 +1244,33 @@ BlurPSInput VSBlur(uint vid : SV_VertexID) {
     return o;
 }
 float4 PSBlurDownsample(BlurPSInput input) : SV_TARGET {
+    float4 cb = BlurClipBounds();
+    float2 lo = cb.xy;
+    float2 hi = cb.zw;
     float2 hp = texel_size * max(blur_offset, 0.5);
-    float4 sum = SrcTex.Sample(LinearSampler, input.uv) * 4.0;
-    sum += SrcTex.Sample(LinearSampler, input.uv - hp);
-    sum += SrcTex.Sample(LinearSampler, input.uv + hp);
-    sum += SrcTex.Sample(LinearSampler, input.uv + float2(hp.x, -hp.y));
-    sum += SrcTex.Sample(LinearSampler, input.uv - float2(hp.x, -hp.y));
+    float4 sum = SrcTex.Sample(LinearSampler, clamp(input.uv, lo, hi)) * 4.0;
+    sum += SrcTex.Sample(LinearSampler, clamp(input.uv - hp, lo, hi));
+    sum += SrcTex.Sample(LinearSampler, clamp(input.uv + hp, lo, hi));
+    sum += SrcTex.Sample(LinearSampler, clamp(input.uv + float2(hp.x, -hp.y), lo, hi));
+    sum += SrcTex.Sample(LinearSampler, clamp(input.uv - float2(hp.x, -hp.y), lo, hi));
     return sum * 0.125;
 }
 float4 PSBlurUpsample(BlurPSInput input) : SV_TARGET {
+    if (pass_mode == 2u) {
+        return SrcTex.Sample(LinearSampler, input.uv);
+    }
+    float4 cb = BlurClipBounds();
+    float2 lo = cb.xy;
+    float2 hi = cb.zw;
     float2 hp = texel_size * max(blur_offset, 0.5);
-    float4 sum = SrcTex.Sample(LinearSampler, input.uv + float2(-hp.x * 2.0, 0.0));
-    sum += SrcTex.Sample(LinearSampler, input.uv + float2(-hp.x, hp.y)) * 2.0;
-    sum += SrcTex.Sample(LinearSampler, input.uv + float2(0.0, hp.y * 2.0));
-    sum += SrcTex.Sample(LinearSampler, input.uv + float2(hp.x, hp.y)) * 2.0;
-    sum += SrcTex.Sample(LinearSampler, input.uv + float2(hp.x * 2.0, 0.0));
-    sum += SrcTex.Sample(LinearSampler, input.uv + float2(hp.x, -hp.y)) * 2.0;
-    sum += SrcTex.Sample(LinearSampler, input.uv + float2(0.0, -hp.y * 2.0));
-    sum += SrcTex.Sample(LinearSampler, input.uv + float2(-hp.x, -hp.y)) * 2.0;
+    float4 sum = SrcTex.Sample(LinearSampler, clamp(input.uv + float2(-hp.x * 2.0, 0.0), lo, hi));
+    sum += SrcTex.Sample(LinearSampler, clamp(input.uv + float2(-hp.x, hp.y), lo, hi)) * 2.0;
+    sum += SrcTex.Sample(LinearSampler, clamp(input.uv + float2(0.0, hp.y * 2.0), lo, hi));
+    sum += SrcTex.Sample(LinearSampler, clamp(input.uv + float2(hp.x, hp.y), lo, hi)) * 2.0;
+    sum += SrcTex.Sample(LinearSampler, clamp(input.uv + float2(hp.x * 2.0, 0.0), lo, hi));
+    sum += SrcTex.Sample(LinearSampler, clamp(input.uv + float2(hp.x, -hp.y), lo, hi)) * 2.0;
+    sum += SrcTex.Sample(LinearSampler, clamp(input.uv + float2(0.0, -hp.y * 2.0), lo, hi));
+    sum += SrcTex.Sample(LinearSampler, clamp(input.uv + float2(-hp.x, -hp.y), lo, hi)) * 2.0;
     return sum * (1.0 / 12.0);
 }
 "#;
@@ -1226,3 +1286,55 @@ pub const GPU_PRIMITIVE_INSTANCE_BYTES: usize = 64;
 
 /// Exact packed byte stride of one `#[repr(C)]` `GpuLayerUniform` (`16` bytes).
 pub const GPU_LAYER_UNIFORM_BYTES: usize = 16;
+
+/// Exact packed byte stride of one `#[repr(C)]` `GpuBlurUniforms` (`32` bytes).
+pub const GPU_BLUR_UNIFORMS_BYTES: usize = 32;
+
+/// Dual-Kawase blur shader pass mode selecting the half-resolution downsample filter.
+pub const GPU_BLUR_PASS_MODE_DOWN: u32 = 0;
+
+/// Dual-Kawase blur shader pass mode selecting the full-resolution upsample filter.
+pub const GPU_BLUR_PASS_MODE_UP: u32 = 1;
+
+/// Dual-Kawase blur shader pass mode selecting exact 1:1 opaque offscreen-to-swapchain copy.
+pub const GPU_BLUR_PASS_MODE_COPY: u32 = 2;
+
+/// Null-terminated GLSL ES 3.0 uniform name binding the blur source sampler.
+#[cfg(target_os = "linux")]
+pub(crate) const GPU_BLUR_UNIFORM_TEX_CSTR: &[u8] = b"u_blur_tex\0";
+
+/// Null-terminated GLSL ES 3.0 uniform name carrying source texel dimensions.
+#[cfg(target_os = "linux")]
+pub(crate) const GPU_BLUR_UNIFORM_TEXEL_CSTR: &[u8] = b"u_texel_size\0";
+
+/// Null-terminated GLSL ES 3.0 uniform name carrying Dual-Kawase tap radius.
+#[cfg(target_os = "linux")]
+pub(crate) const GPU_BLUR_UNIFORM_OFFSET_CSTR: &[u8] = b"u_blur_offset\0";
+
+/// Null-terminated GLSL ES 3.0 uniform name selecting downsample, upsample, or copy pass.
+#[cfg(target_os = "linux")]
+pub(crate) const GPU_BLUR_UNIFORM_MODE_CSTR: &[u8] = b"u_blur_pass_mode\0";
+
+/// Null-terminated GLSL ES 3.0 uniform name carrying normalized active clip UV bounds.
+#[cfg(target_os = "linux")]
+pub(crate) const GPU_BLUR_UNIFORM_CLIP_UV_CSTR: &[u8] = b"u_clip_uv\0";
+
+/// GLSL ES 3.0 / WebGL 2 uniform name carrying normalized active clip UV bounds.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const GPU_BLUR_UNIFORM_CLIP_UV_STR: &str = "u_clip_uv";
+
+/// Null-terminated dynamic GLES symbol name for `glUniform1f`.
+#[cfg(target_os = "linux")]
+pub(crate) const GPU_GL_SYM_UNIFORM1F: &str = "glUniform1f\0";
+
+/// Null-terminated HLSL entry point for `HLSL_BACKDROP_BLUR_SHADER` vertex shader.
+#[cfg(target_os = "windows")]
+pub(crate) const GPU_HLSL_ENTRY_BLUR_VS: &str = "VSBlur\0";
+
+/// Null-terminated HLSL entry point for `HLSL_BACKDROP_BLUR_SHADER` downsample pixel shader.
+#[cfg(target_os = "windows")]
+pub(crate) const GPU_HLSL_ENTRY_BLUR_DOWN_PS: &str = "PSBlurDownsample\0";
+
+/// Null-terminated HLSL entry point for `HLSL_BACKDROP_BLUR_SHADER` upsample/copy pixel shader.
+#[cfg(target_os = "windows")]
+pub(crate) const GPU_HLSL_ENTRY_BLUR_UP_PS: &str = "PSBlurUpsample\0";

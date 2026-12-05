@@ -66,6 +66,12 @@ public final class EuvActivity extends Activity {
     private WebView embeddedWebView;
     private String activeWebUrl = null;
     private boolean webSheetOpen = false;
+    private int lastWebWidthPx = -1;
+    private int lastWebHeightPx = -1;
+    private float lastWebTx = Float.NaN;
+    private float lastWebTy = Float.NaN;
+    private float lastWebAlpha = -1.0f;
+    private boolean lastWebVisible = false;
     private long sessionGen = 0L;
     private volatile boolean activityDestroyed = false;
     private Object backInvokedCallback = null;
@@ -607,7 +613,9 @@ public final class EuvActivity extends Activity {
             embeddedWebView = wv;
         }
         webSheetOpen = true;
-        embeddedWebView.bringToFront();
+        if (rootContainer.indexOfChild(embeddedWebView) != rootContainer.getChildCount() - 1) {
+            embeddedWebView.bringToFront();
+        }
         if (!url.equals(activeWebUrl)) {
             activeWebUrl = url;
             embeddedWebView.setBackgroundColor(Color.TRANSPARENT);
@@ -620,21 +628,50 @@ public final class EuvActivity extends Activity {
             return;
         }
         if (wDp < 1.0f || hDp < 1.0f || alpha <= 0.005f) {
+            if (!lastWebVisible && lastWebAlpha == 0.0f) {
+                return;
+            }
             embeddedWebView.setVisibility(View.GONE);
             embeddedWebView.setAlpha(0.0f);
+            lastWebVisible = false;
+            lastWebAlpha = 0.0f;
             return;
         }
         float density = getResources().getDisplayMetrics().density;
         int wPx = Math.max(1, Math.round(wDp * density));
         int hPx = Math.max(1, Math.round(hDp * density));
+        float tx = xDp * density;
+        float ty = yDp * density;
+        if (lastWebVisible
+            && lastWebWidthPx == wPx
+            && lastWebHeightPx == hPx
+            && !Float.isNaN(lastWebTx) && Math.abs(lastWebTx - tx) <= 0.25f
+            && !Float.isNaN(lastWebTy) && Math.abs(lastWebTy - ty) <= 0.25f
+            && Math.abs(lastWebAlpha - alpha) <= 0.005f) {
+            return;
+        }
         ViewGroup.LayoutParams lp = embeddedWebView.getLayoutParams();
         if (lp == null || lp.width != wPx || lp.height != hPx) {
             embeddedWebView.setLayoutParams(new FrameLayout.LayoutParams(wPx, hPx));
         }
-        embeddedWebView.setTranslationX(xDp * density);
-        embeddedWebView.setTranslationY(yDp * density);
-        embeddedWebView.setAlpha(alpha);
-        embeddedWebView.setVisibility(View.VISIBLE);
+        lastWebWidthPx = wPx;
+        lastWebHeightPx = hPx;
+        if (Float.isNaN(lastWebTx) || Math.abs(lastWebTx - tx) > 0.25f) {
+            embeddedWebView.setTranslationX(tx);
+            lastWebTx = tx;
+        }
+        if (Float.isNaN(lastWebTy) || Math.abs(lastWebTy - ty) > 0.25f) {
+            embeddedWebView.setTranslationY(ty);
+            lastWebTy = ty;
+        }
+        if (Math.abs(lastWebAlpha - alpha) > 0.005f) {
+            embeddedWebView.setAlpha(alpha);
+            lastWebAlpha = alpha;
+        }
+        if (!lastWebVisible) {
+            embeddedWebView.setVisibility(View.VISIBLE);
+            lastWebVisible = true;
+        }
     }
 
     public void reloadEmbeddedWebView(String fallbackUrl) {
@@ -653,6 +690,10 @@ public final class EuvActivity extends Activity {
     public void closeEmbeddedWebView() {
         webSheetOpen = false;
         activeWebUrl = null;
+        lastWebVisible = false;
+        lastWebAlpha = 0.0f;
+        lastWebTx = Float.NaN;
+        lastWebTy = Float.NaN;
         if (embeddedWebView != null) {
             embeddedWebView.stopLoading();
             embeddedWebView.loadUrl("about:blank");
@@ -921,14 +962,26 @@ public final class EuvActivity extends Activity {
             }
         };
 
-        private final Runnable idleSettleRunnable = () -> {
+        private final Runnable idleSettleRunnable = this::runIdleSettleOnRenderThread;
+
+        private void runIdleSettleOnRenderThread() {
             if (!running || destroyed || !activityResumed || !surfaceReady || handle == 0) {
                 return;
             }
             if (EuvNativeBridge.nativeTransitionToIdleIfSettled(handle) != 0) {
                 scheduleNextFrameOnRenderThread(false);
+            } else if (!pumpActive && !choreographerArmed) {
+                if (EuvNativeBridge.nativeNeedsFrame(handle) != 0) {
+                    scheduleNextFrameOnRenderThread(false);
+                } else {
+                    int nextSettleMs = EuvNativeBridge.nativeIdleSettleDelayMs(handle);
+                    if (nextSettleMs > 0) {
+                        renderHandler.removeCallbacks(idleSettleRunnable);
+                        renderHandler.postDelayed(idleSettleRunnable, nextSettleMs);
+                    }
+                }
             }
-        };
+        }
 
         private void scheduleNextFrameOnRenderThread(boolean forcePresent) {
             renderHandler.removeCallbacks(idleSettleRunnable);

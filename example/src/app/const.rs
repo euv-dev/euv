@@ -359,6 +359,9 @@ pub(crate) const WEB_RAF_MAX_MEASURE_DT_SECS: f64 = 1.0;
 /// Minimum sampling window duration in seconds before updating reported browser refresh cadence.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_RAF_SAMPLE_WINDOW_SECS: f64 = 0.35;
+/// Static settle duration in milliseconds before the WebAssembly navbar FPS pill transitions to `Idle`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IDLE_SETTLE_MS: f64 = 350.0;
 /// Minimum frame sample count required before updating reported browser refresh cadence.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_RAF_MIN_SAMPLE_FRAMES: u32 = 4;

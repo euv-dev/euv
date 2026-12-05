@@ -1689,8 +1689,12 @@ pub fn package_zero_js_web_bundle(out_dir: &Path, title: &str) -> io::Result<Pat
     html.push_str(&safe_title);
     html.push_str(WEB_HTML_LOADER_CLOSE_SCRIPT_OPEN);
     html.push_str(&cleaned_loader);
+    let wasm_bytes: u64 = fs::metadata(out_dir.join(&wasm_file))?.len();
+    let wasm_bytes_str: String = wasm_bytes.to_string();
     html.push_str(WEB_HTML_BOOT_PREFIX);
     html.push_str(&wasm_file);
+    html.push_str(WEB_HTML_BOOT_BYTES_PREFIX);
+    html.push_str(&wasm_bytes_str);
     html.push_str(WEB_HTML_BOOT_MID);
     html.push_str(&wasm_file);
     html.push_str(WEB_HTML_BOOT_SUFFIX);

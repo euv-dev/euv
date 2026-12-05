@@ -362,6 +362,7 @@ pub(crate) fn linux_egl_gles_syms() -> &'static LinuxEglGlesSyms {
                 gl_use_program: linux_dlsym(gles, SYM_GL_USE_PROGRAM) as usize,
                 gl_get_uniform_location: linux_dlsym(gles, SYM_GL_GET_UNIFORM_LOCATION) as usize,
                 gl_uniform1i: linux_dlsym(gles, SYM_GL_UNIFORM1I) as usize,
+                gl_uniform1f: linux_dlsym(gles, GPU_GL_SYM_UNIFORM1F) as usize,
                 gl_uniform2f: linux_dlsym(gles, SYM_GL_UNIFORM2F) as usize,
                 gl_gen_vertex_arrays: linux_dlsym(gles, SYM_GL_GEN_VERTEX_ARRAYS) as usize,
                 gl_bind_vertex_array: linux_dlsym(gles, SYM_GL_BIND_VERTEX_ARRAY) as usize,
@@ -885,6 +886,7 @@ pub(crate) fn linux_egl_create_surface(
             is_wayland,
             max_tex_dim: 4096,
             scene: None,
+            blur: None,
             scratch_prims: Vec::new(),
             scratch_ranges: Vec::new(),
             vsync_pending: Box::new(AtomicBool::new(false)),
@@ -1286,13 +1288,33 @@ pub(crate) fn linux_egl_present_batch(
         let gl_clear_color: unsafe extern "C" fn(f32, f32, f32, f32) =
             transmute(syms.get_gl_clear_color() as *const c_void);
         let gl_clear: unsafe extern "C" fn(u32) = transmute(syms.get_gl_clear() as *const c_void);
+        let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
+        let total_prims: usize = prims.len();
+        let frame_has_blur: bool = prims.iter().any(|prim_item: &GpuPrimitiveInstance| {
+            prim_item.prim_kind() == PrimKind::BackdropBlur
+        });
+        let use_blur_fbo: bool = if frame_has_blur {
+            let LinuxEglGlesSurface { blur, .. } = surface;
+            linux_gles_ensure_blur_pipeline(syms, blur, vw, vh)
+        } else {
+            false
+        };
+        let target_fbo: u32 = if use_blur_fbo {
+            let LinuxEglGlesSurface { blur, .. } = surface;
+            blur.as_ref().map_or(0, LinuxEglBlurPipeline::get_scene_fbo)
+        } else {
+            0
+        };
+        if syms.get_gl_bind_framebuffer() != 0 {
+            let bind_fbo: unsafe extern "C" fn(u32, u32) =
+                transmute(syms.get_gl_bind_framebuffer() as *const c_void);
+            bind_fbo(LINUX_GL_FRAMEBUFFER, target_fbo);
+        }
         gl_viewport(0, 0, vw as i32, vh as i32);
         gl_disable(LINUX_GL_SCISSOR_TEST);
         let clear: [f32; 4] = batch.get_clear_rgba();
         gl_clear_color(clear[0], clear[1], clear[2], clear[3]);
         gl_clear(LINUX_GL_COLOR_BUFFER_BIT);
-        let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
-        let total_prims: usize = prims.len();
         let byte_len: usize = total_prims.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
         if byte_len > 0 {
             let bind_buf: unsafe extern "C" fn(u32, u32) =
@@ -1330,6 +1352,13 @@ pub(crate) fn linux_egl_present_batch(
                 transmute(syms.get_gl_scissor() as *const c_void);
             let draw_instanced: unsafe extern "C" fn(u32, i32, i32, i32) =
                 transmute(syms.get_gl_draw_arrays_instanced() as *const c_void);
+            let ui_prog: u32 = surface.get_program();
+            let ui_vao: u32 = surface.get_vao();
+            let viewport_loc: i32 = surface.get_viewport_loc();
+            let scroll_loc: i32 = surface.get_scroll_loc();
+            let inst_vbo: u32 = surface.get_instance_vbo();
+            let glyph_r8_tex: u32 = surface.get_glyph_r8_tex();
+            let external_tex: u32 = surface.get_external_tex();
             gl_enable(LINUX_GL_BLEND);
             blend_sep(
                 LINUX_GL_SRC_ALPHA,
@@ -1338,26 +1367,59 @@ pub(crate) fn linux_egl_present_batch(
                 LINUX_GL_ONE_MINUS_SRC_ALPHA,
             );
             gl_enable(LINUX_GL_SCISSOR_TEST);
-            use_program(surface.get_program());
-            if surface.get_viewport_loc() >= 0 {
-                uniform2f(surface.get_viewport_loc(), vw as f32, vh as f32);
+            use_program(ui_prog);
+            if viewport_loc >= 0 {
+                uniform2f(viewport_loc, vw as f32, vh as f32);
             }
             active_tex(LINUX_GL_TEXTURE0);
-            bind_tex(LINUX_GL_TEXTURE_2D, surface.get_glyph_r8_tex());
+            bind_tex(LINUX_GL_TEXTURE_2D, glyph_r8_tex);
             active_tex(LINUX_GL_TEXTURE1);
             bind_tex(LINUX_GL_TEXTURE_2D, surface.get_glyph_rgba8_tex());
             active_tex(LINUX_GL_TEXTURE2);
             bind_tex(LINUX_GL_TEXTURE_2D, surface.get_image_tex());
             active_tex(LINUX_GL_TEXTURE3);
-            bind_tex(LINUX_GL_TEXTURE_2D, surface.get_external_tex());
-            bind_vao(surface.get_vao());
+            bind_tex(LINUX_GL_TEXTURE_2D, external_tex);
+            bind_vao(ui_vao);
+            let LinuxEglGlesSurface { blur, .. } = surface;
             for range in batch.get_draw_ranges().iter() {
                 let base_inst: usize = range.get_base_instance() as usize;
                 let count: usize = range.get_instance_count() as usize;
                 if count == 0 || base_inst >= total_prims {
                     continue;
                 }
+                if range.get_scissor_w() == 0 || range.get_scissor_h() == 0 {
+                    continue;
+                }
                 let draw_count: usize = count.min(total_prims - base_inst);
+                let range_slice: &[GpuPrimitiveInstance] =
+                    &prims[base_inst..base_inst.saturating_add(draw_count)];
+                let blur_prim_opt: Option<&GpuPrimitiveInstance> = if use_blur_fbo {
+                    range_slice
+                        .iter()
+                        .find(|prim_item: &&GpuPrimitiveInstance| {
+                            prim_item.prim_kind() == PrimKind::BackdropBlur
+                        })
+                } else {
+                    None
+                };
+                if let (Some(blur_prim), Some(blur_pipe)) = (blur_prim_opt, blur.as_ref()) {
+                    linux_gles_run_blur_pass(syms, blur_pipe, blur_prim, ui_vao, vw, vh);
+                    let bind_fbo: unsafe extern "C" fn(u32, u32) =
+                        transmute(syms.get_gl_bind_framebuffer() as *const c_void);
+                    bind_fbo(LINUX_GL_FRAMEBUFFER, blur_pipe.get_scene_fbo());
+                    gl_viewport(0, 0, vw as i32, vh as i32);
+                    gl_enable(LINUX_GL_BLEND);
+                    gl_enable(LINUX_GL_SCISSOR_TEST);
+                    active_tex(LINUX_GL_TEXTURE0);
+                    bind_tex(LINUX_GL_TEXTURE_2D, glyph_r8_tex);
+                    active_tex(LINUX_GL_TEXTURE3);
+                    bind_tex(LINUX_GL_TEXTURE_2D, blur_pipe.get_full_tex());
+                    use_program(ui_prog);
+                    if viewport_loc >= 0 {
+                        uniform2f(viewport_loc, vw as f32, vh as f32);
+                    }
+                    bind_vao(ui_vao);
+                }
                 let sc: [i32; 4] = gles3_scissor_from_top_down(
                     vh,
                     range.get_scissor_x(),
@@ -1365,19 +1427,29 @@ pub(crate) fn linux_egl_present_batch(
                     range.get_scissor_w(),
                     range.get_scissor_h(),
                 );
+                if sc[2] <= 0 || sc[3] <= 0 {
+                    continue;
+                }
                 gl_scissor(sc[0], sc[1], sc[2], sc[3]);
-                if surface.get_scroll_loc() >= 0 {
-                    uniform2f(
-                        surface.get_scroll_loc(),
-                        range.get_scroll_x(),
-                        range.get_scroll_y(),
-                    );
+                if scroll_loc >= 0 {
+                    uniform2f(scroll_loc, range.get_scroll_x(), range.get_scroll_y());
                 }
                 let base_bytes: usize = base_inst.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
-                linux_gles_bind_instance_attribs(syms, surface.get_instance_vbo(), base_bytes);
+                linux_gles_bind_instance_attribs(syms, inst_vbo, base_bytes);
                 draw_instanced(LINUX_GL_TRIANGLES, 0, 6, draw_count as i32);
+                if blur_prim_opt.is_some() {
+                    active_tex(LINUX_GL_TEXTURE3);
+                    bind_tex(LINUX_GL_TEXTURE_2D, external_tex);
+                }
             }
             gl_disable(LINUX_GL_SCISSOR_TEST);
+        }
+        if use_blur_fbo {
+            let ui_vao: u32 = surface.get_vao();
+            let LinuxEglGlesSurface { blur, .. } = surface;
+            if let Some(blur_pipe) = blur.as_ref() {
+                linux_gles_copy_blur_scene_to_default(syms, blur_pipe, ui_vao, vw, vh);
+            }
         }
         if surface.get_is_wayland() && wl_surface != 0 {
             let LinuxEglGlesSurface { vsync_pending, .. } = surface;
@@ -3393,6 +3465,338 @@ unsafe fn linux_gles_destroy_scene_pipeline(
     }
 }
 
+/// Ensures the Linux GLES 3.0 Dual-Kawase `BackdropBlur` program and ping-pong offscreen FBO targets are allocated for `(width, height)`.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved EGL/GLES3 symbol table.
+/// - `&mut Option<LinuxEglBlurPipeline>` - Surface-owned blur pipeline slot.
+/// - `u32` - Active viewport physical width in pixels.
+/// - `u32` - Active viewport physical height in pixels.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the blur pipeline and all three offscreen FBO targets are ready.
+unsafe fn linux_gles_ensure_blur_pipeline(
+    syms: &LinuxEglGlesSyms,
+    slot: &mut Option<LinuxEglBlurPipeline>,
+    width: u32,
+    height: u32,
+) -> bool {
+    if syms.get_gl_gen_framebuffers() == 0
+        || syms.get_gl_bind_framebuffer() == 0
+        || syms.get_gl_framebuffer_texture_2d() == 0
+        || syms.get_gl_uniform1f() == 0
+        || syms.get_gl_uniform4f() == 0
+        || syms.get_gl_draw_arrays() == 0
+    {
+        return false;
+    }
+    let req_w: u32 = width.max(1);
+    let req_h: u32 = height.max(1);
+    // SAFETY: Allocates and resizes GLES 3.0 offscreen FBOs and shaders on the bound EGL context.
+    unsafe {
+        if slot.is_none() {
+            let Some(program) = linux_gles_link_program(
+                syms,
+                GLSL_ES3_BACKDROP_BLUR_VERTEX_SHADER,
+                GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER,
+            ) else {
+                return false;
+            };
+            let use_prog: unsafe extern "C" fn(u32) =
+                transmute(syms.get_gl_use_program() as *const c_void);
+            let get_uni: unsafe extern "C" fn(u32, *const c_char) -> i32 =
+                transmute(syms.get_gl_get_uniform_location() as *const c_void);
+            let uni1i: unsafe extern "C" fn(i32, i32) =
+                transmute(syms.get_gl_uniform1i() as *const c_void);
+            let gen_fbos: unsafe extern "C" fn(i32, *mut u32) =
+                transmute(syms.get_gl_gen_framebuffers() as *const c_void);
+            use_prog(program);
+            let tex_loc: i32 =
+                get_uni(program, GPU_BLUR_UNIFORM_TEX_CSTR.as_ptr().cast::<c_char>());
+            if tex_loc >= 0 {
+                uni1i(tex_loc, 0);
+            }
+            let texel_loc: i32 = get_uni(
+                program,
+                GPU_BLUR_UNIFORM_TEXEL_CSTR.as_ptr().cast::<c_char>(),
+            );
+            let offset_loc: i32 = get_uni(
+                program,
+                GPU_BLUR_UNIFORM_OFFSET_CSTR.as_ptr().cast::<c_char>(),
+            );
+            let mode_loc: i32 = get_uni(
+                program,
+                GPU_BLUR_UNIFORM_MODE_CSTR.as_ptr().cast::<c_char>(),
+            );
+            let clip_uv_loc: i32 = get_uni(
+                program,
+                GPU_BLUR_UNIFORM_CLIP_UV_CSTR.as_ptr().cast::<c_char>(),
+            );
+            let mut fbos: [u32; 3] = [0; 3];
+            gen_fbos(3, fbos.as_mut_ptr());
+            *slot = Some(LinuxEglBlurPipeline {
+                program,
+                texel_loc,
+                offset_loc,
+                mode_loc,
+                clip_uv_loc,
+                scene_fbo: fbos[0],
+                scene_tex: 0,
+                half_fbo: fbos[1],
+                half_tex: 0,
+                full_fbo: fbos[2],
+                full_tex: 0,
+                width: 0,
+                height: 0,
+            });
+        }
+        let Some(blur) = slot.as_mut() else {
+            return false;
+        };
+        if blur.get_width() != req_w || blur.get_height() != req_h {
+            let del_tex: unsafe extern "C" fn(i32, *const u32) =
+                transmute(syms.get_gl_delete_textures() as *const c_void);
+            let bind_fbo: unsafe extern "C" fn(u32, u32) =
+                transmute(syms.get_gl_bind_framebuffer() as *const c_void);
+            let fbo_tex2d: unsafe extern "C" fn(u32, u32, u32, u32, i32) =
+                transmute(syms.get_gl_framebuffer_texture_2d() as *const c_void);
+            let old_texs: [u32; 3] = [
+                blur.get_scene_tex(),
+                blur.get_half_tex(),
+                blur.get_full_tex(),
+            ];
+            for old_id in old_texs {
+                if old_id != 0 {
+                    del_tex(1, &old_id);
+                }
+            }
+            let half_w: u32 = (req_w / 2).max(1);
+            let half_h: u32 = (req_h / 2).max(1);
+            let scene_tex: u32 = linux_gles_create_empty_rgba8_texture(syms, req_w, req_h);
+            let half_tex: u32 = linux_gles_create_empty_rgba8_texture(syms, half_w, half_h);
+            let full_tex: u32 = linux_gles_create_empty_rgba8_texture(syms, req_w, req_h);
+            bind_fbo(LINUX_GL_FRAMEBUFFER, blur.get_scene_fbo());
+            fbo_tex2d(
+                LINUX_GL_FRAMEBUFFER,
+                LINUX_GL_COLOR_ATTACHMENT0,
+                LINUX_GL_TEXTURE_2D,
+                scene_tex,
+                0,
+            );
+            bind_fbo(LINUX_GL_FRAMEBUFFER, blur.get_half_fbo());
+            fbo_tex2d(
+                LINUX_GL_FRAMEBUFFER,
+                LINUX_GL_COLOR_ATTACHMENT0,
+                LINUX_GL_TEXTURE_2D,
+                half_tex,
+                0,
+            );
+            bind_fbo(LINUX_GL_FRAMEBUFFER, blur.get_full_fbo());
+            fbo_tex2d(
+                LINUX_GL_FRAMEBUFFER,
+                LINUX_GL_COLOR_ATTACHMENT0,
+                LINUX_GL_TEXTURE_2D,
+                full_tex,
+                0,
+            );
+            bind_fbo(LINUX_GL_FRAMEBUFFER, 0);
+            blur.set_scene_tex(scene_tex);
+            blur.set_half_tex(half_tex);
+            blur.set_full_tex(full_tex);
+            blur.set_width(req_w);
+            blur.set_height(req_h);
+        }
+        blur.get_scene_tex() != 0 && blur.get_half_tex() != 0 && blur.get_full_tex() != 0
+    }
+}
+
+/// Runs the in-order Dual-Kawase downsample + upsample blur passes from `blur.scene_tex` into `blur.full_tex` clamped to `blur_prim.clip_rect`.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved EGL/GLES3 symbol table.
+/// - `&LinuxEglBlurPipeline` - Active offscreen blur pipeline.
+/// - `&GpuPrimitiveInstance` - Target `BackdropBlur` primitive supplying physical radius and clip bounds.
+/// - `u32` - Bound UI vertex array object handle kept active for fullscreen triangle draws.
+/// - `u32` - Active viewport physical width in pixels.
+/// - `u32` - Active viewport physical height in pixels.
+unsafe fn linux_gles_run_blur_pass(
+    syms: &LinuxEglGlesSyms,
+    blur: &LinuxEglBlurPipeline,
+    blur_prim: &GpuPrimitiveInstance,
+    ui_vao: u32,
+    vw: u32,
+    vh: u32,
+) {
+    let half_w: u32 = (vw / 2).max(1);
+    let half_h: u32 = (vh / 2).max(1);
+    let blur_offset: f32 = blur_prim.backdrop_blur_offset();
+    let clip_uv: [f32; 4] =
+        blur_prim.backdrop_blur_clip_uv((vw as f32, vh as f32), [0.0, 0.0], true);
+    // SAFETY: Executes validated GLES 3.0 Dual-Kawase fullscreen passes on owned FBOs.
+    unsafe {
+        let gl_disable: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_disable() as *const c_void);
+        let bind_fbo: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_framebuffer() as *const c_void);
+        let gl_viewport: unsafe extern "C" fn(i32, i32, i32, i32) =
+            transmute(syms.get_gl_viewport() as *const c_void);
+        let use_prog: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_use_program() as *const c_void);
+        let active_tex: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_active_texture() as *const c_void);
+        let bind_tex: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_texture() as *const c_void);
+        let uni2f: unsafe extern "C" fn(i32, f32, f32) =
+            transmute(syms.get_gl_uniform2f() as *const c_void);
+        let uni1f: unsafe extern "C" fn(i32, f32) =
+            transmute(syms.get_gl_uniform1f() as *const c_void);
+        let uni1i: unsafe extern "C" fn(i32, i32) =
+            transmute(syms.get_gl_uniform1i() as *const c_void);
+        let uni4f: unsafe extern "C" fn(i32, f32, f32, f32, f32) =
+            transmute(syms.get_gl_uniform4f() as *const c_void);
+        let bind_vao: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_bind_vertex_array() as *const c_void);
+        let draw_arrays: unsafe extern "C" fn(u32, i32, i32) =
+            transmute(syms.get_gl_draw_arrays() as *const c_void);
+        gl_disable(LINUX_GL_SCISSOR_TEST);
+        gl_disable(LINUX_GL_BLEND);
+        use_prog(blur.get_program());
+        bind_vao(ui_vao);
+        active_tex(LINUX_GL_TEXTURE0);
+        if blur.get_offset_loc() >= 0 {
+            uni1f(blur.get_offset_loc(), blur_offset);
+        }
+        if blur.get_clip_uv_loc() >= 0 {
+            uni4f(
+                blur.get_clip_uv_loc(),
+                clip_uv[0],
+                clip_uv[1],
+                clip_uv[2],
+                clip_uv[3],
+            );
+        }
+        bind_fbo(LINUX_GL_FRAMEBUFFER, blur.get_half_fbo());
+        gl_viewport(0, 0, half_w as i32, half_h as i32);
+        bind_tex(LINUX_GL_TEXTURE_2D, blur.get_scene_tex());
+        if blur.get_texel_loc() >= 0 {
+            uni2f(
+                blur.get_texel_loc(),
+                1.0 / (vw.max(1) as f32),
+                1.0 / (vh.max(1) as f32),
+            );
+        }
+        if blur.get_mode_loc() >= 0 {
+            uni1i(blur.get_mode_loc(), GPU_BLUR_PASS_MODE_DOWN as i32);
+        }
+        draw_arrays(LINUX_GL_TRIANGLES, 0, 3);
+        bind_fbo(LINUX_GL_FRAMEBUFFER, blur.get_full_fbo());
+        gl_viewport(0, 0, vw as i32, vh as i32);
+        bind_tex(LINUX_GL_TEXTURE_2D, blur.get_half_tex());
+        if blur.get_texel_loc() >= 0 {
+            uni2f(
+                blur.get_texel_loc(),
+                1.0 / (half_w as f32),
+                1.0 / (half_h as f32),
+            );
+        }
+        if blur.get_mode_loc() >= 0 {
+            uni1i(blur.get_mode_loc(), GPU_BLUR_PASS_MODE_UP as i32);
+        }
+        draw_arrays(LINUX_GL_TRIANGLES, 0, 3);
+    }
+}
+
+/// Copies the composited offscreen `blur.scene_tex` color target onto the default swapchain framebuffer `0` without blending.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved EGL/GLES3 symbol table.
+/// - `&LinuxEglBlurPipeline` - Active offscreen blur pipeline owning `scene_tex`.
+/// - `u32` - Bound UI vertex array object handle kept active for fullscreen triangle draws.
+/// - `u32` - Active viewport physical width in pixels.
+/// - `u32` - Active viewport physical height in pixels.
+unsafe fn linux_gles_copy_blur_scene_to_default(
+    syms: &LinuxEglGlesSyms,
+    blur: &LinuxEglBlurPipeline,
+    ui_vao: u32,
+    vw: u32,
+    vh: u32,
+) {
+    // SAFETY: Executes opaque 1:1 fullscreen texture blit into default framebuffer `0`.
+    unsafe {
+        let gl_disable: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_disable() as *const c_void);
+        let bind_fbo: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_framebuffer() as *const c_void);
+        let gl_viewport: unsafe extern "C" fn(i32, i32, i32, i32) =
+            transmute(syms.get_gl_viewport() as *const c_void);
+        let use_prog: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_use_program() as *const c_void);
+        let active_tex: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_active_texture() as *const c_void);
+        let bind_tex: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_texture() as *const c_void);
+        let uni1i: unsafe extern "C" fn(i32, i32) =
+            transmute(syms.get_gl_uniform1i() as *const c_void);
+        let bind_vao: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_bind_vertex_array() as *const c_void);
+        let draw_arrays: unsafe extern "C" fn(u32, i32, i32) =
+            transmute(syms.get_gl_draw_arrays() as *const c_void);
+        bind_fbo(LINUX_GL_FRAMEBUFFER, 0);
+        gl_disable(LINUX_GL_SCISSOR_TEST);
+        gl_disable(LINUX_GL_BLEND);
+        gl_viewport(0, 0, vw as i32, vh as i32);
+        use_prog(blur.get_program());
+        bind_vao(ui_vao);
+        active_tex(LINUX_GL_TEXTURE0);
+        bind_tex(LINUX_GL_TEXTURE_2D, blur.get_scene_tex());
+        if blur.get_mode_loc() >= 0 {
+            uni1i(blur.get_mode_loc(), GPU_BLUR_PASS_MODE_COPY as i32);
+        }
+        draw_arrays(LINUX_GL_TRIANGLES, 0, 3);
+    }
+}
+
+/// Releases all GLES 3.0 textures, framebuffers, and program owned by `blur`.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved EGL/GLES3 symbol table.
+/// - `&LinuxEglBlurPipeline` - Blur pipeline to release on the current EGL context.
+unsafe fn linux_gles_destroy_blur_pipeline(syms: &LinuxEglGlesSyms, blur: &LinuxEglBlurPipeline) {
+    // SAFETY: Releases owned GLES 3.0 objects through validated function pointers on the bound context.
+    unsafe {
+        if syms.get_gl_delete_textures() != 0 {
+            let del_tex: unsafe extern "C" fn(i32, *const u32) =
+                transmute(syms.get_gl_delete_textures() as *const c_void);
+            let texs: [u32; 3] = [
+                blur.get_scene_tex(),
+                blur.get_half_tex(),
+                blur.get_full_tex(),
+            ];
+            del_tex(3, texs.as_ptr());
+        }
+        if syms.get_gl_delete_framebuffers() != 0 {
+            let del_fbo: unsafe extern "C" fn(i32, *const u32) =
+                transmute(syms.get_gl_delete_framebuffers() as *const c_void);
+            let fbos: [u32; 3] = [
+                blur.get_scene_fbo(),
+                blur.get_half_fbo(),
+                blur.get_full_fbo(),
+            ];
+            del_fbo(3, fbos.as_ptr());
+        }
+        if syms.get_gl_delete_program() != 0 && blur.get_program() != 0 {
+            let del_prog: unsafe extern "C" fn(u32) =
+                transmute(syms.get_gl_delete_program() as *const c_void);
+            del_prog(blur.get_program());
+        }
+    }
+}
+
 /// Uploads dirty atlas sub-rectangles via `glTexSubImage2D` with `GL_UNPACK_ROW_LENGTH`/`SKIP_*` state.
 ///
 /// # Arguments
@@ -3631,18 +4035,7 @@ pub(crate) fn linux_egl_present_submission(
         let gl_clear_color: unsafe extern "C" fn(f32, f32, f32, f32) =
             transmute(syms.get_gl_clear_color() as *const c_void);
         let gl_clear: unsafe extern "C" fn(u32) = transmute(syms.get_gl_clear() as *const c_void);
-        if syms.get_gl_bind_framebuffer() != 0 {
-            let bind_fbo: unsafe extern "C" fn(u32, u32) =
-                transmute(syms.get_gl_bind_framebuffer() as *const c_void);
-            bind_fbo(LINUX_GL_FRAMEBUFFER, 0);
-        }
-        gl_viewport(0, 0, vw as i32, vh as i32);
-        gl_disable(LINUX_GL_SCISSOR_TEST);
-        gl_disable(LINUX_GL_DEPTH_TEST);
-        let clear: [f32; 4] = submission.get_clear_color().to_f32_array();
-        gl_clear_color(clear[0], clear[1], clear[2], clear[3]);
-        gl_clear(LINUX_GL_COLOR_BUFFER_BIT);
-        let (total_prims, total_ranges): (usize, usize) = {
+        let (total_prims, total_ranges, frame_has_blur): (usize, usize, bool) = {
             let LinuxEglGlesSurface {
                 scratch_prims,
                 scratch_ranges,
@@ -3650,14 +4043,16 @@ pub(crate) fn linux_egl_present_submission(
             } = surface;
             scratch_prims.clear();
             scratch_ranges.clear();
+            let mut has_any_blur: bool = false;
             for batch in submission.get_batches().iter() {
                 let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
-                let only_blur: bool = prims.iter().all(|prim_item: &GpuPrimitiveInstance| {
-                    prim_item.prim_kind() == PrimKind::BackdropBlur
-                });
-                if prims.is_empty() || only_blur {
+                if prims.is_empty() {
                     continue;
                 }
+                let has_blur: bool = prims.iter().any(|prim_item: &GpuPrimitiveInstance| {
+                    prim_item.prim_kind() == PrimKind::BackdropBlur
+                });
+                has_any_blur |= has_blur;
                 let base_inst: usize = scratch_prims.len();
                 scratch_prims.extend_from_slice(prims);
                 scratch_ranges.push((
@@ -3665,10 +4060,34 @@ pub(crate) fn linux_egl_present_submission(
                     prims.len(),
                     batch.get_scissor(),
                     batch.get_scroll_offset(),
+                    has_blur,
                 ));
             }
-            (scratch_prims.len(), scratch_ranges.len())
+            (scratch_prims.len(), scratch_ranges.len(), has_any_blur)
         };
+        let use_blur_fbo: bool = if frame_has_blur {
+            let LinuxEglGlesSurface { blur, .. } = surface;
+            linux_gles_ensure_blur_pipeline(syms, blur, vw, vh)
+        } else {
+            false
+        };
+        let target_fbo: u32 = if use_blur_fbo {
+            let LinuxEglGlesSurface { blur, .. } = surface;
+            blur.as_ref().map_or(0, LinuxEglBlurPipeline::get_scene_fbo)
+        } else {
+            0
+        };
+        if syms.get_gl_bind_framebuffer() != 0 {
+            let bind_fbo: unsafe extern "C" fn(u32, u32) =
+                transmute(syms.get_gl_bind_framebuffer() as *const c_void);
+            bind_fbo(LINUX_GL_FRAMEBUFFER, target_fbo);
+        }
+        gl_viewport(0, 0, vw as i32, vh as i32);
+        gl_disable(LINUX_GL_SCISSOR_TEST);
+        gl_disable(LINUX_GL_DEPTH_TEST);
+        let clear: [f32; 4] = submission.get_clear_color().to_f32_array();
+        gl_clear_color(clear[0], clear[1], clear[2], clear[3]);
+        gl_clear(LINUX_GL_COLOR_BUFFER_BIT);
         let byte_len: usize = total_prims.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
         if byte_len > 0 {
             let bind_buf: unsafe extern "C" fn(u32, u32) =
@@ -3705,6 +4124,12 @@ pub(crate) fn linux_egl_present_submission(
                 transmute(syms.get_gl_scissor() as *const c_void);
             let draw_instanced: unsafe extern "C" fn(u32, i32, i32, i32) =
                 transmute(syms.get_gl_draw_arrays_instanced() as *const c_void);
+            let ui_prog: u32 = surface.get_program();
+            let ui_vao: u32 = surface.get_vao();
+            let viewport_loc: i32 = surface.get_viewport_loc();
+            let scroll_loc: i32 = surface.get_scroll_loc();
+            let inst_vbo: u32 = surface.get_instance_vbo();
+            let glyph_r8_tex: u32 = surface.get_glyph_r8_tex();
             gl_enable(LINUX_GL_BLEND);
             blend_sep(
                 LINUX_GL_SRC_ALPHA,
@@ -3713,34 +4138,77 @@ pub(crate) fn linux_egl_present_submission(
                 LINUX_GL_ONE_MINUS_SRC_ALPHA,
             );
             gl_enable(LINUX_GL_SCISSOR_TEST);
-            use_program(surface.get_program());
-            if surface.get_viewport_loc() >= 0 {
-                uniform2f(surface.get_viewport_loc(), vw as f32, vh as f32);
+            use_program(ui_prog);
+            if viewport_loc >= 0 {
+                uniform2f(viewport_loc, vw as f32, vh as f32);
             }
             active_tex(LINUX_GL_TEXTURE0);
-            bind_tex(LINUX_GL_TEXTURE_2D, surface.get_glyph_r8_tex());
+            bind_tex(LINUX_GL_TEXTURE_2D, glyph_r8_tex);
             active_tex(LINUX_GL_TEXTURE1);
             bind_tex(LINUX_GL_TEXTURE_2D, surface.get_glyph_rgba8_tex());
             active_tex(LINUX_GL_TEXTURE2);
             bind_tex(LINUX_GL_TEXTURE_2D, surface.get_image_tex());
             active_tex(LINUX_GL_TEXTURE3);
             bind_tex(LINUX_GL_TEXTURE_2D, active_external_tex);
-            bind_vao(surface.get_vao());
-            let scroll_loc: i32 = surface.get_scroll_loc();
-            let inst_vbo: u32 = surface.get_instance_vbo();
-            let LinuxEglGlesSurface { scratch_ranges, .. } = surface;
-            for &(base_inst, count, scissor, scroll) in scratch_ranges.iter() {
+            bind_vao(ui_vao);
+            let LinuxEglGlesSurface {
+                blur,
+                scratch_prims,
+                scratch_ranges,
+                ..
+            } = surface;
+            for &(base_inst, count, scissor, scroll, has_blur) in scratch_ranges.iter() {
                 if count == 0 || base_inst >= total_prims {
                     continue;
                 }
+                if scissor.get_width() <= 0.0 || scissor.get_height() <= 0.0 {
+                    continue;
+                }
+                let sx0: u32 = scissor.get_x().max(0.0).floor() as u32;
+                let sy0: u32 = scissor.get_y().max(0.0).floor() as u32;
+                let sx1: u32 = scissor.right().max(0.0).ceil() as u32;
+                let sy1: u32 = scissor.bottom().max(0.0).ceil() as u32;
+                if sx1 <= sx0 || sy1 <= sy0 {
+                    continue;
+                }
                 let draw_count: usize = count.min(total_prims - base_inst);
-                let sc: [i32; 4] = gles3_scissor_from_top_down(
-                    vh,
-                    scissor.get_x().max(0.0).floor() as u32,
-                    scissor.get_y().max(0.0).floor() as u32,
-                    scissor.get_width().max(1.0).ceil() as u32,
-                    scissor.get_height().max(1.0).ceil() as u32,
-                );
+                let did_blur: bool = if has_blur
+                    && use_blur_fbo
+                    && let Some(blur_pipe) = blur.as_ref()
+                    && let Some(blur_prim) = scratch_prims
+                        [base_inst..base_inst.saturating_add(draw_count)]
+                        .iter()
+                        .find(|prim_item: &&GpuPrimitiveInstance| {
+                            prim_item.prim_kind() == PrimKind::BackdropBlur
+                        }) {
+                    linux_gles_run_blur_pass(syms, blur_pipe, blur_prim, ui_vao, vw, vh);
+                    let bind_fbo: unsafe extern "C" fn(u32, u32) =
+                        transmute(syms.get_gl_bind_framebuffer() as *const c_void);
+                    bind_fbo(LINUX_GL_FRAMEBUFFER, blur_pipe.get_scene_fbo());
+                    gl_viewport(0, 0, vw as i32, vh as i32);
+                    gl_enable(LINUX_GL_BLEND);
+                    gl_enable(LINUX_GL_SCISSOR_TEST);
+                    active_tex(LINUX_GL_TEXTURE0);
+                    bind_tex(LINUX_GL_TEXTURE_2D, glyph_r8_tex);
+                    active_tex(LINUX_GL_TEXTURE3);
+                    bind_tex(LINUX_GL_TEXTURE_2D, blur_pipe.get_full_tex());
+                    use_program(ui_prog);
+                    if viewport_loc >= 0 {
+                        uniform2f(viewport_loc, vw as f32, vh as f32);
+                    }
+                    bind_vao(ui_vao);
+                    true
+                } else {
+                    false
+                };
+                let sc: [i32; 4] = gles3_scissor_from_top_down(vh, sx0, sy0, sx1 - sx0, sy1 - sy0);
+                if sc[2] <= 0 || sc[3] <= 0 {
+                    if did_blur {
+                        active_tex(LINUX_GL_TEXTURE3);
+                        bind_tex(LINUX_GL_TEXTURE_2D, active_external_tex);
+                    }
+                    continue;
+                }
                 gl_scissor(sc[0], sc[1], sc[2], sc[3]);
                 if scroll_loc >= 0 {
                     uniform2f(scroll_loc, scroll[0], scroll[1]);
@@ -3748,8 +4216,19 @@ pub(crate) fn linux_egl_present_submission(
                 let base_bytes: usize = base_inst.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
                 linux_gles_bind_instance_attribs(syms, inst_vbo, base_bytes);
                 draw_instanced(LINUX_GL_TRIANGLES, 0, 6, draw_count as i32);
+                if did_blur {
+                    active_tex(LINUX_GL_TEXTURE3);
+                    bind_tex(LINUX_GL_TEXTURE_2D, active_external_tex);
+                }
             }
             gl_disable(LINUX_GL_SCISSOR_TEST);
+        }
+        if use_blur_fbo {
+            let ui_vao: u32 = surface.get_vao();
+            let LinuxEglGlesSurface { blur, .. } = surface;
+            if let Some(blur_pipe) = blur.as_ref() {
+                linux_gles_copy_blur_scene_to_default(syms, blur_pipe, ui_vao, vw, vh);
+            }
         }
         if surface.get_is_wayland() && wl_surface != 0 {
             let LinuxEglGlesSurface { vsync_pending, .. } = surface;
@@ -3796,6 +4275,13 @@ pub(crate) fn linux_egl_destroy_surface(surface: &mut LinuxEglGlesSurface) {
                 };
                 if let Some(scene_pipe) = taken_scene.as_ref() {
                     linux_gles_destroy_scene_pipeline(syms, scene_pipe);
+                }
+                let taken_blur: Option<LinuxEglBlurPipeline> = {
+                    let LinuxEglGlesSurface { blur, .. } = surface;
+                    blur.take()
+                };
+                if let Some(blur_pipe) = taken_blur.as_ref() {
+                    linux_gles_destroy_blur_pipeline(syms, blur_pipe);
                 }
                 if syms.get_gl_delete_textures() != 0 {
                     let del_tex: unsafe extern "C" fn(i32, *const u32) =
@@ -5148,7 +5634,23 @@ unsafe fn linux_x11_handle_raw_event(
                     let first_ch: Option<char> =
                         decoded_str.and_then(|text_value: &str| text_value.chars().next());
                     let code: KeyCode = linux_x11_keysym_to_keycode(keysym, first_ch);
-                    let mods: Modifiers = linux_x11_modifiers(key_ev.state);
+                    let mut mods: Modifiers = linux_x11_modifiers(key_ev.state);
+                    let is_press: bool = ev_type == X11_KEY_PRESS;
+                    match keysym {
+                        0xFFE1 | 0xFFE2 => {
+                            let _: &mut Modifiers = mods.set_shift(is_press);
+                        }
+                        0xFFE3 | 0xFFE4 => {
+                            let _: &mut Modifiers = mods.set_ctrl(is_press);
+                        }
+                        0xFFE9 | 0xFFEA => {
+                            let _: &mut Modifiers = mods.set_alt(is_press);
+                        }
+                        0xFFEB | 0xFFEC => {
+                            let _: &mut Modifiers = mods.set_meta(is_press);
+                        }
+                        _ => {}
+                    }
                     let kev: KeyEvent = KeyEvent::new(code, mods, false);
                     if ev_type == X11_KEY_PRESS {
                         out_events.push(WindowEvent::KeyDown(wid, kev));

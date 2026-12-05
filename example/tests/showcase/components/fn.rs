@@ -447,3 +447,250 @@ fn settings_page_syncs_mode_and_scheme_with_topbar_live_and_across_freeze_resume
     assert!(find_visible_text(&app, scheme_display_label(light_scheme)));
     reset_reactive_runtime();
 }
+
+#[test]
+fn settings_navbar_mode_toggle_updates_active_theme_with_consistent_transition_across_triggers() {
+    reset_reactive_runtime();
+    set_reduced_motion(false);
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let audit_cfg: UiAnomalyAuditConfig =
+        UiAnomalyAuditConfig::default().with_display_list_z_order(true);
+    fn inspect_segment(
+        app_ref: &App,
+        label: &str,
+    ) -> Option<(Option<Color>, Color, FontWeight, Option<bool>)> {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if let NodeKind::Text(txt) = node.get_kind()
+                        && txt == label
+                        && let Some(tab_id) = node.parent_id()
+                        && let Some(tab_node) = tree.get_node(tab_id)
+                        && let Some(list_id) = tab_node.parent_id()
+                        && let Some(list_node) = tree.get_node(list_id)
+                        && list_node
+                            .a11y_props_ref()
+                            .is_some_and(|a11y: &A11yProps| a11y.get_role() == A11yRole::TabList)
+                    {
+                        return Some((
+                            tab_node.style_ref().paint_ref().background_color(),
+                            node.style_ref().get_text().get_color(),
+                            node.style_ref().get_text().get_weight(),
+                            tab_node
+                                .a11y_props_ref()
+                                .and_then(|a11y: &A11yProps| a11y.checked_state()),
+                        ));
+                    }
+                }
+                None
+            },
+            None,
+        )
+    }
+    let find_visible_text: fn(&App, &str) -> bool = |app_ref: &App, needle: &str| -> bool {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if let NodeKind::Text(txt) = node.get_kind()
+                        && txt.contains(needle)
+                    {
+                        return true;
+                    }
+                }
+                false
+            },
+            false,
+        )
+    };
+    let settle_animations: fn(&mut App) = |app_ref: &mut App| {
+        for _ in 0..24 {
+            let _: FrameStats = app_ref.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        assert!(!app_ref.has_active_animations());
+    };
+    for (vw, vh) in [(1280_u32, 800_u32), (390_u32, 844_u32)].into_iter() {
+        app.queue_window_command(WindowCommand::SetSize(wid, vw, vh));
+        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: bool = state.get_route().set_if_changed(ROUTE_SETTINGS.to_string());
+        settle_animations(&mut app);
+        let init_mode: ThemeMode = state.get_theme().get_mode().get_untracked();
+        assert_eq!(init_mode, ThemeMode::Light);
+        let mode_btn_pt: Point = find_a11y_center(&app, BTN_MODE_A11Y);
+        assert!(mode_btn_pt.get_x() >= 0.0);
+        let _: FrameStats = click_at(&mut app, mode_btn_pt);
+        assert_eq!(
+            state.get_theme().get_mode().get_untracked(),
+            ThemeMode::Dark
+        );
+        assert!(app.has_active_animations());
+        let cur_scheme: DesignScheme = state.get_theme().get_scheme().get_untracked();
+        let dark_pill: SurfaceColors = ThemeTokens::resolve(cur_scheme, ThemeMode::Dark)
+            .get_palette()
+            .interaction_colors(InteractionRole::SegmentedPill, true, false, false);
+        let dark_seg: (Option<Color>, Color, FontWeight, Option<bool>) =
+            inspect_segment(&app, MODE_DARK_STR).unwrap();
+        let light_seg: (Option<Color>, Color, FontWeight, Option<bool>) =
+            inspect_segment(&app, MODE_LIGHT_STR).unwrap();
+        let sys_seg: (Option<Color>, Color, FontWeight, Option<bool>) =
+            inspect_segment(&app, MODE_SYSTEM_STR).unwrap();
+        assert_eq!(dark_seg.0, Some(dark_pill.get_bg()));
+        assert_eq!(dark_seg.1, dark_pill.get_fg());
+        assert_eq!(dark_seg.2, FontWeight::SemiBold);
+        assert_eq!(dark_seg.3, Some(true));
+        assert_eq!(light_seg.0, Some(COLOR_TRANSPARENT));
+        assert_eq!(light_seg.2, FontWeight::Medium);
+        assert_eq!(light_seg.3, Some(false));
+        assert_eq!(sys_seg.0, Some(COLOR_TRANSPARENT));
+        assert_eq!(sys_seg.3, Some(false));
+        let mid_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+        assert_eq!(
+            mid_report.get_error_count(),
+            0,
+            "mid-transition auditor errors at {vw}x{vh}: {:?}",
+            mid_report.get_findings()
+        );
+        settle_animations(&mut app);
+        let settled_dark_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+        assert_eq!(
+            settled_dark_report.get_error_count(),
+            0,
+            "settled dark auditor errors at {vw}x{vh}: {:?}",
+            settled_dark_report.get_findings()
+        );
+        let light_tab_pt: Point = find_a11y_center(&app, MODE_LIGHT_STR);
+        assert!(light_tab_pt.get_x() >= 0.0);
+        let _: FrameStats = click_at(&mut app, light_tab_pt);
+        assert_eq!(
+            state.get_theme().get_mode().get_untracked(),
+            ThemeMode::Light
+        );
+        assert!(app.has_active_animations());
+        let light_pill: SurfaceColors = ThemeTokens::resolve(cur_scheme, ThemeMode::Light)
+            .get_palette()
+            .interaction_colors(InteractionRole::SegmentedPill, true, false, false);
+        let light_seg_after: (Option<Color>, Color, FontWeight, Option<bool>) =
+            inspect_segment(&app, MODE_LIGHT_STR).unwrap();
+        let dark_seg_after: (Option<Color>, Color, FontWeight, Option<bool>) =
+            inspect_segment(&app, MODE_DARK_STR).unwrap();
+        assert_eq!(light_seg_after.0, Some(light_pill.get_bg()));
+        assert_eq!(light_seg_after.1, light_pill.get_fg());
+        assert_eq!(light_seg_after.2, FontWeight::SemiBold);
+        assert_eq!(light_seg_after.3, Some(true));
+        assert_eq!(dark_seg_after.0, Some(COLOR_TRANSPARENT));
+        assert_eq!(dark_seg_after.2, FontWeight::Medium);
+        assert_eq!(dark_seg_after.3, Some(false));
+        settle_animations(&mut app);
+    }
+    app.queue_window_command(WindowCommand::SetSize(wid, 1280, 800));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let sys_tab_pt: Point = find_a11y_center(&app, MODE_SYSTEM_STR);
+    assert!(sys_tab_pt.get_x() >= 0.0);
+    let _: FrameStats = click_at(&mut app, sys_tab_pt);
+    assert_eq!(
+        inspect_segment(&app, MODE_SYSTEM_STR).unwrap().3,
+        Some(true)
+    );
+    settle_animations(&mut app);
+    app.dispatch_window_event(WindowEvent::ThemeChanged(wid, ThemeMode::Dark));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Dark
+    );
+    assert_eq!(
+        inspect_segment(&app, MODE_SYSTEM_STR).unwrap().3,
+        Some(true)
+    );
+    settle_animations(&mut app);
+    app.dispatch_window_event(WindowEvent::ThemeChanged(wid, ThemeMode::Light));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Light
+    );
+    assert_eq!(
+        inspect_segment(&app, MODE_SYSTEM_STR).unwrap().3,
+        Some(true)
+    );
+    settle_animations(&mut app);
+    let mode_btn_sys: Point = find_a11y_center(&app, BTN_MODE_A11Y);
+    let _: FrameStats = click_at(&mut app, mode_btn_sys);
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Dark
+    );
+    assert!(app.has_active_animations());
+    assert_eq!(inspect_segment(&app, MODE_DARK_STR).unwrap().3, Some(true));
+    assert_eq!(
+        inspect_segment(&app, MODE_SYSTEM_STR).unwrap().3,
+        Some(false)
+    );
+    settle_animations(&mut app);
+    let palette_btn_pt: Point = find_a11y_center(&app, BTN_SCHEME_A11Y);
+    assert!(palette_btn_pt.get_x() >= 0.0);
+    let _: FrameStats = click_at(&mut app, palette_btn_pt);
+    assert!(app.has_active_animations());
+    let material_pt: Point = find_a11y_center(&app, "Material");
+    assert!(material_pt.get_x() >= 0.0);
+    let _: FrameStats = click_at(&mut app, material_pt);
+    assert_eq!(
+        state.get_theme().get_scheme().get_untracked(),
+        DesignScheme::Material
+    );
+    assert!(app.has_active_animations());
+    assert!(find_visible_text(
+        &app,
+        scheme_display_label(DesignScheme::Material)
+    ));
+    settle_animations(&mut app);
+    let _: bool = state.get_route().set_if_changed(ROUTE_OVERVIEW.to_string());
+    settle_animations(&mut app);
+    let mode_btn_away: Point = find_a11y_center(&app, BTN_MODE_A11Y);
+    let _: FrameStats = click_at(&mut app, mode_btn_away);
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Light
+    );
+    settle_animations(&mut app);
+    let _: bool = state.get_route().set_if_changed(ROUTE_SETTINGS.to_string());
+    settle_animations(&mut app);
+    assert_eq!(inspect_segment(&app, MODE_LIGHT_STR).unwrap().3, Some(true));
+    assert_eq!(inspect_segment(&app, MODE_DARK_STR).unwrap().3, Some(false));
+    let _: bool = state.get_route().set_if_changed(ROUTE_THEMES.to_string());
+    settle_animations(&mut app);
+    let mode_btn_themes: Point = find_a11y_center(&app, BTN_MODE_A11Y);
+    let _: FrameStats = click_at(&mut app, mode_btn_themes);
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Dark
+    );
+    assert!(app.has_active_animations());
+    assert!(find_visible_text(&app, "(Dark)"));
+    settle_animations(&mut app);
+    let themes_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+    assert_eq!(
+        themes_report.get_error_count(),
+        0,
+        "/themes dark auditor errors: {:?}",
+        themes_report.get_findings()
+    );
+    reset_reactive_runtime();
+}

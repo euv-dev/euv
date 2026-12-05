@@ -34,11 +34,15 @@ pub(crate) struct TreeLayoutNode {
     pub(crate) pos: Point,
     /// Optional parent index inside the flat layout array.
     pub(crate) parent: Option<usize>,
+    /// Whether this node has zero children (leaf node).
+    pub(crate) is_leaf: bool,
 }
 
 /// Shared mutable traversal state for recursive squarified `Treemap` rendering.
 #[derive(Debug)]
 pub(crate) struct TreemapWalk<'a> {
+    /// Enclosing plot bounds for label containment.
+    pub(crate) plot: Rect,
     /// Whether parent branch header bars are rendered.
     pub(crate) show_headers: bool,
     /// Gap between adjacent tiles in logical pixels.
@@ -47,6 +51,8 @@ pub(crate) struct TreemapWalk<'a> {
     pub(crate) corner_radius: f32,
     /// Series metadata.
     pub(crate) meta: SeriesMeta<'a>,
+    /// Shared frame context carrying `OccupiedLabels`.
+    pub(crate) frame: &'a ChartDrawFrame<'a>,
     /// Running hit index counter.
     pub(crate) hit_idx: usize,
     /// Target hit-test list.

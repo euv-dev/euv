@@ -2718,19 +2718,38 @@ fn metal_submit_ring_frame(
                             if !active_encoder.is_null() {
                                 mtl_send_void0(active_encoder, sel.end_encoding as *mut c_void);
                             }
-                            let blur_offset: f32 = 2.5;
-                            let down_uniform: [f32; 4] = [
-                                1.0 / (draw_w.max(1) as f32),
-                                1.0 / (draw_h.max(1) as f32),
+                            let blur_prim_opt: Option<&GpuPrimitiveInstance> = batch
+                                .get_primitives()
+                                .iter()
+                                .find(|prim_item: &&GpuPrimitiveInstance| {
+                                    prim_item.prim_kind() == PrimKind::BackdropBlur
+                                });
+                            let blur_offset: f32 = blur_prim_opt
+                                .map_or(2.5, |prim_item: &GpuPrimitiveInstance| {
+                                    prim_item.backdrop_blur_offset()
+                                });
+                            let clip_uv: [f32; 4] = blur_prim_opt.map_or(
+                                [0.0; 4],
+                                |prim_item: &GpuPrimitiveInstance| {
+                                    prim_item.backdrop_blur_clip_uv(
+                                        (draw_w as f32, draw_h as f32),
+                                        [0.0, 0.0],
+                                        false,
+                                    )
+                                },
+                            );
+                            let down_uniform: GpuBlurUniforms = GpuBlurUniforms::new(
+                                [1.0 / (draw_w.max(1) as f32), 1.0 / (draw_h.max(1) as f32)],
                                 blur_offset,
-                                0.0,
-                            ];
-                            let up_uniform: [f32; 4] = [
-                                1.0 / (half_w_u32 as f32),
-                                1.0 / (half_h_u32 as f32),
+                                GPU_BLUR_PASS_MODE_DOWN,
+                                clip_uv,
+                            );
+                            let up_uniform: GpuBlurUniforms = GpuBlurUniforms::new(
+                                [1.0 / (half_w_u32 as f32), 1.0 / (half_h_u32 as f32)],
                                 blur_offset,
-                                1.0,
-                            ];
+                                GPU_BLUR_PASS_MODE_UP,
+                                clip_uv,
+                            );
                             let _: bool = metal_encode_fullscreen_blur_pass(
                                 cmd_buf,
                                 pass_cls,
@@ -2788,91 +2807,20 @@ fn metal_submit_ring_frame(
                         mtl_send_void0(active_encoder, sel.end_encoding as *mut c_void);
                     }
                     if use_blur_offscreen {
-                        let copy_prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
-                            rect: [0.0, 0.0, draw_w as f32, draw_h as f32],
-                            clip_rect: [0.0, 0.0, draw_w as f32, draw_h as f32],
-                            color_rgba: GpuPrimitiveInstance::pack_color_rgba8(COLOR_WHITE),
-                            aux_color_rgba: 0,
-                            uv_rect: [0, 0, u16::MAX, u16::MAX],
-                            radii_border: [0; 4],
-                            kind_flags: GpuPrimitiveInstance::pack_kind_flags(
-                                PrimKind::ExternalGpuSurface,
-                                0,
-                                0,
-                                0,
-                            ),
-                            extra_param: 0,
-                        };
-                        let copy_enc: *mut c_void = metal_begin_ui_render_encoder(
+                        let copy_uniform: GpuBlurUniforms = GpuBlurUniforms::new(
+                            [1.0 / (draw_w.max(1) as f32), 1.0 / (draw_h.max(1) as f32)],
+                            0.5,
+                            GPU_BLUR_PASS_MODE_COPY,
+                            [0.0; 4],
+                        );
+                        let _: bool = metal_encode_fullscreen_blur_pass(
                             cmd_buf,
                             pass_cls,
                             drawable_tex,
-                            (MTL_LOAD_ACTION_CLEAR, mtl_clear),
-                            (draw_w, draw_h),
-                            (pipeline, null_mut()),
-                            [tex_r8, tex_rgba8, tex_img, scene_tex_ptr],
+                            blur_up_pso,
+                            scene_tex_ptr,
+                            &copy_uniform,
                         );
-                        if !copy_enc.is_null() {
-                            let uniform: GpuLayerUniform =
-                                GpuLayerUniform::new(draw_w as f32, draw_h as f32, [0.0, 0.0]);
-                            unsafe {
-                                let send_vbytes: unsafe extern "C" fn(
-                                    *mut c_void,
-                                    *mut c_void,
-                                    *const c_void,
-                                    usize,
-                                    usize,
-                                ) = transmute(objc_msgSend as *const c_void);
-                                let send_scissor: unsafe extern "C" fn(
-                                    *mut c_void,
-                                    *mut c_void,
-                                    MtlScissorRect,
-                                ) = transmute(objc_msgSend as *const c_void);
-                                let send_draw: unsafe extern "C" fn(
-                                    *mut c_void,
-                                    *mut c_void,
-                                    usize,
-                                    usize,
-                                    usize,
-                                    usize,
-                                    usize,
-                                ) = transmute(objc_msgSend as *const c_void);
-                                send_vbytes(
-                                    copy_enc,
-                                    sel.set_vertex_bytes as *mut c_void,
-                                    (&copy_prim as *const GpuPrimitiveInstance).cast::<c_void>(),
-                                    size_of::<GpuPrimitiveInstance>(),
-                                    0,
-                                );
-                                send_vbytes(
-                                    copy_enc,
-                                    sel.set_vertex_bytes as *mut c_void,
-                                    (&uniform as *const GpuLayerUniform).cast::<c_void>(),
-                                    size_of::<GpuLayerUniform>(),
-                                    1,
-                                );
-                                send_scissor(
-                                    copy_enc,
-                                    sel.set_scissor_rect as *mut c_void,
-                                    MtlScissorRect {
-                                        x: 0,
-                                        y: 0,
-                                        width: draw_w,
-                                        height: draw_h,
-                                    },
-                                );
-                                send_draw(
-                                    copy_enc,
-                                    sel.draw_primitives_instanced as *mut c_void,
-                                    MTL_PRIMITIVE_TYPE_TRIANGLE,
-                                    0,
-                                    6,
-                                    1,
-                                    0,
-                                );
-                            }
-                            mtl_send_void0(copy_enc, sel.end_encoding as *mut c_void);
-                        }
                     }
                     #[cfg(not(target_abi = "sim"))]
                     {
@@ -2981,18 +2929,30 @@ fn metal_execute_dual_kawase_blur_passes(
     let max_regions: usize = blur_passes.len().min(RENDER_GRAPH_MAX_BLUR_PASSES);
     for pass in blur_passes.iter().take(max_regions) {
         let blur_offset: f32 = (pass.get_blur_radius() * 0.25).clamp(0.5, 8.0);
-        let down_uniform: [f32; 4] = [
-            1.0 / (full_w as f32),
-            1.0 / (full_h as f32),
+        let clip: Rect = pass.get_clip_rect();
+        let fw: f32 = full_w as f32;
+        let fh: f32 = full_h as f32;
+        let u0: f32 = (clip.get_x() / fw).clamp(0.0, 1.0);
+        let v0: f32 = (clip.get_y() / fh).clamp(0.0, 1.0);
+        let u1: f32 = (clip.right() / fw).clamp(u0, 1.0);
+        let v1: f32 = (clip.bottom() / fh).clamp(v0, 1.0);
+        let clip_uv: [f32; 4] = if u1 > u0 && v1 > v0 {
+            [u0, v0, u1, v1]
+        } else {
+            [0.0; 4]
+        };
+        let down_uniform: GpuBlurUniforms = GpuBlurUniforms::new(
+            [1.0 / fw, 1.0 / fh],
             blur_offset,
-            0.0,
-        ];
-        let up_uniform: [f32; 4] = [
-            1.0 / (half_w as f32),
-            1.0 / (half_h as f32),
+            GPU_BLUR_PASS_MODE_DOWN,
+            clip_uv,
+        );
+        let up_uniform: GpuBlurUniforms = GpuBlurUniforms::new(
+            [1.0 / (half_w as f32), 1.0 / (half_h as f32)],
             blur_offset,
-            1.0,
-        ];
+            GPU_BLUR_PASS_MODE_UP,
+            clip_uv,
+        );
         let down_ok: bool = metal_encode_fullscreen_blur_pass(
             cmd_buf,
             pass_cls,
@@ -3032,7 +2992,7 @@ fn metal_execute_dual_kawase_blur_passes(
 /// - `*mut c_void` - Destination `id<MTLTexture>` render target.
 /// - `*mut c_void` - Compiled Dual-Kawase `id<MTLRenderPipelineState>`.
 /// - `*mut c_void` - Source `id<MTLTexture>` sampled at fragment texture index `0`.
-/// - `&[f32; 4]` - 16-byte `BlurUniforms` payload bound at fragment buffer index `0`.
+/// - `&GpuBlurUniforms` - 32-byte `BlurUniforms` payload bound at fragment buffer index `0`.
 ///
 /// # Returns
 ///
@@ -3044,7 +3004,7 @@ fn metal_encode_fullscreen_blur_pass(
     dst_tex: *mut c_void,
     pso: *mut c_void,
     src_tex: *mut c_void,
-    uniform: &[f32; 4],
+    uniform: &GpuBlurUniforms,
 ) -> bool {
     let sel: &MetalSelectors = cached_metal_selectors();
     let pass_desc: *mut c_void = mtl_send_ptr0(pass_cls, sel.render_pass_desc as *mut c_void);
@@ -3112,8 +3072,8 @@ fn metal_encode_fullscreen_blur_pass(
         send_fbytes(
             encoder,
             sel.set_fragment_bytes as *mut c_void,
-            uniform.as_ptr().cast::<c_void>(),
-            size_of::<[f32; 4]>(),
+            (uniform as *const GpuBlurUniforms).cast::<c_void>(),
+            size_of::<GpuBlurUniforms>(),
             0,
         );
         send_ftex(encoder, sel.set_fragment_texture as *mut c_void, src_tex, 0);
@@ -4132,14 +4092,20 @@ fn metal_encode_ui_batch_draw(
     let uniform: GpuLayerUniform =
         GpuLayerUniform::new(draw_w as f32, draw_h as f32, batch.get_scroll_offset());
     let rect_bounds: Rect = batch.get_scissor();
-    let sx: usize = (rect_bounds.get_x().max(0.0).floor() as usize).min(draw_w.saturating_sub(1));
-    let sy: usize = (rect_bounds.get_y().max(0.0).floor() as usize).min(draw_h.saturating_sub(1));
-    let sw: usize = (rect_bounds.get_width().max(1.0).ceil() as usize)
-        .min(draw_w.saturating_sub(sx))
-        .max(1);
-    let sh: usize = (rect_bounds.get_height().max(1.0).ceil() as usize)
-        .min(draw_h.saturating_sub(sy))
-        .max(1);
+    if rect_bounds.get_width() <= 0.0 || rect_bounds.get_height() <= 0.0 {
+        return;
+    }
+    let sx0: usize = rect_bounds.get_x().max(0.0).floor() as usize;
+    let sy0: usize = rect_bounds.get_y().max(0.0).floor() as usize;
+    let sx1: usize = (rect_bounds.right().max(0.0).ceil() as usize).min(draw_w);
+    let sy1: usize = (rect_bounds.bottom().max(0.0).ceil() as usize).min(draw_h);
+    if sx0 >= sx1 || sy0 >= sy1 {
+        return;
+    }
+    let sx: usize = sx0;
+    let sy: usize = sy0;
+    let sw: usize = sx1 - sx0;
+    let sh: usize = sy1 - sy0;
     unsafe {
         let send_vbytes: unsafe extern "C" fn(
             *mut c_void,
@@ -4824,9 +4790,21 @@ fn push_direct_gpu_primitive(
         .min(vh.saturating_sub(sy))
         .max(1);
     let layer_id: u8 = prim.layer_id();
+    let is_blur: bool = prim.prim_kind() == PrimKind::BackdropBlur;
     let base: u32 = primitives.len() as u32;
+    let prev_is_blur: bool = draw_ranges
+        .last()
+        .is_some_and(|last: &DirectGpuBatchRange| {
+            primitives
+                .get(last.get_base_instance() as usize)
+                .is_some_and(|head: &GpuPrimitiveInstance| {
+                    head.prim_kind() == PrimKind::BackdropBlur
+                })
+        });
     primitives.push(prim);
-    if let Some(last) = draw_ranges.last_mut()
+    if !is_blur
+        && !prev_is_blur
+        && let Some(last) = draw_ranges.last_mut()
         && last.get_scissor_x() == sx
         && last.get_scissor_y() == sy
         && last.get_scissor_w() == stroke_width
@@ -5186,6 +5164,12 @@ pub fn compile_display_list_direct_gpu_batch(
                 blur_radius,
             } => {
                 let snapped: Rect = snap_physical_rect(*rect, scale);
+                let Some(vis_blur) = snapped.intersect(active_clip) else {
+                    continue;
+                };
+                if vis_blur.get_width() <= 0.0 || vis_blur.get_height() <= 0.0 {
+                    continue;
+                }
                 let phys_blur: f32 = (*blur_radius * scale).clamp(0.5, 96.0);
                 let radii_px: [f32; 4] = [
                     radius.get_top_left() * scale,
@@ -5193,20 +5177,85 @@ pub fn compile_display_list_direct_gpu_batch(
                     radius.get_bottom_right() * scale,
                     radius.get_bottom_left() * scale,
                 ];
+                let halo_x0: f32 = (vis_blur.get_x() - phys_blur)
+                    .max(active_clip.get_x())
+                    .max(0.0);
+                let halo_y0: f32 = (vis_blur.get_y() - phys_blur)
+                    .max(active_clip.get_y())
+                    .max(0.0);
+                let halo_x1: f32 = (vis_blur.right() + phys_blur)
+                    .min(active_clip.right())
+                    .min(phys_w as f32);
+                let halo_y1: f32 = (vis_blur.bottom() + phys_blur)
+                    .min(active_clip.bottom())
+                    .min(phys_h as f32);
                 let halo: Rect = Rect::new(
-                    (snapped.get_x() - phys_blur).max(0.0),
-                    (snapped.get_y() - phys_blur).max(0.0),
-                    (snapped.get_width() + phys_blur * 2.0).min(phys_w as f32),
-                    (snapped.get_height() + phys_blur * 2.0).min(phys_h as f32),
+                    halo_x0,
+                    halo_y0,
+                    (halo_x1 - halo_x0).max(0.0),
+                    (halo_y1 - halo_y0).max(0.0),
                 );
+                let pass_layer_id: u8 = active_layer_id;
                 backdrop_blurs.push(GpuBackdropBlurPass {
                     bounds: snapped,
                     input_bounds: halo,
                     clip_rect: active_clip,
                     radii: radii_px,
                     blur_radius: phys_blur,
-                    layer_id: active_layer_id,
+                    layer_id: pass_layer_id,
                 });
+                let quad: [f32; 4] = [
+                    snapped.get_x(),
+                    snapped.get_y(),
+                    snapped.get_width(),
+                    snapped.get_height(),
+                ];
+                let inv_vp_w: f32 = 1.0 / (phys_w.max(1) as f32);
+                let inv_vp_h: f32 = 1.0 / (phys_h.max(1) as f32);
+                let blur_uv: [u16; 4] = [
+                    (snapped.get_x() * inv_vp_w * 65535.0)
+                        .round()
+                        .clamp(0.0, 65535.0) as u16,
+                    (snapped.get_y() * inv_vp_h * 65535.0)
+                        .round()
+                        .clamp(0.0, 65535.0) as u16,
+                    (snapped.right() * inv_vp_w * 65535.0)
+                        .round()
+                        .clamp(0.0, 65535.0) as u16,
+                    (snapped.bottom() * inv_vp_h * 65535.0)
+                        .round()
+                        .clamp(0.0, 65535.0) as u16,
+                ];
+                let radius_cap: f32 = GpuPrimitiveInstance::corner_radius_cap(quad, 0, 0.0);
+                let blur_prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
+                    rect: quad,
+                    clip_rect: clip_arr,
+                    color_rgba: GpuPrimitiveInstance::pack_color_rgba8(COLOR_WHITE),
+                    aux_color_rgba: 0,
+                    uv_rect: blur_uv,
+                    radii_border: [
+                        GpuPrimitiveInstance::pack_u16_q4(radii_px[0].min(radius_cap)),
+                        GpuPrimitiveInstance::pack_u16_q4(radii_px[1].min(radius_cap)),
+                        GpuPrimitiveInstance::pack_u16_q4(radii_px[2].min(radius_cap)),
+                        GpuPrimitiveInstance::pack_u16_q4(radii_px[3].min(radius_cap)),
+                    ],
+                    kind_flags: GpuPrimitiveInstance::pack_kind_flags(
+                        PrimKind::BackdropBlur,
+                        0,
+                        0,
+                        pass_layer_id,
+                    ),
+                    extra_param: GpuPrimitiveInstance::pack_f16x2(phys_blur, 0.0),
+                }
+                .with_rounded_clip_bits(active_rounded_bits);
+                push_direct_gpu_primitive(
+                    &mut primitives,
+                    &mut draw_ranges,
+                    blur_prim,
+                    active_clip,
+                    phys_w,
+                    phys_h,
+                );
                 active_layer_id = active_layer_id.saturating_add(1);
             }
             DrawCommand::TextRun { rect, text, style } => {

@@ -102,6 +102,7 @@ pub fn transform_web_bindgen_glue(raw_js: &str, wasm_file: &str, asset_base: &st
 /// - `&str` - Exact `<lib>_bg.wasm` filename.
 /// - `&str` - Raw `wasm-bindgen` web-target JS glue text.
 /// - `&str` - Self-contained PNG `data:image/png;base64,...` icon URI.
+/// - `u64` - Exact uncompressed `.wasm` binary size in bytes (`0` when unknown).
 ///
 /// # Returns
 ///
@@ -113,11 +114,13 @@ pub fn render_zero_js_web_html(
     wasm_file: &str,
     raw_js_glue: &str,
     logo_data_uri: &str,
+    wasm_bytes: u64,
 ) -> String {
     let normalized_base: String = normalize_web_asset_base(asset_base);
     let wasm_href: String = format!("{normalized_base}{wasm_file}");
     let cleaned_glue: String = transform_web_bindgen_glue(raw_js_glue, wasm_file, &normalized_base);
     let safe_title: String = escape_web_html(title);
+    let wasm_bytes_str: String = wasm_bytes.to_string();
     let mut html: String = String::with_capacity(
         cleaned_glue.len() + safe_title.len() * 2 + logo_data_uri.len() * 3 + 4_096,
     );
@@ -142,6 +145,8 @@ pub fn render_zero_js_web_html(
     html.push_str(&cleaned_glue);
     html.push_str(WEB_SHELL_BOOT_OPEN);
     html.push_str(&wasm_href);
+    html.push_str(WEB_SHELL_BOOT_BYTES_OPEN);
+    html.push_str(&wasm_bytes_str);
     html.push_str(WEB_SHELL_BOOT_BODY);
     html
 }
@@ -209,8 +214,15 @@ pub fn package_web_bundle_directory(
     let web_manifest: String = render_web_app_manifest(title, &normalized_base);
     fs::write(out_dir.join(WEB_MANIFEST_JSON), web_manifest.as_bytes())?;
     let logo_data_uri: String = resolve_icon_data_uri(custom_icon)?;
-    let html: String =
-        render_zero_js_web_html(title, &normalized_base, &wasm_file, &raw_js, &logo_data_uri);
+    let wasm_bytes: u64 = fs::metadata(out_dir.join(&wasm_file))?.len();
+    let html: String = render_zero_js_web_html(
+        title,
+        &normalized_base,
+        &wasm_file,
+        &raw_js,
+        &logo_data_uri,
+        wasm_bytes,
+    );
     fs::write(out_dir.join(WEB_INDEX_HTML), html.as_bytes())?;
     fs::write(out_dir.join(WEB_NOT_FOUND_HTML), html.as_bytes())?;
     fs::write(out_dir.join(WEB_NOJEKYLL_NAME), [])?;

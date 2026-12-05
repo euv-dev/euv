@@ -411,3 +411,104 @@ fn viewport_resize_flushes_effects_and_signals_redraw_immediately_without_input(
     reset_fullscreen_state();
     reset_reactive_runtime();
 }
+
+#[test]
+fn showcase_navbar_transitions_to_idle_when_static_and_stays_idle_after_benign_events() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app_with_viewport(true, RenderMode::Software, 1280, 800, 2.0).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    for route in [ROUTE_OVERVIEW, ROUTE_SETTINGS, ROUTE_FORMS] {
+        let _: bool = state.get_route().set_if_changed(route.to_string());
+        for _ in 0..24usize {
+            let _: FrameStats = app.step_game_frame(0.05).unwrap();
+            flush_effects();
+            if !app.has_dirty_scene() && !app.has_active_animations() {
+                break;
+            }
+        }
+        let _: bool = take_frame_needed();
+        assert!(
+            !app.has_active_animations()
+                && !app.has_active_scroll_motion()
+                && !app.has_dirty_scene()
+                && !app.get_idle_badge_paint_pending()
+                && !app.get_scene().has_active_transitions(),
+            "route={route} anim={} scroll={} dirty={} idle={} idle_badge_pending={} transitions={}",
+            app.has_active_animations(),
+            app.has_active_scroll_motion(),
+            app.has_dirty_scene(),
+            app.is_idle(),
+            app.get_idle_badge_paint_pending(),
+            app.get_scene().has_active_transitions()
+        );
+        assert!(!app.is_idle());
+        let mut entered_idle: bool = false;
+        for _ in 0..8usize {
+            let _: bool = take_frame_needed();
+            if app.transition_to_idle_if_settled() {
+                entered_idle = true;
+                break;
+            }
+        }
+        assert!(entered_idle);
+        app.dispatch_window_event(WindowEvent::System(SystemEvent::DeviceMotion(
+            DeviceMotionSample::upright(),
+        )));
+        app.dispatch_window_event(WindowEvent::Focused(wid, true));
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: bool = take_frame_needed();
+        assert!(app.is_idle());
+        assert!(app.get_context().get_is_idle().get_untracked());
+        assert_eq!(app.get_context().get_live_fps().get_untracked(), 0.0);
+        assert_eq!(app.get_context().get_present_fps().get_untracked(), 0.0);
+        assert!(
+            !app.has_active_animations()
+                && !app.has_active_scroll_motion()
+                && !app.has_dirty_scene()
+                && !app.get_idle_badge_paint_pending()
+        );
+        let idle_labels: Vec<String> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut labels: Vec<String> = Vec::new();
+                let mut stack: Vec<NodeId> = vec![tree.get_root()];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if !node.get_alive() {
+                            continue;
+                        }
+                        let is_fps_pill: bool = node
+                            .a11y_props_ref()
+                            .is_some_and(|props: &A11yProps| props.get_label() == "Live FPS");
+                        if is_fps_pill {
+                            for child_id in tree.children_vec(nid).into_iter() {
+                                if let Some(child_node) = tree.get_node(child_id)
+                                    && let NodeKind::Text(content) = child_node.get_kind()
+                                {
+                                    labels.push(content.clone());
+                                }
+                            }
+                        }
+                        for child_id in tree.children_vec(nid).into_iter() {
+                            stack.push(child_id);
+                        }
+                    }
+                }
+                labels
+            },
+            Vec::new(),
+        );
+        assert!(!idle_labels.is_empty());
+        assert!(
+            idle_labels
+                .iter()
+                .all(|label: &String| label.starts_with("Idle")),
+            "route {route} navbar FPS badge must display Idle when static, got {idle_labels:?}"
+        );
+    }
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    reset_reactive_runtime();
+}

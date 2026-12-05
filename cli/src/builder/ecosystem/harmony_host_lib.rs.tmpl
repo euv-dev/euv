@@ -615,6 +615,7 @@ pub unsafe extern "C" fn euv_harmony_host_needs_frame(ptr: *mut EuvHarmonyHost) 
     }
     if host.width == 0
         || host.height == 0
+        || host.app.has_pending_work()
         || host.app.has_active_animations()
         || is_frame_needed()
         || !host.app.is_idle()

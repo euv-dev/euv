@@ -94,6 +94,9 @@ fn cli_web_bundler_emits_zero_js_files_and_valid_html_wasm_bundle() {
     assert!(!html.contains("<svg"));
     assert!(html.contains("__wbg_init({ module_or_path: './app_bg.wasm' })"));
     assert!(html.contains("id=\"euv-wasm-loader\""));
+    assert!(html.contains("const __euvWasmBytes=8;"));
+    assert!(html.contains("content-encoding"));
+    assert!(html.contains("Math.max(expectedTotal,loaded)"));
     assert!(html.contains("prefers-color-scheme:light"));
     assert!(html.contains("resp.body.getReader"));
     assert!(html.contains("Compiling WebAssembly"));

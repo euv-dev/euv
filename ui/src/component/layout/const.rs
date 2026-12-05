@@ -114,3 +114,6 @@ pub(crate) const SHELL_AUTO_HIDE_UP_THRESHOLD: f32 = 12.0;
 
 /// Scroll offset threshold near the top of content in logical pixels where hidden chrome reveals on upward scroll.
 pub(crate) const SHELL_AUTO_HIDE_TOP_REVEAL_Y: f32 = 16.0;
+
+/// Number of downward scroll ticks suppressed after a route-switch chrome pre-reveal so restored scroll offsets or layout updates never immediately re-hide the bars.
+pub(crate) const SHELL_ROUTE_REVEAL_SUPPRESS_TICKS: u8 = 2;

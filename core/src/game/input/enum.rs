@@ -15,6 +15,10 @@ pub enum GameAction {
     Fire,
     /// Quick dash / dodge boost.
     Dash,
+    /// Sustained nitro / turbo acceleration trigger (Shift or touch Boost).
+    Boost,
+    /// Handbrake powerslide / drift trigger (Space or touch Drift).
+    Drift,
     /// Jump or thrust impulse.
     Jump,
     /// Pause or resume simulation.

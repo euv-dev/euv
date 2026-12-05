@@ -1202,3 +1202,150 @@ fn interaction_roles_unify_hover_press_active_across_all_34_themes_without_borde
         }
     }
 }
+
+#[test]
+fn segmented_pill_dark_mode_elevated_contrast_and_external_signal_transition_sync() {
+    reset_reactive_runtime();
+    set_reduced_motion(false);
+    for scheme in DesignScheme::all().into_iter() {
+        let dark_p: ThemePalette = ThemeTokens::resolve(scheme, ThemeMode::Dark).get_palette();
+        let dark_pill: SurfaceColors =
+            dark_p.interaction_colors(InteractionRole::SegmentedPill, true, false, false);
+        assert_ne!(
+            dark_pill.get_bg(),
+            dark_p.get_muted(),
+            "dark active segmented pill must separate from muted track in {scheme:?}"
+        );
+        assert!(
+            relative_luminance(dark_pill.get_bg()) > relative_luminance(dark_p.get_muted()),
+            "dark active segmented pill must elevate above muted track in {scheme:?}"
+        );
+        assert!(
+            contrast_ratio(dark_pill.get_fg(), dark_pill.get_bg()) >= CONTRAST_MIN_TEXT,
+            "dark active segmented pill text contrast failed in {scheme:?}"
+        );
+        let light_p: ThemePalette = ThemeTokens::resolve(scheme, ThemeMode::Light).get_palette();
+        let light_pill: SurfaceColors =
+            light_p.interaction_colors(InteractionRole::SegmentedPill, true, false, false);
+        assert_eq!(
+            light_pill.get_bg(),
+            light_p.surface(SurfaceRole::Card).get_bg()
+        );
+        assert!(
+            contrast_ratio(light_pill.get_fg(), light_pill.get_bg()) >= CONTRAST_MIN_TEXT,
+            "light active segmented pill text contrast failed in {scheme:?}"
+        );
+    }
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    provide_theme(theme.clone());
+    let init_tok: ThemeTokens = theme.current_tokens();
+    let sel_sig: Signal<usize> = Signal::new(0);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(480, 200).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let seg_root: NodeId = app.mount(|| {
+        let options: Vec<String> = vec![
+            "Light".to_string(),
+            "Dark".to_string(),
+            "System".to_string(),
+        ];
+        view! {
+            EuvSegmented {
+                options: options
+                selected: sel_sig
+                tokens: init_tok
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let tab_ids: Vec<NodeId> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| tree.children_vec(seg_root), Vec::new());
+    assert_eq!(tab_ids.len(), 3);
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let t0: &SceneNode = tree.get_node(tab_ids[0]).unwrap();
+            let t1: &SceneNode = tree.get_node(tab_ids[1]).unwrap();
+            let l0: &SceneNode = tree
+                .get_node(tree.first_child(tab_ids[0]).unwrap())
+                .unwrap();
+            let l1: &SceneNode = tree
+                .get_node(tree.first_child(tab_ids[1]).unwrap())
+                .unwrap();
+            assert_eq!(t0.a11y_props_ref().unwrap().checked_state(), Some(true));
+            assert_eq!(t1.a11y_props_ref().unwrap().checked_state(), Some(false));
+            assert_eq!(l0.style_ref().get_text().get_weight(), FontWeight::SemiBold);
+            assert_eq!(l1.style_ref().get_text().get_weight(), FontWeight::Medium);
+        },
+        (),
+    );
+    batch(|| {
+        let _: bool = theme.get_mode().set_if_changed(ThemeMode::Dark);
+        let _: bool = sel_sig.set_if_changed(1);
+    });
+    let dark_tok: ThemeTokens = theme.current_tokens();
+    let dark_pill: SurfaceColors = dark_tok.get_palette().interaction_colors(
+        InteractionRole::SegmentedPill,
+        true,
+        false,
+        false,
+    );
+    assert!(app.has_active_animations());
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let t0: &SceneNode = tree.get_node(tab_ids[0]).unwrap();
+            let t1: &SceneNode = tree.get_node(tab_ids[1]).unwrap();
+            let l0: &SceneNode = tree
+                .get_node(tree.first_child(tab_ids[0]).unwrap())
+                .unwrap();
+            let l1: &SceneNode = tree
+                .get_node(tree.first_child(tab_ids[1]).unwrap())
+                .unwrap();
+            assert_eq!(
+                t0.style_ref().paint_ref().background_color(),
+                Some(COLOR_TRANSPARENT)
+            );
+            assert_eq!(
+                t1.style_ref().paint_ref().background_color(),
+                Some(dark_pill.get_bg())
+            );
+            assert_eq!(t0.a11y_props_ref().unwrap().checked_state(), Some(false));
+            assert_eq!(t1.a11y_props_ref().unwrap().checked_state(), Some(true));
+            assert_eq!(l0.style_ref().get_text().get_weight(), FontWeight::Medium);
+            assert_eq!(l1.style_ref().get_text().get_weight(), FontWeight::SemiBold);
+            assert_eq!(l1.style_ref().get_text().get_color(), dark_pill.get_fg());
+            assert_eq!(t0.style_ref().get_paint().get_opacity(), 1.0);
+            assert_eq!(
+                t0.style_ref().get_paint().get_transform(),
+                Transform2D::default()
+            );
+        },
+        (),
+    );
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(!app.has_active_animations());
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let t1: &SceneNode = tree.get_node(tab_ids[1]).unwrap();
+            assert_eq!(t1.style_ref().get_paint().get_opacity(), 1.0);
+            assert_eq!(
+                t1.style_ref().get_paint().get_transform(),
+                Transform2D::default()
+            );
+        },
+        (),
+    );
+    set_reduced_motion(true);
+    assert_eq!(motion_duration(MOTION_STANDARD_SECS), MOTION_REDUCED_SECS);
+    assert!(theme_surface_transition(seg_root).get_duration() <= 0.02);
+    assert!(theme_icon_transition(seg_root).get_duration() <= 0.02);
+    assert!(segmented_pill_transition(tab_ids[0], 10.0).get_duration() <= 0.02);
+    assert!(theme_dropdown_enter_transition(seg_root).get_duration() <= 0.02);
+    set_reduced_motion(false);
+    clear_provided_theme();
+    reset_reactive_runtime();
+}

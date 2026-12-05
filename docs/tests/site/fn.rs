@@ -352,15 +352,19 @@ fn docs_multilocale_config_and_inline_glue_helpers_preserve_zero_js_contract() {
     let inlined: String = transform_wasm_glue_inline(sample_glue, "euv_docs_zh_bg.wasm");
     assert!(!inlined.contains("export "));
     assert!(inlined.contains("'./pkg/euv_docs_zh_bg.wasm'"));
-    let shell: String = render_wasm_locale_shell_html(
+    let shell: String = render_wasm_locale_shell_html_with_size(
         "zh-CN",
         "开发者中心",
         "中文门户",
         &inlined,
         "euv_docs_zh_bg.wasm",
+        6_543_210,
     );
     assert!(shell.contains("<html lang=\"zh-CN\">"));
     assert!(shell.contains("./pkg/euv_docs_zh_bg.wasm"));
+    assert!(shell.contains("const __euvWasmBytes=6543210;"));
+    assert!(shell.contains("content-encoding"));
+    assert!(shell.contains("Math.max(expectedTotal,loaded)"));
     assert!(!shell.contains("/__euv_reload"));
     assert!(!shell.contains("data-docs-home-assets"));
     assert!(!shell.contains(".css\""));
@@ -508,9 +512,14 @@ fn docs_wasm_boot_shim_watches_dpr_and_guards_pinch_zoom() {
     assert!(BUNDLE_WRAPPER_LIB_RS.contains("pub fn euv_docs_resize_physical"));
     assert!(BUNDLE_WRAPPER_LIB_RS.contains("pub fn euv_docs_key_down_mods"));
     assert!(BUNDLE_WRAPPER_LIB_RS.contains("pub fn euv_docs_copy_selected"));
+    assert!(BUNDLE_WRAPPER_LIB_RS.contains("pub fn euv_docs_idle_settle_delay_ms"));
+    assert!(BUNDLE_WRAPPER_LIB_RS.contains("pub fn euv_docs_transition_to_idle_if_settled"));
     assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("euv_docs_resize_physical"));
     assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("euv_docs_key_down_mods"));
     assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("euv_docs_copy_selected"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("euv_docs_idle_settle_delay_ms"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("euv_docs_transition_to_idle_if_settled"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("scheduleIdleSettle"));
     assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("document.addEventListener('copy'"));
     assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("device-pixel-content-box"));
     assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("devicePixelContentBoxSize"));

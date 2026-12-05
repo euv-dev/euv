@@ -1599,7 +1599,7 @@ f 17 22 21
         KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
     ));
     let actions: ActionMap = ActionMap::default();
-    for _ in 0..8 {
+    for _ in 0..16 {
         world.step_simulation(0.05, &forward_input, &actions);
     }
     let z_through_arch: f32 = world.get_objects()[car_idx]
@@ -2141,7 +2141,7 @@ fn game_engine3d_round2_supercar_ai_traffic_and_rainy_night_atmosphere() {
     assert!(car.get_is_closed());
     assert!(car.get_indices().len() >= 100);
     let mut world: World3D = World3D::create_open_world_city();
-    assert_eq!(world.traffic_vehicle_count(), 4);
+    assert_eq!(world.traffic_vehicle_count(), 8);
     let ai_idx: usize = world
         .get_objects()
         .iter()
@@ -3642,4 +3642,423 @@ fn racing_car_touch_reverse_steering_all_quadrants_and_pointer_cancel() {
     let axis_cleared: Point = host.get_input().borrow().get_virtual_axis();
     assert!(axis_cleared.get_x().abs() < 1e-4 && axis_cleared.get_y().abs() < 1e-4);
     reset_reactive_runtime();
+}
+
+#[test]
+fn game3d_shift_and_space_input_actions_work_via_modifiers_keys_and_virtual_triggers() {
+    let actions: ActionMap = ActionMap::default();
+    let mut input: InputState = InputState::new();
+    assert!(!actions.is_active(GameAction::Boost, &input));
+    assert!(!actions.is_active(GameAction::Drift, &input));
+    input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(
+            KeyCode::Unknown,
+            Modifiers::new(true, false, false, false),
+            false,
+        ),
+    ));
+    assert!(actions.is_active(GameAction::Boost, &input));
+    input.ingest(&WindowEvent::KeyUp(
+        WindowId::new(1),
+        KeyEvent::new(
+            KeyCode::Unknown,
+            Modifiers::new(false, false, false, false),
+            false,
+        ),
+    ));
+    assert!(!actions.is_active(GameAction::Boost, &input));
+    input.set_virtual_boost(true);
+    assert!(actions.is_active(GameAction::Boost, &input));
+    input.set_virtual_boost(false);
+    input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Space, Modifiers::default(), false),
+    ));
+    assert!(actions.is_active(GameAction::Drift, &input));
+    input.ingest(&WindowEvent::KeyUp(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Space, Modifiers::default(), false),
+    ));
+    assert!(!actions.is_active(GameAction::Drift, &input));
+    input.set_virtual_drift(true);
+    assert!(actions.is_active(GameAction::Drift, &input));
+}
+
+#[test]
+fn game3d_shift_boost_accelerates_faster_and_exceeds_normal_top_speed() {
+    let actions: ActionMap = ActionMap::default();
+    let mut normal_world: World3D = World3D::create_open_world_city();
+    let mut boost_world: World3D = World3D::create_open_world_city();
+    let mut normal_input: InputState = InputState::new();
+    normal_input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let mut boost_input: InputState = InputState::new();
+    boost_input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(
+            KeyCode::Character('w'),
+            Modifiers::new(true, false, false, false),
+            false,
+        ),
+    ));
+    let mut v_normal_peak: f32 = 0.0;
+    let mut v_boost_peak: f32 = 0.0;
+    let mut boost_fov_peak: f32 = 0.0;
+    for _ in 0..120_usize {
+        normal_world.step_simulation(1.0 / 60.0, &normal_input, &actions);
+        boost_world.step_simulation(1.0 / 60.0, &boost_input, &actions);
+        v_normal_peak = v_normal_peak.max(normal_world.player_speed_mps());
+        v_boost_peak = v_boost_peak.max(boost_world.player_speed_mps());
+        boost_fov_peak = boost_fov_peak.max(boost_world.player_camera_fov_boost());
+    }
+    assert!(
+        v_boost_peak > v_normal_peak * 1.35,
+        "boost peak ({v_boost_peak:.2} m/s) must exceed 1.35x normal peak ({v_normal_peak:.2} m/s)"
+    );
+    assert!(boost_world.player_boost_active());
+    assert!(boost_world.player_boost_charge() < 0.95);
+    assert!(boost_fov_peak > 4.0);
+    assert!(boost_world.player_body_pitch_rad() > 0.01);
+    assert!(boost_world.get_niagara().get_active_count() > 0);
+}
+
+#[test]
+fn game3d_space_drift_produces_sustained_slip_angle_higher_yaw_and_exit_kick() {
+    let actions: ActionMap = ActionMap::default();
+    let mut grip_world: World3D = World3D::create_open_world_city();
+    let mut drift_world: World3D = World3D::create_open_world_city();
+    let mut accel_input: InputState = InputState::new();
+    accel_input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    for _ in 0..45_usize {
+        grip_world.step_simulation(1.0 / 60.0, &accel_input, &actions);
+        drift_world.step_simulation(1.0 / 60.0, &accel_input, &actions);
+    }
+    let grip_idx: usize = grip_world.vehicle_index().unwrap();
+    let drift_idx: usize = drift_world.vehicle_index().unwrap();
+    let start_yaw_grip: f32 = grip_world.get_objects()[grip_idx]
+        .get_transform()
+        .get_yaw_rad();
+    let start_yaw_drift: f32 = drift_world.get_objects()[drift_idx]
+        .get_transform()
+        .get_yaw_rad();
+    let mut grip_turn_input: InputState = accel_input;
+    grip_turn_input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('a'), Modifiers::default(), false),
+    ));
+    let mut drift_turn_input: InputState = grip_turn_input;
+    drift_turn_input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Space, Modifiers::default(), false),
+    ));
+    let mut peak_slip_deg: f32 = 0.0;
+    let mut peak_roll: f32 = 0.0;
+    let mut drift_ticks: usize = 0;
+    for _ in 0..36_usize {
+        grip_world.step_simulation(1.0 / 60.0, &grip_turn_input, &actions);
+        drift_world.step_simulation(1.0 / 60.0, &drift_turn_input, &actions);
+        if drift_world.player_drift_active() {
+            drift_ticks += 1;
+        }
+        let slip_deg: f32 = drift_world.player_drift_slip_angle_rad().abs().to_degrees();
+        peak_slip_deg = peak_slip_deg.max(slip_deg);
+        peak_roll = peak_roll.max(drift_world.player_body_roll_rad().abs());
+    }
+    let end_yaw_grip: f32 = grip_world.get_objects()[grip_idx]
+        .get_transform()
+        .get_yaw_rad();
+    let end_yaw_drift: f32 = drift_world.get_objects()[drift_idx]
+        .get_transform()
+        .get_yaw_rad();
+    let grip_yaw_delta: f32 = (end_yaw_grip - start_yaw_grip).abs();
+    let drift_yaw_delta: f32 = (end_yaw_drift - start_yaw_drift).abs();
+    let speed_in_drift: f32 = drift_world.player_speed_mps();
+    assert!(drift_ticks >= 25);
+    assert!(
+        (12.0..=55.0).contains(&peak_slip_deg),
+        "Space drift must sustain a controllable >=12 deg slip angle (got {peak_slip_deg:.2} deg)"
+    );
+    assert!(
+        drift_yaw_delta > grip_yaw_delta * 1.15,
+        "Space drift yaw turn-in ({drift_yaw_delta:.3}) must exceed normal grip ({grip_yaw_delta:.3})"
+    );
+    assert!(
+        speed_in_drift > 10.0,
+        "Space drift must preserve forward momentum (got {speed_in_drift:.2} m/s)"
+    );
+    assert!(peak_roll > 0.015);
+    assert!(drift_world.get_niagara().get_active_count() > 0);
+    let speed_before_release: f32 = drift_world.player_speed_mps();
+    drift_world.step_simulation(1.0 / 60.0, &accel_input, &actions);
+    let speed_after_release: f32 = drift_world.player_speed_mps();
+    assert!(
+        speed_after_release > speed_before_release + 2.5,
+        "releasing a sustained drift must deliver an exit-drift speed kick ({speed_before_release:.2} -> {speed_after_release:.2})"
+    );
+}
+
+#[test]
+fn game3d_car_vs_building_rigid_body_bounce_angular_deflection_and_zero_penetration() {
+    let actions: ActionMap = ActionMap::default();
+    let mut world: World3D = World3D::create_open_world_city();
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let car_mesh_id: usize = world.get_objects()[car_idx].get_mesh_id();
+    let car_local: AxisAlignedBox3D = world.get_mesh_library()[car_mesh_id]
+        .get_levels()
+        .first()
+        .unwrap()
+        .get_bounds();
+    let tower_idx: usize = world
+        .get_objects()
+        .iter()
+        .position(|obj: &SceneObject3D| obj.get_name().as_str() == "tower_3")
+        .unwrap();
+    let tb: AxisAlignedBox3D = world.get_objects()[tower_idx].get_world_bounds();
+    let wall_x: f32 = tb.get_max().get_x();
+    let wall_cz: f32 = (tb.get_min().get_z() + tb.get_max().get_z()) * 0.5;
+    let head_on_tr: Transform3D = Transform3D::new(
+        Vec3::new(wall_x + 14.0, 0.0, wall_cz),
+        FRAC_PI_2,
+        Vec3::splat(1.1),
+    );
+    assert!(world.teleport_object(car_idx, head_on_tr));
+    let mut boost_fwd: InputState = InputState::new();
+    boost_fwd.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(
+            KeyCode::Character('w'),
+            Modifiers::new(true, false, false, false),
+            false,
+        ),
+    ));
+    let mut bounced_positive_x: f32 = 0.0;
+    let mut peak_shake: f32 = 0.0;
+    for _ in 0..60_usize {
+        world.step_simulation(1.0 / 60.0, &boost_fwd, &actions);
+        let live_obb: OrientedBox3D = world.get_objects()[car_idx]
+            .get_transform()
+            .to_oriented_box(car_local);
+        assert!(
+            world
+                .mesh_oriented_box_collision(live_obb, Some(car_idx))
+                .is_none(),
+            "head-on building collision must maintain 0 penetrations"
+        );
+        bounced_positive_x = bounced_positive_x.max(world.player_velocity().get_x());
+        peak_shake = peak_shake.max(world.player_camera_shake());
+    }
+    let end_car_pos: Vec3 = world.get_objects()[car_idx].get_transform().get_position();
+    let end_car_vel: Vec3 = world.player_velocity();
+    assert!(
+        bounced_positive_x > 1.5,
+        "head-on building impact must produce positive normal restitution bounce (got {bounced_positive_x:.2} m/s, end_pos=({:.2},{:.2}), wall_x={wall_x:.2}, end_vel=({:.2},{:.2}), shake={peak_shake:.3})",
+        end_car_pos.get_x(),
+        end_car_pos.get_z(),
+        end_car_vel.get_x(),
+        end_car_vel.get_z()
+    );
+    assert!(peak_shake > 0.05);
+    assert!(world.get_niagara().get_active_count() > 0);
+    let corner_tower_idx: usize = world
+        .get_objects()
+        .iter()
+        .position(|obj: &SceneObject3D| obj.get_name().as_str() == "tower_1")
+        .unwrap();
+    let corner_tb: AxisAlignedBox3D = world.get_objects()[corner_tower_idx].get_world_bounds();
+    let corner_wall_x: f32 = corner_tb.get_max().get_x();
+    let corner_z: f32 = corner_tb.get_max().get_z() - 0.25;
+    let clip_tr: Transform3D = Transform3D::new(
+        Vec3::new(corner_wall_x + 12.0, 0.0, corner_z),
+        FRAC_PI_2,
+        Vec3::splat(1.1),
+    );
+    assert!(world.teleport_object(car_idx, clip_tr));
+    let mut peak_clip_yaw_rate: f32 = 0.0;
+    for _ in 0..60_usize {
+        world.step_simulation(1.0 / 60.0, &boost_fwd, &actions);
+        let live_obb: OrientedBox3D = world.get_objects()[car_idx]
+            .get_transform()
+            .to_oriented_box(car_local);
+        assert!(
+            world
+                .mesh_oriented_box_collision(live_obb, Some(car_idx))
+                .is_none(),
+            "off-center corner clip must maintain 0 penetrations"
+        );
+        peak_clip_yaw_rate = peak_clip_yaw_rate.max(world.player_yaw_rate().abs());
+    }
+    assert!(
+        peak_clip_yaw_rate > 0.1,
+        "off-center building corner clip must impart angular deflection (got {peak_clip_yaw_rate:.3} rad/s)"
+    );
+}
+
+#[test]
+fn game3d_car_vs_npc_rigid_body_momentum_spin_and_off_road_knockback() {
+    let actions: ActionMap = ActionMap::default();
+    let mut world: World3D = World3D::create_open_world_city();
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let npc_slot: usize = 0;
+    let npc_idx: usize = world.traffic_vehicle_object_index(npc_slot).unwrap();
+    let car_mesh_id: usize = world.get_objects()[car_idx].get_mesh_id();
+    let car_local: AxisAlignedBox3D = world.get_mesh_library()[car_mesh_id]
+        .get_levels()
+        .first()
+        .unwrap()
+        .get_bounds();
+    let npc_mesh_id: usize = world.get_objects()[npc_idx].get_mesh_id();
+    let npc_local: AxisAlignedBox3D = world.get_mesh_library()[npc_mesh_id]
+        .get_levels()
+        .first()
+        .unwrap()
+        .get_bounds();
+    let npc_start_pos: Vec3 = world.get_objects()[npc_idx].get_transform().get_position();
+    let ram_tr: Transform3D = Transform3D::new(
+        Vec3::new(
+            npc_start_pos.get_x() + 11.5,
+            0.0,
+            npc_start_pos.get_z() + 5.0,
+        ),
+        FRAC_PI_2 - 0.12,
+        Vec3::splat(1.1),
+    );
+    assert!(world.teleport_object(car_idx, ram_tr));
+    let mut boost_fwd: InputState = InputState::new();
+    boost_fwd.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(
+            KeyCode::Character('w'),
+            Modifiers::new(true, false, false, false),
+            false,
+        ),
+    ));
+    let mut npc_peak_lateral_speed: f32 = 0.0;
+    let mut npc_peak_yaw_rate: f32 = 0.0;
+    let mut max_npc_abs_u: f32 = 0.0;
+    for _ in 0..90_usize {
+        world.step_simulation(1.0 / 60.0, &boost_fwd, &actions);
+        let npc_vel: Vec3 = world.traffic_vehicle_velocity(npc_slot).unwrap();
+        let npc_omega: f32 = world.traffic_vehicle_yaw_rate(npc_slot).unwrap();
+        let npc_pos: Vec3 = world.get_objects()[npc_idx].get_transform().get_position();
+        let (_, road_u): (f32, f32) =
+            World3D::loop_lateral_offset(npc_pos.get_x(), npc_pos.get_z());
+        npc_peak_lateral_speed = npc_peak_lateral_speed.max(npc_vel.get_x().abs());
+        npc_peak_yaw_rate = npc_peak_yaw_rate.max(npc_omega.abs());
+        max_npc_abs_u = max_npc_abs_u.max(road_u.abs());
+        let p_obb: OrientedBox3D = world.get_objects()[car_idx]
+            .get_transform()
+            .to_oriented_box(car_local);
+        let n_obb: OrientedBox3D = world.get_objects()[npc_idx]
+            .get_transform()
+            .to_oriented_box(npc_local);
+        assert!(
+            world
+                .mesh_oriented_box_collision(p_obb, Some(car_idx))
+                .is_none()
+        );
+        assert!(
+            world
+                .mesh_oriented_box_collision(n_obb, Some(npc_idx))
+                .is_none()
+        );
+    }
+    assert!(
+        npc_peak_lateral_speed > 5.0,
+        "ramming NPC must transfer >5.0 m/s lateral momentum (got {npc_peak_lateral_speed:.2} m/s)"
+    );
+    assert!(
+        npc_peak_yaw_rate > 0.2,
+        "ramming NPC must impart angular spin >0.2 rad/s (got {npc_peak_yaw_rate:.3} rad/s)"
+    );
+    assert!(
+        max_npc_abs_u > CITY_LOOP_ROAD_HALF_WIDTH,
+        "rammed NPC must be knocked freely off the asphalt road (max |u|={max_npc_abs_u:.2} <= 10.2)"
+    );
+    assert_eq!(world.traffic_vehicle_is_free_roam(npc_slot), Some(true));
+    let idle_input: InputState = InputState::new();
+    for _ in 0..90_usize {
+        world.step_simulation(1.0 / 60.0, &idle_input, &actions);
+        let n_obb: OrientedBox3D = world.get_objects()[npc_idx]
+            .get_transform()
+            .to_oriented_box(npc_local);
+        assert!(
+            world
+                .mesh_oriented_box_collision(n_obb, Some(npc_idx))
+                .is_none()
+        );
+    }
+    let settled_pos: Vec3 = world.get_objects()[npc_idx].get_transform().get_position();
+    let (_, settled_u): (f32, f32) =
+        World3D::loop_lateral_offset(settled_pos.get_x(), settled_pos.get_z());
+    assert!(
+        settled_u.abs() > CITY_LOOP_ROAD_HALF_WIDTH,
+        "knocked NPC must remain freely off-road without snapping back to a road lane (|u|={:.2})",
+        settled_u.abs()
+    );
+    assert_eq!(world.get_objects()[npc_idx].get_teleport_epoch(), 0);
+}
+
+#[test]
+fn game3d_off_road_npc_free_roaming_outside_asphalt_zero_penetrations() {
+    let actions: ActionMap = ActionMap::default();
+    let idle_input: InputState = InputState::new();
+    let mut world: World3D = World3D::create_open_world_city();
+    let count: usize = world.traffic_vehicle_count();
+    assert_eq!(count, 8);
+    let mut offroad_slots: Vec<(usize, usize, Vec3)> = Vec::new();
+    for slot in 0..count {
+        if world.traffic_vehicle_is_free_roam(slot) == Some(true) {
+            let obj_idx: usize = world.traffic_vehicle_object_index(slot).unwrap();
+            let pos: Vec3 = world.get_objects()[obj_idx].get_transform().get_position();
+            let (_, road_u): (f32, f32) = World3D::loop_lateral_offset(pos.get_x(), pos.get_z());
+            assert!(
+                road_u.abs() > CITY_LOOP_ROAD_HALF_WIDTH,
+                "off-road NPC slot {slot} must spawn outside asphalt road (|u|={:.2})",
+                road_u.abs()
+            );
+            offroad_slots.push((slot, obj_idx, pos));
+        }
+    }
+    assert!(offroad_slots.len() >= 4);
+    for _ in 0..180_usize {
+        world.step_simulation(1.0 / 60.0, &idle_input, &actions);
+        for &(_, obj_idx, _) in offroad_slots.iter() {
+            let mesh_id: usize = world.get_objects()[obj_idx].get_mesh_id();
+            let local_b: AxisAlignedBox3D = world.get_mesh_library()[mesh_id]
+                .get_levels()
+                .first()
+                .unwrap()
+                .get_bounds();
+            let obb: OrientedBox3D = world.get_objects()[obj_idx]
+                .get_transform()
+                .to_oriented_box(local_b);
+            assert!(
+                world
+                    .mesh_oriented_box_collision(obb, Some(obj_idx))
+                    .is_none(),
+                "off-road NPC object {obj_idx} penetrated static geometry or another vehicle"
+            );
+        }
+    }
+    for &(slot, obj_idx, start_pos) in offroad_slots.iter() {
+        let end_pos: Vec3 = world.get_objects()[obj_idx].get_transform().get_position();
+        let traveled: f32 = end_pos.sub(start_pos).length();
+        let (_, end_u): (f32, f32) = World3D::loop_lateral_offset(end_pos.get_x(), end_pos.get_z());
+        assert!(
+            traveled > 12.0,
+            "off-road NPC slot {slot} must drive freely across open plazas (traveled {traveled:.2}m)"
+        );
+        assert!(
+            end_u.abs() > CITY_LOOP_ROAD_HALF_WIDTH,
+            "off-road NPC slot {slot} must remain outside asphalt road (|u|={:.2})",
+            end_u.abs()
+        );
+        assert_eq!(world.get_objects()[obj_idx].get_teleport_epoch(), 0);
+    }
 }

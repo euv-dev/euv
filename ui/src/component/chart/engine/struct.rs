@@ -1,5 +1,163 @@
 use super::*;
 
+/// Global 2D bounding-box collision registry preventing text-vs-text, text-vs-chrome, and text-vs-shape overlaps across all chart renderers.
+#[derive(Clone, Data, Debug, Default)]
+pub(crate) struct OccupiedLabels {
+    /// Committed label and obstacle rectangles in logical canvas coordinates.
+    pub(crate) rects: Vec<Rect>,
+    /// Safe outer containment rectangle (`>= 8px` inset from canvas edges).
+    #[get(type(copy))]
+    pub(crate) canvas_bounds: Rect,
+}
+
+/// Measured and collision-safe title and subtitle block resolved by `ChartRegionSolver`.
+#[derive(Clone, Data, Debug)]
+pub(crate) struct ResolvedTitleBlock {
+    /// Truncation-safe primary title text.
+    pub(crate) title_text: String,
+    /// Tight bounding rectangle for the primary title text run.
+    #[get(type(copy))]
+    pub(crate) title_rect: Rect,
+    /// Truncation-safe secondary subtitle text.
+    pub(crate) subtext: String,
+    /// Tight bounding rectangle for the secondary subtitle text run.
+    #[get(type(copy))]
+    pub(crate) subtext_rect: Rect,
+    /// Resolved horizontal text alignment.
+    #[get(type(copy))]
+    pub(crate) align: TextAlign,
+    /// Overall reserved header block rectangle.
+    #[get(type(copy))]
+    pub(crate) block_rect: Rect,
+}
+
+/// Single measured interactive legend chip positioned by `ChartRegionSolver`.
+#[derive(Clone, Data, Debug)]
+pub(crate) struct ResolvedLegendChip {
+    /// Owning series index (`usize::MAX` for multi-item slices/categories).
+    #[get(type(copy))]
+    pub(crate) series_index: usize,
+    /// Full canonical legend entry name used for interactive toggle matching.
+    pub(crate) name: String,
+    /// Fitted display string guaranteed to fit inside `text_rect`.
+    pub(crate) display_text: String,
+    /// Resolved swatch color.
+    #[get(type(copy))]
+    pub(crate) color: Color,
+    /// Whether the entry is currently toggled visible.
+    #[get(type(copy))]
+    pub(crate) visible: bool,
+    /// Clickable chip bounds.
+    #[get(type(copy))]
+    pub(crate) chip_rect: Rect,
+    /// Swatch indicator rectangle.
+    #[get(type(copy))]
+    pub(crate) swatch_rect: Rect,
+    /// Tight text run bounding rectangle.
+    #[get(type(copy))]
+    pub(crate) text_rect: Rect,
+}
+
+/// Complete multi-row or vertical-column legend layout resolved before plot allocation.
+#[derive(Clone, Data, Debug)]
+pub(crate) struct ResolvedLegendLayout {
+    /// Ordered non-overlapping legend chips strictly contained inside the reserved legend dock.
+    pub(crate) chips: Vec<ResolvedLegendChip>,
+}
+
+/// Intermediate staged horizontal legend chip before final vertical row placement.
+#[derive(Clone, Data, Debug)]
+pub(crate) struct LegendChipDraft {
+    /// Target series index.
+    #[get(type(copy))]
+    pub(crate) series_index: usize,
+    /// Full canonical series name.
+    pub(crate) name: String,
+    /// Fitted caption string.
+    pub(crate) display_text: String,
+    /// Swatch color.
+    #[get(type(copy))]
+    pub(crate) color: Color,
+    /// Active visibility state.
+    #[get(type(copy))]
+    pub(crate) visible: bool,
+    /// Horizontal left X coordinate in logical pixels.
+    #[get(type(copy))]
+    pub(crate) row_x: f32,
+    /// Zero-based wrapped row index.
+    #[get(type(copy))]
+    pub(crate) row_idx: usize,
+    /// Measured total chip width in logical pixels.
+    #[get(type(copy))]
+    pub(crate) chip_w: f32,
+}
+
+/// Single measured piecewise visual-map legend chip positioned by `ChartRegionSolver`.
+#[derive(Clone, Data, Debug)]
+pub(crate) struct ResolvedVisualPieceChip {
+    /// Fitted piece caption string.
+    pub(crate) text: String,
+    /// Bucket swatch color.
+    #[get(type(copy))]
+    pub(crate) color: Color,
+    /// Swatch rectangle.
+    #[get(type(copy))]
+    pub(crate) swatch_rect: Rect,
+    /// Tight text run bounding rectangle.
+    #[get(type(copy))]
+    pub(crate) text_rect: Rect,
+}
+
+/// Measured continuous or piecewise visual-map chrome layout resolved strictly outside `content_rect`.
+#[derive(Clone, Data, Debug)]
+pub(crate) struct ResolvedVisualMapLayout {
+    /// Visual-map mode (`Continuous` or `Piecewise`).
+    #[get(type(copy))]
+    pub(crate) kind: EuvChartVisualMapKind,
+    /// Whether continuous bar renders vertically (`Left`/`Right` dock).
+    #[get(type(copy))]
+    pub(crate) vertical: bool,
+    /// Continuous gradient bar rectangle (empty for piecewise).
+    #[get(type(copy))]
+    pub(crate) bar_rect: Rect,
+    /// Continuous minimum value text.
+    pub(crate) min_text: String,
+    /// Continuous minimum value text bounding box.
+    #[get(type(copy))]
+    pub(crate) min_rect: Rect,
+    /// Continuous maximum value text.
+    pub(crate) max_text: String,
+    /// Continuous maximum value text bounding box.
+    #[get(type(copy))]
+    pub(crate) max_rect: Rect,
+    /// Ordered piecewise bucket chips (empty for continuous).
+    pub(crate) pieces: Vec<ResolvedVisualPieceChip>,
+}
+
+/// Complete constraint-driven outer region budget produced by `ChartRegionSolver::solve`.
+#[derive(Clone, Data, Debug)]
+pub(crate) struct ChartRegionLayout {
+    /// Optional measured title and subtitle layout.
+    #[get(skip)]
+    pub(crate) title: Option<ResolvedTitleBlock>,
+    /// Optional measured multi-row or vertical legend layout.
+    #[get(skip)]
+    pub(crate) legend: Option<ResolvedLegendLayout>,
+    /// Optional measured visual-map bar or piecewise strip layout.
+    #[get(skip)]
+    pub(crate) visual_map: Option<ResolvedVisualMapLayout>,
+    /// Optional bottom interactive `DataZoom::Slider` bounds.
+    #[get(skip)]
+    pub(crate) slider_rect: Option<Rect>,
+    /// Remaining inner content rectangle strictly disjoint from all outer chrome.
+    #[get(type(copy))]
+    pub(crate) content_rect: Rect,
+}
+
+/// Zero-sized namespace implementing two-pass constraint-driven chart chrome region budgeting.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ChartRegionSolver;
+
 /// Shared frame-level rendering context passed to coordinate and series renderers.
 #[derive(Clone, Copy, Data, Debug, New)]
 pub(crate) struct ChartDrawFrame<'a> {
@@ -17,6 +175,9 @@ pub(crate) struct ChartDrawFrame<'a> {
     pub(crate) hover_pos: Option<Point>,
     /// Optional interactively popped-out pie slice index.
     pub(crate) selected_pie_slice: Option<usize>,
+    /// Global 2D label and obstacle collision registry shared across chrome, axes, and series.
+    #[get(type(copy))]
+    pub(crate) occupied: &'a RefCell<OccupiedLabels>,
 }
 
 /// Lightweight per-series metadata passed into individual series painters.
@@ -183,6 +344,14 @@ pub(crate) struct DeferredSubplotAxes {
     pub(crate) plot_rect: Rect,
     /// Upper vertical ceiling in canvas coordinates reserved for this subplot below top chrome.
     pub(crate) subplot_top: f32,
+    /// Lower vertical floor in canvas coordinates reserved for this subplot above bottom chrome.
+    pub(crate) subplot_bottom: f32,
+    /// Measured left axis strip width in logical pixels for pinned-axis scroll geometry.
+    pub(crate) left_axis_w: f32,
+    /// Measured right axis strip width in logical pixels for pinned-axis scroll geometry.
+    pub(crate) right_axis_w: f32,
+    /// Pre-planned non-overlapping axis tick and axis title labels.
+    pub(crate) planned_labels: Vec<PlannedAxisLabel>,
     /// Configured X axes assigned to this subplot.
     pub(crate) x_axes: Vec<EuvChartAxis>,
     /// Computed X axis scales for this subplot.

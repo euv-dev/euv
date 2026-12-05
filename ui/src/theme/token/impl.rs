@@ -955,7 +955,20 @@ impl ThemePalette {
             }
             InteractionRole::SegmentedPill => {
                 if active {
-                    self.surface(SurfaceRole::Card)
+                    let card_surface: SurfaceColors = self.surface(SurfaceRole::Card);
+                    if relative_luminance(card_surface.get_bg())
+                        < relative_luminance(self.get_muted())
+                    {
+                        let pill_bg: Color =
+                            mix_rgb_const(self.get_border(), self.get_foreground(), 18);
+                        let pill_border: Color =
+                            mix_rgb_const(self.get_border(), self.get_foreground(), 42);
+                        let pill_fg: Color =
+                            self.readable_foreground_with(self.get_foreground(), pill_bg);
+                        SurfaceColors::new(pill_bg, pill_fg, pill_border)
+                    } else {
+                        card_surface
+                    }
                 } else {
                     let muted_bg: Color = self.surface(SurfaceRole::Muted).get_bg();
                     let idle_fg: Color = self.readable_muted_foreground(muted_bg);

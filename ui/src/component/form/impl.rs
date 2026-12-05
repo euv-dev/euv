@@ -832,7 +832,11 @@ impl EuvSegmented {
                     MinWidth(Length::Px(0.0))
                     MaxWidth(Length::Percent(100.0))
                     FontSize(segment_font_size)
-                    FontWeight::Medium
+                    if active {
+                        FontWeight::SemiBold
+                    } else {
+                        FontWeight::Medium
+                    }
                     TextColor(init_surface.get_fg())
                     TextAlign::Center
                     TextOverflow::Ellipsis
@@ -906,6 +910,7 @@ impl EuvSegmented {
                     return;
                 }
                 let live_p: ThemePalette = tok.get_palette();
+                let selection_changed: bool = old_sel != next_sel;
                 let theme_changed: bool = old_key != tok.key();
                 let pairs_ref: Rc<[(NodeId, NodeId)]> = shared_pairs.clone();
                 handle.mutate(move |tree: &mut SceneTree| {
@@ -925,33 +930,86 @@ impl EuvSegmented {
                             is_hovered,
                             false,
                         );
+                        if selection_changed && !is_active {
+                            tree.cancel_node_transitions(tab);
+                        }
                         if let Some(node_ref) = tree.get_node_mut(tab) {
-                            Self::apply_segment_paint(
-                                node_ref.get_mut_style().get_mut_paint(),
-                                tok,
-                                is_active,
-                                is_hovered,
-                            );
+                            let tab_paint: &mut PaintStyle =
+                                node_ref.get_mut_style().get_mut_paint();
+                            Self::apply_segment_paint(tab_paint, tok, is_active, is_hovered);
+                            if selection_changed && !is_active {
+                                let _: &mut PaintStyle = tab_paint
+                                    .set_opacity(1.0)
+                                    .set_transform(Transform2D::default());
+                            }
                             let _: &mut SceneNode =
                                 node_ref.set_hover_style(Self::segment_hover_paint(tok, is_active));
+                            if let Some(a11y) = node_ref.get_mut_a11y().as_mut() {
+                                let _: &mut A11yProps = a11y.set_checked(Some(is_active));
+                            }
                             tree.mark_dirty(tab, DIRTY_PAINT);
                         }
                         if let Some(label_node) = tree.get_node_mut(label_id) {
                             let _: &mut TextStyle = label_node
                                 .get_mut_style()
                                 .get_mut_text()
-                                .set_color(seg_surface.get_fg());
+                                .set_color(seg_surface.get_fg())
+                                .set_weight(if is_active {
+                                    FontWeight::SemiBold
+                                } else {
+                                    FontWeight::Medium
+                                });
                             tree.mark_dirty(label_id, DIRTY_PAINT);
                         }
+                    }
+                    if theme_changed && !selection_changed {
+                        start_theme_surface_transition(tree, root);
+                    }
+                    if selection_changed
+                        && tree.is_node_visible(root)
+                        && let Some(&(active_tab, _)) = pairs_ref.get(next_sel)
+                    {
+                        let fallback_dir: f32 = if next_sel > old_sel {
+                            -SEGMENTED_PILL_SLIDE_OFFSET_PX
+                        } else {
+                            SEGMENTED_PILL_SLIDE_OFFSET_PX
+                        };
+                        let slide_from_x: f32 =
+                            match (
+                                pairs_ref.get(old_sel).and_then(
+                                    |&(old_tab, _): &(NodeId, NodeId)| tree.get_node(old_tab),
+                                ),
+                                tree.get_node(active_tab),
+                            ) {
+                                (Some(old_node), Some(new_node)) => {
+                                    let old_b: Rect = old_node.get_layout_box().get_bounds();
+                                    let new_b: Rect = new_node.get_layout_box().get_bounds();
+                                    let delta_x: f32 = old_b.get_x() - new_b.get_x();
+                                    if old_b.get_width() > 1.0
+                                        && new_b.get_width() > 1.0
+                                        && delta_x.abs() > 0.5
+                                    {
+                                        delta_x
+                                    } else {
+                                        fallback_dir
+                                    }
+                                }
+                                _ => fallback_dir,
+                            };
+                        tree.start_transition(segmented_pill_transition(active_tab, slide_from_x));
                     }
                 });
             })
         });
         ctx.get_scene().mutate(move |tree: &mut SceneTree| {
             for (idx, &(tab, _)) in init_pairs.iter().enumerate() {
+                let is_active: bool = idx == init_sel;
                 if let Some(node_ref) = tree.get_node_mut(tab) {
-                    let _: &mut SceneNode = node_ref
-                        .set_hover_style(Self::segment_hover_paint(init_tok, idx == init_sel));
+                    let _: &mut SceneNode =
+                        node_ref.set_hover_style(Self::segment_hover_paint(init_tok, is_active));
+                    if let Some(a11y) = node_ref.get_mut_a11y().as_mut() {
+                        let _: &mut A11yProps = a11y.set_checked(Some(is_active));
+                    }
                 }
             }
             mark_theme_owned(tree, owned_nodes.as_slice());

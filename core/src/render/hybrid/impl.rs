@@ -77,19 +77,50 @@ impl HybridRenderer {
     #[must_use]
     pub fn partition_commands(display_list: &DisplayList) -> HybridCommandPartition {
         let scale: f32 = display_list.get_scale_factor().max(0.5);
+        let vp: Size = display_list.get_viewport();
+        let full_clip: Rect = Rect::new(
+            0.0,
+            0.0,
+            (vp.get_width() * scale).round().max(1.0),
+            (vp.get_height() * scale).round().max(1.0),
+        );
+        let mut clip_stack: Vec<Rect> = Vec::with_capacity(16);
+        clip_stack.push(full_clip);
         let mut gpu_native_count: usize = 0;
         let mut gpu_covered_pixels: usize = 0;
         let mut cpu_effect_regions: Vec<Rect> = Vec::new();
         for cmd in display_list.get_commands().iter() {
+            let active_clip: Rect = clip_stack.last().copied().unwrap_or(full_clip);
             match cmd {
+                DrawCommand::PushClip(rect) | DrawCommand::PushRoundedClip { rect, .. } => {
+                    gpu_native_count = gpu_native_count.saturating_add(1);
+                    let phys: Rect = Rect::new(
+                        (rect.get_x() * scale).round(),
+                        (rect.get_y() * scale).round(),
+                        (rect.get_width() * scale).round().max(0.0),
+                        (rect.get_height() * scale).round().max(0.0),
+                    );
+                    clip_stack.push(active_clip.intersect(phys).unwrap_or_default());
+                }
+                DrawCommand::PopClip => {
+                    gpu_native_count = gpu_native_count.saturating_add(1);
+                    if clip_stack.len() > 1 {
+                        let _: Option<Rect> = clip_stack.pop();
+                    }
+                }
                 DrawCommand::BackdropBlur { rect, .. } => {
                     let phys: Rect = Rect::new(
-                        rect.get_x() * scale,
-                        rect.get_y() * scale,
-                        (rect.get_width() * scale).max(1.0),
-                        (rect.get_height() * scale).max(1.0),
+                        (rect.get_x() * scale).round(),
+                        (rect.get_y() * scale).round(),
+                        (rect.get_width() * scale).round().max(0.0),
+                        (rect.get_height() * scale).round().max(0.0),
                     );
-                    cpu_effect_regions.push(phys);
+                    if let Some(vis) = phys.intersect(active_clip)
+                        && vis.get_width() > 0.0
+                        && vis.get_height() > 0.0
+                    {
+                        cpu_effect_regions.push(vis);
+                    }
                 }
                 DrawCommand::FillRoundedRect { rect, .. }
                 | DrawCommand::LinearGradientRect { rect, .. }
@@ -132,11 +163,7 @@ impl HybridRenderer {
                     let ph: usize = ((height_val * scale).ceil() as usize).max(1);
                     gpu_covered_pixels = gpu_covered_pixels.saturating_add(pw.saturating_mul(ph));
                 }
-                DrawCommand::Clear(_)
-                | DrawCommand::TextCaret { .. }
-                | DrawCommand::PushClip(_)
-                | DrawCommand::PushRoundedClip { .. }
-                | DrawCommand::PopClip => {
+                DrawCommand::Clear(_) | DrawCommand::TextCaret { .. } => {
                     gpu_native_count = gpu_native_count.saturating_add(1);
                 }
             }
@@ -251,7 +278,9 @@ impl HybridRenderer {
         let mut batches: Vec<GpuBatch> = Vec::with_capacity(8);
         let mut clear_color: Color = COLOR_TRANSPARENT;
         let max_blur_px: f32 = (64.0 * scale).clamp(64.0, 512.0);
-        for cmd in display_list.get_commands().iter() {
+        let mut active_layer_id: u8 = 0;
+        let mut blur_jobs: Vec<(usize, Rect, u32, u32, u32, u32)> = Vec::new();
+        for (cmd_idx, cmd) in display_list.get_commands().iter().enumerate() {
             let (active_clip, active_rounded_bits): (Rect, u16) =
                 clip_stack.last().copied().unwrap_or((full_rect, 0));
             let clip_arr: [f32; 4] = [
@@ -340,7 +369,7 @@ impl HybridRenderer {
                         &mut batches,
                         active_clip,
                         active_rounded_bits,
-                        GpuPrimitiveInstance::from_quad_instance(&quad, 0, 0),
+                        GpuPrimitiveInstance::from_quad_instance(&quad, 0, active_layer_id),
                     );
                 }
                 DrawCommand::LinearGradientRect {
@@ -373,7 +402,7 @@ impl HybridRenderer {
                         &mut batches,
                         active_clip,
                         active_rounded_bits,
-                        GpuPrimitiveInstance::from_quad_instance(&quad, 0, 0),
+                        GpuPrimitiveInstance::from_quad_instance(&quad, 0, active_layer_id),
                     );
                 }
                 DrawCommand::BoxShadow {
@@ -409,7 +438,7 @@ impl HybridRenderer {
                         &mut batches,
                         active_clip,
                         active_rounded_bits,
-                        GpuPrimitiveInstance::from_quad_instance(&quad, 0, 0),
+                        GpuPrimitiveInstance::from_quad_instance(&quad, 0, active_layer_id),
                     );
                 }
                 DrawCommand::TextRun { rect, text, style } => {
@@ -485,7 +514,7 @@ impl HybridRenderer {
                                     PrimKind::GlyphAlpha8,
                                     0,
                                     0,
-                                    0,
+                                    active_layer_id,
                                 );
                                 let prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
                                     rect: [pen_x.round(), glyph_y, gw, gh],
@@ -537,7 +566,7 @@ impl HybridRenderer {
                         &mut batches,
                         active_clip,
                         active_rounded_bits,
-                        GpuPrimitiveInstance::from_quad_instance(&quad, 0, 0),
+                        GpuPrimitiveInstance::from_quad_instance(&quad, 0, active_layer_id),
                     );
                 }
                 DrawCommand::Image { rect, radius, .. }
@@ -567,7 +596,7 @@ impl HybridRenderer {
                         &mut batches,
                         active_clip,
                         active_rounded_bits,
-                        GpuPrimitiveInstance::from_quad_instance(&quad, 2, 0),
+                        GpuPrimitiveInstance::from_quad_instance(&quad, 2, active_layer_id),
                     );
                 }
                 DrawCommand::SpriteRegion { rect, tint, .. } => {
@@ -591,7 +620,7 @@ impl HybridRenderer {
                         &mut batches,
                         active_clip,
                         active_rounded_bits,
-                        GpuPrimitiveInstance::from_quad_instance(&quad, 2, 0),
+                        GpuPrimitiveInstance::from_quad_instance(&quad, 2, active_layer_id),
                     );
                 }
                 DrawCommand::ExternalSurface { rect, radius } => {
@@ -620,7 +649,7 @@ impl HybridRenderer {
                         &mut batches,
                         active_clip,
                         active_rounded_bits,
-                        GpuPrimitiveInstance::from_quad_instance(&quad, 3, 0),
+                        GpuPrimitiveInstance::from_quad_instance(&quad, 3, active_layer_id),
                     );
                 }
                 DrawCommand::Circle {
@@ -649,7 +678,7 @@ impl HybridRenderer {
                         &mut batches,
                         active_clip,
                         active_rounded_bits,
-                        GpuPrimitiveInstance::from_quad_instance(&quad, 0, 0),
+                        GpuPrimitiveInstance::from_quad_instance(&quad, 0, active_layer_id),
                     );
                 }
                 DrawCommand::Line {
@@ -688,7 +717,7 @@ impl HybridRenderer {
                         &mut batches,
                         active_clip,
                         active_rounded_bits,
-                        GpuPrimitiveInstance::from_quad_instance(&quad, 0, 0),
+                        GpuPrimitiveInstance::from_quad_instance(&quad, 0, active_layer_id),
                     );
                 }
                 DrawCommand::Triangle { p0, p1, p2, color } => {
@@ -721,95 +750,131 @@ impl HybridRenderer {
                         &mut batches,
                         active_clip,
                         active_rounded_bits,
-                        GpuPrimitiveInstance::from_quad_instance(&quad, 0, 0),
+                        GpuPrimitiveInstance::from_quad_instance(&quad, 0, active_layer_id),
                     );
                 }
-                DrawCommand::BackdropBlur { .. } => {}
+                DrawCommand::BackdropBlur { rect, radius, .. } => {
+                    let phys: Rect = Rect::new(
+                        (rect.get_x() * scale).round(),
+                        (rect.get_y() * scale).round(),
+                        (rect.get_width() * scale).round().max(0.0),
+                        (rect.get_height() * scale).round().max(0.0),
+                    );
+                    let Some(vis) = phys.intersect(active_clip) else {
+                        continue;
+                    };
+                    let clipped_x: f32 = vis.get_x().clamp(0.0, phys_w as f32);
+                    let clipped_y: f32 = vis.get_y().clamp(0.0, phys_h as f32);
+                    let clipped_w: f32 = vis
+                        .get_width()
+                        .min((phys_w as f32 - clipped_x).max(0.0))
+                        .max(0.0);
+                    let clipped_h: f32 = vis
+                        .get_height()
+                        .min((phys_h as f32 - clipped_y).max(0.0))
+                        .max(0.0);
+                    if clipped_w <= 0.0 || clipped_h <= 0.0 {
+                        continue;
+                    }
+                    let tight_rect: Rect = Rect::new(clipped_x, clipped_y, clipped_w, clipped_h);
+                    if !damage.get_full_damage()
+                        && let Some(dmg_rect) = damage.bounds_rect()
+                        && tight_rect.intersect(dmg_rect).is_none()
+                    {
+                        continue;
+                    }
+                    let tx: u32 = (clipped_x.floor() as u32).min(phys_w.saturating_sub(1));
+                    let ty: u32 = (clipped_y.floor() as u32).min(phys_h.saturating_sub(1));
+                    let tw: u32 = (clipped_w.ceil() as u32)
+                        .min(phys_w.saturating_sub(tx))
+                        .max(1);
+                    let th: u32 = (clipped_h.ceil() as u32)
+                        .min(phys_h.saturating_sub(ty))
+                        .max(1);
+                    blur_jobs.push((cmd_idx, tight_rect, tx, ty, tw, th));
+                    let tile_uv: [u16; 4] = encode_glyph_atlas_uv(tx, ty, tw, th, phys_w, phys_h);
+                    let quad: [f32; 4] = [clipped_x, clipped_y, clipped_w, clipped_h];
+                    let radius_cap: f32 = GpuPrimitiveInstance::corner_radius_cap(quad, 0, 0.0);
+                    active_layer_id = active_layer_id.wrapping_add(1);
+                    let tile_prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
+                        rect: quad,
+                        clip_rect: clip_arr,
+                        color_rgba: GpuPrimitiveInstance::pack_color_rgba8(COLOR_WHITE),
+                        aux_color_rgba: 0,
+                        uv_rect: tile_uv,
+                        radii_border: [
+                            GpuPrimitiveInstance::pack_u16_q4(
+                                (radius.get_top_left() * scale).min(radius_cap),
+                            ),
+                            GpuPrimitiveInstance::pack_u16_q4(
+                                (radius.get_top_right() * scale).min(radius_cap),
+                            ),
+                            GpuPrimitiveInstance::pack_u16_q4(
+                                (radius.get_bottom_right() * scale).min(radius_cap),
+                            ),
+                            GpuPrimitiveInstance::pack_u16_q4(
+                                (radius.get_bottom_left() * scale).min(radius_cap),
+                            ),
+                        ],
+                        kind_flags: GpuPrimitiveInstance::pack_kind_flags(
+                            PrimKind::ImageTexture,
+                            0,
+                            2,
+                            active_layer_id,
+                        ),
+                        extra_param: 0,
+                    };
+                    let mut blur_batch: GpuBatch = GpuBatch::default();
+                    blur_batch.set_scissor(active_clip);
+                    blur_batch.set_layer_id(active_layer_id);
+                    blur_batch
+                        .get_mut_primitives()
+                        .push(tile_prim.with_rounded_clip_bits(active_rounded_bits));
+                    batches.push(blur_batch);
+                    active_layer_id = active_layer_id.wrapping_add(1);
+                }
             }
         }
         let mut cpu_tiles: usize = 0;
         let mut cpu_pixels: usize = 0;
         let mut cpu_upload_bytes: usize = 0;
-        let mut upload_regions: Vec<(u32, u32, u32, u32)> = Vec::new();
-        if !partition.get_cpu_effect_regions().is_empty() {
-            let mut sparse_damage: DamageRegion = DamageRegion::default();
-            for region in partition.get_cpu_effect_regions().iter() {
-                let clipped_x: f32 = region.get_x().clamp(0.0, phys_w as f32);
-                let clipped_y: f32 = region.get_y().clamp(0.0, phys_h as f32);
-                let clipped_w: f32 = region
-                    .get_width()
-                    .min((phys_w as f32 - clipped_x).max(0.0))
-                    .max(0.0);
-                let clipped_h: f32 = region
-                    .get_height()
-                    .min((phys_h as f32 - clipped_y).max(0.0))
-                    .max(0.0);
-                if clipped_w <= 0.0 || clipped_h <= 0.0 {
-                    continue;
-                }
-                let tight_rect: Rect = Rect::new(clipped_x, clipped_y, clipped_w, clipped_h);
-                if !damage.get_full_damage()
-                    && let Some(dmg_rect) = damage.bounds_rect()
-                    && tight_rect.intersect(dmg_rect).is_none()
-                {
-                    continue;
-                }
-                sparse_damage.add_rect(tight_rect);
-                let tx: u32 = (clipped_x.floor() as u32).min(phys_w.saturating_sub(1));
-                let ty: u32 = (clipped_y.floor() as u32).min(phys_h.saturating_sub(1));
-                let tw: u32 = (clipped_w.ceil() as u32)
-                    .min(phys_w.saturating_sub(tx))
-                    .max(1);
-                let th: u32 = (clipped_h.ceil() as u32)
-                    .min(phys_h.saturating_sub(ty))
-                    .max(1);
+        if !blur_jobs.is_empty() {
+            let full_cmds: &[DrawCommand] = display_list.get_commands();
+            let dl_vp: Size = display_list.get_viewport();
+            let dl_scale: f32 = display_list.get_scale_factor();
+            for (cmd_idx, tight_rect, tx, ty, tw, th) in blur_jobs {
                 let tile_bytes: usize = (tw as usize)
                     .saturating_mul(th as usize)
                     .saturating_mul(HYBRID_RGBA8_BYTES_PER_PIXEL);
                 cpu_upload_bytes = cpu_upload_bytes.saturating_add(tile_bytes);
-                upload_regions.push((tx, ty, tw, th));
-                let tile_uv: [u16; 4] = encode_glyph_atlas_uv(tx, ty, tw, th, phys_w, phys_h);
-                let tile_prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
-                    rect: [clipped_x, clipped_y, clipped_w, clipped_h],
-                    clip_rect: [0.0, 0.0, phys_w as f32, phys_h as f32],
-                    color_rgba: GpuPrimitiveInstance::pack_color_rgba8(COLOR_WHITE),
-                    aux_color_rgba: 0,
-                    uv_rect: tile_uv,
-                    radii_border: [0; 4],
-                    kind_flags: GpuPrimitiveInstance::pack_kind_flags(
-                        PrimKind::ImageTexture,
-                        0,
-                        2,
-                        0,
-                    ),
-                    extra_param: 0,
-                };
-                Self::push_hybrid_primitive(&mut batches, full_rect, 0, tile_prim);
-            }
-            if sparse_damage.bounds_rect().is_some() {
+                let mut prefix_dl: DisplayList = DisplayList::default();
+                prefix_dl.reset(dl_vp, dl_scale);
+                for prefix_cmd in full_cmds.iter().take(cmd_idx.saturating_add(1)) {
+                    prefix_dl.push(prefix_cmd.clone());
+                }
+                let mut sparse_damage: DamageRegion = DamageRegion::default();
+                sparse_damage.add_rect(tight_rect);
                 let (tiles, pixels): (usize, usize) =
-                    self.get_mut_software().render(display_list, sparse_damage);
-                cpu_tiles = tiles;
-                cpu_pixels = pixels;
+                    self.get_mut_software().render(&prefix_dl, sparse_damage);
+                cpu_tiles = cpu_tiles.saturating_add(tiles);
+                cpu_pixels = cpu_pixels.saturating_add(pixels);
                 let Self {
                     software, driver, ..
                 } = self;
                 let fb_pixels: &[u8] = software.get_framebuffer().get_pixels();
                 let stride: usize = (phys_w as usize).saturating_mul(HYBRID_RGBA8_BYTES_PER_PIXEL);
-                for (tx, ty, tw, th) in upload_regions {
-                    let offset: usize = (ty as usize)
-                        .saturating_mul(stride)
-                        .saturating_add((tx as usize).saturating_mul(HYBRID_RGBA8_BYTES_PER_PIXEL));
-                    if offset < fb_pixels.len() {
-                        let _: bool = driver.upload_texture_dirty_rect(
-                            GpuAtlasPixelFormat::Rgba8Unorm,
-                            2,
-                            (phys_w, phys_h),
-                            (tx, ty, tw, th),
-                            &fb_pixels[offset..],
-                            stride,
-                        );
-                    }
+                let offset: usize = (ty as usize)
+                    .saturating_mul(stride)
+                    .saturating_add((tx as usize).saturating_mul(HYBRID_RGBA8_BYTES_PER_PIXEL));
+                if offset < fb_pixels.len() {
+                    let _: bool = driver.upload_texture_dirty_rect(
+                        GpuAtlasPixelFormat::Rgba8Unorm,
+                        2,
+                        (phys_w, phys_h),
+                        (tx, ty, tw, th),
+                        &fb_pixels[offset..],
+                        stride,
+                    );
                 }
             }
         }
@@ -862,9 +927,14 @@ impl HybridRenderer {
         rounded_bits: u16,
         prim: GpuPrimitiveInstance,
     ) {
+        if scissor.get_width() <= 0.0 || scissor.get_height() <= 0.0 {
+            return;
+        }
         let clipped: GpuPrimitiveInstance = prim.with_rounded_clip_bits(rounded_bits);
+        let prim_layer: u8 = clipped.layer_id();
         if let Some(tail) = batches.last_mut()
             && tail.get_scissor() == scissor
+            && tail.get_layer_id() == prim_layer
             && tail.get_primitives().len() < MAX_QUADS_PER_BATCH
         {
             tail.get_mut_primitives().push(clipped);
@@ -872,6 +942,7 @@ impl HybridRenderer {
         }
         let mut next_batch: GpuBatch = GpuBatch::default();
         next_batch.set_scissor(scissor);
+        next_batch.set_layer_id(prim_layer);
         next_batch.get_mut_primitives().push(clipped);
         batches.push(next_batch);
     }

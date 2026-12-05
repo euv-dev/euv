@@ -27,7 +27,7 @@ use euv_example::{MACOS_CF_STRING_ENCODING_UTF8, MACOS_EVENT_TRACKING_RUN_LOOP_M
 use {
     euv::{
         AdaptiveFrameMetrics, AdaptiveRouterSnapshot, App, FrameStats, PlatformError, Rect,
-        RenderMode, is_frame_needed,
+        RenderMode,
     },
     euv_example::{
         FLAG_HARDWARE, FLAG_HEADLESS, FLAG_HYBRID, FLAG_INTERACTIVE, FLAG_SOFTWARE,
@@ -302,20 +302,54 @@ fn run_interactive_showcase(app: &mut App, state: &ShowcaseState) -> FrameStats 
         let bridge_requires_poll: bool = explicit_bridge_env;
         #[cfg(not(all(debug_assertions, not(target_arch = "wasm32"))))]
         let bridge_requires_poll: bool = false;
-        let idle_sleep: bool = !app.should_pump_frames()
-            || (rendered_initial_frame
-                && app.is_idle()
-                && !app.has_active_animations()
-                && !is_frame_needed()
-                && !async_loaded
-                && !has_game
-                && !bridge_requires_poll);
-        if idle_sleep {
+        if !app.should_pump_frames() {
             let wait_result: Result<FrameStats, PlatformError> = app.wait_background_events();
             match wait_result {
                 Ok(stats) => {
                     let _: bool = sync_showcase_adaptive_if_changed(state, app, &mut last_sync_key);
                     last_stats = stats;
+                }
+                Err(err) => {
+                    eprintln!("{err}");
+                    break;
+                }
+            }
+            let resume_now: Instant = Instant::now();
+            prev_tick = resume_now;
+            next_deadline = resume_now;
+            continue;
+        }
+        let idle_sleep: bool = rendered_initial_frame
+            && !app.has_pending_work()
+            && !async_loaded
+            && !has_game
+            && !bridge_requires_poll;
+        if idle_sleep {
+            let settle_delay: Option<u64> = app.idle_settle_delay_ms();
+            if settle_delay.is_some()
+                && app.has_idle_settle_elapsed()
+                && app.transition_to_idle_if_settled()
+            {
+                let resume_now: Instant = Instant::now();
+                prev_tick = resume_now;
+                next_deadline = resume_now;
+                continue;
+            }
+            let wait_result: Result<bool, PlatformError> = match settle_delay {
+                Some(delay_ms) => {
+                    app.wait_idle_events_timeout(delay_ms.min(u32::MAX as u64) as u32)
+                }
+                None => app.wait_idle_events(),
+            };
+            match wait_result {
+                Ok(received) => {
+                    if settle_delay.is_some()
+                        && !app.has_pending_work()
+                        && (!received || app.has_idle_settle_elapsed())
+                    {
+                        let _: bool = app.transition_to_idle_if_settled();
+                    }
+                    let _: bool = sync_showcase_adaptive_if_changed(state, app, &mut last_sync_key);
                 }
                 Err(err) => {
                     eprintln!("{err}");

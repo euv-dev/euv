@@ -1,8 +1,10 @@
 mod app;
 mod asset_streaming;
+mod backdrop_blur_zorder;
 mod blender_assets;
 mod blender_native;
 mod blender_runtime;
+mod building_aa;
 mod dynamic;
 mod fluid;
 mod font;
@@ -10,6 +12,7 @@ mod game;
 mod gpu_compute_render;
 mod gpu_pbr_meshlet;
 mod hidpi_lossless;
+mod idle_settle;
 mod layout;
 mod media;
 mod parallel_layout;

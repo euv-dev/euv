@@ -1,11 +1,15 @@
-mod r#const;
-mod r#enum;
-mod r#fn;
-mod r#impl;
-mod r#struct;
+mod flowchart;
+mod geometry;
+mod model;
+mod parser;
+mod radial;
+mod sequence;
+mod structured;
+mod timeline;
+mod widget;
 
-pub use {r#enum::*, r#fn::*, r#struct::*};
+pub use {model::*, parser::*, widget::*};
 
-pub(crate) use r#const::*;
+pub(crate) use {flowchart::*, geometry::*, radial::*, sequence::*, structured::*, timeline::*};
 
 use super::*;

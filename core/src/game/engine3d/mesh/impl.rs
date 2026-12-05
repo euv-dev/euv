@@ -1080,66 +1080,82 @@ impl Mesh3D {
         );
     }
 
-    /// Appends a closed N-sided extruded or twisted polygon prism connecting `bottom_ring` to `top_ring` (rings ordered CCW when viewed from `+Y`).
+    /// Appends a single closed, watertight stepped multi-tier polygon shell connecting consecutive CCW rings with zero internal caps and strictly outward-facing wall, terrace, and soffit normals.
     ///
     /// # Arguments
     ///
     /// - `&mut Vec<Vertex3D>` - Destination vertex buffer.
     /// - `&mut Vec<[u32; 3]>` - Destination triangle index buffer.
     /// - `&mut Vec<u16>` - Destination per-triangle material slot table.
-    /// - `&[Vec3]` - Bottom polygon vertices in CCW order from `+Y`.
-    /// - `&[Vec3]` - Top polygon vertices matching `bottom_ring.len()` in CCW order from `+Y`.
-    /// - `(u16, u16, u16)` - `(side_slot, top_slot, bottom_slot)` material slots.
-    fn push_polygon_prism(
+    /// - `&[(&[Vec3], u16)]` - Ordered bottom-to-top CCW polygon rings paired with the material slot for the strip connecting the previous ring to the current ring.
+    /// - `(u16, u16)` - `(bottom_cap_slot, top_cap_slot)` material slots for the outer base and roof caps.
+    fn push_stepped_polygon_shell(
         vertices: &mut Vec<Vertex3D>,
         indices: &mut Vec<[u32; 3]>,
         tri_materials: &mut Vec<u16>,
-        bottom_ring: &[Vec3],
-        top_ring: &[Vec3],
-        slots: (u16, u16, u16),
+        profile_rings: &[(&[Vec3], u16)],
+        cap_slots: (u16, u16),
     ) {
-        let count: usize = bottom_ring.len().min(top_ring.len());
-        if count < 3 {
+        if profile_rings.len() < 2 {
             return;
         }
-        let (side_slot, top_slot, bottom_slot): (u16, u16, u16) = slots;
-        let inv_n: f32 = 1.0 / (count as f32);
-        let mut bot_center: Vec3 = Vec3::zero();
-        let mut top_center: Vec3 = Vec3::zero();
-        for idx in 0..count {
-            bot_center = bot_center.add(bottom_ring[idx]);
-            top_center = top_center.add(top_ring[idx]);
-            let next_idx: usize = (idx + 1) % count;
-            Self::push_flat_quad(
-                vertices,
-                indices,
-                tri_materials,
-                [
-                    bottom_ring[idx],
-                    bottom_ring[next_idx],
-                    top_ring[next_idx],
-                    top_ring[idx],
-                ],
-                side_slot,
-            );
+        let mut ring_len: usize = usize::MAX;
+        for &(ring, _) in profile_rings.iter() {
+            ring_len = ring_len.min(ring.len());
         }
-        bot_center = bot_center.scale(inv_n);
-        top_center = top_center.scale(inv_n);
-        for idx in 0..count {
-            let next_idx: usize = (idx + 1) % count;
+        if ring_len < 3 {
+            return;
+        }
+        for ring_idx in 1..profile_rings.len() {
+            let prev_ring: &[Vec3] = profile_rings[ring_idx - 1].0;
+            let (curr_ring, strip_slot): (&[Vec3], u16) = profile_rings[ring_idx];
+            for corner_idx in 0..ring_len {
+                let next_corner: usize = (corner_idx + 1) % ring_len;
+                Self::push_flat_quad(
+                    vertices,
+                    indices,
+                    tri_materials,
+                    [
+                        prev_ring[corner_idx],
+                        prev_ring[next_corner],
+                        curr_ring[next_corner],
+                        curr_ring[corner_idx],
+                    ],
+                    strip_slot,
+                );
+            }
+        }
+        let first_ring: &[Vec3] = profile_rings[0].0;
+        let last_ring: &[Vec3] = profile_rings[profile_rings.len() - 1].0;
+        let (bottom_cap_slot, top_cap_slot): (u16, u16) = cap_slots;
+        let inv_count: f32 = 1.0 / (ring_len as f32);
+        let mut bottom_center: Vec3 = Vec3::zero();
+        let mut top_center: Vec3 = Vec3::zero();
+        for corner_idx in 0..ring_len {
+            bottom_center = bottom_center.add(first_ring[corner_idx]);
+            top_center = top_center.add(last_ring[corner_idx]);
+        }
+        bottom_center = bottom_center.scale(inv_count);
+        top_center = top_center.scale(inv_count);
+        for corner_idx in 0..ring_len {
+            let next_corner: usize = (corner_idx + 1) % ring_len;
             Self::push_flat_tri(
                 vertices,
                 indices,
                 tri_materials,
-                (top_center, top_ring[idx], top_ring[next_idx]),
-                top_slot,
+                (top_center, last_ring[corner_idx], last_ring[next_corner]),
+                top_cap_slot,
             );
             Self::push_flat_tri(
                 vertices,
                 indices,
                 tri_materials,
-                (bot_center, bottom_ring[next_idx], bottom_ring[idx]),
-                bottom_slot,
+                (
+                    bottom_center,
+                    first_ring[next_corner],
+                    first_ring[corner_idx],
+                ),
+                bottom_cap_slot,
             );
         }
     }
@@ -2744,6 +2760,70 @@ impl Mesh3D {
         ]
     }
 
+    /// Generates a 4-vertex CCW horizontal rectangular ring centered at `(center_x, y_val, center_z)` with half-extents `(half_x, half_z)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Horizontal X center coordinate.
+    /// - `f32` - Vertical elevation along Y.
+    /// - `f32` - Horizontal Z center coordinate.
+    /// - `f32` - Half extent along X.
+    /// - `f32` - Half extent along Z.
+    ///
+    /// # Returns
+    ///
+    /// - `[Vec3; 4]` - Four vertices ordered CCW when viewed from `+Y`.
+    fn building_rect_ring(
+        center_x: f32,
+        y_val: f32,
+        center_z: f32,
+        half_x: f32,
+        half_z: f32,
+    ) -> [Vec3; 4] {
+        [
+            Vec3::new(center_x + half_x, y_val, center_z + half_z),
+            Vec3::new(center_x + half_x, y_val, center_z - half_z),
+            Vec3::new(center_x - half_x, y_val, center_z - half_z),
+            Vec3::new(center_x - half_x, y_val, center_z + half_z),
+        ]
+    }
+
+    /// Generates a 4-vertex CCW cross-section ring oriented radially around `anchor` for continuous helical spire ribs.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Corner anchor point on the twisted tower perimeter.
+    /// - `f32` - Outward radial offset applied to the rib center.
+    /// - `f32` - Half thickness along the radial axis.
+    /// - `f32` - Half width along the horizontal tangent axis.
+    ///
+    /// # Returns
+    ///
+    /// - `[Vec3; 4]` - Four cross-section vertices ordered CCW when viewed from `+Y`.
+    fn building_rib_ring(
+        anchor: Vec3,
+        radial_offset: f32,
+        half_radial: f32,
+        half_tangent: f32,
+    ) -> [Vec3; 4] {
+        let radial_horiz: Vec3 = Vec3::new(anchor.get_x(), 0.0, anchor.get_z());
+        let radial_dir: Vec3 = if radial_horiz.length_sq() > 1.0e-8 {
+            radial_horiz.normalize()
+        } else {
+            Vec3::new(1.0, 0.0, 0.0)
+        };
+        let tangent_dir: Vec3 = Vec3::new(radial_dir.get_z(), 0.0, -radial_dir.get_x());
+        let center: Vec3 = anchor.add(radial_dir.scale(radial_offset));
+        let radial_vec: Vec3 = radial_dir.scale(half_radial);
+        let tangent_vec: Vec3 = tangent_dir.scale(half_tangent);
+        [
+            center.add(radial_vec).sub(tangent_vec),
+            center.add(radial_vec).add(tangent_vec),
+            center.sub(radial_vec).add(tangent_vec),
+            center.sub(radial_vec).sub(tangent_vec),
+        ]
+    }
+
     /// Builds Archetype 1: an Art-Deco stepped setback skyscraper (`[-0.5, +0.5]` unit footprint, `y in [0, 1]`) featuring a grand stone podium, three tiered setbacks with vertical corner pilasters, an illuminated warm-gold crown pavilion, and a slender tapered spire.
     ///
     /// # Arguments
@@ -2767,132 +2847,83 @@ impl Mesh3D {
         let slot_metal: u16 = 3;
         let slot_glow: u16 = 4;
         let mut vertices: Vec<Vertex3D> = Vec::with_capacity(640);
-        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(280);
-        let mut tri_materials: Vec<u16> = Vec::with_capacity(280);
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.085, 0.0),
-            Vec3::new(1.0, 0.17, 1.0),
-            slot_facade,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.175, 0.0),
-            Vec3::new(1.0, 0.024, 1.0),
-            slot_stone,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.37, 0.0),
-            Vec3::new(0.86, 0.38, 0.86),
-            slot_facade,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.565, 0.0),
-            Vec3::new(0.88, 0.022, 0.88),
-            slot_stone,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.665, 0.0),
-            Vec3::new(0.68, 0.19, 0.68),
-            slot_facade,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.765, 0.0),
-            Vec3::new(0.70, 0.020, 0.70),
-            slot_stone,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.815, 0.0),
-            Vec3::new(0.48, 0.09, 0.48),
-            slot_facade,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.862, 0.0),
-            Vec3::new(0.50, 0.016, 0.50),
-            slot_metal,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.892, 0.0),
-            Vec3::new(0.32, 0.056, 0.32),
-            slot_glow,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.922, 0.0),
-            Vec3::new(0.34, 0.014, 0.34),
-            slot_roof,
-        );
-        let spire_bot: [Vec3; 4] = [
-            Vec3::new(-0.075, 0.925, 0.075),
-            Vec3::new(0.075, 0.925, 0.075),
-            Vec3::new(0.075, 0.925, -0.075),
-            Vec3::new(-0.075, 0.925, -0.075),
+        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(300);
+        let mut tri_materials: Vec<u16> = Vec::with_capacity(300);
+        let ring_base_bot: [Vec3; 4] = Self::building_rect_ring(0.0, 0.000, 0.0, 0.480, 0.480);
+        let ring_base_top: [Vec3; 4] = Self::building_rect_ring(0.0, 0.160, 0.0, 0.480, 0.480);
+        let ring_pod_bot: [Vec3; 4] = Self::building_rect_ring(0.0, 0.160, 0.0, 0.500, 0.500);
+        let ring_pod_top: [Vec3; 4] = Self::building_rect_ring(0.0, 0.188, 0.0, 0.500, 0.500);
+        let ring_mid_bot: [Vec3; 4] = Self::building_rect_ring(0.0, 0.188, 0.0, 0.425, 0.425);
+        let ring_mid_top: [Vec3; 4] = Self::building_rect_ring(0.0, 0.550, 0.0, 0.425, 0.425);
+        let ring_mid_ledge_bot: [Vec3; 4] = Self::building_rect_ring(0.0, 0.550, 0.0, 0.472, 0.472);
+        let ring_mid_ledge_top: [Vec3; 4] = Self::building_rect_ring(0.0, 0.578, 0.0, 0.472, 0.472);
+        let ring_upper_bot: [Vec3; 4] = Self::building_rect_ring(0.0, 0.578, 0.0, 0.335, 0.335);
+        let ring_upper_top: [Vec3; 4] = Self::building_rect_ring(0.0, 0.750, 0.0, 0.335, 0.335);
+        let ring_upper_ledge_bot: [Vec3; 4] =
+            Self::building_rect_ring(0.0, 0.750, 0.0, 0.382, 0.382);
+        let ring_upper_ledge_top: [Vec3; 4] =
+            Self::building_rect_ring(0.0, 0.778, 0.0, 0.382, 0.382);
+        let ring_crown_bot: [Vec3; 4] = Self::building_rect_ring(0.0, 0.778, 0.0, 0.235, 0.235);
+        let ring_crown_top: [Vec3; 4] = Self::building_rect_ring(0.0, 0.854, 0.0, 0.235, 0.235);
+        let ring_metal_bot: [Vec3; 4] = Self::building_rect_ring(0.0, 0.854, 0.0, 0.255, 0.255);
+        let ring_metal_top: [Vec3; 4] = Self::building_rect_ring(0.0, 0.870, 0.0, 0.255, 0.255);
+        let ring_glow_bot: [Vec3; 4] = Self::building_rect_ring(0.0, 0.870, 0.0, 0.160, 0.160);
+        let ring_glow_top: [Vec3; 4] = Self::building_rect_ring(0.0, 0.916, 0.0, 0.160, 0.160);
+        let ring_roof_bot: [Vec3; 4] = Self::building_rect_ring(0.0, 0.916, 0.0, 0.176, 0.176);
+        let ring_roof_top: [Vec3; 4] = Self::building_rect_ring(0.0, 0.932, 0.0, 0.176, 0.176);
+        let ring_spire_bot: [Vec3; 4] = Self::building_rect_ring(0.0, 0.932, 0.0, 0.072, 0.072);
+        let ring_spire_top: [Vec3; 4] = Self::building_rect_ring(0.0, 0.984, 0.0, 0.016, 0.016);
+        let ring_beacon_bot: [Vec3; 4] = Self::building_rect_ring(0.0, 0.984, 0.0, 0.022, 0.022);
+        let ring_beacon_top: [Vec3; 4] = Self::building_rect_ring(0.0, 1.000, 0.0, 0.018, 0.018);
+        let shell_rings: [(&[Vec3], u16); 24] = [
+            (&ring_base_bot, slot_roof),
+            (&ring_base_top, slot_facade),
+            (&ring_pod_bot, slot_stone),
+            (&ring_pod_top, slot_stone),
+            (&ring_mid_bot, slot_stone),
+            (&ring_mid_top, slot_facade),
+            (&ring_mid_ledge_bot, slot_stone),
+            (&ring_mid_ledge_top, slot_stone),
+            (&ring_upper_bot, slot_stone),
+            (&ring_upper_top, slot_facade),
+            (&ring_upper_ledge_bot, slot_stone),
+            (&ring_upper_ledge_top, slot_stone),
+            (&ring_crown_bot, slot_stone),
+            (&ring_crown_top, slot_facade),
+            (&ring_metal_bot, slot_metal),
+            (&ring_metal_top, slot_metal),
+            (&ring_glow_bot, slot_metal),
+            (&ring_glow_top, slot_glow),
+            (&ring_roof_bot, slot_roof),
+            (&ring_roof_top, slot_roof),
+            (&ring_spire_bot, slot_roof),
+            (&ring_spire_top, slot_metal),
+            (&ring_beacon_bot, slot_glow),
+            (&ring_beacon_top, slot_glow),
         ];
-        let spire_top: [Vec3; 4] = [
-            Vec3::new(-0.014, 0.992, 0.014),
-            Vec3::new(0.014, 0.992, 0.014),
-            Vec3::new(0.014, 0.992, -0.014),
-            Vec3::new(-0.014, 0.992, -0.014),
-        ];
-        Self::push_tapered_prism(
+        Self::push_stepped_polygon_shell(
             &mut vertices,
             &mut indices,
             &mut tri_materials,
-            spire_bot,
-            spire_top,
-            [slot_metal; 6],
+            &shell_rings,
+            (slot_roof, slot_glow),
         );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.994, 0.0),
-            Vec3::new(0.036, 0.012, 0.036),
-            slot_glow,
-        );
-        for sx in [-1.0_f32, 1.0_f32] {
-            for sz in [-1.0_f32, 1.0_f32] {
+        for sign_x in [-1.0_f32, 1.0_f32] {
+            for sign_z in [-1.0_f32, 1.0_f32] {
                 Self::push_box_part(
                     &mut vertices,
                     &mut indices,
                     &mut tri_materials,
-                    Vec3::new(sx * 0.445, 0.37, sz * 0.445),
-                    Vec3::new(0.07, 0.40, 0.07),
+                    Vec3::new(sign_x * 0.426, 0.369, sign_z * 0.426),
+                    Vec3::new(0.060, 0.390, 0.060),
                     slot_metal,
                 );
                 Self::push_box_part(
                     &mut vertices,
                     &mut indices,
                     &mut tri_materials,
-                    Vec3::new(sx * 0.355, 0.67, sz * 0.355),
-                    Vec3::new(0.055, 0.21, 0.055),
+                    Vec3::new(sign_x * 0.336, 0.664, sign_z * 0.336),
+                    Vec3::new(0.056, 0.200, 0.056),
                     slot_metal,
                 );
             }
@@ -2926,87 +2957,84 @@ impl Mesh3D {
         let slot_roof: u16 = 2;
         let slot_metal: u16 = 3;
         let slot_glow: u16 = 4;
-        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(680);
-        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(300);
-        let mut tri_materials: Vec<u16> = Vec::with_capacity(300);
-        let b0: [Vec3; 8] = Self::building_chamfered_ring(0.0, 0.50, 0.33, 0.0);
-        let b1: [Vec3; 8] = Self::building_chamfered_ring(0.52, 0.50, 0.33, 0.0);
-        Self::push_polygon_prism(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            &b0,
-            &b1,
-            (slot_facade, slot_roof, slot_roof),
-        );
-        for &band_y in &[0.14_f32, 0.33_f32, 0.51_f32, 0.76_f32] {
-            let rb0: [Vec3; 8] = Self::building_chamfered_ring(band_y, 0.50, 0.335, 0.0);
-            let rb1: [Vec3; 8] = Self::building_chamfered_ring(band_y + 0.024, 0.50, 0.335, 0.0);
-            Self::push_polygon_prism(
-                &mut vertices,
-                &mut indices,
-                &mut tri_materials,
-                &rb0,
-                &rb1,
-                (slot_slab, slot_slab, slot_slab),
-            );
+        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(960);
+        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(460);
+        let mut tri_materials: Vec<u16> = Vec::with_capacity(460);
+        let ring_00: [Vec3; 8] = Self::building_chamfered_ring(0.000, 0.480, 0.315, 0.0);
+        let ring_01: [Vec3; 8] = Self::building_chamfered_ring(0.140, 0.480, 0.315, 0.0);
+        let ring_02: [Vec3; 8] = Self::building_chamfered_ring(0.140, 0.500, 0.335, 0.0);
+        let ring_03: [Vec3; 8] = Self::building_chamfered_ring(0.164, 0.500, 0.335, 0.0);
+        let ring_04: [Vec3; 8] = Self::building_chamfered_ring(0.164, 0.480, 0.315, 0.0);
+        let ring_05: [Vec3; 8] = Self::building_chamfered_ring(0.330, 0.480, 0.315, 0.0);
+        let ring_06: [Vec3; 8] = Self::building_chamfered_ring(0.330, 0.500, 0.335, 0.0);
+        let ring_07: [Vec3; 8] = Self::building_chamfered_ring(0.354, 0.500, 0.335, 0.0);
+        let ring_08: [Vec3; 8] = Self::building_chamfered_ring(0.354, 0.480, 0.315, 0.0);
+        let ring_09: [Vec3; 8] = Self::building_chamfered_ring(0.508, 0.480, 0.315, 0.0);
+        let ring_10: [Vec3; 8] = Self::building_chamfered_ring(0.508, 0.500, 0.335, 0.0);
+        let ring_11: [Vec3; 8] = Self::building_chamfered_ring(0.536, 0.500, 0.335, 0.0);
+        let ring_12: [Vec3; 8] = Self::building_chamfered_ring(0.536, 0.380, 0.250, 0.0);
+        let ring_13: [Vec3; 8] = Self::building_chamfered_ring(0.614, 0.380, 0.250, 0.0);
+        let ring_14: [Vec3; 8] = Self::building_chamfered_ring(0.614, 0.495, 0.330, 0.0);
+        let ring_15: [Vec3; 8] = Self::building_chamfered_ring(0.642, 0.495, 0.330, 0.0);
+        let ring_16: [Vec3; 8] = Self::building_chamfered_ring(0.642, 0.475, 0.310, 0.0);
+        let ring_17: [Vec3; 8] = Self::building_chamfered_ring(0.760, 0.475, 0.310, 0.0);
+        let ring_18: [Vec3; 8] = Self::building_chamfered_ring(0.760, 0.495, 0.330, 0.0);
+        let ring_19: [Vec3; 8] = Self::building_chamfered_ring(0.784, 0.495, 0.330, 0.0);
+        let ring_20: [Vec3; 8] = Self::building_chamfered_ring(0.784, 0.475, 0.310, 0.0);
+        let ring_21: [Vec3; 8] = Self::building_chamfered_ring(0.884, 0.475, 0.310, 0.0);
+        let ring_22: [Vec3; 8] = Self::building_chamfered_ring(0.884, 0.492, 0.324, 0.0);
+        let ring_23: [Vec3; 8] = Self::building_chamfered_ring(0.912, 0.492, 0.324, 0.0);
+        let mut ring_24: [Vec3; 8] = Self::building_chamfered_ring(0.962, 0.475, 0.310, 0.0);
+        for corner in ring_24.iter_mut() {
+            let slope_y: f32 = corner.get_y() + corner.get_x() * 0.075;
+            corner.set_y(slope_y.min(1.0));
         }
-        let n0: [Vec3; 8] = Self::building_chamfered_ring(0.52, 0.40, 0.27, 0.0);
-        let n1: [Vec3; 8] = Self::building_chamfered_ring(0.61, 0.40, 0.27, 0.0);
-        Self::push_polygon_prism(
+        let shell_rings: [(&[Vec3], u16); 25] = [
+            (&ring_00, slot_roof),
+            (&ring_01, slot_facade),
+            (&ring_02, slot_slab),
+            (&ring_03, slot_slab),
+            (&ring_04, slot_slab),
+            (&ring_05, slot_facade),
+            (&ring_06, slot_slab),
+            (&ring_07, slot_slab),
+            (&ring_08, slot_slab),
+            (&ring_09, slot_facade),
+            (&ring_10, slot_slab),
+            (&ring_11, slot_slab),
+            (&ring_12, slot_slab),
+            (&ring_13, slot_facade),
+            (&ring_14, slot_glow),
+            (&ring_15, slot_slab),
+            (&ring_16, slot_slab),
+            (&ring_17, slot_facade),
+            (&ring_18, slot_slab),
+            (&ring_19, slot_slab),
+            (&ring_20, slot_slab),
+            (&ring_21, slot_facade),
+            (&ring_22, slot_glow),
+            (&ring_23, slot_glow),
+            (&ring_24, slot_metal),
+        ];
+        Self::push_stepped_polygon_shell(
             &mut vertices,
             &mut indices,
             &mut tri_materials,
-            &n0,
-            &n1,
-            (slot_facade, slot_glow, slot_roof),
+            &shell_rings,
+            (slot_roof, slot_roof),
         );
-        for sx in [-1.0_f32, 1.0_f32] {
-            for sz in [-1.0_f32, 1.0_f32] {
+        for sign_x in [-1.0_f32, 1.0_f32] {
+            for sign_z in [-1.0_f32, 1.0_f32] {
                 Self::push_box_part(
                     &mut vertices,
                     &mut indices,
                     &mut tri_materials,
-                    Vec3::new(sx * 0.37, 0.565, sz * 0.37),
-                    Vec3::new(0.06, 0.095, 0.06),
+                    Vec3::new(sign_x * 0.365, 0.575, sign_z * 0.365),
+                    Vec3::new(0.058, 0.106, 0.058),
                     slot_metal,
                 );
             }
         }
-        let u0: [Vec3; 8] = Self::building_chamfered_ring(0.61, 0.49, 0.32, 0.0);
-        let u1: [Vec3; 8] = Self::building_chamfered_ring(0.885, 0.49, 0.32, 0.0);
-        Self::push_polygon_prism(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            &u0,
-            &u1,
-            (slot_facade, slot_roof, slot_glow),
-        );
-        let g0: [Vec3; 8] = Self::building_chamfered_ring(0.885, 0.495, 0.325, 0.0);
-        let g1: [Vec3; 8] = Self::building_chamfered_ring(0.912, 0.495, 0.325, 0.0);
-        Self::push_polygon_prism(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            &g0,
-            &g1,
-            (slot_glow, slot_roof, slot_roof),
-        );
-        let c0: [Vec3; 8] = Self::building_chamfered_ring(0.912, 0.495, 0.325, 0.0);
-        let mut c1: [Vec3; 8] = Self::building_chamfered_ring(0.955, 0.48, 0.31, 0.0);
-        for corner in c1.iter_mut() {
-            let slope_y: f32 = corner.get_y() + corner.get_x() * 0.088;
-            corner.set_y(slope_y.min(1.0));
-        }
-        Self::push_polygon_prism(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            &c0,
-            &c1,
-            (slot_metal, slot_roof, slot_roof),
-        );
         let mut mesh: Self = Self::from_parts(name.to_string(), vertices, indices, material);
         mesh.set_sub_materials(sub_materials);
         mesh.set_tri_materials(tri_materials);
@@ -3036,81 +3064,74 @@ impl Mesh3D {
         let slot_roof: u16 = 2;
         let slot_metal: u16 = 3;
         let slot_glow: u16 = 4;
-        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(720);
-        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(320);
-        let mut tri_materials: Vec<u16> = Vec::with_capacity(320);
-        let base_lo: [Vec3; 8] = Self::building_chamfered_ring(0.0, 0.50, 0.34, 0.0);
-        let base_hi: [Vec3; 8] = Self::building_chamfered_ring(0.12, 0.49, 0.33, 0.0);
-        Self::push_polygon_prism(
+        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(820);
+        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(380);
+        let mut tri_materials: Vec<u16> = Vec::with_capacity(380);
+        let base_lo: [Vec3; 8] = Self::building_chamfered_ring(0.000, 0.500, 0.340, 0.00);
+        let base_hi: [Vec3; 8] = Self::building_chamfered_ring(0.120, 0.490, 0.330, 0.00);
+        let tier_0: [Vec3; 8] = Self::building_chamfered_ring(0.120, 0.450, 0.300, 0.00);
+        let tier_1: [Vec3; 8] = Self::building_chamfered_ring(0.320, 0.410, 0.270, 0.16);
+        let tier_2: [Vec3; 8] = Self::building_chamfered_ring(0.520, 0.360, 0.240, 0.32);
+        let tier_3: [Vec3; 8] = Self::building_chamfered_ring(0.700, 0.310, 0.200, 0.48);
+        let tier_4: [Vec3; 8] = Self::building_chamfered_ring(0.836, 0.260, 0.170, 0.62);
+        let glow_lo: [Vec3; 8] = Self::building_chamfered_ring(0.836, 0.278, 0.184, 0.62);
+        let glow_hi: [Vec3; 8] = Self::building_chamfered_ring(0.864, 0.278, 0.184, 0.62);
+        let cap_hi: [Vec3; 8] = Self::building_chamfered_ring(0.892, 0.256, 0.168, 0.62);
+        let shell_rings: [(&[Vec3], u16); 10] = [
+            (&base_lo, slot_roof),
+            (&base_hi, slot_base),
+            (&tier_0, slot_roof),
+            (&tier_1, slot_facade),
+            (&tier_2, slot_facade),
+            (&tier_3, slot_facade),
+            (&tier_4, slot_facade),
+            (&glow_lo, slot_glow),
+            (&glow_hi, slot_glow),
+            (&cap_hi, slot_base),
+        ];
+        Self::push_stepped_polygon_shell(
             &mut vertices,
             &mut indices,
             &mut tri_materials,
-            &base_lo,
-            &base_hi,
-            (slot_base, slot_roof, slot_roof),
+            &shell_rings,
+            (slot_roof, slot_roof),
         );
-        let tiers: [(f32, f32, f32, f32); 5] = [
-            (0.12, 0.45, 0.30, 0.0),
-            (0.32, 0.41, 0.27, 0.16),
-            (0.52, 0.36, 0.24, 0.32),
-            (0.70, 0.31, 0.20, 0.48),
-            (0.84, 0.26, 0.17, 0.62),
-        ];
-        for seg_i in 0..(tiers.len() - 1) {
-            let (y0, h0, c0, t0): (f32, f32, f32, f32) = tiers[seg_i];
-            let (y1, h1, c1, t1): (f32, f32, f32, f32) = tiers[seg_i + 1];
-            let r0: [Vec3; 8] = Self::building_chamfered_ring(y0, h0, c0, t0);
-            let r1: [Vec3; 8] = Self::building_chamfered_ring(y1, h1, c1, t1);
-            Self::push_polygon_prism(
+        let rib_anchor_bot: [Vec3; 8] = Self::building_chamfered_ring(0.105, 0.453, 0.302, 0.00);
+        let rib_anchor_top: [Vec3; 8] = Self::building_chamfered_ring(0.850, 0.258, 0.169, 0.62);
+        for rib_idx in [0usize, 2usize, 4usize, 6usize] {
+            let rib_r0: [Vec3; 4] =
+                Self::building_rib_ring(rib_anchor_bot[rib_idx], 0.006, 0.018, 0.018);
+            let rib_r1: [Vec3; 4] = Self::building_rib_ring(tier_1[rib_idx], 0.006, 0.018, 0.018);
+            let rib_r2: [Vec3; 4] = Self::building_rib_ring(tier_2[rib_idx], 0.006, 0.018, 0.018);
+            let rib_r3: [Vec3; 4] = Self::building_rib_ring(tier_3[rib_idx], 0.006, 0.018, 0.018);
+            let rib_r4: [Vec3; 4] =
+                Self::building_rib_ring(rib_anchor_top[rib_idx], 0.006, 0.018, 0.018);
+            let rib_rings: [(&[Vec3], u16); 5] = [
+                (&rib_r0, slot_metal),
+                (&rib_r1, slot_metal),
+                (&rib_r2, slot_metal),
+                (&rib_r3, slot_metal),
+                (&rib_r4, slot_metal),
+            ];
+            Self::push_stepped_polygon_shell(
                 &mut vertices,
                 &mut indices,
                 &mut tri_materials,
-                &r0,
-                &r1,
-                (slot_facade, slot_roof, slot_roof),
+                &rib_rings,
+                (slot_metal, slot_metal),
             );
-            for rib_idx in [0usize, 2usize, 4usize, 6usize] {
-                Self::push_angled_bar(
-                    &mut vertices,
-                    &mut indices,
-                    &mut tri_materials,
-                    (r0[rib_idx], r1[rib_idx]),
-                    (0.022, 0.022),
-                    slot_metal,
-                );
-            }
         }
-        let g0: [Vec3; 8] = Self::building_chamfered_ring(0.84, 0.270, 0.175, 0.62);
-        let g1: [Vec3; 8] = Self::building_chamfered_ring(0.860, 0.270, 0.175, 0.62);
-        Self::push_polygon_prism(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            &g0,
-            &g1,
-            (slot_glow, slot_roof, slot_roof),
-        );
-        let cap0: [Vec3; 8] = Self::building_chamfered_ring(0.860, 0.265, 0.172, 0.62);
-        let cap1: [Vec3; 8] = Self::building_chamfered_ring(0.880, 0.255, 0.165, 0.62);
-        Self::push_polygon_prism(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            &cap0,
-            &cap1,
-            (slot_base, slot_roof, slot_roof),
-        );
         let fin_bot: [Vec3; 4] = [
-            Vec3::new(-0.20, 0.875, 0.08),
-            Vec3::new(0.22, 0.875, 0.08),
-            Vec3::new(0.22, 0.875, -0.08),
-            Vec3::new(-0.20, 0.875, -0.08),
+            Vec3::new(-0.18, 0.878, 0.075),
+            Vec3::new(0.20, 0.878, 0.075),
+            Vec3::new(0.20, 0.878, -0.075),
+            Vec3::new(-0.18, 0.878, -0.075),
         ];
         let fin_top: [Vec3; 4] = [
-            Vec3::new(0.06, 1.00, 0.045),
-            Vec3::new(0.21, 0.99, 0.045),
-            Vec3::new(0.21, 0.99, -0.045),
-            Vec3::new(0.06, 1.00, -0.045),
+            Vec3::new(0.06, 1.000, 0.045),
+            Vec3::new(0.20, 0.990, 0.045),
+            Vec3::new(0.20, 0.990, -0.045),
+            Vec3::new(0.06, 1.000, -0.045),
         ];
         Self::push_tapered_prism(
             &mut vertices,
@@ -3149,101 +3170,83 @@ impl Mesh3D {
         let slot_roof: u16 = 2;
         let slot_metal: u16 = 3;
         let slot_glow: u16 = 4;
-        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(640);
-        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(280);
-        let mut tri_materials: Vec<u16> = Vec::with_capacity(280);
-        Self::push_box_part(
+        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(680);
+        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(320);
+        let mut tri_materials: Vec<u16> = Vec::with_capacity(320);
+        let lower_r0: [Vec3; 4] = Self::building_rect_ring(0.0, 0.000, 0.0, 0.480, 0.480);
+        let lower_r1: [Vec3; 4] = Self::building_rect_ring(0.0, 0.208, 0.0, 0.480, 0.480);
+        let lower_r2: [Vec3; 4] = Self::building_rect_ring(0.0, 0.208, 0.0, 0.500, 0.500);
+        let lower_r3: [Vec3; 4] = Self::building_rect_ring(0.0, 0.236, 0.0, 0.500, 0.500);
+        let lower_r4: [Vec3; 4] = Self::building_rect_ring(0.0, 0.236, 0.0, 0.310, 0.310);
+        let lower_r5: [Vec3; 4] = Self::building_rect_ring(0.0, 0.436, 0.0, 0.310, 0.310);
+        let mid_r0: [Vec3; 4] = Self::building_rect_ring(-0.06, 0.436, 0.02, 0.400, 0.440);
+        let mid_r1: [Vec3; 4] = Self::building_rect_ring(-0.06, 0.456, 0.02, 0.400, 0.440);
+        let mid_r2: [Vec3; 4] = Self::building_rect_ring(-0.06, 0.456, 0.02, 0.415, 0.455);
+        let mid_r3: [Vec3; 4] = Self::building_rect_ring(-0.06, 0.690, 0.02, 0.415, 0.455);
+        let mid_r4: [Vec3; 4] = Self::building_rect_ring(-0.06, 0.690, 0.02, 0.430, 0.460);
+        let mid_r5: [Vec3; 4] = Self::building_rect_ring(-0.06, 0.718, 0.02, 0.430, 0.460);
+        let lower_mid_rings: [(&[Vec3], u16); 12] = [
+            (&lower_r0, slot_roof),
+            (&lower_r1, slot_facade),
+            (&lower_r2, slot_frame),
+            (&lower_r3, slot_frame),
+            (&lower_r4, slot_frame),
+            (&lower_r5, slot_facade),
+            (&mid_r0, slot_glow),
+            (&mid_r1, slot_glow),
+            (&mid_r2, slot_facade),
+            (&mid_r3, slot_facade),
+            (&mid_r4, slot_frame),
+            (&mid_r5, slot_frame),
+        ];
+        Self::push_stepped_polygon_shell(
             &mut vertices,
             &mut indices,
             &mut tri_materials,
-            Vec3::new(0.0, 0.105, 0.0),
-            Vec3::new(1.0, 0.21, 1.0),
-            slot_facade,
+            &lower_mid_rings,
+            (slot_roof, slot_frame),
         );
-        Self::push_box_part(
+        let upper_r0: [Vec3; 4] = Self::building_rect_ring(0.08, 0.704, -0.02, 0.380, 0.440);
+        let upper_r1: [Vec3; 4] = Self::building_rect_ring(0.08, 0.732, -0.02, 0.380, 0.440);
+        let upper_r2: [Vec3; 4] = Self::building_rect_ring(0.08, 0.732, -0.02, 0.400, 0.460);
+        let upper_r3: [Vec3; 4] = Self::building_rect_ring(0.08, 0.922, -0.02, 0.400, 0.460);
+        let upper_r4: [Vec3; 4] = Self::building_rect_ring(0.08, 0.922, -0.02, 0.420, 0.480);
+        let upper_r5: [Vec3; 4] = Self::building_rect_ring(0.08, 0.950, -0.02, 0.420, 0.480);
+        let upper_rings: [(&[Vec3], u16); 6] = [
+            (&upper_r0, slot_glow),
+            (&upper_r1, slot_glow),
+            (&upper_r2, slot_facade),
+            (&upper_r3, slot_facade),
+            (&upper_r4, slot_roof),
+            (&upper_r5, slot_roof),
+        ];
+        Self::push_stepped_polygon_shell(
             &mut vertices,
             &mut indices,
             &mut tri_materials,
-            Vec3::new(0.0, 0.222, 0.0),
-            Vec3::new(1.0, 0.024, 1.0),
-            slot_frame,
+            &upper_rings,
+            (slot_glow, slot_roof),
         );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.336, 0.0),
-            Vec3::new(0.70, 0.204, 0.70),
-            slot_facade,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(-0.09, 0.448, 0.02),
-            Vec3::new(0.80, 0.020, 0.92),
-            slot_glow,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(-0.09, 0.576, 0.02),
-            Vec3::new(0.82, 0.236, 0.94),
-            slot_facade,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(-0.09, 0.704, 0.02),
-            Vec3::new(0.83, 0.020, 0.95),
-            slot_frame,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.10, 0.724, -0.03),
-            Vec3::new(0.78, 0.020, 0.90),
-            slot_glow,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.10, 0.834, -0.03),
-            Vec3::new(0.80, 0.200, 0.92),
-            slot_facade,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.10, 0.944, -0.03),
-            Vec3::new(0.80, 0.020, 0.92),
-            slot_roof,
-        );
-        for sx in [-0.26_f32, 0.46_f32] {
-            for sz in [-0.44_f32, 0.38_f32] {
+        for post_x in [-0.26_f32, 0.42_f32] {
+            for post_z in [-0.40_f32, 0.36_f32] {
                 Self::push_box_part(
                     &mut vertices,
                     &mut indices,
                     &mut tri_materials,
-                    Vec3::new(sx, 0.972, sz),
-                    Vec3::new(0.04, 0.055, 0.04),
+                    Vec3::new(post_x, 0.9615, post_z),
+                    Vec3::new(0.040, 0.051, 0.040),
                     slot_metal,
                 );
             }
         }
-        for beam_i in 0..5usize {
-            let bz: f32 = -0.40 + (beam_i as f32) * 0.19;
+        for beam_idx in 0..5usize {
+            let beam_z: f32 = -0.38 + (beam_idx as f32) * 0.19;
             Self::push_box_part(
                 &mut vertices,
                 &mut indices,
                 &mut tri_materials,
-                Vec3::new(0.10, 0.992, bz),
-                Vec3::new(0.76, 0.016, 0.045),
+                Vec3::new(0.08, 0.987, beam_z),
+                Vec3::new(0.76, 0.026, 0.044),
                 slot_metal,
             );
         }
@@ -3276,96 +3279,97 @@ impl Mesh3D {
         let slot_roof: u16 = 2;
         let slot_metal: u16 = 3;
         let slot_glow: u16 = 4;
-        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(920);
-        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(420);
-        let mut tri_materials: Vec<u16> = Vec::with_capacity(420);
-        let lob0: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
-            Self::building_cylinder_ring(0.0, 0.46, 0.0);
-        let lob1: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
-            Self::building_cylinder_ring(0.14, 0.46, 0.0);
-        Self::push_polygon_prism(
+        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(1400);
+        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(680);
+        let mut tri_materials: Vec<u16> = Vec::with_capacity(680);
+        let ring_00: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.000, 0.380, 0.0);
+        let ring_01: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.136, 0.380, 0.0);
+        let ring_02: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.136, 0.500, 0.0);
+        let ring_03: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.166, 0.500, 0.0);
+        let ring_04: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.166, 0.478, 0.0);
+        let ring_05: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.376, 0.478, 0.0);
+        let ring_06: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.376, 0.500, 0.0);
+        let ring_07: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.398, 0.500, 0.0);
+        let ring_08: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.398, 0.478, 0.0);
+        let ring_09: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.596, 0.478, 0.0);
+        let ring_10: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.596, 0.500, 0.0);
+        let ring_11: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.618, 0.500, 0.0);
+        let ring_12: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.618, 0.478, 0.0);
+        let ring_13: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.806, 0.478, 0.0);
+        let ring_14: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.806, 0.500, 0.0);
+        let ring_15: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.828, 0.500, 0.0);
+        let ring_16: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.828, 0.478, 0.0);
+        let ring_17: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.850, 0.478, 0.0);
+        let ring_18: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.850, 0.498, 0.0);
+        let ring_19: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.870, 0.498, 0.0);
+        let ring_20: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.870, 0.482, 0.0);
+        let ring_21: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
+            Self::building_cylinder_ring(0.945, 0.456, 0.052);
+        let shell_rings: [(&[Vec3], u16); 22] = [
+            (&ring_00, slot_roof),
+            (&ring_01, slot_facade),
+            (&ring_02, slot_stone),
+            (&ring_03, slot_stone),
+            (&ring_04, slot_stone),
+            (&ring_05, slot_facade),
+            (&ring_06, slot_metal),
+            (&ring_07, slot_metal),
+            (&ring_08, slot_metal),
+            (&ring_09, slot_facade),
+            (&ring_10, slot_metal),
+            (&ring_11, slot_metal),
+            (&ring_12, slot_metal),
+            (&ring_13, slot_facade),
+            (&ring_14, slot_metal),
+            (&ring_15, slot_metal),
+            (&ring_16, slot_metal),
+            (&ring_17, slot_facade),
+            (&ring_18, slot_glow),
+            (&ring_19, slot_glow),
+            (&ring_20, slot_glow),
+            (&ring_21, slot_metal),
+        ];
+        Self::push_stepped_polygon_shell(
             &mut vertices,
             &mut indices,
             &mut tri_materials,
-            &lob0,
-            &lob1,
-            (slot_facade, slot_roof, slot_roof),
+            &shell_rings,
+            (slot_roof, slot_roof),
         );
-        let col_step: f32 = (2.0 * PI) / 8.0;
-        for col_i in 0..8usize {
-            let ca: f32 = (col_i as f32) * col_step;
-            let (sc, cc): (f32, f32) = ca.sin_cos();
+        let column_step: f32 = (2.0 * PI) / 8.0;
+        for column_idx in 0..8usize {
+            let column_angle: f32 = (column_idx as f32) * column_step;
+            let (sin_col, cos_col): (f32, f32) = column_angle.sin_cos();
             Self::push_box_part(
                 &mut vertices,
                 &mut indices,
                 &mut tri_materials,
-                Vec3::new(cc * 0.452, 0.07, -sc * 0.452),
-                Vec3::new(0.092, 0.14, 0.092),
+                Vec3::new(cos_col * 0.440, 0.0755, -sin_col * 0.440),
+                Vec3::new(0.060, 0.151, 0.060),
                 slot_stone,
             );
         }
-        let deck0: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
-            Self::building_cylinder_ring(0.135, 0.50, 0.0);
-        let deck1: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
-            Self::building_cylinder_ring(0.165, 0.50, 0.0);
-        Self::push_polygon_prism(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            &deck0,
-            &deck1,
-            (slot_stone, slot_stone, slot_stone),
-        );
-        let sh0: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
-            Self::building_cylinder_ring(0.165, 0.485, 0.0);
-        let sh1: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
-            Self::building_cylinder_ring(0.86, 0.485, 0.0);
-        Self::push_polygon_prism(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            &sh0,
-            &sh1,
-            (slot_facade, slot_roof, slot_roof),
-        );
-        for &ring_y in &[0.38_f32, 0.60_f32, 0.82_f32] {
-            let r0: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
-                Self::building_cylinder_ring(ring_y, 0.50, 0.0);
-            let r1: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
-                Self::building_cylinder_ring(ring_y + 0.022, 0.50, 0.0);
-            Self::push_polygon_prism(
-                &mut vertices,
-                &mut indices,
-                &mut tri_materials,
-                &r0,
-                &r1,
-                (slot_metal, slot_metal, slot_metal),
-            );
-        }
-        let cr0: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
-            Self::building_cylinder_ring(0.86, 0.485, 0.0);
-        let cr1: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
-            Self::building_cylinder_ring(0.945, 0.46, 0.055);
-        Self::push_polygon_prism(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            &cr0,
-            &cr1,
-            (slot_metal, slot_roof, slot_roof),
-        );
-        let gl0: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
-            Self::building_cylinder_ring(0.848, 0.495, 0.0);
-        let gl1: [Vec3; MESH_CYLINDER_TOWER_SEGMENTS] =
-            Self::building_cylinder_ring(0.864, 0.495, 0.0);
-        Self::push_polygon_prism(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            &gl0,
-            &gl1,
-            (slot_glow, slot_glow, slot_glow),
-        );
         let mut mesh: Self = Self::from_parts(name.to_string(), vertices, indices, material);
         mesh.set_sub_materials(sub_materials);
         mesh.set_tri_materials(tri_materials);
@@ -3395,108 +3399,89 @@ impl Mesh3D {
         let slot_roof: u16 = 2;
         let slot_metal: u16 = 3;
         let slot_glow: u16 = 4;
-        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(720);
-        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(320);
-        let mut tri_materials: Vec<u16> = Vec::with_capacity(320);
-        Self::push_box_part(
+        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(760);
+        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(360);
+        let mut tri_materials: Vec<u16> = Vec::with_capacity(360);
+        let ring_00: [Vec3; 4] = Self::building_rect_ring(0.0, 0.000, 0.0, 0.380, 0.380);
+        let ring_01: [Vec3; 4] = Self::building_rect_ring(0.0, 0.220, 0.0, 0.380, 0.380);
+        let ring_02: [Vec3; 4] = Self::building_rect_ring(0.0, 0.220, 0.0, 0.396, 0.396);
+        let ring_03: [Vec3; 4] = Self::building_rect_ring(0.0, 0.256, 0.0, 0.396, 0.396);
+        let ring_04: [Vec3; 4] = Self::building_rect_ring(0.0, 0.256, 0.0, 0.380, 0.380);
+        let ring_05: [Vec3; 4] = Self::building_rect_ring(0.0, 0.280, 0.0, 0.380, 0.380);
+        let ring_06: [Vec3; 4] = Self::building_rect_ring(0.0, 0.280, 0.0, 0.500, 0.500);
+        let ring_07: [Vec3; 4] = Self::building_rect_ring(0.0, 0.330, 0.0, 0.500, 0.500);
+        let ring_08: [Vec3; 4] = Self::building_rect_ring(0.0, 0.330, 0.0, 0.455, 0.455);
+        let ring_09: [Vec3; 4] = Self::building_rect_ring(0.0, 0.750, 0.0, 0.455, 0.455);
+        let ring_10: [Vec3; 4] = Self::building_rect_ring(0.0, 0.750, 0.0, 0.500, 0.500);
+        let ring_11: [Vec3; 4] = Self::building_rect_ring(0.0, 0.800, 0.0, 0.500, 0.500);
+        let ring_12: [Vec3; 4] = Self::building_rect_ring(0.0, 0.800, 0.0, 0.330, 0.330);
+        let ring_13: [Vec3; 4] = Self::building_rect_ring(0.0, 0.932, 0.0, 0.330, 0.330);
+        let ring_14: [Vec3; 4] = Self::building_rect_ring(0.0, 0.932, 0.0, 0.352, 0.352);
+        let ring_15: [Vec3; 4] = Self::building_rect_ring(0.0, 0.954, 0.0, 0.352, 0.352);
+        let ring_16: [Vec3; 4] = Self::building_rect_ring(0.0, 0.954, 0.0, 0.320, 0.320);
+        let ring_17: [Vec3; 4] = Self::building_rect_ring(0.0, 0.982, 0.0, 0.320, 0.320);
+        let shell_rings: [(&[Vec3], u16); 18] = [
+            (&ring_00, slot_roof),
+            (&ring_01, slot_facade),
+            (&ring_02, slot_glow),
+            (&ring_03, slot_glow),
+            (&ring_04, slot_glow),
+            (&ring_05, slot_facade),
+            (&ring_06, slot_stone),
+            (&ring_07, slot_stone),
+            (&ring_08, slot_stone),
+            (&ring_09, slot_facade),
+            (&ring_10, slot_stone),
+            (&ring_11, slot_stone),
+            (&ring_12, slot_stone),
+            (&ring_13, slot_facade),
+            (&ring_14, slot_roof),
+            (&ring_15, slot_roof),
+            (&ring_16, slot_roof),
+            (&ring_17, slot_glow),
+        ];
+        Self::push_stepped_polygon_shell(
             &mut vertices,
             &mut indices,
             &mut tri_materials,
-            Vec3::new(0.0, 0.14, 0.0),
-            Vec3::new(0.88, 0.28, 0.88),
-            slot_facade,
+            &shell_rings,
+            (slot_roof, slot_roof),
         );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.245, 0.0),
-            Vec3::new(0.90, 0.036, 0.90),
-            slot_glow,
-        );
-        let pier_coords: [f32; 3] = [-0.455, 0.0, 0.455];
-        for &px in pier_coords.iter() {
-            for &pz in pier_coords.iter() {
-                if px.abs() < 0.01 && pz.abs() < 0.01 {
+        let pier_coords: [f32; 3] = [-0.448, 0.0, 0.448];
+        for &pier_x in pier_coords.iter() {
+            for &pier_z in pier_coords.iter() {
+                if pier_x.abs() < 0.01 && pier_z.abs() < 0.01 {
                     continue;
                 }
                 Self::push_box_part(
                     &mut vertices,
                     &mut indices,
                     &mut tri_materials,
-                    Vec3::new(px, 0.14, pz),
-                    Vec3::new(0.09, 0.28, 0.09),
+                    Vec3::new(pier_x, 0.148, pier_z),
+                    Vec3::new(0.072, 0.296, 0.072),
                     slot_stone,
                 );
             }
         }
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.305, 0.0),
-            Vec3::new(1.0, 0.05, 1.0),
-            slot_stone,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.54, 0.0),
-            Vec3::new(0.92, 0.43, 0.92),
-            slot_facade,
-        );
-        for sx in [-1.0_f32, 1.0_f32] {
-            for sz in [-1.0_f32, 1.0_f32] {
+        for sign_x in [-1.0_f32, 1.0_f32] {
+            for sign_z in [-1.0_f32, 1.0_f32] {
                 Self::push_box_part(
                     &mut vertices,
                     &mut indices,
                     &mut tri_materials,
-                    Vec3::new(sx * 0.455, 0.54, sz * 0.455),
-                    Vec3::new(0.075, 0.44, 0.075),
+                    Vec3::new(sign_x * 0.454, 0.5445, sign_z * 0.454),
+                    Vec3::new(0.064, 0.461, 0.064),
                     slot_stone,
                 );
             }
         }
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.775, 0.0),
-            Vec3::new(1.0, 0.05, 1.0),
-            slot_stone,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.87, 0.0),
-            Vec3::new(0.66, 0.14, 0.66),
-            slot_facade,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.948, 0.0),
-            Vec3::new(0.70, 0.020, 0.70),
-            slot_roof,
-        );
-        Self::push_box_part(
-            &mut vertices,
-            &mut indices,
-            &mut tri_materials,
-            Vec3::new(0.0, 0.968, 0.0),
-            Vec3::new(0.64, 0.018, 0.64),
-            slot_glow,
-        );
-        for sx in [-0.28_f32, 0.28_f32] {
+        for rail_x in [-0.280_f32, 0.280_f32] {
             Self::push_box_part(
                 &mut vertices,
                 &mut indices,
                 &mut tri_materials,
-                Vec3::new(sx, 0.988, 0.0),
-                Vec3::new(0.04, 0.024, 0.62),
+                Vec3::new(rail_x, 0.984, 0.0),
+                Vec3::new(0.036, 0.032, 0.600),
                 slot_metal,
             );
         }

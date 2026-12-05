@@ -3843,9 +3843,16 @@ impl EuvWebViewSheet {
                         }
                     };
                     if (needs_mount || url_changed) && !current_url.trim().is_empty() {
-                        let _: bool = open_webview_sheet_bridge(&current_url, &title_for_bridge);
+                        if !needs_mount && is_webview_sheet_native_attached() {
+                            let _: bool =
+                                open_webview_sheet_bridge(&current_url, &title_for_bridge);
+                        } else {
+                            let _: bool =
+                                open_webview_sheet_bridge_deferred(&current_url, &title_for_bridge);
+                        }
                     }
                 } else if was_open {
+                    cancel_pending_webview_sheet_open();
                     prev_url_cell.borrow_mut().clear();
                     drag_close_active.set(false);
                     drag_close_moved.set(false);

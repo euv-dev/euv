@@ -247,6 +247,9 @@ pub(crate) struct LinuxEglGlesSyms {
     /// `glUniform1i` address.
     #[get(type(copy))]
     pub(crate) gl_uniform1i: usize,
+    /// `glUniform1f` address.
+    #[get(type(copy))]
+    pub(crate) gl_uniform1f: usize,
     /// `glUniform2f` address.
     #[get(type(copy))]
     pub(crate) gl_uniform2f: usize,
@@ -623,6 +626,50 @@ pub(crate) struct LinuxEglPbrResources {
     pub(crate) data_tex_scratch: Vec<f32>,
 }
 
+/// Retained Linux GLES 3.0 offscreen Dual-Kawase `BackdropBlur` pipeline and ping-pong framebuffer targets.
+#[derive(Data, Debug, Default)]
+pub(crate) struct LinuxEglBlurPipeline {
+    /// Compiled `GLSL_ES3_BACKDROP_BLUR_VERTEX_SHADER` + `GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER` program ID.
+    #[get(type(copy))]
+    pub(crate) program: u32,
+    /// Cached `u_texel_size` uniform location.
+    #[get(type(copy))]
+    pub(crate) texel_loc: i32,
+    /// Cached `u_blur_offset` uniform location.
+    #[get(type(copy))]
+    pub(crate) offset_loc: i32,
+    /// Cached `u_blur_pass_mode` uniform location.
+    #[get(type(copy))]
+    pub(crate) mode_loc: i32,
+    /// Cached `u_clip_uv` uniform location.
+    #[get(type(copy))]
+    pub(crate) clip_uv_loc: i32,
+    /// Offscreen scene FBO capturing layers strictly below each `BackdropBlur`.
+    #[get(type(copy))]
+    pub(crate) scene_fbo: u32,
+    /// Offscreen RGBA8 scene color texture bound to `scene_fbo`.
+    #[get(type(copy))]
+    pub(crate) scene_tex: u32,
+    /// Offscreen half-resolution Dual-Kawase downsample FBO.
+    #[get(type(copy))]
+    pub(crate) half_fbo: u32,
+    /// Offscreen half-resolution RGBA8 texture bound to `half_fbo`.
+    #[get(type(copy))]
+    pub(crate) half_tex: u32,
+    /// Offscreen full-resolution Dual-Kawase upsample FBO.
+    #[get(type(copy))]
+    pub(crate) full_fbo: u32,
+    /// Offscreen full-resolution RGBA8 blurred texture bound on `GL_TEXTURE3` during blur draws.
+    #[get(type(copy))]
+    pub(crate) full_tex: u32,
+    /// Active allocated width in physical pixels for `scene_tex` and `full_tex`.
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Active allocated height in physical pixels for `scene_tex` and `full_tex`.
+    #[get(type(copy))]
+    pub(crate) height: u32,
+}
+
 /// Live dynamic EGL + GLES3 instanced uber-shader presentation surface over Wayland (`wl_egl_window`) or X11 (`Window`).
 #[derive(Data, Debug)]
 pub(crate) struct LinuxEglGlesSurface {
@@ -706,16 +753,21 @@ pub(crate) struct LinuxEglGlesSurface {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) scene: Option<LinuxEglScenePipeline>,
+    /// Lazily initialized offscreen GLES3 Dual-Kawase `BackdropBlur` pipeline enforcing strict Z-order isolation.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) blur: Option<LinuxEglBlurPipeline>,
     /// Reusable flat primitive staging buffer avoiding per-frame allocations on direct submission.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) scratch_prims: Vec<GpuPrimitiveInstance>,
-    /// Reusable draw-range metadata buffer paired with `scratch_prims`.
+    /// Reusable draw-range metadata buffer paired with `scratch_prims` (`(base, count, scissor, scroll, has_blur)`).
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) scratch_ranges: Vec<(usize, usize, Rect, [f32; 2])>,
+    pub(crate) scratch_ranges: Vec<(usize, usize, Rect, [f32; 2], bool)>,
     /// Heap-stable atomic VSync latch cleared by `wl_surface.frame` callback on Wayland.
     #[get(skip)]
     #[get_mut(skip)]

@@ -157,36 +157,6 @@ pub(crate) fn sample_catmull_rom(pts: &[Point], steps: usize) -> Vec<Point> {
     out
 }
 
-/// Samples a quadratic Bézier curve `(p0, ctrl, p2)`.
-///
-/// # Arguments
-///
-/// - `Point` - Start point.
-/// - `Point` - Quadratic control point.
-/// - `Point` - End point.
-/// - `usize` - Subdivision count.
-///
-/// # Returns
-///
-/// - `Vec<Point>` - Sampled curve points.
-#[must_use]
-pub(crate) fn sample_quad_bezier(p0: Point, ctrl: Point, p2: Point, steps: usize) -> Vec<Point> {
-    let segs: usize = steps.max(4);
-    let mut out: Vec<Point> = Vec::with_capacity(segs + 1);
-    for item_index in 0..=segs {
-        let blend_factor: f32 = (item_index as f32) / (segs as f32);
-        let tex_u: f32 = 1.0 - blend_factor;
-        let pos_x: f32 = tex_u * tex_u * p0.get_x()
-            + 2.0 * tex_u * blend_factor * ctrl.get_x()
-            + blend_factor * blend_factor * p2.get_x();
-        let pos_y: f32 = tex_u * tex_u * p0.get_y()
-            + 2.0 * tex_u * blend_factor * ctrl.get_y()
-            + blend_factor * blend_factor * p2.get_y();
-        out.push(Point::new(pos_x, pos_y));
-    }
-    out
-}
-
 /// Samples a cubic Bézier curve `(p0, c1, c2, p3)`.
 ///
 /// # Arguments
@@ -680,6 +650,37 @@ pub(crate) fn draw_symbol(
     }
 }
 
+/// Computes triangular arrowhead vertices `[tip, left_barb, right_barb]` pointing from `from` into `tip`.
+///
+/// # Arguments
+///
+/// - `Point` - Approach point preceding `tip`.
+/// - `Point` - Arrowhead tip coordinate.
+/// - `f32` - Arrowhead barb length in logical pixels.
+///
+/// # Returns
+///
+/// - `Option<[Point; 3]>` - Triangle vertices when approach direction is well-defined.
+#[must_use]
+pub(crate) fn compute_arrow_triangle(from: Point, tip: Point, size: f32) -> Option<[Point; 3]> {
+    let dx: f32 = tip.get_x() - from.get_x();
+    let dy: f32 = tip.get_y() - from.get_y();
+    let len: f32 = (dx * dx + dy * dy).sqrt();
+    if !len.is_finite() || len < 1e-3 {
+        return None;
+    }
+    let angle: f32 = dy.atan2(dx);
+    let left: Point = Point::new(
+        tip.get_x() - size * (angle - DRAW_ARROW_ANGLE_RAD).cos(),
+        tip.get_y() - size * (angle - DRAW_ARROW_ANGLE_RAD).sin(),
+    );
+    let right: Point = Point::new(
+        tip.get_x() - size * (angle + DRAW_ARROW_ANGLE_RAD).cos(),
+        tip.get_y() - size * (angle + DRAW_ARROW_ANGLE_RAD).sin(),
+    );
+    Some([tip, left, right])
+}
+
 /// Draws a filled triangular arrowhead pointing from `from` into `tip`.
 ///
 /// # Arguments
@@ -696,27 +697,392 @@ pub(crate) fn draw_arrow_head(
     size: f32,
     color: Color,
 ) {
-    let dx: f32 = tip.get_x() - from.get_x();
-    let dy: f32 = tip.get_y() - from.get_y();
-    let len: f32 = (dx * dx + dy * dy).sqrt();
-    if !len.is_finite() || len < 1e-3 {
+    if let Some([p0, p1, p2]) = compute_arrow_triangle(from, tip, size) {
+        display_list.push(DrawCommand::Triangle { p0, p1, p2, color });
+    }
+}
+
+/// Evaluates a quadratic Bézier curve `(p0, ctrl, p2)` at parameter `t`.
+///
+/// # Arguments
+///
+/// - `Point` - Curve start point.
+/// - `Point` - Quadratic control point.
+/// - `Point` - Curve end point.
+/// - `f32` - Normalized curve parameter in `[0.0, 1.0]`.
+///
+/// # Returns
+///
+/// - `Point` - Evaluated point on the quadratic curve.
+#[must_use]
+pub(crate) fn eval_quad_bezier(p0: Point, ctrl: Point, p2: Point, blend_factor: f32) -> Point {
+    let tex_u: f32 = 1.0 - blend_factor;
+    let pos_x: f32 = tex_u * tex_u * p0.get_x()
+        + 2.0 * tex_u * blend_factor * ctrl.get_x()
+        + blend_factor * blend_factor * p2.get_x();
+    let pos_y: f32 = tex_u * tex_u * p0.get_y()
+        + 2.0 * tex_u * blend_factor * ctrl.get_y()
+        + blend_factor * blend_factor * p2.get_y();
+    Point::new(pos_x, pos_y)
+}
+
+/// Samples a quadratic Bézier curve trimmed cleanly outside circular endpoints of radii `start_r` and `end_r`.
+///
+/// # Arguments
+///
+/// - `Point` - Source node center.
+/// - `Point` - Quadratic control point.
+/// - `Point` - Target node center.
+/// - `f32` - Trim clearance radius around `p0`.
+/// - `f32` - Trim clearance radius around `p2`.
+/// - `usize` - Subdivision count across the visible span.
+///
+/// # Returns
+///
+/// - `Vec<Point>` - Sampled visible curve points strictly outside both endpoint discs.
+#[must_use]
+pub(crate) fn sample_trimmed_quad_bezier(
+    p0: Point,
+    ctrl: Point,
+    p2: Point,
+    start_r: f32,
+    end_r: f32,
+    steps: usize,
+) -> Vec<Point> {
+    let probe_steps: usize = 32;
+    let mut t_start: f32 = 0.0;
+    if start_r > 0.25 {
+        let mut prev_t: f32 = 0.0;
+        for step_idx in 1..=probe_steps {
+            let cur_t: f32 = (step_idx as f32) / (probe_steps as f32);
+            let pt: Point = eval_quad_bezier(p0, ctrl, p2, cur_t);
+            let dist: f32 =
+                ((pt.get_x() - p0.get_x()).powi(2) + (pt.get_y() - p0.get_y()).powi(2)).sqrt();
+            if dist >= start_r {
+                let mut lo: f32 = prev_t;
+                let mut hi: f32 = cur_t;
+                for _ in 0..8 {
+                    let mid: f32 = (lo + hi) * 0.5;
+                    let mpt: Point = eval_quad_bezier(p0, ctrl, p2, mid);
+                    let md: f32 = ((mpt.get_x() - p0.get_x()).powi(2)
+                        + (mpt.get_y() - p0.get_y()).powi(2))
+                    .sqrt();
+                    if md >= start_r {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                t_start = hi;
+                break;
+            }
+            prev_t = cur_t;
+        }
+    }
+    let mut t_end: f32 = 1.0;
+    if end_r > 0.25 {
+        let mut prev_t: f32 = 1.0;
+        for step_idx in (0..probe_steps).rev() {
+            let cur_t: f32 = (step_idx as f32) / (probe_steps as f32);
+            let pt: Point = eval_quad_bezier(p0, ctrl, p2, cur_t);
+            let dist: f32 =
+                ((pt.get_x() - p2.get_x()).powi(2) + (pt.get_y() - p2.get_y()).powi(2)).sqrt();
+            if dist >= end_r {
+                let mut lo: f32 = cur_t;
+                let mut hi: f32 = prev_t;
+                for _ in 0..8 {
+                    let mid: f32 = (lo + hi) * 0.5;
+                    let mpt: Point = eval_quad_bezier(p0, ctrl, p2, mid);
+                    let md: f32 = ((mpt.get_x() - p2.get_x()).powi(2)
+                        + (mpt.get_y() - p2.get_y()).powi(2))
+                    .sqrt();
+                    if md >= end_r {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                t_end = lo;
+                break;
+            }
+            prev_t = cur_t;
+        }
+    }
+    if t_end <= t_start + 1e-3 {
+        return Vec::new();
+    }
+    let segs: usize = steps.max(4);
+    let mut out: Vec<Point> = Vec::with_capacity(segs + 1);
+    for idx in 0..=segs {
+        let frac: f32 = (idx as f32) / (segs as f32);
+        let t_val: f32 = t_start + (t_end - t_start) * frac;
+        out.push(eval_quad_bezier(p0, ctrl, p2, t_val));
+    }
+    out
+}
+
+/// Trims `pullback` logical pixels off the end of a polyline so a stroked shaft never pokes through an arrowhead tip.
+///
+/// # Arguments
+///
+/// - `&[Point]` - Full polyline ending at the arrowhead tip.
+/// - `f32` - Arc-length pullback distance in logical pixels.
+///
+/// # Returns
+///
+/// - `Vec<Point>` - Shortened shaft polyline ending inside the arrowhead base.
+#[must_use]
+pub(crate) fn trim_polyline_tail(pts: &[Point], pullback: f32) -> Vec<Point> {
+    if pts.len() < 2 || pullback <= 0.1 {
+        return pts.to_vec();
+    }
+    let mut rem: f32 = pullback;
+    let mut end_idx: usize = pts.len() - 1;
+    while end_idx > 0 {
+        let a_pt: Point = pts[end_idx - 1];
+        let b_pt: Point = pts[end_idx];
+        let dx: f32 = b_pt.get_x() - a_pt.get_x();
+        let dy: f32 = b_pt.get_y() - a_pt.get_y();
+        let seg_len: f32 = (dx * dx + dy * dy).sqrt();
+        if seg_len >= rem && seg_len > 1e-4 {
+            let keep_frac: f32 = ((seg_len - rem) / seg_len).clamp(0.0, 1.0);
+            let mut out: Vec<Point> = pts[..end_idx].to_vec();
+            out.push(Point::new(
+                a_pt.get_x() + dx * keep_frac,
+                a_pt.get_y() + dy * keep_frac,
+            ));
+            return out;
+        }
+        rem -= seg_len;
+        end_idx -= 1;
+    }
+    Vec::new()
+}
+
+/// Computes deterministic single-line logical width for `text` using the renderer's exact CJK-aware glyph advance metrics.
+///
+/// # Arguments
+///
+/// - `&str` - Single-line text string to measure.
+/// - `f32` - Font size in logical pixels.
+/// - `FontWeight` - Typography weight.
+///
+/// # Returns
+///
+/// - `f32` - Measured horizontal advance width in logical pixels.
+#[must_use]
+pub(crate) fn measure_chart_text_width(text: &str, font_size: f32, weight: FontWeight) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let mut style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = style.set_font_size(font_size).set_weight(weight);
+    let mut total: f32 = 0.0;
+    for ch in text.chars() {
+        total += measure_char_advance(ch, style);
+    }
+    total.ceil()
+}
+
+/// Computes unclipped single-line bounding height for `font_size`.
+///
+/// # Arguments
+///
+/// - `f32` - Font size in logical pixels.
+///
+/// # Returns
+///
+/// - `f32` - Bounding box height in logical pixels (`>= 1.15 * font_size`).
+#[must_use]
+pub(crate) fn measure_chart_text_height(font_size: f32) -> f32 {
+    (font_size * DRAW_TEXT_HEIGHT_RATIO)
+        .ceil()
+        .max(font_size + 3.0)
+}
+
+/// Measures the exact unclipped single-line bounding `Size` (width + safety pad, height) for `text`.
+///
+/// # Arguments
+///
+/// - `&str` - Single-line text string.
+/// - `f32` - Font size in logical pixels.
+/// - `FontWeight` - Typography weight.
+///
+/// # Returns
+///
+/// - `Size` - Bounding dimensions in logical pixels.
+#[must_use]
+pub(crate) fn measure_chart_text_size(text: &str, font_size: f32, weight: FontWeight) -> Size {
+    let text_w: f32 = measure_chart_text_width(text, font_size, weight);
+    let box_w: f32 = if text.is_empty() {
+        0.0
+    } else {
+        text_w + DRAW_TEXT_PAD_X
+    };
+    Size::new(box_w, measure_chart_text_height(font_size))
+}
+
+/// Fits `text` strictly inside `max_width` using deterministic CJK-aware glyph advances, appending `...` when truncated.
+///
+/// # Arguments
+///
+/// - `&str` - Source label string.
+/// - `f32` - Maximum allowed logical width in pixels.
+/// - `f32` - Font size in logical pixels.
+/// - `FontWeight` - Typography weight.
+///
+/// # Returns
+///
+/// - `Option<String>` - Fitted text string, or `None` when even a single character plus ellipsis cannot fit.
+#[must_use]
+pub(crate) fn fit_chart_text_to_width(
+    text: &str,
+    max_width: f32,
+    font_size: f32,
+    weight: FontWeight,
+) -> Option<String> {
+    if text.is_empty() || max_width <= 2.0 {
+        return None;
+    }
+    let budget: f32 = (max_width - DRAW_TEXT_PAD_X).max(0.0);
+    if measure_chart_text_width(text, font_size, weight) <= budget {
+        return Some(text.to_string());
+    }
+    let ell_w: f32 = measure_chart_text_width(DRAW_ELLIPSIS, font_size, weight);
+    if ell_w > budget {
+        return None;
+    }
+    let mut style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = style.set_font_size(font_size).set_weight(weight);
+    let mut acc_w: f32 = 0.0;
+    let mut kept_bytes: usize = 0;
+    let mut kept_chars: usize = 0;
+    for (byte_idx, ch) in text.char_indices() {
+        let adv: f32 = measure_char_advance(ch, style);
+        if (acc_w + adv).ceil() + ell_w > budget {
+            break;
+        }
+        acc_w += adv;
+        kept_bytes = byte_idx + ch.len_utf8();
+        kept_chars += 1;
+    }
+    if kept_chars == 0 {
+        return None;
+    }
+    Some(format!("{}{}", &text[..kept_bytes], DRAW_ELLIPSIS))
+}
+
+/// Measures the exact bounding `Size` of a compact pill badge for `text`.
+///
+/// # Arguments
+///
+/// - `&str` - Short badge caption.
+///
+/// # Returns
+///
+/// - `Size` - Measured `(width, height)` in logical pixels.
+#[must_use]
+pub(crate) fn measure_pill_badge_size(text: &str) -> Size {
+    let text_w: f32 = measure_chart_text_width(text, 9.5, FontWeight::SemiBold);
+    Size::new((text_w + 14.0).clamp(24.0, 168.0), 16.0)
+}
+
+/// Resolves deterministic non-overlapping vertical positions `(top_y, height)` within `[min_y, max_y]` preserving sort order.
+///
+/// # Arguments
+///
+/// - `&mut [(f32, f32)]` - Ordered `(desired_top_y, item_height)` entries mutated in-place.
+/// - `f32` - Upper vertical ceiling in logical pixels.
+/// - `f32` - Lower vertical floor in logical pixels.
+/// - `f32` - Minimum vertical gap between adjacent items in logical pixels.
+pub(crate) fn relax_vertical_column(items: &mut [(f32, f32)], min_y: f32, max_y: f32, gap: f32) {
+    if items.is_empty() {
         return;
     }
-    let angle: f32 = dy.atan2(dx);
-    let left: Point = Point::new(
-        tip.get_x() - size * (angle - DRAW_ARROW_ANGLE_RAD).cos(),
-        tip.get_y() - size * (angle - DRAW_ARROW_ANGLE_RAD).sin(),
-    );
-    let right: Point = Point::new(
-        tip.get_x() - size * (angle + DRAW_ARROW_ANGLE_RAD).cos(),
-        tip.get_y() - size * (angle + DRAW_ARROW_ANGLE_RAD).sin(),
-    );
-    display_list.push(DrawCommand::Triangle {
-        p0: tip,
-        p1: left,
-        p2: right,
-        color,
-    });
+    items[0].0 = items[0].0.max(min_y);
+    for idx in 1..items.len() {
+        let min_next: f32 = items[idx - 1].0 + items[idx - 1].1 + gap;
+        if items[idx].0 < min_next {
+            items[idx].0 = min_next;
+        }
+    }
+    let last_idx: usize = items.len() - 1;
+    let max_last: f32 = (max_y - items[last_idx].1).max(min_y);
+    if items[last_idx].0 > max_last {
+        items[last_idx].0 = max_last;
+    }
+    for idx in (0..last_idx).rev() {
+        let max_prev: f32 = items[idx + 1].0 - items[idx].1 - gap;
+        if items[idx].0 > max_prev {
+            items[idx].0 = max_prev;
+        }
+    }
+    if items[0].0 < min_y {
+        items[0].0 = min_y;
+        for idx in 1..items.len() {
+            let min_next: f32 = items[idx - 1].0 + items[idx - 1].1 + gap;
+            if items[idx].0 < min_next {
+                items[idx].0 = min_next;
+            }
+        }
+    }
+}
+
+/// Tests whether an axis-aligned rectangle fits completely inside an annular sector `[r0, r1] x [a0, a1]`.
+///
+/// # Arguments
+///
+/// - `Rect` - Candidate text bounding rectangle.
+/// - `Point` - Annular sector center point.
+/// - `f32` - Inner radius bound.
+/// - `f32` - Outer radius bound.
+/// - `f32` - Start angle in radians.
+/// - `f32` - End angle in radians (`>= start_rad`).
+///
+/// # Returns
+///
+/// - `bool` - True when all corners and edge midpoints lie strictly inside the sector.
+#[must_use]
+pub(crate) fn rect_fits_in_annular_sector(
+    rect: Rect,
+    center: Point,
+    r0: f32,
+    r1: f32,
+    a0: f32,
+    a1: f32,
+) -> bool {
+    let sweep: f32 = a1 - a0;
+    if sweep <= 1e-3 || r1 <= r0 + 2.0 {
+        return false;
+    }
+    let mid_x: f32 = rect.get_x() + rect.get_width() * 0.5;
+    let mid_y: f32 = rect.get_y() + rect.get_height() * 0.5;
+    let probes: [Point; 8] = [
+        Point::new(rect.get_x(), rect.get_y()),
+        Point::new(rect.right(), rect.get_y()),
+        Point::new(rect.right(), rect.bottom()),
+        Point::new(rect.get_x(), rect.bottom()),
+        Point::new(mid_x, rect.get_y()),
+        Point::new(mid_x, rect.bottom()),
+        Point::new(rect.get_x(), mid_y),
+        Point::new(rect.right(), mid_y),
+    ];
+    for pt in probes.iter() {
+        let dx: f32 = pt.get_x() - center.get_x();
+        let dy: f32 = pt.get_y() - center.get_y();
+        let rad: f32 = (dx * dx + dy * dy).sqrt();
+        if rad < r0 + 1.5 || rad > r1 - 1.5 {
+            return false;
+        }
+        let mut rel: f32 = (dy.atan2(dx) - a0).rem_euclid(TAU);
+        if rel > TAU - 1e-4 {
+            rel = 0.0;
+        }
+        if rel > sweep {
+            return false;
+        }
+    }
+    true
 }
 
 /// Emits a single-line text label inside `rect` with explicit alignment, weight, and size.
@@ -743,7 +1109,7 @@ pub(crate) fn draw_label(
         return;
     }
     let mut style: TextStyle = TextStyle::default();
-    style
+    let _: &mut TextStyle = style
         .set_font_size(font_size)
         .set_weight(weight)
         .set_align(align)
@@ -752,41 +1118,42 @@ pub(crate) fn draw_label(
     display_list.push(DrawCommand::TextRun { rect, text, style });
 }
 
-/// Emits a crisp compact pill badge centered at `anchor` for mark-line or mark-point labels.
+/// Emits a crisp compact pill badge inside an already-resolved bounding `rect`.
 ///
 /// # Arguments
 ///
 /// - `&mut DisplayList` - Target draw command buffer.
-/// - `Point` - Center anchor point.
+/// - `Rect` - Resolved non-overlapping pill rectangle.
 /// - `&str` - Short badge caption.
 /// - `Color` - Pill background color.
-pub(crate) fn draw_pill_badge(
+pub(crate) fn draw_pill_badge_in_rect(
     display_list: &mut DisplayList,
-    anchor: Point,
+    rect: Rect,
     text: &str,
     bg: Color,
 ) {
-    if text.is_empty() {
+    if text.is_empty() || rect.get_width() <= 6.0 || rect.get_height() <= 6.0 {
         return;
     }
-    let est_w: f32 = ((text.chars().count() as f32) * 6.4 + 10.0).clamp(24.0, 128.0);
-    let pill_h: f32 = 16.0;
-    let rect: Rect = Rect::new(
-        anchor.get_x() - est_w * 0.5,
-        anchor.get_y() - pill_h * 0.5,
-        est_w,
-        pill_h,
-    );
+    let fitted: String =
+        fit_chart_text_to_width(text, rect.get_width() - 6.0, 9.5, FontWeight::SemiBold)
+            .unwrap_or_else(|| text.to_string());
     display_list.push(DrawCommand::FillRoundedRect {
         rect,
         color: bg,
-        radius: CornerRadius::all(pill_h * 0.5),
+        radius: CornerRadius::all(rect.get_height() * 0.5),
         border: Border::default(),
     });
+    let text_h: f32 = measure_chart_text_height(9.5).min(rect.get_height() - 1.0);
     draw_label(
         display_list,
-        Rect::new(rect.get_x() + 2.0, rect.get_y() + 1.0, est_w - 4.0, 14.0),
-        text.to_string(),
+        Rect::new(
+            rect.get_x() + 3.0,
+            rect.get_y() + ((rect.get_height() - text_h) * 0.5).max(0.5),
+            (rect.get_width() - 6.0).max(2.0),
+            text_h,
+        ),
+        fitted,
         9.5,
         FontWeight::SemiBold,
         TextAlign::Center,

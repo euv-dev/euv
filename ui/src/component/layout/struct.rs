@@ -154,6 +154,92 @@ pub(crate) struct ChromeScrollObserver {
     pub(crate) chrome_hidden: Signal<bool>,
 }
 
+/// Shared scene nodes, signals, and policy handles enabling synchronous zero-delay chrome pre-reveal on route switches.
+#[derive(Clone, Getter)]
+pub(crate) struct ShellChromePreRevealTargets {
+    /// Retained scene tree handle for synchronous chrome style updates.
+    pub(crate) handle: SceneHandle,
+    /// Reactive responsive breakpoint tier signal.
+    #[get(type(copy))]
+    pub(crate) bp_sig: Signal<Breakpoint>,
+    /// Reactive logical viewport size signal.
+    #[get(type(copy))]
+    pub(crate) vp_sig: Signal<Size>,
+    /// Reactive hardware safe-area insets signal.
+    #[get(type(copy))]
+    pub(crate) safe_sig: Signal<SafeAreaInsets>,
+    /// Reactive soft-keyboard visibility signal.
+    #[get(type(copy))]
+    pub(crate) keyboard_vis_sig: Signal<bool>,
+    /// Reactive UI fullscreen active flag signal.
+    #[get(type(copy))]
+    pub(crate) fs_active_sig: Signal<bool>,
+    /// Context-level immersive fullscreen signal.
+    #[get(type(copy))]
+    pub(crate) ctx_fs_sig: Signal<bool>,
+    /// Whether scroll-driven chrome auto-hide is statically enabled.
+    #[get(type(copy))]
+    pub(crate) auto_hide_enabled: bool,
+    /// Optional reactive override controlling scroll-driven chrome auto-hide.
+    #[get(type(copy))]
+    pub(crate) auto_hide_chrome_signal: Option<Signal<bool>>,
+    /// Shell chrome hidden state signal.
+    #[get(type(copy))]
+    pub(crate) chrome_hidden: Signal<bool>,
+    /// Mobile overlay drawer open state signal.
+    #[get(type(copy))]
+    pub(crate) menu_open: Signal<bool>,
+    /// Whether the shell has a bottom navigation component attached.
+    #[get(type(copy))]
+    pub(crate) has_bottom_nav: bool,
+    /// Optional mounted bottom navigation child node handle.
+    #[get(type(copy))]
+    pub(crate) bottom_nav: Option<NodeId>,
+    /// Overlay portal hosting the auto-hiding top chrome container.
+    #[get(type(copy))]
+    pub(crate) top_chrome_portal: NodeId,
+    /// Mobile top header bar container node handle.
+    #[get(type(copy))]
+    pub(crate) top_bar_chrome: NodeId,
+    /// Desktop top header bar container node handle.
+    #[get(type(copy))]
+    pub(crate) desktop_top_chrome: NodeId,
+    /// Fixed bottom navigation dock host node handle.
+    #[get(type(copy))]
+    pub(crate) bottom_bar_host: NodeId,
+    /// Main content column node handle controlling scroll propagation.
+    #[get(type(copy))]
+    pub(crate) content_column: NodeId,
+    /// Whether `main_content` hosts a managed `EuvRouterOutlet`.
+    #[get(type(copy))]
+    pub(crate) has_managed_outlet: bool,
+    /// Primary content or router outlet container node handle.
+    #[get(type(copy))]
+    pub(crate) main_content: NodeId,
+    /// Fallback shell scroll container node handle.
+    #[get(type(copy))]
+    pub(crate) main_area: NodeId,
+    /// Top divider thickness in logical pixels.
+    #[get(type(copy))]
+    pub(crate) div_h: f32,
+    /// Inner padding applied to the floating bottom dock host surface.
+    #[get(type(copy))]
+    pub(crate) dock_host_pad: Edges,
+    /// Fallback theme tokens resolved dynamically via `live_tokens_untracked`.
+    #[get(type(copy))]
+    pub(crate) tokens: ThemeTokens,
+    /// Shared last-observed top bar hidden flag synchronized with the shell layout effect.
+    pub(crate) prev_top_hidden: Rc<Cell<bool>>,
+    /// Shared last-observed bottom dock hidden flag synchronized with the shell layout effect.
+    pub(crate) prev_dock_hidden: Rc<Cell<bool>>,
+    /// Shared scroll auto-hide hysteresis tracker cell.
+    pub(crate) scroll_hide_state: Rc<Cell<ChromeScrollAutoHideState>>,
+    /// Already-hooked outlet scroll container handles.
+    pub(crate) hooked_scroll_nodes: Rc<RefCell<Vec<NodeId>>>,
+    /// Shared scroll auto-hide observer instance.
+    pub(crate) scroll_observer: ChromeScrollObserver,
+}
+
 /// Hairline horizontal or vertical structural divider.
 #[derive(Clone, Copy, Data, Debug, New, Props)]
 pub struct EuvDivider {
