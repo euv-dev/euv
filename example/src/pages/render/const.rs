@@ -48,5 +48,6 @@ pub(crate) const RENDER_BTN_PRECOMPILE_SHADERS: &str = "Precompile All";
 pub(crate) const RENDER_BTN_WARMUP_ASYNC: &str = "Warmup Async";
 pub(crate) const RENDER_SHADER_STATUS_PENDING: &str =
     "PSO Cache Idle — warm UI, Blur, 3D PBR & Ocean shader pipelines below.";
-pub(crate) const RENDER_VECTOR_CANVAS_HEIGHT: f32 = 180.0;
-pub(crate) const RENDER_EFFECT_STAGE_HEIGHT: f32 = 148.0;
+pub(crate) const RENDER_VECTOR_CANVAS_HEIGHT: f32 = 188.0;
+pub(crate) const RENDER_EFFECT_STAGE_HEIGHT: f32 = 168.0;
+pub(crate) const RENDER_CANVAS_HUD_HEIGHT: f32 = 30.0;

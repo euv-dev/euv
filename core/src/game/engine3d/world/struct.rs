@@ -262,6 +262,9 @@ pub struct World3D {
     /// Monotonic revision incremented only when 3D world transforms, camera, or lighting change (isolated from HUD dirtiness).
     #[get(type(copy))]
     pub(crate) world_revision: u64,
+    /// Monotonic simulation step counter incremented once per `step_simulation` call for parity-invariant particle emission.
+    #[get(type(copy))]
+    pub(crate) sim_tick: u64,
     /// Reusable scratch buffer holding transformed dynamic caster triangles during incremental BVH refits.
     #[get(skip)]
     #[get_mut(skip)]
@@ -301,11 +304,16 @@ pub struct World3D {
     /// Active atmospheric mood preset (`0=Sunset, 1=RainyNight, 2=Noon, 3=Midnight`).
     #[get(type(copy))]
     pub(crate) atmosphere_preset: u8,
-    /// Cruising AI traffic vehicles `(object_index, velocity_z_mps, z_min, z_max)` animated smoothly on outer boulevard lanes.
+    /// Dynamic rigid-body autonomous NPC vehicles supporting boulevard cruising, off-road plaza free-roaming, and momentum-transfer impacts.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) traffic_vehicles: Vec<(usize, f32, f32, f32)>,
+    pub(crate) traffic_vehicles: Vec<NpcVehicle3D>,
+    /// Persistent player chassis dynamics state (velocity, slip angle, drift, nitro boost, suspension pitch/roll, camera feedback).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) player_physics: PlayerVehiclePhysics3D,
     /// Monotonic simulation clock in seconds driving continuous animated ocean waves, caustics, and shoreline foam.
     #[get(type(copy))]
     pub(crate) world_time_secs: f32,
@@ -408,4 +416,111 @@ pub(crate) struct World3dPbrPassScratch {
     pub(crate) batcher: GpuPbrBatcherScratch3D,
     /// Lowest uploaded mipmap level (`0 = FullRes`, `u8::MAX = Unloaded`) per `World3D::textures` slot.
     pub(crate) uploaded_texture_min_mip: Vec<u8>,
+}
+
+/// Persistent zero-allocation player vehicle chassis dynamics state for `World3D`.
+#[derive(Clone, Copy, Data, Debug, PartialEq)]
+pub(crate) struct PlayerVehiclePhysics3D {
+    /// World-space horizontal chassis velocity vector `(vx, 0.0, vz)` in meters per second.
+    #[get(type(copy))]
+    pub(crate) vel: Vec3,
+    /// Active yaw angular velocity around the vertical Y axis in radians per second.
+    #[get(type(copy))]
+    pub(crate) yaw_rate: f32,
+    /// Smoothly damped visual chassis lateral body roll angle in radians.
+    #[get(type(copy))]
+    pub(crate) body_roll_rad: f32,
+    /// Smoothly damped visual chassis longitudinal pitch angle in radians (squat/dive).
+    #[get(type(copy))]
+    pub(crate) body_pitch_rad: f32,
+    /// Whether Shift nitro boost is currently delivering extra thrust.
+    #[get(type(copy))]
+    pub(crate) boost_active: bool,
+    /// Normalized remaining nitro boost charge in `[0.0, 1.0]`.
+    #[get(type(copy))]
+    pub(crate) boost_charge: f32,
+    /// Whether Space handbrake powerslide drift is currently active.
+    #[get(type(copy))]
+    pub(crate) drift_active: bool,
+    /// Signed lateral chassis slip angle `atan2(v_lateral, |v_forward|)` in radians.
+    #[get(type(copy))]
+    pub(crate) drift_slip_angle: f32,
+    /// Accumulated continuous drift duration in seconds for exit-drift boost kick qualification.
+    #[get(type(copy))]
+    pub(crate) drift_duration: f32,
+    /// Peak absolute slip angle reached during the active drift window in radians.
+    #[get(type(copy))]
+    pub(crate) drift_peak_slip: f32,
+    /// Smoothly damped dynamic chase-camera vertical FOV boost in degrees.
+    #[get(type(copy))]
+    pub(crate) camera_fov_boost: f32,
+    /// Smoothly decaying impact camera shake amplitude in `[0.0, 1.0]`.
+    #[get(type(copy))]
+    pub(crate) camera_shake: f32,
+}
+
+/// Full dynamic rigid-body state for an autonomous NPC vehicle capable of boulevard cruising, off-road plaza free-roaming, and momentum-transfer impacts.
+#[derive(Clone, Copy, Data, Debug, PartialEq)]
+pub(crate) struct NpcVehicle3D {
+    /// Owning scene object index inside `World3D::objects`.
+    #[get(type(copy))]
+    pub(crate) object_index: usize,
+    /// World-space horizontal rigid-body velocity `(vx, 0.0, vz)` in meters per second.
+    #[get(type(copy))]
+    pub(crate) vel: Vec3,
+    /// Active angular spin rate around the vertical Y axis in radians per second.
+    #[get(type(copy))]
+    pub(crate) yaw_rate: f32,
+    /// Simulated vehicle mass in kilograms for 2-body collision impulse resolution.
+    #[get(type(copy))]
+    pub(crate) mass: f32,
+    /// Target cruising speed in meters per second when autonomous steering is active.
+    #[get(type(copy))]
+    pub(crate) cruise_speed: f32,
+    /// Remaining collision knockback recovery time in seconds during which the vehicle slides/spins freely under tire friction.
+    #[get(type(copy))]
+    pub(crate) recovery_timer: f32,
+    /// Whether this NPC freely roams open off-road plazas and city grounds rather than following the boulevard loop.
+    #[get(type(copy))]
+    pub(crate) free_roam_mode: bool,
+    /// Current progress along the 962m boulevard centerline in meters for loop-cruising NPCs.
+    #[get(type(copy))]
+    pub(crate) loop_arc_s: f32,
+    /// Target lateral offset on the boulevard in meters for undisturbed loop-cruising NPCs.
+    #[get(type(copy))]
+    pub(crate) loop_lane_u: f32,
+    /// Travel direction along the boulevard loop (`+1.0` clockwise, `-1.0` counter-clockwise).
+    #[get(type(copy))]
+    pub(crate) loop_dir: f32,
+    /// Active world-space navigation waypoint `(x, 0.0, z)` for free-roaming NPCs.
+    #[get(type(copy))]
+    pub(crate) nav_target: Vec3,
+    /// Current waypoint index inside the assigned open-city route.
+    #[get(type(copy))]
+    pub(crate) waypoint_idx: usize,
+    /// Open-city off-road route identifier (`0=InnerPlaza, 1=OuterWestPlaza, 2=CrossCourtyard`).
+    #[get(type(copy))]
+    pub(crate) route_id: u8,
+}
+
+/// Per-substep CCD stepping context carrying substep duration, optional playable ground bounds, and vehicle half-extent margin.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct VehicleCcdStepCtx3D {
+    /// Substep duration in seconds.
+    pub(crate) sub_dt: f32,
+    /// Optional playable horizontal `(min_x, max_x, min_z, max_z)` ground bounds.
+    pub(crate) ground_limits: Option<(f32, f32, f32, f32)>,
+    /// Vehicle horizontal boundary margin in meters.
+    pub(crate) ground_margin: f32,
+}
+
+/// Process-wide cached Vice Boulevard city template bundling pre-built meshes, BVHs, and static GPU vertex buffers for near-zero `/game3d` entry latency.
+#[derive(Clone, Debug)]
+pub(crate) struct OpenWorldCityTemplate3D {
+    /// Fully assembled open-world `World3D` with static and dynamic BVHs already constructed.
+    pub(crate) world: World3D,
+    /// Pre-baked static GPU vertex buffer shared across scene instances in O(1) via `Arc::clone`.
+    pub(crate) gpu_mesh_buffer: Arc<GpuWorld3dMeshBuffer>,
+    /// Per-mesh `(vertex_start, vertex_count)` table paired with `gpu_mesh_buffer`.
+    pub(crate) gpu_mesh_ranges: Vec<(u32, u32)>,
 }

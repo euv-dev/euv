@@ -60,7 +60,7 @@ pub(crate) fn web_open_external_url(url: &str) -> bool {
         .is_ok()
 }
 
-/// Mounts or navigates the embedded WebView sheet `<iframe>` inside `document.body` on WebAssembly.
+/// Mounts or reuses the pooled embedded WebView sheet `<iframe>` inside `document.body` on WebAssembly.
 ///
 /// # Arguments
 ///
@@ -89,13 +89,23 @@ pub(crate) fn web_webview_open(url: &str, title: &str) -> bool {
         if body_el.append_child(&created).is_err() {
             return false;
         }
+        WEB_WEBVIEW_FRAME_CACHE.with(|cache: &Cell<Option<WebWebViewFrameCache>>| {
+            cache.set(Some(WebWebViewFrameCache {
+                left_px: 0.0,
+                top_px: 0.0,
+                width_px: 0.0,
+                height_px: 0.0,
+                alpha_val: 0.0,
+                visible: false,
+            }));
+        });
         created
     };
     drop(iframe_el.set_attribute(WEB_ATTR_TITLE, title));
     iframe_el.set_attribute(WEB_ATTR_SRC, url).is_ok()
 }
 
-/// Synchronizes the CSS pixel geometry and opacity of the embedded WebView `<iframe>` on WebAssembly.
+/// Synchronizes the GPU-composited `translate3d` geometry and opacity of the pooled embedded WebView `<iframe>` on WebAssembly, skipping redundant DOM writes.
 ///
 /// # Arguments
 ///
@@ -107,7 +117,7 @@ pub(crate) fn web_webview_open(url: &str, title: &str) -> bool {
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when the embedded `<iframe>` style updated.
+/// - `bool` - `true` when the embedded `<iframe>` style updated or already matched.
 pub(crate) fn web_webview_frame(
     left_px: f32,
     top_px: f32,
@@ -121,17 +131,61 @@ pub(crate) fn web_webview_frame(
     let Some(iframe_el) = doc.get_element_by_id(WEB_WEBVIEW_IFRAME_ID) else {
         return false;
     };
-    let is_empty_rect: bool = width_px < 1.0 || height_px < 1.0;
-    if is_empty_rect || alpha_val <= 0.005 {
-        return iframe_el
+    let is_visible: bool =
+        width_px >= 1.0 && height_px >= 1.0 && alpha_val > WEB_WEBVIEW_ALPHA_EPSILON;
+    let prev_cache: Option<WebWebViewFrameCache> =
+        WEB_WEBVIEW_FRAME_CACHE.with(|cache: &Cell<Option<WebWebViewFrameCache>>| cache.get());
+    if !is_visible {
+        if let Some(prev) = prev_cache
+            && !prev.get_visible()
+        {
+            return true;
+        }
+        let ok: bool = iframe_el
             .set_attribute(WEB_ATTR_STYLE, WEB_WEBVIEW_HIDDEN_STYLE)
             .is_ok();
+        WEB_WEBVIEW_FRAME_CACHE.with(|cache: &Cell<Option<WebWebViewFrameCache>>| {
+            cache.set(Some(WebWebViewFrameCache {
+                left_px: 0.0,
+                top_px: 0.0,
+                width_px: 0.0,
+                height_px: 0.0,
+                alpha_val: 0.0,
+                visible: false,
+            }));
+        });
+        return ok;
     }
-    let pointer_css: &str = if alpha_val >= 0.98 { "auto" } else { "none" };
+    if let Some(prev) = prev_cache
+        && prev.get_visible()
+        && (prev.get_left_px() - left_px).abs() <= WEB_WEBVIEW_POS_EPSILON
+        && (prev.get_top_px() - top_px).abs() <= WEB_WEBVIEW_POS_EPSILON
+        && (prev.get_width_px() - width_px).abs() <= WEB_WEBVIEW_POS_EPSILON
+        && (prev.get_height_px() - height_px).abs() <= WEB_WEBVIEW_POS_EPSILON
+        && (prev.get_alpha_val() - alpha_val).abs() <= WEB_WEBVIEW_ALPHA_EPSILON
+    {
+        return true;
+    }
+    let pointer_css: &str = if alpha_val >= 0.98 {
+        WEB_POINTER_EVENTS_AUTO
+    } else {
+        WEB_POINTER_EVENTS_NONE
+    };
     let inline_css: String = format!(
-        "position:fixed;left:{left_px:.2}px;top:{top_px:.2}px;width:{width_px:.2}px;height:{height_px:.2}px;border:0;z-index:20;background:#ffffff;display:block;pointer-events:{pointer_css};opacity:{alpha_val:.3};"
+        "position:fixed;left:0;top:0;width:{width_px:.2}px;height:{height_px:.2}px;transform:translate3d({left_px:.2}px,{top_px:.2}px,0);will-change:transform,opacity;border:0;z-index:20;background:#ffffff;display:block;pointer-events:{pointer_css};opacity:{alpha_val:.3};"
     );
-    iframe_el.set_attribute(WEB_ATTR_STYLE, &inline_css).is_ok()
+    let ok: bool = iframe_el.set_attribute(WEB_ATTR_STYLE, &inline_css).is_ok();
+    WEB_WEBVIEW_FRAME_CACHE.with(|cache: &Cell<Option<WebWebViewFrameCache>>| {
+        cache.set(Some(WebWebViewFrameCache {
+            left_px,
+            top_px,
+            width_px,
+            height_px,
+            alpha_val,
+            visible: true,
+        }));
+    });
+    ok
 }
 
 /// Reloads the active embedded WebView `<iframe>` on WebAssembly by re-assigning its `src` URL.
@@ -153,19 +207,33 @@ pub(crate) fn web_webview_reload(url: &str) -> bool {
     iframe_el.set_attribute(WEB_ATTR_SRC, url).is_ok()
 }
 
-/// Removes the active embedded WebView `<iframe>` overlay from the browser DOM on WebAssembly.
+/// Resets to `about:blank` and hides the pooled embedded WebView `<iframe>` overlay without detaching it from the DOM on WebAssembly.
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when an active embedded `<iframe>` was found and removed.
+/// - `bool` - `true` when an active embedded `<iframe>` was found, cleared, and hidden.
 pub(crate) fn web_webview_close() -> bool {
     let Some(doc) = window().and_then(|win: Window| win.document()) else {
         return false;
     };
     let Some(iframe_el) = doc.get_element_by_id(WEB_WEBVIEW_IFRAME_ID) else {
+        WEB_WEBVIEW_FRAME_CACHE.with(|cache: &Cell<Option<WebWebViewFrameCache>>| {
+            cache.set(None);
+        });
         return false;
     };
-    iframe_el.remove();
+    drop(iframe_el.set_attribute(WEB_ATTR_SRC, WEB_WEBVIEW_BLANK_URL));
+    drop(iframe_el.set_attribute(WEB_ATTR_STYLE, WEB_WEBVIEW_HIDDEN_STYLE));
+    WEB_WEBVIEW_FRAME_CACHE.with(|cache: &Cell<Option<WebWebViewFrameCache>>| {
+        cache.set(Some(WebWebViewFrameCache {
+            left_px: 0.0,
+            top_px: 0.0,
+            width_px: 0.0,
+            height_px: 0.0,
+            alpha_val: 0.0,
+            visible: false,
+        }));
+    });
     true
 }
 
@@ -847,7 +915,8 @@ fn web_init_gl2_instanced_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2
         GLSL_ES3_BACKDROP_BLUR_VERTEX_SHADER,
         GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER,
     );
-    let (blur_texel_loc, blur_offset_loc, blur_mode_loc): (
+    let (blur_texel_loc, blur_offset_loc, blur_mode_loc, blur_clip_uv_loc): (
+        Option<WebGlUniformLocation>,
         Option<WebGlUniformLocation>,
         Option<WebGlUniformLocation>,
         Option<WebGlUniformLocation>,
@@ -860,9 +929,10 @@ fn web_init_gl2_instanced_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2
             gl.get_uniform_location(bprog, WEB_GL2_BLUR_UNIFORM_TEXEL),
             gl.get_uniform_location(bprog, WEB_GL2_BLUR_UNIFORM_OFFSET),
             gl.get_uniform_location(bprog, WEB_GL2_BLUR_UNIFORM_MODE),
+            gl.get_uniform_location(bprog, GPU_BLUR_UNIFORM_CLIP_UV_STR),
         )
     } else {
-        (None, None, None)
+        (None, None, None, None)
     };
     gl.use_program(Some(&program));
     let bind_texture_fn: Option<Function> =
@@ -926,6 +996,7 @@ fn web_init_gl2_instanced_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2
         blur_texel_loc,
         blur_offset_loc,
         blur_mode_loc,
+        blur_clip_uv_loc,
         blur_scene_fbo: None,
         blur_scene_tex: None,
         blur_half_fbo: None,
@@ -3630,6 +3701,7 @@ fn web_draw_gl2_instanced_on_surface(
     }
     let clear_color: Color = submission.get_clear_color();
     gl.viewport(0, 0, draw_w, draw_h);
+    gl.disable(WebGl2RenderingContext::SCISSOR_TEST);
     gl.disable(WebGl2RenderingContext::DEPTH_TEST);
     gl.enable(WebGl2RenderingContext::BLEND);
     gl.blend_func_separate(
@@ -3669,11 +3741,23 @@ fn web_draw_gl2_instanced_on_surface(
         if prims.is_empty() {
             continue;
         }
-        let is_blur_batch: bool = use_blur_fbo
-            && prims.iter().any(|prim_item: &GpuPrimitiveInstance| {
+        let raw_sc: Rect = batch.get_scissor();
+        let sc_x0: i32 = ((raw_sc.get_x() - tile_ox).floor() as i32).clamp(0, draw_w);
+        let sc_y0: i32 = ((raw_sc.get_y() - tile_oy).floor() as i32).clamp(0, draw_h);
+        let sc_x1: i32 = ((raw_sc.right() - tile_ox).ceil() as i32).clamp(0, draw_w);
+        let sc_y1: i32 = ((raw_sc.bottom() - tile_oy).ceil() as i32).clamp(0, draw_h);
+        if sc_x1 <= sc_x0 || sc_y1 <= sc_y0 {
+            continue;
+        }
+        let blur_prim_opt: Option<&GpuPrimitiveInstance> = if use_blur_fbo {
+            prims.iter().find(|prim_item: &&GpuPrimitiveInstance| {
                 prim_item.prim_kind() == PrimKind::BackdropBlur
-            });
-        if is_blur_batch
+            })
+        } else {
+            None
+        };
+        let is_blur_batch: bool = blur_prim_opt.is_some();
+        if let Some(blur_prim) = blur_prim_opt
             && let (
                 Some(bprog),
                 Some(sfbo),
@@ -3692,6 +3776,13 @@ fn web_draw_gl2_instanced_on_surface(
                 pipe.blur_full_tex.as_ref(),
             )
         {
+            let blur_offset: f32 = blur_prim.backdrop_blur_offset();
+            let clip_uv: [f32; 4] = blur_prim.backdrop_blur_clip_uv(
+                (draw_w as f32, draw_h as f32),
+                [tile_ox, tile_oy],
+                true,
+            );
+            gl.disable(WebGl2RenderingContext::SCISSOR_TEST);
             gl.disable(WebGl2RenderingContext::BLEND);
             gl.bind_vertex_array(None);
             gl.use_program(Some(bprog));
@@ -3707,7 +3798,10 @@ fn web_draw_gl2_instanced_on_surface(
                 );
             }
             if let Some(loc) = pipe.blur_offset_loc.as_ref() {
-                gl.uniform1f(Some(loc), 2.5);
+                gl.uniform1f(Some(loc), blur_offset);
+            }
+            if let Some(loc) = pipe.blur_clip_uv_loc.as_ref() {
+                gl.uniform4f(Some(loc), clip_uv[0], clip_uv[1], clip_uv[2], clip_uv[3]);
             }
             if let Some(loc) = pipe.blur_mode_loc.as_ref() {
                 gl.uniform1i(Some(loc), 0);
@@ -3742,6 +3836,12 @@ fn web_draw_gl2_instanced_on_surface(
                 Some(&pipe.instance_vbo),
             );
         }
+        gl.enable(WebGl2RenderingContext::SCISSOR_TEST);
+        gl.scissor(sc_x0, draw_h - sc_y1, sc_x1 - sc_x0, sc_y1 - sc_y0);
+        if let Some(loc) = pipe.scroll_loc.as_ref() {
+            let scroll: [f32; 2] = batch.get_scroll_offset();
+            gl.uniform2f(Some(loc), scroll[0], scroll[1]);
+        }
         let byte_len: usize = prims.len().saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
         // SAFETY: `GpuPrimitiveInstance` is `#[repr(C)]` 64 bytes with no uninitialized padding.
         let raw_bytes: &[u8] = unsafe { from_raw_parts(prims.as_ptr().cast::<u8>(), byte_len) };
@@ -3775,6 +3875,7 @@ fn web_draw_gl2_instanced_on_surface(
             }
         }
     }
+    gl.disable(WebGl2RenderingContext::SCISSOR_TEST);
     gl.bind_vertex_array(None);
     if use_blur_fbo && let Some(sfbo) = pipe.blur_scene_fbo.as_ref() {
         gl.bind_framebuffer(WebGl2RenderingContext::READ_FRAMEBUFFER, Some(sfbo));

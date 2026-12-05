@@ -887,17 +887,28 @@ pub fn euv_web_boot() {
                 WEB_CACHED_VIEWPORT.with(Cell::get);
             let pos_x: f32 = (ui_event_primary.client_x() as f64 - left) as f32;
             let pos_y: f32 = (ui_event_primary.client_y() as f64 - top) as f32;
-            let mult: f32 = match ui_event_primary.delta_mode() {
-                1 => 20.0,
-                2 => 320.0,
-                _ => 1.0,
+            let delta_mode: u32 = ui_event_primary.delta_mode();
+            let normalize_axis: fn(f32, u32) -> f32 = |raw: f32, mode: u32| -> f32 {
+                if !raw.is_finite() || raw == 0.0 {
+                    return 0.0;
+                }
+                match mode {
+                    1 => (raw * 18.0).clamp(-64.0, 64.0),
+                    2 => (raw * 180.0).clamp(-220.0, 220.0),
+                    _ => {
+                        let abs_val: f32 = raw.abs();
+                        if abs_val < 24.0 {
+                            raw
+                        } else {
+                            let scaled: f32 = (24.0 + (abs_val - 24.0) * 0.42).min(64.0);
+                            scaled.copysign(raw)
+                        }
+                    }
+                }
             };
-            web_queue_scroll_at(
-                pos_x,
-                pos_y,
-                (ui_event_primary.delta_x() as f32) * mult,
-                (ui_event_primary.delta_y() as f32) * mult,
-            );
+            let norm_dx: f32 = normalize_axis(ui_event_primary.delta_x() as f32, delta_mode);
+            let norm_dy: f32 = normalize_axis(ui_event_primary.delta_y() as f32, delta_mode);
+            web_queue_scroll_at(pos_x, pos_y, norm_dx, norm_dy);
         }) as Box<dyn FnMut(WheelEvent)>);
     web_add_non_passive_listener(
         canvas.as_ref(),
@@ -1155,17 +1166,37 @@ pub fn euv_web_boot() {
                 }
                 let input_changed: bool = web_drain_pending_inputs_for_raf();
                 let on_game: bool = web_has_active_game_viewport();
-                let animating: bool = web_has_active_animations();
+                let render_work: bool = web_has_render_work();
                 let dirty: bool = WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.replace(false))
                     || is_frame_needed();
                 let needs_continuous: bool = resized_or_scaled || on_game;
-                let needs_redraw: bool = (animating || dirty) || input_changed;
+                let needs_redraw: bool = (render_work || dirty) || input_changed;
                 if needs_continuous || needs_redraw {
-                    let _: u64 = web_flush_frame(dt);
                     web_record_raf_submission_proxy_tick(&canvas_raf);
+                    let _: u64 = web_flush_frame(dt);
+                    let is_active_present: bool = WEB_SHOWCASE_RUNTIME.with(
+                        |slot: &RefCell<Option<(App, ShowcaseState)>>| {
+                            slot.try_borrow()
+                                .ok()
+                                .and_then(|guard: Ref<'_, Option<(App, ShowcaseState)>>| {
+                                    guard
+                                        .as_ref()
+                                        .map(|(app, _): &(App, ShowcaseState)| !app.is_idle())
+                                })
+                                .unwrap_or(false)
+                        },
+                    );
+                    if is_active_present {
+                        let stamp_ms: f64 = if timestamp_val.is_finite() && timestamp_val > 0.0 {
+                            timestamp_val
+                        } else {
+                            web_now_ms(Some(&win_raf))
+                        };
+                        WEB_LAST_ACTIVE_PRESENT_MS.with(|cell: &Cell<f64>| cell.set(stamp_ms));
+                    }
                 }
                 let still_active: bool = on_game
-                    || web_has_active_animations()
+                    || web_has_render_work()
                     || WEB_NEEDS_FRAME.with(Cell::get)
                     || WEB_PENDING_RESIZE.with(Cell::get)
                     || WEB_PENDING_POINTER_MOVE
@@ -1179,8 +1210,20 @@ pub fn euv_web_boot() {
                     WEB_RAF_LAST_TS.with(|ts_cell: &Cell<f64>| ts_cell.set(0.0));
                     WEB_RAF_ACCUM_SECS.with(|s_cell: &Cell<f64>| s_cell.set(0.0));
                     WEB_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(0));
-                    if let Some(delay_ms) = web_idle_settle_delay_ms() {
-                        web_schedule_idle_settle_timer(&win_raf, delay_ms);
+                    let settle_now_ms: f64 = if timestamp_val.is_finite() && timestamp_val > 0.0 {
+                        timestamp_val
+                    } else {
+                        web_now_ms(Some(&win_raf))
+                    };
+                    if let Some(delay_ms) = web_idle_settle_delay_ms(settle_now_ms) {
+                        if delay_ms == 0 {
+                            if web_transition_to_idle_if_settled() && web_should_pump_frames() {
+                                WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+                                web_start_raf_pump(&win_raf);
+                            }
+                        } else {
+                            web_schedule_idle_settle_timer(&win_raf, delay_ms);
+                        }
                     }
                 }
             }) as Box<dyn FnMut(f64)>));
@@ -1349,20 +1392,74 @@ fn web_cancel_idle_settle_timer(win_opt: Option<&Window>) {
     }
 }
 
-/// Queries the active WebAssembly `App` for the remaining settle delay in milliseconds before painting `Idle`.
+/// Reads the monotonic browser clock in milliseconds from `window.performance.now()`.
+///
+/// # Arguments
+///
+/// - `Option<&Window>` - Active browser `Window`, or `None` to query the global window.
 ///
 /// # Returns
 ///
-/// - `Option<u64>` - Delay in milliseconds for a single one-shot timer, or `None` when active or already idle.
+/// - `f64` - High-resolution monotonic timestamp in milliseconds, or `0.0` when unavailable.
 #[cfg(target_arch = "wasm32")]
-fn web_idle_settle_delay_ms() -> Option<u64> {
-    WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
-        if let Ok(borrow) = slot.try_borrow()
-            && let Some((app, _)) = borrow.as_ref()
+fn web_now_ms(win_opt: Option<&Window>) -> f64 {
+    if let Some(win) = win_opt {
+        win.performance()
+            .map(|perf: Performance| perf.now())
+            .unwrap_or(0.0)
+    } else {
+        window()
+            .and_then(|win: Window| win.performance())
+            .map(|perf: Performance| perf.now())
+            .unwrap_or(0.0)
+    }
+}
+
+/// Queries the active WebAssembly `App` for the remaining settle delay in milliseconds before painting `Idle`, accounting for wall-clock elapsed time since the last active frame.
+///
+/// # Arguments
+///
+/// - `f64` - Current monotonic browser timestamp in milliseconds.
+///
+/// # Returns
+///
+/// - `Option<u64>` - Remaining delay in milliseconds (`0` when already elapsed), or `None` when active or already idle.
+#[cfg(target_arch = "wasm32")]
+fn web_idle_settle_delay_ms(now_ms: f64) -> Option<u64> {
+    let core_delay: u64 =
+        WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
+            if let Ok(borrow) = slot.try_borrow()
+                && let Some((app, _)) = borrow.as_ref()
+            {
+                app.idle_settle_delay_ms()
+            } else {
+                None
+            }
+        })?;
+    let last_ms: f64 = WEB_LAST_ACTIVE_PRESENT_MS.with(Cell::get);
+    if now_ms.is_finite() && now_ms > 0.0 && last_ms > 0.0 && now_ms >= last_ms {
+        let elapsed_ms: f64 = now_ms - last_ms;
+        let remaining_ms: u64 = (WEB_IDLE_SETTLE_MS - elapsed_ms).max(0.0).ceil() as u64;
+        Some(remaining_ms.min(core_delay))
+    } else {
+        Some(core_delay)
+    }
+}
+
+/// Transitions the active WebAssembly `App` into `Idle` telemetry when settled and returns whether one final `Idle` badge frame must be painted.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the scene requires one final `Idle` badge paint frame.
+#[cfg(target_arch = "wasm32")]
+fn web_transition_to_idle_if_settled() -> bool {
+    WEB_SHOWCASE_RUNTIME.with(|rt_slot: &RefCell<Option<(App, ShowcaseState)>>| {
+        if let Ok(mut borrow) = rt_slot.try_borrow_mut()
+            && let Some((app, _)) = borrow.as_mut()
         {
-            app.idle_settle_delay_ms()
+            app.transition_to_idle_if_settled()
         } else {
-            None
+            false
         }
     })
 }
@@ -1385,26 +1482,30 @@ fn web_schedule_idle_settle_timer(win: &Window, delay_ms: u64) {
             if guard.is_none() {
                 *guard = Some(Closure::wrap(Box::new(move || {
                     WEB_IDLE_SETTLE_TIMER_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.set(None));
-                    let needs_paint: bool = WEB_SHOWCASE_RUNTIME.with(
-                        |rt_slot: &RefCell<Option<(App, ShowcaseState)>>| {
-                            if let Ok(mut borrow) = rt_slot.try_borrow_mut()
-                                && let Some((app, _)) = borrow.as_mut()
+                    if web_transition_to_idle_if_settled() {
+                        if web_should_pump_frames() {
+                            WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+                            web_start_raf_pump(&win_cb);
+                        }
+                    } else if web_should_pump_frames() {
+                        let has_raf: bool =
+                            WEB_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.get().is_some());
+                        if !has_raf {
+                            if web_has_render_work() || is_frame_needed() {
+                                WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+                                web_start_raf_pump(&win_cb);
+                            } else if let Some(next_ms) =
+                                web_idle_settle_delay_ms(web_now_ms(Some(&win_cb)))
                             {
-                                app.transition_to_idle_if_settled()
-                            } else {
-                                false
+                                web_schedule_idle_settle_timer(&win_cb, next_ms.max(1));
                             }
-                        },
-                    );
-                    if needs_paint && web_should_pump_frames() {
-                        WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
-                        web_start_raf_pump(&win_cb);
+                        }
                     }
                 }) as Box<dyn FnMut()>));
             }
             if let Some(callback_fn) = guard.as_ref() {
                 let func: &Function = callback_fn.as_ref().unchecked_ref();
-                let ms_i32: i32 = delay_ms.min(i32::MAX as u64) as i32;
+                let ms_i32: i32 = delay_ms.clamp(1, i32::MAX as u64) as i32;
                 if let Ok(timer_id) =
                     win.set_timeout_with_callback_and_timeout_and_arguments_0(func, ms_i32)
                 {
@@ -1941,7 +2042,7 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document, canvas: &Html
     }
 }
 
-/// Maps a browser `KeyboardEvent.key` and physical `KeyboardEvent.code` into a cross-platform `KeyCode`.
+/// Maps a browser `KeyboardEvent.key` and physical `KeyboardEvent.code` into a cross-platform `KeyCode`, ensuring modifier keys and multi-character DOM names never alias printable shortcuts.
 ///
 /// # Arguments
 ///
@@ -1951,9 +2052,18 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document, canvas: &Html
 /// # Returns
 ///
 /// - `KeyCode` - Normalized `euv` key code.
-#[cfg(target_arch = "wasm32")]
-fn web_map_key(key: &str, code_str: &str) -> KeyCode {
+#[must_use]
+pub fn map_web_dom_key(key: &str, code_str: &str) -> KeyCode {
     match code_str {
+        WEB_CODE_SHIFT_LEFT
+        | WEB_CODE_SHIFT_RIGHT
+        | WEB_CODE_ALT_LEFT
+        | WEB_CODE_ALT_RIGHT
+        | WEB_CODE_CONTROL_LEFT
+        | WEB_CODE_CONTROL_RIGHT
+        | WEB_CODE_META_LEFT
+        | WEB_CODE_META_RIGHT
+        | WEB_CODE_CAPS_LOCK => return KeyCode::Unknown,
         WEB_CODE_KEY_W => return KeyCode::Character('w'),
         WEB_CODE_KEY_A => return KeyCode::Character('a'),
         WEB_CODE_KEY_S => return KeyCode::Character('s'),
@@ -1995,26 +2105,47 @@ fn web_map_key(key: &str, code_str: &str) -> KeyCode {
         WEB_KEY_END => KeyCode::End,
         WEB_KEY_PAGE_UP => KeyCode::PageUp,
         WEB_KEY_PAGE_DOWN => KeyCode::PageDown,
-        other => other
+        other if other.chars().count() == 1 => other
             .chars()
             .next()
             .map(KeyCode::Character)
             .unwrap_or(KeyCode::Unknown),
+        _ => KeyCode::Unknown,
     }
 }
 
-/// Returns `true` when the active WebAssembly app has running UI transition animations.
+/// Delegates WebAssembly DOM keyboard events to `map_web_dom_key`.
+///
+/// # Arguments
+///
+/// - `&str` - Browser DOM `KeyboardEvent.key` string.
+/// - `&str` - Browser DOM physical `KeyboardEvent.code` string (IME-independent).
+///
+/// # Returns
+///
+/// - `KeyCode` - Normalized `euv` key code.
+#[cfg(target_arch = "wasm32")]
+fn web_map_key(key: &str, code_str: &str) -> KeyCode {
+    map_web_dom_key(key, code_str)
+}
+
+/// Returns `true` when the active WebAssembly app has running animations, scroll inertia, dirty scene nodes, or a pending `Idle` badge paint.
 ///
 /// # Returns
 ///
 /// - `bool` - Whether animation frames must continue ticking.
 #[cfg(target_arch = "wasm32")]
-fn web_has_active_animations() -> bool {
+fn web_has_render_work() -> bool {
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         match slot.try_borrow() {
             Ok(guard) => guard
                 .as_ref()
-                .map(|(app, _): &(App, ShowcaseState)| app.has_active_animations())
+                .map(|(app, _): &(App, ShowcaseState)| {
+                    app.has_active_animations()
+                        || app.has_active_scroll_motion()
+                        || app.has_dirty_scene()
+                        || app.get_idle_badge_paint_pending()
+                })
                 .unwrap_or(false),
             Err(_) => false,
         }
@@ -3015,6 +3146,10 @@ pub fn euv_example_web_start() -> u64 {
                 (),
             );
             let init_stats: Option<FrameStats> = app.step_frame().ok();
+            if !app.is_idle() {
+                let init_ms: f64 = web_now_ms(None);
+                WEB_LAST_ACTIVE_PRESENT_MS.with(|cell: &Cell<f64>| cell.set(init_ms));
+            }
             if let Some(stats) = init_stats {
                 let live_path: ShowcaseWebPresentationPath = if stats.get_gpu_direct_draw() {
                     ShowcaseWebPresentationPath::GpuDirect
@@ -3839,13 +3974,18 @@ pub fn euv_host_step(dt_secs: f32, force_render: bool) -> u32 {
         let on_game: bool =
             on_2d_or_3d_game || cur_route == ROUTE_WATER || cur_route == ROUTE_BLENDER;
         let animating: bool = runtime_ref.get_app().has_active_animations();
-        let host_needs_frame: bool = force_render || runtime_ref.get_dirty();
+        let host_needs_frame: bool = force_render
+            || runtime_ref.get_dirty()
+            || runtime_ref.get_app().has_pending_work()
+            || !runtime_ref.get_app().is_idle()
+            || is_frame_needed();
         let active_motion: bool = on_game || animating;
         let needs_frame: bool = host_needs_frame || active_motion;
         if !needs_frame {
             return 0;
         }
-        let res: Result<FrameStats, PlatformError> = if on_game || animating {
+        let step_with_dt: bool = active_motion || !runtime_ref.get_app().is_idle();
+        let res: Result<FrameStats, PlatformError> = if step_with_dt {
             runtime_ref.get_mut_app().step_game_frame(dt)
         } else {
             runtime_ref.get_mut_app().step_frame()
@@ -4952,6 +5092,7 @@ pub fn euv_host_needs_frame() -> bool {
                             }
                         });
                     runtime_ref.get_dirty()
+                        || runtime_ref.get_app().has_pending_work()
                         || runtime_ref.get_app().has_active_animations()
                         || !runtime_ref.get_app().is_idle()
                         || is_frame_needed()

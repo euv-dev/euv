@@ -8,9 +8,12 @@ impl Drop for Win32D3d11SwapChain {
     ///
     /// - `&Self` - Mutable swapchain being destroyed.
     fn drop(&mut self) {
-        let Self { scene, .. } = self;
+        let Self { scene, blur, .. } = self;
         if let Some(scene_pipe) = scene.take() {
             win32_d3d11_release_scene_pipeline(&scene_pipe);
+        }
+        if let Some(blur_pipe) = blur.take() {
+            win32_d3d11_release_blur_pipeline(&blur_pipe);
         }
         win32_close_handle(self.get_waitable_handle());
         win32_com_release(self.get_external_srv());

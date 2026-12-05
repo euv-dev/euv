@@ -261,3 +261,29 @@ pub struct MacOsPlatform {
     #[get(skip)]
     pub(crate) last_system_poll: Instant,
 }
+
+/// Cached geometry, host height, opacity, and visibility snapshot for deduplicating macOS `WKWebView` frame updates.
+#[derive(Clone, Copy, Debug, Getter, PartialEq)]
+pub(crate) struct MacOsWebViewFrameCache {
+    /// Last applied left coordinate in logical points.
+    #[get(pub(crate), type(copy))]
+    pub(crate) left_px: f32,
+    /// Last applied top coordinate in logical points.
+    #[get(pub(crate), type(copy))]
+    pub(crate) top_px: f32,
+    /// Last applied width in logical points.
+    #[get(pub(crate), type(copy))]
+    pub(crate) width_px: f32,
+    /// Last applied height in logical points.
+    #[get(pub(crate), type(copy))]
+    pub(crate) height_px: f32,
+    /// Last host `NSView` logical height used to convert top-left to AppKit Y coordinates.
+    #[get(pub(crate), type(copy))]
+    pub(crate) content_height: f32,
+    /// Last applied opacity in `0.0..=1.0`.
+    #[get(pub(crate), type(copy))]
+    pub(crate) alpha_val: f32,
+    /// Whether the pooled `WKWebView` is currently hidden.
+    #[get(pub(crate), type(copy))]
+    pub(crate) hidden: bool,
+}

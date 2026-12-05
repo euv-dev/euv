@@ -621,6 +621,7 @@ fn app_runner_direct_gpu_presentation_and_device_lost_recovery() {
 
 #[test]
 fn runner_idle_has_pending_work_and_passive_hover_zero_dirty_paint() {
+    let _guard: MutexGuard<'static, ()> = super::super::idle_settle::r#fn::lock_idle_settle_tests();
     reset_reactive_runtime();
     let mut win_cfg: WindowConfig = WindowConfig::default();
     win_cfg.set_width(400);

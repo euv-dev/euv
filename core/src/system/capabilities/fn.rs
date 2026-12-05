@@ -869,7 +869,166 @@ pub fn open_external_url(url: &str) -> bool {
     }
 }
 
-/// Dispatches an embedded bottom-sheet WebView open/navigate request to any active native host bridge and records telemetry for simulator verification.
+/// Returns whether two embedded WebView `(rect, alpha)` snapshots are equivalent within deduplication tolerances.
+///
+/// # Arguments
+///
+/// - `Rect` - Previously dispatched viewport rectangle.
+/// - `f32` - Previously dispatched opacity.
+/// - `f32` - Candidate left coordinate in logical pixels.
+/// - `f32` - Candidate top coordinate in logical pixels.
+/// - `f32` - Candidate width in logical pixels.
+/// - `f32` - Candidate height in logical pixels.
+/// - `f32` - Candidate opacity in `0.0..=1.0`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when position, size, and opacity all fall within deduplication thresholds.
+fn webview_frames_nearly_equal(
+    prev_rect: Rect,
+    prev_alpha: f32,
+    left_px: f32,
+    top_px: f32,
+    width_px: f32,
+    height_px: f32,
+    alpha_val: f32,
+) -> bool {
+    let same_pos: bool = (prev_rect.get_x() - left_px).abs() <= WEBVIEW_FRAME_POS_EPSILON
+        && (prev_rect.get_y() - top_px).abs() <= WEBVIEW_FRAME_POS_EPSILON;
+    let same_size: bool = (prev_rect.get_width() - width_px).abs() <= WEBVIEW_FRAME_POS_EPSILON
+        && (prev_rect.get_height() - height_px).abs() <= WEBVIEW_FRAME_POS_EPSILON;
+    let same_alpha: bool = (prev_alpha - alpha_val).abs() <= WEBVIEW_FRAME_ALPHA_EPSILON;
+    same_pos && same_size && same_alpha
+}
+
+/// Dispatches an immediate native host WebView open/navigate command across registered bridges and platform backends.
+///
+/// # Arguments
+///
+/// - `&str` - Trimmed, validated `http://` or `https://` target URL.
+/// - `&str` - Sheet header title.
+///
+/// # Returns
+///
+/// - `bool` - `true` when any host bridge or platform backend accepted the open command.
+fn dispatch_webview_native_open(target: &str, title: &str) -> bool {
+    let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_WEBVIEW, target, title);
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_webview_open(target, title) || bridge_ok
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if !bridge_ok && !cfg!(test) && env::var_os(ENV_EUV_HEADLESS).is_none() {
+            macos_webview_open(target, title) || bridge_ok
+        } else {
+            bridge_ok
+        }
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
+    {
+        bridge_ok
+    }
+}
+
+/// Dispatches an immediate native host WebView viewport frame update across registered bridges and platform backends.
+///
+/// # Arguments
+///
+/// - `f32` - Left coordinate in logical pixels.
+/// - `f32` - Top coordinate in logical pixels.
+/// - `f32` - Width in logical pixels.
+/// - `f32` - Height in logical pixels.
+/// - `f32` - Opacity in `0.0..=1.0`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when any host bridge or platform backend accepted the frame update.
+fn dispatch_webview_native_frame(
+    left_px: f32,
+    top_px: f32,
+    width_px: f32,
+    height_px: f32,
+    alpha_val: f32,
+) -> bool {
+    let payload_csv: String =
+        format!("{left_px:.2},{top_px:.2},{width_px:.2},{height_px:.2},{alpha_val:.3}");
+    let bridge_ok: bool =
+        dispatch_native_action(NATIVE_ACTION_WEBVIEW, WEBVIEW_ACTION_FRAME, &payload_csv);
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_webview_frame(left_px, top_px, width_px, height_px, alpha_val) || bridge_ok
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if !bridge_ok && !cfg!(test) && env::var_os(ENV_EUV_HEADLESS).is_none() {
+            macos_webview_frame(left_px, top_px, width_px, height_px, alpha_val) || bridge_ok
+        } else {
+            bridge_ok
+        }
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
+    {
+        bridge_ok
+    }
+}
+
+/// Dispatches an immediate native host WebView reload command across registered bridges and platform backends.
+///
+/// # Arguments
+///
+/// - `&str` - Active URL fallback passed to host reload handlers.
+///
+/// # Returns
+///
+/// - `bool` - `true` when any host bridge or platform backend accepted the reload command.
+fn dispatch_webview_native_reload(target_url: &str) -> bool {
+    let bridge_ok: bool =
+        dispatch_native_action(NATIVE_ACTION_WEBVIEW, WEBVIEW_ACTION_RELOAD, target_url);
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_webview_reload(target_url) || bridge_ok
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if !bridge_ok && !cfg!(test) && env::var_os(ENV_EUV_HEADLESS).is_none() {
+            macos_webview_reload(target_url) || bridge_ok
+        } else {
+            bridge_ok
+        }
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
+    {
+        bridge_ok
+    }
+}
+
+/// Dispatches an immediate native host WebView close/hide command across registered bridges and platform backends.
+///
+/// # Returns
+///
+/// - `bool` - `true` when any host bridge or platform backend accepted the close command.
+fn dispatch_webview_native_close() -> bool {
+    let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_WEBVIEW, WEBVIEW_ACTION_CLOSE, "");
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_webview_close() || bridge_ok
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if !bridge_ok && !cfg!(test) && env::var_os(ENV_EUV_HEADLESS).is_none() {
+            macos_webview_close() || bridge_ok
+        } else {
+            bridge_ok
+        }
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
+    {
+        bridge_ok
+    }
+}
+
+/// Dispatches an immediate embedded bottom-sheet WebView open/navigate request to any active native host bridge and records telemetry for simulator verification.
 ///
 /// # Arguments
 ///
@@ -884,28 +1043,88 @@ pub fn open_webview_sheet_bridge(url: &str, title: &str) -> bool {
         return false;
     }
     let target: &str = url.trim();
-    if let Ok(mut guard) = LAST_WEBVIEW_SHEET.lock() {
-        *guard = Some((target.to_string(), title.to_string()));
-    }
-    if let Ok(mut frame_guard) = LAST_WEBVIEW_FRAME.lock() {
-        *frame_guard = None;
-    }
-    let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_WEBVIEW, target, title);
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _: bool = web_webview_open(target, title) || bridge_ok;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        if !bridge_ok && !cfg!(test) && env::var_os(ENV_EUV_HEADLESS).is_none() {
-            let _: bool = macos_webview_open(target, title);
+    LAST_WEBVIEW_SHEET.with(|cell: &RefCell<Option<(String, String)>>| {
+        if let Ok(mut guard) = cell.try_borrow_mut() {
+            *guard = Some((target.to_string(), title.to_string()));
         }
-    }
-    #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
-    {
-        let _: bool = bridge_ok;
-    }
+    });
+    LAST_WEBVIEW_FRAME.with(|cell: &RefCell<Option<(Rect, f32)>>| {
+        if let Ok(mut frame_guard) = cell.try_borrow_mut() {
+            *frame_guard = None;
+        }
+    });
+    WEBVIEW_NATIVE_STATE.with(|cell: &RefCell<WebViewNativeLifecycle>| {
+        if let Ok(mut state_guard) = cell.try_borrow_mut() {
+            let was_attached: bool = state_guard.get_native_attached();
+            let _: &mut WebViewNativeLifecycle = state_guard
+                .set_pending_open(None)
+                .set_native_attached(true)
+                .set_attached_target(Some((target.to_string(), title.to_string())));
+            if !was_attached {
+                let _: &mut WebViewNativeLifecycle = state_guard.set_last_native_frame(None);
+            }
+            let next_opens: u64 = state_guard.get_native_open_count().saturating_add(1);
+            let _: &mut WebViewNativeLifecycle = state_guard.set_native_open_count(next_opens);
+        }
+    });
+    let _: bool = dispatch_webview_native_open(target, title);
     true
+}
+
+/// Stages an embedded bottom-sheet WebView open request without blocking Frame 0, attaching the native host WebView once the half-sheet slide-up settles.
+///
+/// # Arguments
+///
+/// - `&str` - Validated `http://` or `https://` target URL.
+/// - `&str` - Sheet header title.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `url` passed validation and the deferred WebView open was staged.
+pub fn open_webview_sheet_bridge_deferred(url: &str, title: &str) -> bool {
+    if !is_valid_external_url(url) {
+        return false;
+    }
+    let target: &str = url.trim();
+    LAST_WEBVIEW_SHEET.with(|cell: &RefCell<Option<(String, String)>>| {
+        if let Ok(mut guard) = cell.try_borrow_mut() {
+            *guard = Some((target.to_string(), title.to_string()));
+        }
+    });
+    LAST_WEBVIEW_FRAME.with(|cell: &RefCell<Option<(Rect, f32)>>| {
+        if let Ok(mut frame_guard) = cell.try_borrow_mut() {
+            *frame_guard = None;
+        }
+    });
+    WEBVIEW_NATIVE_STATE.with(|cell: &RefCell<WebViewNativeLifecycle>| {
+        if let Ok(mut state_guard) = cell.try_borrow_mut() {
+            let already_matches: bool = state_guard.get_native_attached()
+                && state_guard.try_get_attached_target().is_some_and(
+                    |(cur_url, cur_title): &(String, String)| {
+                        cur_url == target && cur_title == title
+                    },
+                );
+            if already_matches {
+                let _: &mut WebViewNativeLifecycle = state_guard.set_pending_open(None);
+            } else {
+                let _: &mut WebViewNativeLifecycle =
+                    state_guard.set_pending_open(Some((target.to_string(), title.to_string())));
+                if !state_guard.get_native_attached() {
+                    let _: &mut WebViewNativeLifecycle = state_guard.set_last_native_frame(None);
+                }
+            }
+        }
+    });
+    true
+}
+
+/// Cancels any pending deferred native WebView open when the half-sheet closes before settling.
+pub fn cancel_pending_webview_sheet_open() {
+    WEBVIEW_NATIVE_STATE.with(|cell: &RefCell<WebViewNativeLifecycle>| {
+        if let Ok(mut state_guard) = cell.try_borrow_mut() {
+            let _: &mut WebViewNativeLifecycle = state_guard.set_pending_open(None);
+        }
+    });
 }
 
 /// Synchronizes the screen-space logical viewport rectangle and opacity of the active embedded WebView sheet with the host overlay.
@@ -946,39 +1165,78 @@ pub fn sync_webview_sheet_frame(bounds: Rect, opacity: f32) -> bool {
     };
     let next_rect: Rect = Rect::new(left_px, top_px, width_px, height_px);
     let next_frame: (Rect, f32) = (next_rect, alpha_val);
-    if let Ok(mut frame_guard) = LAST_WEBVIEW_FRAME.lock() {
-        if let Some((prev_rect, prev_alpha)) = *frame_guard {
-            let same_pos: bool = (prev_rect.get_x() - left_px).abs() <= 0.25
-                && (prev_rect.get_y() - top_px).abs() <= 0.25;
-            let same_size: bool = (prev_rect.get_width() - width_px).abs() <= 0.25
-                && (prev_rect.get_height() - height_px).abs() <= 0.25;
-            let same_alpha: bool = (prev_alpha - alpha_val).abs() <= 0.005;
-            if same_pos && same_size && same_alpha {
+    let logical_changed: bool = LAST_WEBVIEW_FRAME.with(|cell: &RefCell<Option<(Rect, f32)>>| {
+        if let Ok(mut frame_guard) = cell.try_borrow_mut() {
+            if let Some((prev_rect, prev_alpha)) = *frame_guard
+                && webview_frames_nearly_equal(
+                    prev_rect, prev_alpha, left_px, top_px, width_px, height_px, alpha_val,
+                )
+            {
                 return false;
             }
+            *frame_guard = Some(next_frame);
         }
-        *frame_guard = Some(next_frame);
+        true
+    });
+    let is_settled_visible: bool =
+        width_px >= 1.0 && height_px >= 1.0 && alpha_val >= WEBVIEW_ATTACH_ALPHA_THRESHOLD;
+    let (promoted_open, should_dispatch_frame): (Option<(String, String)>, bool) =
+        WEBVIEW_NATIVE_STATE.with(|cell: &RefCell<WebViewNativeLifecycle>| {
+            if let Ok(mut state_guard) = cell.try_borrow_mut() {
+                let staged: Option<(String, String)> = if is_settled_visible {
+                    if let Some((pending_url, pending_title)) =
+                        state_guard.get_mut_pending_open().take()
+                    {
+                        let _: &mut WebViewNativeLifecycle = state_guard
+                            .set_native_attached(true)
+                            .set_attached_target(Some((pending_url.clone(), pending_title.clone())))
+                            .set_last_native_frame(None);
+                        let next_opens: u64 = state_guard.get_native_open_count().saturating_add(1);
+                        let _: &mut WebViewNativeLifecycle =
+                            state_guard.set_native_open_count(next_opens);
+                        Some((pending_url, pending_title))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let dispatch_frame: bool = if state_guard.get_native_attached() {
+                    let same_native: bool = state_guard.try_get_last_native_frame().is_some_and(
+                        |(prev_rect, prev_alpha): (Rect, f32)| {
+                            webview_frames_nearly_equal(
+                                prev_rect, prev_alpha, left_px, top_px, width_px, height_px,
+                                alpha_val,
+                            )
+                        },
+                    );
+                    if same_native {
+                        false
+                    } else {
+                        let _: &mut WebViewNativeLifecycle =
+                            state_guard.set_last_native_frame(Some(next_frame));
+                        let next_frames: u64 =
+                            state_guard.get_native_frame_count().saturating_add(1);
+                        let _: &mut WebViewNativeLifecycle =
+                            state_guard.set_native_frame_count(next_frames);
+                        true
+                    }
+                } else {
+                    false
+                };
+                (staged, dispatch_frame)
+            } else {
+                (None, false)
+            }
+        });
+    if let Some((pending_url, pending_title)) = promoted_open.as_ref() {
+        let _: bool = dispatch_webview_native_open(pending_url, pending_title);
     }
-    let payload_csv: String =
-        format!("{left_px:.2},{top_px:.2},{width_px:.2},{height_px:.2},{alpha_val:.3}");
-    let bridge_ok: bool =
-        dispatch_native_action(NATIVE_ACTION_WEBVIEW, WEBVIEW_ACTION_FRAME, &payload_csv);
-    #[cfg(target_arch = "wasm32")]
-    {
+    if should_dispatch_frame {
         let _: bool =
-            web_webview_frame(left_px, top_px, width_px, height_px, alpha_val) || bridge_ok;
+            dispatch_webview_native_frame(left_px, top_px, width_px, height_px, alpha_val);
     }
-    #[cfg(target_os = "macos")]
-    {
-        if !bridge_ok && !cfg!(test) && env::var_os(ENV_EUV_HEADLESS).is_none() {
-            let _: bool = macos_webview_frame(left_px, top_px, width_px, height_px, alpha_val);
-        }
-    }
-    #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
-    {
-        let _: bool = bridge_ok;
-    }
-    true
+    logical_changed || promoted_open.is_some() || should_dispatch_frame
 }
 
 /// Reloads the active webpage inside any hosted native embedded bottom-sheet WebView.
@@ -987,30 +1245,65 @@ pub fn sync_webview_sheet_frame(bounds: Rect, opacity: f32) -> bool {
 ///
 /// - `bool` - `true` when an active WebView target existed and a reload command was dispatched.
 pub fn reload_webview_sheet_bridge() -> bool {
-    let active_url: Option<String> = LAST_WEBVIEW_SHEET.lock().ok().and_then(
-        |guard: MutexGuard<'_, Option<(String, String)>>| {
-            guard.as_ref().map(|pair: &(String, String)| pair.0.clone())
-        },
-    );
-    let Some(target_url) = active_url else {
+    let active_target: Option<(String, String)> =
+        LAST_WEBVIEW_SHEET.with(|cell: &RefCell<Option<(String, String)>>| {
+            cell.try_borrow()
+                .ok()
+                .and_then(|guard: Ref<'_, Option<(String, String)>>| guard.clone())
+        });
+    let Some((active_url, active_title)) = active_target else {
         return false;
     };
-    let bridge_ok: bool =
-        dispatch_native_action(NATIVE_ACTION_WEBVIEW, WEBVIEW_ACTION_RELOAD, &target_url);
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _: bool = web_webview_reload(&target_url) || bridge_ok;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        if !bridge_ok && !cfg!(test) && env::var_os(ENV_EUV_HEADLESS).is_none() {
-            let _: bool = macos_webview_reload(&target_url);
+    let cached_frame: Option<(Rect, f32)> =
+        LAST_WEBVIEW_FRAME.with(|cell: &RefCell<Option<(Rect, f32)>>| {
+            cell.try_borrow()
+                .ok()
+                .and_then(|guard: Ref<'_, Option<(Rect, f32)>>| *guard)
+        });
+    let mut promote_open: Option<(String, String)> = None;
+    let mut sync_frame: Option<(Rect, f32)> = None;
+    WEBVIEW_NATIVE_STATE.with(|cell: &RefCell<WebViewNativeLifecycle>| {
+        if let Ok(mut state_guard) = cell.try_borrow_mut() {
+            let pending_opt: Option<(String, String)> = state_guard.get_mut_pending_open().take();
+            if !state_guard.get_native_attached() || pending_opt.is_some() {
+                let (target_url, target_title): (String, String) =
+                    pending_opt.unwrap_or_else(|| (active_url.clone(), active_title.clone()));
+                let _: &mut WebViewNativeLifecycle = state_guard
+                    .set_native_attached(true)
+                    .set_attached_target(Some((target_url.clone(), target_title.clone())))
+                    .set_last_native_frame(None);
+                let next_opens: u64 = state_guard.get_native_open_count().saturating_add(1);
+                let _: &mut WebViewNativeLifecycle = state_guard.set_native_open_count(next_opens);
+                let frame_to_sync: Option<(Rect, f32)> =
+                    cached_frame.filter(|(rect, _): &(Rect, f32)| {
+                        rect.get_width() >= 1.0 && rect.get_height() >= 1.0
+                    });
+                if let Some(frame_pair) = frame_to_sync {
+                    let _: &mut WebViewNativeLifecycle =
+                        state_guard.set_last_native_frame(Some(frame_pair));
+                    let next_frames: u64 = state_guard.get_native_frame_count().saturating_add(1);
+                    let _: &mut WebViewNativeLifecycle =
+                        state_guard.set_native_frame_count(next_frames);
+                }
+                promote_open = Some((target_url, target_title));
+                sync_frame = frame_to_sync;
+            }
         }
+    });
+    if let Some((target_url, target_title)) = promote_open {
+        let _: bool = dispatch_webview_native_open(&target_url, &target_title);
+        if let Some((rect, alpha)) = sync_frame {
+            let _: bool = dispatch_webview_native_frame(
+                rect.get_x(),
+                rect.get_y(),
+                rect.get_width(),
+                rect.get_height(),
+                alpha,
+            );
+        }
+        return true;
     }
-    #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
-    {
-        let _: bool = bridge_ok;
-    }
+    let _: bool = dispatch_webview_native_reload(&active_url);
     true
 }
 
@@ -1020,29 +1313,87 @@ pub fn reload_webview_sheet_bridge() -> bool {
 ///
 /// - `bool` - `true` when handled by an active native host bridge.
 pub fn close_webview_sheet_bridge() -> bool {
-    if let Ok(mut guard) = LAST_WEBVIEW_SHEET.lock() {
-        *guard = None;
-    }
-    if let Ok(mut frame_guard) = LAST_WEBVIEW_FRAME.lock() {
-        *frame_guard = None;
-    }
-    let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_WEBVIEW, WEBVIEW_ACTION_CLOSE, "");
-    #[cfg(target_arch = "wasm32")]
-    {
-        web_webview_close() || bridge_ok
-    }
-    #[cfg(target_os = "macos")]
-    {
-        if !bridge_ok && !cfg!(test) && env::var_os(ENV_EUV_HEADLESS).is_none() {
-            macos_webview_close() || bridge_ok
-        } else {
-            bridge_ok
+    LAST_WEBVIEW_SHEET.with(|cell: &RefCell<Option<(String, String)>>| {
+        if let Ok(mut guard) = cell.try_borrow_mut() {
+            *guard = None;
         }
+    });
+    LAST_WEBVIEW_FRAME.with(|cell: &RefCell<Option<(Rect, f32)>>| {
+        if let Ok(mut frame_guard) = cell.try_borrow_mut() {
+            *frame_guard = None;
+        }
+    });
+    let was_attached: bool = WEBVIEW_NATIVE_STATE.with(|cell: &RefCell<WebViewNativeLifecycle>| {
+        if let Ok(mut state_guard) = cell.try_borrow_mut() {
+            let prev_attached: bool = state_guard.get_native_attached();
+            let _: &mut WebViewNativeLifecycle = state_guard
+                .set_pending_open(None)
+                .set_attached_target(None)
+                .set_last_native_frame(None)
+                .set_native_attached(false);
+            if prev_attached {
+                let next_closes: u64 = state_guard.get_native_close_count().saturating_add(1);
+                let _: &mut WebViewNativeLifecycle =
+                    state_guard.set_native_close_count(next_closes);
+            }
+            prev_attached
+        } else {
+            false
+        }
+    });
+    if was_attached {
+        dispatch_webview_native_close()
+    } else {
+        false
     }
-    #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
-    {
-        bridge_ok
-    }
+}
+
+/// Returns whether the native OS WebView has been attached for the active sheet session.
+///
+/// # Returns
+///
+/// - `bool` - `true` once the native WebView has been opened/attached and not yet closed.
+#[must_use]
+pub fn is_webview_sheet_native_attached() -> bool {
+    WEBVIEW_NATIVE_STATE.with(|cell: &RefCell<WebViewNativeLifecycle>| {
+        cell.try_borrow()
+            .map(|guard: Ref<'_, WebViewNativeLifecycle>| guard.get_native_attached())
+            .unwrap_or(false)
+    })
+}
+
+/// Returns whether a deferred native WebView open is currently staged awaiting slide-up settle.
+///
+/// # Returns
+///
+/// - `bool` - `true` while a deferred open is pending attachment.
+#[must_use]
+pub fn has_pending_webview_sheet_open() -> bool {
+    WEBVIEW_NATIVE_STATE.with(|cell: &RefCell<WebViewNativeLifecycle>| {
+        cell.try_borrow()
+            .map(|guard: Ref<'_, WebViewNativeLifecycle>| guard.has_pending_open())
+            .unwrap_or(false)
+    })
+}
+
+/// Returns cumulative `(native_open_count, native_frame_count, native_close_count)` dispatches emitted on this UI thread since the last history reset.
+///
+/// # Returns
+///
+/// - `(u64, u64, u64)` - Tuple of `(open_dispatches, frame_dispatches, close_dispatches)`.
+#[must_use]
+pub fn webview_sheet_native_dispatch_counts() -> (u64, u64, u64) {
+    WEBVIEW_NATIVE_STATE.with(|cell: &RefCell<WebViewNativeLifecycle>| {
+        cell.try_borrow()
+            .map(|guard: Ref<'_, WebViewNativeLifecycle>| {
+                (
+                    guard.get_native_open_count(),
+                    guard.get_native_frame_count(),
+                    guard.get_native_close_count(),
+                )
+            })
+            .unwrap_or((0, 0, 0))
+    })
 }
 
 /// Returns the most recently synchronized embedded WebView `(bounds, opacity)` frame, or `None` after close.
@@ -1052,10 +1403,11 @@ pub fn close_webview_sheet_bridge() -> bool {
 /// - `Option<(Rect, f32)>` - Last dispatched embedded WebView viewport rectangle and opacity.
 #[must_use]
 pub fn last_webview_sheet_frame() -> Option<(Rect, f32)> {
-    LAST_WEBVIEW_FRAME
-        .lock()
-        .ok()
-        .and_then(|guard: MutexGuard<'_, Option<(Rect, f32)>>| *guard)
+    LAST_WEBVIEW_FRAME.with(|cell: &RefCell<Option<(Rect, f32)>>| {
+        cell.try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, Option<(Rect, f32)>>| *guard)
+    })
 }
 
 /// Returns the most recently validated URL passed to `open_external_url` in this process.
@@ -1078,10 +1430,11 @@ pub fn last_opened_external_url() -> Option<String> {
 /// - `Option<(String, String)>` - Active WebView sheet URL and title, if open.
 #[must_use]
 pub fn active_webview_sheet_target() -> Option<(String, String)> {
-    LAST_WEBVIEW_SHEET
-        .lock()
-        .ok()
-        .and_then(|guard: MutexGuard<'_, Option<(String, String)>>| guard.clone())
+    LAST_WEBVIEW_SHEET.with(|cell: &RefCell<Option<(String, String)>>| {
+        cell.try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, Option<(String, String)>>| guard.clone())
+    })
 }
 
 /// Clears recorded `open_external_url` and `open_webview_sheet_bridge` telemetry for isolated test runs.
@@ -1089,10 +1442,19 @@ pub fn clear_link_action_history() {
     if let Ok(mut ext_guard) = LAST_EXTERNAL_URL.lock() {
         *ext_guard = None;
     }
-    if let Ok(mut wv_guard) = LAST_WEBVIEW_SHEET.lock() {
-        *wv_guard = None;
-    }
-    if let Ok(mut frame_guard) = LAST_WEBVIEW_FRAME.lock() {
-        *frame_guard = None;
-    }
+    LAST_WEBVIEW_SHEET.with(|cell: &RefCell<Option<(String, String)>>| {
+        if let Ok(mut wv_guard) = cell.try_borrow_mut() {
+            *wv_guard = None;
+        }
+    });
+    LAST_WEBVIEW_FRAME.with(|cell: &RefCell<Option<(Rect, f32)>>| {
+        if let Ok(mut frame_guard) = cell.try_borrow_mut() {
+            *frame_guard = None;
+        }
+    });
+    WEBVIEW_NATIVE_STATE.with(|cell: &RefCell<WebViewNativeLifecycle>| {
+        if let Ok(mut state_guard) = cell.try_borrow_mut() {
+            *state_guard = WebViewNativeLifecycle::default();
+        }
+    });
 }

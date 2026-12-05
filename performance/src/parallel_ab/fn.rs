@@ -1039,7 +1039,10 @@ pub fn run_filtered_parallel_ab_suite(filter: Option<&str>) -> ParallelAbReport 
     } else {
         AB_BACKEND_CPU_REF.to_string()
     };
+    #[cfg(not(target_arch = "wasm32"))]
     let worker_threads: usize = global_engine_worker_pool().total_threads();
+    #[cfg(target_arch = "wasm32")]
+    let worker_threads: usize = 1;
     let mut cases: Vec<ParallelAbCaseResult> = Vec::with_capacity(6);
     if matches_parallel_ab_filter(PARALLEL_AB1_NAME, filter) {
         cases.push(run_parallel_ab1_sparse_reactive(

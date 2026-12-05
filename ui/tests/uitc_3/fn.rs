@@ -936,14 +936,15 @@ fn uitc_3_live_theme_switch_then_interact_no_stale_colors() {
             );
             let tab1: NodeId = tree.children_vec(tb_ref.get())[1];
             let tab1_lbl: NodeId = tree.first_child(tab1).unwrap();
-            let card_surf: SurfaceColors = live_p.surface(SurfaceRole::Card);
+            let pill_surf: SurfaceColors =
+                live_p.interaction_colors(InteractionRole::SegmentedPill, true, false, false);
             assert_eq!(
                 tree.get_node(tab1)
                     .unwrap()
                     .style_ref()
                     .get_paint()
                     .background_color(),
-                Some(card_surf.get_bg())
+                Some(pill_surf.get_bg())
             );
             assert_eq!(
                 tree.get_node(tab1_lbl)
@@ -951,7 +952,7 @@ fn uitc_3_live_theme_switch_then_interact_no_stale_colors() {
                     .style_ref()
                     .get_text()
                     .get_color(),
-                card_surf.get_fg()
+                pill_surf.get_fg()
             );
             let bn_kids: Vec<NodeId> = tree.children_vec(bn_ref.get());
             let pill_node: NodeId = tree

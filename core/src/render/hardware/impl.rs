@@ -122,6 +122,130 @@ impl GpuPrimitiveInstance {
         (Self::f32_to_f16_bits(lo) as u32) | ((Self::f32_to_f16_bits(hi) as u32) << 16)
     }
 
+    /// Converts IEEE-754 binary16 (`f16`) raw bits back into single-precision `f32`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u16` - Raw binary16 bit pattern.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Decoded finite single-precision value (`0.0` for NaN/Inf).
+    #[must_use]
+    pub fn f16_bits_to_f32(bits: u16) -> f32 {
+        let sign: u32 = ((bits as u32) & 0x8000) << 16;
+        let exp: u32 = ((bits as u32) >> 10) & 0x1F;
+        let frac: u32 = (bits as u32) & 0x03FF;
+        if exp == 0 {
+            if frac == 0 {
+                return f32::from_bits(sign);
+            }
+            let val: f32 = (frac as f32) * (1.0 / 16_777_216.0);
+            return if sign != 0 { -val } else { val };
+        }
+        if exp == 31 {
+            return 0.0;
+        }
+        let f32_exp: u32 = (exp + 112) << 23;
+        let f32_frac: u32 = frac << 13;
+        let sign_exp: u32 = sign | f32_exp;
+        f32::from_bits(sign_exp | f32_frac)
+    }
+
+    /// Unpacks an IEEE-754 `f16x2` `u32` parameter word into `(lo, hi)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Packed `f16x2` parameter word.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32)` - Decoded `(low_lane, high_lane)` pair.
+    #[must_use]
+    pub fn unpack_f16x2(packed: u32) -> (f32, f32) {
+        let lo_bits: u16 = (packed & 0xFFFF) as u16;
+        let hi_bits: u16 = ((packed >> 16) & 0xFFFF) as u16;
+        (
+            Self::f16_bits_to_f32(lo_bits),
+            Self::f16_bits_to_f32(hi_bits),
+        )
+    }
+
+    /// Returns the decoded physical `BackdropBlur` radius in pixels stored in `extra_param`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - GPU primitive instance.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Physical blur radius in pixels clamped to `[0.5..=96.0]`.
+    #[must_use]
+    pub fn backdrop_blur_radius_px(&self) -> f32 {
+        let (raw_blur, _): (f32, f32) = Self::unpack_f16x2(self.get_extra_param());
+        if raw_blur.is_finite() && raw_blur > 0.0 {
+            raw_blur.clamp(0.5, 96.0)
+        } else {
+            10.0
+        }
+    }
+
+    /// Computes the Dual-Kawase shader tap offset in texels derived from this primitive's physical blur radius.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - GPU primitive instance.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Dual-Kawase blur tap offset clamped to `[0.5..=8.0]`.
+    #[must_use]
+    pub fn backdrop_blur_offset(&self) -> f32 {
+        (self.backdrop_blur_radius_px() * 0.25).clamp(0.5, 8.0)
+    }
+
+    /// Computes normalized `[min_u, min_v, max_u, max_v]` clip UV bounds for Dual-Kawase blur sampling so kernel taps never bleed across `clip_rect`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - GPU primitive instance carrying top-down physical `clip_rect`.
+    /// - `(f32, f32)` - Active render target dimensions `(width, height)` in physical pixels.
+    /// - `[f32; 2]` - Optional tile origin offset `[tile_x, tile_y]` in physical pixels.
+    /// - `bool` - `true` for OpenGL/WebGL bottom-up UV space; `false` for Metal/D3D11/WGSL top-down UV space.
+    ///
+    /// # Returns
+    ///
+    /// - `[f32; 4]` - Normalized `[min_u, min_v, max_u, max_v]` UV clamp bounds (`[0.0; 4]` when empty).
+    #[must_use]
+    pub fn backdrop_blur_clip_uv(
+        &self,
+        target_dims: (f32, f32),
+        tile_origin: [f32; 2],
+        flip_y_gl: bool,
+    ) -> [f32; 4] {
+        let vw: f32 = target_dims.0.max(1.0);
+        let vh: f32 = target_dims.1.max(1.0);
+        let clip: [f32; 4] = self.get_clip_rect();
+        let lx0: f32 = (clip[0] - tile_origin[0]).clamp(0.0, vw);
+        let lx1: f32 = (clip[2] - tile_origin[0]).clamp(lx0, vw);
+        let ly0: f32 = (clip[1] - tile_origin[1]).clamp(0.0, vh);
+        let ly1: f32 = (clip[3] - tile_origin[1]).clamp(ly0, vh);
+        if lx1 <= lx0 || ly1 <= ly0 {
+            return [0.0; 4];
+        }
+        let u0: f32 = lx0 / vw;
+        let u1: f32 = lx1 / vw;
+        if flip_y_gl {
+            let v_bot: f32 = (1.0 - ly1 / vh).clamp(0.0, 1.0);
+            let v_top: f32 = (1.0 - ly0 / vh).clamp(v_bot, 1.0);
+            [u0, v_bot, u1, v_top]
+        } else {
+            let v0: f32 = (ly0 / vh).clamp(0.0, 1.0);
+            let v1: f32 = (ly1 / vh).clamp(v0, 1.0);
+            [u0, v0, u1, v1]
+        }
+    }
+
     /// Encodes `PrimKind`, `clip_mask_or_sub`, `tex_slot`, and `layer_id` into `kind_flags`.
     ///
     /// # Arguments
@@ -2101,9 +2225,6 @@ impl HardwareRenderer {
         };
         if driver.get_surface_layer_handle() != 0 {
             let _: usize = gpu_glyph_atlas.flush_to_driver(driver);
-            if !blur_passes.is_empty() && driver.supports_backdrop_blur_pass() {
-                let _: usize = driver.execute_dual_kawase_blur_passes(phys_w, phys_h, blur_passes);
-            }
         } else {
             gpu_glyph_atlas.get_mut_pending_dirty_rects().clear();
             gpu_glyph_atlas.set_needs_full_upload(false);

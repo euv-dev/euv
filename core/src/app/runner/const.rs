@@ -46,6 +46,21 @@ pub(crate) const PRECISION_SCROLL_STREAM_MAX_GAP_NS: u64 = 28_000_000;
 /// Minimum single-event delta in logical pixels treated as a discrete mouse-wheel detent when no precision stream is active.
 pub(crate) const DISCRETE_WHEEL_DETENT_MIN_DP: f32 = 24.0;
 
+/// Critically-damped smooth-scroll natural angular frequency in radians per second for C1-continuous silky gliding without overshoot.
+pub(crate) const SMOOTH_SCROLL_SPRING_OMEGA: f32 = 24.0;
+
+/// Hard upper bound in seconds for a single smooth-scroll integration step, preventing wake-from-idle teleport jumps.
+pub(crate) const SMOOTH_SCROLL_MAX_DT_SECS: f32 = 0.020;
+
+/// Remaining smooth-scroll magnitude in logical pixels at or below which interpolation folds into the final step and settles to idle.
+pub(crate) const SMOOTH_SCROLL_SETTLE_EPS: f32 = 0.15;
+
+/// Maximum accumulated discrete mouse-wheel smooth-scroll backlog per axis in logical pixels.
+pub(crate) const SMOOTH_SCROLL_MAX_PENDING_DP: f32 = 2400.0;
+
+/// Fraction of viewport extent smoothly scrolled when clicking a desktop scrollbar track outside the thumb.
+pub(crate) const SCROLLBAR_TRACK_PAGE_RATIO: f32 = 0.85;
+
 /// Exponential velocity decay constant (`1/s`) for frame-rate-invariant smooth scroll inertia.
 pub(crate) const SCROLL_INERTIA_DECAY_RATE: f32 = 2.15;
 

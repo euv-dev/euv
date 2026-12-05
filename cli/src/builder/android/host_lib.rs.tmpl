@@ -379,6 +379,8 @@ pub struct EglPresenter {
     external_tex: u32,
     blur_program: u32,
     blur_fbo: u32,
+    blur_scene_fbo: u32,
+    blur_scene_tex: u32,
     blur_tex_a: u32,
     blur_tex_b: u32,
     blur_full_tex: u32,
@@ -389,6 +391,7 @@ pub struct EglPresenter {
     blur_texel_loc: i32,
     blur_offset_loc: i32,
     blur_mode_loc: i32,
+    blur_clip_uv_loc: i32,
     max_tex_dim: u32,
     scene: Option<EglScenePipeline>,
     scratch_prims: Vec<GpuPrimitiveInstance>,
@@ -2444,12 +2447,15 @@ impl EglPresenter {
             }
             let mut blur_program: u32 = 0;
             let mut blur_fbo: u32 = 0;
+            let mut blur_scene_fbo: u32 = 0;
+            let mut blur_scene_tex: u32 = 0;
             let mut blur_tex_a: u32 = 0;
             let mut blur_tex_b: u32 = 0;
             let mut blur_full_tex: u32 = 0;
             let mut blur_texel_loc: i32 = -1;
             let mut blur_offset_loc: i32 = -1;
             let mut blur_mode_loc: i32 = -1;
+            let mut blur_clip_uv_loc: i32 = -1;
             if let (Ok(b_vs), Ok(b_fs)) = (
                 CString::new(GLSL_ES3_BACKDROP_BLUR_VERTEX_SHADER),
                 CString::new(GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER),
@@ -2464,7 +2470,10 @@ impl EglPresenter {
                 blur_texel_loc = glGetUniformLocation(blur_program, c"u_texel_size".as_ptr());
                 blur_offset_loc = glGetUniformLocation(blur_program, c"u_blur_offset".as_ptr());
                 blur_mode_loc = glGetUniformLocation(blur_program, c"u_blur_pass_mode".as_ptr());
+                blur_clip_uv_loc = glGetUniformLocation(blur_program, c"u_clip_uv".as_ptr());
                 glGenFramebuffers(1, &mut blur_fbo);
+                glGenFramebuffers(1, &mut blur_scene_fbo);
+                blur_scene_tex = Self::init_dummy_texture(GL_RGBA8, GL_RGBA);
                 blur_tex_a = Self::init_dummy_texture(GL_RGBA8, GL_RGBA);
                 blur_tex_b = Self::init_dummy_texture(GL_RGBA8, GL_RGBA);
                 blur_full_tex = Self::init_dummy_texture(GL_RGBA8, GL_RGBA);
@@ -2515,6 +2524,8 @@ impl EglPresenter {
                 external_tex,
                 blur_program,
                 blur_fbo,
+                blur_scene_fbo,
+                blur_scene_tex,
                 blur_tex_a,
                 blur_tex_b,
                 blur_full_tex,
@@ -2525,6 +2536,7 @@ impl EglPresenter {
                 blur_texel_loc,
                 blur_offset_loc,
                 blur_mode_loc,
+                blur_clip_uv_loc,
                 max_tex_dim,
                 scene: None,
                 scratch_prims: Vec::new(),
@@ -2667,8 +2679,44 @@ impl EglPresenter {
         let total_ranges: usize = self.scratch_ranges.len();
         let byte_len: usize = total_prims.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
         upload_bytes = upload_bytes.saturating_add(byte_len as u64);
+        let has_blur_range: bool = self.scratch_ranges.iter().any(|range_item| range_item.4);
+        let can_blur: bool = has_blur_range
+            && self.blur_program != 0
+            && self.blur_fbo != 0
+            && self.blur_scene_fbo != 0
+            && self.blur_scene_tex != 0
+            && self.blur_full_tex != 0;
+        let _ = backdrop_blurs;
         unsafe {
-            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            let half_w: u32 = (vw / 2).max(1);
+            let half_h: u32 = (vh / 2).max(1);
+            if can_blur {
+                if self.blur_w != half_w || self.blur_h != half_h {
+                    glActiveTexture(GL_TEXTURE0);
+                    Self::recreate_immutable_texture(&mut self.blur_tex_a, GL_RGBA8, half_w, half_h);
+                    Self::recreate_immutable_texture(&mut self.blur_tex_b, GL_RGBA8, half_w, half_h);
+                    self.blur_w = half_w;
+                    self.blur_h = half_h;
+                }
+                if self.blur_full_w != vw || self.blur_full_h != vh {
+                    glActiveTexture(GL_TEXTURE0);
+                    Self::recreate_immutable_texture(&mut self.blur_scene_tex, GL_RGBA8, vw, vh);
+                    Self::recreate_immutable_texture(&mut self.blur_full_tex, GL_RGBA8, vw, vh);
+                    self.blur_full_w = vw;
+                    self.blur_full_h = vh;
+                }
+                glBindFramebuffer(GL_FRAMEBUFFER, self.blur_scene_fbo);
+                glFramebufferTexture2D(
+                    GL_FRAMEBUFFER,
+                    GL_COLOR_ATTACHMENT0,
+                    GL_TEXTURE_2D,
+                    self.blur_scene_tex,
+                    0,
+                );
+            } else {
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            }
+            let target_fbo: u32 = if can_blur { self.blur_scene_fbo } else { 0 };
             glViewport(0, 0, vw as i32, vh as i32);
             glDisable(GL_DEPTH_TEST);
             glDepthMask(GL_FALSE);
@@ -2689,81 +2737,70 @@ impl EglPresenter {
                     self.scratch_prims.as_ptr().cast::<c_void>(),
                 );
             }
-            let draw_ranges_slice = |egl_self: &EglPresenter, start_idx: usize, end_idx: usize, ext_tex: u32| {
-                if byte_len == 0 || start_idx >= end_idx {
-                    return;
-                }
-                glBindFramebuffer(GL_FRAMEBUFFER, 0);
-                glViewport(0, 0, vw as i32, vh as i32);
-                glEnable(GL_BLEND);
-                glBlendFuncSeparate(
-                    GL_SRC_ALPHA,
-                    GL_ONE_MINUS_SRC_ALPHA,
-                    GL_ONE,
-                    GL_ONE_MINUS_SRC_ALPHA,
-                );
-                glEnable(GL_SCISSOR_TEST);
-                glUseProgram(egl_self.direct_program);
-                if egl_self.direct_viewport_loc >= 0 {
-                    glUniform2f(egl_self.direct_viewport_loc, vw as f32, vh as f32);
-                }
-                glActiveTexture(GL_TEXTURE0);
-                glBindTexture(GL_TEXTURE_2D, egl_self.glyph_r8_tex);
-                glActiveTexture(GL_TEXTURE1);
-                glBindTexture(GL_TEXTURE_2D, egl_self.glyph_rgba8_tex);
-                glActiveTexture(GL_TEXTURE2);
-                glBindTexture(GL_TEXTURE_2D, egl_self.image_tex);
-                glActiveTexture(GL_TEXTURE3);
-                glBindTexture(GL_TEXTURE_2D, ext_tex);
-                glBindVertexArray(egl_self.direct_vao);
-                for &(base_inst, count, scissor, scroll, _) in
-                    egl_self.scratch_ranges[start_idx..end_idx].iter()
-                {
-                    if count == 0 || base_inst >= total_prims {
-                        continue;
+            let draw_ranges_slice =
+                |egl_self: &EglPresenter, start_idx: usize, end_idx: usize, ext_tex: u32, dst_fbo: u32| {
+                    if byte_len == 0 || start_idx >= end_idx {
+                        return;
                     }
-                    let draw_count: usize = count.min(total_prims - base_inst);
-                    let sc: [i32; 4] = gles3_scissor_from_top_down(
-                        vh,
-                        scissor.get_x().max(0.0).floor() as u32,
-                        scissor.get_y().max(0.0).floor() as u32,
-                        scissor.get_width().max(1.0).ceil() as u32,
-                        scissor.get_height().max(1.0).ceil() as u32,
+                    glBindFramebuffer(GL_FRAMEBUFFER, dst_fbo);
+                    glViewport(0, 0, vw as i32, vh as i32);
+                    glEnable(GL_BLEND);
+                    glBlendFuncSeparate(
+                        GL_SRC_ALPHA,
+                        GL_ONE_MINUS_SRC_ALPHA,
+                        GL_ONE,
+                        GL_ONE_MINUS_SRC_ALPHA,
                     );
-                    glScissor(sc[0], sc[1], sc[2], sc[3]);
-                    if egl_self.direct_scroll_loc >= 0 {
-                        glUniform2f(egl_self.direct_scroll_loc, scroll[0], scroll[1]);
+                    glEnable(GL_SCISSOR_TEST);
+                    glUseProgram(egl_self.direct_program);
+                    if egl_self.direct_viewport_loc >= 0 {
+                        glUniform2f(egl_self.direct_viewport_loc, vw as f32, vh as f32);
                     }
-                    let base_bytes: usize =
-                        base_inst.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
-                    Self::bind_instance_attribs_at(egl_self.instance_vbo, base_bytes);
-                    glDrawArraysInstanced(GL_TRIANGLES, 0, 6, draw_count as i32);
-                }
-                glDisable(GL_SCISSOR_TEST);
-            };
-            let has_blur_range: bool = self.scratch_ranges.iter().any(|range_item| range_item.4);
-            let can_blur: bool = (has_blur_range || !backdrop_blurs.is_empty())
-                && self.blur_program != 0
-                && self.blur_fbo != 0
-                && self.blur_full_tex != 0;
+                    glActiveTexture(GL_TEXTURE0);
+                    glBindTexture(GL_TEXTURE_2D, egl_self.glyph_r8_tex);
+                    glActiveTexture(GL_TEXTURE1);
+                    glBindTexture(GL_TEXTURE_2D, egl_self.glyph_rgba8_tex);
+                    glActiveTexture(GL_TEXTURE2);
+                    glBindTexture(GL_TEXTURE_2D, egl_self.image_tex);
+                    glActiveTexture(GL_TEXTURE3);
+                    glBindTexture(GL_TEXTURE_2D, ext_tex);
+                    glBindVertexArray(egl_self.direct_vao);
+                    for &(base_inst, count, scissor, scroll, _) in
+                        egl_self.scratch_ranges[start_idx..end_idx].iter()
+                    {
+                        if count == 0 || base_inst >= total_prims {
+                            continue;
+                        }
+                        if scissor.get_width() <= 0.0 || scissor.get_height() <= 0.0 {
+                            continue;
+                        }
+                        let sx0: u32 = scissor.get_x().max(0.0).floor() as u32;
+                        let sy0: u32 = scissor.get_y().max(0.0).floor() as u32;
+                        let sx1: u32 = scissor.right().max(0.0).ceil() as u32;
+                        let sy1: u32 = scissor.bottom().max(0.0).ceil() as u32;
+                        if sx1 <= sx0 || sy1 <= sy0 {
+                            continue;
+                        }
+                        let sc: [i32; 4] =
+                            gles3_scissor_from_top_down(vh, sx0, sy0, sx1 - sx0, sy1 - sy0);
+                        if sc[2] <= 0 || sc[3] <= 0 {
+                            continue;
+                        }
+                        let draw_count: usize = count.min(total_prims - base_inst);
+                        glScissor(sc[0], sc[1], sc[2], sc[3]);
+                        if egl_self.direct_scroll_loc >= 0 {
+                            glUniform2f(egl_self.direct_scroll_loc, scroll[0], scroll[1]);
+                        }
+                        let base_bytes: usize =
+                            base_inst.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
+                        Self::bind_instance_attribs_at(egl_self.instance_vbo, base_bytes);
+                        glDrawArraysInstanced(GL_TRIANGLES, 0, 6, draw_count as i32);
+                    }
+                    glDisable(GL_SCISSOR_TEST);
+                };
             if !can_blur {
-                draw_ranges_slice(self, 0, total_ranges, active_external_tex);
+                draw_ranges_slice(self, 0, total_ranges, active_external_tex, target_fbo);
             } else {
-                let half_w: u32 = (vw / 2).max(1);
-                let half_h: u32 = (vh / 2).max(1);
-                if self.blur_w != half_w || self.blur_h != half_h {
-                    glActiveTexture(GL_TEXTURE0);
-                    Self::recreate_immutable_texture(&mut self.blur_tex_a, GL_RGBA8, half_w, half_h);
-                    Self::recreate_immutable_texture(&mut self.blur_tex_b, GL_RGBA8, half_w, half_h);
-                    self.blur_w = half_w;
-                    self.blur_h = half_h;
-                }
-                if self.blur_full_w != vw || self.blur_full_h != vh {
-                    glActiveTexture(GL_TEXTURE0);
-                    Self::recreate_immutable_texture(&mut self.blur_full_tex, GL_RGBA8, vw, vh);
-                    self.blur_full_w = vw;
-                    self.blur_full_h = vh;
-                }
                 let mut range_cursor: usize = 0;
                 while range_cursor < total_ranges {
                     let mut next_blur: usize = range_cursor;
@@ -2771,34 +2808,41 @@ impl EglPresenter {
                         next_blur += 1;
                     }
                     if next_blur > range_cursor {
-                        draw_ranges_slice(self, range_cursor, next_blur, active_external_tex);
+                        draw_ranges_slice(
+                            self,
+                            range_cursor,
+                            next_blur,
+                            active_external_tex,
+                            target_fbo,
+                        );
                     }
                     if next_blur >= total_ranges {
                         break;
                     }
+                    let (blur_base, blur_count, _, _, _): (usize, usize, Rect, [f32; 2], bool) =
+                        self.scratch_ranges[next_blur];
+                    let blur_end: usize = blur_base.saturating_add(blur_count).min(total_prims);
+                    let blur_prim_opt: Option<&GpuPrimitiveInstance> = self.scratch_prims
+                        [blur_base.min(total_prims)..blur_end]
+                        .iter()
+                        .find(|prim_item: &&GpuPrimitiveInstance| {
+                            prim_item.prim_kind() == PrimKind::BackdropBlur
+                        });
+                    let (blur_offset, clip_uv): (f32, [f32; 4]) =
+                        if let Some(blur_prim) = blur_prim_opt {
+                            (
+                                blur_prim.backdrop_blur_offset(),
+                                blur_prim.backdrop_blur_clip_uv(
+                                    (vw as f32, vh as f32),
+                                    [0.0, 0.0],
+                                    true,
+                                ),
+                            )
+                        } else {
+                            (2.5, [0.0; 4])
+                        };
                     glDisable(GL_BLEND);
                     glDisable(GL_SCISSOR_TEST);
-                    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, self.blur_fbo);
-                    glFramebufferTexture2D(
-                        GL_DRAW_FRAMEBUFFER,
-                        GL_COLOR_ATTACHMENT0,
-                        GL_TEXTURE_2D,
-                        self.blur_tex_a,
-                        0,
-                    );
-                    glBlitFramebuffer(
-                        0,
-                        0,
-                        vw as i32,
-                        vh as i32,
-                        0,
-                        0,
-                        half_w as i32,
-                        half_h as i32,
-                        GL_COLOR_BUFFER_BIT,
-                        GL_LINEAR as u32,
-                    );
                     glBindFramebuffer(GL_FRAMEBUFFER, self.blur_fbo);
                     glFramebufferTexture2D(
                         GL_FRAMEBUFFER,
@@ -2809,18 +2853,27 @@ impl EglPresenter {
                     );
                     glViewport(0, 0, half_w as i32, half_h as i32);
                     glActiveTexture(GL_TEXTURE0);
-                    glBindTexture(GL_TEXTURE_2D, self.blur_tex_a);
+                    glBindTexture(GL_TEXTURE_2D, self.blur_scene_tex);
                     glUseProgram(self.blur_program);
                     glBindVertexArray(self.vao);
                     if self.blur_texel_loc >= 0 {
                         glUniform2f(
                             self.blur_texel_loc,
-                            1.0 / (half_w as f32),
-                            1.0 / (half_h as f32),
+                            1.0 / (vw.max(1) as f32),
+                            1.0 / (vh.max(1) as f32),
                         );
                     }
                     if self.blur_offset_loc >= 0 {
-                        glUniform1f(self.blur_offset_loc, 2.0);
+                        glUniform1f(self.blur_offset_loc, blur_offset);
+                    }
+                    if self.blur_clip_uv_loc >= 0 {
+                        glUniform4f(
+                            self.blur_clip_uv_loc,
+                            clip_uv[0],
+                            clip_uv[1],
+                            clip_uv[2],
+                            clip_uv[3],
+                        );
                     }
                     if self.blur_mode_loc >= 0 {
                         glUniform1i(self.blur_mode_loc, 0);
@@ -2835,13 +2888,38 @@ impl EglPresenter {
                     );
                     glViewport(0, 0, vw as i32, vh as i32);
                     glBindTexture(GL_TEXTURE_2D, self.blur_tex_b);
+                    if self.blur_texel_loc >= 0 {
+                        glUniform2f(
+                            self.blur_texel_loc,
+                            1.0 / (half_w as f32),
+                            1.0 / (half_h as f32),
+                        );
+                    }
                     if self.blur_mode_loc >= 0 {
                         glUniform1i(self.blur_mode_loc, 1);
                     }
                     glDrawArrays(GL_TRIANGLES, 0, 3);
-                    draw_ranges_slice(self, next_blur, next_blur + 1, self.blur_full_tex);
+                    draw_ranges_slice(
+                        self,
+                        next_blur,
+                        next_blur + 1,
+                        self.blur_full_tex,
+                        target_fbo,
+                    );
                     range_cursor = next_blur + 1;
                 }
+                glDisable(GL_BLEND);
+                glDisable(GL_SCISSOR_TEST);
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                glViewport(0, 0, vw as i32, vh as i32);
+                glUseProgram(self.blur_program);
+                glBindVertexArray(self.vao);
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, self.blur_scene_tex);
+                if self.blur_mode_loc >= 0 {
+                    glUniform1i(self.blur_mode_loc, 2);
+                }
+                glDrawArrays(GL_TRIANGLES, 0, 3);
             }
             glDisable(GL_BLEND);
         }
@@ -3039,6 +3117,7 @@ impl EglPresenter {
                     &mut self.glyph_rgba8_tex,
                     &mut self.image_tex,
                     &mut self.external_tex,
+                    &mut self.blur_scene_tex,
                     &mut self.blur_tex_a,
                     &mut self.blur_tex_b,
                     &mut self.blur_full_tex,
@@ -3060,9 +3139,11 @@ impl EglPresenter {
                         *v = 0;
                     }
                 }
-                if self.blur_fbo != 0 {
-                    glDeleteFramebuffers(1, &self.blur_fbo);
-                    self.blur_fbo = 0;
+                for fbo in [&mut self.blur_fbo, &mut self.blur_scene_fbo] {
+                    if *fbo != 0 {
+                        glDeleteFramebuffers(1, fbo);
+                        *fbo = 0;
+                    }
                 }
                 for prog in [&mut self.program, &mut self.direct_program, &mut self.blur_program] {
                     if *prog != 0 {

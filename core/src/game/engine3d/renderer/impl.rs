@@ -4297,6 +4297,25 @@ impl Renderer3D {
         ((coord - edge) / fw + 0.5).clamp(0.0, 1.0)
     }
 
+    /// Computes the continuous unit horizontal wall tangent `(-nz, nx) / hypot(nx, nz)` eliminating 45-degree axis flips on chamfered, twisted, cylindrical, and rotated facades.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - World-space shading normal of the building wall facet.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32)` - Normalized horizontal tangent `(tangent_x, tangent_z)` along the wall plane.
+    #[inline(always)]
+    #[must_use]
+    fn facade_wall_tangent(shade_normal: Vec3) -> (f32, f32) {
+        let horiz_len: f32 = shade_normal.get_x().hypot(shade_normal.get_z()).max(1.0e-4);
+        (
+            -shade_normal.get_z() / horiz_len,
+            shade_normal.get_x() / horiz_len,
+        )
+    }
+
     /// Evaluates architectural curtain-wall glazing, sunlit office interiors, metallic mullions, and warm storefront bays with analytical Nyquist box-filter anti-aliasing and per-cell coherence blending.
     ///
     /// # Arguments
@@ -4316,6 +4335,7 @@ impl Renderer3D {
         let (u_coord, world_y, depth, inv_height): (f32, f32, f32, f32) = coords;
         let (base, emissive, refl): (Vec3, Vec3, f32) = surf;
         let world_px_size: f32 = (depth * inv_height * 2.10).max(0.015);
+        let spec_aa_damp: f32 = (1.0 - world_px_size * 0.22).clamp(0.45, 1.0);
         if world_y > 0.25 && world_y < 3.25 {
             let su: f32 = u_coord * 0.34;
             let su_fl: f32 = su.floor();
@@ -4328,8 +4348,10 @@ impl Renderer3D {
             let frame_col: Vec3 = base.scale(0.55);
             if pane_w > 0.01 {
                 let shop_h: u32 = ((su_fl as i32).wrapping_mul(73_856_093)) as u32;
-                let cell_coh: f32 = (1.0 - ((fw_su - 0.22) * (1.0 / 0.56)).clamp(0.0, 1.0)).powi(2);
-                let grad: f32 = (1.12 - fy * 0.52).clamp(0.45, 1.15);
+                let shop_t: f32 = ((fw_su.max(fw_fy) - 0.08) * (1.0 / 0.14)).clamp(0.0, 1.0);
+                let cell_coh: f32 = 1.0 - shop_t * shop_t * (3.0 - 2.0 * shop_t);
+                let raw_grad: f32 = (1.12 - fy * 0.52).clamp(0.45, 1.15);
+                let grad: f32 = 0.84 + (raw_grad - 0.84) * cell_coh;
                 let shop_glow: Vec3 = match shop_h % 5 {
                     0 | 1 => Vec3::new(1.18, 0.78, 0.36),
                     2 => Vec3::new(0.28, 0.88, 1.18),
@@ -4340,12 +4362,16 @@ impl Renderer3D {
                 let eff_glow: Vec3 = avg_shop.lerp(shop_glow, cell_coh);
                 let next_base: Vec3 = frame_col.lerp(base.scale(0.42), pane_w);
                 let next_em: Vec3 = emissive.add(eff_glow.scale(pane_w * grad * 0.92));
-                return (next_base, next_em, (refl + 0.34 * pane_w).min(0.95));
+                return (
+                    next_base,
+                    next_em,
+                    ((refl + 0.34 * pane_w) * spec_aa_damp).min(0.92),
+                );
             }
-            return (frame_col, emissive, refl * 0.65);
+            return (frame_col, emissive, refl * 0.65 * spec_aa_damp);
         }
         if world_y < 3.45 {
-            return (base.scale(0.68), emissive, refl * 0.75);
+            return (base.scale(0.68), emissive, refl * 0.75 * spec_aa_damp);
         }
         let su: f32 = u_coord * 0.48;
         let su_fl: f32 = su.floor();
@@ -4361,10 +4387,10 @@ impl Renderer3D {
         let spandrel_shade: f32 = 0.70 + 0.14 * spandrel_cov;
         let wall_base: Vec3 = base.scale(spandrel_shade);
         if pane_w <= 0.01 {
-            return (wall_base, emissive, refl * 0.72);
+            return (wall_base, emissive, refl * 0.72 * spec_aa_damp);
         }
         let cell_fw: f32 = fw_su.max(fw_sy);
-        let ct: f32 = ((cell_fw - 0.18) * (1.0 / 0.56)).clamp(0.0, 1.0);
+        let ct: f32 = ((cell_fw - 0.10) * (1.0 / 0.18)).clamp(0.0, 1.0);
         let cell_coh: f32 = 1.0 - ct * ct * (3.0 - 2.0 * ct);
         let cell_x: i32 = su_fl as i32;
         let cell_y: i32 = sy_fl as i32;
@@ -4404,7 +4430,7 @@ impl Renderer3D {
         (
             wall_base.lerp(base.scale(eff_tint), pane_w),
             emissive.add(eff_em.scale(pane_w)),
-            (refl + eff_refl_add * pane_w).min(0.96),
+            ((refl + eff_refl_add * pane_w) * spec_aa_damp).min(0.92),
         )
     }
 
@@ -5223,19 +5249,22 @@ impl Renderer3D {
                 let mut s_refl: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vdupq_n_f32(tri.mat_refl);
                 if DETAIL == 2 {
-                    let u_coord_v: core::arch::aarch64::float32x4_t = if sn.get_x().abs() > 0.5 {
+                    let (wall_tan_x, wall_tan_z): (f32, f32) = Self::facade_wall_tangent(sn);
+                    let cam_u: f32 = frame_context.camera_position.get_x().mul_add(
+                        wall_tan_x,
+                        frame_context.camera_position.get_z() * wall_tan_z,
+                    );
+                    let ray_u: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                        core::arch::aarch64::vmulq_n_f32(rx, wall_tan_x),
+                        rz,
+                        core::arch::aarch64::vdupq_n_f32(wall_tan_z),
+                    );
+                    let u_coord_v: core::arch::aarch64::float32x4_t =
                         core::arch::aarch64::vfmaq_f32(
-                            core::arch::aarch64::vdupq_n_f32(frame_context.camera_position.get_z()),
-                            rz,
+                            core::arch::aarch64::vdupq_n_f32(cam_u),
+                            ray_u,
                             d_v,
-                        )
-                    } else {
-                        core::arch::aarch64::vfmaq_f32(
-                            core::arch::aarch64::vdupq_n_f32(frame_context.camera_position.get_x()),
-                            rx,
-                            d_v,
-                        )
-                    };
+                        );
                     let mut u_a: [f32; 4] = [0.0; 4];
                     let mut y_a: [f32; 4] = [0.0; 4];
                     let mut d_a: [f32; 4] = [0.0; 4];
@@ -5708,17 +5737,25 @@ impl Renderer3D {
                 let mut s_refl: core::arch::x86_64::__m128 =
                     core::arch::x86_64::_mm_set1_ps(tri.mat_refl);
                 if DETAIL == 2 {
-                    let u_coord_v: core::arch::x86_64::__m128 = if sn.get_x().abs() > 0.5 {
-                        core::arch::x86_64::_mm_add_ps(
-                            core::arch::x86_64::_mm_set1_ps(frame_context.camera_position.get_z()),
-                            core::arch::x86_64::_mm_mul_ps(rz, d_v),
-                        )
-                    } else {
-                        core::arch::x86_64::_mm_add_ps(
-                            core::arch::x86_64::_mm_set1_ps(frame_context.camera_position.get_x()),
-                            core::arch::x86_64::_mm_mul_ps(rx, d_v),
-                        )
-                    };
+                    let (wall_tan_x, wall_tan_z): (f32, f32) = Self::facade_wall_tangent(sn);
+                    let cam_u: f32 = frame_context.camera_position.get_x().mul_add(
+                        wall_tan_x,
+                        frame_context.camera_position.get_z() * wall_tan_z,
+                    );
+                    let ray_u: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
+                        core::arch::x86_64::_mm_mul_ps(
+                            rx,
+                            core::arch::x86_64::_mm_set1_ps(wall_tan_x),
+                        ),
+                        core::arch::x86_64::_mm_mul_ps(
+                            rz,
+                            core::arch::x86_64::_mm_set1_ps(wall_tan_z),
+                        ),
+                    );
+                    let u_coord_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
+                        core::arch::x86_64::_mm_set1_ps(cam_u),
+                        core::arch::x86_64::_mm_mul_ps(ray_u, d_v),
+                    );
                     let mut u_a: [f32; 4] = [0.0; 4];
                     let mut y_a: [f32; 4] = [0.0; 4];
                     let mut d_a: [f32; 4] = [0.0; 4];
@@ -6208,17 +6245,25 @@ impl Renderer3D {
                 let mut s_refl: core::arch::wasm32::v128 =
                     core::arch::wasm32::f32x4_splat(tri.mat_refl);
                 if DETAIL == 2 {
-                    let u_coord_v: core::arch::wasm32::v128 = if sn.get_x().abs() > 0.5 {
-                        core::arch::wasm32::f32x4_add(
-                            core::arch::wasm32::f32x4_splat(frame_context.camera_position.get_z()),
-                            core::arch::wasm32::f32x4_mul(rz, d_v),
-                        )
-                    } else {
-                        core::arch::wasm32::f32x4_add(
-                            core::arch::wasm32::f32x4_splat(frame_context.camera_position.get_x()),
-                            core::arch::wasm32::f32x4_mul(rx, d_v),
-                        )
-                    };
+                    let (wall_tan_x, wall_tan_z): (f32, f32) = Self::facade_wall_tangent(sn);
+                    let cam_u: f32 = frame_context.camera_position.get_x().mul_add(
+                        wall_tan_x,
+                        frame_context.camera_position.get_z() * wall_tan_z,
+                    );
+                    let ray_u: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                        core::arch::wasm32::f32x4_mul(
+                            rx,
+                            core::arch::wasm32::f32x4_splat(wall_tan_x),
+                        ),
+                        core::arch::wasm32::f32x4_mul(
+                            rz,
+                            core::arch::wasm32::f32x4_splat(wall_tan_z),
+                        ),
+                    );
+                    let u_coord_v: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                        core::arch::wasm32::f32x4_splat(cam_u),
+                        core::arch::wasm32::f32x4_mul(ray_u, d_v),
+                    );
                     let mut u_a: [f32; 4] = [0.0; 4];
                     let mut y_a: [f32; 4] = [0.0; 4];
                     let mut d_a: [f32; 4] = [0.0; 4];
@@ -6546,7 +6591,7 @@ impl Renderer3D {
             let cpx: f32 = frame_context.camera_position.get_x();
             let cpy: f32 = frame_context.camera_position.get_y();
             let cpz: f32 = frame_context.camera_position.get_z();
-            let facade_u_is_z: bool = sn.get_x().abs() > 0.5;
+            let (wall_tan_x, wall_tan_z): (f32, f32) = Self::facade_wall_tangent(sn);
             for lane in 0..4 {
                 let s_i: usize = off + lane;
                 let inv_l: f32 = inv_len[lane];
@@ -6586,7 +6631,7 @@ impl Renderer3D {
                 let mut surf_emissive: Vec3 = tri.mat_emissive;
                 let mut surf_refl: f32 = tri.mat_refl;
                 if DETAIL == 2 {
-                    let u_coord: f32 = if facade_u_is_z { wpz } else { wpx };
+                    let u_coord: f32 = wpx.mul_add(wall_tan_x, wpz * wall_tan_z);
                     let (nb, ne, nr): (Vec3, Vec3, f32) = Self::eval_facade_detail(
                         (u_coord, wpy, depth, frame_context.inv_height),
                         (surf_base, surf_emissive, surf_refl),
@@ -7732,11 +7777,11 @@ impl Renderer3D {
                             if tri.shade_n.get_y().abs() < 0.25
                                 && surf_emissive.length_sq() < 0.02 =>
                         {
-                            let u_coord: f32 = if tri.shade_n.get_x().abs() > 0.5 {
-                                world_p_px.get_z()
-                            } else {
-                                world_p_px.get_x()
-                            };
+                            let (wall_tan_x, wall_tan_z): (f32, f32) =
+                                Self::facade_wall_tangent(tri.shade_n);
+                            let u_coord: f32 = world_p_px
+                                .get_x()
+                                .mul_add(wall_tan_x, world_p_px.get_z() * wall_tan_z);
                             let (nb, ne, nr): (Vec3, Vec3, f32) = Self::eval_facade_detail(
                                 (u_coord, world_p_px.get_y(), depth, frame_context.inv_height),
                                 (surf_base, surf_emissive, surf_refl),

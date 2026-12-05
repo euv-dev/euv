@@ -196,3 +196,18 @@ pub struct UiAnomalyReport {
 /// Stateless unified UI logic anomaly detection engine operating across `App`, `SceneTree`, `DisplayList`, and `Framebuffer`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UiAnomalyAuditor;
+
+/// Scoped canvas vector primitive tracked during graphic-over-text overlap auditing.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CanvasShapeRecord {
+    /// Active clip-scope identifier owning this shape.
+    pub(crate) scope_id: usize,
+    /// Display-list command index of the shape.
+    pub(crate) cmd_index: usize,
+    /// Clipped logical bounding rectangle of the shape.
+    pub(crate) bounds: Rect,
+    /// Human-readable command label for diagnostic reports.
+    pub(crate) label: &'static str,
+    /// Optional exact stroked line geometry `(from, to, half_width)` for segment clipping.
+    pub(crate) line_segment: Option<(Point, Point, f32)>,
+}

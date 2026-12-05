@@ -80,20 +80,70 @@ pub(crate) fn mount_render_vector_card(
         let mode: usize = mode_idx.get_untracked();
         let border_width: f32 = bounds.get_width().max(120.0);
         let bh: f32 = bounds.get_height().max(100.0);
+        let hud_h: f32 = RENDER_CANVAS_HUD_HEIGHT.min((bh * 0.30).max(24.0));
+        let hud_rect: Rect = Rect::new(bounds.get_x(), bounds.get_y(), border_width, hud_h);
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: hud_rect,
+            color: lp.get_card(),
+            radius: CornerRadius::default(),
+            border: Border::default(),
+        });
+        display_list.push(DrawCommand::Line {
+            from: Point::new(bounds.get_x(), bounds.get_y() + hud_h),
+            to: Point::new(bounds.right(), bounds.get_y() + hud_h),
+            color: lp.get_border(),
+            width: 1.0,
+        });
+        let mut hud_style: TextStyle = TextStyle::default();
+        hud_style
+            .set_font_size(11.5)
+            .set_weight(FontWeight::SemiBold)
+            .set_overflow(TextOverflow::Ellipsis)
+            .set_color(lp.get_foreground());
+        let hud_text_h: f32 = 16.0;
+        let hud_text_y: f32 = bounds.get_y() + ((hud_h - hud_text_h) * 0.5).max(3.0);
+        display_list.push(DrawCommand::TextRun {
+            rect: Rect::new(
+                bounds.get_x() + 12.0,
+                hud_text_y,
+                (border_width - 24.0).max(1.0),
+                hud_text_h,
+            ),
+            text: format!(
+                "SDF Vector Stage | Mode: {} | Bounds: {:.0}x{:.0}",
+                render_mode_name(mode),
+                border_width,
+                bh
+            ),
+            style: hud_style,
+        });
+        let stage_y: f32 = bounds.get_y() + hud_h + 1.0;
+        let stage_h: f32 = (bh - hud_h - 1.0).max(40.0);
+        let stage_rect: Rect = Rect::new(bounds.get_x(), stage_y, border_width, stage_h);
+        display_list.push(DrawCommand::PushClip(stage_rect));
         let grid_col: Color = lp.get_border().with_alpha(90);
         let step_x: f32 = (border_width / 6.0).max(32.0);
         let mut gx: f32 = bounds.get_x() + step_x;
         while gx < bounds.right() - 8.0 {
             display_list.push(DrawCommand::Line {
-                from: Point::new(gx, bounds.get_y() + 8.0),
-                to: Point::new(gx, bounds.bottom() - 8.0),
+                from: Point::new(gx, stage_y + 8.0),
+                to: Point::new(gx, stage_rect.bottom() - 8.0),
                 color: grid_col,
                 width: 1.0,
             });
             gx += step_x;
         }
-        let rect_w: f32 = (border_width * 0.28).clamp(64.0, 210.0);
-        let rect_h: f32 = (bh - 52.0).max(60.0);
+        let pad_x: f32 = 14.0;
+        let pad_y: f32 = 14.0;
+        let col_gap: f32 = 12.0;
+        let inner_w: f32 = (border_width - pad_x * 2.0 - col_gap * 2.0).max(60.0);
+        let inner_h: f32 = (stage_h - pad_y * 2.0).max(32.0);
+        let slot0_x: f32 = bounds.get_x() + pad_x;
+        let slot0_w: f32 = (inner_w * 0.34).max(20.0);
+        let slot1_x: f32 = slot0_x + slot0_w + col_gap;
+        let slot1_w: f32 = (inner_w * 0.32).max(20.0);
+        let slot2_x: f32 = slot1_x + slot1_w + col_gap;
+        let slot2_w: f32 = (inner_w - slot0_w - slot1_w).max(20.0);
         let primary_fill: Color = match mode {
             1 => lp.get_secondary(),
             2 => lp.get_primary(),
@@ -101,18 +151,19 @@ pub(crate) fn mount_render_vector_card(
             _ => lp.get_primary(),
         };
         display_list.push(DrawCommand::FillRoundedRect {
-            rect: Rect::new(bounds.get_x() + 18.0, bounds.get_y() + 34.0, rect_w, rect_h),
+            rect: Rect::new(slot0_x, stage_y + pad_y, slot0_w, inner_h),
             color: primary_fill,
-            radius: CornerRadius::all(14.0),
+            radius: CornerRadius::all(12.0),
             border: Border::new(1.5, lp.get_border()),
         });
-        let circle_r: f32 = (border_width * 0.085).clamp(22.0, 48.0);
-        let circle_x: f32 = (bounds.get_x() + 18.0 + rect_w + circle_r + 24.0)
-            .min(bounds.right() - circle_r - 14.0);
-        let circle_y: f32 = bounds.get_y() + 34.0 + rect_h * 0.5;
+        let halo_pad: f32 = 5.0;
+        let circle_r: f32 =
+            ((slot1_w * 0.5 - halo_pad).min(inner_h * 0.5 - halo_pad)).clamp(12.0, 46.0);
+        let circle_x: f32 = slot1_x + slot1_w * 0.5;
+        let circle_y: f32 = stage_y + pad_y + inner_h * 0.5;
         display_list.push(DrawCommand::Circle {
             center: Point::new(circle_x, circle_y),
-            radius: circle_r + 6.0,
+            radius: circle_r + halo_pad,
             color: lp.get_success().with_alpha(52),
         });
         display_list.push(DrawCommand::Circle {
@@ -120,40 +171,23 @@ pub(crate) fn mount_render_vector_card(
             radius: circle_r,
             color: lp.get_success(),
         });
-        let line_x0: f32 = (circle_x + circle_r + 18.0).min(bounds.right() - 24.0);
-        let line_x1: f32 = (bounds.right() - 18.0).max(line_x0);
+        let line_x0: f32 = slot2_x + 4.0;
+        let line_x1: f32 = (slot2_x + slot2_w - 4.0).max(line_x0 + 4.0);
+        let line_y0: f32 = stage_y + pad_y + 4.0;
+        let line_y1: f32 = (stage_y + pad_y + inner_h - 4.0).max(line_y0 + 4.0);
         display_list.push(DrawCommand::Line {
-            from: Point::new(line_x0, bounds.get_y() + 42.0),
-            to: Point::new(line_x1, bounds.bottom() - 22.0),
+            from: Point::new(line_x0, line_y0),
+            to: Point::new(line_x1, line_y1),
             color: lp.get_warning(),
             width: 3.5,
         });
         display_list.push(DrawCommand::Line {
-            from: Point::new(line_x0, bounds.bottom() - 22.0),
-            to: Point::new(line_x1, bounds.get_y() + 42.0),
+            from: Point::new(line_x0, line_y1),
+            to: Point::new(line_x1, line_y0),
             color: lp.get_primary().with_alpha(180),
             width: 2.0,
         });
-        let mut hud_style: TextStyle = TextStyle::default();
-        hud_style
-            .set_font_size(11.5)
-            .set_weight(FontWeight::SemiBold)
-            .set_color(lp.get_foreground());
-        display_list.push(DrawCommand::TextRun {
-            rect: Rect::new(
-                bounds.get_x() + 16.0,
-                bounds.get_y() + 10.0,
-                (border_width - 32.0).max(1.0),
-                18.0,
-            ),
-            text: format!(
-                "SDF Vector Stage | Preview Mode: {} | Bounds: {:.0}x{:.0}",
-                render_mode_name(mode),
-                border_width,
-                bh
-            ),
-            style: hud_style,
-        });
+        display_list.push(DrawCommand::PopClip);
     };
     let column_fifth_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -257,12 +291,11 @@ pub(crate) fn mount_render_blur_card(
         let lg: ThemeGeometry = live.get_geometry();
         style! {
             Width(Length::Percent(100.0))
-            FlexGrow(1.0)
             FlexDirection::Column
             JustifyContent::Center
             Gap(SPACE_XS)
-            Padding(Edges::all(SPACE_MD))
-            Background(lp.get_card().with_alpha(196))
+            Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+            Background(lp.get_card().with_alpha(212))
             Border::new(lg.get_border_width(), lp.get_border())
             Radius(lg.get_radius_md())
             Overflow::Hidden
@@ -274,6 +307,7 @@ pub(crate) fn mount_render_blur_card(
             Width(Length::Percent(100.0))
             FontSize(14.0)
             FontWeight::Bold
+            TextOverflow::Ellipsis
             TextColor(live.get_palette().get_card_foreground())
         }
     };
@@ -283,18 +317,21 @@ pub(crate) fn mount_render_blur_card(
             Width(Length::Percent(100.0))
             FontSize(12.0)
             FontFamily::Monospace
+            TextOverflow::Ellipsis
             TextColor(live.get_palette().get_card_foreground())
         }
     };
     let blur_caption = move || -> String {
         let radius: f32 = render_blur_radius(blur_idx.get());
-        format!("Dual-Kawase radius: {radius:.0}px | alpha=196/255")
+        format!("Dual-Kawase {radius:.0}px | alpha=212/255")
     };
     let view_style: Style = style! {
+        FlexDirection::Column
         Width(Length::Percent(100.0))
         Height(Length::Px(RENDER_EFFECT_STAGE_HEIGHT))
-        Padding(Edges::all(SPACE_LG))
+        Padding(Edges::all(SPACE_MD))
         JustifyContent::Center
+        AlignItems::Center
         Background(palette.get_muted())
         Border::new(geometry.get_border_width(), palette.get_border())
         Radius(geometry.get_radius_md())
@@ -549,19 +586,55 @@ pub(crate) fn mount_render_damage_card(
         let pulse: u32 = pulse_sig.get_untracked();
         let cols: usize = 4;
         let rows: usize = 2;
+        let active_idx: usize = (pulse as usize) % (cols * rows);
+        let bw: f32 = bounds.get_width().max(80.0);
+        let bh: f32 = bounds.get_height().max(80.0);
+        let hud_h: f32 = RENDER_CANVAS_HUD_HEIGHT.min((bh * 0.30).max(24.0));
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(bounds.get_x(), bounds.get_y(), bw, hud_h),
+            color: lp.get_card(),
+            radius: CornerRadius::default(),
+            border: Border::default(),
+        });
+        display_list.push(DrawCommand::Line {
+            from: Point::new(bounds.get_x(), bounds.get_y() + hud_h),
+            to: Point::new(bounds.right(), bounds.get_y() + hud_h),
+            color: lp.get_border(),
+            width: 1.0,
+        });
+        let mut hud_style: TextStyle = TextStyle::default();
+        hud_style
+            .set_font_size(11.5)
+            .set_weight(FontWeight::SemiBold)
+            .set_overflow(TextOverflow::Ellipsis)
+            .set_color(lp.get_foreground());
+        let hud_text_h: f32 = 16.0;
+        let hud_text_y: f32 = bounds.get_y() + ((hud_h - hud_text_h) * 0.5).max(3.0);
+        display_list.push(DrawCommand::TextRun {
+            rect: Rect::new(
+                bounds.get_x() + 10.0,
+                hud_text_y,
+                (bw - 20.0).max(1.0),
+                hud_text_h,
+            ),
+            text: format!("DIRTY_PAINT Pulses: {pulse} | Active Tile: #{active_idx}"),
+            style: hud_style,
+        });
+        let stage_y: f32 = bounds.get_y() + hud_h + 1.0;
+        let stage_h: f32 = (bh - hud_h - 1.0).max(36.0);
+        let stage_rect: Rect = Rect::new(bounds.get_x(), stage_y, bw, stage_h);
+        display_list.push(DrawCommand::PushClip(stage_rect));
         let pad: f32 = 10.0;
         let gap: f32 = 6.0;
-        let usable_w: f32 = (bounds.get_width() - pad * 2.0 - gap * ((cols - 1) as f32)).max(40.0);
-        let usable_h: f32 =
-            (bounds.get_height() - 28.0 - pad * 2.0 - gap * ((rows - 1) as f32)).max(24.0);
+        let usable_w: f32 = (bw - pad * 2.0 - gap * ((cols - 1) as f32)).max(40.0);
+        let usable_h: f32 = (stage_h - pad * 2.0 - gap * ((rows - 1) as f32)).max(24.0);
         let cell_w: f32 = usable_w / (cols as f32);
         let cell_h: f32 = usable_h / (rows as f32);
-        let active_idx: usize = (pulse as usize) % (cols * rows);
         for row in 0..rows {
             for col in 0..cols {
                 let idx: usize = row * cols + col;
                 let rx: f32 = bounds.get_x() + pad + (col as f32) * (cell_w + gap);
-                let ry: f32 = bounds.get_y() + 26.0 + pad + (row as f32) * (cell_h + gap);
+                let ry: f32 = stage_y + pad + (row as f32) * (cell_h + gap);
                 let is_dirty: bool = idx == active_idx;
                 let fill: Color = if is_dirty {
                     lp.get_warning().with_alpha(96)
@@ -581,21 +654,7 @@ pub(crate) fn mount_render_damage_card(
                 });
             }
         }
-        let mut hud_style: TextStyle = TextStyle::default();
-        hud_style
-            .set_font_size(11.5)
-            .set_weight(FontWeight::SemiBold)
-            .set_color(lp.get_foreground());
-        display_list.push(DrawCommand::TextRun {
-            rect: Rect::new(
-                bounds.get_x() + 10.0,
-                bounds.get_y() + 8.0,
-                (bounds.get_width() - 20.0).max(1.0),
-                18.0,
-            ),
-            text: format!("DIRTY_PAINT Pulses: {pulse} | Active Tile: #{active_idx}"),
-            style: hud_style,
-        });
+        display_list.push(DrawCommand::PopClip);
     };
     let canvas_style: Style = style! {
         Width(Length::Percent(100.0))

@@ -20,51 +20,39 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let tsr_idx: Signal<usize> = state.get_engine3d_tsr_idx();
     let fs_3d_open: Signal<bool> = state.get_engine3d_fullscreen_open();
     let vehicle_idx: Signal<usize> = state.get_engine3d_vehicle_idx();
-    let vehicle_options: Vec<String> = vec![
-        GAME3D_VEHICLE_AVENTADOR.to_string(),
-        GAME3D_VEHICLE_SHELBY.to_string(),
-    ];
-    let vehicle_pill: NodeId = view! {
-        EuvSegmented {
-            options: vehicle_options
-            selected: vehicle_idx
-            tokens: tokens
-        }
+    let speed_sig: Signal<u16> = state.get_engine3d_speed_kmh();
+    let boost_pct_sig: Signal<u8> = state.get_engine3d_boost_pct();
+    let drive_state_sig: Signal<u8> = state.get_engine3d_drive_state();
+    let telemetry_text = move || -> String {
+        let car_name: &str = if vehicle_idx.get() == 1 {
+            GAME3D_VEHICLE_SHELBY
+        } else {
+            GAME3D_VEHICLE_AVENTADOR
+        };
+        let kmh: u16 = speed_sig.get();
+        let nitro: u8 = boost_pct_sig.get();
+        let state_bits: u8 = drive_state_sig.get();
+        let mode_str: &str = if (state_bits & 3) == 3 {
+            GAME3D_DRIVE_STATE_BOOST_DRIFT
+        } else if (state_bits & 1) != 0 {
+            GAME3D_DRIVE_STATE_BOOST
+        } else if (state_bits & 2) != 0 {
+            GAME3D_DRIVE_STATE_DRIFT
+        } else if (state_bits & 4) != 0 {
+            GAME3D_DRIVE_STATE_REVERSE
+        } else {
+            GAME3D_DRIVE_STATE_CRUISE
+        };
+        format!("{car_name} · {kmh} km/h · Nitro {nitro}% · {mode_str}")
     };
-    let vehicle_bar_style: Style = style! {
-        FlexDirection::Row
-        Width(Length::Percent(100.0))
-        JustifyContent::SpaceBetween
-        AlignItems::Center
-        Gap(SPACE_SM)
-    };
-    let vehicle_label_style = move || -> Style {
+    let telemetry_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            FlexShrink(0.0)
+            Width(Length::Percent(100.0))
             FontSize(12.5)
-            FontWeight::Medium
-            TextColor(live.get_palette().get_muted_foreground())
-        }
-    };
-    let vehicle_pill_slot_style: Style = style! {
-        FlexDirection::Column
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
-        MaxWidth(Length::Px(320.0))
-    };
-    let vehicle_action_bar: NodeId = view! {
-        row {
-            style: vehicle_bar_style
-            text {
-                bind_style: vehicle_label_style
-                { GAME3D_VEHICLE_LABEL }
-            }
-            column {
-                style: vehicle_pill_slot_style
-                { vehicle_pill }
-            }
+            FontWeight::SemiBold
+            FontFamily::Monospace
+            TextColor(live.get_palette().get_foreground())
         }
     };
     let viewport: NodeId = host.mount_viewport(style! {
@@ -159,7 +147,10 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 node_ref: sync_host_id
                 style: column_style
                 { viewport_frame }
-                { vehicle_action_bar }
+                text {
+                    bind_style: telemetry_style
+                    { telemetry_text }
+                }
                 text {
                     bind_style: hint_style
                     { GAME3D_CONTROLS_HINT }

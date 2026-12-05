@@ -154,10 +154,13 @@ pub(crate) const DEFAULT_USERNAME: &str = "euv-developer";
 pub(crate) const DEFAULT_TAG_RUST: &str = "Rust";
 pub(crate) const DEFAULT_TAG_NATIVE: &str = "Native";
 pub(crate) const DEFAULT_TAG_WASM: &str = "WASM";
-pub(crate) const GAME_HUD_CONTROLS_HINT: &str =
-    "WASD / Arrows / Drag: Move · Space / Click: Fire · E: Dash · R: Wave · F: Fullscreen";
-pub(crate) const GAME3D_CONTROLS_HINT: &str =
-    "WASD / Arrows / Drag: Drive & Steer · V: Switch Car · C: Camera · F: Fullscreen · Esc: Exit";
+pub(crate) const GAME_HUD_CONTROLS_HINT: &str = "WASD / Arrows / Drag: Move · Space / Click: Fire · E / Shift: Dash · P: Pause · R: Reset · F: Fullscreen";
+pub(crate) const GAME3D_CONTROLS_HINT: &str = "WASD / Arrows / Drag: Drive · Shift: Boost · Space: Drift · V: Car · C: Camera · R: Reset · F: Fullscreen";
+pub(crate) const GAME3D_DRIVE_STATE_CRUISE: &str = "CRUISE";
+pub(crate) const GAME3D_DRIVE_STATE_BOOST: &str = "BOOST";
+pub(crate) const GAME3D_DRIVE_STATE_DRIFT: &str = "DRIFT";
+pub(crate) const GAME3D_DRIVE_STATE_BOOST_DRIFT: &str = "BOOST + DRIFT";
+pub(crate) const GAME3D_DRIVE_STATE_REVERSE: &str = "REVERSE";
 pub(crate) const MEDIA_GIF_TITLE: &str = "Neon Pulse Loop";
 pub(crate) const MEDIA_VIDEO_TITLE: &str = "euv Engine HDR Showcase Reel";
 pub(crate) const MEDIA_VIDEO_CAPTIONS: [&str; 4] = [

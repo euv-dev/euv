@@ -43,7 +43,8 @@ pub(crate) const WEB_HTML_LOADER_LOGO_END: &str =
     "\" width=\"42\" height=\"42\" alt=\"\" decoding=\"sync\"/></div><div class=\"euv-wl-title\">";
 pub(crate) const WEB_HTML_LOADER_CLOSE_SCRIPT_OPEN: &str = "</div><div class=\"euv-wl-track\"><div class=\"euv-wl-bar\" id=\"euv-wasm-bar\"></div></div><div class=\"euv-wl-meta\"><span id=\"euv-wasm-status\">Downloading WebAssembly…</span><span id=\"euv-wasm-pct\">0%</span></div><div class=\"euv-wl-err\" id=\"euv-wasm-err\"><span class=\"euv-wl-err-msg\" id=\"euv-wasm-err-msg\"></span><button type=\"button\" class=\"euv-wl-retry\" id=\"euv-wasm-retry\">Retry</button></div></div></div>\n<script type=\"module\">\n";
 pub(crate) const WEB_HTML_BOOT_PREFIX: &str = "\nconst __euvWasmUrl='./";
-pub(crate) const WEB_HTML_BOOT_MID: &str = r#"';
+pub(crate) const WEB_HTML_BOOT_BYTES_PREFIX: &str = "';\nconst __euvWasmBytes=";
+pub(crate) const WEB_HTML_BOOT_MID: &str = r#";
 const __euvLoader=document.getElementById('euv-wasm-loader');
 const __euvBar=document.getElementById('euv-wasm-bar');
 const __euvStatus=document.getElementById('euv-wasm-status');
@@ -51,23 +52,28 @@ const __euvPct=document.getElementById('euv-wasm-pct');
 const __euvErr=document.getElementById('euv-wasm-err');
 const __euvErrMsg=document.getElementById('euv-wasm-err-msg');
 const __euvRetry=document.getElementById('euv-wasm-retry');
-const __euvFmtMb=(b)=>(b/1048576).toFixed(1)+' MB';
+const __euvFmtMb=(b)=>(b/1048576).toFixed(2)+' MB';
 const __euvSetProg=(p,msg)=>{const c=Math.max(0,Math.min(100,Math.round(p)));if(__euvBar)__euvBar.style.width=c+'%';if(__euvPct)__euvPct.textContent=c+'%';if(__euvStatus&&msg)__euvStatus.textContent=msg;};
 async function __euvFetchWasm(url){
 const resp=await fetch(url);
 if(!resp.ok)throw new Error('HTTP '+resp.status);
-const total=Number(resp.headers.get('content-length')||0);
-if(!resp.body||typeof resp.body.getReader!=='function'){__euvSetProg(50,'Downloading WebAssembly…');return new Uint8Array(await resp.arrayBuffer());}
+const enc=(resp.headers.get('content-encoding')||'').trim().toLowerCase();
+const headerLen=Number(resp.headers.get('content-length')||0);
+const compressed=!!enc&&enc!=='identity';
+const expectedTotal=__euvWasmBytes>0?((!compressed&&headerLen>=__euvWasmBytes)?headerLen:__euvWasmBytes):((!compressed&&headerLen>0)?headerLen:0);
+if(!resp.body||typeof resp.body.getReader!=='function'){__euvSetProg(50,'Downloading WebAssembly…');const buf=new Uint8Array(await resp.arrayBuffer());const finalTotal=Math.max(expectedTotal,buf.byteLength);if(finalTotal>0){__euvSetProg(90,__euvFmtMb(buf.byteLength)+' / '+__euvFmtMb(finalTotal));}return buf;}
 const reader=resp.body.getReader();
 const chunks=[];let loaded=0;
-for(;;){const r=await reader.read();if(r.done)break;chunks.push(r.value);loaded+=r.value.byteLength;if(total>0){__euvSetProg(Math.min(90,(loaded/total)*90),__euvFmtMb(loaded)+' / '+__euvFmtMb(total));}else{__euvSetProg(Math.min(85,85*(1-Math.exp(-loaded/3145728))),__euvFmtMb(loaded));}}
+for(;;){const r=await reader.read();if(r.done)break;chunks.push(r.value);loaded+=r.value.byteLength;const displayTotal=expectedTotal>0?Math.max(expectedTotal,loaded):0;if(displayTotal>0){__euvSetProg(Math.min(90,(loaded/displayTotal)*90),__euvFmtMb(loaded)+' / '+__euvFmtMb(displayTotal));}else{__euvSetProg(Math.min(85,85*(1-Math.exp(-loaded/3145728))),__euvFmtMb(loaded));}}
 const out=new Uint8Array(loaded);let off=0;
 for(const ch of chunks){out.set(ch,off);off+=ch.byteLength;}
+const finalTotal=Math.max(expectedTotal,loaded);
+if(finalTotal>0){__euvSetProg(90,__euvFmtMb(loaded)+' / '+__euvFmtMb(finalTotal));}
 return out;
 }
 async function __euvBoot(){
 if(__euvErr)__euvErr.style.display='none';
-__euvSetProg(0,'Downloading WebAssembly…');
+__euvSetProg(0,__euvWasmBytes>0?('0.00 MB / '+__euvFmtMb(__euvWasmBytes)):'Downloading WebAssembly…');
 try{
 if(typeof fetch==='function'&&typeof ReadableStream!=='undefined'){
 const bytes=await __euvFetchWasm(__euvWasmUrl);

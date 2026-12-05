@@ -989,20 +989,30 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
         }
         WM_MOUSEWHEEL => {
             let wheel_delta: i16 = ((w_param >> 16) & 0xFFFF) as i16;
-            let dy: f32 = -((wheel_delta as f32) / 120.0) * 40.0;
+            let step_per_detent: f32 = 52.0;
+            let max_event_delta: f32 = 156.0;
+            let dy: f32 = (-((wheel_delta as f32) / 120.0) * step_per_detent)
+                .clamp(-max_event_delta, max_event_delta);
             win32_push_event(hwnd, Win32EventPayload::Scroll(dy));
         }
         WM_KEYDOWN => {
             let repeat: bool = (l_param & (1 << 30)) != 0;
-            let code: KeyCode = win32_vk_to_keycode(w_param as u32);
-            win32_push_event(
-                hwnd,
-                Win32EventPayload::KeyDown(code, win32_modifiers(), repeat),
-            );
+            let vk_code: u32 = w_param as u32;
+            let code: KeyCode = win32_vk_to_keycode(vk_code);
+            let mut mods: Modifiers = win32_modifiers();
+            if vk_code == 0x10 || vk_code == 0xA0 || vk_code == 0xA1 {
+                mods.set_shift(true);
+            }
+            win32_push_event(hwnd, Win32EventPayload::KeyDown(code, mods, repeat));
         }
         WM_KEYUP => {
-            let code: KeyCode = win32_vk_to_keycode(w_param as u32);
-            win32_push_event(hwnd, Win32EventPayload::KeyUp(code, win32_modifiers()));
+            let vk_code: u32 = w_param as u32;
+            let code: KeyCode = win32_vk_to_keycode(vk_code);
+            let mut mods: Modifiers = win32_modifiers();
+            if vk_code == 0x10 || vk_code == 0xA0 || vk_code == 0xA1 {
+                mods.set_shift(false);
+            }
+            win32_push_event(hwnd, Win32EventPayload::KeyUp(code, mods));
         }
         WM_CHAR => {
             if let Some(ch) = char::from_u32(w_param as u32)
@@ -2192,15 +2202,34 @@ pub(crate) fn win32_d3d11_present_batch(
                 unmap_fn(context, swapchain.get_instance_buffer() as *mut c_void, 0);
             }
         }
-        let rtv_ptr: *mut c_void = swapchain.get_rtv() as *mut c_void;
-        let rtvs: [*mut c_void; 1] = [rtv_ptr];
+        let frame_has_blur: bool = prims.iter().any(|prim_item: &GpuPrimitiveInstance| {
+            prim_item.prim_kind() == PrimKind::BackdropBlur
+        });
+        let d3d_compile: usize = win32_d3d11_syms().get_d3d_compile();
+        let use_blur_rt: bool = if frame_has_blur {
+            let Win32D3d11SwapChain { blur, .. } = swapchain;
+            win32_d3d11_ensure_blur_pipeline(device, d3d_compile, blur, vw, vh)
+        } else {
+            false
+        };
+        let backbuffer_rtv: *mut c_void = swapchain.get_rtv() as *mut c_void;
+        let active_rtv: *mut c_void = if use_blur_rt {
+            let Win32D3d11SwapChain { blur, .. } = swapchain;
+            blur.as_ref()
+                .map_or(backbuffer_rtv, |pipe: &Win32D3d11BlurPipeline| {
+                    pipe.get_scene_rtv() as *mut c_void
+                })
+        } else {
+            backbuffer_rtv
+        };
+        let rtvs: [*mut c_void; 1] = [active_rtv];
         let om_set_rt: Win32D3d11OmSetRenderTargetsVtableFn =
             transmute(win32_com_vtable_slot(context, 33));
         om_set_rt(context, 1, rtvs.as_ptr(), null_mut());
         let clear_color: [f32; 4] = batch.get_clear_rgba();
         let clear_rtv: Win32D3d11ClearRenderTargetViewVtableFn =
             transmute(win32_com_vtable_slot(context, 50));
-        clear_rtv(context, rtv_ptr, &clear_color);
+        clear_rtv(context, active_rtv, &clear_color);
         if prim_count > 0 && swapchain.get_instance_srv() != 0 {
             let vp: D3d11Viewport = D3d11Viewport {
                 top_left_x: 0.0,
@@ -2212,92 +2241,63 @@ pub(crate) fn win32_d3d11_present_batch(
             };
             let rs_set_vp: Win32D3d11RsSetViewportsVtableFn =
                 transmute(win32_com_vtable_slot(context, 44));
-            rs_set_vp(context, 1, &vp);
             let rs_set_state: Win32D3d11RsSetRasterizerStateVtableFn =
                 transmute(win32_com_vtable_slot(context, 43));
-            rs_set_state(context, swapchain.get_rasterizer_state() as *mut c_void);
             let blend_factor: [f32; 4] = [0.0; 4];
             let om_set_blend: Win32D3d11OmSetBlendStateVtableFn =
                 transmute(win32_com_vtable_slot(context, 35));
-            om_set_blend(
-                context,
-                swapchain.get_blend_state() as *mut c_void,
-                &blend_factor,
-                u32::MAX,
-            );
             let ia_set_topo: Win32D3d11IaSetPrimitiveTopologyVtableFn =
                 transmute(win32_com_vtable_slot(context, 24));
-            ia_set_topo(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             let vs_set_shader: Win32D3d11SetStageShaderVtableFn =
                 transmute(win32_com_vtable_slot(context, 11));
-            vs_set_shader(
-                context,
-                swapchain.get_vertex_shader() as *mut c_void,
-                null(),
-                0,
-            );
             let ps_set_shader: Win32D3d11SetStageShaderVtableFn =
                 transmute(win32_com_vtable_slot(context, 9));
-            ps_set_shader(
-                context,
-                swapchain.get_pixel_shader() as *mut c_void,
-                null(),
-                0,
-            );
-            let cbs: [*mut c_void; 1] = [swapchain.get_constant_buffer() as *mut c_void];
             let vs_set_cb: Win32D3d11SetStageBindingsVtableFn =
                 transmute(win32_com_vtable_slot(context, 7));
-            vs_set_cb(context, 0, 1, cbs.as_ptr());
-            let vs_srvs: [*mut c_void; 1] = [swapchain.get_instance_srv() as *mut c_void];
             let vs_set_srvs: Win32D3d11SetStageBindingsVtableFn =
                 transmute(win32_com_vtable_slot(context, 25));
-            vs_set_srvs(context, 0, 1, vs_srvs.as_ptr());
-            let ps_srvs: [*mut c_void; 4] = [
-                swapchain.get_glyph_r8_srv() as *mut c_void,
-                swapchain.get_glyph_rgba8_srv() as *mut c_void,
-                swapchain.get_image_srv() as *mut c_void,
-                swapchain.get_external_srv() as *mut c_void,
-            ];
             let ps_set_srvs: Win32D3d11SetStageBindingsVtableFn =
                 transmute(win32_com_vtable_slot(context, 8));
-            ps_set_srvs(context, 1, 4, ps_srvs.as_ptr());
-            let samplers: [*mut c_void; 1] = [swapchain.get_sampler_state() as *mut c_void];
             let ps_set_samplers: Win32D3d11SetStageBindingsVtableFn =
                 transmute(win32_com_vtable_slot(context, 10));
-            ps_set_samplers(context, 0, 1, samplers.as_ptr());
             let rs_set_scissor: Win32D3d11RsSetScissorRectsVtableFn =
                 transmute(win32_com_vtable_slot(context, 45));
             let draw_instanced: Win32D3d11ContextDrawInstancedVtableFn =
                 transmute(win32_com_vtable_slot(context, 21));
+            let ui_vs: *mut c_void = swapchain.get_vertex_shader() as *mut c_void;
+            let ui_ps: *mut c_void = swapchain.get_pixel_shader() as *mut c_void;
+            let cb_ptr: *mut c_void = swapchain.get_constant_buffer() as *mut c_void;
+            let inst_srv: *mut c_void = swapchain.get_instance_srv() as *mut c_void;
+            let alpha_blend: *mut c_void = swapchain.get_blend_state() as *mut c_void;
+            let opaque_blend: *mut c_void = swapchain.get_opaque_blend_state() as *mut c_void;
+            let raster_state: *mut c_void = swapchain.get_rasterizer_state() as *mut c_void;
+            let sampler_state: *mut c_void = swapchain.get_sampler_state() as *mut c_void;
+            let glyph_r8_srv: *mut c_void = swapchain.get_glyph_r8_srv() as *mut c_void;
+            let glyph_rgba8_srv: *mut c_void = swapchain.get_glyph_rgba8_srv() as *mut c_void;
+            let image_srv: *mut c_void = swapchain.get_image_srv() as *mut c_void;
+            let external_srv: *mut c_void = swapchain.get_external_srv() as *mut c_void;
+            let cbs: [*mut c_void; 1] = [cb_ptr];
+            let vs_srvs: [*mut c_void; 1] = [inst_srv];
+            let samplers: [*mut c_void; 1] = [sampler_state];
+            let ps_srvs: [*mut c_void; 4] =
+                [glyph_r8_srv, glyph_rgba8_srv, image_srv, external_srv];
+            rs_set_vp(context, 1, &vp);
+            rs_set_state(context, raster_state);
+            om_set_blend(context, alpha_blend, &blend_factor, u32::MAX);
+            ia_set_topo(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            vs_set_shader(context, ui_vs, null(), 0);
+            ps_set_shader(context, ui_ps, null(), 0);
+            vs_set_cb(context, 0, 1, cbs.as_ptr());
+            vs_set_srvs(context, 0, 1, vs_srvs.as_ptr());
+            ps_set_srvs(context, 1, 4, ps_srvs.as_ptr());
+            ps_set_samplers(context, 0, 1, samplers.as_ptr());
+            let Win32D3d11SwapChain { blur, .. } = swapchain;
             for range in batch.get_draw_ranges().iter() {
                 let base: u32 = range.get_base_instance();
                 let count: u32 = range.get_instance_count();
                 if count == 0 || (base as usize) >= prim_count {
                     continue;
                 }
-                let draw_count: u32 = count.min((prim_count as u32).saturating_sub(base));
-                let range_start: usize = base as usize;
-                let range_end: usize = range_start.saturating_add(draw_count as usize);
-                if let Some(range_prims) = batch.get_primitives().get(range_start..range_end)
-                    && range_prims.iter().all(|prim_item: &GpuPrimitiveInstance| {
-                        prim_item.prim_kind() == PrimKind::BackdropBlur
-                    })
-                {
-                    continue;
-                }
-                let uniforms: D3d11LayerUniforms = D3d11LayerUniforms {
-                    viewport_size: [vw as f32, vh as f32],
-                    scroll_offset: [range.get_scroll_x(), range.get_scroll_y()],
-                };
-                update_subresource(
-                    context,
-                    swapchain.get_constant_buffer() as *mut c_void,
-                    0,
-                    null(),
-                    (&uniforms as *const D3d11LayerUniforms).cast::<c_void>(),
-                    0,
-                    0,
-                );
                 let sx: i32 = range.get_scissor_x().min(vw) as i32;
                 let sy: i32 = range.get_scissor_y().min(vh) as i32;
                 let sr: i32 = range
@@ -2308,14 +2308,93 @@ pub(crate) fn win32_d3d11_present_batch(
                     .get_scissor_y()
                     .saturating_add(range.get_scissor_h())
                     .min(vh) as i32;
+                if sr <= sx || sb <= sy {
+                    continue;
+                }
+                let draw_count: u32 = count.min((prim_count as u32).saturating_sub(base));
+                let range_start: usize = base as usize;
+                let range_end: usize = range_start.saturating_add(draw_count as usize);
+                let blur_prim_opt: Option<&GpuPrimitiveInstance> = if use_blur_rt {
+                    batch.get_primitives().get(range_start..range_end).and_then(
+                        |slice: &[GpuPrimitiveInstance]| {
+                            slice.iter().find(|prim_item: &&GpuPrimitiveInstance| {
+                                prim_item.prim_kind() == PrimKind::BackdropBlur
+                            })
+                        },
+                    )
+                } else {
+                    None
+                };
+                let mut did_blur: bool = false;
+                if let (Some(blur_prim), Some(blur_pipe)) = (blur_prim_opt, blur.as_ref()) {
+                    win32_d3d11_run_blur_pass(
+                        context,
+                        blur_pipe,
+                        blur_prim,
+                        (opaque_blend, raster_state, sampler_state),
+                        (vw, vh),
+                    );
+                    om_set_rt(context, 1, rtvs.as_ptr(), null_mut());
+                    rs_set_vp(context, 1, &vp);
+                    rs_set_state(context, raster_state);
+                    om_set_blend(context, alpha_blend, &blend_factor, u32::MAX);
+                    ia_set_topo(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                    vs_set_shader(context, ui_vs, null(), 0);
+                    ps_set_shader(context, ui_ps, null(), 0);
+                    vs_set_cb(context, 0, 1, cbs.as_ptr());
+                    vs_set_srvs(context, 0, 1, vs_srvs.as_ptr());
+                    let blur_ps_srvs: [*mut c_void; 4] = [
+                        glyph_r8_srv,
+                        glyph_rgba8_srv,
+                        image_srv,
+                        blur_pipe.get_full_srv() as *mut c_void,
+                    ];
+                    ps_set_srvs(context, 1, 4, blur_ps_srvs.as_ptr());
+                    ps_set_samplers(context, 0, 1, samplers.as_ptr());
+                    did_blur = true;
+                }
+                let uniforms: D3d11LayerUniforms = D3d11LayerUniforms {
+                    viewport_size: [vw as f32, vh as f32],
+                    scroll_offset: [range.get_scroll_x(), range.get_scroll_y()],
+                };
+                update_subresource(
+                    context,
+                    cb_ptr,
+                    0,
+                    null(),
+                    (&uniforms as *const D3d11LayerUniforms).cast::<c_void>(),
+                    0,
+                    0,
+                );
                 let scissor: Win32Rect = Win32Rect {
                     left: sx,
                     top: sy,
-                    right: sr.max(sx),
-                    bottom: sb.max(sy),
+                    right: sr,
+                    bottom: sb,
                 };
                 rs_set_scissor(context, 1, &scissor);
                 draw_instanced(context, 6, draw_count, 0, base);
+                if did_blur {
+                    let ext_srv_arr: [*mut c_void; 1] = [external_srv];
+                    ps_set_srvs(context, 4, 1, ext_srv_arr.as_ptr());
+                }
+            }
+            let null_t4: [*mut c_void; 1] = [null_mut()];
+            ps_set_srvs(context, 4, 1, null_t4.as_ptr());
+        }
+        if use_blur_rt {
+            let opaque_blend: *mut c_void = swapchain.get_opaque_blend_state() as *mut c_void;
+            let raster_state: *mut c_void = swapchain.get_rasterizer_state() as *mut c_void;
+            let sampler_state: *mut c_void = swapchain.get_sampler_state() as *mut c_void;
+            let Win32D3d11SwapChain { blur, .. } = swapchain;
+            if let Some(blur_pipe) = blur.as_ref() {
+                win32_d3d11_copy_blur_scene_to_backbuffer(
+                    context,
+                    blur_pipe,
+                    backbuffer_rtv,
+                    (opaque_blend, raster_state, sampler_state),
+                    (vw, vh),
+                );
             }
         }
         let present_fn: Win32DxgiSwapChainPresentVtableFn = transmute(win32_com_vtable_slot(sc, 8));
@@ -2340,6 +2419,506 @@ pub(crate) fn win32_d3d11_present_batch(
         } else {
             Ok((0, 0))
         }
+    }
+}
+
+/// Releases every D3D11 COM interface held by `blur` in reverse dependency order.
+///
+/// # Arguments
+///
+/// - `&Win32D3d11BlurPipeline` - Blur pipeline to release.
+pub(crate) fn win32_d3d11_release_blur_pipeline(blur: &Win32D3d11BlurPipeline) {
+    win32_com_release(blur.get_full_srv());
+    win32_com_release(blur.get_full_rtv());
+    win32_com_release(blur.get_full_tex());
+    win32_com_release(blur.get_half_srv());
+    win32_com_release(blur.get_half_rtv());
+    win32_com_release(blur.get_half_tex());
+    win32_com_release(blur.get_scene_srv());
+    win32_com_release(blur.get_scene_rtv());
+    win32_com_release(blur.get_scene_tex());
+    win32_com_release(blur.get_blur_cb());
+    win32_com_release(blur.get_blur_up_ps());
+    win32_com_release(blur.get_blur_down_ps());
+    win32_com_release(blur.get_blur_vs());
+}
+
+/// Creates a D3D11 RGBA8 render-target + shader-resource 2D texture along with its RTV and SRV.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Live `ID3D11Device*`.
+/// - `u32` - Texture width in physical pixels.
+/// - `u32` - Texture height in physical pixels.
+///
+/// # Returns
+///
+/// - `Option<(usize, usize, usize)>` - `(tex, rtv, srv)` COM pointers stored as `usize`.
+unsafe fn win32_d3d11_create_rtv_srv_texture(
+    device: *mut c_void,
+    width: u32,
+    height: u32,
+) -> Option<(usize, usize, usize)> {
+    // SAFETY: Standard D3D11 RTV/SRV 2D texture allocation on a validated `ID3D11Device*`.
+    unsafe {
+        let create_tex: Win32D3d11CreateTexture2dVtableFn =
+            transmute(win32_com_vtable_slot(device, 5));
+        let create_srv: Win32D3d11CreateSrvVtableFn = transmute(win32_com_vtable_slot(device, 7));
+        let create_rtv: Win32D3d11CreateRtvVtableFn = transmute(win32_com_vtable_slot(device, 9));
+        let desc: D3d11Texture2dDesc = D3d11Texture2dDesc {
+            width: width.max(1),
+            height: height.max(1),
+            mip_levels: 1,
+            array_size: 1,
+            format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            sample_desc: DxgiSampleDesc {
+                count: 1,
+                quality: 0,
+            },
+            usage: D3D11_USAGE_DEFAULT,
+            bind_flags: D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE,
+            cpu_access_flags: 0,
+            misc_flags: 0,
+        };
+        let mut tex: *mut c_void = null_mut();
+        if create_tex(device, &desc, null(), &mut tex) < 0 || tex.is_null() {
+            return None;
+        }
+        let mut rtv: *mut c_void = null_mut();
+        if create_rtv(device, tex, null(), &mut rtv) < 0 || rtv.is_null() {
+            win32_com_release(tex as usize);
+            return None;
+        }
+        let srv_desc: D3d11SrvDesc = D3d11SrvDesc {
+            format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            view_dimension: D3D11_SRV_DIMENSION_TEXTURE2D,
+            union_first: 0,
+            union_second: 1,
+            union_pad: [0; 2],
+        };
+        let mut srv: *mut c_void = null_mut();
+        if create_srv(device, tex, &srv_desc, &mut srv) < 0 || srv.is_null() {
+            win32_com_release(rtv as usize);
+            win32_com_release(tex as usize);
+            return None;
+        }
+        Some((tex as usize, rtv as usize, srv as usize))
+    }
+}
+
+/// Ensures the Windows D3D11 Dual-Kawase `BackdropBlur` shaders, constant buffer, and offscreen RTV/SRV targets are ready for `(width, height)`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Live `ID3D11Device*`.
+/// - `usize` - Resolved `D3DCompile` function pointer.
+/// - `&mut Option<Win32D3d11BlurPipeline>` - Swapchain-owned blur pipeline slot.
+/// - `u32` - Active viewport physical width in pixels.
+/// - `u32` - Active viewport physical height in pixels.
+///
+/// # Returns
+///
+/// - `bool` - `true` when shaders and all three offscreen RTV/SRV targets are ready.
+unsafe fn win32_d3d11_ensure_blur_pipeline(
+    device: *mut c_void,
+    d3d_compile: usize,
+    slot: &mut Option<Win32D3d11BlurPipeline>,
+    width: u32,
+    height: u32,
+) -> bool {
+    let req_w: u32 = width.max(1);
+    let req_h: u32 = height.max(1);
+    // SAFETY: Compiles/loads DXBC shaders and allocates owned D3D11 RTV/SRV textures on `device`.
+    unsafe {
+        if slot.is_none() {
+            if d3d_compile == 0 {
+                return false;
+            }
+            let Some(vs_bc) = win32_compile_hlsl_source_cached(
+                d3d_compile,
+                HLSL_BACKDROP_BLUR_SHADER,
+                GPU_HLSL_ENTRY_BLUR_VS,
+                WIN32_HLSL_TARGET_VS,
+            ) else {
+                return false;
+            };
+            let Some(down_bc) = win32_compile_hlsl_source_cached(
+                d3d_compile,
+                HLSL_BACKDROP_BLUR_SHADER,
+                GPU_HLSL_ENTRY_BLUR_DOWN_PS,
+                WIN32_HLSL_TARGET_PS,
+            ) else {
+                return false;
+            };
+            let Some(up_bc) = win32_compile_hlsl_source_cached(
+                d3d_compile,
+                HLSL_BACKDROP_BLUR_SHADER,
+                GPU_HLSL_ENTRY_BLUR_UP_PS,
+                WIN32_HLSL_TARGET_PS,
+            ) else {
+                return false;
+            };
+            let create_vs: Win32D3d11CreateShaderVtableFn =
+                transmute(win32_com_vtable_slot(device, 12));
+            let create_ps: Win32D3d11CreateShaderVtableFn =
+                transmute(win32_com_vtable_slot(device, 15));
+            let create_buf: Win32D3d11CreateBufferVtableFn =
+                transmute(win32_com_vtable_slot(device, 3));
+            let mut pipe: Win32D3d11BlurPipeline = Win32D3d11BlurPipeline::default();
+            let mut obj: *mut c_void = null_mut();
+            if create_vs(
+                device,
+                vs_bc.as_ptr().cast::<c_void>(),
+                vs_bc.len(),
+                null_mut(),
+                &mut obj,
+            ) < 0
+                || obj.is_null()
+            {
+                win32_d3d11_release_blur_pipeline(&pipe);
+                return false;
+            }
+            pipe.set_blur_vs(obj as usize);
+            obj = null_mut();
+            if create_ps(
+                device,
+                down_bc.as_ptr().cast::<c_void>(),
+                down_bc.len(),
+                null_mut(),
+                &mut obj,
+            ) < 0
+                || obj.is_null()
+            {
+                win32_d3d11_release_blur_pipeline(&pipe);
+                return false;
+            }
+            pipe.set_blur_down_ps(obj as usize);
+            obj = null_mut();
+            if create_ps(
+                device,
+                up_bc.as_ptr().cast::<c_void>(),
+                up_bc.len(),
+                null_mut(),
+                &mut obj,
+            ) < 0
+                || obj.is_null()
+            {
+                win32_d3d11_release_blur_pipeline(&pipe);
+                return false;
+            }
+            pipe.set_blur_up_ps(obj as usize);
+            let cb_desc: D3d11BufferDesc = D3d11BufferDesc {
+                byte_width: GPU_BLUR_UNIFORMS_BYTES as u32,
+                usage: D3D11_USAGE_DEFAULT,
+                bind_flags: D3D11_BIND_CONSTANT_BUFFER,
+                cpu_access_flags: 0,
+                misc_flags: 0,
+                structure_byte_stride: 0,
+            };
+            obj = null_mut();
+            if create_buf(device, &cb_desc, null(), &mut obj) < 0 || obj.is_null() {
+                win32_d3d11_release_blur_pipeline(&pipe);
+                return false;
+            }
+            pipe.set_blur_cb(obj as usize);
+            *slot = Some(pipe);
+        }
+        let Some(blur) = slot.as_mut() else {
+            return false;
+        };
+        if blur.get_width() != req_w
+            || blur.get_height() != req_h
+            || blur.get_scene_rtv() == 0
+            || blur.get_half_rtv() == 0
+            || blur.get_full_rtv() == 0
+        {
+            let half_w: u32 = (req_w / 2).max(1);
+            let half_h: u32 = (req_h / 2).max(1);
+            let Some((stex, srtv, ssrv)) = win32_d3d11_create_rtv_srv_texture(device, req_w, req_h)
+            else {
+                return false;
+            };
+            let Some((htex, hrtv, hsrv)) =
+                win32_d3d11_create_rtv_srv_texture(device, half_w, half_h)
+            else {
+                win32_com_release(ssrv);
+                win32_com_release(srtv);
+                win32_com_release(stex);
+                return false;
+            };
+            let Some((ftex, frtv, fsrv)) = win32_d3d11_create_rtv_srv_texture(device, req_w, req_h)
+            else {
+                win32_com_release(hsrv);
+                win32_com_release(hrtv);
+                win32_com_release(htex);
+                win32_com_release(ssrv);
+                win32_com_release(srtv);
+                win32_com_release(stex);
+                return false;
+            };
+            win32_com_release(blur.get_full_srv());
+            win32_com_release(blur.get_full_rtv());
+            win32_com_release(blur.get_full_tex());
+            win32_com_release(blur.get_half_srv());
+            win32_com_release(blur.get_half_rtv());
+            win32_com_release(blur.get_half_tex());
+            win32_com_release(blur.get_scene_srv());
+            win32_com_release(blur.get_scene_rtv());
+            win32_com_release(blur.get_scene_tex());
+            blur.set_scene_tex(stex);
+            blur.set_scene_rtv(srtv);
+            blur.set_scene_srv(ssrv);
+            blur.set_half_tex(htex);
+            blur.set_half_rtv(hrtv);
+            blur.set_half_srv(hsrv);
+            blur.set_full_tex(ftex);
+            blur.set_full_rtv(frtv);
+            blur.set_full_srv(fsrv);
+            blur.set_width(req_w);
+            blur.set_height(req_h);
+        }
+        true
+    }
+}
+
+/// Runs the in-order Dual-Kawase downsample + upsample blur passes on D3D11 from `blur.scene_srv` into `blur.full_rtv`, strictly clamped to `blur_prim.clip_rect`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Live `ID3D11DeviceContext*`.
+/// - `&Win32D3d11BlurPipeline` - Active D3D11 blur pipeline.
+/// - `&GpuPrimitiveInstance` - Target `BackdropBlur` primitive supplying physical radius and clip bounds.
+/// - `(*mut c_void, *mut c_void, *mut c_void)` - `(opaque_blend, raster_state, sampler_state)` COM pointers.
+/// - `(u32, u32)` - Active viewport `(width, height)` in physical pixels.
+unsafe fn win32_d3d11_run_blur_pass(
+    context: *mut c_void,
+    blur: &Win32D3d11BlurPipeline,
+    blur_prim: &GpuPrimitiveInstance,
+    state_handles: (*mut c_void, *mut c_void, *mut c_void),
+    dims: (u32, u32),
+) {
+    let (opaque_blend, raster_state, sampler_state): (*mut c_void, *mut c_void, *mut c_void) =
+        state_handles;
+    let (vw, vh): (u32, u32) = dims;
+    let half_w: u32 = (vw / 2).max(1);
+    let half_h: u32 = (vh / 2).max(1);
+    let blur_offset: f32 = blur_prim.backdrop_blur_offset();
+    let clip_uv: [f32; 4] =
+        blur_prim.backdrop_blur_clip_uv((vw as f32, vh as f32), [0.0, 0.0], false);
+    // SAFETY: Executes validated D3D11 fullscreen passes with explicit SRV/RTV unbinding to avoid hazards.
+    unsafe {
+        let om_set_rt: Win32D3d11OmSetRenderTargetsVtableFn =
+            transmute(win32_com_vtable_slot(context, 33));
+        let om_set_blend: Win32D3d11OmSetBlendStateVtableFn =
+            transmute(win32_com_vtable_slot(context, 35));
+        let rs_set_state: Win32D3d11RsSetRasterizerStateVtableFn =
+            transmute(win32_com_vtable_slot(context, 43));
+        let rs_set_vp: Win32D3d11RsSetViewportsVtableFn =
+            transmute(win32_com_vtable_slot(context, 44));
+        let rs_set_scissor: Win32D3d11RsSetScissorRectsVtableFn =
+            transmute(win32_com_vtable_slot(context, 45));
+        let update_subresource: Win32D3d11UpdateSubresourceVtableFn =
+            transmute(win32_com_vtable_slot(context, 48));
+        let ia_set_topo: Win32D3d11IaSetPrimitiveTopologyVtableFn =
+            transmute(win32_com_vtable_slot(context, 24));
+        let vs_set_shader: Win32D3d11SetStageShaderVtableFn =
+            transmute(win32_com_vtable_slot(context, 11));
+        let ps_set_shader: Win32D3d11SetStageShaderVtableFn =
+            transmute(win32_com_vtable_slot(context, 9));
+        let ps_set_cb: Win32D3d11SetStageBindingsVtableFn =
+            transmute(win32_com_vtable_slot(context, 16));
+        let ps_set_srvs: Win32D3d11SetStageBindingsVtableFn =
+            transmute(win32_com_vtable_slot(context, 8));
+        let ps_set_samplers: Win32D3d11SetStageBindingsVtableFn =
+            transmute(win32_com_vtable_slot(context, 10));
+        let draw_fn: Win32D3d11ContextDrawVtableFn = transmute(win32_com_vtable_slot(context, 13));
+        let null_srvs: [*mut c_void; 5] = [null_mut(); 5];
+        ps_set_srvs(context, 0, 5, null_srvs.as_ptr());
+        let blend_factor: [f32; 4] = [0.0; 4];
+        om_set_blend(context, opaque_blend, &blend_factor, u32::MAX);
+        rs_set_state(context, raster_state);
+        ia_set_topo(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        vs_set_shader(context, blur.get_blur_vs() as *mut c_void, null(), 0);
+        let cb_arr: [*mut c_void; 1] = [blur.get_blur_cb() as *mut c_void];
+        ps_set_cb(context, 0, 1, cb_arr.as_ptr());
+        let samplers: [*mut c_void; 1] = [sampler_state];
+        ps_set_samplers(context, 0, 1, samplers.as_ptr());
+        let half_rtvs: [*mut c_void; 1] = [blur.get_half_rtv() as *mut c_void];
+        om_set_rt(context, 1, half_rtvs.as_ptr(), null_mut());
+        let half_vp: D3d11Viewport = D3d11Viewport {
+            top_left_x: 0.0,
+            top_left_y: 0.0,
+            width: half_w as f32,
+            height: half_h as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        };
+        let half_sc: Win32Rect = Win32Rect {
+            left: 0,
+            top: 0,
+            right: half_w as i32,
+            bottom: half_h as i32,
+        };
+        rs_set_vp(context, 1, &half_vp);
+        rs_set_scissor(context, 1, &half_sc);
+        ps_set_shader(context, blur.get_blur_down_ps() as *mut c_void, null(), 0);
+        let down_uni: GpuBlurUniforms = GpuBlurUniforms {
+            texel_size: [1.0 / (vw.max(1) as f32), 1.0 / (vh.max(1) as f32)],
+            blur_offset,
+            pass_mode: GPU_BLUR_PASS_MODE_DOWN,
+            clip_uv,
+        };
+        update_subresource(
+            context,
+            blur.get_blur_cb() as *mut c_void,
+            0,
+            null(),
+            (&down_uni as *const GpuBlurUniforms).cast::<c_void>(),
+            0,
+            0,
+        );
+        let scene_srvs: [*mut c_void; 1] = [blur.get_scene_srv() as *mut c_void];
+        ps_set_srvs(context, 0, 1, scene_srvs.as_ptr());
+        draw_fn(context, 3, 0);
+        let null_one: [*mut c_void; 1] = [null_mut()];
+        ps_set_srvs(context, 0, 1, null_one.as_ptr());
+        let full_rtvs: [*mut c_void; 1] = [blur.get_full_rtv() as *mut c_void];
+        om_set_rt(context, 1, full_rtvs.as_ptr(), null_mut());
+        let full_vp: D3d11Viewport = D3d11Viewport {
+            top_left_x: 0.0,
+            top_left_y: 0.0,
+            width: vw as f32,
+            height: vh as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        };
+        let full_sc: Win32Rect = Win32Rect {
+            left: 0,
+            top: 0,
+            right: vw as i32,
+            bottom: vh as i32,
+        };
+        rs_set_vp(context, 1, &full_vp);
+        rs_set_scissor(context, 1, &full_sc);
+        ps_set_shader(context, blur.get_blur_up_ps() as *mut c_void, null(), 0);
+        let up_uni: GpuBlurUniforms = GpuBlurUniforms {
+            texel_size: [1.0 / (half_w as f32), 1.0 / (half_h as f32)],
+            blur_offset,
+            pass_mode: GPU_BLUR_PASS_MODE_UP,
+            clip_uv,
+        };
+        update_subresource(
+            context,
+            blur.get_blur_cb() as *mut c_void,
+            0,
+            null(),
+            (&up_uni as *const GpuBlurUniforms).cast::<c_void>(),
+            0,
+            0,
+        );
+        let half_srvs: [*mut c_void; 1] = [blur.get_half_srv() as *mut c_void];
+        ps_set_srvs(context, 0, 1, half_srvs.as_ptr());
+        draw_fn(context, 3, 0);
+        ps_set_srvs(context, 0, 1, null_one.as_ptr());
+    }
+}
+
+/// Copies the composited offscreen `blur.scene_srv` onto the swapchain `backbuffer_rtv` via opaque 1:1 fullscreen blit.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Live `ID3D11DeviceContext*`.
+/// - `&Win32D3d11BlurPipeline` - Active D3D11 blur pipeline owning `scene_srv`.
+/// - `*mut c_void` - Swapchain backbuffer `ID3D11RenderTargetView*`.
+/// - `(*mut c_void, *mut c_void, *mut c_void)` - `(opaque_blend, raster_state, sampler_state)` COM pointers.
+/// - `(u32, u32)` - Active viewport `(width, height)` in physical pixels.
+unsafe fn win32_d3d11_copy_blur_scene_to_backbuffer(
+    context: *mut c_void,
+    blur: &Win32D3d11BlurPipeline,
+    backbuffer_rtv: *mut c_void,
+    state_handles: (*mut c_void, *mut c_void, *mut c_void),
+    dims: (u32, u32),
+) {
+    let (opaque_blend, raster_state, sampler_state): (*mut c_void, *mut c_void, *mut c_void) =
+        state_handles;
+    let (vw, vh): (u32, u32) = dims;
+    // SAFETY: Blits `blur.scene_srv` into `backbuffer_rtv` with opaque blend and full-frame scissor.
+    unsafe {
+        let om_set_rt: Win32D3d11OmSetRenderTargetsVtableFn =
+            transmute(win32_com_vtable_slot(context, 33));
+        let om_set_blend: Win32D3d11OmSetBlendStateVtableFn =
+            transmute(win32_com_vtable_slot(context, 35));
+        let rs_set_state: Win32D3d11RsSetRasterizerStateVtableFn =
+            transmute(win32_com_vtable_slot(context, 43));
+        let rs_set_vp: Win32D3d11RsSetViewportsVtableFn =
+            transmute(win32_com_vtable_slot(context, 44));
+        let rs_set_scissor: Win32D3d11RsSetScissorRectsVtableFn =
+            transmute(win32_com_vtable_slot(context, 45));
+        let update_subresource: Win32D3d11UpdateSubresourceVtableFn =
+            transmute(win32_com_vtable_slot(context, 48));
+        let ia_set_topo: Win32D3d11IaSetPrimitiveTopologyVtableFn =
+            transmute(win32_com_vtable_slot(context, 24));
+        let vs_set_shader: Win32D3d11SetStageShaderVtableFn =
+            transmute(win32_com_vtable_slot(context, 11));
+        let ps_set_shader: Win32D3d11SetStageShaderVtableFn =
+            transmute(win32_com_vtable_slot(context, 9));
+        let ps_set_cb: Win32D3d11SetStageBindingsVtableFn =
+            transmute(win32_com_vtable_slot(context, 16));
+        let ps_set_srvs: Win32D3d11SetStageBindingsVtableFn =
+            transmute(win32_com_vtable_slot(context, 8));
+        let ps_set_samplers: Win32D3d11SetStageBindingsVtableFn =
+            transmute(win32_com_vtable_slot(context, 10));
+        let draw_fn: Win32D3d11ContextDrawVtableFn = transmute(win32_com_vtable_slot(context, 13));
+        let null_srvs: [*mut c_void; 5] = [null_mut(); 5];
+        ps_set_srvs(context, 0, 5, null_srvs.as_ptr());
+        let rtvs: [*mut c_void; 1] = [backbuffer_rtv];
+        om_set_rt(context, 1, rtvs.as_ptr(), null_mut());
+        let blend_factor: [f32; 4] = [0.0; 4];
+        om_set_blend(context, opaque_blend, &blend_factor, u32::MAX);
+        rs_set_state(context, raster_state);
+        ia_set_topo(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        let full_vp: D3d11Viewport = D3d11Viewport {
+            top_left_x: 0.0,
+            top_left_y: 0.0,
+            width: vw as f32,
+            height: vh as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        };
+        let full_sc: Win32Rect = Win32Rect {
+            left: 0,
+            top: 0,
+            right: vw as i32,
+            bottom: vh as i32,
+        };
+        rs_set_vp(context, 1, &full_vp);
+        rs_set_scissor(context, 1, &full_sc);
+        vs_set_shader(context, blur.get_blur_vs() as *mut c_void, null(), 0);
+        ps_set_shader(context, blur.get_blur_up_ps() as *mut c_void, null(), 0);
+        let copy_uni: GpuBlurUniforms = GpuBlurUniforms {
+            texel_size: [1.0 / (vw.max(1) as f32), 1.0 / (vh.max(1) as f32)],
+            blur_offset: 0.0,
+            pass_mode: GPU_BLUR_PASS_MODE_COPY,
+            clip_uv: [0.0; 4],
+        };
+        update_subresource(
+            context,
+            blur.get_blur_cb() as *mut c_void,
+            0,
+            null(),
+            (&copy_uni as *const GpuBlurUniforms).cast::<c_void>(),
+            0,
+            0,
+        );
+        let cb_arr: [*mut c_void; 1] = [blur.get_blur_cb() as *mut c_void];
+        ps_set_cb(context, 0, 1, cb_arr.as_ptr());
+        let samplers: [*mut c_void; 1] = [sampler_state];
+        ps_set_samplers(context, 0, 1, samplers.as_ptr());
+        let scene_srvs: [*mut c_void; 1] = [blur.get_scene_srv() as *mut c_void];
+        ps_set_srvs(context, 0, 1, scene_srvs.as_ptr());
+        draw_fn(context, 3, 0);
+        let null_one: [*mut c_void; 1] = [null_mut()];
+        ps_set_srvs(context, 0, 1, null_one.as_ptr());
     }
 }
 
@@ -4218,7 +4797,7 @@ pub(crate) fn win32_d3d11_present_submission(
         } else {
             swapchain.get_external_srv()
         };
-        let (prim_count, range_count): (usize, usize) = {
+        let (prim_count, range_count, frame_has_blur): (usize, usize, bool) = {
             let Win32D3d11SwapChain {
                 scratch_prims,
                 scratch_ranges,
@@ -4226,14 +4805,16 @@ pub(crate) fn win32_d3d11_present_submission(
             } = swapchain;
             scratch_prims.clear();
             scratch_ranges.clear();
+            let mut has_any_blur: bool = false;
             for batch in submission.get_batches().iter() {
                 let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
-                let only_blur: bool = prims.iter().all(|prim_item: &GpuPrimitiveInstance| {
-                    prim_item.prim_kind() == PrimKind::BackdropBlur
-                });
-                if prims.is_empty() || only_blur {
+                if prims.is_empty() {
                     continue;
                 }
+                let has_blur: bool = prims.iter().any(|prim_item: &GpuPrimitiveInstance| {
+                    prim_item.prim_kind() == PrimKind::BackdropBlur
+                });
+                has_any_blur |= has_blur;
                 let base: u32 = scratch_prims.len() as u32;
                 scratch_prims.extend_from_slice(prims);
                 scratch_ranges.push((
@@ -4241,9 +4822,10 @@ pub(crate) fn win32_d3d11_present_submission(
                     prims.len() as u32,
                     batch.get_scissor(),
                     batch.get_scroll_offset(),
+                    has_blur,
                 ));
             }
-            (scratch_prims.len(), scratch_ranges.len())
+            (scratch_prims.len(), scratch_ranges.len(), has_any_blur)
         };
         if prim_count > 0 && win32_d3d11_ensure_instance_buffer(swapchain, prim_count) {
             let byte_len: usize = prim_count.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
@@ -4258,15 +4840,31 @@ pub(crate) fn win32_d3d11_present_submission(
                 byte_len,
             );
         }
-        let rtv_ptr: *mut c_void = swapchain.get_rtv() as *mut c_void;
-        let rtvs: [*mut c_void; 1] = [rtv_ptr];
+        let d3d_compile: usize = win32_d3d11_syms().get_d3d_compile();
+        let use_blur_rt: bool = if frame_has_blur {
+            let Win32D3d11SwapChain { blur, .. } = swapchain;
+            win32_d3d11_ensure_blur_pipeline(device, d3d_compile, blur, vw, vh)
+        } else {
+            false
+        };
+        let backbuffer_rtv: *mut c_void = swapchain.get_rtv() as *mut c_void;
+        let active_rtv: *mut c_void = if use_blur_rt {
+            let Win32D3d11SwapChain { blur, .. } = swapchain;
+            blur.as_ref()
+                .map_or(backbuffer_rtv, |pipe: &Win32D3d11BlurPipeline| {
+                    pipe.get_scene_rtv() as *mut c_void
+                })
+        } else {
+            backbuffer_rtv
+        };
+        let rtvs: [*mut c_void; 1] = [active_rtv];
         let om_set_rt: Win32D3d11OmSetRenderTargetsVtableFn =
             transmute(win32_com_vtable_slot(context, 33));
         om_set_rt(context, 1, rtvs.as_ptr(), null_mut());
         let clear_color: [f32; 4] = submission.get_clear_color().to_f32_array();
         let clear_rtv: Win32D3d11ClearRenderTargetViewVtableFn =
             transmute(win32_com_vtable_slot(context, 50));
-        clear_rtv(context, rtv_ptr, &clear_color);
+        clear_rtv(context, active_rtv, &clear_color);
         if prim_count > 0 && swapchain.get_instance_srv() != 0 {
             let vp: D3d11Viewport = D3d11Viewport {
                 top_left_x: 0.0,
@@ -4278,72 +4876,120 @@ pub(crate) fn win32_d3d11_present_submission(
             };
             let rs_set_vp: Win32D3d11RsSetViewportsVtableFn =
                 transmute(win32_com_vtable_slot(context, 44));
-            rs_set_vp(context, 1, &vp);
             let rs_set_state: Win32D3d11RsSetRasterizerStateVtableFn =
                 transmute(win32_com_vtable_slot(context, 43));
-            rs_set_state(context, swapchain.get_rasterizer_state() as *mut c_void);
             let blend_factor: [f32; 4] = [0.0; 4];
             let om_set_blend: Win32D3d11OmSetBlendStateVtableFn =
                 transmute(win32_com_vtable_slot(context, 35));
-            om_set_blend(
-                context,
-                swapchain.get_blend_state() as *mut c_void,
-                &blend_factor,
-                u32::MAX,
-            );
             let ia_set_topo: Win32D3d11IaSetPrimitiveTopologyVtableFn =
                 transmute(win32_com_vtable_slot(context, 24));
-            ia_set_topo(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             let vs_set_shader: Win32D3d11SetStageShaderVtableFn =
                 transmute(win32_com_vtable_slot(context, 11));
-            vs_set_shader(
-                context,
-                swapchain.get_vertex_shader() as *mut c_void,
-                null(),
-                0,
-            );
             let ps_set_shader: Win32D3d11SetStageShaderVtableFn =
                 transmute(win32_com_vtable_slot(context, 9));
-            ps_set_shader(
-                context,
-                swapchain.get_pixel_shader() as *mut c_void,
-                null(),
-                0,
-            );
-            let cbs: [*mut c_void; 1] = [swapchain.get_constant_buffer() as *mut c_void];
             let vs_set_cb: Win32D3d11SetStageBindingsVtableFn =
                 transmute(win32_com_vtable_slot(context, 7));
-            vs_set_cb(context, 0, 1, cbs.as_ptr());
-            let vs_srvs: [*mut c_void; 1] = [swapchain.get_instance_srv() as *mut c_void];
             let vs_set_srvs: Win32D3d11SetStageBindingsVtableFn =
                 transmute(win32_com_vtable_slot(context, 25));
-            vs_set_srvs(context, 0, 1, vs_srvs.as_ptr());
-            let ps_srvs: [*mut c_void; 4] = [
-                swapchain.get_glyph_r8_srv() as *mut c_void,
-                swapchain.get_glyph_rgba8_srv() as *mut c_void,
-                swapchain.get_image_srv() as *mut c_void,
-                active_ext_srv as *mut c_void,
-            ];
             let ps_set_srvs: Win32D3d11SetStageBindingsVtableFn =
                 transmute(win32_com_vtable_slot(context, 8));
-            ps_set_srvs(context, 1, 4, ps_srvs.as_ptr());
-            let samplers: [*mut c_void; 1] = [swapchain.get_sampler_state() as *mut c_void];
             let ps_set_samplers: Win32D3d11SetStageBindingsVtableFn =
                 transmute(win32_com_vtable_slot(context, 10));
-            ps_set_samplers(context, 0, 1, samplers.as_ptr());
             let update_subresource: Win32D3d11UpdateSubresourceVtableFn =
                 transmute(win32_com_vtable_slot(context, 48));
             let rs_set_scissor: Win32D3d11RsSetScissorRectsVtableFn =
                 transmute(win32_com_vtable_slot(context, 45));
             let draw_instanced: Win32D3d11ContextDrawInstancedVtableFn =
                 transmute(win32_com_vtable_slot(context, 21));
+            let ui_vs: *mut c_void = swapchain.get_vertex_shader() as *mut c_void;
+            let ui_ps: *mut c_void = swapchain.get_pixel_shader() as *mut c_void;
             let cb_ptr: *mut c_void = swapchain.get_constant_buffer() as *mut c_void;
-            let Win32D3d11SwapChain { scratch_ranges, .. } = swapchain;
-            for &(base, count, scissor_rect, scroll) in scratch_ranges.iter() {
+            let inst_srv: *mut c_void = swapchain.get_instance_srv() as *mut c_void;
+            let alpha_blend: *mut c_void = swapchain.get_blend_state() as *mut c_void;
+            let opaque_blend: *mut c_void = swapchain.get_opaque_blend_state() as *mut c_void;
+            let raster_state: *mut c_void = swapchain.get_rasterizer_state() as *mut c_void;
+            let sampler_state: *mut c_void = swapchain.get_sampler_state() as *mut c_void;
+            let glyph_r8_srv: *mut c_void = swapchain.get_glyph_r8_srv() as *mut c_void;
+            let glyph_rgba8_srv: *mut c_void = swapchain.get_glyph_rgba8_srv() as *mut c_void;
+            let image_srv: *mut c_void = swapchain.get_image_srv() as *mut c_void;
+            let cbs: [*mut c_void; 1] = [cb_ptr];
+            let vs_srvs: [*mut c_void; 1] = [inst_srv];
+            let samplers: [*mut c_void; 1] = [sampler_state];
+            let ps_srvs: [*mut c_void; 4] = [
+                glyph_r8_srv,
+                glyph_rgba8_srv,
+                image_srv,
+                active_ext_srv as *mut c_void,
+            ];
+            rs_set_vp(context, 1, &vp);
+            rs_set_state(context, raster_state);
+            om_set_blend(context, alpha_blend, &blend_factor, u32::MAX);
+            ia_set_topo(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            vs_set_shader(context, ui_vs, null(), 0);
+            ps_set_shader(context, ui_ps, null(), 0);
+            vs_set_cb(context, 0, 1, cbs.as_ptr());
+            vs_set_srvs(context, 0, 1, vs_srvs.as_ptr());
+            ps_set_srvs(context, 1, 4, ps_srvs.as_ptr());
+            ps_set_samplers(context, 0, 1, samplers.as_ptr());
+            let Win32D3d11SwapChain {
+                blur,
+                scratch_prims,
+                scratch_ranges,
+                ..
+            } = swapchain;
+            for &(base, count, scissor_rect, scroll, has_blur) in scratch_ranges.iter() {
                 if count == 0 || (base as usize) >= prim_count {
                     continue;
                 }
+                if scissor_rect.get_width() <= 0.0 || scissor_rect.get_height() <= 0.0 {
+                    continue;
+                }
+                let sx: i32 = (scissor_rect.get_x().max(0.0).floor() as u32).min(vw) as i32;
+                let sy: i32 = (scissor_rect.get_y().max(0.0).floor() as u32).min(vh) as i32;
+                let sr: i32 = (scissor_rect.right().max(0.0).ceil() as u32).min(vw) as i32;
+                let sb: i32 = (scissor_rect.bottom().max(0.0).ceil() as u32).min(vh) as i32;
+                if sr <= sx || sb <= sy {
+                    continue;
+                }
                 let draw_count: u32 = count.min((prim_count as u32).saturating_sub(base));
+                let range_start: usize = base as usize;
+                let range_end: usize = range_start.saturating_add(draw_count as usize);
+                let mut did_blur: bool = false;
+                if has_blur
+                    && use_blur_rt
+                    && let Some(blur_pipe) = blur.as_ref()
+                    && let Some(blur_prim) = scratch_prims[range_start..range_end].iter().find(
+                        |prim_item: &&GpuPrimitiveInstance| {
+                            prim_item.prim_kind() == PrimKind::BackdropBlur
+                        },
+                    )
+                {
+                    win32_d3d11_run_blur_pass(
+                        context,
+                        blur_pipe,
+                        blur_prim,
+                        (opaque_blend, raster_state, sampler_state),
+                        (vw, vh),
+                    );
+                    om_set_rt(context, 1, rtvs.as_ptr(), null_mut());
+                    rs_set_vp(context, 1, &vp);
+                    rs_set_state(context, raster_state);
+                    om_set_blend(context, alpha_blend, &blend_factor, u32::MAX);
+                    ia_set_topo(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                    vs_set_shader(context, ui_vs, null(), 0);
+                    ps_set_shader(context, ui_ps, null(), 0);
+                    vs_set_cb(context, 0, 1, cbs.as_ptr());
+                    vs_set_srvs(context, 0, 1, vs_srvs.as_ptr());
+                    let blur_ps_srvs: [*mut c_void; 4] = [
+                        glyph_r8_srv,
+                        glyph_rgba8_srv,
+                        image_srv,
+                        blur_pipe.get_full_srv() as *mut c_void,
+                    ];
+                    ps_set_srvs(context, 1, 4, blur_ps_srvs.as_ptr());
+                    ps_set_samplers(context, 0, 1, samplers.as_ptr());
+                    did_blur = true;
+                }
                 let uniforms: D3d11LayerUniforms = D3d11LayerUniforms {
                     viewport_size: [vw as f32, vh as f32],
                     scroll_offset: scroll,
@@ -4357,25 +5003,36 @@ pub(crate) fn win32_d3d11_present_submission(
                     0,
                     0,
                 );
-                let sx_u: u32 = scissor_rect.get_x().max(0.0).floor() as u32;
-                let sy_u: u32 = scissor_rect.get_y().max(0.0).floor() as u32;
-                let sw_u: u32 = scissor_rect.get_width().max(1.0).ceil() as u32;
-                let sh_u: u32 = scissor_rect.get_height().max(1.0).ceil() as u32;
-                let sx: i32 = sx_u.min(vw) as i32;
-                let sy: i32 = sy_u.min(vh) as i32;
-                let sr: i32 = sx_u.saturating_add(sw_u).min(vw) as i32;
-                let sb: i32 = sy_u.saturating_add(sh_u).min(vh) as i32;
                 let scissor: Win32Rect = Win32Rect {
                     left: sx,
                     top: sy,
-                    right: sr.max(sx),
-                    bottom: sb.max(sy),
+                    right: sr,
+                    bottom: sb,
                 };
                 rs_set_scissor(context, 1, &scissor);
                 draw_instanced(context, 6, draw_count, 0, base);
+                if did_blur {
+                    let ext_srv_arr: [*mut c_void; 1] = [active_ext_srv as *mut c_void];
+                    ps_set_srvs(context, 4, 1, ext_srv_arr.as_ptr());
+                }
             }
             let null_t4: [*mut c_void; 1] = [null_mut()];
             ps_set_srvs(context, 4, 1, null_t4.as_ptr());
+        }
+        if use_blur_rt {
+            let opaque_blend: *mut c_void = swapchain.get_opaque_blend_state() as *mut c_void;
+            let raster_state: *mut c_void = swapchain.get_rasterizer_state() as *mut c_void;
+            let sampler_state: *mut c_void = swapchain.get_sampler_state() as *mut c_void;
+            let Win32D3d11SwapChain { blur, .. } = swapchain;
+            if let Some(blur_pipe) = blur.as_ref() {
+                win32_d3d11_copy_blur_scene_to_backbuffer(
+                    context,
+                    blur_pipe,
+                    backbuffer_rtv,
+                    (opaque_blend, raster_state, sampler_state),
+                    (vw, vh),
+                );
+            }
         }
         let present_fn: Win32DxgiSwapChainPresentVtableFn = transmute(win32_com_vtable_slot(sc, 8));
         let pflags: u32 = swapchain.get_present_flags();

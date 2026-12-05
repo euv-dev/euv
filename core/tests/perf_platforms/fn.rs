@@ -208,7 +208,9 @@ fn windows_and_linux_native_gpu_and_idle_sleep_contracts() {
 
 #[test]
 fn qa_round1_static_idle_with_fps_hud_enters_true_zero_render_sleep() {
+    let _guard: MutexGuard<'static, ()> = super::super::idle_settle::r#fn::lock_idle_settle_tests();
     reset_reactive_runtime();
+    let _: bool = take_frame_needed();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(640, 400).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -245,25 +247,38 @@ fn qa_round1_static_idle_with_fps_hud_enters_true_zero_render_sleep() {
             shaded_any = true;
         }
         initial_steps += 1;
-        if !app.has_pending_work() || initial_steps >= 8 {
+        let _: bool = take_frame_needed();
+        if !app.has_dirty_scene()
+            && !app.has_active_animations()
+            && !app.has_active_scroll_motion()
+            && !app.get_idle_badge_paint_pending()
+        {
+            break;
+        }
+        if initial_steps >= 8 {
             break;
         }
     }
     assert!(shaded_any);
-    assert!(!app.has_pending_work());
+    assert!(!app.has_dirty_scene());
     assert!(initial_steps <= 3);
     thread::sleep(Duration::from_millis(420));
     let mut idle_settle_steps: usize = 0;
     loop {
         let _: FrameStats = app.step_frame().expect("idle settle frame");
         idle_settle_steps += 1;
-        if !app.has_pending_work() || idle_settle_steps >= 8 {
+        let _: bool = take_frame_needed();
+        if !app.has_dirty_scene() && !app.get_idle_badge_paint_pending() {
+            break;
+        }
+        if idle_settle_steps >= 8 {
             break;
         }
     }
-    assert!(!app.has_pending_work());
+    assert!(!app.has_dirty_scene());
     assert!(idle_settle_steps <= 2);
     for _ in 0..10usize {
+        let _: bool = take_frame_needed();
         let stats: FrameStats = app.step_frame().expect("steady idle frame");
         assert_eq!(stats.get_pixels_shaded(), 0);
         assert_eq!(
@@ -271,7 +286,9 @@ fn qa_round1_static_idle_with_fps_hud_enters_true_zero_render_sleep() {
             FrameSubmitOutcome::SkippedNoDamage
         );
         assert!(app.is_idle());
-        assert!(!app.has_pending_work());
+        assert!(!app.has_dirty_scene());
+        assert!(!app.has_active_animations());
+        assert!(!app.has_active_scroll_motion());
     }
     assert!(app.last_frame_telemetry().get_is_idle());
 }
@@ -354,7 +371,9 @@ fn qa_round1_incremental_glyph_and_image_atlas_submission_dirty_tracking() {
 
 #[test]
 fn static_scene_idle_settle_timer_paints_idle_badge_then_parks_at_zero_work() {
+    let _guard: MutexGuard<'static, ()> = super::super::idle_settle::r#fn::lock_idle_settle_tests();
     reset_reactive_runtime();
+    let _: bool = take_frame_needed();
     let mut win_cfg: WindowConfig = WindowConfig::default();
     win_cfg
         .set_size(320, 200)
@@ -384,13 +403,22 @@ fn static_scene_idle_settle_timer_paints_idle_badge_then_parks_at_zero_work() {
     loop {
         let _: FrameStats = app.step_frame().expect("boot frame");
         boot_steps += 1;
-        if !app.has_pending_work() || boot_steps >= 6 {
+        let _: bool = take_frame_needed();
+        if !app.has_dirty_scene()
+            && !app.has_active_animations()
+            && !app.has_active_scroll_motion()
+            && !app.get_idle_badge_paint_pending()
+        {
+            break;
+        }
+        if boot_steps >= 6 {
             break;
         }
     }
     assert!(boot_steps <= 3);
     assert!(!app.is_idle());
-    assert!(!app.has_pending_work());
+    assert!(!app.has_dirty_scene());
+    assert!(!app.get_idle_badge_paint_pending());
     let settle_delay: Option<u64> = app.idle_settle_delay_ms();
     assert!(settle_delay.is_some());
     assert!(app.transition_to_idle_if_settled());
@@ -398,7 +426,11 @@ fn static_scene_idle_settle_timer_paints_idle_badge_then_parks_at_zero_work() {
     let idle_stats: FrameStats = app.step_frame().expect("idle badge paint frame");
     assert!(idle_stats.get_pixels_shaded() > 0);
     assert!(app.is_idle());
-    assert!(!app.has_pending_work());
+    let _: bool = take_frame_needed();
+    assert!(!app.has_dirty_scene());
+    assert!(!app.has_active_animations());
+    assert!(!app.has_active_scroll_motion());
+    assert!(!app.get_idle_badge_paint_pending());
     assert!(app.idle_settle_delay_ms().is_none());
     let badge_id: NodeId = badge_cell.get();
     let badge_text: String = app.get_scene().with_read(

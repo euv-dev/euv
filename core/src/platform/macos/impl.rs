@@ -717,7 +717,7 @@ impl WindowController for MacOsPlatform {
                     && MACOS_PRIMARY_CONTENT_VIEW.load(Ordering::Acquire) as usize
                         == record.get_ns_view()
                 {
-                    let _: bool = macos_webview_close();
+                    let _: bool = macos_webview_destroy();
                     MACOS_PRIMARY_CONTENT_VIEW.store(null_mut(), Ordering::Release);
                 }
                 if record.get_ns_window() != 0 {

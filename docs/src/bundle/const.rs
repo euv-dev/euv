@@ -155,6 +155,16 @@ pub fn euv_docs_tick(dt_secs: f32) -> u64 {
 pub fn euv_docs_needs_frame() -> bool {
     euv_docs::wasm_docs_needs_frame()
 }
+
+#[wasm_bindgen]
+pub fn euv_docs_idle_settle_delay_ms() -> i32 {
+    euv_docs::wasm_docs_idle_settle_delay_ms()
+}
+
+#[wasm_bindgen]
+pub fn euv_docs_transition_to_idle_if_settled() -> bool {
+    euv_docs::wasm_docs_transition_to_idle_if_settled()
+}
 "#;
 pub(crate) const BUNDLE_HTML_HEAD_MID: &str = "\">\n<head>\n<meta charset=\"utf-8\"/>\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"/>\n<meta name=\"description\" content=\"";
 pub(crate) const BUNDLE_HTML_DESC_END: &str = "\"/>\n<link rel=\"icon\" type=\"image/png\" href=\"";
@@ -164,7 +174,8 @@ pub(crate) const BUNDLE_HTML_STYLE_AND_BODY: &str = "</title>\n<style>:root{--eu
 pub(crate) const BUNDLE_HTML_LOGO_END: &str = "\" width=\"42\" height=\"42\" alt=\"\" decoding=\"sync\"/></div><div class=\"euv-wl-title\" id=\"euv-wasm-title\">";
 pub(crate) const BUNDLE_HTML_LOADER_END: &str = "</div><div class=\"euv-wl-track\"><div class=\"euv-wl-bar\" id=\"euv-wasm-bar\"></div></div><div class=\"euv-wl-meta\"><span id=\"euv-wasm-status\">Downloading WebAssembly…</span><span id=\"euv-wasm-pct\">0%</span></div><div class=\"euv-wl-err\" id=\"euv-wasm-err\"><span class=\"euv-wl-err-msg\" id=\"euv-wasm-err-msg\"></span><button type=\"button\" class=\"euv-wl-retry\" id=\"euv-wasm-retry\">Retry</button></div></div></div>\n<script type=\"module\">\n";
 pub(crate) const BUNDLE_HTML_BOOT_PREFIX: &str = "\nconst __euvWasmUrl='./pkg/";
-pub(crate) const BUNDLE_HTML_BOOT_SUFFIX: &str = r#"';
+pub(crate) const BUNDLE_HTML_BOOT_BYTES_PREFIX: &str = "';\nconst __euvWasmBytes=";
+pub(crate) const BUNDLE_HTML_BOOT_SUFFIX: &str = r#";
 const __euvLoader=document.getElementById('euv-wasm-loader');
 const __euvBar=document.getElementById('euv-wasm-bar');
 const __euvStatus=document.getElementById('euv-wasm-status');
@@ -172,23 +183,28 @@ const __euvPct=document.getElementById('euv-wasm-pct');
 const __euvErr=document.getElementById('euv-wasm-err');
 const __euvErrMsg=document.getElementById('euv-wasm-err-msg');
 const __euvRetry=document.getElementById('euv-wasm-retry');
-const __euvFmtMb=(b)=>(b/1048576).toFixed(1)+' MB';
+const __euvFmtMb=(b)=>(b/1048576).toFixed(2)+' MB';
 const __euvSetProg=(p,msg)=>{const c=Math.max(0,Math.min(100,Math.round(p)));if(__euvBar)__euvBar.style.width=c+'%';if(__euvPct)__euvPct.textContent=c+'%';if(__euvStatus&&msg)__euvStatus.textContent=msg;};
 async function __euvFetchWasm(url){
 const resp=await fetch(url);
 if(!resp.ok)throw new Error('HTTP '+resp.status);
-const total=Number(resp.headers.get('content-length')||0);
-if(!resp.body||typeof resp.body.getReader!=='function'){__euvSetProg(50,'Downloading WebAssembly…');return new Uint8Array(await resp.arrayBuffer());}
+const enc=(resp.headers.get('content-encoding')||'').trim().toLowerCase();
+const headerLen=Number(resp.headers.get('content-length')||0);
+const compressed=!!enc&&enc!=='identity';
+const expectedTotal=__euvWasmBytes>0?((!compressed&&headerLen>=__euvWasmBytes)?headerLen:__euvWasmBytes):((!compressed&&headerLen>0)?headerLen:0);
+if(!resp.body||typeof resp.body.getReader!=='function'){__euvSetProg(50,'Downloading WebAssembly…');const buf=new Uint8Array(await resp.arrayBuffer());const finalTotal=Math.max(expectedTotal,buf.byteLength);if(finalTotal>0){__euvSetProg(90,__euvFmtMb(buf.byteLength)+' / '+__euvFmtMb(finalTotal));}return buf;}
 const reader=resp.body.getReader();
 const chunks=[];let loaded=0;
-for(;;){const r=await reader.read();if(r.done)break;chunks.push(r.value);loaded+=r.value.byteLength;if(total>0){__euvSetProg(Math.min(90,(loaded/total)*90),__euvFmtMb(loaded)+' / '+__euvFmtMb(total));}else{__euvSetProg(Math.min(85,85*(1-Math.exp(-loaded/3145728))),__euvFmtMb(loaded));}}
+for(;;){const r=await reader.read();if(r.done)break;chunks.push(r.value);loaded+=r.value.byteLength;const displayTotal=expectedTotal>0?Math.max(expectedTotal,loaded):0;if(displayTotal>0){__euvSetProg(Math.min(90,(loaded/displayTotal)*90),__euvFmtMb(loaded)+' / '+__euvFmtMb(displayTotal));}else{__euvSetProg(Math.min(85,85*(1-Math.exp(-loaded/3145728))),__euvFmtMb(loaded));}}
 const out=new Uint8Array(loaded);let off=0;
 for(const ch of chunks){out.set(ch,off);off+=ch.byteLength;}
+const finalTotal=Math.max(expectedTotal,loaded);
+if(finalTotal>0){__euvSetProg(90,__euvFmtMb(loaded)+' / '+__euvFmtMb(finalTotal));}
 return out;
 }
 async function __euvBoot(){
 if(__euvErr)__euvErr.style.display='none';
-__euvSetProg(0,'Downloading WebAssembly…');
+__euvSetProg(0,__euvWasmBytes>0?('0.00 MB / '+__euvFmtMb(__euvWasmBytes)):'Downloading WebAssembly…');
 try{
 if(typeof fetch==='function'&&typeof ReadableStream!=='undefined'){
 const bytes=await __euvFetchWasm(__euvWasmUrl);
@@ -201,10 +217,12 @@ await __wbg_init({ module_or_path: __euvWasmUrl });
 __euvSetProg(97,'Starting…');
 euv_docs_web_start();
 const cvs=document.querySelector('canvas');
-let obsPhysW=0,obsPhysH=0,lastDpr=0,lastPw=0,lastPh=0,cvsLeft=0,cvsTop=0,cvsCssW=0,cvsCssH=0,resizeDirty=false,rafId=0,inFrame=false,wakePending=false,prevTs=performance.now();
+let obsPhysW=0,obsPhysH=0,lastDpr=0,lastPw=0,lastPh=0,cvsLeft=0,cvsTop=0,cvsCssW=0,cvsCssH=0,resizeDirty=false,rafId=0,idleTimerId=0,inFrame=false,wakePending=false,prevTs=performance.now();
 let hasPendingMove=false,mvPid=0,mvTouch=false,mvX=0,mvY=0,mvPress=0;
 let hasPendingWheel=false,whX=0,whY=0,whDx=0,whDy=0;
-function wakeRaf(){if(document.hidden)return;if(inFrame){wakePending=true;return;}if(rafId)return;prevTs=performance.now();rafId=requestAnimationFrame(frame);}
+const clearIdleTimer=()=>{if(idleTimerId){clearTimeout(idleTimerId);idleTimerId=0;}};
+function scheduleIdleSettle(){clearIdleTimer();if(document.hidden||rafId||typeof euv_docs_idle_settle_delay_ms!=='function')return;const d=euv_docs_idle_settle_delay_ms();if(d===0){if(typeof euv_docs_transition_to_idle_if_settled==='function'&&euv_docs_transition_to_idle_if_settled()){wakeRaf();}}else if(d>0){idleTimerId=setTimeout(()=>{idleTimerId=0;if(document.hidden||rafId)return;if(typeof euv_docs_transition_to_idle_if_settled==='function'&&euv_docs_transition_to_idle_if_settled()){wakeRaf();}else{scheduleIdleSettle();}},d);}}
+function wakeRaf(){if(document.hidden)return;clearIdleTimer();if(inFrame){wakePending=true;return;}if(rafId)return;prevTs=performance.now();rafId=requestAnimationFrame(frame);}
 window.__euvDocsWake=wakeRaf;
 function updateCachedRect(entry){if(entry&&entry.contentRect&&entry.contentRect.width>=64&&entry.contentRect.height>=64){cvsCssW=entry.contentRect.width;cvsCssH=entry.contentRect.height;cvsLeft=0;cvsTop=0;return;}const vv=window.visualViewport;const vvScale=(vv&&typeof vv.scale==='number'&&vv.scale>0)?vv.scale:1;if(vv&&vvScale<=1.01&&vv.width>=64&&vv.height>=64){cvsCssW=vv.width;cvsCssH=vv.height;cvsLeft=0;cvsTop=0;}else{const de=document.documentElement;cvsCssW=(de&&de.clientWidth)||window.innerWidth||1200;cvsCssH=(de&&de.clientHeight)||window.innerHeight||800;cvsLeft=0;cvsTop=0;}}
 function applyPendingResize(){resizeDirty=false;const rawDpr=window.devicePixelRatio||1;const dpr=Math.max(0.25,Math.min(16,rawDpr));if(cvsCssW<64||cvsCssH<64){updateCachedRect(null);}const estW=Math.max(64,Math.round(cvsCssW*dpr));const estH=Math.max(64,Math.round(cvsCssH*dpr));const useObs=obsPhysW>=64&&obsPhysH>=64&&Math.abs(obsPhysW-estW)<=2&&Math.abs(obsPhysH-estH)<=2;const pw=useObs?obsPhysW:estW;const ph=useObs?obsPhysH:estH;if(pw!==lastPw||ph!==lastPh||Math.abs(dpr-lastDpr)>0.001){lastPw=pw;lastPh=ph;lastDpr=dpr;euv_docs_resize_physical(pw,ph,dpr);euv_docs_sync_safe_area();}}
@@ -214,7 +232,7 @@ applyPendingResize();
 window.addEventListener('resize',()=>{scheduleResize(null);});
 window.addEventListener('orientationchange',()=>{scheduleResize(null);});
 document.addEventListener('fullscreenchange',()=>{scheduleResize(null);});
-document.addEventListener('visibilitychange',()=>{if(document.hidden){if(rafId){cancelAnimationFrame(rafId);rafId=0;}}else{scheduleResize(null);}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){clearIdleTimer();if(rafId){cancelAnimationFrame(rafId);rafId=0;}}else{scheduleResize(null);}});
 if(window.visualViewport){window.visualViewport.addEventListener('resize',()=>{scheduleResize(null);});}
 if(typeof ResizeObserver==='function'){const target=cvs||document.documentElement;const ro=new ResizeObserver((entries)=>{if(entries&&entries.length>0){const e=entries[entries.length-1];const d=e.devicePixelContentBoxSize;if(d&&d.length>0){obsPhysW=Math.round(d[0].inlineSize||0);obsPhysH=Math.round(d[0].blockSize||0);}scheduleResize(e);}else{scheduleResize(null);}});window.__euvDocsRo=ro;try{ro.observe(target,{box:'device-pixel-content-box'});}catch(_){ro.observe(target);}}
 if(typeof matchMedia==='function'){const watchDpr=()=>{const q='(resolution: '+(window.devicePixelRatio||1)+'dppx)';const m=matchMedia(q);window.__euvDocsDprMql=m;const on=()=>{if(window.__euvDocsDprMql===m){window.__euvDocsDprMql=null;}scheduleResize(null);watchDpr();};if(m.addEventListener){m.addEventListener('change',on,{once:true});}else if(m.addListener){m.addListener(on);}};watchDpr();}
@@ -245,7 +263,7 @@ cvs.addEventListener('wheel',(ev)=>{ev.preventDefault();const mult=ev.deltaMode=
 window.addEventListener('keydown',(ev)=>{if(imeComposing||ev.isComposing||ev.key==='Process'||ev.keyCode===229){return;}const cmd=!!(ev.ctrlKey||ev.metaKey);const isSinglePrintable=!cmd&&!ev.altKey&&typeof ev.key==='string'&&Array.from(ev.key).length===1;if(imeActive&&isSinglePrintable){return;}if((cmd&&(ev.key==='k'||ev.key==='K'||ev.key==='a'||ev.key==='A'))||(!cmd&&(ev.key==='PageDown'||ev.key==='PageUp'||ev.key==='Home'||ev.key==='End'||ev.key==='ArrowDown'||ev.key==='ArrowUp'||ev.key==='ArrowLeft'||ev.key==='ArrowRight'||ev.key==='Backspace'||ev.key==='Delete'||(imeActive&&ev.key==='Tab')))){ev.preventDefault();}euv_docs_key_down_mods(ev.key,!!ev.ctrlKey,!!ev.shiftKey,!!ev.altKey,!!ev.metaKey);syncImeFocus();wakeRaf();});
 window.addEventListener('paste',(ev)=>{if(!imeActive)return;const t=ev.clipboardData&&ev.clipboardData.getData('text/plain');if(t&&typeof euv_docs_text_input==='function'){ev.preventDefault();euv_docs_text_input(t);wakeRaf();}});
 document.addEventListener('copy',(ev)=>{const t=ev.target;if(t&&t.getAttribute&&t.getAttribute('data-euv-copy-proxy')==='1'){return;}const s=euv_docs_copy_selected();if(s&&ev.clipboardData){ev.clipboardData.setData('text/plain',s);ev.preventDefault();}});
-function frame(ts){rafId=0;if(document.hidden)return;inFrame=true;wakePending=false;const curDpr=Math.max(0.25,Math.min(16,window.devicePixelRatio||1));if(resizeDirty||Math.abs(curDpr-lastDpr)>0.001){applyPendingResize();}if(hasPendingMove){hasPendingMove=false;euv_docs_pointer_event(0,mvPid,mvTouch,mvX,mvY,mvPress);}if(hasPendingWheel){hasPendingWheel=false;const dx=whDx,dy=whDy;whDx=0;whDy=0;euv_docs_scroll_at(whX,whY,dx,dy);}const dt=Math.min(0.1,Math.max(0,(ts-prevTs)/1000));prevTs=ts;euv_docs_tick(dt);const active=wakePending||hasPendingMove||hasPendingWheel||resizeDirty||(typeof euv_docs_needs_frame==='function'&&euv_docs_needs_frame());inFrame=false;if(active&&!rafId){rafId=requestAnimationFrame(frame);}}
+function frame(ts){rafId=0;if(document.hidden)return;inFrame=true;wakePending=false;const curDpr=Math.max(0.25,Math.min(16,window.devicePixelRatio||1));if(resizeDirty||Math.abs(curDpr-lastDpr)>0.001){applyPendingResize();}if(hasPendingMove){hasPendingMove=false;euv_docs_pointer_event(0,mvPid,mvTouch,mvX,mvY,mvPress);}if(hasPendingWheel){hasPendingWheel=false;const dx=whDx,dy=whDy;whDx=0;whDy=0;euv_docs_scroll_at(whX,whY,dx,dy);}const dt=Math.min(0.1,Math.max(0,(ts-prevTs)/1000));prevTs=ts;euv_docs_tick(dt);const active=wakePending||hasPendingMove||hasPendingWheel||resizeDirty||(typeof euv_docs_needs_frame==='function'&&euv_docs_needs_frame());inFrame=false;if(active&&!rafId){rafId=requestAnimationFrame(frame);}else if(!rafId){scheduleIdleSettle();}}
 wakeRaf();
 __euvSetProg(100,'Ready');
 requestAnimationFrame(()=>{if(__euvLoader){__euvLoader.style.opacity='0';setTimeout(()=>{if(__euvLoader)__euvLoader.remove();},240);}});

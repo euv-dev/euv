@@ -235,3 +235,5 @@ pub(crate) const WEB_PROP_GET_DATA: &str = "getData";
 pub(crate) const WEB_MIME_TEXT_PLAIN: &str = "text/plain";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_PROP_DOCS_WAKE: &str = "__euvDocsWake";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_DOCS_IDLE_SETTLE_MS: f64 = 350.0;

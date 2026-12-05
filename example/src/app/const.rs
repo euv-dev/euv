@@ -41,95 +41,83 @@ pub(crate) const WEB_PROP_EUV_AUTOMATION: &str = "__euv_automation";
 #[cfg(all(debug_assertions, target_arch = "wasm32"))]
 pub(crate) const WEB_PROP_EUV_AUTOMATION_URI: &str = "__euv_automation_uri";
 /// DOM KeyboardEvent key name for Enter.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_ENTER: &str = "Enter";
 /// DOM KeyboardEvent key name for Backspace.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_BACKSPACE: &str = "Backspace";
 /// DOM KeyboardEvent key name for Delete.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_DELETE: &str = "Delete";
 /// DOM KeyboardEvent key name for Escape.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_ESCAPE: &str = "Escape";
 /// DOM KeyboardEvent key name for Tab.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_TAB: &str = "Tab";
 /// DOM KeyboardEvent key name for Spacebar.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_SPACE: &str = " ";
 /// DOM KeyboardEvent key name for ArrowLeft.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_ARROW_LEFT: &str = "ArrowLeft";
 /// DOM KeyboardEvent key name for ArrowRight.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_ARROW_RIGHT: &str = "ArrowRight";
 /// DOM KeyboardEvent key name for ArrowUp.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_ARROW_UP: &str = "ArrowUp";
 /// DOM KeyboardEvent key name for ArrowDown.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_ARROW_DOWN: &str = "ArrowDown";
 /// DOM KeyboardEvent key name for Home.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_HOME: &str = "Home";
 /// DOM KeyboardEvent key name for End.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_END: &str = "End";
 /// DOM KeyboardEvent key name for PageUp.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_PAGE_UP: &str = "PageUp";
 /// DOM KeyboardEvent key name for PageDown.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_PAGE_DOWN: &str = "PageDown";
 /// DOM physical KeyboardEvent code for `W`.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_W: &str = "KeyW";
 /// DOM physical KeyboardEvent code for `A`.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_A: &str = "KeyA";
 /// DOM physical KeyboardEvent code for `S`.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_S: &str = "KeyS";
 /// DOM physical KeyboardEvent code for `D`.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_D: &str = "KeyD";
 /// DOM physical KeyboardEvent code for `E`.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_E: &str = "KeyE";
 /// DOM physical KeyboardEvent code for `F`.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_F: &str = "KeyF";
 /// DOM physical KeyboardEvent code for `Q`.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_Q: &str = "KeyQ";
 /// DOM physical KeyboardEvent code for `R`.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_R: &str = "KeyR";
 /// DOM physical KeyboardEvent code for `P`.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_P: &str = "KeyP";
 /// DOM physical KeyboardEvent code for `J`.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_J: &str = "KeyJ";
 /// DOM physical KeyboardEvent code for `C`.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_C: &str = "KeyC";
 /// DOM physical KeyboardEvent code for `V`.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_V: &str = "KeyV";
 /// DOM physical KeyboardEvent code for `X`.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_X: &str = "KeyX";
 /// DOM physical KeyboardEvent code for `Z`.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_Z: &str = "KeyZ";
 /// DOM physical KeyboardEvent code for `K`.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_K: &str = "KeyK";
 /// DOM physical KeyboardEvent code for Space.
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_SPACE: &str = "Space";
+/// DOM physical KeyboardEvent code for left Shift modifier.
+pub(crate) const WEB_CODE_SHIFT_LEFT: &str = "ShiftLeft";
+/// DOM physical KeyboardEvent code for right Shift modifier.
+pub(crate) const WEB_CODE_SHIFT_RIGHT: &str = "ShiftRight";
+/// DOM physical KeyboardEvent code for left Alt modifier.
+pub(crate) const WEB_CODE_ALT_LEFT: &str = "AltLeft";
+/// DOM physical KeyboardEvent code for right Alt modifier.
+pub(crate) const WEB_CODE_ALT_RIGHT: &str = "AltRight";
+/// DOM physical KeyboardEvent code for left Control modifier.
+pub(crate) const WEB_CODE_CONTROL_LEFT: &str = "ControlLeft";
+/// DOM physical KeyboardEvent code for right Control modifier.
+pub(crate) const WEB_CODE_CONTROL_RIGHT: &str = "ControlRight";
+/// DOM physical KeyboardEvent code for left Meta modifier.
+pub(crate) const WEB_CODE_META_LEFT: &str = "MetaLeft";
+/// DOM physical KeyboardEvent code for right Meta modifier.
+pub(crate) const WEB_CODE_META_RIGHT: &str = "MetaRight";
+/// DOM physical KeyboardEvent code for CapsLock modifier.
+pub(crate) const WEB_CODE_CAPS_LOCK: &str = "CapsLock";
 /// DOM event name for pointer movement.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_POINTER_MOVE: &str = "pointermove";
@@ -359,6 +347,9 @@ pub(crate) const WEB_RAF_MAX_MEASURE_DT_SECS: f64 = 1.0;
 /// Minimum sampling window duration in seconds before updating reported browser refresh cadence.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_RAF_SAMPLE_WINDOW_SECS: f64 = 0.35;
+/// Static settle duration in milliseconds before the WebAssembly navbar FPS pill transitions to `Idle`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IDLE_SETTLE_MS: f64 = 350.0;
 /// Minimum frame sample count required before updating reported browser refresh cadence.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_RAF_MIN_SAMPLE_FRAMES: u32 = 4;

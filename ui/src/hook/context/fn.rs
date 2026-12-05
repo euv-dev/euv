@@ -63,9 +63,129 @@ pub fn use_shell_chrome_reveal_epoch() -> Signal<u64> {
     shell_chrome_reveal_signal()
 }
 
+/// Registers synchronous shell chrome pre-reveal and post-mount scroll-observer hooks for an active `EuvAppShell`.
+///
+/// # Arguments
+///
+/// - `Signal<bool>` - Shell liveness signal checked to prune stale entries after reactive runtime resets.
+/// - `PreRevealFn` - Synchronous callback revealing top and bottom navigation chrome immediately before a route transition.
+/// - `SyncScrollFn` - Lightweight callback attaching scroll auto-hide observers onto newly mounted outlet pages.
+///
+/// # Returns
+///
+/// - `u64` - Unique registration handle to pass to `unregister_shell_chrome_hooks` on shell cleanup.
+pub(crate) fn register_shell_chrome_hooks<PreRevealFn, SyncScrollFn>(
+    liveness_sig: Signal<bool>,
+    pre_reveal: PreRevealFn,
+    sync_scroll_observers: SyncScrollFn,
+) -> u64
+where
+    PreRevealFn: Fn(bool) + 'static,
+    SyncScrollFn: Fn() + 'static,
+{
+    let hook_id: u64 = SHELL_CHROME_PRE_REVEAL_NEXT_ID.with(|counter: &Cell<u64>| {
+        let next_id: u64 = counter.get();
+        counter.set(next_id.wrapping_add(1).max(1));
+        next_id
+    });
+    let entry: ShellChromePreRevealEntry = ShellChromePreRevealEntry {
+        id: hook_id,
+        liveness_sig,
+        pre_reveal: Rc::new(pre_reveal),
+        sync_scroll_observers: Rc::new(sync_scroll_observers),
+    };
+    SHELL_CHROME_PRE_REVEAL_HOOKS.with(|slot: &RefCell<Vec<ShellChromePreRevealEntry>>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            guard.retain(|existing: &ShellChromePreRevealEntry| {
+                untracked(|| existing.liveness_sig.try_get()).is_some()
+            });
+            guard.push(entry);
+        }
+    });
+    hook_id
+}
+
+/// Unregisters a previously registered `EuvAppShell` synchronous chrome hook entry on scope disposal.
+///
+/// # Arguments
+///
+/// - `u64` - Registration identifier returned by `register_shell_chrome_hooks`.
+pub(crate) fn unregister_shell_chrome_hooks(hook_id: u64) {
+    SHELL_CHROME_PRE_REVEAL_HOOKS.with(|slot: &RefCell<Vec<ShellChromePreRevealEntry>>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            guard.retain(|existing: &ShellChromePreRevealEntry| existing.id != hook_id);
+        }
+    });
+}
+
+/// Synchronously invokes every live `EuvAppShell` chrome pre-reveal hook before a route transition mounts or presents the next page.
+///
+/// # Arguments
+///
+/// - `bool` - Whether open mobile navigation drawers should also be closed for this route transition.
+pub(crate) fn request_shell_chrome_pre_reveal(close_drawer: bool) {
+    request_cancel_scroll_inertia();
+    if SHELL_CHROME_PRE_REVEAL_REENTRANT.with(Cell::get) {
+        return;
+    }
+    let live_hooks: Vec<Rc<dyn Fn(bool)>> =
+        SHELL_CHROME_PRE_REVEAL_HOOKS.with(|slot: &RefCell<Vec<ShellChromePreRevealEntry>>| {
+            if let Ok(mut guard) = slot.try_borrow_mut() {
+                guard.retain(|entry: &ShellChromePreRevealEntry| {
+                    untracked(|| entry.liveness_sig.try_get()).is_some()
+                });
+                guard
+                    .iter()
+                    .map(|entry: &ShellChromePreRevealEntry| Rc::clone(&entry.pre_reveal))
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        });
+    if live_hooks.is_empty() {
+        return;
+    }
+    SHELL_CHROME_PRE_REVEAL_REENTRANT.with(|flag: &Cell<bool>| flag.set(true));
+    for callback in live_hooks.into_iter() {
+        callback(close_drawer);
+    }
+    SHELL_CHROME_PRE_REVEAL_REENTRANT.with(|flag: &Cell<bool>| flag.set(false));
+}
+
+/// Synchronizes shell scroll auto-hide observers onto newly mounted or activated `EuvRouterOutlet` page wrappers.
+pub(crate) fn sync_shell_chrome_scroll_observers() {
+    if SHELL_CHROME_PRE_REVEAL_REENTRANT.with(Cell::get) {
+        return;
+    }
+    let live_hooks: Vec<Rc<dyn Fn()>> =
+        SHELL_CHROME_PRE_REVEAL_HOOKS.with(|slot: &RefCell<Vec<ShellChromePreRevealEntry>>| {
+            if let Ok(mut guard) = slot.try_borrow_mut() {
+                guard.retain(|entry: &ShellChromePreRevealEntry| {
+                    untracked(|| entry.liveness_sig.try_get()).is_some()
+                });
+                guard
+                    .iter()
+                    .map(|entry: &ShellChromePreRevealEntry| {
+                        Rc::clone(&entry.sync_scroll_observers)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        });
+    if live_hooks.is_empty() {
+        return;
+    }
+    SHELL_CHROME_PRE_REVEAL_REENTRANT.with(|flag: &Cell<bool>| flag.set(true));
+    for callback in live_hooks.into_iter() {
+        callback();
+    }
+    SHELL_CHROME_PRE_REVEAL_REENTRANT.with(|flag: &Cell<bool>| flag.set(false));
+}
+
 /// Signals every active `EuvAppShell` to immediately reveal both top and bottom navigation bars, cancel residual scroll inertia, and re-anchor scroll auto-hide tracking.
 pub fn request_shell_chrome_reveal() {
-    request_cancel_scroll_inertia();
+    request_shell_chrome_pre_reveal(true);
     let sig: Signal<u64> = shell_chrome_reveal_signal();
     let next_epoch: u64 = untracked(|| sig.try_get()).unwrap_or(0).wrapping_add(1);
     let _: bool = sig.set(next_epoch);

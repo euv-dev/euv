@@ -2900,3 +2900,920 @@ fn app_shell_hides_mobile_bottom_nav_while_soft_keyboard_visible_and_restores_on
     assert!(restored_h >= 40.0);
     reset_reactive_runtime();
 }
+
+fn empty_chrome_snapshot() -> ChromeNodeSnapshot {
+    ChromeNodeSnapshot {
+        display: Display::None,
+        pointer_events: PointerEvents::None,
+        opacity: 0.0,
+        transform: Transform2D::default(),
+        has_transition: false,
+        visible: false,
+        interactive: false,
+    }
+}
+
+fn capture_chrome_node_snapshot(tree: &SceneTree, node_id: NodeId) -> ChromeNodeSnapshot {
+    let has_transition: bool = tree
+        .get_transitions()
+        .iter()
+        .any(|transition: &NodeTransition| transition.get_node() == node_id);
+    let visible: bool = tree.is_node_visible(node_id);
+    let interactive: bool = tree.is_node_interactive(node_id);
+    tree.get_node(node_id)
+        .map(|node_ref: &SceneNode| {
+            let lay: LayoutStyle = node_ref.style_ref().get_layout();
+            let paint: PaintStyle = node_ref.style_ref().get_paint();
+            ChromeNodeSnapshot {
+                display: lay.get_display(),
+                pointer_events: paint.get_pointer_events(),
+                opacity: paint.get_opacity(),
+                transform: paint.get_transform(),
+                has_transition,
+                visible,
+                interactive,
+            }
+        })
+        .unwrap_or(ChromeNodeSnapshot {
+            display: Display::None,
+            pointer_events: PointerEvents::None,
+            opacity: 0.0,
+            transform: Transform2D::default(),
+            has_transition,
+            visible,
+            interactive,
+        })
+}
+
+fn find_mobile_chrome_nodes(app_ref: &App, bnav_id: NodeId) -> (NodeId, NodeId, NodeId) {
+    app_ref.get_scene().with_read(
+        |tree: &SceneTree| {
+            let bot_host: NodeId = tree
+                .get_node(bnav_id)
+                .and_then(SceneNode::parent_id)
+                .expect("bottom_bar_host parent");
+            let mut top_bar_chrome: NodeId = NodeId::default();
+            for (idx, node_ref) in tree.get_nodes().iter().enumerate() {
+                if !node_ref.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node_ref.get_generation());
+                let lay: LayoutStyle = node_ref.style_ref().get_layout();
+                if lay.get_z_index() == Z_INDEX_CHROME
+                    && lay.get_display() == Display::Flex
+                    && lay.get_position() != Position::Fixed
+                    && tree.child_count(nid) == 2
+                {
+                    top_bar_chrome = nid;
+                    break;
+                }
+            }
+            assert_ne!(
+                top_bar_chrome,
+                NodeId::default(),
+                "expected active mobile top_bar_chrome node"
+            );
+            let top_portal: NodeId = tree
+                .get_node(top_bar_chrome)
+                .and_then(SceneNode::parent_id)
+                .expect("top_chrome_portal parent");
+            (top_portal, top_bar_chrome, bot_host)
+        },
+        (NodeId::default(), NodeId::default(), NodeId::default()),
+    )
+}
+
+fn read_chrome_pair(
+    app_ref: &App,
+    top_bar_id: NodeId,
+    bot_host_id: NodeId,
+) -> (ChromeNodeSnapshot, ChromeNodeSnapshot) {
+    app_ref.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                capture_chrome_node_snapshot(tree, top_bar_id),
+                capture_chrome_node_snapshot(tree, bot_host_id),
+            )
+        },
+        (empty_chrome_snapshot(), empty_chrome_snapshot()),
+    )
+}
+
+fn assert_chrome_settled_visible(snap: ChromeNodeSnapshot, label: &str) {
+    assert_eq!(
+        snap.display,
+        Display::Flex,
+        "{label}: expected Display::Flex"
+    );
+    assert_eq!(
+        snap.pointer_events,
+        PointerEvents::Auto,
+        "{label}: expected PointerEvents::Auto"
+    );
+    assert!(
+        (snap.opacity - 1.0).abs() <= 0.001,
+        "{label}: expected opacity == 1.0, got {}",
+        snap.opacity
+    );
+    assert_eq!(
+        snap.transform,
+        Transform2D::default(),
+        "{label}: expected identity Transform2D, got {:?}",
+        snap.transform
+    );
+    assert!(
+        !snap.has_transition,
+        "{label}: expected zero pending reveal/hide transition"
+    );
+    assert!(snap.visible, "{label}: expected is_node_visible == true");
+    assert!(
+        snap.interactive,
+        "{label}: expected is_node_interactive == true"
+    );
+}
+
+fn scroll_mobile_page_to_hide_chrome(
+    target_app: &mut App,
+    wid: WindowId,
+    top_bar_id: NodeId,
+    bot_host_id: NodeId,
+) {
+    target_app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(195.0, 420.0),
+    ));
+    for _ in 0..5usize {
+        target_app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+        let _: FrameStats = target_app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    for _ in 0..30usize {
+        let _: FrameStats = target_app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (top_snap, bot_snap): (ChromeNodeSnapshot, ChromeNodeSnapshot) =
+        read_chrome_pair(target_app, top_bar_id, bot_host_id);
+    assert_eq!(top_snap.display, Display::None);
+    assert_eq!(bot_snap.display, Display::None);
+}
+
+fn assert_latest_builder_record(
+    records: &RefCell<Vec<BuilderChromeRecord>>,
+    expected_path: &str,
+    trigger_label: &str,
+) {
+    let guard: Ref<'_, Vec<BuilderChromeRecord>> = records.borrow();
+    let latest: &BuilderChromeRecord = guard.last().expect("destination builder snapshot recorded");
+    assert_eq!(latest.path.as_str(), expected_path, "{trigger_label}: path");
+    assert_eq!(
+        latest.portal_display,
+        Display::Flex,
+        "{trigger_label}: top_chrome_portal must be Display::Flex before destination builds"
+    );
+    assert_eq!(
+        latest.portal_pointer_events,
+        PointerEvents::Auto,
+        "{trigger_label}: top_chrome_portal must be PointerEvents::Auto before destination builds"
+    );
+    assert_chrome_settled_visible(latest.top, &format!("{trigger_label} top_bar_chrome"));
+    assert_chrome_settled_visible(latest.bottom, &format!("{trigger_label} bottom_bar_host"));
+}
+
+#[test]
+fn route_switch_pre_reveals_top_and_bottom_chrome_before_destination_builder_executes() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    set_reduced_motion(false);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/a".to_string());
+    let router: EuvRouter = EuvRouter::new("/a").with_default_retention(PageRetention::Destroy);
+    let page_pad: Signal<Edges> = Signal::new(Edges::all(SPACE_MD));
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let bnav_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let bnav_write: Rc<Cell<NodeId>> = Rc::clone(&bnav_cell);
+    let top_portal_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let top_bar_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let bot_host_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let top_portal_read: Rc<Cell<NodeId>> = Rc::clone(&top_portal_cell);
+    let top_bar_read: Rc<Cell<NodeId>> = Rc::clone(&top_bar_cell);
+    let bot_host_read: Rc<Cell<NodeId>> = Rc::clone(&bot_host_cell);
+    let builder_snapshots: Rc<RefCell<Vec<BuilderChromeRecord>>> =
+        Rc::new(RefCell::new(Vec::new()));
+    let builder_snaps_write: Rc<RefCell<Vec<BuilderChromeRecord>>> = Rc::clone(&builder_snapshots);
+    let router_for_app: EuvRouter = router.clone();
+    let router_sync: EuvRouter = router.clone();
+    let _: NodeId = app.mount(move || {
+        let items: Vec<EuvNavItem> = vec![
+            EuvNavItem::new("/a".to_string(), "PageA".to_string()),
+            EuvNavItem::new("/b".to_string(), "PageB".to_string()),
+            EuvNavItem::new("/c".to_string(), "PageC".to_string()),
+            EuvNavItem::new("/d".to_string(), "PageD".to_string()),
+            EuvNavItem::new("/e".to_string(), "PageE".to_string()),
+            EuvNavItem::new("/f".to_string(), "PageF".to_string()),
+        ];
+        let sb: NodeId = EuvSidebarNav::new(items.clone(), route_sig, tokens).mount();
+        let bnav: NodeId = EuvBottomNav::new(items, route_sig, tokens).mount();
+        bnav_write.set(bnav);
+        let r_push: EuvRouter = router_sync.clone();
+        let r_path: Signal<String> = router_sync.get_current_path();
+        let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let _: Effect = Effect::new(move || {
+                let target: String = route_sig.get();
+                if r_push.get_current_path().get_untracked() != target {
+                    r_push.push(&target);
+                }
+            });
+            Effect::new(move || {
+                let rp: String = r_path.get();
+                if route_sig.get_untracked() != rp {
+                    let _: bool = route_sig.set_if_changed(rp);
+                }
+            })
+        });
+        let outlet: NodeId = router_for_app
+            .outlet(move |matched: &EuvRouteMatch| {
+                let top_id: NodeId = top_bar_read.get();
+                let bot_id: NodeId = bot_host_read.get();
+                let portal_id: NodeId = top_portal_read.get();
+                if top_id != NodeId::default() && bot_id != NodeId::default() {
+                    let record: BuilderChromeRecord = current_context().get_scene().with_read(
+                        |tree: &SceneTree| {
+                            let (p_disp, p_pe): (Display, PointerEvents) = tree
+                                .get_node(portal_id)
+                                .map(|n: &SceneNode| {
+                                    (
+                                        n.style_ref().get_layout().get_display(),
+                                        n.style_ref().get_paint().get_pointer_events(),
+                                    )
+                                })
+                                .unwrap_or((Display::None, PointerEvents::None));
+                            BuilderChromeRecord {
+                                path: matched.get_path().clone(),
+                                portal_display: p_disp,
+                                portal_pointer_events: p_pe,
+                                top: capture_chrome_node_snapshot(tree, top_id),
+                                bottom: capture_chrome_node_snapshot(tree, bot_id),
+                            }
+                        },
+                        BuilderChromeRecord {
+                            path: matched.get_path().clone(),
+                            portal_display: Display::None,
+                            portal_pointer_events: PointerEvents::None,
+                            top: empty_chrome_snapshot(),
+                            bottom: empty_chrome_snapshot(),
+                        },
+                    );
+                    if let Ok(mut list) = builder_snaps_write.try_borrow_mut() {
+                        list.push(record);
+                    }
+                }
+                let label: String = format!("Route {}", matched.get_path());
+                let body_st: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Px(2800.0))
+                };
+                view! {
+                    column {
+                        style: body_st
+                        text { { label } }
+                    }
+                }
+            })
+            .with_page_padding(page_pad)
+            .mount();
+        current_context().get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(outlet, sync_scope);
+            },
+            (),
+        );
+        EuvAppShell::new("Euv Studio".to_string(), sb, outlet, tokens)
+            .route(route_sig)
+            .page_padding(page_pad)
+            .bottom_nav(bnav)
+            .auto_hide_chrome_on_scroll(true)
+            .mount()
+    });
+    for _ in 0..3usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (top_portal_id, top_bar_id, bot_host_id): (NodeId, NodeId, NodeId) =
+        find_mobile_chrome_nodes(&app, bnav_cell.get());
+    top_portal_cell.set(top_portal_id);
+    top_bar_cell.set(top_bar_id);
+    bot_host_cell.set(bot_host_id);
+    let baseline_pad: Edges = page_pad.get_untracked();
+    scroll_mobile_page_to_hide_chrome(&mut app, wid, top_bar_id, bot_host_id);
+    router.push("/b");
+    assert_latest_builder_record(&builder_snapshots, "/b", "router.push(/b)");
+    assert_eq!(page_pad.get_untracked(), baseline_pad);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    scroll_mobile_page_to_hide_chrome(&mut app, wid, top_bar_id, bot_host_id);
+    let backed: bool = router.back();
+    assert!(backed);
+    assert_latest_builder_record(&builder_snapshots, "/a", "router.back()");
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    scroll_mobile_page_to_hide_chrome(&mut app, wid, top_bar_id, bot_host_id);
+    let forwarded: bool = router.forward();
+    assert!(forwarded);
+    assert_latest_builder_record(&builder_snapshots, "/b", "router.forward()");
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    scroll_mobile_page_to_hide_chrome(&mut app, wid, top_bar_id, bot_host_id);
+    router.replace("/c");
+    assert_latest_builder_record(&builder_snapshots, "/c", "router.replace(/c)");
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    scroll_mobile_page_to_hide_chrome(&mut app, wid, top_bar_id, bot_host_id);
+    let _: bool = route_sig.set_if_changed("/d".to_string());
+    assert_latest_builder_record(&builder_snapshots, "/d", "route_sig.set(/d)");
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    scroll_mobile_page_to_hide_chrome(&mut app, wid, top_bar_id, bot_host_id);
+    let _: bool = router.get_current_path().set_if_changed("/e".to_string());
+    assert_latest_builder_record(&builder_snapshots, "/e", "router.current_path.set(/e)");
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(195.0, 420.0),
+    ));
+    for _ in 0..4usize {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    router.push("/f");
+    assert_latest_builder_record(
+        &builder_snapshots,
+        "/f",
+        "mid-hide-transition router.push(/f)",
+    );
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    scroll_mobile_page_to_hide_chrome(&mut app, wid, top_bar_id, bot_host_id);
+    let sys_backed: bool = router.handle_system_back();
+    assert!(sys_backed);
+    assert_latest_builder_record(&builder_snapshots, "/d", "router.handle_system_back()");
+    assert_eq!(page_pad.get_untracked(), baseline_pad);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn horizontal_swipe_drag_pre_reveals_chrome_before_route_commits_and_ignores_invalid_boundary() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    set_reduced_motion(false);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/a".to_string());
+    let router: EuvRouter = EuvRouter::new("/a").with_default_retention(PageRetention::Freeze);
+    let page_pad: Signal<Edges> = Signal::new(Edges::all(SPACE_MD));
+    let route_order: Vec<String> = vec!["/a".to_string(), "/b".to_string(), "/c".to_string()];
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let bnav_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let bnav_write: Rc<Cell<NodeId>> = Rc::clone(&bnav_cell);
+    let top_bar_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let bot_host_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let top_bar_read: Rc<Cell<NodeId>> = Rc::clone(&top_bar_cell);
+    let bot_host_read: Rc<Cell<NodeId>> = Rc::clone(&bot_host_cell);
+    let preview_builder_snaps: Rc<RefCell<Vec<BuilderChromeRecord>>> =
+        Rc::new(RefCell::new(Vec::new()));
+    let preview_snaps_write: Rc<RefCell<Vec<BuilderChromeRecord>>> =
+        Rc::clone(&preview_builder_snaps);
+    let router_for_app: EuvRouter = router.clone();
+    let router_sync: EuvRouter = router.clone();
+    let order_for_outlet: Vec<String> = route_order.clone();
+    let order_for_shell: Vec<String> = route_order;
+    let _: NodeId = app.mount(move || {
+        let items: Vec<EuvNavItem> = vec![
+            EuvNavItem::new("/a".to_string(), "PageA".to_string()),
+            EuvNavItem::new("/b".to_string(), "PageB".to_string()),
+            EuvNavItem::new("/c".to_string(), "PageC".to_string()),
+        ];
+        let sb: NodeId = EuvSidebarNav::new(items.clone(), route_sig, tokens).mount();
+        let bnav: NodeId = EuvBottomNav::new(items, route_sig, tokens).mount();
+        bnav_write.set(bnav);
+        let r_push: EuvRouter = router_sync.clone();
+        let r_path: Signal<String> = router_sync.get_current_path();
+        let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let _: Effect = Effect::new(move || {
+                let target: String = route_sig.get();
+                if r_push.get_current_path().get_untracked() != target {
+                    r_push.push(&target);
+                }
+            });
+            Effect::new(move || {
+                let rp: String = r_path.get();
+                if route_sig.get_untracked() != rp {
+                    let _: bool = route_sig.set_if_changed(rp);
+                }
+            })
+        });
+        let outlet: NodeId = router_for_app
+            .outlet(move |matched: &EuvRouteMatch| {
+                let top_id: NodeId = top_bar_read.get();
+                let bot_id: NodeId = bot_host_read.get();
+                if top_id != NodeId::default() && bot_id != NodeId::default() {
+                    let record: BuilderChromeRecord = current_context().get_scene().with_read(
+                        |tree: &SceneTree| BuilderChromeRecord {
+                            path: matched.get_path().clone(),
+                            portal_display: Display::Flex,
+                            portal_pointer_events: PointerEvents::Auto,
+                            top: capture_chrome_node_snapshot(tree, top_id),
+                            bottom: capture_chrome_node_snapshot(tree, bot_id),
+                        },
+                        BuilderChromeRecord {
+                            path: matched.get_path().clone(),
+                            portal_display: Display::None,
+                            portal_pointer_events: PointerEvents::None,
+                            top: empty_chrome_snapshot(),
+                            bottom: empty_chrome_snapshot(),
+                        },
+                    );
+                    if let Ok(mut list) = preview_snaps_write.try_borrow_mut() {
+                        list.push(record);
+                    }
+                }
+                let label: String = format!("Swipe {}", matched.get_path());
+                let body_st: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Px(2800.0))
+                };
+                view! {
+                    column {
+                        style: body_st
+                        text { { label } }
+                    }
+                }
+            })
+            .with_route_order(order_for_outlet)
+            .with_page_padding(page_pad)
+            .mount();
+        current_context().get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(outlet, sync_scope);
+            },
+            (),
+        );
+        EuvAppShell::new("Euv Studio".to_string(), sb, outlet, tokens)
+            .route(route_sig)
+            .page_padding(page_pad)
+            .bottom_nav(bnav)
+            .swipe_routes(order_for_shell)
+            .auto_hide_chrome_on_scroll(true)
+            .mount()
+    });
+    for _ in 0..3usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (_, top_bar_id, bot_host_id): (NodeId, NodeId, NodeId) =
+        find_mobile_chrome_nodes(&app, bnav_cell.get());
+    top_bar_cell.set(top_bar_id);
+    bot_host_cell.set(bot_host_id);
+    let swipe_drag_sig: Signal<f32> = app.get_context().get_swipe_drag_offset();
+    scroll_mobile_page_to_hide_chrome(&mut app, wid, top_bar_id, bot_host_id);
+    let _: bool = swipe_drag_sig.set(24.0);
+    let (bound_top, bound_bot): (ChromeNodeSnapshot, ChromeNodeSnapshot) =
+        read_chrome_pair(&app, top_bar_id, bot_host_id);
+    assert_eq!(
+        bound_top.display,
+        Display::None,
+        "invalid right overscroll on first route must keep top bar hidden"
+    );
+    assert_eq!(
+        bound_bot.display,
+        Display::None,
+        "invalid right overscroll on first route must keep bottom bar hidden"
+    );
+    let _: bool = swipe_drag_sig.set(0.0);
+    let _: bool = swipe_drag_sig.set(-16.0);
+    assert_eq!(route_sig.get_untracked().as_str(), "/a");
+    assert_eq!(router.get_current_path().get_untracked().as_str(), "/a");
+    let (drag_top, drag_bot): (ChromeNodeSnapshot, ChromeNodeSnapshot) =
+        read_chrome_pair(&app, top_bar_id, bot_host_id);
+    assert_chrome_settled_visible(drag_top, "swipe_drag_sig(-16.0) top_bar_chrome");
+    assert_chrome_settled_visible(drag_bot, "swipe_drag_sig(-16.0) bottom_bar_host");
+    let preview_guard: Ref<'_, Vec<BuilderChromeRecord>> = preview_builder_snaps.borrow();
+    let preview_rec: &BuilderChromeRecord = preview_guard
+        .last()
+        .expect("adjacent /b preview builder ran");
+    assert_eq!(preview_rec.path.as_str(), "/b");
+    assert_chrome_settled_visible(preview_rec.top, "drag preview /b builder top_bar_chrome");
+    assert_chrome_settled_visible(
+        preview_rec.bottom,
+        "drag preview /b builder bottom_bar_host",
+    );
+    drop(preview_guard);
+    let _: bool = swipe_drag_sig.set(0.0);
+    for _ in 0..25usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    router.push("/c");
+    for _ in 0..25usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    scroll_mobile_page_to_hide_chrome(&mut app, wid, top_bar_id, bot_host_id);
+    let _: bool = swipe_drag_sig.set(-24.0);
+    let (end_bound_top, end_bound_bot): (ChromeNodeSnapshot, ChromeNodeSnapshot) =
+        read_chrome_pair(&app, top_bar_id, bot_host_id);
+    assert_eq!(
+        end_bound_top.display,
+        Display::None,
+        "invalid left overscroll on last route must keep top bar hidden"
+    );
+    assert_eq!(
+        end_bound_bot.display,
+        Display::None,
+        "invalid left overscroll on last route must keep bottom bar hidden"
+    );
+    let _: bool = swipe_drag_sig.set(0.0);
+    let _: bool = swipe_drag_sig.set(16.0);
+    assert_eq!(route_sig.get_untracked().as_str(), "/c");
+    let (back_drag_top, back_drag_bot): (ChromeNodeSnapshot, ChromeNodeSnapshot) =
+        read_chrome_pair(&app, top_bar_id, bot_host_id);
+    assert_chrome_settled_visible(back_drag_top, "swipe_drag_sig(+16.0) on /c top");
+    assert_chrome_settled_visible(back_drag_bot, "swipe_drag_sig(+16.0) on /c bot");
+    reset_reactive_runtime();
+}
+
+#[test]
+fn standalone_shell_swipe_drag_and_swipe_gesture_pre_reveal_chrome_without_router() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    set_reduced_motion(false);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/a".to_string());
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let bnav_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let bnav_write: Rc<Cell<NodeId>> = Rc::clone(&bnav_cell);
+    let _: NodeId = app.mount(move || {
+        let items: Vec<EuvNavItem> = vec![
+            EuvNavItem::new("/a".to_string(), "PageA".to_string()),
+            EuvNavItem::new("/b".to_string(), "PageB".to_string()),
+        ];
+        let sb: NodeId = EuvSidebarNav::new(items.clone(), route_sig, tokens).mount();
+        let bnav: NodeId = EuvBottomNav::new(items, route_sig, tokens).mount();
+        bnav_write.set(bnav);
+        let body_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(2800.0))
+        };
+        let body: NodeId = view! {
+            column {
+                style: body_st
+                text { "Standalone Body" }
+            }
+        };
+        EuvAppShell::new("Feed".to_string(), sb, body, tokens)
+            .route(route_sig)
+            .bottom_nav(bnav)
+            .swipe_routes(vec!["/a".to_string(), "/b".to_string()])
+            .auto_hide_chrome_on_scroll(true)
+            .mount()
+    });
+    for _ in 0..3usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (_, top_bar_id, bot_host_id): (NodeId, NodeId, NodeId) =
+        find_mobile_chrome_nodes(&app, bnav_cell.get());
+    let swipe_drag_sig: Signal<f32> = app.get_context().get_swipe_drag_offset();
+    scroll_mobile_page_to_hide_chrome(&mut app, wid, top_bar_id, bot_host_id);
+    let _: bool = swipe_drag_sig.set(24.0);
+    let (overscroll_top, overscroll_bot): (ChromeNodeSnapshot, ChromeNodeSnapshot) =
+        read_chrome_pair(&app, top_bar_id, bot_host_id);
+    assert_eq!(overscroll_top.display, Display::None);
+    assert_eq!(overscroll_bot.display, Display::None);
+    let _: bool = swipe_drag_sig.set(0.0);
+    let _: bool = swipe_drag_sig.set(-14.0);
+    assert_eq!(route_sig.get_untracked().as_str(), "/a");
+    let (drag_top, drag_bot): (ChromeNodeSnapshot, ChromeNodeSnapshot) =
+        read_chrome_pair(&app, top_bar_id, bot_host_id);
+    assert_chrome_settled_visible(drag_top, "standalone swipe drag top");
+    assert_chrome_settled_visible(drag_bot, "standalone swipe drag bot");
+    let _: bool = swipe_drag_sig.set(0.0);
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    scroll_mobile_page_to_hide_chrome(&mut app, wid, top_bar_id, bot_host_id);
+    let gesture_sig: Signal<Option<GestureEvent>> = app.get_context().get_gesture();
+    let mut swipe_left_event: GestureEvent = GestureEvent::default();
+    let _: &mut GestureEvent = swipe_left_event
+        .set_kind(GestureEventKind::SwipeLeft)
+        .set_origin(Point::new(300.0, 420.0))
+        .set_delta(Point::new(-160.0, 0.0))
+        .set_sequence(1);
+    let _: bool = gesture_sig.set(Some(swipe_left_event));
+    assert_eq!(route_sig.get_untracked().as_str(), "/b");
+    let (gest_top, gest_bot): (ChromeNodeSnapshot, ChromeNodeSnapshot) =
+        read_chrome_pair(&app, top_bar_id, bot_host_id);
+    assert_chrome_settled_visible(gest_top, "standalone SwipeLeft top");
+    assert_chrome_settled_visible(gest_bot, "standalone SwipeLeft bot");
+    reset_reactive_runtime();
+}
+
+#[test]
+fn chrome_pre_reveal_respects_fullscreen_soft_keyboard_and_keeps_same_page_scroll_animation() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    set_reduced_motion(false);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/a".to_string());
+    let router: EuvRouter = EuvRouter::new("/a").with_default_retention(PageRetention::Freeze);
+    let page_pad: Signal<Edges> = Signal::new(Edges::all(SPACE_MD));
+    let route_order: Vec<String> = vec!["/a".to_string(), "/b".to_string(), "/c".to_string()];
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let bnav_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let bnav_write: Rc<Cell<NodeId>> = Rc::clone(&bnav_cell);
+    let router_for_app: EuvRouter = router.clone();
+    let router_sync: EuvRouter = router.clone();
+    let order_for_outlet: Vec<String> = route_order.clone();
+    let order_for_shell: Vec<String> = route_order;
+    let _: NodeId = app.mount(move || {
+        let items: Vec<EuvNavItem> = vec![
+            EuvNavItem::new("/a".to_string(), "PageA".to_string()),
+            EuvNavItem::new("/b".to_string(), "PageB".to_string()),
+            EuvNavItem::new("/c".to_string(), "PageC".to_string()),
+        ];
+        let sb: NodeId = EuvSidebarNav::new(items.clone(), route_sig, tokens).mount();
+        let bnav: NodeId = EuvBottomNav::new(items, route_sig, tokens).mount();
+        bnav_write.set(bnav);
+        let r_push: EuvRouter = router_sync.clone();
+        let r_path: Signal<String> = router_sync.get_current_path();
+        let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let _: Effect = Effect::new(move || {
+                let target: String = route_sig.get();
+                if r_push.get_current_path().get_untracked() != target {
+                    r_push.push(&target);
+                }
+            });
+            Effect::new(move || {
+                let rp: String = r_path.get();
+                if route_sig.get_untracked() != rp {
+                    let _: bool = route_sig.set_if_changed(rp);
+                }
+            })
+        });
+        let outlet: NodeId = router_for_app
+            .outlet(move |matched: &EuvRouteMatch| {
+                let label: String = format!("Guard {}", matched.get_path());
+                let body_st: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Px(2800.0))
+                };
+                view! {
+                    column {
+                        style: body_st
+                        text { { label } }
+                    }
+                }
+            })
+            .with_route_order(order_for_outlet)
+            .with_page_padding(page_pad)
+            .mount();
+        current_context().get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(outlet, sync_scope);
+            },
+            (),
+        );
+        EuvAppShell::new("Euv Studio".to_string(), sb, outlet, tokens)
+            .route(route_sig)
+            .page_padding(page_pad)
+            .bottom_nav(bnav)
+            .swipe_routes(order_for_shell)
+            .auto_hide_chrome_on_scroll(true)
+            .mount()
+    });
+    for _ in 0..3usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (_, top_bar_id, bot_host_id): (NodeId, NodeId, NodeId) =
+        find_mobile_chrome_nodes(&app, bnav_cell.get());
+    enter_fullscreen();
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    router.push("/b");
+    let _: bool = app.get_context().get_swipe_drag_offset().set(-20.0);
+    let (fs_top, fs_bot): (ChromeNodeSnapshot, ChromeNodeSnapshot) =
+        read_chrome_pair(&app, top_bar_id, bot_host_id);
+    assert_eq!(
+        fs_top.display,
+        Display::None,
+        "fullscreen must keep top bar hidden across route switch"
+    );
+    assert_eq!(
+        fs_bot.display,
+        Display::None,
+        "fullscreen must keep bottom bar hidden across route switch"
+    );
+    let _: bool = app.get_context().get_swipe_drag_offset().set(0.0);
+    exit_fullscreen();
+    for _ in 0..5usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(195.0, 420.0),
+    ));
+    for _ in 0..5usize {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    for _ in 0..30usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
+        visible: true,
+        height: 320.0,
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    router.push("/c");
+    let (kb_top, kb_bot): (ChromeNodeSnapshot, ChromeNodeSnapshot) =
+        read_chrome_pair(&app, top_bar_id, bot_host_id);
+    assert_chrome_settled_visible(kb_top, "keyboard open route switch top_bar_chrome");
+    assert_eq!(
+        kb_bot.display,
+        Display::None,
+        "soft keyboard open must keep mobile bottom_bar_host hidden during route switch"
+    );
+    app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
+        visible: false,
+        height: 0.0,
+    });
+    for _ in 0..5usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (kb_restored_top, kb_restored_bot): (ChromeNodeSnapshot, ChromeNodeSnapshot) =
+        read_chrome_pair(&app, top_bar_id, bot_host_id);
+    assert_chrome_settled_visible(kb_restored_top, "keyboard closed top");
+    assert_chrome_settled_visible(kb_restored_bot, "keyboard closed bot");
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(195.0, 420.0),
+    ));
+    for _ in 0..5usize {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    for _ in 0..30usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (pre_up_top, pre_up_bot): (ChromeNodeSnapshot, ChromeNodeSnapshot) =
+        read_chrome_pair(&app, top_bar_id, bot_host_id);
+    assert_eq!(pre_up_top.display, Display::None);
+    assert_eq!(pre_up_bot.display, Display::None);
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -40.0)));
+    let (anim_top, anim_bot): (ChromeNodeSnapshot, ChromeNodeSnapshot) =
+        read_chrome_pair(&app, top_bar_id, bot_host_id);
+    assert!(
+        anim_top.has_transition,
+        "same-page scroll-up reveal must keep smooth top bar slide-in transition"
+    );
+    assert!(
+        anim_bot.has_transition,
+        "same-page scroll-up reveal must keep smooth bottom bar slide-in transition"
+    );
+    for _ in 0..30usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (settled_up_top, settled_up_bot): (ChromeNodeSnapshot, ChromeNodeSnapshot) =
+        read_chrome_pair(&app, top_bar_id, bot_host_id);
+    assert_chrome_settled_visible(settled_up_top, "same-page scroll-up settled top");
+    assert_chrome_settled_visible(settled_up_bot, "same-page scroll-up settled bot");
+    scroll_mobile_page_to_hide_chrome(&mut app, wid, top_bar_id, bot_host_id);
+    router.push("/b");
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(195.0, 420.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 40.0)));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 40.0)));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let (restored_sup_top, restored_sup_bot): (ChromeNodeSnapshot, ChromeNodeSnapshot) =
+        read_chrome_pair(&app, top_bar_id, bot_host_id);
+    assert_chrome_settled_visible(restored_sup_top, "frozen scrolled-page restore top");
+    assert_chrome_settled_visible(restored_sup_bot, "frozen scrolled-page restore bot");
+    reset_reactive_runtime();
+}
+
+#[test]
+fn router_route_switch_clears_text_input_focus_and_hides_ime() {
+    static IME_HIDE_CALLS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+    fn capture_ime_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
+        if kind == NATIVE_ACTION_IME {
+            if let Ok(mut guard) = IME_HIDE_CALLS.lock() {
+                guard.push((kind.to_string(), arg1.to_string()));
+            }
+            return true;
+        }
+        false
+    }
+    reset_reactive_runtime();
+    if let Ok(mut guard) = IME_HIDE_CALLS.lock() {
+        guard.clear();
+    }
+    register_native_action_bridge(capture_ime_bridge);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let router: EuvRouter = EuvRouter::new("/forms")
+        .with_default_retention(PageRetention::Freeze)
+        .route("/forms", "Forms", move |_: &EuvRouteMatch| {
+            let input_sig: Signal<String> = Signal::new(String::new());
+            EuvInput::new(input_sig, "Type query".to_string(), tokens).mount()
+        })
+        .route("/charts", "Charts", move |_: &EuvRouteMatch| {
+            let ctx: Context = current_context();
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| tree.create_text("Charts".to_string(), Style::default()),
+                NodeId::default(),
+            )
+        });
+    let router_mount: EuvRouter = router.clone();
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(400, 800)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).expect("headless router ime app");
+    let _: NodeId = app.mount(move || {
+        router_mount
+            .outlet(|_: &EuvRouteMatch| {
+                let ctx: Context = current_context();
+                ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| tree.create_view(Style::default()),
+                    NodeId::default(),
+                )
+            })
+            .mount()
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let input_node_opt: Option<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .enumerate()
+                .find_map(|(idx, node): (usize, &SceneNode)| {
+                    if node.get_alive() && matches!(node.get_kind(), NodeKind::Input(_)) {
+                        Some(NodeId::new(idx as u32, node.get_generation()))
+                    } else {
+                        None
+                    }
+                })
+        },
+        None,
+    );
+    let input_node: NodeId = input_node_opt.expect("mounted /forms text input");
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.get_mut_focus().set_focused(Some(input_node));
+            if let Some(node_ref) = tree.get_node_mut(input_node) {
+                node_ref.get_mut_interaction().set_focused(true);
+            }
+        },
+        (),
+    );
+    let focused_before: Option<NodeId> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None);
+    assert_eq!(focused_before, Some(input_node));
+    router.push("/charts");
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let focused_after: Option<NodeId> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None);
+    assert!(
+        focused_after.is_none(),
+        "route change must blur active text input focus"
+    );
+    let saw_ime_hide: bool = IME_HIDE_CALLS
+        .lock()
+        .map(|guard: MutexGuard<'_, Vec<(String, String)>>| {
+            guard
+                .iter()
+                .any(|(kind, arg): &(String, String)| kind == NATIVE_ACTION_IME && arg == "hide")
+        })
+        .unwrap_or(false);
+    assert!(
+        saw_ime_hide,
+        "route change must dispatch native ime hide action when leaving focused text input"
+    );
+    reset_reactive_runtime();
+}

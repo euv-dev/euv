@@ -158,3 +158,9 @@ pub(crate) const LINUX_GSETTINGS_COLOR_SCHEME: &str = "color-scheme";
 /// GNOME gtk-theme fallback key.
 #[cfg(target_os = "linux")]
 pub(crate) const LINUX_GSETTINGS_GTK_THEME: &str = "gtk-theme";
+/// Minimum effective opacity required before attaching a deferred native WebView so the half-sheet slide-up finishes smoothly.
+pub(crate) const WEBVIEW_ATTACH_ALPHA_THRESHOLD: f32 = 0.9995;
+/// Logical pixel tolerance for deduplicating redundant native WebView geometry updates.
+pub(crate) const WEBVIEW_FRAME_POS_EPSILON: f32 = 0.25;
+/// Opacity tolerance for deduplicating redundant native WebView alpha updates.
+pub(crate) const WEBVIEW_FRAME_ALPHA_EPSILON: f32 = 0.005;

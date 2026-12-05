@@ -42,6 +42,24 @@ pub struct GpuLayerUniform {
     pub(crate) scroll_offset: [f32; 2],
 }
 
+/// 32-byte Dual-Kawase blur uniform block shared across Metal, HLSL D3D11, and WGSL shaders.
+#[repr(C)]
+#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
+pub struct GpuBlurUniforms {
+    /// Reciprocal source texture dimensions `[1.0 / width, 1.0 / height]`.
+    #[get(type(copy))]
+    pub(crate) texel_size: [f32; 2],
+    /// Dual-Kawase tap radius in source texels.
+    #[get(type(copy))]
+    pub(crate) blur_offset: f32,
+    /// Pass mode (`0` = downsample, `1` = upsample, `2` = opaque 1:1 copy).
+    #[get(type(copy))]
+    pub(crate) pass_mode: u32,
+    /// Clamped normalized active clip bounds `[min_u, min_v, max_u, max_v]` preventing kernel bleed across clips.
+    #[get(type(copy))]
+    pub(crate) clip_uv: [f32; 4],
+}
+
 /// Effect-dependency Dual-Kawase / separable Gaussian `BackdropBlur` pass descriptor executed on GPU.
 #[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
 pub struct GpuBackdropBlurPass {

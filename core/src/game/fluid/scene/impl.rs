@@ -536,7 +536,11 @@ impl GameScene for GyroLiquidGameScene {
             }
             node_style.get_mut_solver().sync_virtual_motion(safe_dt);
         }
-        if input.is_key_just_pressed(KeyCode::Character(FLUID_KEY_CHAR_RESET)) {
+        if input.is_key_just_pressed(KeyCode::Character(FLUID_KEY_CHAR_RESET))
+            || input.is_key_just_pressed(KeyCode::Character(
+                FLUID_KEY_CHAR_RESET.to_ascii_uppercase(),
+            ))
+        {
             node_style.get_mut_solver().set_virtual_tilt(0.0, 0.0);
             node_style.get_mut_solver().set_prev_virtual_roll_rad(0.0);
             node_style.get_mut_solver().reset_water();

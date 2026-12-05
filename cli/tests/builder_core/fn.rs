@@ -419,10 +419,27 @@ fn web_zero_js_packaging_preserves_css_preload_export_stripping_and_404_parity()
     assert!(index_html.contains(
         "<link rel=\"preload\" href=\"./euv_example_bg.wasm\" as=\"fetch\" type=\"application/wasm\" crossorigin/>"
     ));
+    assert!(index_html.contains("const __euvWasmBytes=13;"));
+    assert!(index_html.contains("content-encoding"));
+    assert!(index_html.contains("Math.max(expectedTotal,loaded)"));
     assert!(index_html.contains("'./euv_example_bg.wasm'"));
     assert!(!index_html.contains("'/euv_example_bg.wasm'"));
     assert!(!index_html.contains("export default "));
     assert!(!index_html.contains("export {"));
+    let sized_html: String = render_zero_js_web_html(
+        "Euv Studio",
+        "./",
+        "euv_example_bg.wasm",
+        sample_glue,
+        "data:image/png;base64,AA==",
+        8_210_432,
+    );
+    assert!(sized_html.contains("const __euvWasmBytes=8210432;"));
+    assert!(sized_html.contains("const compressed=!!enc&&enc!=='identity';"));
+    assert!(
+        sized_html.contains("const displayTotal=expectedTotal>0?Math.max(expectedTotal,loaded):0;")
+    );
+    assert!(sized_html.contains("0.00 MB / "));
     let leaky_dir: PathBuf = make_temp_test_dir("web-leaky");
     fs::write(
         leaky_dir.join("euv_example_bg.wasm"),

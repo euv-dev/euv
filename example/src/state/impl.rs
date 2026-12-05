@@ -178,6 +178,11 @@ impl Engine3dSignals {
             engine3d_atmosphere_idx: Signal::new(0),
             engine3d_fullscreen_open: Signal::new(false),
             engine3d_vehicle_idx: Signal::new(0),
+            engine3d_touch_boost: Signal::new(false),
+            engine3d_touch_drift: Signal::new(false),
+            engine3d_speed_kmh: Signal::new(0),
+            engine3d_boost_pct: Signal::new(100),
+            engine3d_drive_state: Signal::new(0),
         }
     }
 
@@ -502,6 +507,9 @@ impl GameScene for LazyWaterScene {
                 let fs_sig: Signal<bool> = sig.get_fullscreen_open();
                 let next_open: bool = !fs_sig.get_untracked();
                 let _: bool = fs_sig.set_if_changed(next_open);
+            }
+            if input.is_key_just_pressed(KeyCode::Space) {
+                scene.apply_shake_impulse(0.0, 14.0);
             }
         }
         scene.fixed_update(dt, input);
@@ -1054,16 +1062,18 @@ impl ShowcaseState {
     ///
     /// - `&Self` - Reactive showcase state reference.
     pub fn reset_preferences_to_defaults(&self) {
-        let _: bool = self.get_auto_hide_chrome().set_if_changed(true);
-        let _: bool = self.get_show_fps_hud().set_if_changed(true);
-        let _: bool = self.get_swipe_routing().set_if_changed(true);
-        let _: bool = self.get_reduced_motion().set_if_changed(false);
-        let _: bool = self.get_adaptive_auto_switch().set_if_changed(false);
-        let _: bool = self
-            .get_theme()
-            .get_scheme()
-            .set_if_changed(active_feature_scheme());
-        let _: bool = self.get_theme().get_mode().set_if_changed(ThemeMode::Light);
+        batch(|| {
+            let _: bool = self.get_auto_hide_chrome().set_if_changed(true);
+            let _: bool = self.get_show_fps_hud().set_if_changed(true);
+            let _: bool = self.get_swipe_routing().set_if_changed(true);
+            let _: bool = self.get_reduced_motion().set_if_changed(false);
+            let _: bool = self.get_adaptive_auto_switch().set_if_changed(false);
+            let _: bool = self
+                .get_theme()
+                .get_scheme()
+                .set_if_changed(active_feature_scheme());
+            let _: bool = self.get_theme().get_mode().set_if_changed(ThemeMode::Light);
+        });
     }
 
     /// Returns the lazily initialized `/reactive` signal group.
@@ -2439,6 +2449,56 @@ impl ShowcaseState {
     #[must_use]
     pub fn get_engine3d_vehicle_idx(&self) -> Signal<usize> {
         self.engine3d_group().get_engine3d_vehicle_idx()
+    }
+
+    /// Returns the `/game3d` touch/pointer nitro boost trigger signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<bool>` - Touch nitro boost held-state signal handle.
+    #[must_use]
+    pub fn get_engine3d_touch_boost(&self) -> Signal<bool> {
+        self.engine3d_group().get_engine3d_touch_boost()
+    }
+
+    /// Returns the `/game3d` touch/pointer handbrake drift trigger signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<bool>` - Touch handbrake drift held-state signal handle.
+    #[must_use]
+    pub fn get_engine3d_touch_drift(&self) -> Signal<bool> {
+        self.engine3d_group().get_engine3d_touch_drift()
+    }
+
+    /// Returns the `/game3d` quantized live vehicle speed signal in kilometers per hour.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<u16>` - Live player vehicle speed in km/h.
+    #[must_use]
+    pub fn get_engine3d_speed_kmh(&self) -> Signal<u16> {
+        self.engine3d_group().get_engine3d_speed_kmh()
+    }
+
+    /// Returns the `/game3d` quantized nitro boost charge percentage signal (`0..=100`).
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<u8>` - Remaining nitro boost percentage.
+    #[must_use]
+    pub fn get_engine3d_boost_pct(&self) -> Signal<u8> {
+        self.engine3d_group().get_engine3d_boost_pct()
+    }
+
+    /// Returns the `/game3d` active driving state bitmask signal (`0=Cruise, 1=Boost, 2=Drift, 3=Boost+Drift`).
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<u8>` - Active driving mode bitmask.
+    #[must_use]
+    pub fn get_engine3d_drive_state(&self) -> Signal<u8> {
+        self.engine3d_group().get_engine3d_drive_state()
     }
 
     /// Resumes `host` from a paused state while clearing any stale input edges latched while offscreen or frozen.
@@ -4249,6 +4309,10 @@ impl ShowcaseState {
         let game3d_running: bool = !self.get_game3d_host().is_paused();
         self.get_bg_snap_game3d_running().set(game3d_running);
         self.get_game3d_host().set_paused(true);
+        if let Some(e3d) = self.get_engine3d_signals().get() {
+            let _: bool = e3d.get_engine3d_touch_boost().set_if_changed(false);
+            let _: bool = e3d.get_engine3d_touch_drift().set_if_changed(false);
+        }
         let water_running: bool = !self.get_water_host().is_paused();
         self.get_bg_snap_water_running().set(water_running);
         self.get_water_host().set_paused(true);
@@ -4473,6 +4537,7 @@ impl DemoPhysicsScene {
             score: 0,
             wave: 1,
             show_colliders: false,
+            paused: false,
             smoothed_fps: 0.0,
             fps_window_secs: 0.0,
             fps_window_frames: 0,
@@ -4503,6 +4568,16 @@ impl DemoPhysicsScene {
         let mut hydrated: Self = Self::create_arena();
         hydrated.set_fullscreen_open_cell(fs_cell);
         *self = hydrated;
+    }
+
+    /// Resets the 2D physics arena back to wave 1, score 0, centered player ship, and unpaused state while preserving fullscreen portal wiring.
+    pub fn reset_arena(&mut self) {
+        let fs_cell: Rc<Cell<Option<Signal<bool>>>> = self.get_fullscreen_open_cell().clone();
+        let vp_size: Size = self.get_viewport_size();
+        let mut fresh: Self = Self::create_arena();
+        fresh.set_fullscreen_open_cell(fs_cell);
+        fresh.set_viewport_size(vp_size);
+        *self = fresh;
     }
 
     /// Builds a playable 1280x720 tiled neon arena with player ship, obstacles, and initial enemy wave.
@@ -4646,6 +4721,7 @@ impl DemoPhysicsScene {
             score: 0,
             wave: 1,
             show_colliders: false,
+            paused: false,
             smoothed_fps: 0.0,
             fps_window_secs: 0.0,
             fps_window_frames: 0,
@@ -5243,25 +5319,34 @@ impl GameScene for DemoPhysicsScene {
         let no_mods: bool = !mods.get_ctrl() && !mods.get_meta() && !mods.get_alt();
         let allow_shortcuts: bool =
             no_mods && (EuvOverlayStack::active_count() == 0 || EuvOverlayStack::has_fullscreen());
-        if allow_shortcuts
-            && (input.is_key_just_pressed(KeyCode::Character('f'))
+        if allow_shortcuts {
+            if (input.is_key_just_pressed(KeyCode::Character('f'))
                 || input.is_key_just_pressed(KeyCode::Character('F')))
-            && let Some(fs_sig) = self.get_fullscreen_open_cell().get()
-        {
-            let next_open: bool = !fs_sig.get_untracked();
-            let _: bool = fs_sig.set_if_changed(next_open);
+                && let Some(fs_sig) = self.get_fullscreen_open_cell().get()
+            {
+                let next_open: bool = !fs_sig.get_untracked();
+                let _: bool = fs_sig.set_if_changed(next_open);
+            }
+            if input.is_key_just_pressed(KeyCode::Character('p'))
+                || input.is_key_just_pressed(KeyCode::Character('P'))
+            {
+                let next_paused: bool = !self.get_paused();
+                self.set_paused(next_paused);
+            }
+            if input.is_key_just_pressed(KeyCode::Character('r'))
+                || input.is_key_just_pressed(KeyCode::Character('R'))
+            {
+                self.reset_arena();
+                return;
+            }
+        }
+        if self.get_paused() {
+            return;
         }
         let move_vec: Point = self.get_actions().movement_vector(input);
         let fire_pressed: bool = self.get_actions().is_active(GameAction::Fire, input);
-        let dash_pressed: bool = self.get_actions().is_just_pressed(GameAction::Dash, input);
-        let wave_pressed: bool = self
-            .get_actions()
-            .is_just_pressed(GameAction::ActionAlt, input);
-        if wave_pressed {
-            let next_wave: u32 = self.get_wave().saturating_add(1);
-            self.set_wave(next_wave);
-            self.spawn_enemy_wave(6);
-        }
+        let dash_pressed: bool = self.get_actions().is_just_pressed(GameAction::Dash, input)
+            || input.get_modifiers().get_shift();
         let fire_cd: f32 = (self.get_fire_cooldown() - dt).max(0.0);
         let dash_cd: f32 = (self.get_dash_cooldown() - dt).max(0.0);
         self.set_fire_cooldown(fire_cd);
@@ -5682,6 +5767,7 @@ impl DemoOpenWorld3DScene {
             state_scope,
             bg_workers_enabled,
             bg_city_task: None,
+            entry_defer_frames: 1,
             last_import_seq: 0,
             smoothed_fps: 0.0,
             fps_window_secs: 0.0,
@@ -5706,6 +5792,8 @@ impl DemoOpenWorld3DScene {
             gpu_mesh_ranges: Vec::new(),
             gpu_mesh_rev: 0,
             gpu_mesh_lib_len: 0,
+            last_hud_speed_kmh: 0,
+            last_hud_drive_state: 0,
         }
     }
 
@@ -5722,33 +5810,63 @@ impl DemoOpenWorld3DScene {
         Engine3dSignals::get_or_init(self.get_signals_cell().as_ref(), self.get_state_scope())
     }
 
-    /// Commits a constructed `World3D` open-world city into this scene and marks the world render target dirty.
+    /// Builds a complete `OpenWorldCityBundle3D` from the cached city prototype, ready for O(1) installation onto the UI thread without mesh, BVH, snapshot, or GPU vertex-buffer stalls.
+    ///
+    /// # Returns
+    ///
+    /// - `OpenWorldCityBundle3D` - Ready-to-install 3D open-world bundle.
+    #[must_use]
+    fn build_city_bundle() -> OpenWorldCityBundle3D {
+        let (world, gpu_mesh_buffer, gpu_mesh_ranges): (
+            World3D,
+            Arc<GpuWorld3dMeshBuffer>,
+            Vec<(u32, u32)>,
+        ) = World3D::create_open_world_city_with_gpu_cache();
+        let initial_snapshot: World3DSnapshot =
+            World3DSnapshot::capture(&world, 0, true, Vec::new(), Vec::new());
+        OpenWorldCityBundle3D {
+            world,
+            gpu_mesh_buffer,
+            gpu_mesh_ranges,
+            initial_snapshot,
+        }
+    }
+
+    /// Commits a pre-built `OpenWorldCityBundle3D` into this scene in O(1) and marks the world render target dirty without synchronous GPU vertex packing.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable 3D scene.
-    /// - `World3D` - Built Vice Boulevard open-world city.
-    fn install_world(&mut self, mut world: World3D) {
+    /// - `OpenWorldCityBundle3D` - Pre-built Vice Boulevard open-world city bundle.
+    fn install_world_bundle(&mut self, bundle: OpenWorldCityBundle3D) {
+        let OpenWorldCityBundle3D {
+            mut world,
+            gpu_mesh_buffer,
+            gpu_mesh_ranges,
+            mut initial_snapshot,
+        } = bundle;
         let init_vehicle_idx: usize = self
             .active_signals()
             .get_engine3d_vehicle_idx()
             .get_untracked();
         if init_vehicle_idx == 1 {
             let _: bool = world.set_hero_vehicle_style(HeroVehicleStyle::ShelbyCobra);
+            initial_snapshot = World3DSnapshot::capture(&world, 0, true, Vec::new(), Vec::new());
         }
-        let initial_snap: World3DSnapshot =
-            World3DSnapshot::capture(&world, 0, true, Vec::new(), Vec::new());
         let init_mode: u8 = world.get_camera_mode();
+        let mesh_lib_len: usize = world.get_mesh_library().len();
+        let gpu_rev: u64 = gpu_mesh_buffer.get_revision();
         self.set_world(world);
-        self.set_snapshots(DoubleBufferedSnapshot::new(initial_snap));
+        self.set_snapshots(DoubleBufferedSnapshot::new(initial_snapshot));
         self.set_last_camera_mode(init_mode);
         self.set_last_vehicle_idx(init_vehicle_idx);
         self.get_mut_gpu_target().mark_world_dirty();
         self.set_cached_world_frame(None);
         self.set_cached_world_rev(u64::MAX);
-        self.set_gpu_mesh_buffer(None);
-        self.get_mut_gpu_mesh_ranges().clear();
-        self.set_gpu_mesh_lib_len(0);
+        self.set_gpu_mesh_rev(gpu_rev);
+        self.set_gpu_mesh_lib_len(mesh_lib_len);
+        self.set_gpu_mesh_buffer(Some(gpu_mesh_buffer));
+        self.set_gpu_mesh_ranges(gpu_mesh_ranges);
+        self.set_entry_defer_frames(0);
         self.set_initialized(true);
         let _: bool = self
             .active_signals()
@@ -5756,11 +5874,7 @@ impl DemoOpenWorld3DScene {
             .set_if_changed(DEFAULT_ENGINE3D_STATUS.to_string());
     }
 
-    /// Lazily initializes the Vice Boulevard 3D open-world city, using a background worker thread on interactive native apps.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable 3D scene.
+    /// Lazily initializes the Vice Boulevard 3D open-world city off the route-transition frame, using a background worker thread on native hosts or 1-frame deferred cached hydration on single-threaded/WASM hosts.
     ///
     /// # Returns
     ///
@@ -5769,12 +5883,12 @@ impl DemoOpenWorld3DScene {
         if self.get_initialized() {
             return true;
         }
-        let ready_world: Option<World3D> = {
+        let ready_bundle: Option<OpenWorldCityBundle3D> = {
             let Self { bg_city_task, .. } = self;
             if let Some(task) = bg_city_task.as_ref() {
-                if let Some(world) = task.try_take() {
+                if let Some(bundle) = task.try_take() {
                     *bg_city_task = None;
-                    Some(world)
+                    Some(bundle)
                 } else {
                     return false;
                 }
@@ -5782,13 +5896,13 @@ impl DemoOpenWorld3DScene {
                 None
             }
         };
-        if let Some(world) = ready_world {
-            self.install_world(world);
+        if let Some(bundle) = ready_bundle {
+            self.install_world_bundle(bundle);
             return true;
         }
         if self.get_bg_workers_enabled().get() {
-            let task: BackgroundTask<World3D> =
-                BackgroundTask::spawn(World3D::create_open_world_city);
+            let task: BackgroundTask<OpenWorldCityBundle3D> =
+                BackgroundTask::spawn(Self::build_city_bundle);
             let _: bool = self
                 .active_signals()
                 .get_engine3d_import_status()
@@ -5796,8 +5910,18 @@ impl DemoOpenWorld3DScene {
             self.set_bg_city_task(Some(task));
             return false;
         }
-        let world: World3D = World3D::create_open_world_city();
-        self.install_world(world);
+        let defer_left: u8 = self.get_entry_defer_frames();
+        if defer_left > 0 {
+            self.set_entry_defer_frames(defer_left - 1);
+            let _: bool = self
+                .active_signals()
+                .get_engine3d_import_status()
+                .set_if_changed(STATUS_ENGINE3D_LOADING.to_string());
+            self.get_mut_gpu_target().mark_world_dirty();
+            return false;
+        }
+        let bundle: OpenWorldCityBundle3D = Self::build_city_bundle();
+        self.install_world_bundle(bundle);
         true
     }
 
@@ -5835,6 +5959,11 @@ impl DemoOpenWorld3DScene {
             engine3d_atmosphere_idx: Signal::new(0),
             engine3d_fullscreen_open: Signal::new(false),
             engine3d_vehicle_idx: Signal::new(0),
+            engine3d_touch_boost: Signal::new(false),
+            engine3d_touch_drift: Signal::new(false),
+            engine3d_speed_kmh: Signal::new(0),
+            engine3d_boost_pct: Signal::new(100),
+            engine3d_drive_state: Signal::new(0),
         };
         let (state_scope, _): (Scope, ()) = Scope::run(|_: Scope| {});
         let mut scene: Self = Self::create_lazy_city_deferred(
@@ -5842,6 +5971,7 @@ impl DemoOpenWorld3DScene {
             state_scope,
             Rc::new(Cell::new(false)),
         );
+        scene.set_entry_defer_frames(0);
         let _: bool = scene.ensure_initialized();
         scene
     }
@@ -5937,6 +6067,11 @@ impl GameScene for DemoOpenWorld3DScene {
                 let next_vehicle: usize = (vehicle_sig.get_untracked() + 1) % 2;
                 let _: bool = vehicle_sig.set_if_changed(next_vehicle);
             }
+            if input.is_key_just_pressed(KeyCode::Character('r'))
+                || input.is_key_just_pressed(KeyCode::Character('R'))
+            {
+                let _: bool = self.get_mut_world().reset_player_vehicle();
+            }
         }
         let vehicle_idx: usize = signals.get_engine3d_vehicle_idx().get_untracked();
         if vehicle_idx != self.get_last_vehicle_idx() {
@@ -5954,8 +6089,38 @@ impl GameScene for DemoOpenWorld3DScene {
             self.get_mut_world().set_camera_mode(cam_mode);
         }
         self.set_last_camera_mode(cam_mode);
-        let Self { world, actions, .. } = self;
-        world.step_simulation(dt, input, actions);
+        let mut effective_input: InputState = *input;
+        if signals.get_engine3d_touch_boost().get_untracked() {
+            effective_input.set_virtual_boost(true);
+        }
+        if signals.get_engine3d_touch_drift().get_untracked() {
+            effective_input.set_virtual_drift(true);
+        }
+        let (speed_kmh, boost_pct, drive_state): (u16, u8, u8) = {
+            let Self { world, actions, .. } = self;
+            world.step_simulation(dt, &effective_input, actions);
+            let kmh: u16 = world.player_speed_kmh().round().clamp(0.0, 999.0) as u16;
+            let pct: u8 = (world.player_boost_charge() * 100.0)
+                .round()
+                .clamp(0.0, 100.0) as u8;
+            let reverse_active: bool = world.player_forward_speed_mps() < -0.5;
+            let state_bits: u8 = u8::from(world.player_boost_active())
+                | (u8::from(world.player_drift_active()) << 1)
+                | (u8::from(reverse_active) << 2);
+            (kmh, pct, state_bits)
+        };
+        let _: bool = signals.get_engine3d_speed_kmh().set_if_changed(speed_kmh);
+        let _: bool = signals.get_engine3d_boost_pct().set_if_changed(boost_pct);
+        let _: bool = signals
+            .get_engine3d_drive_state()
+            .set_if_changed(drive_state);
+        if speed_kmh != self.get_last_hud_speed_kmh()
+            || drive_state != self.get_last_hud_drive_state()
+        {
+            self.set_last_hud_speed_kmh(speed_kmh);
+            self.set_last_hud_drive_state(drive_state);
+            self.get_mut_gpu_target().mark_hud_dirty();
+        }
         let next_tick: u64 = self.get_ticks().saturating_add(1);
         self.set_ticks(next_tick);
         let world_changed: bool =
@@ -6287,36 +6452,38 @@ impl GameScene for DemoOpenWorld3DScene {
         let render_ms: f32 = self.get_last_render_ms();
         let rays_k: f32 = (stats.get_rays_traced() as f32) * 0.001;
         let tris_k: f32 = (stats.get_triangles_drawn() as f32) * 0.001;
+        let speed_kmh: u16 = self.get_last_hud_speed_kmh();
+        let drive_bits: u8 = self.get_last_hud_drive_state();
+        let drive_tag: &str = if (drive_bits & 3) == 3 {
+            GAME3D_DRIVE_STATE_BOOST_DRIFT
+        } else if (drive_bits & 1) != 0 {
+            GAME3D_DRIVE_STATE_BOOST
+        } else if (drive_bits & 2) != 0 {
+            GAME3D_DRIVE_STATE_DRIFT
+        } else if (drive_bits & 4) != 0 {
+            GAME3D_DRIVE_STATE_REVERSE
+        } else {
+            GAME3D_DRIVE_STATE_CRUISE
+        };
         let hud_text: String = if direct_gpu_submitted {
             if compact_hud {
-                format!(
-                    "{fps:.0} FPS · GPU {}x{} · {render_ms:.2}ms · {tris_k:.1}k tris",
-                    stats.get_render_width(),
-                    stats.get_render_height(),
-                )
+                format!("{speed_kmh} km/h · {drive_tag} · {fps:.0} FPS · {render_ms:.1}ms",)
             } else {
                 format!(
-                    "{fps:.0} FPS · GPU PBR {:?} · {}x{} · {render_ms:.2}ms · {} inst · {} draws · {tris_k:.1}k tris · Exp {exp_val:.2}",
+                    "{speed_kmh} km/h · {drive_tag} · {fps:.0} FPS · GPU PBR {:?} · {}x{} · {render_ms:.2}ms · {tris_k:.1}k tris · Exp {exp_val:.2}",
                     quality.get_preset(),
                     stats.get_render_width(),
                     stats.get_render_height(),
-                    stats.get_visible_objects(),
-                    stats.get_instanced_batches(),
                 )
             }
         } else if compact_hud {
-            format!(
-                "{fps:.0} FPS · {}x{} · {render_ms:.1}ms · {rays_k:.1}k rays",
-                stats.get_render_width(),
-                stats.get_render_height(),
-            )
+            format!("{speed_kmh} km/h · {drive_tag} · {fps:.0} FPS · {render_ms:.1}ms",)
         } else {
             format!(
-                "{fps:.0} FPS · {:?} {aa_tag} · {}x{} · {render_ms:.1}ms · {rays_k:.1}k rays · Reproj {} · Exp {exp_val:.2}",
+                "{speed_kmh} km/h · {drive_tag} · {fps:.0} FPS · {:?} {aa_tag} · {}x{} · {render_ms:.1}ms · {rays_k:.1}k rays · Exp {exp_val:.2}",
                 quality.get_preset(),
                 stats.get_render_width(),
                 stats.get_render_height(),
-                stats.get_probe_reproj_hits(),
             )
         };
         let hud_w: f32 = ((hud_text.len() as f32) * 5.2 + 20.0)

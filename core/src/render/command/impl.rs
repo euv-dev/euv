@@ -381,6 +381,83 @@ impl DisplayList {
         }
     }
 
+    /// Sanitizes clip stack pushes/pops emitted inside `commands[start..]` so a custom `NodeKind::Canvas` callback can neither underflow out of its own clip barrier nor leak unclosed clips to subsequent siblings.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable display list.
+    /// - `usize` - Inclusive start command index immediately after the canvas clip push.
+    /// - `(u64, u64)` - Saved `(running_fast_hash, cur_base_digest)` snapshot taken at `start`.
+    pub(crate) fn sanitize_clip_balance(&mut self, start: usize, saved_digest: (u64, u64)) {
+        let len_now: usize = self.get_commands().len();
+        if start >= len_now {
+            return;
+        }
+        let mut depth: usize = 0;
+        let mut has_underflow: bool = false;
+        for cmd in self.get_commands()[start..].iter() {
+            match cmd {
+                DrawCommand::PushClip(_) | DrawCommand::PushRoundedClip { .. } => {
+                    depth = depth.saturating_add(1);
+                }
+                DrawCommand::PopClip => {
+                    if depth == 0 {
+                        has_underflow = true;
+                    } else {
+                        depth -= 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if has_underflow {
+            let Self {
+                commands, arena, ..
+            } = self;
+            let mut write_idx: usize = start;
+            let mut local_depth: usize = 0;
+            for read_idx in start..commands.len() {
+                let keep: bool = match &commands[read_idx] {
+                    DrawCommand::PushClip(_) | DrawCommand::PushRoundedClip { .. } => {
+                        local_depth = local_depth.saturating_add(1);
+                        true
+                    }
+                    DrawCommand::PopClip => {
+                        if local_depth == 0 {
+                            false
+                        } else {
+                            local_depth -= 1;
+                            true
+                        }
+                    }
+                    _ => true,
+                };
+                if keep {
+                    if write_idx != read_idx {
+                        commands.swap(write_idx, read_idx);
+                    }
+                    write_idx += 1;
+                }
+            }
+            commands.truncate(write_idx);
+            arena.running_fast_hash = saved_digest.0;
+            if !arena.base_layer_finalized {
+                arena.cur_base_digest = saved_digest.1;
+            }
+            for cmd in commands[start..].iter() {
+                Self::fold_command_fast(&mut arena.running_fast_hash, cmd);
+                if !arena.base_layer_finalized {
+                    Self::fold_command_full(&mut arena.cur_base_digest, cmd);
+                }
+            }
+            depth = local_depth;
+        }
+        while depth > 0 {
+            self.push(DrawCommand::PopClip);
+            depth -= 1;
+        }
+    }
+
     /// Locks the base-layer split index and bumps the monotonic `base_layer_version` only if base commands changed.
     ///
     /// # Arguments
@@ -3240,6 +3317,8 @@ impl PaintPass {
                             (canvas_raw_r.get_bottom_left().min(canvas_max_r) - canvas_inset)
                                 .max(0.0),
                         );
+                        let canvas_clip_saved_digest: (u64, u64) =
+                            display_list.snapshot_digest_state();
                         if canvas_inner_r.max_radius() > 0.25 {
                             display_list.push(DrawCommand::PushRoundedClip {
                                 rect: canvas_clip_rect,
@@ -3249,7 +3328,11 @@ impl PaintPass {
                             display_list.push(DrawCommand::PushClip(canvas_clip_rect));
                         }
                         let canvas_cmd_start: usize = display_list.len();
+                        let canvas_body_saved_digest: (u64, u64) =
+                            display_list.snapshot_digest_state();
                         func(bounds, display_list);
+                        display_list
+                            .sanitize_clip_balance(canvas_cmd_start, canvas_body_saved_digest);
                         let canvas_cmd_end: usize = display_list.len();
                         if opacity < 0.999 {
                             display_list.attenuate_range_opacity(
@@ -3277,7 +3360,11 @@ impl PaintPass {
                                 *scratch.saw_canvas = true;
                             }
                         }
-                        display_list.push(DrawCommand::PopClip);
+                        if canvas_cmd_end == canvas_cmd_start {
+                            display_list.pop_empty_clip(canvas_clip_saved_digest);
+                        } else {
+                            display_list.push(DrawCommand::PopClip);
+                        }
                         if canvas_bw > 0.0 && canvas_raw_r.max_radius() > 0.0 {
                             let mut canvas_border: Border = paint.get_border();
                             canvas_border

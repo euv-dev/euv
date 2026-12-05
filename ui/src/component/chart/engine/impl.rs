@@ -407,10 +407,6 @@ impl EuvChartState {
 impl EuvChartRenderResult {
     /// Returns the bottom interactive slider geometry when a `DataZoom::Slider` was drawn.
     ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Chart render result.
-    ///
     /// # Returns
     ///
     /// - `Option<EuvChartSliderRects>` - Slider hit geometry.
@@ -418,5 +414,508 @@ impl EuvChartRenderResult {
     pub fn slider_rects_opt(&self) -> Option<EuvChartSliderRects> {
         let Self { slider_rects, .. } = *self;
         slider_rects
+    }
+}
+
+/// Global 2D bounding-box collision registry operations for `OccupiedLabels`.
+impl OccupiedLabels {
+    /// Tests whether `candidate` stays completely inside `clip`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Candidate rectangle.
+    /// - `Rect` - Containment boundary rectangle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - True when all four edges of `candidate` stay within `clip`.
+    #[must_use]
+    pub(crate) fn fits_inside(candidate: Rect, clip: Rect) -> bool {
+        candidate.get_width() > 0.5
+            && candidate.get_height() > 0.5
+            && candidate.get_x() >= clip.get_x() - 0.15
+            && candidate.right() <= clip.right() + 0.15
+            && candidate.get_y() >= clip.get_y() - 0.15
+            && candidate.bottom() <= clip.bottom() + 0.15
+    }
+
+    /// Tests whether `candidate` inflated by `padding` intersects any previously registered rectangle.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Candidate label rectangle.
+    /// - `f32` - Minimum separation clearance in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - True when `candidate` overlaps an existing occupied region.
+    #[must_use]
+    pub(crate) fn intersects_any(&self, candidate: Rect, padding: f32) -> bool {
+        let cx0: f32 = candidate.get_x() - padding;
+        let cy0: f32 = candidate.get_y() - padding;
+        let cx1: f32 = candidate.right() + padding;
+        let cy1: f32 = candidate.bottom() + padding;
+        for existing in self.get_rects().iter() {
+            if cx0 < existing.right()
+                && cx1 > existing.get_x()
+                && cy0 < existing.bottom()
+                && cy1 > existing.get_y()
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Unconditionally registers a committed chrome, axis, or obstacle rectangle.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Rectangle to mark occupied.
+    pub(crate) fn register(&mut self, rect: Rect) {
+        if rect.get_width() > 0.5 && rect.get_height() > 0.5 {
+            self.get_mut_rects().push(rect);
+        }
+    }
+
+    /// Returns `true` when `candidate` fits inside both `clip` and `canvas_bounds` without overlapping any previously claimed region.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Candidate label rectangle.
+    /// - `Rect` - Local containment rectangle.
+    /// - `f32` - Minimum clearance gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `candidate` can be claimed cleanly.
+    #[must_use]
+    pub(crate) fn can_claim(&self, candidate: Rect, clip: Rect, padding: f32) -> bool {
+        let effective_clip: Rect = clip.intersect(self.get_canvas_bounds()).unwrap_or_default();
+        Self::fits_inside(candidate, effective_clip) && !self.intersects_any(candidate, padding)
+    }
+
+    /// Claims `candidate` if it fits inside both `clip` and `canvas_bounds` without intersecting existing regions.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Candidate label rectangle.
+    /// - `Rect` - Local containment rectangle.
+    /// - `f32` - Minimum clearance gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - True when `candidate` was accepted and recorded.
+    pub(crate) fn try_claim(&mut self, candidate: Rect, clip: Rect, padding: f32) -> bool {
+        let effective_clip: Rect = clip.intersect(self.get_canvas_bounds()).unwrap_or_default();
+        if !Self::fits_inside(candidate, effective_clip) {
+            return false;
+        }
+        if self.intersects_any(candidate, padding) {
+            return false;
+        }
+        self.get_mut_rects().push(candidate);
+        true
+    }
+
+    /// Tests an ordered slice of candidate rectangles and claims the first non-overlapping in-bounds option.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[Rect]` - Priority-ordered candidate rectangles.
+    /// - `Rect` - Local containment boundary.
+    /// - `f32` - Minimum clearance gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Claimed rectangle, or `None` when every candidate collides or overflows.
+    pub(crate) fn try_place_candidates(
+        &mut self,
+        candidates: &[Rect],
+        clip: Rect,
+        padding: f32,
+    ) -> Option<Rect> {
+        candidates
+            .iter()
+            .find(|&&cand| self.try_claim(cand, clip, padding))
+            .copied()
+    }
+
+    /// Clamps each desired top-left origin inside `clip` for `size` and claims the first non-overlapping placement.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[Point]` - Priority-ordered desired top-left positions.
+    /// - `Size` - Measured label dimensions.
+    /// - `Rect` - Local containment boundary.
+    /// - `f32` - Minimum clearance gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Claimed clamped rectangle, or `None` when overcrowded.
+    pub(crate) fn try_place_clamped(
+        &mut self,
+        origins: &[Point],
+        size: Size,
+        clip: Rect,
+        padding: f32,
+    ) -> Option<Rect> {
+        let eff_clip: Rect = clip.intersect(self.get_canvas_bounds()).unwrap_or_default();
+        if size.get_width() > eff_clip.get_width() + 0.15
+            || size.get_height() > eff_clip.get_height() + 0.15
+        {
+            return None;
+        }
+        let pad_x: f32 = if eff_clip.get_width() >= size.get_width() + 3.0 {
+            1.5
+        } else {
+            0.0
+        };
+        let pad_y: f32 = if eff_clip.get_height() >= size.get_height() + 3.0 {
+            1.5
+        } else if eff_clip.get_height() >= size.get_height() + 1.2 {
+            0.6
+        } else {
+            0.0
+        };
+        let min_x: f32 = eff_clip.get_x() + pad_x;
+        let max_x: f32 = (eff_clip.right() - pad_x - size.get_width()).max(min_x);
+        let min_y: f32 = eff_clip.get_y() + pad_y;
+        let max_y: f32 = (eff_clip.bottom() - pad_y - size.get_height()).max(min_y);
+        for &origin in origins.iter() {
+            let cx: f32 = origin.get_x().clamp(min_x, max_x);
+            let cy: f32 = origin.get_y().clamp(min_y, max_y);
+            let cand: Rect = Rect::new(cx, cy, size.get_width(), size.get_height());
+            if !self.intersects_any(cand, padding) {
+                self.get_mut_rects().push(cand);
+                return Some(cand);
+            }
+        }
+        None
+    }
+}
+
+/// Safe short-lived collision-registry helpers on `ChartDrawFrame`.
+impl ChartDrawFrame<'_> {
+    /// Returns the safe outer canvas containment bounds recorded in the shared registry.
+    ///
+    /// # Returns
+    ///
+    /// - `Rect` - Safe canvas bounds.
+    #[must_use]
+    pub(crate) fn safe_canvas(&self) -> Rect {
+        self.get_occupied()
+            .try_borrow()
+            .map(|guard: Ref<'_, OccupiedLabels>| guard.get_canvas_bounds())
+            .unwrap_or_default()
+    }
+
+    /// Registers an occupied chrome, axis, or label rectangle in the shared collision registry.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Occupied rectangle to record.
+    pub(crate) fn register_label(&self, rect: Rect) {
+        if let Ok(mut guard) = self.get_occupied().try_borrow_mut() {
+            guard.register(rect);
+        }
+    }
+
+    /// Returns `true` when `candidate` fits inside `clip` and clears all previously placed labels by `padding` pixels without mutating the registry.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Candidate label rectangle.
+    /// - `Rect` - Local containment boundary.
+    /// - `f32` - Minimum clearance gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `candidate` is collision-free and in-bounds.
+    #[must_use]
+    pub(crate) fn can_claim_label(&self, candidate: Rect, clip: Rect, padding: f32) -> bool {
+        if let Ok(guard) = self.get_occupied().try_borrow() {
+            guard.can_claim(candidate, clip, padding)
+        } else {
+            false
+        }
+    }
+
+    /// Attempts to claim `candidate` inside `clip` with `padding` clearance against all previously placed labels.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Candidate label rectangle.
+    /// - `Rect` - Local containment boundary.
+    /// - `f32` - Minimum clearance gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - True when claimed.
+    #[must_use]
+    pub(crate) fn try_claim_label(&self, candidate: Rect, clip: Rect, padding: f32) -> bool {
+        if let Ok(mut guard) = self.get_occupied().try_borrow_mut() {
+            guard.try_claim(candidate, clip, padding)
+        } else {
+            false
+        }
+    }
+
+    /// Attempts to claim the first collision-free candidate rectangle from `candidates`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[Rect]` - Priority-ordered candidate rectangles.
+    /// - `Rect` - Local containment boundary.
+    /// - `f32` - Minimum clearance gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Claimed rectangle when available.
+    #[must_use]
+    pub(crate) fn try_place_label_candidates(
+        &self,
+        candidates: &[Rect],
+        clip: Rect,
+        padding: f32,
+    ) -> Option<Rect> {
+        if let Ok(mut guard) = self.get_occupied().try_borrow_mut() {
+            guard.try_place_candidates(candidates, clip, padding)
+        } else {
+            None
+        }
+    }
+
+    /// Attempts to clamp each origin in `origins` inside `clip` and claim the first collision-free rect.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[Point]` - Priority-ordered top-left origins.
+    /// - `Size` - Measured label size.
+    /// - `Rect` - Local containment boundary.
+    /// - `f32` - Minimum clearance gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Claimed rectangle when available.
+    #[must_use]
+    pub(crate) fn try_place_label_clamped(
+        &self,
+        origins: &[Point],
+        size: Size,
+        clip: Rect,
+        padding: f32,
+    ) -> Option<Rect> {
+        if let Ok(mut guard) = self.get_occupied().try_borrow_mut() {
+            guard.try_place_clamped(origins, size, clip, padding)
+        } else {
+            None
+        }
+    }
+}
+
+/// Optional field accessors for `ChartRegionLayout`.
+impl ChartRegionLayout {
+    /// Returns a reference to the optional resolved title block.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&ResolvedTitleBlock>` - Resolved title and subtitle geometry.
+    #[must_use]
+    pub(crate) fn title_ref(&self) -> Option<&ResolvedTitleBlock> {
+        let Self { title, .. } = self;
+        title.as_ref()
+    }
+
+    /// Returns a reference to the optional resolved legend layout.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&ResolvedLegendLayout>` - Resolved legend chips and area.
+    #[must_use]
+    pub(crate) fn legend_ref(&self) -> Option<&ResolvedLegendLayout> {
+        let Self { legend, .. } = self;
+        legend.as_ref()
+    }
+
+    /// Returns a reference to the optional resolved visual-map chrome layout.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&ResolvedVisualMapLayout>` - Resolved visual-map geometry.
+    #[must_use]
+    pub(crate) fn visual_map_ref(&self) -> Option<&ResolvedVisualMapLayout> {
+        let Self { visual_map, .. } = self;
+        visual_map.as_ref()
+    }
+
+    /// Returns the optional bottom interactive `DataZoom::Slider` bounds.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Reserved slider rectangle when enabled.
+    #[must_use]
+    pub(crate) fn slider_rect_opt(&self) -> Option<Rect> {
+        let Self { slider_rect, .. } = *self;
+        slider_rect
+    }
+}
+
+/// Two-pass constraint-driven outer chrome region solver for ECharts canvases.
+impl ChartRegionSolver {
+    /// Measures and reserves non-overlapping regions for Toolbox, Title, Subtitle, Legend, DataZoom Slider, and VisualMap before allocating `content_rect`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&EuvChartOption` - Declarative chart option document.
+    /// - `Rect` - Full logical canvas bounds.
+    /// - `Rect` - Visible scroll viewport clamped inside `bounds`.
+    /// - `(&[EuvChartSeries], &[bool])` - Effective chart series and visibility flags.
+    /// - `&[Color]` - Resolved categorical color palette.
+    /// - `Option<&EuvChartVisualEvaluator>` - Optional active visual-map evaluator.
+    /// - `&mut OccupiedLabels` - Global collision registry receiving all committed chrome boxes.
+    ///
+    /// # Returns
+    ///
+    /// - `ChartRegionLayout` - Disjoint outer chrome layout and inner content rectangle.
+    #[must_use]
+    pub(crate) fn solve(
+        option: &EuvChartOption,
+        bounds: Rect,
+        vis: Rect,
+        series_vis: (&[EuvChartSeries], &[bool]),
+        palette: &[Color],
+        visual_eval: Option<&EuvChartVisualEvaluator>,
+        occupied: &mut OccupiedLabels,
+    ) -> ChartRegionLayout {
+        let outer_pad: f32 = if bounds.get_width() < 340.0 || bounds.get_height() < 250.0 {
+            ENGINE_CANVAS_MIN_PAD
+        } else {
+            ENGINE_CANVAS_PAD
+        };
+        let safe_canvas: Rect = Rect::new(
+            bounds.get_x() + outer_pad,
+            bounds.get_y() + outer_pad,
+            (bounds.get_width() - outer_pad * 2.0).max(20.0),
+            (bounds.get_height() - outer_pad * 2.0).max(20.0),
+        );
+        occupied.set_canvas_bounds(safe_canvas);
+        let vis_chrome_x: f32 = (vis.get_x() + outer_pad).max(safe_canvas.get_x());
+        let vis_chrome_right: f32 = (vis.right() - outer_pad).min(safe_canvas.right());
+        let vis_chrome_w: f32 = (vis_chrome_right - vis_chrome_x).max(20.0);
+        let mut remaining: Rect = safe_canvas;
+        let has_title: bool = option.title_opt().is_some_and(|t_cfg: &EuvChartTitle| {
+            !t_cfg.get_text().is_empty() || !t_cfg.get_subtext().is_empty()
+        });
+        let toolbox_rect: Option<Rect> = if has_title {
+            resolve_toolbox_reservation(
+                option.toolbox_opt(),
+                vis_chrome_x,
+                vis_chrome_w,
+                safe_canvas.get_y(),
+            )
+        } else {
+            None
+        };
+        if let Some(tb_r) = toolbox_rect {
+            occupied.register(tb_r);
+        }
+        let mut title: Option<ResolvedTitleBlock> = None;
+        if let Some(title_cfg) = option.title_opt()
+            && has_title
+        {
+            let tb_w: f32 = toolbox_rect
+                .map(|r_box: Rect| r_box.get_width() + 8.0)
+                .unwrap_or(0.0);
+            let resolved: ResolvedTitleBlock = resolve_title_block(
+                title_cfg,
+                vis_chrome_x,
+                vis_chrome_w,
+                remaining.get_y(),
+                tb_w,
+            );
+            occupied.register(resolved.get_title_rect());
+            occupied.register(resolved.get_subtext_rect());
+            let mut top_bottom: f32 = resolved.get_block_rect().bottom();
+            if let Some(tb_r) = toolbox_rect {
+                top_bottom = top_bottom.max(tb_r.bottom());
+            }
+            let next_y: f32 = (top_bottom + ENGINE_REGION_GAP).min(remaining.bottom() - 20.0);
+            remaining = Rect::new(
+                remaining.get_x(),
+                next_y,
+                remaining.get_width(),
+                (remaining.bottom() - next_y).max(20.0),
+            );
+            title = Some(resolved);
+        }
+        let mut legend: Option<ResolvedLegendLayout> = None;
+        if let Some(legend_cfg) = option.legend_opt()
+            && legend_cfg.get_show()
+        {
+            let (leg_opt, next_rem): (Option<ResolvedLegendLayout>, Rect) = resolve_legend_layout(
+                remaining,
+                (vis_chrome_x, vis_chrome_w),
+                legend_cfg,
+                series_vis,
+                palette,
+            );
+            if let Some(leg_layout) = leg_opt {
+                for chip in leg_layout.get_chips().iter() {
+                    occupied.register(chip.get_chip_rect());
+                }
+                legend = Some(leg_layout);
+                remaining = next_rem;
+            }
+        }
+        let has_slider: bool = option
+            .get_data_zoom()
+            .iter()
+            .any(|dz: &EuvChartDataZoom| dz.get_kind() == EuvChartDataZoomKind::Slider);
+        let mut slider_rect: Option<Rect> = None;
+        if has_slider && remaining.get_height() > 88.0 {
+            let sh: f32 = if bounds.get_height() < 280.0 {
+                26.0
+            } else {
+                ENGINE_SLIDER_HEIGHT
+            };
+            let sl_left: f32 = (vis_chrome_x + 4.0).max(remaining.get_x());
+            let sl_right: f32 = (vis_chrome_right - 4.0).min(remaining.right());
+            let sl_w: f32 = (sl_right - sl_left).max(40.0).min(remaining.get_width());
+            let sl_y: f32 = remaining.bottom() - sh;
+            let area: Rect = Rect::new(sl_left, sl_y, sl_w, sh);
+            occupied.register(area);
+            remaining = Rect::new(
+                remaining.get_x(),
+                remaining.get_y(),
+                remaining.get_width(),
+                (remaining.get_height() - sh - ENGINE_SLIDER_TOP_GAP).max(20.0),
+            );
+            slider_rect = Some(area);
+        }
+        let mut visual_map: Option<ResolvedVisualMapLayout> = None;
+        if let Some(vm_cfg) = option.visual_map_opt()
+            && vm_cfg.get_show()
+            && let Some(eval) = visual_eval
+        {
+            let (vm_layout, next_rem): (ResolvedVisualMapLayout, Rect) =
+                resolve_visual_map_layout(remaining, (vis_chrome_x, vis_chrome_w), vm_cfg, eval);
+            occupied.register(vm_layout.get_bar_rect());
+            occupied.register(vm_layout.get_min_rect());
+            occupied.register(vm_layout.get_max_rect());
+            for piece in vm_layout.get_pieces().iter() {
+                occupied.register(piece.get_swatch_rect());
+                occupied.register(piece.get_text_rect());
+            }
+            visual_map = Some(vm_layout);
+            remaining = next_rem;
+        }
+        ChartRegionLayout {
+            title,
+            legend,
+            visual_map,
+            slider_rect,
+            content_rect: remaining,
+        }
     }
 }

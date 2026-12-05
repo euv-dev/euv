@@ -411,3 +411,12 @@ pub(crate) const OBJC_SEL_SET_HIDDEN: &str = "setHidden:\0";
 
 /// Objective-C selector for `release` on retained Cocoa objects.
 pub(crate) const OBJC_SEL_OBJC_RELEASE: &str = "release\0";
+
+/// Blank page URL loaded when hiding a pooled macOS `WKWebView` so audio, timers, and stale frames stop.
+pub(crate) const MACOS_WEBVIEW_BLANK_URL: &str = "about:blank";
+
+/// Logical pixel tolerance for deduplicating redundant macOS `WKWebView` `setFrame:` calls.
+pub(crate) const MACOS_WEBVIEW_POS_EPSILON: f32 = 0.25;
+
+/// Opacity tolerance for deduplicating redundant macOS `WKWebView` `setAlphaValue:` calls.
+pub(crate) const MACOS_WEBVIEW_ALPHA_EPSILON: f32 = 0.005;

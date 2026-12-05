@@ -927,7 +927,8 @@ static inline float3 euv_city_env_radiance(
             float hit_y = origin.y + refl_dir.y * t_hit;
             float hit_z = origin.z + refl_dir.z * t_hit;
             if (hit_y > 0.15 && hit_y < 46.0 && hit_x < 142.5) {
-                float hit_u = (abs(o_rad.x) >= abs(o_rad.y)) ? hit_z : hit_x;
+                float2 o_tan = float2(-o_rad.y, o_rad.x);
+                float hit_u = dot(float2(hit_x, hit_z), o_tan);
                 float rough_att = 1.0 / (1.0 + roughness * 8.5);
                 float dist_att = exp(-t_hit * 0.016);
                 float3 facade_col = sky_hor * 0.24 + float3(0.025, 0.030, 0.042);
@@ -937,7 +938,7 @@ static inline float3 euv_city_env_radiance(
                     float sh = euv_scene_hash(float2(floor(su_s), 7.0));
                     float3 shop_glow = (sh < 0.40) ? float3(1.22, 0.80, 0.36) : ((sh < 0.62) ? float3(0.30, 0.92, 1.24) : ((sh < 0.80) ? float3(1.16, 0.34, 0.72) : float3(0.0)));
                     float3 mean_shop = float3(0.76, 0.58, 0.54);
-                    float shop_coh = 1.0 - smoothstep(0.22, 0.80, refl_blur);
+                    float shop_coh = 1.0 - smoothstep(0.10, 0.28, refl_blur);
                     facade_col += mix(mean_shop, shop_glow, shop_coh) * (0.72 * rough_att);
                 } else {
                     float su = hit_u * 0.48;
@@ -946,7 +947,7 @@ static inline float3 euv_city_env_radiance(
                     float ch = euv_scene_hash(float2(floor(su), floor(sy)));
                     float3 win_glow = (ch < 0.22) ? float3(1.28, 0.88, 0.44) : ((ch < 0.33) ? float3(0.30, 0.90, 1.28) : ((ch < 0.42) ? float3(0.98, 0.96, 0.90) : ((ch < 0.50) ? float3(1.10, 0.36, 0.74) : float3(0.0))));
                     float3 mean_win = float3(0.49, 0.40, 0.36);
-                    float win_coh = 1.0 - smoothstep(0.20, 0.75, refl_blur);
+                    float win_coh = 1.0 - smoothstep(0.10, 0.28, refl_blur);
                     facade_col += mix(mean_win, win_glow, win_coh) * (pane * (0.38 + 0.56 * rough_att));
                 }
                 env = mix(env, facade_col, clamp((0.42 + 0.48 * rough_att) * dist_att, 0.0, 0.90));
@@ -1059,8 +1060,12 @@ fragment float4 euv_scene_3d_mesh_frag(
     float3 view_dir = normalize(u.camera_pos.xyz - in.world_pos);
     float3 sun_dir = normalize(u.sun_dir_fog.xyz);
     float dist = length(u.camera_pos.xyz - in.world_pos);
-    float3 fw_p = fwidth(in.world_pos);
+    float3 dpdx = dfdx(in.world_pos);
+    float3 dpdy = dfdy(in.world_pos);
+    float3 fw_p = abs(dpdx) + abs(dpdy);
     float fw_xz = length(fw_p.xz);
+    float fw_p_len = length(fw_p);
+    float fw_n_len = length(fwidth(norm));
     float3 base_col = in.base_metallic.rgb;
     float metallic = clamp(in.base_metallic.w, 0.0, 1.0);
     float roughness = clamp(in.emissive_rough.w, 0.05, 1.0);
@@ -1306,63 +1311,72 @@ fragment float4 euv_scene_3d_mesh_frag(
                 }
             }
         }
-    } else if (in.detail_mode > 1.5 && in.detail_mode < 2.5 && abs(norm.y) < 0.35 && in.submat_mode < 0.5) {
-        float u_coord = (abs(norm.x) > abs(norm.z)) ? in.world_pos.z : in.world_pos.x;
-        float fw_u_w = (abs(norm.x) > abs(norm.z)) ? fw_p.z : fw_p.x;
+    } else if (in.detail_mode > 1.5 && in.detail_mode < 2.5) {
         float world_y = in.world_pos.y;
-        float fw_y_w = fw_p.y;
-        float dist_fade = 1.0 - smoothstep(130.0, 320.0, dist);
         surface_ao = mix(0.54, 1.0, smoothstep(0.0, 4.2, max(world_y, 0.0)));
-        if (world_y < 3.45) {
-            float su_s = u_coord * 0.26;
-            float fw_su_s = max(fw_u_w * 0.26, 0.005);
-            float fy_s = clamp(world_y / 3.45, 0.0, 1.0);
-            float fw_fy_s = max(fw_y_w / 3.45, 0.005);
-            float pane_w = euv_box_pulse(su_s, 0.11, 0.89, fw_su_s) * euv_box_band(fy_s, 0.18, 0.89, fw_fy_s) * dist_fade;
-            float sh = euv_scene_hash(float2(floor(su_s), 7.0));
-            float3 shop_glow = (sh < 0.40) ? float3(1.24, 0.82, 0.38) : ((sh < 0.62) ? float3(0.30, 0.92, 1.24) : ((sh < 0.80) ? float3(1.18, 0.34, 0.72) : float3(0.0)));
-            float shop_coh = 1.0 - smoothstep(0.28, 0.78, fw_su_s);
-            float3 shop_eff = mix(float3(0.77, 0.59, 0.55), shop_glow, shop_coh);
-            base_col = mix(base_col * 0.64, base_col * 0.40, pane_w);
-            emissive += shop_eff * (pane_w * (0.58 + 0.56 * (1.0 - fy_s)) * 0.96);
-            roughness = mix(roughness, 0.10, pane_w);
-            env_boost = mix(0.95, 1.65, pane_w);
-        } else {
-            float su = u_coord * 0.48;
-            float sy = world_y * 0.33;
-            float fw_su = max(fw_u_w * 0.48, 0.005);
-            float fw_sy = max(fw_y_w * 0.33, 0.005);
-            float fy_win = fract(sy);
-            float pane_u = euv_box_pulse(su, 0.14, 0.86, fw_su);
-            float pane_v = euv_box_pulse(sy, 0.18, 0.84, fw_sy);
-            float pane_w = clamp(pane_u * pane_v * dist_fade, 0.0, 1.0);
-            float spandrel = mix(0.70, 0.84, euv_box_pulse(sy, 0.14, 0.88, fw_sy));
-            float3 wall_base = base_col * spandrel;
-            float ch = euv_scene_hash(float2(floor(su), floor(sy)));
-            float room_lvl = 0.70 + fract(ch * 17.3) * 0.46;
-            float blind_grad = clamp(0.48 + 0.66 * (1.0 - fy_win), 0.38, 1.14);
-            float cell_detail = 1.0 - smoothstep(0.22, 0.72, max(fw_su, fw_sy));
-            float3 cell_em = float3(0.0);
-            float cell_glass_mul = clamp(0.34 + 0.22 * fy_win, 0.30, 0.60);
-            if (ch < 0.22) {
-                cell_glass_mul = 0.86;
-                cell_em = float3(1.28, 0.88, 0.44) * (room_lvl * blind_grad);
-            } else if (ch < 0.33) {
-                cell_glass_mul = 0.84;
-                cell_em = float3(0.30, 0.90, 1.28) * (room_lvl * blind_grad);
-            } else if (ch < 0.42) {
-                cell_glass_mul = 0.88;
-                cell_em = float3(0.98, 0.96, 0.90) * (room_lvl * blind_grad * 0.84);
-            } else if (ch < 0.50) {
-                cell_glass_mul = 0.84;
-                cell_em = float3(1.10, 0.36, 0.74) * (room_lvl * blind_grad * 0.88);
+        if (abs(norm.y) < 0.35 && in.submat_mode < 0.5) {
+            float2 horiz_n = norm.xz;
+            float horiz_len = max(length(horiz_n), 1.0e-4);
+            float2 wall_tan = float2(-horiz_n.y, horiz_n.x) / horiz_len;
+            float u_coord = dot(in.world_pos.xz, wall_tan);
+            float fw_u_w = max(abs(dot(dpdx.xz, wall_tan)) + abs(dot(dpdy.xz, wall_tan)), 0.0005);
+            float fw_y_w = max(fw_p.y, 0.0005);
+            float dist_fade = 1.0 - smoothstep(130.0, 320.0, dist);
+            if (world_y < 3.45) {
+                float su_s = u_coord * 0.26;
+                float fw_su_s = max(fw_u_w * 0.26, 0.0005);
+                float fy_s = clamp(world_y / 3.45, 0.0, 1.0);
+                float fw_fy_s = max(fw_y_w / 3.45, 0.0005);
+                float pane_w = euv_box_pulse(su_s, 0.11, 0.89, fw_su_s) * euv_box_band(fy_s, 0.18, 0.89, fw_fy_s) * dist_fade;
+                float sh = euv_scene_hash(float2(floor(su_s), 7.0));
+                float3 shop_glow = (sh < 0.40) ? float3(1.24, 0.82, 0.38) : ((sh < 0.62) ? float3(0.30, 0.92, 1.24) : ((sh < 0.80) ? float3(1.18, 0.34, 0.72) : float3(0.0)));
+                float shop_coh = 1.0 - smoothstep(0.08, 0.22, max(fw_su_s, fw_fy_s));
+                float3 shop_eff = mix(float3(0.77, 0.59, 0.55), shop_glow, shop_coh);
+                base_col = mix(base_col * 0.64, base_col * 0.40, pane_w);
+                emissive += shop_eff * (pane_w * mix(0.84, 0.58 + 0.56 * (1.0 - fy_s), shop_coh) * 0.96);
+                roughness = mix(roughness, mix(0.24, 0.12, shop_coh), pane_w);
+                env_boost = mix(0.95, 1.55, pane_w);
+            } else {
+                float su = u_coord * 0.48;
+                float sy = world_y * 0.33;
+                float fw_su = max(fw_u_w * 0.48, 0.0005);
+                float fw_sy = max(fw_y_w * 0.33, 0.0005);
+                float fy_win = fract(sy);
+                float pane_u = euv_box_pulse(su, 0.14, 0.86, fw_su);
+                float pane_v = euv_box_pulse(sy, 0.18, 0.84, fw_sy);
+                float pane_w = clamp(pane_u * pane_v * dist_fade, 0.0, 1.0);
+                float spandrel = mix(0.70, 0.84, euv_box_pulse(sy, 0.14, 0.88, fw_sy));
+                float3 wall_base = base_col * spandrel;
+                float ch = euv_scene_hash(float2(floor(su), floor(sy)));
+                float room_lvl = 0.70 + fract(ch * 17.3) * 0.46;
+                float blind_grad = clamp(0.48 + 0.66 * (1.0 - fy_win), 0.38, 1.14);
+                float cell_detail = 1.0 - smoothstep(0.10, 0.28, max(fw_su, fw_sy));
+                float eff_blind = mix(0.81, blind_grad, cell_detail);
+                float3 cell_em = float3(0.0);
+                float cell_glass_mul = clamp(0.34 + 0.22 * fy_win, 0.30, 0.60);
+                if (ch < 0.22) {
+                    cell_glass_mul = 0.86;
+                    cell_em = float3(1.28, 0.88, 0.44) * (room_lvl * eff_blind);
+                } else if (ch < 0.33) {
+                    cell_glass_mul = 0.84;
+                    cell_em = float3(0.30, 0.90, 1.28) * (room_lvl * eff_blind);
+                } else if (ch < 0.42) {
+                    cell_glass_mul = 0.88;
+                    cell_em = float3(0.98, 0.96, 0.90) * (room_lvl * eff_blind * 0.84);
+                } else if (ch < 0.50) {
+                    cell_glass_mul = 0.84;
+                    cell_em = float3(1.10, 0.36, 0.74) * (room_lvl * eff_blind * 0.88);
+                }
+                float3 mean_em = float3(0.36, 0.29, 0.26);
+                base_col = mix(wall_base, base_col * mix(0.65, cell_glass_mul, cell_detail), pane_w);
+                emissive += mix(mean_em, cell_em, cell_detail) * pane_w;
+                roughness = mix(roughness, mix(0.28, 0.12, cell_detail), pane_w);
+                env_boost = mix(0.90, 1.55, pane_w);
             }
-            float3 mean_em = float3(0.36, 0.29, 0.26);
-            base_col = mix(wall_base, base_col * mix(0.65, cell_glass_mul, cell_detail), pane_w);
-            emissive += mix(mean_em, cell_em, cell_detail) * pane_w;
-            roughness = mix(roughness, mix(0.24, 0.08, cell_detail), pane_w);
-            env_boost = mix(0.90, 1.65, pane_w);
         }
+        float toksvig_r = sqrt(clamp(fw_n_len * 0.5, 0.0, 0.35));
+        float footprint_r = clamp(fw_p_len * 0.14, 0.0, 0.26);
+        roughness = max(roughness, max(toksvig_r, footprint_r));
     } else if (in.detail_mode > 2.5 && norm.y > 0.80) {
         float2 wp = in.world_pos.xz;
         float w_time = u.sky_horizon_tod.w;
@@ -1408,7 +1422,7 @@ fragment float4 euv_scene_3d_mesh_frag(
     float r2 = rough_aa * rough_aa;
     float a2 = max(r2 * r2, 0.0004);
     float d_den = ndh * ndh * (a2 - 1.0) + 1.0;
-    float ndf = a2 / max(3.14159265 * d_den * d_den, 0.0001);
+    float ndf = min(a2 / max(3.14159265 * d_den * d_den, 0.0001), 48.0);
     float3 f0 = mix(float3(0.04), base_col, metallic);
     float3 fresnel = f0 + (float3(1.0) - f0) * fresnel_h;
     float k_g = (rough_aa + 1.0);

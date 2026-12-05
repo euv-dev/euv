@@ -531,6 +531,7 @@ impl Default for ActionMap {
         map.bind_button(GameAction::Fire, PointerButton::Primary);
         map.bind_key(GameAction::Dash, KeyCode::Character('e'));
         map.bind_key(GameAction::Dash, KeyCode::Character('E'));
+        map.bind_key(GameAction::Drift, KeyCode::Space);
         map.bind_key(GameAction::Jump, KeyCode::Space);
         map.bind_key(GameAction::Pause, KeyCode::Escape);
         map.bind_key(GameAction::Pause, KeyCode::Character('p'));
@@ -587,6 +588,14 @@ impl ActionMap {
             return true;
         }
         if action == GameAction::Dash && input.get_virtual_dash() {
+            return true;
+        }
+        if action == GameAction::Boost
+            && (input.get_virtual_boost() || input.get_modifiers().get_shift())
+        {
+            return true;
+        }
+        if action == GameAction::Drift && input.get_virtual_drift() {
             return true;
         }
         let key_hit: bool = self

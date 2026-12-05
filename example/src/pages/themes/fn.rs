@@ -109,19 +109,29 @@ pub(crate) fn mount_theme_swatch(idx: usize, tokens: ThemeTokens) -> NodeId {
             bg.get_blue()
         )
     };
-    view! {
+    let mut name_node: NodeId = NodeId::default();
+    let mut hex_node: NodeId = NodeId::default();
+    let swatch_node: NodeId = view! {
         view {
             bind_style: swatch_style
             text {
+                node_ref: name_node
                 bind_style: name_style
                 { label }
             }
             text {
+                node_ref: hex_node
                 bind_style: hex_style
                 { hex_text }
             }
         }
-    }
+    };
+    current_context()
+        .get_scene()
+        .mutate(move |tree: &mut SceneTree| {
+            mark_theme_owned(tree, &[swatch_node, name_node, hex_node]);
+        });
+    swatch_node
 }
 
 /// Mounts one labelled tile of the shared corner radius scale.
@@ -157,10 +167,12 @@ pub(crate) fn mount_radius_tile(idx: usize, tokens: ThemeTokens) -> NodeId {
         FontFamily::Monospace
         TextColor(palette.get_muted_foreground())
     };
-    view! {
+    let mut tile_node: NodeId = NodeId::default();
+    let col_node: NodeId = view! {
         column {
             style: column_tertiary_style
             view {
+                node_ref: tile_node
                 bind_style: tile_style
             }
             text {
@@ -168,7 +180,13 @@ pub(crate) fn mount_radius_tile(idx: usize, tokens: ThemeTokens) -> NodeId {
                 { caption }
             }
         }
-    }
+    };
+    current_context()
+        .get_scene()
+        .mutate(move |tree: &mut SceneTree| {
+            mark_theme_owned(tree, &[tile_node]);
+        });
+    col_node
 }
 
 /// Mounts one spec row (label, visual bar sized by `value`, numeric value) used by the control-height, typography and spacing scales.
@@ -257,11 +275,17 @@ pub(crate) fn mount_scale_bar(width: f32, height: f32, tokens: ThemeTokens) -> N
             Radius(live.get_geometry().get_radius_sm())
         }
     };
-    view! {
+    let bar_node: NodeId = view! {
         view {
             bind_style: bar_style
         }
-    }
+    };
+    current_context()
+        .get_scene()
+        .mutate(move |tree: &mut SceneTree| {
+            mark_theme_owned(tree, &[bar_node]);
+        });
+    bar_node
 }
 
 /// Mounts the Design System studio: scheme selector + live preview rail beside the semantic palette, radius, control-height, typography and spacing scales.
@@ -294,6 +318,9 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let on_toggle_mode = move |_: &UiEvent| {
         state_for_mode.toggle_theme_mode();
     };
+    let mut owned_scheme_nodes: Vec<NodeId> = Vec::with_capacity(DesignScheme::all().len() * 3);
+    let mut scheme_row_handles: Vec<(DesignScheme, NodeId)> =
+        Vec::with_capacity(DesignScheme::all().len());
     let scheme_buttons: Vec<NodeId> = DesignScheme::all()
         .iter()
         .copied()
@@ -381,14 +408,20 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     FlexShrink(1.0)
                     MinWidth(Length::Px(0.0))
                     FontSize(12.5)
-                    FontWeight::Medium
+                    if active {
+                        FontWeight::SemiBold
+                    } else {
+                        FontWeight::Medium
+                    }
                     TextColor(surface.get_fg())
                     Overflow::Hidden
                     TextOverflow::Ellipsis
                 }
             };
             let scheme_label: String = scheme.as_str().to_string();
-            view! {
+            let mut dot_node: NodeId = NodeId::default();
+            let mut lbl_node: NodeId = NodeId::default();
+            let row_node: NodeId = view! {
                 row {
                     bind_style: btn_style
                     role: A11yRole::Button
@@ -399,14 +432,21 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     on_pointer_up: on_up
                     on_click: on_pick
                     view {
+                        node_ref: dot_node
                         bind_style: dot_style
                     }
                     text {
+                        node_ref: lbl_node
                         bind_style: lbl_style
                         { scheme_label }
                     }
                 }
-            }
+            };
+            owned_scheme_nodes.push(row_node);
+            owned_scheme_nodes.push(dot_node);
+            owned_scheme_nodes.push(lbl_node);
+            scheme_row_handles.push((scheme, row_node));
+            row_node
         })
         .collect();
     let swatches: Vec<NodeId> = (0..THEMES_ROLE_LABELS.len())
@@ -639,12 +679,51 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         }
     };
     let studio: NodeId = mount_studio_layout(main, rail);
-    view! {
+    let page_node: NodeId = view! {
         EuvPage {
             title: THEMES_TITLE.to_string()
             subtitle: THEMES_SUBTITLE.to_string()
             tokens: tokens
             { studio }
         }
-    }
+    };
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let prev_page_theme_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+    let ctx: Context = current_context();
+    let sc_a11y: SceneHandle = ctx.get_scene().clone();
+    let sc_anim: SceneHandle = sc_a11y.clone();
+    let shared_rows: Rc<[(DesignScheme, NodeId)]> = Rc::from(scheme_row_handles);
+    let (page_theme_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let cur_scheme: DesignScheme = scheme_sig.get();
+            let rows_ref: Rc<[(DesignScheme, NodeId)]> = Rc::clone(&shared_rows);
+            sc_a11y.mutate(move |tree: &mut SceneTree| {
+                for &(opt_scheme, row_id) in rows_ref.iter() {
+                    if let Some(node) = tree.get_node_mut(row_id)
+                        && let Some(a11y) = node.get_mut_a11y().as_mut()
+                    {
+                        let _: &mut A11yProps = a11y.set_checked(Some(opt_scheme == cur_scheme));
+                    }
+                }
+            });
+        });
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let old_key: ThemeKey = prev_page_theme_key.replace(live_tok.key());
+            if old_key == live_tok.key() {
+                return;
+            }
+            sc_anim.mutate(move |tree: &mut SceneTree| {
+                start_theme_surface_transition(tree, page_node);
+            });
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            mark_theme_owned(tree, owned_scheme_nodes.as_slice());
+            tree.attach_scope(page_node, page_theme_scope);
+        },
+        (),
+    );
+    page_node
 }

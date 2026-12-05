@@ -118,3 +118,29 @@ pub struct PlatformServiceHub {
     #[get(type(copy))]
     pub(crate) haptic_count: u64,
 }
+
+/// Lifecycle and dispatch-deduplication state for the hosted native bottom-sheet WebView.
+#[derive(Clone, Data, Debug, Default, PartialEq)]
+pub(crate) struct WebViewNativeLifecycle {
+    /// Target `(url, title)` staged by deferred open and awaiting slide-up settle.
+    #[get(skip)]
+    pub(crate) pending_open: Option<(String, String)>,
+    /// Most recently opened native `(url, title)` target currently attached on the host.
+    #[get(skip)]
+    pub(crate) attached_target: Option<(String, String)>,
+    /// Last `(bounds, opacity)` frame dispatched to the native host WebView.
+    #[get(skip)]
+    pub(crate) last_native_frame: Option<(Rect, f32)>,
+    /// Whether the native OS WebView is currently attached for the active sheet session.
+    #[get(type(copy))]
+    pub(crate) native_attached: bool,
+    /// Total native open/navigate dispatches emitted since the last history clear.
+    #[get(type(copy))]
+    pub(crate) native_open_count: u64,
+    /// Total native frame synchronization dispatches emitted since the last history clear.
+    #[get(type(copy))]
+    pub(crate) native_frame_count: u64,
+    /// Total native close dispatches emitted since the last history clear.
+    #[get(type(copy))]
+    pub(crate) native_close_count: u64,
+}

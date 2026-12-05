@@ -910,8 +910,7 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
     let init_scheme: DesignScheme = scheme_sig.get_untracked();
     let init_mode: ThemeMode = mode_sig.get_untracked();
     let hovered_idx: Signal<Option<usize>> = Signal::new(None);
-    let mut item_handles: Vec<(DesignScheme, NodeId, NodeId, NodeId, NodeId)> =
-        Vec::with_capacity(all_schemes.len());
+    let mut item_handles: Vec<(DesignScheme, [NodeId; 4])> = Vec::with_capacity(all_schemes.len());
     let mut item_nodes: Vec<NodeId> = Vec::with_capacity(all_schemes.len());
     for (idx, scheme) in all_schemes.into_iter().enumerate() {
         let is_sel: bool = scheme == init_scheme;
@@ -1004,7 +1003,7 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
                 let _: bool = hovered_idx.set_if_changed(None);
             }
         });
-        item_handles.push((scheme, row_id, dot_id, txt_id, chk_id));
+        item_handles.push((scheme, [row_id, dot_id, txt_id, chk_id]));
         item_nodes.push(row_id);
     }
     let mut card: NodeId = NodeId::default();
@@ -1080,7 +1079,7 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
         node_id.push(portal);
         node_id.push(card);
         node_id.push(scroll_list);
-        for &(_, rid, did, tid, cid) in item_handles.iter() {
+        for &(_, [rid, did, tid, cid]) in item_handles.iter() {
             node_id.push(rid);
             node_id.push(did);
             node_id.push(tid);
@@ -1088,6 +1087,8 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
         }
         node_id
     };
+    let shared_handles: Rc<[(DesignScheme, [NodeId; 4])]> = Rc::from(item_handles);
+    let prev_open: Cell<bool> = Cell::new(false);
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = EuvOverlayStack::bind_signal(
             open_sig,
@@ -1096,6 +1097,7 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
         );
         let _: Effect = Effect::new(move || {
             let is_open: bool = open_sig.get();
+            let was_open: bool = prev_open.replace(is_open);
             let box_size: Size = vp_sig.get();
             let safe: SafeAreaInsets = safe_sig.get();
             let vp_w: f32 = box_size.get_width().max(320.0);
@@ -1145,46 +1147,49 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
             if !is_open {
                 let _: bool = hovered_idx.set_if_changed(None);
             }
-            sc_pos.with_write(
-                |tree: &mut SceneTree| {
-                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                    let dirty_all: u16 = dirty_l | DIRTY_PAINT;
-                    if let Some(item_count) = tree.get_node_mut(scroll_list) {
-                        item_count
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_max_height(Length::Px(inner_max_h));
-                        tree.mark_dirty(scroll_list, dirty_all);
+            sc_pos.mutate(move |tree: &mut SceneTree| {
+                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                let dirty_all: u16 = dirty_l | DIRTY_PAINT;
+                if let Some(item_count) = tree.get_node_mut(scroll_list) {
+                    item_count
+                        .get_mut_style()
+                        .get_mut_layout()
+                        .set_max_height(Length::Px(inner_max_h));
+                    tree.mark_dirty(scroll_list, dirty_all);
+                }
+                if let Some(node_entry) = tree.get_node_mut(card) {
+                    let lay: &mut LayoutStyle = node_entry.get_mut_style().get_mut_layout();
+                    lay.set_left(Some(left))
+                        .set_top(Some(top))
+                        .set_width(Length::Px(menu_w));
+                    tree.mark_dirty(card, dirty_all);
+                }
+                if !is_open {
+                    tree.clear_subtree_hover(portal);
+                    if was_open {
+                        cancel_theme_transition(tree, card);
                     }
-                    if let Some(node_entry) = tree.get_node_mut(card) {
-                        let lay: &mut LayoutStyle = node_entry.get_mut_style().get_mut_layout();
-                        lay.set_left(Some(left))
-                            .set_top(Some(top))
-                            .set_width(Length::Px(menu_w));
-                        tree.mark_dirty(card, dirty_all);
-                    }
-                    if !is_open {
-                        tree.clear_subtree_hover(portal);
-                    }
-                    if let Some(normal_vec) = tree.get_node_mut(portal) {
-                        let computed_style: &mut Style = normal_vec.get_mut_style();
-                        computed_style.get_mut_layout().set_display(if is_open {
-                            Display::Flex
+                }
+                if let Some(normal_vec) = tree.get_node_mut(portal) {
+                    let computed_style: &mut Style = normal_vec.get_mut_style();
+                    computed_style.get_mut_layout().set_display(if is_open {
+                        Display::Flex
+                    } else {
+                        Display::None
+                    });
+                    computed_style
+                        .get_mut_paint()
+                        .set_pointer_events(if is_open {
+                            PointerEvents::Auto
                         } else {
-                            Display::None
+                            PointerEvents::None
                         });
-                        computed_style
-                            .get_mut_paint()
-                            .set_pointer_events(if is_open {
-                                PointerEvents::Auto
-                            } else {
-                                PointerEvents::None
-                            });
-                        tree.mark_dirty(portal, dirty_all);
-                    }
-                },
-                (),
-            );
+                    tree.mark_dirty(portal, dirty_all);
+                }
+                if is_open && !was_open {
+                    start_theme_dropdown_enter_transition(tree, card);
+                }
+            });
         });
         Effect::new(move || {
             let cur_scheme: DesignScheme = scheme_sig.get();
@@ -1195,68 +1200,65 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
             let lg: ThemeGeometry = tok.get_geometry();
             let cs: SurfaceColors = lp.surface(SurfaceRole::Card);
             let ps: SurfaceColors = lp.surface(SurfaceRole::Primary);
-            sc_paint.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(total_len) = tree.get_node_mut(card) {
-                        total_len
+            let handles_ref: Rc<[(DesignScheme, [NodeId; 4])]> = Rc::clone(&shared_handles);
+            sc_paint.mutate(move |tree: &mut SceneTree| {
+                if let Some(total_len) = tree.get_node_mut(card) {
+                    total_len
+                        .get_mut_style()
+                        .get_mut_paint()
+                        .set_background(Some(cs.get_bg()))
+                        .set_border(Border::new(lg.get_border_width(), cs.get_border()))
+                        .set_shadow(Some(lg.get_shadow_lg()));
+                    tree.mark_dirty(card, DIRTY_PAINT);
+                }
+                for (idx, &(sc_item, [rid, did, tid, cid])) in handles_ref.iter().enumerate() {
+                    let is_sel: bool = sc_item == cur_scheme;
+                    let is_hov: bool = hov == Some(idx);
+                    let opt_surface: SurfaceColors =
+                        lp.interaction_colors(InteractionRole::OptionItem, is_sel, is_hov, false);
+                    let bg: Color = opt_surface.get_bg();
+                    let fg: Color = opt_surface.get_fg();
+                    let sw_col: Color = ThemeTokens::resolve(sc_item, cur_mode)
+                        .get_palette()
+                        .get_primary();
+                    let sw_border: Color = if is_sel {
+                        ps.get_fg().with_alpha(160)
+                    } else {
+                        lp.get_border()
+                    };
+                    if let Some(item_count_primary) = tree.get_node_mut(rid) {
+                        item_count_primary
                             .get_mut_style()
                             .get_mut_paint()
-                            .set_background(Some(cs.get_bg()))
-                            .set_border(Border::new(lg.get_border_width(), cs.get_border()))
-                            .set_shadow(Some(lg.get_shadow_lg()));
-                        tree.mark_dirty(card, DIRTY_PAINT);
+                            .set_background(Some(bg));
+                        if let Some(a11y) = item_count_primary.get_mut_a11y().as_mut() {
+                            let _: &mut A11yProps = a11y.set_checked(Some(is_sel));
+                        }
+                        tree.mark_dirty(rid, DIRTY_PAINT);
                     }
-                    for (idx, &(sc_item, rid, did, tid, cid)) in item_handles.iter().enumerate() {
-                        let is_sel: bool = sc_item == cur_scheme;
-                        let is_hov: bool = hov == Some(idx);
-                        let opt_surface: SurfaceColors = lp.interaction_colors(
-                            InteractionRole::OptionItem,
-                            is_sel,
-                            is_hov,
-                            false,
-                        );
-                        let bg: Color = opt_surface.get_bg();
-                        let fg: Color = opt_surface.get_fg();
-                        let sw_col: Color = ThemeTokens::resolve(sc_item, cur_mode)
-                            .get_palette()
-                            .get_primary();
-                        let sw_border: Color = if is_sel {
-                            ps.get_fg().with_alpha(160)
-                        } else {
-                            lp.get_border()
-                        };
-                        if let Some(item_count_primary) = tree.get_node_mut(rid) {
-                            item_count_primary
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(bg));
-                            tree.mark_dirty(rid, DIRTY_PAINT);
-                        }
-                        if let Some(item_count_secondary) = tree.get_node_mut(did) {
-                            item_count_secondary
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(sw_col))
-                                .set_border(Border::new(lg.get_border_width(), sw_border));
-                            tree.mark_dirty(did, DIRTY_PAINT);
-                        }
-                        if let Some(item_count_next) = tree.get_node_mut(tid) {
-                            item_count_next
-                                .get_mut_style()
-                                .get_mut_text()
-                                .set_color(fg)
-                                .set_weight(if is_sel {
-                                    FontWeight::SemiBold
-                                } else {
-                                    FontWeight::Normal
-                                });
-                            tree.mark_dirty(tid, DIRTY_PAINT);
-                        }
-                        tree.mark_dirty(cid, DIRTY_PAINT);
+                    if let Some(item_count_secondary) = tree.get_node_mut(did) {
+                        item_count_secondary
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(sw_col))
+                            .set_border(Border::new(lg.get_border_width(), sw_border));
+                        tree.mark_dirty(did, DIRTY_PAINT);
                     }
-                },
-                (),
-            );
+                    if let Some(item_count_next) = tree.get_node_mut(tid) {
+                        item_count_next
+                            .get_mut_style()
+                            .get_mut_text()
+                            .set_color(fg)
+                            .set_weight(if is_sel {
+                                FontWeight::SemiBold
+                            } else {
+                                FontWeight::Normal
+                            });
+                        tree.mark_dirty(tid, DIRTY_PAINT);
+                    }
+                    tree.mark_dirty(cid, DIRTY_PAINT);
+                }
+            });
         })
     });
     ctx.get_scene().with_write(
@@ -1447,7 +1449,12 @@ pub(crate) fn mount_topbar_actions(
         let _: bool = route_sig.set_if_changed(ROUTE_SETTINGS.to_string());
         request_shell_chrome_reveal();
     };
+    let mut search_btn: NodeId = NodeId::default();
+    let mut search_icon_canvas: NodeId = NodeId::default();
     let mut palette_btn: NodeId = NodeId::default();
+    let mut palette_icon_canvas: NodeId = NodeId::default();
+    let mut mode_btn: NodeId = NodeId::default();
+    let mut mode_icon_canvas: NodeId = NodeId::default();
     let row_style: Style = style! {
         Gap(SPACE_XS)
         AlignItems::Center
@@ -1456,10 +1463,36 @@ pub(crate) fn mount_topbar_actions(
         Width(Length::Px(TOPBAR_ICON_SIZE))
         Height(Length::Px(TOPBAR_ICON_SIZE))
     };
+    let mut settings_pair: Option<(NodeId, NodeId)> = None;
+    let mut extra_action_nodes: Vec<NodeId> = Vec::new();
+    if include_settings {
+        let mut settings_icon_canvas: NodeId = NodeId::default();
+        let settings_btn: NodeId = view! {
+            row {
+                bind_style: settings_btn_style
+                role: A11yRole::Button
+                a11y_label: BTN_SETTINGS_A11Y.to_string()
+                on_pointer_enter: on_settings_enter
+                on_pointer_leave: on_settings_leave
+                on_pointer_down: on_settings_down
+                on_pointer_up: on_settings_up
+                on_click: on_open_settings
+                canvas {
+                    node_ref: settings_icon_canvas
+                    style: canvas_style
+                    caching: CanvasCaching::RetainedStatic
+                    painter: paint_settings
+                }
+            }
+        };
+        settings_pair = Some((settings_btn, settings_icon_canvas));
+        extra_action_nodes.push(settings_btn);
+    }
     let cluster: NodeId = view! {
         row {
             style: row_style
             row {
+                node_ref: search_btn
                 bind_style: search_btn_style
                 role: A11yRole::Button
                 a11y_label: BTN_SEARCH_A11Y.to_string()
@@ -1469,6 +1502,7 @@ pub(crate) fn mount_topbar_actions(
                 on_pointer_up: on_search_up
                 on_click: on_open_cmd
                 canvas {
+                    node_ref: search_icon_canvas
                     style: canvas_style
                     caching: CanvasCaching::RetainedStatic
                     painter: paint_search
@@ -1485,12 +1519,14 @@ pub(crate) fn mount_topbar_actions(
                 on_pointer_up: on_palette_up
                 on_click: on_toggle_scheme
                 canvas {
+                    node_ref: palette_icon_canvas
                     style: canvas_style
                     caching: CanvasCaching::RetainedStatic
                     painter: paint_palette
                 }
             }
             row {
+                node_ref: mode_btn
                 bind_style: mode_btn_style
                 role: A11yRole::Button
                 a11y_label: BTN_MODE_A11Y.to_string()
@@ -1500,29 +1536,64 @@ pub(crate) fn mount_topbar_actions(
                 on_pointer_up: on_mode_up
                 on_click: on_toggle_mode
                 canvas {
+                    node_ref: mode_icon_canvas
                     style: canvas_style
                     caching: CanvasCaching::RetainedStatic
                     painter: paint_mode
                 }
             }
-            if include_settings {
-                row {
-                    bind_style: settings_btn_style
-                    role: A11yRole::Button
-                    a11y_label: BTN_SETTINGS_A11Y.to_string()
-                    on_pointer_enter: on_settings_enter
-                    on_pointer_leave: on_settings_leave
-                    on_pointer_down: on_settings_down
-                    on_pointer_up: on_settings_up
-                    on_click: on_open_settings
-                    canvas {
-                        style: canvas_style
-                        caching: CanvasCaching::RetainedStatic
-                        painter: paint_settings
-                    }
-                }
-            }
+            ..extra_action_nodes
         }
     };
+    let mut owned_nodes: Vec<NodeId> = vec![
+        search_btn,
+        search_icon_canvas,
+        palette_btn,
+        palette_icon_canvas,
+        mode_btn,
+        mode_icon_canvas,
+    ];
+    let mut icon_canvases: Vec<NodeId> =
+        vec![search_icon_canvas, palette_icon_canvas, mode_icon_canvas];
+    if let Some((settings_btn, settings_icon_canvas)) = settings_pair {
+        owned_nodes.push(settings_btn);
+        owned_nodes.push(settings_icon_canvas);
+        icon_canvases.push(settings_icon_canvas);
+    }
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let prev_tok: Cell<ThemeTokens> = Cell::new(init_tok);
+    let ctx: Context = current_context();
+    let sc_icons: SceneHandle = ctx.get_scene().clone();
+    let shared_canvases: Rc<[NodeId]> = Rc::from(icon_canvases);
+    let (icon_theme_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let old_tok: ThemeTokens = prev_tok.replace(live_tok);
+            if old_tok.key() == live_tok.key() {
+                return;
+            }
+            let mode_changed: bool = old_tok.get_mode() != live_tok.get_mode();
+            let scheme_changed: bool = old_tok.get_scheme() != live_tok.get_scheme();
+            let canvases_ref: Rc<[NodeId]> = Rc::clone(&shared_canvases);
+            sc_icons.mutate(move |tree: &mut SceneTree| {
+                for &cid in canvases_ref.iter() {
+                    tree.mark_dirty(cid, DIRTY_PAINT);
+                }
+                if mode_changed {
+                    start_theme_icon_transition(tree, mode_icon_canvas);
+                }
+                if scheme_changed {
+                    start_theme_icon_transition(tree, palette_icon_canvas);
+                }
+            });
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            mark_theme_owned(tree, owned_nodes.as_slice());
+            tree.attach_scope(cluster, icon_theme_scope);
+        },
+        (),
+    );
     (cluster, palette_btn)
 }

@@ -238,7 +238,34 @@ pub fn render_wasm_locale_shell_html(
     inline_glue: &str,
     wasm_file: &str,
 ) -> String {
+    render_wasm_locale_shell_html_with_size(lang, title, description, inline_glue, wasm_file, 0)
+}
+
+/// Renders the self-contained zero-JS-file, zero-CSS-file `index.html` / `404.html` shell for a single locale WASM bundle with exact uncompressed byte size embedded.
+///
+/// # Arguments
+///
+/// - `&str` - BCP 47 HTML language code (for example `"zh-CN"`, `"en-US"`).
+/// - `&str` - Localized site title.
+/// - `&str` - Localized site description meta content.
+/// - `&str` - Transformed inline `wasm-bindgen` loader script.
+/// - `&str` - Exact `<name>_bg.wasm` filename inside `./pkg/`.
+/// - `u64` - Exact uncompressed `.wasm` binary size in bytes (`0` when unknown).
+///
+/// # Returns
+///
+/// - `String` - Complete HTML document referencing `./pkg/<wasm_file>` with zero external `.js` or `.css` assets.
+#[must_use]
+pub fn render_wasm_locale_shell_html_with_size(
+    lang: &str,
+    title: &str,
+    description: &str,
+    inline_glue: &str,
+    wasm_file: &str,
+    wasm_bytes: u64,
+) -> String {
     let safe_title: String = escape_bundle_html(title);
+    let wasm_bytes_str: String = wasm_bytes.to_string();
     let mut html: String = String::with_capacity(
         inline_glue.len()
             + safe_title.len() * 2
@@ -264,6 +291,8 @@ pub fn render_wasm_locale_shell_html(
     html.push_str(inline_glue);
     html.push_str(BUNDLE_HTML_BOOT_PREFIX);
     html.push_str(wasm_file);
+    html.push_str(BUNDLE_HTML_BOOT_BYTES_PREFIX);
+    html.push_str(&wasm_bytes_str);
     html.push_str(BUNDLE_HTML_BOOT_SUFFIX);
     html
 }
@@ -372,15 +401,17 @@ fn compile_locale_wasm_bundle(
         )));
     }
     let wasm_file: String = format!("{bundle_name}{BUNDLE_BG_WASM_SUFFIX}");
+    let wasm_bytes: u64 = fs::metadata(pkg_dir.join(&wasm_file))?.len();
     let js_path: PathBuf = pkg_dir.join(format!("{bundle_name}{BUNDLE_JS_EXT}"));
     let raw_js: String = fs::read_to_string(&js_path)?;
     let inline_glue: String = transform_wasm_glue_inline(&raw_js, &wasm_file);
-    let html: String = render_wasm_locale_shell_html(
+    let html: String = render_wasm_locale_shell_html_with_size(
         site.resolved_lang(),
         site.get_title(),
         site.get_tagline(),
         &inline_glue,
         &wasm_file,
+        wasm_bytes,
     );
     fs::write(locale_out.join(BUNDLE_INDEX_HTML), &html)?;
     fs::write(locale_out.join(BUNDLE_NOT_FOUND_HTML), &html)?;

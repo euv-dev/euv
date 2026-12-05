@@ -18,3 +18,5 @@ pub(crate) const ROUTER_ESTIMATED_PAGE_BYTES: usize = 512 * 1024;
 pub(crate) const ROUTER_MAX_RETAINED_BYTES: usize = 32 * 1024 * 1024;
 /// Maximum snapshot byte budget per frozen router page (`64 KiB`).
 pub(crate) const ROUTER_MAX_SNAPSHOT_BYTES: usize = 64 * 1024;
+/// Native IME bridge action argument dismissing the mobile soft keyboard on route navigation.
+pub(crate) const ROUTER_IME_ACTION_HIDE: &str = "hide";

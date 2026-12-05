@@ -590,6 +590,13 @@ impl UiAnomalyAuditor {
                 let z_findings: Vec<UiAnomalyFinding> =
                     Self::audit_text_not_occluded_by_later_fills(draw_commands, region);
                 findings.extend(z_findings);
+                let blur_findings: Vec<UiAnomalyFinding> = app.get_scene().with_read(
+                    |tree: &SceneTree| {
+                        Self::audit_backdrop_blur_layering(tree, draw_commands, viewport)
+                    },
+                    Vec::new(),
+                );
+                findings.extend(blur_findings);
             }
         }
         UiAnomalyReport::from_findings(frame_id, scene_rev, viewport, nodes_scanned, findings)
@@ -930,6 +937,391 @@ impl UiAnomalyAuditor {
             Self::audit_display_list_slice(cmds, split, cmds.len(), region, &mut findings);
         } else {
             Self::audit_display_list_slice(cmds, 0, cmds.len(), region, &mut findings);
+        }
+        findings
+    }
+
+    /// Detects unshielded canvas vector primitives (`Line`, `Circle`, `Triangle`, or partial non-enclosing `FillRoundedRect`) colliding with a `TextRun` inside the same clip scope.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DisplayList` - Compiled frame display list.
+    /// - `Rect` - Region of interest in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<UiAnomalyFinding>` - All `DisplayListZOrder` canvas graphic-vs-text overlap findings within `region`.
+    #[must_use]
+    pub fn audit_canvas_graphic_text_overlaps(
+        display_list: &DisplayList,
+        region: Rect,
+    ) -> Vec<UiAnomalyFinding> {
+        let cmds: &[DrawCommand] = display_list.get_commands();
+        if cmds.is_empty() || region.get_width() <= 0.0 || region.get_height() <= 0.0 {
+            return Vec::new();
+        }
+        let mut findings: Vec<UiAnomalyFinding> = Vec::new();
+        let mut clip_stack: Vec<(usize, Rect)> = Vec::new();
+        let mut next_scope_id: usize = 1;
+        let mut shapes: Vec<CanvasShapeRecord> = Vec::new();
+        let mut shields: Vec<(usize, usize, Rect)> = Vec::new();
+        let mut active_tri_fan: Option<(usize, Color, usize, Option<usize>)> = None;
+        for (idx, cmd) in cmds.iter().enumerate() {
+            if !matches!(cmd, DrawCommand::Triangle { .. }) {
+                active_tri_fan = None;
+            }
+            match cmd {
+                DrawCommand::PushClip(rect) => {
+                    let next_clip: Rect = match clip_stack.last().copied() {
+                        Some((_, top)) => top.intersect(*rect).unwrap_or_default(),
+                        None => *rect,
+                    };
+                    clip_stack.push((next_scope_id, next_clip));
+                    next_scope_id = next_scope_id.saturating_add(1);
+                }
+                DrawCommand::PushRoundedClip { rect, .. } => {
+                    let next_clip: Rect = match clip_stack.last().copied() {
+                        Some((_, top)) => top.intersect(*rect).unwrap_or_default(),
+                        None => *rect,
+                    };
+                    clip_stack.push((next_scope_id, next_clip));
+                    next_scope_id = next_scope_id.saturating_add(1);
+                }
+                DrawCommand::PopClip => {
+                    if let Some((popped_scope, _)) = clip_stack.pop() {
+                        shapes.retain(|item: &CanvasShapeRecord| item.scope_id != popped_scope);
+                        shields.retain(|item: &(usize, usize, Rect)| item.0 != popped_scope);
+                    }
+                }
+                DrawCommand::FillRoundedRect { rect, color, .. } => {
+                    let Some((scope_id, active_clip)) = clip_stack.last().copied() else {
+                        continue;
+                    };
+                    let Some(vis) = Self::clip_rect_with_region(*rect, Some(active_clip), region)
+                    else {
+                        continue;
+                    };
+                    if color.get_alpha() >= ANOMALY_SHIELD_FILL_ALPHA {
+                        shields.push((scope_id, idx, vis));
+                    }
+                    if color.get_alpha() >= ANOMALY_CANVAS_LINE_MIN_ALPHA {
+                        shapes.push(CanvasShapeRecord {
+                            scope_id,
+                            cmd_index: idx,
+                            bounds: vis,
+                            label: CMD_LABEL_FILL_ROUNDED_RECT,
+                            line_segment: None,
+                        });
+                    }
+                }
+                DrawCommand::Circle {
+                    center,
+                    radius,
+                    color,
+                } if *radius > 0.0 && color.get_alpha() >= ANOMALY_CANVAS_LINE_MIN_ALPHA => {
+                    let Some((scope_id, active_clip)) = clip_stack.last().copied() else {
+                        continue;
+                    };
+                    let raw: Rect = Rect::new(
+                        center.get_x() - *radius,
+                        center.get_y() - *radius,
+                        *radius * 2.0,
+                        *radius * 2.0,
+                    );
+                    if let Some(vis) = Self::clip_rect_with_region(raw, Some(active_clip), region) {
+                        shapes.push(CanvasShapeRecord {
+                            scope_id,
+                            cmd_index: idx,
+                            bounds: vis,
+                            label: CMD_LABEL_CIRCLE,
+                            line_segment: None,
+                        });
+                    }
+                }
+                DrawCommand::Triangle { p0, p1, p2, color }
+                    if color.get_alpha() >= ANOMALY_CANVAS_LINE_MIN_ALPHA =>
+                {
+                    let Some((scope_id, active_clip)) = clip_stack.last().copied() else {
+                        active_tri_fan = None;
+                        continue;
+                    };
+                    let min_x: f32 = p0.get_x().min(p1.get_x()).min(p2.get_x());
+                    let min_y: f32 = p0.get_y().min(p1.get_y()).min(p2.get_y());
+                    let max_x: f32 = p0.get_x().max(p1.get_x()).max(p2.get_x());
+                    let max_y: f32 = p0.get_y().max(p1.get_y()).max(p2.get_y());
+                    let raw: Rect = Rect::new(min_x, min_y, max_x - min_x, max_y - min_y);
+                    if let Some(vis) = Self::clip_rect_with_region(raw, Some(active_clip), region) {
+                        if let Some((fan_scope, fan_color, shape_pos, shield_pos)) = active_tri_fan
+                            && fan_scope == scope_id
+                            && fan_color == *color
+                            && shape_pos < shapes.len()
+                        {
+                            let cur: Rect = shapes[shape_pos].bounds;
+                            let ux0: f32 = cur.get_x().min(vis.get_x());
+                            let uy0: f32 = cur.get_y().min(vis.get_y());
+                            let ux1: f32 = cur.right().max(vis.right());
+                            let uy1: f32 = cur.bottom().max(vis.bottom());
+                            let merged: Rect = Rect::new(ux0, uy0, ux1 - ux0, uy1 - uy0);
+                            shapes[shape_pos].bounds = merged;
+                            if let Some(s_pos) = shield_pos
+                                && s_pos < shields.len()
+                            {
+                                shields[s_pos].2 = merged;
+                            }
+                        } else {
+                            let shape_pos: usize = shapes.len();
+                            shapes.push(CanvasShapeRecord {
+                                scope_id,
+                                cmd_index: idx,
+                                bounds: vis,
+                                label: CMD_LABEL_TRIANGLE,
+                                line_segment: None,
+                            });
+                            let shield_pos: Option<usize> =
+                                if color.get_alpha() >= ANOMALY_SHIELD_FILL_ALPHA {
+                                    let s_pos: usize = shields.len();
+                                    shields.push((scope_id, idx, vis));
+                                    Some(s_pos)
+                                } else {
+                                    None
+                                };
+                            active_tri_fan = Some((scope_id, *color, shape_pos, shield_pos));
+                        }
+                    } else {
+                        active_tri_fan = None;
+                    }
+                }
+                DrawCommand::Line {
+                    from,
+                    to,
+                    color,
+                    width,
+                } if *width > 0.0 && color.get_alpha() >= ANOMALY_CANVAS_LINE_MIN_ALPHA => {
+                    let Some((scope_id, active_clip)) = clip_stack.last().copied() else {
+                        continue;
+                    };
+                    let half: f32 = (*width * 0.5).max(0.5);
+                    let min_x: f32 = from.get_x().min(to.get_x()) - half;
+                    let min_y: f32 = from.get_y().min(to.get_y()) - half;
+                    let max_x: f32 = from.get_x().max(to.get_x()) + half;
+                    let max_y: f32 = from.get_y().max(to.get_y()) + half;
+                    let raw: Rect = Rect::new(min_x, min_y, max_x - min_x, max_y - min_y);
+                    if let Some(vis) = Self::clip_rect_with_region(raw, Some(active_clip), region) {
+                        shapes.push(CanvasShapeRecord {
+                            scope_id,
+                            cmd_index: idx,
+                            bounds: vis,
+                            label: CMD_LABEL_LINE,
+                            line_segment: Some((*from, *to, half)),
+                        });
+                    }
+                }
+                DrawCommand::TextRun { rect, text, style } => {
+                    if text.trim().is_empty() || style.get_color().get_alpha() == 0 {
+                        continue;
+                    }
+                    let Some((scope_id, active_clip)) = clip_stack.last().copied() else {
+                        continue;
+                    };
+                    let effective_rect: Rect = Self::effective_text_ink_rect(*rect, text, *style);
+                    let Some(txt_vis) =
+                        Self::clip_rect_with_region(effective_rect, Some(active_clip), region)
+                    else {
+                        continue;
+                    };
+                    let txt_area: f32 = (txt_vis.get_width() * txt_vis.get_height()).max(1.0);
+                    let mut flagged_here: bool = false;
+                    for shape_rec in shapes.iter().copied() {
+                        if flagged_here || shape_rec.scope_id != scope_id {
+                            continue;
+                        }
+                        let sh_idx: usize = shape_rec.cmd_index;
+                        let sh_rect: Rect = shape_rec.bounds;
+                        let sh_label: &'static str = shape_rec.label;
+                        let line_seg: Option<(Point, Point, f32)> = shape_rec.line_segment;
+                        let Some(inter) = txt_vis.intersect(sh_rect) else {
+                            continue;
+                        };
+                        let hits_interior: bool = if let Some((seg_from, seg_to, half_w)) = line_seg
+                        {
+                            Self::segment_overlaps_rect(seg_from, seg_to, half_w, txt_vis)
+                        } else {
+                            inter.get_width() > ANOMALY_Z_ORDER_OVERLAP_TOL
+                                && inter.get_height() > ANOMALY_Z_ORDER_OVERLAP_TOL
+                        };
+                        if !hits_interior {
+                            continue;
+                        }
+                        let inter_area: f32 = inter.get_width() * inter.get_height();
+                        if line_seg.is_none() && (inter_area / txt_area) >= 0.85 {
+                            continue;
+                        }
+                        let shielded: bool = shields.iter().any(|&(sd_scope, sd_idx, sd_rect)| {
+                            sd_scope == scope_id
+                                && sd_idx > sh_idx
+                                && sd_rect.intersect(txt_vis).is_some_and(|cov: Rect| {
+                                    (cov.get_width() * cov.get_height()) / txt_area >= 0.85
+                                })
+                        });
+                        if shielded {
+                            continue;
+                        }
+                        flagged_here = true;
+                        findings.push(UiAnomalyFinding::new(
+                            UiAnomalyRule::DisplayListZOrder,
+                            UiAnomalySeverity::Error,
+                            Some(idx as u32),
+                            Some(sh_idx as u32),
+                            AiRect::from_rect(txt_vis),
+                            format!(
+                                "Canvas TextRun #{} ({:?}) collides with unshielded {} #{} in same clip scope (overlap {:.1}x{:.1}px)",
+                                idx,
+                                Self::truncate_preview(text),
+                                sh_label,
+                                sh_idx,
+                                inter.get_width(),
+                                inter.get_height()
+                            ),
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        findings
+    }
+
+    /// Verifies that no base-layer `DrawCommand::BackdropBlur` executes after or leaks over a higher-Z navigation chrome surface (`z_index >= 50`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Laid-out retained scene tree.
+    /// - `&DisplayList` - Compiled frame display list.
+    /// - `Size` - Logical viewport dimensions.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<UiAnomalyFinding>` - All `DisplayListZOrder` blur-vs-chrome layering violations.
+    #[must_use]
+    pub fn audit_backdrop_blur_layering(
+        tree: &SceneTree,
+        display_list: &DisplayList,
+        viewport: Size,
+    ) -> Vec<UiAnomalyFinding> {
+        let cmds: &[DrawCommand] = display_list.get_commands();
+        if cmds.is_empty() {
+            return Vec::new();
+        }
+        let region: Rect = Rect::new(0.0, 0.0, viewport.get_width(), viewport.get_height());
+        let mut chrome_rects: Vec<(u32, Rect)> = Vec::new();
+        for (node_idx, node) in tree.get_nodes().iter().enumerate() {
+            let layout: &LayoutStyle = node.layout_ref();
+            if layout.get_display() == Display::None
+                || layout.get_z_index() < ANOMALY_CHROME_MIN_Z_INDEX
+            {
+                continue;
+            }
+            if node.style_ref().get_paint().get_opacity() <= 0.001 {
+                continue;
+            }
+            let raw_b: Rect = node.get_layout_box().get_bounds();
+            if raw_b.get_width() < 24.0 || raw_b.get_height() < 24.0 {
+                continue;
+            }
+            let full_vp_cover: bool = raw_b.get_width() >= viewport.get_width() - 2.0
+                && raw_b.get_height() >= viewport.get_height() - 2.0;
+            if full_vp_cover {
+                continue;
+            }
+            let Some(vis) = raw_b.intersect(region) else {
+                continue;
+            };
+            chrome_rects.push((node_idx as u32, vis));
+        }
+        if chrome_rects.is_empty() {
+            return Vec::new();
+        }
+        let mut findings: Vec<UiAnomalyFinding> = Vec::new();
+        let mut clip_stack: Vec<Rect> = Vec::new();
+        let mut seen_chrome_draws: Vec<(usize, u32, Rect)> = Vec::new();
+        let split: usize = display_list.get_portal_split_index();
+        let base_end: usize = if split > 0 && split <= cmds.len() {
+            split
+        } else {
+            cmds.len()
+        };
+        for (idx, cmd) in cmds.iter().enumerate().take(base_end) {
+            match cmd {
+                DrawCommand::PushClip(rect) => {
+                    let next_clip: Rect = match clip_stack.last().copied() {
+                        Some(top) => top.intersect(*rect).unwrap_or_default(),
+                        None => *rect,
+                    };
+                    clip_stack.push(next_clip);
+                }
+                DrawCommand::PushRoundedClip { rect, .. } => {
+                    let next_clip: Rect = match clip_stack.last().copied() {
+                        Some(top) => top.intersect(*rect).unwrap_or_default(),
+                        None => *rect,
+                    };
+                    clip_stack.push(next_clip);
+                }
+                DrawCommand::PopClip => {
+                    let _: Option<Rect> = clip_stack.pop();
+                }
+                DrawCommand::TextRun { rect, text, style } => {
+                    if text.trim().is_empty() || style.get_color().get_alpha() == 0 {
+                        continue;
+                    }
+                    let Some(vis) =
+                        Self::clip_rect_with_region(*rect, clip_stack.last().copied(), region)
+                    else {
+                        continue;
+                    };
+                    for &(chrome_nid, chrome_rect) in chrome_rects.iter() {
+                        if let Some(inter) = vis.intersect(chrome_rect)
+                            && inter.get_width() > ANOMALY_Z_ORDER_OVERLAP_TOL
+                            && inter.get_height() > ANOMALY_Z_ORDER_OVERLAP_TOL
+                        {
+                            seen_chrome_draws.push((idx, chrome_nid, inter));
+                            break;
+                        }
+                    }
+                }
+                DrawCommand::BackdropBlur {
+                    rect, blur_radius, ..
+                } if *blur_radius > 0.0 => {
+                    let Some(blur_vis) =
+                        Self::clip_rect_with_region(*rect, clip_stack.last().copied(), region)
+                    else {
+                        continue;
+                    };
+                    for &(chrome_cmd_idx, chrome_nid, chrome_vis) in seen_chrome_draws.iter() {
+                        if let Some(inter) = blur_vis.intersect(chrome_vis)
+                            && inter.get_width() > ANOMALY_Z_ORDER_OVERLAP_TOL
+                            && inter.get_height() > ANOMALY_Z_ORDER_OVERLAP_TOL
+                        {
+                            findings.push(UiAnomalyFinding::new(
+                                UiAnomalyRule::DisplayListZOrder,
+                                UiAnomalySeverity::Error,
+                                Some(idx as u32),
+                                Some(chrome_nid),
+                                AiRect::from_rect(inter),
+                                format!(
+                                    "BackdropBlur #{} executes after higher-Z chrome node #{} (text cmd #{}) with overlap {:.1}x{:.1}px",
+                                    idx,
+                                    chrome_nid,
+                                    chrome_cmd_idx,
+                                    inter.get_width(),
+                                    inter.get_height()
+                                ),
+                            ));
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
         findings
     }
@@ -2048,8 +2440,12 @@ impl UiAnomalyAuditor {
                     if text.trim().is_empty() || style.get_color().get_alpha() == 0 {
                         continue;
                     }
-                    let clipped: Option<Rect> =
-                        Self::clip_rect_with_region(*rect, clip_stack.last().copied(), region);
+                    let effective_rect: Rect = Self::effective_text_ink_rect(*rect, text, *style);
+                    let clipped: Option<Rect> = Self::clip_rect_with_region(
+                        effective_rect,
+                        clip_stack.last().copied(),
+                        region,
+                    );
                     if let Some(vis) = clipped {
                         texts.push(RecordedTextRun {
                             cmd_index: idx,
@@ -2098,6 +2494,103 @@ impl UiAnomalyAuditor {
                 }
             }
         }
+    }
+
+    /// Computes the tight glyph-ink bounding rectangle for `TextRun`, clamping wide single-line containers to actual measured text width while honoring alignment.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Declared `TextRun` box.
+    /// - `&str` - UTF-8 text string.
+    /// - `TextStyle` - Resolved text style.
+    ///
+    /// # Returns
+    ///
+    /// - `Rect` - Tight glyph-ink bounding rectangle.
+    #[must_use]
+    fn effective_text_ink_rect(rect: Rect, text: &str, style: TextStyle) -> Rect {
+        if rect.get_width() <= 1.0 {
+            return rect;
+        }
+        let max_w: Option<f32> = if style.get_overflow() == TextOverflow::Wrap {
+            Some(rect.get_width().max(1.0))
+        } else {
+            None
+        };
+        let measured: Size = DeterministicTextMeasurer.measure_size(text, style, max_w);
+        let ink_w: f32 = measured.get_width().clamp(1.0, rect.get_width());
+        let ink_h: f32 = if style.get_overflow() == TextOverflow::Wrap {
+            measured.get_height().max(rect.get_height())
+        } else {
+            rect.get_height()
+                .max(measured.get_height().min(style.get_font_size() * 1.4))
+        };
+        let ink_x: f32 = match style.get_align() {
+            TextAlign::Left => rect.get_x(),
+            TextAlign::Center => rect.get_x() + ((rect.get_width() - ink_w) * 0.5).max(0.0),
+            TextAlign::Right => rect.get_x() + (rect.get_width() - ink_w).max(0.0),
+        };
+        Rect::new(ink_x, rect.get_y(), ink_w, ink_h)
+    }
+
+    /// Tests whether the stroked line segment `from -> to` (half-width `half_w`) intersects the interior of `rect` by more than `ANOMALY_Z_ORDER_OVERLAP_TOL` via Liang-Barsky clipping.
+    ///
+    /// # Arguments
+    ///
+    /// - `Point` - Segment start point.
+    /// - `Point` - Segment end point.
+    /// - `f32` - Half stroke width in logical pixels.
+    /// - `Rect` - Target text ink bounding rectangle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the stroked segment crosses into `rect` beyond tolerance.
+    #[must_use]
+    fn segment_overlaps_rect(from: Point, to: Point, half_w: f32, rect: Rect) -> bool {
+        let min_x: f32 = rect.get_x() - half_w;
+        let min_y: f32 = rect.get_y() - half_w;
+        let max_x: f32 = rect.right() + half_w;
+        let max_y: f32 = rect.bottom() + half_w;
+        let dx: f32 = to.get_x() - from.get_x();
+        let dy: f32 = to.get_y() - from.get_y();
+        let mut t_enter: f32 = 0.0;
+        let mut t_leave: f32 = 1.0;
+        let clip_pairs: [(f32, f32); 4] = [
+            (-dx, from.get_x() - min_x),
+            (dx, max_x - from.get_x()),
+            (-dy, from.get_y() - min_y),
+            (dy, max_y - from.get_y()),
+        ];
+        for (denom, numer) in clip_pairs {
+            if denom.abs() <= 1e-6 {
+                if numer < 0.0 {
+                    return false;
+                }
+            } else {
+                let ratio: f32 = numer / denom;
+                if denom < 0.0 {
+                    if ratio > t_leave {
+                        return false;
+                    }
+                    if ratio > t_enter {
+                        t_enter = ratio;
+                    }
+                } else {
+                    if ratio < t_enter {
+                        return false;
+                    }
+                    if ratio < t_leave {
+                        t_leave = ratio;
+                    }
+                }
+            }
+        }
+        if t_leave < t_enter {
+            return false;
+        }
+        let seg_len: f32 = (dx * dx + dy * dy).sqrt();
+        let clipped_len: f32 = (t_leave - t_enter) * seg_len;
+        clipped_len > ANOMALY_Z_ORDER_OVERLAP_TOL
     }
 
     /// Extracts bounding rectangle and command label when `cmd` is an opaque fill/primitive capable of occluding earlier text.
@@ -2151,6 +2644,27 @@ impl UiAnomalyAuditor {
                     CMD_LABEL_TRIANGLE,
                 ))
             }
+            DrawCommand::Line {
+                from,
+                to,
+                color,
+                width,
+            } if *width >= ANOMALY_OPAQUE_LINE_MIN_WIDTH
+                && color.get_alpha() >= ANOMALY_OPAQUE_FILL_ALPHA =>
+            {
+                let half: f32 = *width * 0.5;
+                let min_x: f32 = from.get_x().min(to.get_x()) - half;
+                let min_y: f32 = from.get_y().min(to.get_y()) - half;
+                let max_x: f32 = from.get_x().max(to.get_x()) + half;
+                let max_y: f32 = from.get_y().max(to.get_y()) + half;
+                Some((
+                    Rect::new(min_x, min_y, max_x - min_x, max_y - min_y),
+                    CMD_LABEL_LINE,
+                ))
+            }
+            DrawCommand::BackdropBlur {
+                rect, blur_radius, ..
+            } if *blur_radius > 0.0 => Some((*rect, CMD_LABEL_BACKDROP_BLUR)),
             DrawCommand::Image { rect, .. } => Some((*rect, CMD_LABEL_IMAGE)),
             DrawCommand::SharedImage { rect, .. } | DrawCommand::ExternalSurface { rect, .. } => {
                 Some((*rect, CMD_LABEL_SHARED_IMAGE))

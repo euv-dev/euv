@@ -6369,6 +6369,7 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
         .step_frame()
         .map(|stats: FrameStats| stats.get_frame_hash())
         .unwrap_or(first_hash);
+    WEB_DOCS_LAST_ACTIVE_PRESENT_MS.with(|ts_cell: &Cell<f64>| ts_cell.set(web_docs_now_ms()));
     let fetch_state: DocsViewerState = state.clone();
     WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut() {
@@ -6694,6 +6695,28 @@ pub fn wasm_docs_pointer_event(
     hash
 }
 
+/// Normalizes a browser wheel delta axis so fine precision trackpad increments remain 1:1 while large discrete mouse-wheel detents glide smoothly without jumping.
+///
+/// # Arguments
+///
+/// - `f32` - Raw browser wheel delta in CSS pixels.
+///
+/// # Returns
+///
+/// - `f32` - Calibrated scroll delta in logical pixels.
+#[cfg(target_arch = "wasm32")]
+fn web_docs_normalize_wheel_axis(delta: f32) -> f32 {
+    if !delta.is_finite() || delta == 0.0 {
+        return 0.0;
+    }
+    let abs_val: f32 = delta.abs();
+    if abs_val < 24.0 {
+        return delta;
+    }
+    let scaled: f32 = (24.0 + (abs_val - 24.0) * 0.42).min(96.0);
+    scaled.copysign(delta)
+}
+
 /// Coalesces a browser wheel scroll delta into the rAF-drained scroll accumulator for the running WebAssembly documentation viewer.
 ///
 /// # Arguments
@@ -6706,12 +6729,14 @@ pub fn wasm_docs_pointer_event(
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_scroll(dx: f32, dy: f32) -> u64 {
+    let norm_dx: f32 = web_docs_normalize_wheel_axis(dx);
+    let norm_dy: f32 = web_docs_normalize_wheel_axis(dy);
     WEB_DOCS_PENDING_SCROLL.with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| {
         let next: (f32, f32, f32, f32) = match cell.get() {
             Some((prev_x, prev_y, prev_dx, prev_dy)) => {
-                (prev_x, prev_y, prev_dx + dx, prev_dy + dy)
+                (prev_x, prev_y, prev_dx + norm_dx, prev_dy + norm_dy)
             }
-            None => (f32::NAN, f32::NAN, dx, dy),
+            None => (f32::NAN, f32::NAN, norm_dx, norm_dy),
         };
         cell.set(Some(next));
     });
@@ -6733,10 +6758,12 @@ pub fn wasm_docs_scroll(dx: f32, dy: f32) -> u64 {
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_scroll_at(pos_x: f32, pos_y: f32, dx: f32, dy: f32) -> u64 {
+    let norm_dx: f32 = web_docs_normalize_wheel_axis(dx);
+    let norm_dy: f32 = web_docs_normalize_wheel_axis(dy);
     WEB_DOCS_PENDING_SCROLL.with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| {
         let next: (f32, f32, f32, f32) = match cell.get() {
-            Some((_, _, prev_dx, prev_dy)) => (pos_x, pos_y, prev_dx + dx, prev_dy + dy),
-            None => (pos_x, pos_y, dx, dy),
+            Some((_, _, prev_dx, prev_dy)) => (pos_x, pos_y, prev_dx + norm_dx, prev_dy + norm_dy),
+            None => (pos_x, pos_y, norm_dx, norm_dy),
         };
         cell.set(Some(next));
     });
@@ -6934,6 +6961,19 @@ pub fn wasm_docs_key_down(key: &str) -> u64 {
     wasm_docs_key_down_mods(key, false, false, false, false)
 }
 
+/// Returns the current monotonic browser timestamp in milliseconds from `window.performance.now()`.
+///
+/// # Returns
+///
+/// - `f64` - Monotonic browser time in milliseconds, or `0.0` when unavailable.
+#[cfg(target_arch = "wasm32")]
+fn web_docs_now_ms() -> f64 {
+    window()
+        .and_then(|win: Window| win.performance())
+        .map(|perf: Performance| perf.now())
+        .unwrap_or(0.0)
+}
+
 /// Returns whether the WebAssembly documentation viewer has pending coalesced input, resize, dirty scene state, or active animations requiring another `requestAnimationFrame` tick.
 ///
 /// # Returns
@@ -6961,8 +7001,64 @@ pub fn wasm_docs_needs_frame() -> bool {
         let Some((app, state)) = borrow.as_ref() else {
             return false;
         };
-        state.get_pending_post_layout_sync().get() || app.has_active_animations()
+        state.get_pending_post_layout_sync().get() || app.has_pending_work()
     })
+}
+
+/// Returns the remaining delay in milliseconds before the static WebAssembly documentation viewer should settle into `Idle`, or `-1` when active or already `Idle`.
+///
+/// # Returns
+///
+/// - `i32` - Remaining delay in milliseconds (`0` when ready immediately), or `-1` when no idle settle timer is needed.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn wasm_docs_idle_settle_delay_ms() -> i32 {
+    if wasm_docs_needs_frame() {
+        return -1;
+    }
+    let core_delay: Option<u64> =
+        WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+            let borrow: Ref<'_, Option<(App, DocsViewerState)>> = slot.try_borrow().ok()?;
+            let (app, _): &(App, DocsViewerState) = borrow.as_ref()?;
+            app.idle_settle_delay_ms()
+        });
+    let Some(delay_ms) = core_delay else {
+        return -1;
+    };
+    let now_ms: f64 = web_docs_now_ms();
+    let last_ms: f64 = WEB_DOCS_LAST_ACTIVE_PRESENT_MS.with(Cell::get);
+    if now_ms.is_finite() && now_ms > 0.0 && last_ms > 0.0 && now_ms >= last_ms {
+        let elapsed_ms: f64 = now_ms - last_ms;
+        let remaining_ms: u64 = (WEB_DOCS_IDLE_SETTLE_MS - elapsed_ms).max(0.0).ceil() as u64;
+        remaining_ms.min(delay_ms).min(i32::MAX as u64) as i32
+    } else {
+        delay_ms.min(i32::MAX as u64) as i32
+    }
+}
+
+/// Transitions the WebAssembly documentation viewer into `Idle` telemetry when settled and schedules one final `Idle` badge frame if needed.
+///
+/// # Returns
+///
+/// - `bool` - `true` when one final `Idle` badge frame must be rendered.
+#[cfg(target_arch = "wasm32")]
+pub fn wasm_docs_transition_to_idle_if_settled() -> bool {
+    let needs_paint: bool =
+        WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+            let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut()
+            {
+                Ok(guard) => guard,
+                Err(_) => return false,
+            };
+            let Some((app, _)) = borrow.as_mut() else {
+                return false;
+            };
+            app.transition_to_idle_if_settled()
+        });
+    if needs_paint {
+        WEB_DOCS_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+    }
+    needs_paint
 }
 
 /// Drains coalesced input/resize state and advances at most one frame per browser `requestAnimationFrame` callback.
@@ -6997,7 +7093,7 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
             || had_inputs
             || dirty_flag
             || frame_requested
-            || app.has_active_animations();
+            || app.has_pending_work();
         if active_step && safe_dt > 0.0 && f64::from(safe_dt) <= WEB_DOCS_RAF_MAX_MEASURE_DT_SECS {
             let next_secs: f64 = WEB_DOCS_RAF_ACCUM_SECS.with(Cell::get) + f64::from(safe_dt);
             let next_frames: u32 = WEB_DOCS_RAF_ACCUM_FRAMES.with(Cell::get).saturating_add(1);
@@ -7017,10 +7113,16 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
             WEB_DOCS_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(0));
         }
         if needs_post_sync {
-            let hash: u64 = app
-                .step_game_frame(safe_dt)
-                .map(|stats: FrameStats| stats.get_frame_hash())
-                .unwrap_or(0);
+            let hash: u64 = match app.step_game_frame(safe_dt) {
+                Ok(stats) => {
+                    if stats.get_draw_commands() > 0 && !app.is_idle() {
+                        WEB_DOCS_LAST_ACTIVE_PRESENT_MS
+                            .with(|ts_cell: &Cell<f64>| ts_cell.set(web_docs_now_ms()));
+                    }
+                    stats.get_frame_hash()
+                }
+                Err(_) => 0,
+            };
             let rev_before: u64 = app.get_scene().with_read(SceneTree::get_revision, 0);
             state.sync_post_layout_positions(app.get_scene());
             let rev_after: u64 = app.get_scene().with_read(SceneTree::get_revision, 0);
@@ -7030,10 +7132,16 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
             return hash;
         }
         if active_step || dt_secs <= 0.0 {
-            return app
-                .step_game_frame(safe_dt)
-                .map(|stats: FrameStats| stats.get_frame_hash())
-                .unwrap_or(0);
+            return match app.step_game_frame(safe_dt) {
+                Ok(stats) => {
+                    if stats.get_draw_commands() > 0 && !app.is_idle() {
+                        WEB_DOCS_LAST_ACTIVE_PRESENT_MS
+                            .with(|ts_cell: &Cell<f64>| ts_cell.set(web_docs_now_ms()));
+                    }
+                    stats.get_frame_hash()
+                }
+                Err(_) => 0,
+            };
         }
         app.get_renderer().get_last_stats().get_frame_hash()
     })

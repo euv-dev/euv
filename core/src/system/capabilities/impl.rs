@@ -285,3 +285,55 @@ impl PlatformServiceHub {
         Ok(format!("{api}: {}", payload.get_title()))
     }
 }
+
+/// Non-panicking optional accessors for `WebViewNativeLifecycle`.
+impl WebViewNativeLifecycle {
+    /// Returns whether a deferred native WebView open is currently queued awaiting enter settle.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - WebView native lifecycle state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` while a deferred `(url, title)` target is staged.
+    #[must_use]
+    pub(crate) fn has_pending_open(&self) -> bool {
+        let Self { pending_open, .. } = self;
+        pending_open.is_some()
+    }
+
+    /// Returns the currently attached native WebView `(url, title)` target, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - WebView native lifecycle state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&(String, String)>` - Attached native target reference.
+    #[must_use]
+    pub(crate) fn try_get_attached_target(&self) -> Option<&(String, String)> {
+        let Self {
+            attached_target, ..
+        } = self;
+        attached_target.as_ref()
+    }
+
+    /// Returns the last `(Rect, f32)` frame dispatched to the native host WebView, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - WebView native lifecycle state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(Rect, f32)>` - Last dispatched native frame snapshot.
+    #[must_use]
+    pub(crate) fn try_get_last_native_frame(&self) -> Option<(Rect, f32)> {
+        let Self {
+            last_native_frame, ..
+        } = self;
+        *last_native_frame
+    }
+}
