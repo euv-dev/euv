@@ -1,12 +1,16 @@
+mod ai_dev;
 mod button;
 mod card;
 mod chart;
 mod data_display;
+mod data_kit;
 mod display;
 mod doc_kit;
 mod form;
 mod form_extra;
+mod forms_kit;
 mod layout;
+mod layout_kit;
 mod markdown;
 mod media;
 mod mermaid;
@@ -14,15 +18,18 @@ mod nav_extra;
 mod navigation;
 mod overlay;
 mod overlay_extra;
+mod scene_studio;
 mod shadcn_complete;
 mod shadcn_extra;
+mod streaming_md;
 mod surface;
 mod viewport3d;
 
 pub use {
-    button::*, card::*, chart::*, data_display::*, display::*, doc_kit::*, form::*, form_extra::*,
-    layout::*, markdown::*, media::*, mermaid::*, nav_extra::*, navigation::*, overlay::*,
-    overlay_extra::*, shadcn_complete::*, shadcn_extra::*, surface::*, viewport3d::*,
+    ai_dev::*, button::*, card::*, chart::*, data_display::*, data_kit::*, display::*, doc_kit::*,
+    form::*, form_extra::*, forms_kit::*, layout::*, layout_kit::*, markdown::*, media::*,
+    mermaid::*, nav_extra::*, navigation::*, overlay::*, overlay_extra::*, scene_studio::*,
+    shadcn_complete::*, shadcn_extra::*, streaming_md::*, surface::*, viewport3d::*,
 };
 
 pub(crate) use shadcn_complete::contains_ascii_ignore_case;

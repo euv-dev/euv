@@ -1,0 +1,11 @@
+pub(crate) const ARCH_NAME_BRIDGE: &str = "arch_bridge";
+pub(crate) const ARCH_NAME_COLUMN: &str = "arch_column";
+pub(crate) const ARCH_NAME_ARCHWAY: &str = "arch_archway";
+pub(crate) const ARCH_NAME_BALCONY: &str = "arch_balcony";
+pub(crate) const ARCH_NAME_COURTYARD: &str = "arch_courtyard";
+pub(crate) const ARCH_NAME_STAIRCASE: &str = "arch_staircase";
+pub(crate) const ARCH_NAME_SKYSCRAPER: &str = "arch_skyscraper";
+pub(crate) const VEHICLE_NAME_SUV: &str = "vehicle_suv";
+pub(crate) const VEHICLE_NAME_SEDAN: &str = "vehicle_sedan";
+pub(crate) const VEHICLE_NAME_TRUCK: &str = "vehicle_truck";
+pub(crate) const VEHICLE_NAME_SPORTS: &str = "vehicle_sports_car";

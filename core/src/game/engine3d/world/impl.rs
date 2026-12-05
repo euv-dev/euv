@@ -1411,6 +1411,26 @@ impl World3D {
         self.set_world_revision(next);
     }
 
+    /// Marks object `obj_idx` as solid or pass-through for real-mesh vehicle collision checks without altering BVH raytracing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world.
+    /// - `usize` - Target object index in `objects`.
+    /// - `bool` - `true` when vehicles must collide with this object's real triangles.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `obj_idx` existed.
+    pub fn set_object_collidable(&mut self, obj_idx: usize, solid_collider: bool) -> bool {
+        if let Some(obj) = self.get_mut_objects().get_mut(obj_idx) {
+            obj.set_solid_collider(solid_collider);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Marks object `obj_idx` as static or dynamic, routing its triangles between the static BVH and incrementally refitted dynamic BVH.
     ///
     /// # Arguments
@@ -2938,7 +2958,7 @@ impl World3D {
             for (ang_i, &deg) in rim_angles_deg.iter().enumerate() {
                 let rad: f32 = deg.to_radians();
                 let (sin_a, cos_a): (f32, f32) = rad.sin_cos();
-                let ring_r: f32 = 94.0 + ((ang_i % 2) as f32) * 3.5;
+                let ring_r: f32 = 99.0 + ((ang_i % 2) as f32) * 3.5;
                 let rx: f32 = CITY_LOOP_CENTER_X + ring_r * cos_a;
                 let rz: f32 = center_z + turn_sign_z * ring_r * sin_a;
                 let yaw_rim: f32 = if turn_sign_z < 0.0 {
@@ -2972,7 +2992,7 @@ impl World3D {
             &format!("{CITY_SEAWALL_MESH_NAME}_{wall_serial}"),
             unit_box,
             Transform3D::new(
-                Vec3::new(142.8, 0.0, 0.0),
+                Vec3::new(146.0, 0.0, 0.0),
                 0.0,
                 Vec3::new(2.4, 1.15, CITY_LOOP_STRAIGHT_HALF_Z * 2.0 + 4.0),
             ),
@@ -5085,30 +5105,30 @@ impl World3D {
         car_right: Vec3,
         car_vel: Vec3,
     ) {
-        if self.get_niagara().get_active_count() >= 64 {
+        if self.get_niagara().get_active_count() >= 96 {
             return;
         }
         let exhaust_center: Vec3 = car_origin
             .sub(car_fwd.scale(2.35))
             .add(Vec3::new(0.0, 0.44, 0.0));
         let base_jet_vel: Vec3 = car_vel
-            .scale(0.65)
-            .add(car_fwd.scale(-8.5))
-            .add(Vec3::new(0.0, 0.35, 0.0));
+            .scale(0.88)
+            .add(car_fwd.scale(-5.5))
+            .add(Vec3::new(0.0, 0.28, 0.0));
         for side in [-0.46_f32, 0.46_f32] {
             let pipe_pos: Vec3 = exhaust_center.add(car_right.scale(side));
             let mut flame_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
             flame_cfg.set_origin(pipe_pos);
             flame_cfg.set_base_velocity(base_jet_vel);
-            flame_cfg.set_velocity_spread(0.85);
-            flame_cfg.set_start_color(Color::rgba(0, 178, 255, 245));
-            flame_cfg.set_end_color(Color::rgba(255, 88, 0, 75));
-            flame_cfg.set_start_size_m(0.17);
-            flame_cfg.set_end_size_m(0.05);
-            flame_cfg.set_min_lifetime(0.10);
-            flame_cfg.set_max_lifetime(0.22);
-            flame_cfg.set_emissive_boost(1.65);
-            self.get_mut_niagara().emit_burst(2, &flame_cfg);
+            flame_cfg.set_velocity_spread(0.75);
+            flame_cfg.set_start_color(Color::rgba(0, 224, 255, 255));
+            flame_cfg.set_end_color(Color::rgba(255, 104, 16, 110));
+            flame_cfg.set_start_size_m(0.28);
+            flame_cfg.set_end_size_m(0.10);
+            flame_cfg.set_min_lifetime(0.12);
+            flame_cfg.set_max_lifetime(0.26);
+            flame_cfg.set_emissive_boost(2.15);
+            self.get_mut_niagara().emit_burst(3, &flame_cfg);
         }
     }
 

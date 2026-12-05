@@ -3403,3 +3403,492 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
         );
     }
 }
+
+fn assert_display_list_unclipped(display_list: &DisplayList, bounds: Rect, min_content_y: f32) {
+    let mut clip_stack: Vec<Rect> = Vec::new();
+    for cmd in display_list.get_commands().iter() {
+        match cmd {
+            DrawCommand::PushClip(rect) => {
+                let effective: Rect = if let Some(prev) = clip_stack.last().copied() {
+                    prev.intersect(*rect).unwrap_or_default()
+                } else {
+                    *rect
+                };
+                clip_stack.push(effective);
+            }
+            DrawCommand::PopClip => {
+                let _: Option<Rect> = clip_stack.pop();
+            }
+            DrawCommand::Circle { center, radius, .. } => {
+                assert!(
+                    center.get_x() - *radius >= bounds.get_x() - 0.2
+                        && center.get_x() + *radius <= bounds.right() + 0.2
+                        && center.get_y() - *radius >= min_content_y - 0.2
+                        && center.get_y() + *radius <= bounds.bottom() + 0.2,
+                    "circle {center:?} r={radius} overflowed bounds {bounds:?} (min_y={min_content_y})"
+                );
+                if let Some(clip) = clip_stack.last().copied() {
+                    assert!(
+                        center.get_x() - *radius >= clip.get_x() - 0.2
+                            && center.get_x() + *radius <= clip.right() + 0.2
+                            && center.get_y() - *radius >= clip.get_y() - 0.2
+                            && center.get_y() + *radius <= clip.bottom() + 0.2,
+                        "circle {center:?} r={radius} truncated by active clip {clip:?}"
+                    );
+                }
+            }
+            DrawCommand::FillRoundedRect {
+                rect,
+                radius,
+                border,
+                ..
+            } if (rect.get_width() - rect.get_height()).abs() < 0.1
+                && radius.get_top_left() >= rect.get_width() * 0.45 =>
+            {
+                let pad: f32 = border.get_width() * 0.5;
+                assert!(
+                    rect.get_x() - pad >= bounds.get_x() - 0.5
+                        && rect.right() + pad <= bounds.right() + 0.5
+                        && rect.get_y() - pad >= min_content_y - 0.5
+                        && rect.bottom() + pad <= bounds.bottom() + 0.5,
+                    "exact circle rect {rect:?} overflowed bounds {bounds:?} (min_y={min_content_y})"
+                );
+                if let Some(clip) = clip_stack.last().copied() {
+                    assert!(
+                        rect.get_x() - pad >= clip.get_x() - 0.5
+                            && rect.right() + pad <= clip.right() + 0.5
+                            && rect.get_y() - pad >= clip.get_y() - 0.5
+                            && rect.bottom() + pad <= clip.bottom() + 0.5,
+                        "exact circle rect {rect:?} truncated by active clip {clip:?}"
+                    );
+                }
+            }
+            DrawCommand::TextRun { rect, text, .. } => {
+                assert!(
+                    rect.get_x() >= bounds.get_x() - 0.2
+                        && rect.right() <= bounds.right() + 0.2
+                        && rect.get_y() >= bounds.get_y() - 0.2
+                        && rect.bottom() <= bounds.bottom() + 0.2,
+                    "text '{text}' {rect:?} overflowed bounds {bounds:?}"
+                );
+                if let Some(clip) = clip_stack.last().copied() {
+                    assert!(
+                        rect.get_x() >= clip.get_x() - 0.2
+                            && rect.right() <= clip.right() + 0.2
+                            && rect.get_y() >= clip.get_y() - 0.2
+                            && rect.bottom() <= clip.bottom() + 0.2,
+                        "text '{text}' {rect:?} truncated by active clip {clip:?}"
+                    );
+                }
+            }
+            DrawCommand::Line { from, to, .. } => {
+                if let Some(clip) = clip_stack.last().copied() {
+                    assert!(
+                        from.get_y() >= clip.get_y() - 0.5
+                            && to.get_y() >= clip.get_y() - 0.5
+                            && from.get_y() <= clip.bottom() + 0.5
+                            && to.get_y() <= clip.bottom() + 0.5,
+                        "line ({from:?} -> {to:?}) vertically truncated by clip {clip:?}"
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(clip_stack.is_empty());
+}
+
+#[test]
+fn top_peak_cartesian_nodes_circles_ripples_labels_and_mark_badges_never_clip() {
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let viewports: [Rect; 2] = [
+        Rect::new(0.0, 0.0, 360.0, 250.0),
+        Rect::new(0.0, 0.0, 720.0, 360.0),
+    ];
+    let cats: Vec<String> = vec![
+        "Mon".to_string(),
+        "Tue".to_string(),
+        "Wed".to_string(),
+        "Thu".to_string(),
+    ];
+    let line_peak_opt: EuvChartOption = EuvChartOption::new()
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .x_axis(EuvChartAxis::category(cats.clone()))
+        .y_axis(EuvChartAxis::value().min(0.0).max(300.0))
+        .add_series(EuvChartSeries::new(
+            "Traffic",
+            EuvChartSeriesData::Line(
+                EuvChartLineSeries::from_values(vec![120.0, 300.0, 210.0, 300.0])
+                    .smooth(true)
+                    .symbol(EuvChartSymbol::Circle, 7.0)
+                    .show_labels(true)
+                    .mark_point(EuvChartMarkPoint::new(EuvChartMarkPointKind::Max, "Peak"))
+                    .mark_line(EuvChartMarkLine::new(EuvChartMarkLineKind::Max, "Cap")),
+            ),
+        ));
+    for bounds in viewports.into_iter() {
+        let state: EuvChartState = EuvChartState::from_option(&line_peak_opt);
+        let mut dl: DisplayList = DisplayList::default();
+        let res: EuvChartRenderResult =
+            render_echart_to_display_list(&line_peak_opt, &state, bounds, tokens, &mut dl);
+        let legend_bot: f32 = res
+            .get_legend_hits()
+            .iter()
+            .map(|lh: &EuvChartLegendHit| lh.get_rect().bottom())
+            .fold(bounds.get_y(), f32::max);
+        assert_display_list_unclipped(&dl, bounds, legend_bot);
+        let mut peak_lbl_rect: Option<Rect> = None;
+        let mut peak_pill_rect: Option<Rect> = None;
+        let mut pin_head_top: Option<f32> = None;
+        for cmd in dl.get_commands().iter() {
+            match cmd {
+                DrawCommand::TextRun { rect, text, .. } => {
+                    if text == "300" && rect.get_x() >= res.get_plot_rect().get_x() - 1.0 {
+                        peak_lbl_rect = Some(*rect);
+                    }
+                    if text == "Peak 300" {
+                        peak_pill_rect = Some(*rect);
+                    }
+                }
+                DrawCommand::Circle { center, radius, .. }
+                    if (*radius - 6.5).abs() < 0.2
+                        && center.get_y() < res.get_plot_rect().get_y() - 4.0 =>
+                {
+                    pin_head_top = Some(center.get_y() - *radius);
+                }
+                _ => {}
+            }
+        }
+        let lbl_r: Rect = peak_lbl_rect.expect("peak line node label above plot top");
+        assert!(lbl_r.bottom() <= res.get_plot_rect().get_y() - 7.5);
+        let pill_r: Rect = peak_pill_rect.expect("peak mark point pill");
+        let pin_top: f32 = pin_head_top.expect("peak mark point circular pin head");
+        assert!(pill_r.bottom() <= pin_top + 2.5);
+    }
+    let vbar_opt: EuvChartOption = EuvChartOption::new()
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .x_axis(EuvChartAxis::category(cats.clone()))
+        .y_axis(EuvChartAxis::value().min(0.0).max(100.0))
+        .add_series(EuvChartSeries::new(
+            "Load",
+            EuvChartSeriesData::Bar(
+                EuvChartBarSeries::from_values(vec![64.0, 100.0, 82.0, 95.0]).show_labels(true),
+            ),
+        ));
+    let hbar_opt: EuvChartOption = EuvChartOption::new()
+        .x_axis(EuvChartAxis::value().min(0.0).max(100.0))
+        .y_axis(EuvChartAxis::category(vec![
+            "Metal".to_string(),
+            "Vulkan".to_string(),
+            "DX12".to_string(),
+        ]))
+        .add_series(EuvChartSeries::new(
+            "Score",
+            EuvChartSeriesData::Bar(
+                EuvChartBarSeries::from_values(vec![94.0, 88.0, 100.0]).show_labels(true),
+            ),
+        ));
+    let scatter_opt: EuvChartOption = EuvChartOption::new()
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .x_axis(EuvChartAxis::value().min(0.0).max(100.0))
+        .y_axis(EuvChartAxis::value().min(0.0).max(100.0))
+        .add_series(EuvChartSeries::new(
+            "Bursts",
+            EuvChartSeriesData::EffectScatter(
+                EuvChartScatterSeries::new(vec![
+                    EuvChartScatterPoint::new(15.0, 94.0)
+                        .size(10.0)
+                        .label("Burst A"),
+                    EuvChartScatterPoint::new(82.0, 88.0)
+                        .size(10.0)
+                        .label("Burst D"),
+                    EuvChartScatterPoint::new(52.0, 100.0)
+                        .size(9.0)
+                        .label("Apex"),
+                ])
+                .show_labels(true),
+            ),
+        ));
+    let box_pic_opt: EuvChartOption = EuvChartOption::new()
+        .x_axis(EuvChartAxis::category(vec![
+            "C1".to_string(),
+            "C2".to_string(),
+            "C3".to_string(),
+        ]))
+        .y_axis(EuvChartAxis::value().min(0.0).max(100.0))
+        .add_series(EuvChartSeries::new(
+            "Latency",
+            EuvChartSeriesData::Boxplot(EuvChartBoxplotSeries::new(vec![
+                EuvChartBoxplotItem::new(15.0, 30.0, 48.0, 72.0, 88.0).outliers(vec![100.0, 0.0]),
+                EuvChartBoxplotItem::new(20.0, 36.0, 52.0, 78.0, 100.0),
+                EuvChartBoxplotItem::new(10.0, 25.0, 40.0, 65.0, 82.0),
+            ])),
+        ))
+        .add_series(EuvChartSeries::new(
+            "Repeat",
+            EuvChartSeriesData::PictorialBar(EuvChartPictorialBarSeries::new(
+                vec![68.0, 100.0, 92.0],
+                EuvChartSymbol::Circle,
+            )),
+        ));
+    for opt in [&vbar_opt, &hbar_opt, &scatter_opt, &box_pic_opt] {
+        for bounds in viewports.into_iter() {
+            let state: EuvChartState = EuvChartState::from_option(opt);
+            let mut dl: DisplayList = DisplayList::default();
+            let res: EuvChartRenderResult =
+                render_echart_to_display_list(opt, &state, bounds, tokens, &mut dl);
+            let legend_bot: f32 = res
+                .get_legend_hits()
+                .iter()
+                .map(|lh: &EuvChartLegendHit| lh.get_rect().bottom())
+                .fold(bounds.get_y(), f32::max);
+            assert_display_list_unclipped(&dl, bounds, legend_bot);
+        }
+    }
+    let mut dl_vbar: DisplayList = DisplayList::default();
+    let res_vbar: EuvChartRenderResult = render_echart_to_display_list(
+        &vbar_opt,
+        &EuvChartState::from_option(&vbar_opt),
+        viewports[0],
+        tokens,
+        &mut dl_vbar,
+    );
+    let top_bar_label_above_plot: bool = dl_vbar.get_commands().iter().any(|cmd: &DrawCommand| {
+        matches!(
+            cmd,
+            DrawCommand::TextRun { rect, text, .. }
+                if text == "100" && rect.get_y() < res_vbar.get_plot_rect().get_y() - 4.0
+        )
+    });
+    assert!(top_bar_label_above_plot);
+    let scroll_opt: EuvChartOption = EuvChartOption::new()
+        .x_axis(EuvChartAxis::category(
+            (1..=10usize).map(|idx: usize| format!("N{idx}")).collect(),
+        ))
+        .y_axis(EuvChartAxis::value().min(0.0).max(200.0))
+        .add_series(EuvChartSeries::new(
+            "PeakScroll",
+            EuvChartSeriesData::Line(
+                EuvChartLineSeries::from_values(vec![
+                    120.0, 200.0, 180.0, 200.0, 160.0, 200.0, 190.0, 200.0, 175.0, 200.0,
+                ])
+                .symbol(EuvChartSymbol::Circle, 7.0)
+                .show_labels(true),
+            ),
+        ));
+    let full_b: Rect = Rect::new(0.0, 0.0, 820.0, 280.0);
+    let vis_vp: Rect = Rect::new(180.0, 0.0, 360.0, 280.0);
+    let mut dl_scroll: DisplayList = DisplayList::default();
+    let res_scroll: EuvChartRenderResult = render_echart_in_viewport(
+        &scroll_opt,
+        &EuvChartState::from_option(&scroll_opt),
+        full_b,
+        vis_vp,
+        tokens,
+        &mut dl_scroll,
+    );
+    let mut active_clips: Vec<Rect> = Vec::new();
+    let mut vis_peak_circles: usize = 0;
+    for cmd in dl_scroll.get_commands().iter() {
+        match cmd {
+            DrawCommand::PushClip(r) => active_clips.push(*r),
+            DrawCommand::PopClip => {
+                let _: Option<Rect> = active_clips.pop();
+            }
+            DrawCommand::Circle { center, radius, .. } => {
+                if let Some(clip) = active_clips.last().copied()
+                    && center.get_x() >= clip.get_x() + *radius
+                    && center.get_x() <= clip.right() - *radius
+                {
+                    assert!(center.get_y() - *radius >= clip.get_y() - 0.2);
+                    if (center.get_y() - res_scroll.get_plot_rect().get_y()).abs() < 1.0 {
+                        vis_peak_circles += 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(vis_peak_circles >= 1);
+}
+
+#[test]
+fn radial_and_topology_top_nodes_circles_and_labels_stay_in_bounds() {
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let viewports: [Rect; 2] = [
+        Rect::new(0.0, 0.0, 360.0, 240.0),
+        Rect::new(0.0, 0.0, 680.0, 360.0),
+    ];
+    let pie_top_opt: EuvChartOption = EuvChartOption::new()
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .add_series(EuvChartSeries::new(
+            "Slices",
+            EuvChartSeriesData::Pie(
+                EuvChartPieSeries::new(vec![
+                    EuvChartPieSlice::new("TopNorth", 10.0).selected(true),
+                    EuvChartPieSlice::new("East", 35.0),
+                    EuvChartPieSlice::new("South", 25.0),
+                    EuvChartPieSlice::new("West", 30.0),
+                ])
+                .donut(0.38),
+            ),
+        ));
+    let mut radar_cfg: EuvChartRadar = EuvChartRadar::new(vec![
+        EuvChartRadarIndicator::new("FPS".to_string(), 0.0, 120.0),
+        EuvChartRadarIndicator::new("RAM".to_string(), 0.0, 100.0),
+        EuvChartRadarIndicator::new("Boot".to_string(), 0.0, 100.0),
+        EuvChartRadarIndicator::new("Size".to_string(), 0.0, 100.0),
+        EuvChartRadarIndicator::new("Power".to_string(), 0.0, 100.0),
+    ]);
+    radar_cfg.set_radius_ratio(0.85);
+    let radar_top_opt: EuvChartOption = EuvChartOption::new()
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .radar(radar_cfg)
+        .add_series(EuvChartSeries::new(
+            "Bench",
+            EuvChartSeriesData::Radar(EuvChartRadarSeries::new(vec![EuvChartRadarItem::new(
+                "Maxed",
+                vec![120.0, 100.0, 100.0, 100.0, 100.0],
+            )])),
+        ));
+    let polar_top_opt: EuvChartOption = EuvChartOption::new()
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .polar(EuvChartPolar::new(
+            EuvChartAxis::category(vec![
+                "North".to_string(),
+                "East".to_string(),
+                "South".to_string(),
+                "West".to_string(),
+            ]),
+            EuvChartAxis::value().min(0.0).max(100.0),
+        ))
+        .add_series(EuvChartSeries::new(
+            "Pulse",
+            EuvChartSeriesData::EffectScatter(
+                EuvChartScatterSeries::new(vec![
+                    EuvChartScatterPoint::new(0.0, 100.0).size(9.0),
+                    EuvChartScatterPoint::new(90.0, 85.0).size(7.0),
+                    EuvChartScatterPoint::new(180.0, 100.0).size(8.0),
+                ])
+                .coordinate_system(EuvChartCoordinateSystem::Polar),
+            ),
+        ));
+    let graph_circ_opt: EuvChartOption = EuvChartOption::new()
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .add_series(EuvChartSeries::new(
+            "Ring",
+            EuvChartSeriesData::Graph(
+                EuvChartGraphSeries::new(
+                    vec![
+                        EuvChartGraphNode::new("n0", "Gateway", 20.0, 0),
+                        EuvChartGraphNode::new("n1", "Auth", 16.0, 1),
+                        EuvChartGraphNode::new("n2", "Store", 18.0, 2),
+                        EuvChartGraphNode::new("n3", "Worker", 16.0, 1),
+                    ],
+                    vec![
+                        EuvChartGraphEdge::new("n0", "n1"),
+                        EuvChartGraphEdge::new("n1", "n2"),
+                        EuvChartGraphEdge::new("n2", "n3"),
+                    ],
+                )
+                .layout(EuvChartGraphLayout::Circular),
+            ),
+        ));
+    let mut tb_tree: EuvChartTreeSeries = EuvChartTreeSeries::new(EuvChartHierarchyNode::branch(
+        "RootCore",
+        vec![
+            EuvChartHierarchyNode::leaf("LeftLeaf", 1.0),
+            EuvChartHierarchyNode::leaf("RightLeaf", 1.0),
+        ],
+    ))
+    .layout(EuvChartTreeLayout::OrthogonalTopBottom);
+    tb_tree.set_symbol_size(10.0);
+    let tree_tb_opt: EuvChartOption = EuvChartOption::new()
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .add_series(EuvChartSeries::new(
+            "TopBottomTree",
+            EuvChartSeriesData::Tree(tb_tree),
+        ));
+    let mut rad_tree: EuvChartTreeSeries = EuvChartTreeSeries::new(EuvChartHierarchyNode::branch(
+        "Center",
+        vec![
+            EuvChartHierarchyNode::leaf("N1", 1.0),
+            EuvChartHierarchyNode::leaf("N2", 1.0),
+            EuvChartHierarchyNode::leaf("N3", 1.0),
+            EuvChartHierarchyNode::leaf("N4", 1.0),
+        ],
+    ))
+    .layout(EuvChartTreeLayout::Radial);
+    rad_tree.set_symbol_size(9.0);
+    let tree_rad_opt: EuvChartOption = EuvChartOption::new()
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .add_series(EuvChartSeries::new(
+            "RadialTree",
+            EuvChartSeriesData::Tree(rad_tree),
+        ));
+    let mut top_single: EuvChartSingleAxis =
+        EuvChartSingleAxis::new(EuvChartAxis::value().min(0.0).max(24.0));
+    top_single.set_center_y_ratio(0.2);
+    let single_opt: EuvChartOption = EuvChartOption::new()
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .single_axis(top_single)
+        .add_series(EuvChartSeries::new(
+            "Timeline",
+            EuvChartSeriesData::EffectScatter(
+                EuvChartScatterSeries::new(vec![
+                    EuvChartScatterPoint::new(0.0, 10.0)
+                        .size(12.0)
+                        .label("Start"),
+                    EuvChartScatterPoint::new(12.0, 20.0)
+                        .size(14.0)
+                        .label("Noon"),
+                    EuvChartScatterPoint::new(24.0, 15.0)
+                        .size(12.0)
+                        .label("End"),
+                ])
+                .coordinate_system(EuvChartCoordinateSystem::SingleAxis)
+                .show_labels(true),
+            ),
+        ));
+    let geo_top_opt: EuvChartOption = EuvChartOption::new()
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .geo(EuvChartGeo::world())
+        .add_series(EuvChartSeries::new(
+            "ArcticHub",
+            EuvChartSeriesData::EffectScatter(
+                EuvChartScatterSeries::new(vec![
+                    EuvChartScatterPoint::new(18.0, 69.5)
+                        .size(9.0)
+                        .label("Tromso"),
+                    EuvChartScatterPoint::new(-148.0, 68.0)
+                        .size(8.0)
+                        .label("NorthSlope"),
+                ])
+                .coordinate_system(EuvChartCoordinateSystem::Geo)
+                .show_labels(true),
+            ),
+        ));
+    for opt in [
+        &pie_top_opt,
+        &radar_top_opt,
+        &polar_top_opt,
+        &graph_circ_opt,
+        &tree_tb_opt,
+        &tree_rad_opt,
+        &single_opt,
+        &geo_top_opt,
+    ] {
+        for bounds in viewports.into_iter() {
+            let state: EuvChartState = EuvChartState::from_option(opt);
+            let mut dl: DisplayList = DisplayList::default();
+            let res: EuvChartRenderResult =
+                render_echart_to_display_list(opt, &state, bounds, tokens, &mut dl);
+            let legend_bot: f32 = res
+                .get_legend_hits()
+                .iter()
+                .map(|lh: &EuvChartLegendHit| lh.get_rect().bottom())
+                .fold(bounds.get_y(), f32::max);
+            assert_display_list_unclipped(&dl, bounds, legend_bot);
+        }
+    }
+}

@@ -1,0 +1,813 @@
+use super::*;
+
+/// Formats the header label for a collapsible `<think>` reasoning block.
+///
+/// # Arguments
+///
+/// - `bool` - `true` while the reasoning block is still streaming open.
+/// - `u64` - Recorded elapsed duration in milliseconds.
+///
+/// # Returns
+///
+/// - `String` - Human-readable status heading (`"Thinking..."` or `"Thought for X.Xs"`).
+#[must_use]
+pub fn format_thinking_header(is_open: bool, elapsed_ms: u64) -> String {
+    if is_open {
+        if elapsed_ms >= 100 {
+            let secs: f32 = (elapsed_ms as f32) / 1000.0;
+            return format!("{SMD_LABEL_THINKING} ({secs:.1}s)");
+        }
+        return SMD_LABEL_THINKING.to_string();
+    }
+    if elapsed_ms > 0 {
+        let secs: f32 = (elapsed_ms as f32) / 1000.0;
+        return format!("{SMD_LABEL_THOUGHT_FOR}{secs:.1}s");
+    }
+    SMD_LABEL_THOUGHT_PROCESS.to_string()
+}
+
+/// Converts a `StreamingMdInline` span into an `EuvMarkdownInline` span when no citation or structured inline math widget is needed.
+///
+/// # Arguments
+///
+/// - `&StreamingMdInline` - Source streaming inline AST span.
+///
+/// # Returns
+///
+/// - `EuvMarkdownInline` - Equivalent standard Markdown inline span.
+fn to_standard_inline(span: &StreamingMdInline) -> EuvMarkdownInline {
+    match span {
+        StreamingMdInline::Text(val) => EuvMarkdownInline::Text(val.clone()),
+        StreamingMdInline::Bold(val) => EuvMarkdownInline::Bold(val.clone()),
+        StreamingMdInline::Italic(val) => EuvMarkdownInline::Italic(val.clone()),
+        StreamingMdInline::BoldItalic(val) => EuvMarkdownInline::BoldItalic(val.clone()),
+        StreamingMdInline::Strike(val) => EuvMarkdownInline::Strike(val.clone()),
+        StreamingMdInline::Code(val) => EuvMarkdownInline::Code(val.clone()),
+        StreamingMdInline::InlineMath(val) => EuvMarkdownInline::Math(format_latex_math(val)),
+        StreamingMdInline::Link { label, url } => EuvMarkdownInline::Link {
+            label: label.clone(),
+            url: url.clone(),
+        },
+        StreamingMdInline::Image { alt, url } => EuvMarkdownInline::Image {
+            alt: alt.clone(),
+            url: url.clone(),
+        },
+        StreamingMdInline::Citation(idx) => EuvMarkdownInline::Text(format!("[{idx}]")),
+        StreamingMdInline::FootnoteRef(id) => EuvMarkdownInline::FootnoteRef(id.clone()),
+        StreamingMdInline::HardBreak => EuvMarkdownInline::HardBreak,
+    }
+}
+
+/// Mounts a heading block (`H1`–`H6`) featuring a stretched 4px primary accent bar on `H1`/`H2`.
+///
+/// # Arguments
+///
+/// - `u8` - Heading depth (`1..=6`).
+/// - `&str` - Heading plain text.
+/// - `ThemeTokens` - Active theme tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted heading node handle.
+pub(crate) fn mount_streaming_heading(level: u8, text: &str, tokens: ThemeTokens) -> NodeId {
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let palette: ThemePalette = live_tok.get_palette();
+    let bg_surface: SurfaceColors = palette.surface(SurfaceRole::Background);
+    let font_size: f32 = match level {
+        1 => 22.0,
+        2 => 18.0,
+        3 => 16.0,
+        4 => 14.5,
+        _ => 13.5,
+    };
+    let show_bar: bool = level <= 2;
+    let heading_label: String = text.to_string();
+    let row_st: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Stretch
+        Gap(SPACE_SM)
+        Padding(Edges::new(SPACE_XS, 0.0, SPACE_XS, 0.0))
+    };
+    let bar_st: Style = style! {
+        Width(Length::Px(SMD_HEADING_BAR_WIDTH))
+        AlignSelf::Stretch
+        FlexShrink(0.0)
+        Background(palette.get_primary())
+        Radius(RADIUS_PILL)
+    };
+    let text_st: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        FontSize(font_size)
+        FontWeight::Bold
+        TextColor(bg_surface.get_fg())
+        TextOverflow::Wrap
+    };
+    view! {
+        row {
+            style: row_st
+            role: A11yRole::Heading
+            a11y_label: heading_label.clone()
+            if show_bar {
+                view {
+                    style: bar_st
+                }
+            }
+            text {
+                style: text_st
+                { heading_label }
+            }
+        }
+    }
+}
+
+/// Mounts a collapsible `<think>...</think>` reasoning trace card with live status header and expand/collapse toggle.
+///
+/// # Arguments
+///
+/// - `&str` - Accumulated reasoning text.
+/// - `bool` - `true` while reasoning is still open.
+/// - `u64` - Recorded elapsed duration in milliseconds.
+/// - `ThemeTokens` - Active theme tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted collapsible reasoning card handle.
+pub(crate) fn mount_thinking_card(
+    content: &str,
+    is_open: bool,
+    elapsed_ms: u64,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let ctx: Context = current_context();
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let palette: ThemePalette = live_tok.get_palette();
+    let geom: ThemeGeometry = live_tok.get_geometry();
+    let muted_surf: SurfaceColors = palette.surface(SurfaceRole::Muted);
+    let expanded_sig: Signal<bool> = Signal::new(is_open);
+    let header_title: String = format_thinking_header(is_open, elapsed_ms);
+    let body_text: String = content.to_string();
+    let toggle_label: String = if is_open {
+        SMD_BTN_COLLAPSE.to_string()
+    } else {
+        SMD_BTN_EXPAND.to_string()
+    };
+    let card_st: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_SM)
+        Padding(Edges::all(SPACE_MD))
+        Background(muted_surf.get_bg())
+        Border::new(geom.get_border_width(), muted_surf.get_border())
+        Radius(geom.get_radius_md())
+    };
+    let head_row_st: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Stretch
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+    };
+    let title_wrap_st: Style = style! {
+        FlexDirection::Row
+        AlignItems::Stretch
+        FlexGrow(1.0)
+        MinWidth(Length::Px(0.0))
+        Gap(SPACE_SM)
+    };
+    let bar_st: Style = style! {
+        Width(Length::Px(SMD_HEADING_BAR_WIDTH))
+        AlignSelf::Stretch
+        FlexShrink(0.0)
+        Background(palette.get_primary())
+        Radius(RADIUS_PILL)
+    };
+    let title_st: Style = style! {
+        FlexGrow(1.0)
+        MinWidth(Length::Px(0.0))
+        AlignSelf::Center
+        FontSize(13.0)
+        FontWeight::SemiBold
+        TextColor(muted_surf.get_fg())
+    };
+    let body_wrap_st: Style = style! {
+        Width(Length::Percent(100.0))
+        Display::Flex
+        FlexDirection::Column
+        Padding(Edges::new(SPACE_XS, 0.0, 0.0, SPACE_MD))
+    };
+    let body_st: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        TextColor(palette.get_muted_foreground())
+        TextOverflow::Wrap
+    };
+    let toggle_btn_node: NodeId = EuvButton::new(toggle_label, tokens)
+        .ghost()
+        .small()
+        .on_click(move |_: &UiEvent| {
+            let cur: bool = expanded_sig.get_untracked();
+            let _: bool = expanded_sig.set_if_changed(!cur);
+        })
+        .mount();
+    let mut body_node: NodeId = NodeId::default();
+    let root: NodeId = view! {
+        column {
+            style: card_st
+            role: A11yRole::Region
+            a11y_label: SMD_A11Y_THINKING.to_string()
+            row {
+                style: head_row_st
+                row {
+                    style: title_wrap_st
+                    view {
+                        style: bar_st
+                    }
+                    text {
+                        style: title_st
+                        { header_title }
+                    }
+                }
+                { toggle_btn_node }
+            }
+            column {
+                node_ref: body_node
+                style: body_wrap_st
+                text {
+                    style: body_st
+                    { body_text }
+                }
+            }
+        }
+    };
+    let handle: SceneHandle = ctx.get_scene().clone();
+    let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let show_body: bool = expanded_sig.get();
+            let next_btn_lbl: &'static str = if show_body {
+                SMD_BTN_COLLAPSE
+            } else {
+                SMD_BTN_EXPAND
+            };
+            handle.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(body_node) {
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_display(if show_body {
+                                Display::Flex
+                            } else {
+                                Display::None
+                            });
+                        let dirty_layout_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        tree.mark_dirty(body_node, dirty_layout_sub | DIRTY_PAINT);
+                    }
+                    if let Some(lbl_child) = tree.first_child(toggle_btn_node)
+                        && let Some(lbl_node) = tree.get_node_mut(lbl_child)
+                    {
+                        let _: &mut SceneNode =
+                            lbl_node.set_kind(NodeKind::Text(next_btn_lbl.to_string()));
+                        tree.mark_dirty(lbl_child, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(root, scope);
+        },
+        (),
+    );
+    root
+}
+
+/// Mounts a rich inline paragraph supporting clickable `[1]` citation chips, vector inline math, links, code pills, and emphasis.
+///
+/// # Arguments
+///
+/// - `&[StreamingMdInline]` - Parsed streaming inline spans.
+/// - `ThemeTokens` - Active theme tokens.
+/// - `Option<Signal<Vec<CitationSource>>>` - Optional reactive citation lookup list.
+/// - `Signal<Option<usize>>` - Shared active citation popover selection signal.
+/// - `&StreamingRenderCallbacks` - `(on_link_click, on_citation_click, on_copy)`.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted paragraph container handle.
+pub(crate) fn mount_streaming_paragraph(
+    inlines: &[StreamingMdInline],
+    tokens: ThemeTokens,
+    citations: Option<Signal<Vec<CitationSource>>>,
+    selected_citation: Signal<Option<usize>>,
+    callbacks: &StreamingRenderCallbacks,
+) -> NodeId {
+    let has_special: bool = inlines.iter().any(|item: &StreamingMdInline| {
+        matches!(
+            item,
+            StreamingMdInline::Citation(_) | StreamingMdInline::InlineMath(_)
+        )
+    });
+    let (on_link_opt, on_citation_opt, _): &StreamingRenderCallbacks = callbacks;
+    if !has_special {
+        let converted: Vec<EuvMarkdownInline> = inlines.iter().map(to_standard_inline).collect();
+        let mut para: EuvMarkdownParagraph = EuvMarkdownParagraph::new(converted, tokens);
+        if let Some(link_cb) = on_link_opt {
+            let _: &mut EuvMarkdownParagraph = para.set_on_link(Some(Rc::clone(link_cb)));
+        }
+        return para.mount();
+    }
+    let mut ctx: Context = current_context();
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let palette: ThemePalette = live_tok.get_palette();
+    let geom: ThemeGeometry = live_tok.get_geometry();
+    let bg_surface: SurfaceColors = palette.surface(SurfaceRole::Background);
+    let eva: CodeThemePalette = CodeThemePalette::resolve(live_tok.get_mode());
+    let flow_st: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(SPACE_XS)
+    };
+    let root: NodeId = view! {
+        row {
+            style: flow_st
+            role: A11yRole::Group
+        }
+    };
+    let mut child_nodes: Vec<NodeId> = Vec::with_capacity(inlines.len());
+    for span in inlines.iter() {
+        let node: NodeId = match span {
+            StreamingMdInline::Text(txt) => {
+                let st: Style = style! {
+                    FontSize(geom.get_font_body())
+                    TextColor(bg_surface.get_fg())
+                    TextOverflow::Wrap
+                };
+                view! {
+                    text {
+                        style: st
+                        { txt.clone() }
+                    }
+                }
+            }
+            StreamingMdInline::Bold(txt) => {
+                let st: Style = style! {
+                    FontSize(geom.get_font_body())
+                    FontWeight::Bold
+                    TextColor(bg_surface.get_fg())
+                    TextOverflow::Wrap
+                };
+                view! {
+                    text {
+                        style: st
+                        { txt.clone() }
+                    }
+                }
+            }
+            StreamingMdInline::Italic(txt) => {
+                let st: Style = style! {
+                    FontSize(geom.get_font_body())
+                    TextColor(bg_surface.get_fg())
+                    TextOverflow::Wrap
+                };
+                let mut styled: Style = st;
+                let _: &mut TextStyle = styled.get_mut_text().set_italic(true);
+                view! {
+                    text {
+                        style: styled
+                        { txt.clone() }
+                    }
+                }
+            }
+            StreamingMdInline::BoldItalic(txt) => {
+                let mut styled: Style = style! {
+                    FontSize(geom.get_font_body())
+                    FontWeight::Bold
+                    TextColor(bg_surface.get_fg())
+                    TextOverflow::Wrap
+                };
+                let _: &mut TextStyle = styled.get_mut_text().set_italic(true);
+                view! {
+                    text {
+                        style: styled
+                        { txt.clone() }
+                    }
+                }
+            }
+            StreamingMdInline::Strike(txt) => {
+                let mut styled: Style = style! {
+                    FontSize(geom.get_font_body())
+                    TextColor(palette.get_muted_foreground())
+                    TextOverflow::Wrap
+                };
+                let _: &mut TextStyle = styled.get_mut_text().set_strikethrough(true);
+                view! {
+                    text {
+                        style: styled
+                        { txt.clone() }
+                    }
+                }
+            }
+            StreamingMdInline::Code(snippet) => {
+                EuvMarkdownInlineCode::new(snippet.clone(), tokens).mount()
+            }
+            StreamingMdInline::InlineMath(expr) => EuvMathCanvas::new(expr.clone(), tokens)
+                .display_mode(false)
+                .font_size(13.0)
+                .mount(),
+            StreamingMdInline::Link { label, url } => {
+                let target_url: String = url.clone();
+                let link_cb_opt: Option<MarkdownStrCallback> = on_link_opt.as_ref().map(Rc::clone);
+                let mut btn: EuvButton = EuvButton::new(label.clone(), tokens).link().small();
+                btn = btn.on_click(move |_: &UiEvent| {
+                    if let Some(cb) = &link_cb_opt {
+                        cb(target_url.as_str());
+                    }
+                });
+                btn.mount()
+            }
+            StreamingMdInline::Image { alt, url } => {
+                EuvMarkdownImage::new(alt.clone(), url.clone(), tokens).mount()
+            }
+            StreamingMdInline::Citation(cit_idx) => {
+                let idx_val: usize = *cit_idx;
+                let chip_lbl: String = format!("[{idx_val}]");
+                let cite_cb_opt: Option<StreamingCitationCallback> =
+                    on_citation_opt.as_ref().map(Rc::clone);
+                let chip_st: Style = style! {
+                    Height(Length::Px(22.0))
+                    Padding(Edges::symmetric(0.0, 6.0))
+                    Radius(RADIUS_PILL)
+                };
+                EuvButton::new(chip_lbl, tokens)
+                    .outline()
+                    .small()
+                    .style(chip_st)
+                    .on_click(move |_: &UiEvent| {
+                        let cur: Option<usize> = selected_citation.get_untracked();
+                        let next: Option<usize> = if cur == Some(idx_val) {
+                            None
+                        } else {
+                            Some(idx_val)
+                        };
+                        let _: bool = selected_citation.set_if_changed(next);
+                        if let Some(cb) = &cite_cb_opt {
+                            let found: Option<CitationSource> =
+                                citations.and_then(|sig: Signal<Vec<CitationSource>>| {
+                                    sig.get_untracked()
+                                        .into_iter()
+                                        .find(|src: &CitationSource| src.get_index() == idx_val)
+                                });
+                            cb(idx_val, found.as_ref());
+                        }
+                    })
+                    .mount()
+            }
+            StreamingMdInline::FootnoteRef(id) => {
+                let foot_st: Style = style! {
+                    FontSize(11.0)
+                    FontWeight::Bold
+                    TextColor(eva.get_link())
+                };
+                let label: String = format!("[^{id}]");
+                view! {
+                    text {
+                        style: foot_st
+                        { label }
+                    }
+                }
+            }
+            StreamingMdInline::HardBreak => {
+                let br_st: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Px(2.0))
+                };
+                view! {
+                    view {
+                        style: br_st
+                    }
+                }
+            }
+        };
+        child_nodes.push(node);
+    }
+    if !child_nodes.is_empty() {
+        ctx.append_many(root, child_nodes.as_slice());
+    }
+    root
+}
+
+/// Mounts a single `StreamingMdBlock` into the active `Context`.
+///
+/// # Arguments
+///
+/// - `&StreamingMdBlock` - Committed or active healed tail block AST.
+/// - `ThemeTokens` - Active theme tokens.
+/// - `Option<Signal<Vec<CitationSource>>>` - Optional reactive citation source registry.
+/// - `Signal<Option<usize>>` - Active selected citation preview index signal.
+/// - `&StreamingRenderCallbacks` - Shared `(on_link_click, on_citation_click, on_copy)` callbacks.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted block subtree root handle.
+pub(crate) fn mount_streaming_block(
+    block: &StreamingMdBlock,
+    tokens: ThemeTokens,
+    citations: Option<Signal<Vec<CitationSource>>>,
+    selected_citation: Signal<Option<usize>>,
+    callbacks: &StreamingRenderCallbacks,
+) -> NodeId {
+    let (on_link_opt, _, on_copy_opt): &StreamingRenderCallbacks = callbacks;
+    match block.get_kind() {
+        StreamingMdBlockKind::Heading { level, text, .. } => {
+            mount_streaming_heading(*level, text.as_str(), tokens)
+        }
+        StreamingMdBlockKind::Paragraph(inlines) => mount_streaming_paragraph(
+            inlines.as_slice(),
+            tokens,
+            citations,
+            selected_citation,
+            callbacks,
+        ),
+        StreamingMdBlockKind::CodeFence {
+            language,
+            title,
+            highlight_lines,
+            code,
+            is_streaming_open,
+        } => {
+            let mut cb_block: EuvCodeBlock = EuvCodeBlock::new(code.clone(), tokens)
+                .language(language.clone())
+                .line_numbers(true);
+            if let Some(fname) = title {
+                cb_block = cb_block.filename(fname.clone());
+            } else if *is_streaming_open && is_diagram_fence_lang(language.as_str()) {
+                cb_block = cb_block.filename(SMD_BADGE_STREAMING_PREVIEW);
+            }
+            if !highlight_lines.is_empty() {
+                cb_block = cb_block.highlight_lines(highlight_lines.clone());
+            }
+            if let Some(copy_cb) = on_copy_opt {
+                let _: &mut EuvCodeBlock = cb_block.set_on_copy(Some(Rc::clone(copy_cb)));
+            }
+            cb_block.mount()
+        }
+        StreamingMdBlockKind::Mermaid { source } => {
+            let mut diagram: EuvMermaid = EuvMermaid::new(source.clone(), tokens);
+            if let Some(copy_cb) = on_copy_opt {
+                let _: &mut EuvMermaid = diagram.set_on_copy(Some(Rc::clone(copy_cb)));
+            }
+            diagram.mount()
+        }
+        StreamingMdBlockKind::EChart { source } => {
+            let opt: EuvChartOption = parse_markdown_echart_option(source.as_str());
+            let chart_st: Style = style! {
+                Height(Length::Px(SMD_ECHART_HEIGHT))
+            };
+            EuvEChart::new(opt, tokens).style(chart_st).mount()
+        }
+        StreamingMdBlockKind::Alert { kind, title, lines } => {
+            let mut quote: EuvMarkdownQuote = EuvMarkdownQuote::new(*kind, lines.clone(), tokens);
+            let _: &mut EuvMarkdownQuote = quote.set_title(title.clone());
+            if let Some(link_cb) = on_link_opt {
+                let _: &mut EuvMarkdownQuote = quote.set_on_link(Some(Rc::clone(link_cb)));
+            }
+            quote.mount()
+        }
+        StreamingMdBlockKind::Thinking {
+            content,
+            is_open,
+            elapsed_ms,
+        } => mount_thinking_card(content.as_str(), *is_open, *elapsed_ms, tokens),
+        StreamingMdBlockKind::Table {
+            headers,
+            alignments,
+            rows,
+        } => {
+            let mut tbl: EuvMarkdownTable =
+                EuvMarkdownTable::new(headers.clone(), alignments.clone(), rows.clone(), tokens);
+            if let Some(link_cb) = on_link_opt {
+                let _: &mut EuvMarkdownTable = tbl.set_on_link(Some(Rc::clone(link_cb)));
+            }
+            tbl.mount()
+        }
+        StreamingMdBlockKind::List {
+            ordered,
+            start,
+            items,
+        } => {
+            let std_items: Vec<EuvMarkdownListItem> = items
+                .iter()
+                .map(|item: &StreamingMdListItem| {
+                    EuvMarkdownListItem::new(
+                        item.get_raw_text().clone(),
+                        item.get_depth(),
+                        item.get_checked(),
+                    )
+                })
+                .collect();
+            let mut list: EuvMarkdownList =
+                EuvMarkdownList::new(*ordered, std_items, tokens).start(*start);
+            if let Some(link_cb) = on_link_opt {
+                let _: &mut EuvMarkdownList = list.set_on_link(Some(Rc::clone(link_cb)));
+            }
+            list.mount()
+        }
+        StreamingMdBlockKind::Blockquote { lines } => {
+            let mut quote: EuvMarkdownQuote =
+                EuvMarkdownQuote::new(EuvMarkdownAlertKind::Quote, lines.clone(), tokens);
+            if let Some(link_cb) = on_link_opt {
+                let _: &mut EuvMarkdownQuote = quote.set_on_link(Some(Rc::clone(link_cb)));
+            }
+            quote.mount()
+        }
+        StreamingMdBlockKind::DisplayMath { expression } => {
+            EuvMathCanvas::new(expression.clone(), tokens)
+                .display_mode(true)
+                .mount()
+        }
+        StreamingMdBlockKind::HorizontalRule => EuvMarkdownDivider::new(tokens).mount(),
+        StreamingMdBlockKind::FootnoteDef { id, content } => {
+            let entries: Vec<EuvMarkdownFootnote> =
+                vec![EuvMarkdownFootnote::new(id.clone(), content.clone())];
+            let mut foot_widget: EuvMarkdownFootnotes = EuvMarkdownFootnotes::new(entries, tokens);
+            if let Some(link_cb) = on_link_opt {
+                let _: &mut EuvMarkdownFootnotes =
+                    foot_widget.set_on_link(Some(Rc::clone(link_cb)));
+            }
+            foot_widget.mount()
+        }
+    }
+}
+
+/// Mounts the blinking/pulsing live streaming caret pill shown at the active tail while streaming.
+///
+/// # Arguments
+///
+/// - `ThemeTokens` - Active theme tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted caret indicator handle.
+pub(crate) fn mount_streaming_caret(tokens: ThemeTokens) -> NodeId {
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let palette: ThemePalette = live_tok.get_palette();
+    let row_st: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(SPACE_XS)
+        Padding(Edges::new(2.0, 0.0, 2.0, 0.0))
+    };
+    let caret_st: Style = style! {
+        Width(Length::Px(SMD_CARET_WIDTH))
+        Height(Length::Px(SMD_CARET_HEIGHT))
+        Background(palette.get_primary())
+        Radius(2.0)
+    };
+    view! {
+        row {
+            style: row_st
+            role: A11yRole::Group
+            a11y_label: SMD_A11Y_CARET.to_string()
+            view {
+                style: caret_st
+            }
+        }
+    }
+}
+
+/// Mounts the interactive citation source preview card when a `[n]` citation chip is selected.
+///
+/// # Arguments
+///
+/// - `usize` - Selected 1-based citation index.
+/// - `Option<CitationSource>` - Resolved citation metadata if registered.
+/// - `ThemeTokens` - Active theme tokens.
+/// - `Signal<Option<usize>>` - Active citation selection signal dismissed on Close.
+/// - `Option<MarkdownStrCallback>` - Optional link-open callback.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted source preview card handle.
+pub(crate) fn mount_citation_popover_card(
+    index: usize,
+    source_opt: Option<CitationSource>,
+    tokens: ThemeTokens,
+    selected_citation: Signal<Option<usize>>,
+    on_link_opt: Option<MarkdownStrCallback>,
+) -> NodeId {
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let palette: ThemePalette = live_tok.get_palette();
+    let geom: ThemeGeometry = live_tok.get_geometry();
+    let card_surf: SurfaceColors = palette.surface(SurfaceRole::Card);
+    let title_str: String = source_opt
+        .as_ref()
+        .map(|src: &CitationSource| format!("[{index}] {}", src.get_title()))
+        .unwrap_or_else(|| format!("[{index}] {SMD_CITATION_FALLBACK_TITLE}"));
+    let url_str: String = source_opt
+        .as_ref()
+        .map(|src: &CitationSource| src.get_url().clone())
+        .unwrap_or_default();
+    let snippet_str: String = source_opt
+        .as_ref()
+        .map(|src: &CitationSource| src.get_snippet().clone())
+        .unwrap_or_default();
+    let has_url: bool = !url_str.is_empty();
+    let has_snippet: bool = !snippet_str.is_empty();
+    let card_st: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Column
+        Gap(SPACE_XS)
+        Padding(Edges::all(SPACE_MD))
+        Background(card_surf.get_bg())
+        Border::new(geom.get_border_width(), card_surf.get_border())
+        Radius(geom.get_radius_md())
+    };
+    let head_st: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexDirection::Row
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+    };
+    let title_st: Style = style! {
+        FlexGrow(1.0)
+        MinWidth(Length::Px(0.0))
+        FontSize(13.0)
+        FontWeight::SemiBold
+        TextColor(card_surf.get_fg())
+    };
+    let url_st: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(11.5)
+        TextColor(palette.get_muted_foreground())
+        TextOverflow::Ellipsis
+    };
+    let snippet_st: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        TextColor(card_surf.get_fg())
+        TextOverflow::Wrap
+    };
+    let actions_st: Style = style! {
+        FlexDirection::Row
+        AlignItems::Center
+        Gap(SPACE_SM)
+    };
+    let close_btn: NodeId = EuvButton::new(SMD_BTN_CLOSE.to_string(), tokens)
+        .ghost()
+        .small()
+        .on_click(move |_: &UiEvent| {
+            let _: bool = selected_citation.set_if_changed(None);
+        })
+        .mount();
+    let open_url: String = url_str.clone();
+    let open_btn: NodeId = EuvButton::new(SMD_BTN_OPEN_SOURCE.to_string(), tokens)
+        .outline()
+        .small()
+        .on_click(move |_: &UiEvent| {
+            if let Some(cb) = &on_link_opt {
+                cb(open_url.as_str());
+            }
+        })
+        .mount();
+    view! {
+        column {
+            style: card_st
+            role: A11yRole::Dialog
+            a11y_label: SMD_A11Y_CITATION_CARD.to_string()
+            row {
+                style: head_st
+                text {
+                    style: title_st
+                    { title_str }
+                }
+                row {
+                    style: actions_st
+                    if has_url {
+                        { open_btn }
+                    }
+                    { close_btn }
+                }
+            }
+            if has_url {
+                text {
+                    style: url_st
+                    { url_str }
+                }
+            }
+            if has_snippet {
+                text {
+                    style: snippet_st
+                    { snippet_str }
+                }
+            }
+        }
+    }
+}

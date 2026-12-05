@@ -1,0 +1,13 @@
+pub(crate) const PRIM_MIN_RADIUS: f32 = 1e-4;
+pub(crate) const PRIM_MAX_SUBDIV: u32 = 5;
+pub(crate) const PRIM_MAX_BEVEL_SEGS: u32 = 16;
+pub(crate) const PRIM_NAME_CONE: &str = "cone";
+pub(crate) const PRIM_NAME_PRISM: &str = "prism";
+pub(crate) const PRIM_NAME_TORUS: &str = "torus";
+pub(crate) const PRIM_NAME_CAPSULE: &str = "capsule";
+pub(crate) const PRIM_NAME_CYLINDER: &str = "cylinder";
+pub(crate) const PRIM_NAME_ICOSPHERE: &str = "icosphere";
+pub(crate) const PRIM_NAME_UV_SPHERE: &str = "uv_sphere";
+pub(crate) const PRIM_NAME_PLANE_GRID: &str = "plane_grid";
+pub(crate) const PRIM_NAME_ROUNDED_BOX: &str = "rounded_box";
+pub(crate) const PRIM_NAME_GEODESIC_DOME: &str = "geodesic_dome";

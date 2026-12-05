@@ -9311,3 +9311,167 @@ fn router_inactive_app_state_preserves_webview_sheet_enter_transitions() {
     let _: bool = open_sig.set(false);
     reset_reactive_runtime();
 }
+
+#[test]
+fn app_shell_route_switch_reveals_hidden_chrome_with_managed_outlet_and_desktop() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/".to_string());
+    let pad_sig: Signal<Edges> = Signal::new(Edges::all(SPACE_MD));
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(390, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let router: EuvRouter = EuvRouter::new("/")
+        .route_with_retention(
+            "/",
+            "Home",
+            PageRetention::Freeze,
+            move |_: &EuvRouteMatch| {
+                let home_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Px(2400.0))
+                };
+                view! {
+                    column {
+                        style: home_style
+                        text { "Home Feed" }
+                    }
+                }
+            },
+        )
+        .route_with_retention(
+            "/game3d",
+            "Game 3D",
+            PageRetention::Freeze,
+            move |_: &EuvRouteMatch| {
+                let game_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Px(420.0))
+                };
+                view! {
+                    column {
+                        style: game_style
+                        text { "Game 3D Stage" }
+                    }
+                }
+            },
+        );
+    let router_for_sync: EuvRouter = router.clone();
+    let _: NodeId = app.mount(move || {
+        let nav_items: Vec<EuvNavItem> = vec![
+            EuvNavItem::new("/".to_string(), "Home".to_string()),
+            EuvNavItem::new("/game3d".to_string(), "Game 3D".to_string()),
+        ];
+        let sidebar: NodeId = EuvSidebarNav::new(nav_items.clone(), route_sig, tokens).mount();
+        let bottom: NodeId = EuvBottomNav::new(nav_items, route_sig, tokens).mount();
+        let outlet: NodeId = router_for_sync
+            .outlet(move |_: &EuvRouteMatch| {
+                view! { text { "Fallback" } }
+            })
+            .with_page_padding(pad_sig)
+            .mount();
+        let _: Effect = Effect::new(move || {
+            let target_path: String = route_sig.get();
+            router_for_sync.push(&target_path);
+        });
+        EuvAppShell::new("App".to_string(), sidebar, outlet, tokens)
+            .route(route_sig)
+            .bottom_nav(bottom)
+            .page_padding(pad_sig)
+            .auto_hide_chrome_on_scroll(true)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    fn read_bars(app_ref: &App) -> (Display, PointerEvents, Display, PointerEvents) {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut top_disp: Display = Display::None;
+                let mut top_pe: PointerEvents = PointerEvents::None;
+                let mut bot_disp: Display = Display::None;
+                let mut bot_pe: PointerEvents = PointerEvents::None;
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    let lay: LayoutStyle = node.style_ref().get_layout();
+                    let paint: PaintStyle = node.style_ref().get_paint();
+                    if lay.get_z_index() == Z_INDEX_CHROME
+                        && !matches!(node.get_kind(), NodeKind::ScrollView)
+                        && tree.child_count(nid) == 2
+                        && lay.get_display() == Display::Flex
+                    {
+                        top_disp = lay.get_display();
+                        top_pe = paint.get_pointer_events();
+                    }
+                    if lay.get_z_index() == Z_INDEX_CHROME && lay.get_position() == Position::Fixed
+                    {
+                        bot_disp = lay.get_display();
+                        bot_pe = paint.get_pointer_events();
+                    }
+                }
+                (top_disp, top_pe, bot_disp, bot_pe)
+            },
+            (
+                Display::None,
+                PointerEvents::None,
+                Display::None,
+                PointerEvents::None,
+            ),
+        )
+    }
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(195.0, 320.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 160.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..28 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (td_h, tp_h, bd_h, bp_h): (Display, PointerEvents, Display, PointerEvents) =
+        read_bars(&app);
+    assert_eq!(td_h, Display::None);
+    assert_eq!(tp_h, PointerEvents::None);
+    assert_eq!(bd_h, Display::None);
+    assert_eq!(bp_h, PointerEvents::None);
+    let _: bool = route_sig.set_if_changed("/game3d".to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..28 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (td_r, tp_r, bd_r, bp_r): (Display, PointerEvents, Display, PointerEvents) =
+        read_bars(&app);
+    assert_eq!(td_r, Display::Flex);
+    assert_eq!(tp_r, PointerEvents::Auto);
+    assert_eq!(bd_r, Display::Flex);
+    assert_eq!(bp_r, PointerEvents::Auto);
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
+    let _: bool = route_sig.set_if_changed("/".to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(720.0, 360.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 180.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..28 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (td_dh, tp_dh, _, _): (Display, PointerEvents, Display, PointerEvents) = read_bars(&app);
+    assert_eq!(td_dh, Display::Flex);
+    assert_eq!(tp_dh, PointerEvents::Auto);
+    let _: bool = route_sig.set_if_changed("/game3d".to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..28 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (td_dr, tp_dr, _, _): (Display, PointerEvents, Display, PointerEvents) = read_bars(&app);
+    assert_eq!(td_dr, Display::Flex);
+    assert_eq!(tp_dr, PointerEvents::Auto);
+}

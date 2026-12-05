@@ -1847,6 +1847,7 @@ pub(crate) fn render_boxplot_series(
     let cap_w: f32 = box_w * 0.56;
     let fill_col: Color = meta.get_color().multiply_alpha(0.22);
     let mut sample_values: Vec<(f32, f32)> = Vec::with_capacity(r_end.saturating_sub(r_start));
+    let mut outlier_points: Vec<Point> = Vec::new();
     display_list.push(DrawCommand::PushClip(ctx.get_visible_clip()));
     for (idx, item) in items.iter().enumerate().take(r_end).skip(r_start) {
         let cx: f32 = ctx.get_x_scale().map_x(idx as f32, ctx.get_plot_rect());
@@ -1898,11 +1899,7 @@ pub(crate) fn render_boxplot_series(
         });
         for &out_v in item.get_outliers().iter() {
             let oy: f32 = ctx.get_y_scale().map_y(out_v, ctx.get_plot_rect());
-            display_list.push(DrawCommand::Circle {
-                center: Point::new(cx, oy),
-                radius: 3.2,
-                color: meta.get_color(),
-            });
+            outlier_points.push(Point::new(cx, oy));
         }
         let cat: String = ctx
             .get_x_scale()
@@ -1926,6 +1923,30 @@ pub(crate) fn render_boxplot_series(
             Point::new(cx, y_med),
             rect,
         ));
+    }
+    if !outlier_points.is_empty()
+        && let Ok(mut sym_dl) = ctx.get_overlays().get_symbol_overlay().try_borrow_mut()
+    {
+        let marker_pad: f32 = 5.0;
+        let vis_c: Rect = ctx.get_visible_clip();
+        let padded_clip: Rect = Rect::new(
+            vis_c.get_x() - marker_pad,
+            vis_c.get_y() - marker_pad,
+            vis_c.get_width() + marker_pad * 2.0,
+            vis_c.get_height() + marker_pad * 2.0,
+        );
+        let sym_clip: Rect = padded_clip
+            .intersect(ctx.get_symbol_clip())
+            .unwrap_or(vis_c);
+        sym_dl.push(DrawCommand::PushClip(sym_clip));
+        for pt in outlier_points.into_iter() {
+            sym_dl.push(DrawCommand::Circle {
+                center: pt,
+                radius: 3.2,
+                color: meta.get_color(),
+            });
+        }
+        sym_dl.push(DrawCommand::PopClip);
     }
     render_cartesian_annotations(
         display_list,
@@ -2257,6 +2278,7 @@ pub(crate) fn render_pictorial_bar_series(
     let sym_r: f32 = (pic.get_symbol_size() * 0.5).clamp(3.0, 14.0);
     let step_y: f32 = sym_r * 2.25;
     let vis_slots: f32 = ctx.get_x_scale().visible_slot_count().max(1.0);
+    let outer_r: f32 = sym_r + 1.2;
     display_list.push(DrawCommand::PushClip(ctx.get_visible_clip()));
     for (idx, &val) in vals.iter().enumerate().take(r_end).skip(r_start) {
         let cx: f32 = ctx.get_x_scale().map_x(idx as f32, ctx.get_plot_rect());
@@ -2266,10 +2288,15 @@ pub(crate) fn render_pictorial_bar_series(
             .map(|vm: &EuvChartVisualEvaluator| vm.map_color(val))
             .unwrap_or(meta.get_color());
         if pic.get_symbol_repeat() {
-            let count: usize = ((span_h / step_y).round() as usize).clamp(1, 32);
+            let count: usize =
+                ((((span_h - outer_r * 2.0).max(0.0)) / step_y).floor() as usize + 1).clamp(1, 32);
             let dir: f32 = if top_y <= base_y { -1.0 } else { 1.0 };
             for source_val in 0..count {
-                let cy: f32 = base_y + dir * (sym_r + (source_val as f32) * step_y);
+                let cy: f32 = if count == 1 && span_h < outer_r * 2.0 {
+                    (base_y + top_y) * 0.5
+                } else {
+                    base_y + dir * (outer_r + (source_val as f32) * step_y)
+                };
                 draw_symbol(
                     display_list,
                     pic.get_symbol(),
@@ -2849,7 +2876,12 @@ pub(crate) fn render_cartesian_annotations(
         }
         if !area.get_name().is_empty() {
             deferred_area_labels.push((
-                Rect::new(rx + 4.0, ry + 4.0, (rw - 8.0).max(24.0), 14.0),
+                Rect::new(
+                    rx + 4.0,
+                    ry + 4.0,
+                    (rw - 8.0).max(24.0),
+                    (rh - 8.0).max(14.0),
+                ),
                 area.get_name().clone(),
                 tint,
             ));
@@ -2928,13 +2960,13 @@ fn place_annotation_pill_avoiding_curves(
         let area_hits: usize = obstacles
             .get_mark_area_rects()
             .iter()
-            .filter(|&&area_rect: &&Rect| rect_overlaps_rect(cand, area_rect, 3.0))
+            .filter(|&&area_rect: &&Rect| rect_overlaps_rect(cand, area_rect, 4.5))
             .count();
         let penalty: usize = curve_hits
             .saturating_mul(32)
             .saturating_add(mark_line_hits.saturating_mul(24))
             .saturating_add(symbol_hits.saturating_mul(20))
-            .saturating_add(area_hits.saturating_mul(5));
+            .saturating_add(area_hits.saturating_mul(18));
         if best_choice.is_none_or(|(_, prev_pen): (Rect, usize)| penalty < prev_pen) {
             best_choice = Some((cand, penalty));
             if penalty == 0 {
@@ -3089,7 +3121,7 @@ pub(crate) fn flush_deferred_cartesian_annotations(
                     -pill_w * 1.35,
                     pill_w * 1.35,
                 ];
-                let y_offsets: [f32; 8] = [
+                let y_offsets: [f32; 11] = [
                     -pin_h - pill_h - 5.0,
                     -pin_h - pill_h * 0.5,
                     -pin_h - pill_h - 15.0,
@@ -3098,11 +3130,33 @@ pub(crate) fn flush_deferred_cartesian_annotations(
                     8.0,
                     18.0,
                     30.0,
+                    44.0,
+                    60.0,
+                    76.0,
                 ];
-                let mut origins: Vec<Point> =
-                    Vec::with_capacity(x_shifts.len() * y_offsets.len() + 6);
+                let mut origins: Vec<Point> = Vec::with_capacity(
+                    x_shifts.len() * y_offsets.len()
+                        + obstacles.get_mark_area_rects().len() * y_offsets.len() * 2
+                        + 12,
+                );
                 origins.push(Point::new(
                     anchor.get_x() - pill_w * 0.5,
+                    anchor.get_y() - pin_h - pill_h - 5.0,
+                ));
+                origins.push(Point::new(
+                    anchor.get_x() - pill_w * 0.5,
+                    anchor.get_y() - pin_h - pill_h - 10.0,
+                ));
+                origins.push(Point::new(
+                    anchor.get_x() - pill_w * 0.5,
+                    anchor.get_y() - pin_h - pill_h - 16.0,
+                ));
+                origins.push(Point::new(
+                    anchor.get_x() - pill_w * 0.5 - pill_w * 0.45,
+                    anchor.get_y() - pin_h - pill_h - 5.0,
+                ));
+                origins.push(Point::new(
+                    anchor.get_x() - pill_w * 0.5 + pill_w * 0.45,
                     anchor.get_y() - pin_h - pill_h - 5.0,
                 ));
                 origins.push(Point::new(
@@ -3125,6 +3179,17 @@ pub(crate) fn flush_deferred_cartesian_annotations(
                     for &x_shift in x_shifts.iter() {
                         origins.push(Point::new(
                             anchor.get_x() - pill_w * 0.5 + x_shift,
+                            anchor.get_y() + y_off,
+                        ));
+                    }
+                    origins.push(Point::new(
+                        pill_clip.right() - pill_w,
+                        anchor.get_y() + y_off,
+                    ));
+                    for &area_rect in obstacles.get_mark_area_rects().iter() {
+                        origins.push(Point::new(area_rect.right() + 5.5, anchor.get_y() + y_off));
+                        origins.push(Point::new(
+                            area_rect.get_x() - pill_w - 5.5,
                             anchor.get_y() + y_off,
                         ));
                     }
@@ -3258,6 +3323,12 @@ pub(crate) fn flush_deferred_cartesian_annotations(
                 }
             }
         }
+        let area_obstacles: AnnotationObstacles<'_> = AnnotationObstacles {
+            series_polylines: polylines_guard.as_slice(),
+            mark_line_polylines: mark_line_polylines.as_slice(),
+            series_symbol_rects: symbols_guard.as_slice(),
+            mark_area_rects: &[],
+        };
         for (lbl_rect, lbl_text, tint) in item.get_area_labels().iter() {
             let Some(fitted) = fit_chart_text_to_width(
                 lbl_text.as_str(),
@@ -3268,12 +3339,45 @@ pub(crate) fn flush_deferred_cartesian_annotations(
                 continue;
             };
             let sz: Size = measure_chart_text_size(fitted.as_str(), 9.5, FontWeight::SemiBold);
-            let centered_x: f32 = lbl_rect.get_x() + (lbl_rect.get_width() - sz.get_width()) * 0.5;
-            let origins: [Point; 2] = [
-                Point::new(centered_x, lbl_rect.get_y()),
-                Point::new(centered_x, lbl_rect.get_y() + sz.get_height() + 4.0),
+            let avail_w: f32 = (lbl_rect.get_width() - sz.get_width()).max(0.0);
+            let avail_h: f32 = (lbl_rect.get_height() - sz.get_height()).max(0.0);
+            let x_fracs: [f32; 5] = [0.5, 0.15, 0.85, 0.0, 1.0];
+            let y_fracs: [f32; 11] = [
+                0.0, 0.08, 0.18, 0.30, 0.42, 0.55, 0.68, 0.80, 0.90, 1.0, 0.24,
             ];
-            if let Some(claimed) = frame.try_place_label_clamped(&origins, sz, vis_clip, 2.0) {
+            let mut area_origins: Vec<Point> = Vec::with_capacity(x_fracs.len() * y_fracs.len());
+            for &y_frac in y_fracs.iter() {
+                for &x_frac in x_fracs.iter() {
+                    area_origins.push(Point::new(
+                        lbl_rect.get_x() + avail_w * x_frac,
+                        lbl_rect.get_y() + avail_h * y_frac,
+                    ));
+                }
+            }
+            let clip_left: f32 = lbl_rect.get_x().max(vis_clip.get_x() + 1.0);
+            let clip_top: f32 = lbl_rect.get_y().max(vis_clip.get_y() + 1.0);
+            let clip_right: f32 = lbl_rect.right().min(vis_clip.right() - 1.0);
+            let clip_bottom: f32 = lbl_rect.bottom().min(plot.bottom() - 2.0);
+            let area_clip: Rect = if clip_right - clip_left >= sz.get_width()
+                && clip_bottom - clip_top >= sz.get_height()
+            {
+                Rect::new(
+                    clip_left,
+                    clip_top,
+                    clip_right - clip_left,
+                    clip_bottom - clip_top,
+                )
+            } else {
+                pill_clip
+            };
+            if let Some(claimed) = place_annotation_pill_avoiding_curves(
+                frame,
+                area_origins.as_slice(),
+                sz,
+                area_clip,
+                area_obstacles,
+                None,
+            ) {
                 draw_label(
                     target_dl,
                     claimed,

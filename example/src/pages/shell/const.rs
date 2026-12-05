@@ -74,7 +74,16 @@ pub(crate) const ROUTE_TAG_WATER: &str = "H2";
 pub(crate) const ROUTE_SUMMARY_WATER: &str = "SI PBF liquid water, 6-DOF gyro & fullscreen";
 pub(crate) const ROUTE_TAG_STRESS: &str = "ST";
 pub(crate) const ROUTE_SUMMARY_STRESS: &str = "240/360/480Hz stress benchmarks";
-pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 24] = [
+pub(crate) const ROUTE_TAG_AI_STUDIO: &str = "SM";
+pub(crate) const ROUTE_SUMMARY_AI_STUDIO: &str =
+    "O(Delta) streaming Markdown, AI chat, diff, JSON & 10k virtual logs";
+pub(crate) const ROUTE_TAG_KIT_GALLERY: &str = "KG";
+pub(crate) const ROUTE_SUMMARY_KIT_GALLERY: &str =
+    "25 enterprise forms, pickers, layout, DataGrid, Kanban & inspector widgets";
+pub(crate) const ROUTE_TAG_ENGINE_SANDBOX: &str = "EX";
+pub(crate) const ROUTE_SUMMARY_ENGINE_SANDBOX: &str =
+    "Live PBR path tracing, Ocean/SPH/MAC fluids, 3D modeling, sky & game AI";
+pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 27] = [
     ShowcaseRouteSpec {
         path: ROUTE_OVERVIEW,
         label: NAV_LABEL_OVERVIEW,
@@ -157,6 +166,15 @@ pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 24] = [
         mount: mount_lab_page,
     },
     ShowcaseRouteSpec {
+        path: ROUTE_KIT_GALLERY,
+        label: NAV_LABEL_KIT_GALLERY,
+        title: NAV_TITLE_KIT_GALLERY,
+        section: NAV_SEC_COMPONENTS,
+        tag: ROUTE_TAG_KIT_GALLERY,
+        summary: ROUTE_SUMMARY_KIT_GALLERY,
+        mount: mount_kit_gallery_page,
+    },
+    ShowcaseRouteSpec {
         path: ROUTE_MARKDOWN,
         label: NAV_LABEL_MARKDOWN,
         title: NAV_TITLE_MARKDOWN,
@@ -164,6 +182,15 @@ pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 24] = [
         tag: ROUTE_TAG_MARKDOWN,
         summary: ROUTE_SUMMARY_MARKDOWN,
         mount: mount_markdown_page,
+    },
+    ShowcaseRouteSpec {
+        path: ROUTE_AI_STUDIO,
+        label: NAV_LABEL_AI_STUDIO,
+        title: NAV_TITLE_AI_STUDIO,
+        section: NAV_SEC_CONTENT,
+        tag: ROUTE_TAG_AI_STUDIO,
+        summary: ROUTE_SUMMARY_AI_STUDIO,
+        mount: mount_ai_studio_page,
     },
     ShowcaseRouteSpec {
         path: ROUTE_MERMAID,
@@ -281,6 +308,15 @@ pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 24] = [
         tag: ROUTE_TAG_WATER,
         summary: ROUTE_SUMMARY_WATER,
         mount: mount_water_page,
+    },
+    ShowcaseRouteSpec {
+        path: ROUTE_ENGINE_SANDBOX,
+        label: NAV_LABEL_ENGINE_SANDBOX,
+        title: NAV_TITLE_ENGINE_SANDBOX,
+        section: NAV_SEC_ENGINES,
+        tag: ROUTE_TAG_ENGINE_SANDBOX,
+        summary: ROUTE_SUMMARY_ENGINE_SANDBOX,
+        mount: mount_engine_sandbox_page,
     },
     ShowcaseRouteSpec {
         path: ROUTE_STRESS,

@@ -4270,3 +4270,133 @@ fn game3d_gpu_scene_pass_emits_niagara_particles_and_reverse_framing_clears_hud(
         );
     }
 }
+
+#[test]
+fn game_engine3d_zero_static_prop_overlap_and_solid_prop_colliders() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let objects: &[SceneObject3D] = world.get_objects().as_slice();
+    let mut static_solid_indices: Vec<usize> = Vec::new();
+    for (obj_idx, obj) in objects.iter().enumerate() {
+        let name: &str = obj.get_name().as_str();
+        let is_surface: bool = name == "city_ground" || name == CITY_OCEAN_MESH_NAME;
+        let is_surface_or_stud: bool = is_surface || name.starts_with("stripe_");
+        if is_surface_or_stud {
+            assert!(
+                !obj.get_solid_collider(),
+                "non-blocking surface `{name}` must not have solid_collider"
+            );
+        } else {
+            assert!(
+                obj.get_solid_collider(),
+                "physical scene object `{name}` must have solid_collider enabled"
+            );
+            if !obj.get_is_dynamic() {
+                static_solid_indices.push(obj_idx);
+            }
+        }
+    }
+    assert!(static_solid_indices.len() >= 80);
+    let mut overlaps_found: Vec<String> = Vec::new();
+    for first_pos in 0..static_solid_indices.len() {
+        let idx_a: usize = static_solid_indices[first_pos];
+        let obj_a: &SceneObject3D = &objects[idx_a];
+        let name_a: &str = obj_a.get_name().as_str();
+        let box_a: AxisAlignedBox3D = obj_a.get_world_bounds();
+        let min_a: Vec3 = box_a.get_min();
+        let max_a: Vec3 = box_a.get_max();
+        for &idx_b in static_solid_indices[(first_pos + 1)..].iter() {
+            let obj_b: &SceneObject3D = &objects[idx_b];
+            let name_b: &str = obj_b.get_name().as_str();
+            if name_a.starts_with(CITY_SEAWALL_MESH_NAME)
+                && name_b.starts_with(CITY_SEAWALL_MESH_NAME)
+            {
+                continue;
+            }
+            let box_b: AxisAlignedBox3D = obj_b.get_world_bounds();
+            let min_b: Vec3 = box_b.get_min();
+            let max_b: Vec3 = box_b.get_max();
+            let ox: f32 = max_a.get_x().min(max_b.get_x()) - min_a.get_x().max(min_b.get_x());
+            let oy: f32 = max_a.get_y().min(max_b.get_y()) - min_a.get_y().max(min_b.get_y());
+            let oz: f32 = max_a.get_z().min(max_b.get_z()) - min_a.get_z().max(min_b.get_z());
+            let overlaps: bool = ox > 0.001 && oy > 0.001 && oz > 0.001;
+            if overlaps {
+                overlaps_found.push(format!("`{name_a}` & `{name_b}` ({ox:.3}x{oy:.3}x{oz:.3})"));
+            }
+        }
+    }
+    assert!(
+        overlaps_found.is_empty(),
+        "static objects clip into each other: {}",
+        overlaps_found.join(", ")
+    );
+    let test_idx: usize = static_solid_indices[0];
+    assert!(world.set_object_collidable(test_idx, false));
+    assert!(!world.get_objects()[test_idx].get_solid_collider());
+    assert!(world.set_object_collidable(test_idx, true));
+    assert!(world.get_objects()[test_idx].get_solid_collider());
+    assert!(!world.set_object_collidable(usize::MAX, false));
+}
+
+#[test]
+fn game_engine3d_player_car_collides_with_lamp_poles_arch_pillars_palms_and_skyline() {
+    let targets: [(&str, f32, f32, f32); 4] = [
+        ("lamp_pole_2", -6.5, -26.0, FRAC_PI_2),
+        ("arch_pillar_0_0", -6.5, -36.0, FRAC_PI_2),
+        ("palm_3_0", -6.5, -18.0, FRAC_PI_2),
+        ("skyline_silhouette_4", -35.0, 40.0, FRAC_PI_2),
+    ];
+    let mut forward_input: InputState = InputState::new();
+    forward_input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let actions: ActionMap = ActionMap::default();
+    for (target_name, start_x, start_z, yaw_rad) in targets.into_iter() {
+        let mut world: World3D = World3D::create_open_world_city();
+        let car_idx: usize = world.vehicle_index().unwrap();
+        let target_idx: usize = world
+            .get_objects()
+            .iter()
+            .position(|obj: &SceneObject3D| obj.get_name().as_str() == target_name)
+            .unwrap();
+        let target_pos_x: f32 = world.get_objects()[target_idx]
+            .get_transform()
+            .get_position()
+            .get_x();
+        let car_mesh_id: usize = world.get_objects()[car_idx].get_mesh_id();
+        let car_local_bounds: AxisAlignedBox3D = world.get_mesh_library()[car_mesh_id]
+            .get_levels()
+            .first()
+            .unwrap()
+            .get_bounds();
+        let start_tr: Transform3D =
+            Transform3D::new(Vec3::new(start_x, 0.0, start_z), yaw_rad, Vec3::splat(1.1));
+        let start_bounds: AxisAlignedBox3D = start_tr.transform_bounds(car_local_bounds);
+        world.get_mut_objects()[car_idx].set_transform(start_tr);
+        world.get_mut_objects()[car_idx].set_world_bounds(start_bounds);
+        for _ in 0..40_usize {
+            world.step_simulation(0.05, &forward_input, &actions);
+        }
+        let final_pos: Vec3 = world.get_objects()[car_idx].get_transform().get_position();
+        let car_box: OrientedBox3D = world.get_objects()[car_idx]
+            .get_transform()
+            .to_oriented_box(car_local_bounds);
+        assert!(
+            world
+                .mesh_oriented_box_collision(car_box, Some(car_idx))
+                .is_none(),
+            "player car clipped inside `{target_name}`"
+        );
+        assert!(
+            final_pos.get_x() < start_x - 0.2,
+            "player car should advance toward `{target_name}` before colliding (car_x={})",
+            final_pos.get_x()
+        );
+        assert!(
+            final_pos.get_x() > target_pos_x + 1.5,
+            "player car passed through `{target_name}` (car_x={} <= target_pos_x+1.5={})",
+            final_pos.get_x(),
+            target_pos_x + 1.5
+        );
+    }
+}

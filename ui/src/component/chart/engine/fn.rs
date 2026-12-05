@@ -1757,6 +1757,10 @@ fn paint_visual_map_layout(
         EuvChartVisualMapKind::Continuous => {
             let bar: Rect = vm.get_bar_rect();
             let steps: usize = 24;
+            display_list.push(DrawCommand::PushRoundedClip {
+                rect: bar,
+                radius: CornerRadius::all(3.0),
+            });
             if vm.get_vertical() {
                 let seg_h: f32 = bar.get_height() / (steps as f32);
                 for item_index in 0..steps {
@@ -1792,6 +1796,7 @@ fn paint_visual_map_layout(
                     });
                 }
             }
+            display_list.push(DrawCommand::PopClip);
             display_list.push(DrawCommand::FillRoundedRect {
                 rect: bar,
                 color: COLOR_TRANSPARENT,
@@ -2103,7 +2108,8 @@ fn compute_subplot_top_headroom(
         match ser.get_data() {
             EuvChartSeriesData::Line(line) => {
                 if !line.get_annotations().get_mark_points().is_empty() {
-                    headroom = headroom.max(36.0);
+                    let mp_headroom: f32 = if line.get_show_labels() { 52.0 } else { 38.0 };
+                    headroom = headroom.max(mp_headroom);
                 } else if !line.get_annotations().get_mark_lines().is_empty()
                     || line.get_show_labels()
                 {
