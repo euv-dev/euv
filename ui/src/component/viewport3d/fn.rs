@@ -513,88 +513,17 @@ pub(crate) fn mount_viewport3d_fullscreen_button(
     is_fullscreen_view: bool,
     base_tokens: ThemeTokens,
 ) -> NodeId {
-    let hovered_sig: Signal<bool> = Signal::new(false);
-    let pressed_sig: Signal<bool> = Signal::new(false);
-    let on_enter = move |_: &UiEvent| {
-        let _: bool = hovered_sig.set_if_changed(true);
-    };
-    let on_leave = move |_: &UiEvent| {
-        let _: bool = hovered_sig.set_if_changed(false);
-        let _: bool = pressed_sig.set_if_changed(false);
-    };
-    let on_down = move |_: &UiEvent| {
-        let _: bool = pressed_sig.set_if_changed(true);
-    };
-    let on_up = move |_: &UiEvent| {
-        let _: bool = pressed_sig.set_if_changed(false);
-    };
-    let on_toggle = move |_: &UiEvent| {
-        let next: bool = !fs_sig.get_untracked();
-        let _: bool = fs_sig.set_if_changed(next);
-    };
-    let btn_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(base_tokens);
-        let palette: ThemePalette = live.get_palette();
-        let geometry: ThemeGeometry = live.get_geometry();
-        let surface: SurfaceColors = palette.interaction_colors(
-            InteractionRole::SecondarySurface,
-            is_fullscreen_view,
-            hovered_sig.get(),
-            pressed_sig.get(),
-        );
-        style! {
-            FlexDirection::Row
-            Width(Length::Px(VIEWPORT3D_FS_BTN_SIZE))
-            Height(Length::Px(VIEWPORT3D_FS_BTN_SIZE))
-            JustifyContent::Center
-            AlignItems::Center
-            Radius(geometry.get_radius_md())
-            Background(surface.get_bg())
-            Border::new(geometry.get_border_width(), surface.get_border())
-            CursorIcon::Pointer
-            StopEventPropagation(true)
-        }
-    };
-    let paint_icon = move |bounds: Rect, display_list: &mut DisplayList| {
-        let live: ThemeTokens = live_tokens_untracked(base_tokens);
-        let surface: SurfaceColors = live.get_palette().interaction_colors(
-            InteractionRole::SecondarySurface,
-            is_fullscreen_view,
-            hovered_sig.get_untracked(),
-            pressed_sig.get_untracked(),
-        );
-        let icon: EuvIconName = if is_fullscreen_view {
-            EuvIconName::Minimize
-        } else {
-            EuvIconName::Maximize
-        };
-        draw_euv_icon(icon, bounds, display_list, surface.get_fg());
-    };
-    let icon_canvas_style: Style = style! {
-        Width(Length::Px(VIEWPORT3D_ICON_SIZE))
-        Height(Length::Px(VIEWPORT3D_ICON_SIZE))
-    };
-    let label: String = if is_fullscreen_view {
-        VIEWPORT3D_A11Y_EXIT_FS.to_string()
+    if is_fullscreen_view {
+        EuvFullscreenButton::exit(base_tokens)
+            .fullscreen_sig(fs_sig)
+            .a11y_hint(VIEWPORT3D_TEST_ID_FS_BTN)
+            .mount()
     } else {
-        VIEWPORT3D_A11Y_ENTER_FS.to_string()
-    };
-    view! {
-        row {
-            bind_style: btn_style
-            role: A11yRole::Button
-            a11y_label: label
-            a11y_hint: VIEWPORT3D_TEST_ID_FS_BTN.to_string()
-            on_pointer_enter: on_enter
-            on_pointer_leave: on_leave
-            on_pointer_down: on_down
-            on_pointer_up: on_up
-            on_click: on_toggle
-            canvas {
-                style: icon_canvas_style
-                painter: paint_icon
-            }
-        }
+        EuvFullscreenButton::enter(base_tokens)
+            .fullscreen_sig(fs_sig)
+            .hide_when_fullscreen(fs_sig)
+            .a11y_hint(VIEWPORT3D_TEST_ID_FS_BTN)
+            .mount()
     }
 }
 

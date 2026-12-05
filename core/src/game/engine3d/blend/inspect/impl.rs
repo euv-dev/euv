@@ -95,6 +95,11 @@ impl BlendInspector {
                 | BlendBlockKind::Light
                 | BlendBlockKind::Armature
                 | BlendBlockKind::Action
+                | BlendBlockKind::ShapeKey
+                | BlendBlockKind::World
+                | BlendBlockKind::FreestyleLineStyle
+                | BlendBlockKind::Curve
+                | BlendBlockKind::ParticleSettings
                 | BlendBlockKind::Image
                 | BlendBlockKind::NodeTree => {
                     id_blocks.push((kind, code, payload_start, payload_end));
@@ -132,6 +137,11 @@ impl BlendInspector {
         let mut lights: Vec<String> = Vec::new();
         let mut armatures: Vec<String> = Vec::new();
         let mut actions: Vec<String> = Vec::new();
+        let mut shape_keys: Vec<String> = Vec::new();
+        let mut worlds: Vec<String> = Vec::new();
+        let mut line_styles: Vec<String> = Vec::new();
+        let mut curves: Vec<String> = Vec::new();
+        let mut particle_settings: Vec<String> = Vec::new();
         let mut images: Vec<String> = Vec::new();
         let mut node_trees: Vec<String> = Vec::new();
 
@@ -149,6 +159,11 @@ impl BlendInspector {
                     BlendBlockKind::Light => lights.push(name),
                     BlendBlockKind::Armature => armatures.push(name),
                     BlendBlockKind::Action => actions.push(name),
+                    BlendBlockKind::ShapeKey => shape_keys.push(name),
+                    BlendBlockKind::World => worlds.push(name),
+                    BlendBlockKind::FreestyleLineStyle => line_styles.push(name),
+                    BlendBlockKind::Curve => curves.push(name),
+                    BlendBlockKind::ParticleSettings => particle_settings.push(name),
                     BlendBlockKind::Image => images.push(name),
                     BlendBlockKind::NodeTree => node_trees.push(name),
                     BlendBlockKind::DnaSchema
@@ -193,9 +208,38 @@ impl BlendInspector {
             lights,
             armatures,
             actions,
+            shape_keys,
+            worlds,
+            line_styles,
+            curves,
+            particle_settings,
             images,
             node_trees,
             warnings,
         })
+    }
+}
+
+/// Summary formatting helpers for `BlendInspectionReport`.
+impl BlendInspectionReport {
+    /// Formats a concise human-readable inventory string covering every Blender datablock domain parsed from the `.blend` stream.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted summary of SDNA structures, objects, armatures, actions, shape keys, line styles, and shaders.
+    #[must_use]
+    pub fn capability_summary(&self) -> String {
+        format!(
+            "Blender v{} · SDNA {} structs · {} objs · {} meshes · {} armatures · {} actions · {} shape keys · {} Freestyle · {} worlds",
+            self.get_version_string(),
+            self.get_dna_struct_count(),
+            self.get_objects().len(),
+            self.get_meshes().len(),
+            self.get_armatures().len(),
+            self.get_actions().len(),
+            self.get_shape_keys().len(),
+            self.get_line_styles().len(),
+            self.get_worlds().len(),
+        )
     }
 }

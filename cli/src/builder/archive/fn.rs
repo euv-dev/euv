@@ -454,7 +454,7 @@ pub fn scan_bytes_for_ai_schema(bytes: &[u8]) -> (usize, usize) {
     (v1_hits, v2_hits)
 }
 
-/// Scans an artifact file on disk for dev-only AI schema markers.
+/// Scans an artifact file on disk for `devtools`-only AI schema and verification protocol markers.
 ///
 /// # Arguments
 ///
@@ -462,19 +462,23 @@ pub fn scan_bytes_for_ai_schema(bytes: &[u8]) -> (usize, usize) {
 ///
 /// # Returns
 ///
-/// - `io::Result<AiSchemaScanReport>` - Match counts across v1 and v2 schema markers.
+/// - `io::Result<AiSchemaScanReport>` - Match counts across v1, v2, and total `devtools` markers.
 pub fn scan_file_for_ai_schema(path: &Path) -> io::Result<AiSchemaScanReport> {
     let raw: Vec<u8> = fs::read(path)?;
     let (v1_hits, v2_hits): (usize, usize) = scan_bytes_for_ai_schema(&raw);
+    let mut extra_hits: usize = 0;
+    for marker in DEVTOOLS_EXTRA_MARKERS.iter() {
+        extra_hits += count_subslice_occurrences(&raw, marker);
+    }
     Ok(AiSchemaScanReport::new(
         path.to_path_buf(),
         v1_hits,
         v2_hits,
-        v1_hits + v2_hits,
+        v1_hits + v2_hits + extra_hits,
     ))
 }
 
-/// Verifies that a release artifact contains zero dev-only AI schema marker bytes.
+/// Verifies that a release artifact contains zero `devtools`-only AI schema or protocol marker bytes.
 ///
 /// # Arguments
 ///
@@ -489,10 +493,11 @@ pub fn verify_no_ai_schema_leak(path: &Path) -> io::Result<AiSchemaScanReport> {
         return Err(Error::new(
             ErrorKind::InvalidData,
             format!(
-                "{ERR_AI_SCHEMA_LEAK}: {} (v1={}, v2={})",
+                "{ERR_AI_SCHEMA_LEAK}: {} (v1={}, v2={}, total={})",
                 path.display(),
                 report.get_v1_matches(),
-                report.get_v2_matches()
+                report.get_v2_matches(),
+                report.get_total_matches()
             ),
         ));
     }

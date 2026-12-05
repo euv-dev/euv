@@ -19,12 +19,6 @@ pub(crate) const GAME_VIEWPORT_MAX_INLINE_HEIGHT: f32 = 680.0;
 /// Reserved viewport height for surrounding page chrome when sizing game stages.
 pub(crate) const GAME_VIEWPORT_CHROME_RESERVE: f32 = 280.0;
 
-/// Square logical pixel size of the viewport fullscreen toggle button.
-pub(crate) const GAME_VIEWPORT_FS_BTN_SIZE: f32 = 36.0;
-
-/// Logical pixel size of the vector icon inside the fullscreen toggle button.
-pub(crate) const GAME_VIEWPORT_FS_ICON_SIZE: f32 = 16.0;
-
 /// Minimum logical width of the control column inside horizontal `EuvSettingRow`.
 pub(crate) const SETTING_ROW_MIN_CONTROL_WIDTH: f32 = 120.0;
 
@@ -39,12 +33,6 @@ pub(crate) const SECTION_LABEL_EXPAND: &str = "Expand";
 
 /// Expanded indicator text rendered on a collapsible `EuvSection` toggle button.
 pub(crate) const SECTION_LABEL_COLLAPSE: &str = "Collapse";
-
-/// Accessibility label for the button entering `EuvGameViewportFrame` fullscreen mode.
-pub(crate) const GAME_VIEWPORT_ENTER_FS_LABEL: &str = "Enter fullscreen viewport";
-
-/// Accessibility label for the button exiting `EuvGameViewportFrame` fullscreen mode.
-pub(crate) const GAME_VIEWPORT_EXIT_FS_LABEL: &str = "Exit fullscreen viewport";
 
 /// Default accessibility label for `EuvGameViewportFrame` when no title is provided.
 pub(crate) const GAME_VIEWPORT_DEFAULT_LABEL: &str = "Interactive viewport stage";

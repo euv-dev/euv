@@ -1,5 +1,23 @@
 use super::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+// SAFETY: `EngineWorkerPool::parallel_for_chunks` assigns strictly disjoint row spans `[y0..y1)` to each worker.
+unsafe impl Sync for MacRgbaMutView {}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl MacRgbaMutView {
+    /// Returns the base mutable byte pointer while capturing the `Sync` wrapper by reference.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut u8` - Base pointer to destination RGBA8 bytes.
+    #[must_use]
+    pub(crate) fn ptr(&self) -> *mut u8 {
+        let Self { ptr } = *self;
+        ptr
+    }
+}
+
 /// Default Eulerian MAC fluid solver configuration (MacCormack + Conjugate Gradient).
 impl Default for MacFluidConfig {
     /// Returns a balanced default `MacFluidConfig` for interactive smoke plumes and liquid canvases.
@@ -653,6 +671,42 @@ impl MacFluidGrid2D {
                 out_rgba[base + 3] = 255;
             }
         }
+    }
+
+    /// Renders the 2D dye, heat, vorticity curl, and smooth obstacle field into a crisp high-resolution RGBA8 framebuffer using bicubic Catmull-Rom interpolation.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Destination image width in pixels (`>= 1`).
+    /// - `u32` - Destination image height in pixels (`>= 1`).
+    /// - `&mut [u8]` - Destination RGBA8 buffer of length `>= width * height * 4`.
+    pub fn render_dye_rgba8_scaled(&self, width: u32, height: u32, out_rgba: &mut [u8]) {
+        let out_w: usize = width.max(1) as usize;
+        let out_h: usize = height.max(1) as usize;
+        let total: usize = out_w.saturating_mul(out_h);
+        if total == 0 || out_rgba.len() < total.saturating_mul(4) {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if out_h >= 32 && total >= 4096 {
+            let view: MacRgbaMutView = MacRgbaMutView {
+                ptr: out_rgba.as_mut_ptr(),
+            };
+            global_engine_worker_pool().parallel_for_chunks(
+                out_h,
+                8,
+                |y0: usize, y1: usize, _: usize| {
+                    let byte_offset: usize = y0 * out_w * 4;
+                    let byte_len: usize = (y1 - y0) * out_w * 4;
+                    // SAFETY: Each worker receives strictly disjoint output rows `[y0..y1)`.
+                    let row_rgba: &mut [u8] =
+                        unsafe { from_raw_parts_mut(view.ptr().add(byte_offset), byte_len) };
+                    mac_shade_scaled_row_band(self, (out_w, out_h), (y0, y1), row_rgba);
+                },
+            );
+            return;
+        }
+        mac_shade_scaled_row_band(self, (out_w, out_h), (0, out_h), &mut out_rgba[..total * 4]);
     }
 }
 

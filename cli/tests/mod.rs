@@ -6,6 +6,7 @@ mod cli;
 mod dx;
 mod hot_ota;
 mod pipeline;
+mod verify;
 
 use euv_core::compute_crc32;
 #[cfg(feature = "update-server")]

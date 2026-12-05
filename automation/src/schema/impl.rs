@@ -4584,6 +4584,44 @@ impl AiSchemaProtocol {
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }
+            AiSchemaRequest::VerifyProtocol { suite } => {
+                let report: VerifyProtocolReportV1 = run_live_verify_protocol(app, suite, hooks);
+                match to_value(report) {
+                    Ok(item_val_3) => AiSchemaResponse::success_v2(item_val_3),
+                    Err(err) => AiSchemaResponse::failure(err.to_string()),
+                }
+            }
+            AiSchemaRequest::DisplaySnapshot => {
+                let snap: VerifyDisplaySnapshotV1 = capture_display_snapshot(app);
+                match to_value(snap) {
+                    Ok(item_val_4) => AiSchemaResponse::success_v2(item_val_4),
+                    Err(err) => AiSchemaResponse::failure(err.to_string()),
+                }
+            }
+            AiSchemaRequest::EventTrace => {
+                let active_route: Option<String> =
+                    hooks.and_then(|hook_ref: &AiAppHooks| hook_ref.read_route());
+                let trace: VerifyEventTraceV1 =
+                    capture_event_trace(Some(app), active_route.as_deref());
+                match to_value(trace) {
+                    Ok(item_val_5) => AiSchemaResponse::success_v2(item_val_5),
+                    Err(err) => AiSchemaResponse::failure(err.to_string()),
+                }
+            }
+            AiSchemaRequest::RuntimeTelemetry => {
+                let tele: VerifyRuntimeTelemetryV1 = capture_runtime_telemetry(app);
+                match to_value(tele) {
+                    Ok(item_val_6) => AiSchemaResponse::success_v2(item_val_6),
+                    Err(err) => AiSchemaResponse::failure(err.to_string()),
+                }
+            }
+            AiSchemaRequest::PanicForensics => {
+                let feed: VerifyPanicForensicsReportV1 = capture_panic_forensics_report();
+                match to_value(feed) {
+                    Ok(item_val_7) => AiSchemaResponse::success_v2(item_val_7),
+                    Err(err) => AiSchemaResponse::failure(err.to_string()),
+                }
+            }
         }
     }
 

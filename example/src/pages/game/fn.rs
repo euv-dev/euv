@@ -17,8 +17,7 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
     });
-    let fs_enter_btn: NodeId =
-        mount_game_fullscreen_enter_button(BTN_GAME_FULLSCREEN, fs_2d_open, tokens);
+    let fs_enter_btn: NodeId = mount_game_fullscreen_enter_button(fs_2d_open, tokens);
     let vp_sig: Signal<Size> = use_viewport_size();
     let vp_frame_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
@@ -79,11 +78,10 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     }
 }
 
-/// Mounts the single corner fullscreen entry button overlaid on a game viewport frame, hidden automatically while fullscreen is active.
+/// Mounts the single corner icon-only fullscreen entry button overlaid on a game viewport frame, hidden automatically while fullscreen is active.
 ///
 /// # Arguments
 ///
-/// - `&str` - Accessible and visible fullscreen button label.
 /// - `Signal<bool>` - Fullscreen visibility toggle signal.
 /// - `ThemeTokens` - Active design tokens.
 ///
@@ -91,109 +89,19 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
 ///
 /// - `NodeId` - Mounted corner fullscreen entry button node.
 pub(crate) fn mount_game_fullscreen_enter_button(
-    label: &str,
     open: Signal<bool>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let label_text: String = label.to_string();
-    let label_a11y: String = label.to_string();
-    let hovered_sig: Signal<bool> = Signal::new(false);
-    let pressed_sig: Signal<bool> = Signal::new(false);
-    let on_enter = move |_: &UiEvent| {
-        let _: bool = hovered_sig.set_if_changed(true);
+    let corner_style: Style = style! {
+        Position::Absolute
+        Inset(Some(SPACE_SM), Some(SPACE_SM), None, None)
+        ZIndex(2)
     };
-    let on_leave = move |_: &UiEvent| {
-        let _: bool = hovered_sig.set_if_changed(false);
-        let _: bool = pressed_sig.set_if_changed(false);
-    };
-    let on_down = move |_: &UiEvent| {
-        let _: bool = pressed_sig.set_if_changed(true);
-    };
-    let on_up = move |_: &UiEvent| {
-        let _: bool = pressed_sig.set_if_changed(false);
-    };
-    let on_open_fs = move |_: &UiEvent| {
-        let _: bool = open.set_if_changed(true);
-    };
-    let btn_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
-        let live_p: ThemePalette = live.get_palette();
-        let live_g: ThemeGeometry = live.get_geometry();
-        let is_open: bool = open.get();
-        let surface: SurfaceColors = live_p.interaction_colors(
-            InteractionRole::SolidPrimary,
-            false,
-            hovered_sig.get(),
-            pressed_sig.get(),
-        );
-        style! {
-            if is_open {
-                Display::None
-            } else {
-                Display::Flex
-            }
-            Position::Absolute
-            Inset(Some(SPACE_SM), Some(SPACE_SM), None, None)
-            FlexDirection::Row
-            Height(Length::Px(FS_EXIT_BTN_SIZE))
-            Padding(Edges::symmetric(0.0, SPACE_SM))
-            Gap(SPACE_XS)
-            JustifyContent::Center
-            AlignItems::Center
-            Radius(live_g.get_radius_md())
-            Background(surface.get_bg())
-            Border::new(live_g.get_border_width(), surface.get_border())
-            CursorIcon::Pointer
-            PointerEvents::Auto
-            StopEventPropagation(true)
-            ZIndex(2)
-        }
-    };
-    let text_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
-        let surface: SurfaceColors = live.get_palette().surface(SurfaceRole::Primary);
-        style! {
-            FontSize(12.0)
-            FontWeight::SemiBold
-            TextColor(surface.get_fg())
-            TextOverflow::Clip
-        }
-    };
-    let paint_enter_icon = move |bounds: Rect, display_list: &mut DisplayList| {
-        let live: ThemeTokens = live_tokens_untracked(tokens);
-        let surface: SurfaceColors = live.get_palette().surface(SurfaceRole::Primary);
-        draw_euv_icon(
-            EuvIconName::Maximize,
-            bounds,
-            display_list,
-            surface.get_fg(),
-        );
-    };
-    let icon_style: Style = style! {
-        Width(Length::Px(FS_ENTER_ICON_SIZE))
-        Height(Length::Px(FS_ENTER_ICON_SIZE))
-    };
-    view! {
-        row {
-            bind_style: btn_style
-            role: A11yRole::Button
-            a11y_label: label_a11y
-            on_pointer_enter: on_enter
-            on_pointer_leave: on_leave
-            on_pointer_down: on_down
-            on_pointer_up: on_up
-            on_click: on_open_fs
-            canvas {
-                caching: CanvasCaching::RetainedStatic
-                style: icon_style
-                painter: paint_enter_icon
-            }
-            text {
-                bind_style: text_style
-                { label_text }
-            }
-        }
-    }
+    EuvFullscreenButton::enter(tokens)
+        .fullscreen_sig(open)
+        .hide_when_fullscreen(open)
+        .style(corner_style)
+        .mount()
 }
 
 /// Mounts a reusable edge-to-edge fullscreen portal overlay hosting any 2D/3D `GameEngineHost` with a single safe-area-aware exit button and Escape/Back dismissal.
@@ -214,7 +122,7 @@ pub(crate) fn mount_game_fullscreen_portal(
     inline_viewport: NodeId,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let ctx: Context = current_context();
+    let mut ctx: Context = current_context();
     bind_fullscreen_context(&ctx);
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
@@ -227,65 +135,18 @@ pub(crate) fn mount_game_fullscreen_portal(
         StopScrollPropagation(true)
         StopEventPropagation(true)
     });
-    let on_exit = move |_: &UiEvent| {
-        let _: bool = open.set_if_changed(false);
-    };
     let init_dark: ThemeTokens =
         ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark);
     let init_dark_p: ThemePalette = init_dark.get_palette();
-    let paint_exit_icon = move |bounds: Rect, display_list: &mut DisplayList| {
-        let dark_tok: ThemeTokens =
-            ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark);
-        draw_euv_icon(
-            EuvIconName::Minimize,
-            bounds,
-            display_list,
-            dark_tok.get_palette().get_foreground(),
-        );
-    };
-    let exit_hov: Signal<bool> = Signal::new(false);
-    let exit_press: Signal<bool> = Signal::new(false);
-    let on_exit_enter = move |_: &UiEvent| {
-        let _: bool = exit_hov.set_if_changed(true);
-    };
-    let on_exit_leave = move |_: &UiEvent| {
-        let _: bool = exit_hov.set_if_changed(false);
-        let _: bool = exit_press.set_if_changed(false);
-    };
-    let on_exit_down = move |_: &UiEvent| {
-        let _: bool = exit_press.set_if_changed(true);
-    };
-    let on_exit_up = move |_: &UiEvent| {
-        let _: bool = exit_press.set_if_changed(false);
-    };
-    let exit_btn_style = move || -> Style {
-        let dark_tok: ThemeTokens =
-            ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
-        let dark_p: ThemePalette = dark_tok.get_palette();
-        let dark_g: ThemeGeometry = dark_tok.get_geometry();
-        let surface: SurfaceColors = dark_p.interaction_colors(
-            InteractionRole::OutlineSurface,
-            false,
-            exit_hov.get(),
-            exit_press.get(),
-        );
-        let fs_lay: FullscreenSafeLayout =
-            resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
-        let hp: Edges = fs_lay.get_header_padding();
+    let exit_btn: NodeId = EuvFullscreenButton::exit(tokens)
+        .fullscreen_sig(open)
+        .mount();
+    let exit_wrap_style = move || -> Style {
+        let (top_inset, right_inset): (f32, f32) =
+            resolve_fullscreen_corner_insets(vp_sig.get(), safe_sig.get());
         style! {
             Position::Absolute
-            Inset(Some(hp.get_top()), Some(hp.get_right()), None, None)
-            FlexDirection::Row
-            Width(Length::Px(FS_EXIT_BTN_SIZE))
-            Height(Length::Px(FS_EXIT_BTN_SIZE))
-            JustifyContent::Center
-            AlignItems::Center
-            Radius(FS_PILL_RADIUS)
-            Background(surface.get_bg().with_alpha(232))
-            Border::new(dark_g.get_border_width(), surface.get_border())
-            CursorIcon::Pointer
-            PointerEvents::Auto
-            StopEventPropagation(true)
+            Inset(Some(top_inset), Some(right_inset), None, None)
             ZIndex(2)
         }
     };
@@ -307,31 +168,25 @@ pub(crate) fn mount_game_fullscreen_portal(
         StopEventPropagation(true)
         ZIndex(Z_INDEX_FULLSCREEN)
     };
-    let canvas_style: Style = style! {
-        Width(Length::Px(FS_EXIT_ICON_SIZE))
-        Height(Length::Px(FS_EXIT_ICON_SIZE))
-    };
     let portal: NodeId = view! {
         portal {
             style: portal_style
             { fs_viewport }
-            row {
-                bind_style: exit_btn_style
-                role: A11yRole::Button
-                a11y_label: BTN_EXIT_FULLSCREEN.to_string()
-                on_pointer_enter: on_exit_enter
-                on_pointer_leave: on_exit_leave
-                on_pointer_down: on_exit_down
-                on_pointer_up: on_exit_up
-                on_click: on_exit
-                canvas {
-                    caching: CanvasCaching::RetainedStatic
-                    style: canvas_style
-                    painter: paint_exit_icon
-                }
+            view {
+                bind_style: exit_wrap_style
+                { exit_btn }
             }
         }
     };
+    ctx.on_key(portal, move |ui_event: &UiEvent| {
+        if matches!(
+            ui_event.get_kind(),
+            UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+        ) && open.get_untracked()
+        {
+            let _: bool = open.set_if_changed(false);
+        }
+    });
     let handle: SceneHandle = ctx.get_scene().clone();
     let prev_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -359,8 +214,6 @@ pub(crate) fn mount_game_fullscreen_portal(
                     tree.cancel_subtree_transitions(portal);
                     if !is_open {
                         tree.clear_subtree_hover(portal);
-                        let _: bool = exit_hov.set_if_changed(false);
-                        let _: bool = exit_press.set_if_changed(false);
                     }
                     if let Some(item_count) = tree.get_node_mut(inline_viewport) {
                         let mut computed_style: Style = item_count.get_style();

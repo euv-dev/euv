@@ -54,12 +54,6 @@ pub(crate) const VIEWPORT3D_DEFAULT_NEAR: f32 = 0.1;
 /// Default camera far clipping plane in meters.
 pub(crate) const VIEWPORT3D_DEFAULT_FAR: f32 = 600.0;
 
-/// Floating icon-only fullscreen toggle button size in logical pixels (`32x32`).
-pub(crate) const VIEWPORT3D_FS_BTN_SIZE: f32 = 32.0;
-
-/// Vector icon glyph size inside viewport chrome buttons.
-pub(crate) const VIEWPORT3D_ICON_SIZE: f32 = 14.0;
-
 /// Half-extent in meters of the fallback studio reference ground grid.
 pub(crate) const VIEWPORT3D_GRID_HALF_LINES: i32 = 6;
 
@@ -80,12 +74,6 @@ pub(crate) const VIEWPORT3D_CPU_MAX_HEIGHT: u32 = 1080;
 
 /// Overlay stack identifier for `EuvViewport3D` fullscreen portals.
 pub(crate) const VIEWPORT3D_OVERLAY_NAME: &str = "euv_viewport3d_fullscreen";
-
-/// Accessible label for entering 3D viewport fullscreen mode.
-pub(crate) const VIEWPORT3D_A11Y_ENTER_FS: &str = "Enter fullscreen 3D viewport";
-
-/// Accessible label for exiting 3D viewport fullscreen mode.
-pub(crate) const VIEWPORT3D_A11Y_EXIT_FS: &str = "Exit fullscreen 3D viewport";
 
 /// Accessible label for toggling the collapsible Studio inspector rail.
 pub(crate) const VIEWPORT3D_A11Y_TOGGLE_INSPECTOR: &str = "Toggle 3D studio inspector";

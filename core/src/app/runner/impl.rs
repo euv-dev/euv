@@ -125,7 +125,16 @@ impl AncestorChain {
             } else {
                 spill.push(id);
             }
-            cursor = tree.get_node(id).and_then(SceneNode::parent_id);
+            if let Some(node) = tree.get_node(id) {
+                let is_top_layer_barrier: bool = matches!(node.get_kind(), NodeKind::Portal)
+                    || node.style_ref().layout_ref().get_position() == Position::Fixed;
+                if is_top_layer_barrier {
+                    break;
+                }
+                cursor = node.parent_id();
+            } else {
+                break;
+            }
         }
         Self { inline, len, spill }
     }
@@ -211,7 +220,20 @@ impl App {
         config: AppConfig,
         mut platform: Box<dyn PlatformBackend>,
     ) -> Result<Self, PlatformError> {
+        install_panic_forensics_hook();
         let window_state: WindowState = platform.create_window(config.get_window())?;
+        update_runtime_context(
+            None,
+            Some((
+                window_state.get_logical_width(),
+                window_state.get_logical_height(),
+                window_state.get_scale_factor(),
+            )),
+            None,
+            None,
+            Some(0),
+            Some(false),
+        );
         let kind: PlatformKind = platform.kind();
         let caps: PlatformCapabilities = platform.capabilities();
         let raw_native_hz: f32 = platform.display_refresh_rate_hz();
@@ -2391,9 +2413,6 @@ impl App {
             }
             self.set_last_ime_active(false);
             self.set_last_ime_node(None);
-            if !prev_active {
-                return;
-            }
             let wid: WindowId = self.get_window_state().get_id();
             let cmd: WindowCommand = WindowCommand::SetIme(wid, false, Rect::default());
             let Self { platform, .. } = self;
@@ -2808,6 +2827,7 @@ impl App {
     /// - `&Self` - Mutable app.
     /// - `WindowEvent` - Event received from the OS or test harness.
     pub fn dispatch_window_event(&mut self, event: WindowEvent) {
+        record_window_event_breadcrumb(&event);
         if self.get_background_frozen() {
             match event {
                 WindowEvent::Resized(..)
@@ -3126,6 +3146,14 @@ impl App {
     ///
     /// - `Result<FrameStats, PlatformError>` - Performance and pixel telemetry for this frame.
     pub fn step_frame(&mut self) -> Result<FrameStats, PlatformError> {
+        update_runtime_context(
+            None,
+            None,
+            None,
+            None,
+            Some(self.get_renderer().get_frame_index()),
+            Some(self.is_idle()),
+        );
         let telemetry_on: bool = self.get_telemetry_enabled();
         let mut phase_mark: PhaseMark = Self::phase_start(telemetry_on);
         self.sync_immersive_fullscreen();
@@ -5646,7 +5674,7 @@ impl App {
         false
     }
 
-    /// Resolves the single innermost interactive leaf eligible for automatic hover tinting, mirroring `PaintPass::resolve_active_hover_target`.
+    /// Resolves the single innermost interactive leaf eligible for automatic hover tinting via `PaintPass::resolve_hover_tint_target`.
     ///
     /// # Arguments
     ///
@@ -5658,30 +5686,7 @@ impl App {
     /// - `Option<NodeId>` - Innermost interactive node that actually receives automatic hover tinting.
     #[must_use]
     fn resolve_hover_tint_target(tree: &SceneTree, start: Option<NodeId>) -> Option<NodeId> {
-        let mut cursor: Option<NodeId> = start;
-        while let Some(id) = cursor {
-            let Some(node) = tree.get_node(id) else {
-                break;
-            };
-            let style: &Style = node.style_ref();
-            let paint: &PaintStyle = style.paint_ref();
-            let is_scrim: bool = matches!(node.get_kind(), NodeKind::Portal)
-                || style.layout_ref().get_position() == Position::Fixed;
-            let is_transparent_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas(_))
-                && paint.background_color().is_none();
-            if !is_scrim && !is_transparent_canvas {
-                let is_interactive: bool = paint.get_cursor() == CursorIcon::Pointer
-                    || node
-                        .get_handlers()
-                        .handler_for(&UiEventKind::Click(Point::default()))
-                        .is_some();
-                if is_interactive {
-                    return Some(id);
-                }
-            }
-            cursor = node.parent_id();
-        }
-        None
+        PaintPass::resolve_hover_tint_target(tree, start)
     }
 
     /// Synchronizes hovered state across old and new ancestor chains, marking `DIRTY_PAINT` only for nodes whose pixels genuinely change.
@@ -6529,6 +6534,14 @@ impl App {
                                 && tree.is_node_selectable(aid)
                             {
                                 has_selectable_text = true;
+                            }
+                            let is_cursor_barrier: bool =
+                                matches!(node.get_kind(), NodeKind::Portal)
+                                    || node.style_ref().layout_ref().get_position()
+                                        == Position::Fixed
+                                    || node.style_ref().paint_ref().get_stop_event_propagation();
+                            if is_cursor_barrier {
+                                break;
                             }
                             cursor_walk = node.parent_id();
                         } else {

@@ -56,6 +56,65 @@ pub fn next_raytrace_integrator(mode: RtIntegratorMode) -> RtIntegratorMode {
     }
 }
 
+/// Computes crisp viewport-aspect-preserving HiDPI framebuffer dimensions `(width, height)` for `EuvRaytraceViewport`.
+///
+/// # Arguments
+///
+/// - `Rect` - Live logical canvas bounds.
+/// - `f32` - Active display physical `scale_factor`.
+/// - `bool` - Whether the viewport is currently presented in fullscreen mode.
+///
+/// # Returns
+///
+/// - `(u32, u32)` - Multiple-of-8 `(width, height)` pixel dimensions (`>= 512x288` native, `>= 480x270` wasm).
+#[must_use]
+pub fn compute_raytrace_target_dims(
+    bounds: Rect,
+    scale_factor: f32,
+    fullscreen: bool,
+) -> (u32, u32) {
+    let bw: f32 = bounds.get_width();
+    let bh: f32 = bounds.get_height();
+    let aspect: f32 = if bw.is_finite() && bh.is_finite() && bw >= 32.0 && bh >= 32.0 {
+        (bw / bh).clamp(0.75, 2.5)
+    } else {
+        RT_VP_DEFAULT_ASPECT
+    };
+    let dpr: f32 = if scale_factor.is_finite() {
+        scale_factor.clamp(0.5, 4.0)
+    } else {
+        1.0
+    };
+    let max_w: u32 = if fullscreen {
+        RT_VP_AUTO_MAX_FS_W
+    } else {
+        RT_VP_AUTO_MAX_INLINE_W
+    };
+    let max_h: u32 = if fullscreen {
+        RT_VP_AUTO_MAX_FS_H
+    } else {
+        RT_VP_AUTO_MAX_INLINE_H
+    };
+    let phys_w: f32 = if bw.is_finite() && bw >= 32.0 {
+        bw * dpr * 0.75
+    } else {
+        RT_VP_DEFAULT_RENDER_W as f32
+    };
+    let mut target_w: f32 = phys_w.clamp(RT_VP_AUTO_MIN_W as f32, max_w as f32);
+    let mut target_h: f32 = target_w / aspect;
+    if target_h > (max_h as f32) {
+        target_h = max_h as f32;
+        target_w = (target_h * aspect).clamp(RT_VP_AUTO_MIN_W as f32, max_w as f32);
+    }
+    if target_h < (RT_VP_AUTO_MIN_H as f32) {
+        target_h = RT_VP_AUTO_MIN_H as f32;
+        target_w = (target_h * aspect).clamp(RT_VP_AUTO_MIN_W as f32, max_w as f32);
+    }
+    let snapped_w: u32 = (((target_w / 8.0).round() as u32) * 8).clamp(RT_VP_AUTO_MIN_W, max_w);
+    let snapped_h: u32 = (((target_h / 8.0).round() as u32) * 8).clamp(RT_VP_AUTO_MIN_H, max_h);
+    (snapped_w, snapped_h)
+}
+
 /// Returns the default orbit camera parameters `(target, yaw, pitch, distance, fov_deg)` for `preset`.
 ///
 /// # Arguments
@@ -68,9 +127,9 @@ pub fn next_raytrace_integrator(mode: RtIntegratorMode) -> RtIntegratorMode {
 #[must_use]
 pub(crate) fn default_raytrace_orbit(preset: EuvRaytracePreset) -> (Vec3, f32, f32, f32, f32) {
     match preset {
-        EuvRaytracePreset::CornellBox => (Vec3::new(0.0, 1.0, 0.0), 0.0, 0.04, 3.6, 40.0),
-        EuvRaytracePreset::GlassGallery => (Vec3::new(0.0, 0.75, 0.0), 0.18, 0.22, 4.4, 42.0),
-        EuvRaytracePreset::LitOutdoor => (Vec3::new(0.0, 0.9, 0.0), 0.35, 0.26, 5.2, 45.0),
+        EuvRaytracePreset::CornellBox => (Vec3::new(0.0, 1.85, 0.0), 0.0, 0.03, 5.4, 42.0),
+        EuvRaytracePreset::GlassGallery => (Vec3::new(0.0, 0.85, 0.0), 0.18, 0.19, 4.4, 40.0),
+        EuvRaytracePreset::LitOutdoor => (Vec3::new(0.0, 0.95, -0.3), 0.32, 0.22, 5.4, 44.0),
     }
 }
 
@@ -179,7 +238,7 @@ pub(crate) fn paint_raytrace_canvas_hud(
     }
     let pill_h: f32 = 38.0;
     let margin: f32 = 10.0;
-    let pill_w: f32 = (bounds.get_width() - margin * 2.0).clamp(60.0, 480.0);
+    let pill_w: f32 = (bounds.get_width() - margin * 2.0).clamp(60.0, 580.0);
     let pill_rect: Rect = Rect::new(
         bounds.get_x() + margin,
         bounds.bottom() - pill_h - margin,

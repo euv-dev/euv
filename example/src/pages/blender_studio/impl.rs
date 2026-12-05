@@ -52,17 +52,47 @@ impl BlenderVramBudgetMode {
     }
 }
 
-/// Core studio scene loading, `.euvpak` massive-asset builder, streaming burst scheduler, and telemetry logic for `BlenderStudioRuntime`.
-impl BlenderStudioRuntime {
-    /// Materializes the complete `/blender` runtime lazily: loads pure-Rust `.blend` + `.glb` + `.euv3d` v2 studio assets AND builds the 1,024-texture + 256-mesh `.euvpak` stress archive.
+/// Constructor for page-scoped `JianlaiStudioUiSignals`.
+impl JianlaiStudioUiSignals {
+    /// Allocates reactive signals controlling Jianlai actions, render modes, shader debug passes, IK, Verlet cloth, bones overlay, Freestyle outlines, and live rig telemetry.
+    ///
+    /// # Arguments
+    ///
+    /// - `JianlaiRigMetrics` - Initial rig metrics snapshot.
     ///
     /// # Returns
     ///
-    /// - `Self` - Ready studio and streaming stress lab runtime.
+    /// - `Self` - Initialized signal group.
+    #[must_use]
+    pub(crate) fn create(initial_metrics: JianlaiRigMetrics) -> Self {
+        Self {
+            action_idx: Signal::new(0),
+            render_mode_idx: Signal::new(0),
+            debug_channel_idx: Signal::new(0),
+            ik_enabled: Signal::new(true),
+            cloth_enabled: Signal::new(true),
+            show_bones: Signal::new(false),
+            freestyle_enabled: Signal::new(true),
+            rig_metrics: Signal::new(initial_metrics),
+        }
+    }
+}
+
+/// Core Jianlai Ink-Wash 3D studio scene loading, rigging/VFX controls, `.euvpak` massive-asset builder, streaming burst scheduler, and telemetry logic for `BlenderStudioRuntime`.
+impl BlenderStudioRuntime {
+    /// Materializes the complete `/blender` runtime lazily: builds the sculpted Jianlai Ink-Wash Donghua hero/cliff/pavilion stage AND builds the 1,024-texture + 256-sword `.euvpak` stress archive.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Ready Jianlai studio and celestial sword-vortex stress lab runtime.
     #[must_use]
     pub fn create() -> Self {
-        let (studio_world, provenance): (World3D, String) =
-            build_studio_preset_world(BlenderStudioPreset::RiggedMech);
+        let (studio_world, controller_opt, provenance, sdna_summary): (
+            World3D,
+            Option<JianlaiSceneController>,
+            String,
+            String,
+        ) = build_studio_preset_world_with_controller(BlenderStudioPreset::RiggedMech);
         let stress_world: World3D = build_stress_lab_world();
         let (pak_archive, tex_hashes, mesh_hashes, pak_byte_len): (
             Option<Arc<EuvPakArchive>>,
@@ -93,6 +123,9 @@ impl BlenderStudioRuntime {
             stress_world: Rc::new(RefCell::new(stress_world)),
             upload_belt: Rc::new(RefCell::new(GpuUploadBelt::default())),
             last_pbr_stats: Rc::new(Cell::new(GpuPbrCullStats::default())),
+            jianlai_controller: controller_opt,
+            jianlai_ui: None,
+            blend_sdna_summary: sdna_summary,
             pak_archive,
             pak_texture_hashes: tex_hashes,
             pak_mesh_hashes: mesh_hashes,
@@ -118,11 +151,48 @@ impl BlenderStudioRuntime {
         runtime
     }
 
-    /// Switches Tab 1 (`Blender 3D Studio`) to `preset_idx`, rebuilding the studio `World3D` from real embedded `.blend`, `.glb`, and `.euv3d` v2 assets.
+    /// Attaches page-scoped `JianlaiStudioUiSignals` so per-frame animation ticks push live rig metrics to the UI.
     ///
     /// # Arguments
     ///
-    /// - `usize` - Preset index (`0=RiggedMech, 1=PrincipledShowcase, 2=ArchitecturalMultiCam`).
+    /// - `JianlaiStudioUiSignals` - Live reactive UI signal group mounted by the `/blender` page.
+    pub(crate) fn attach_jianlai_ui(&mut self, ui: JianlaiStudioUiSignals) {
+        let _: &mut Self = self.set_jianlai_ui(Some(ui));
+        self.sync_jianlai_metrics_signal();
+    }
+
+    /// Returns the latest `JianlaiRigMetrics` snapshot from the active Jianlai controller (or default when in Gallery preset).
+    ///
+    /// # Returns
+    ///
+    /// - `JianlaiRigMetrics` - Live rig, IK, Verlet cloth, VFX, and triangle counts snapshot.
+    #[must_use]
+    pub fn current_jianlai_metrics(&self) -> JianlaiRigMetrics {
+        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
+        let Self {
+            jianlai_controller, ..
+        } = self;
+        if let (Some(ctrl), Ok(world_guard)) = (jianlai_controller.as_ref(), world_rc.try_borrow())
+        {
+            ctrl.metrics(&world_guard)
+        } else {
+            JianlaiRigMetrics::default()
+        }
+    }
+
+    /// Synchronizes the latest `JianlaiRigMetrics` snapshot into the attached page UI signal when present.
+    pub(crate) fn sync_jianlai_metrics_signal(&self) {
+        if let Some(ui) = self.get_jianlai_ui() {
+            let snap: JianlaiRigMetrics = self.current_jianlai_metrics();
+            let _: bool = ui.get_rig_metrics().set_if_changed(snap);
+        }
+    }
+
+    /// Switches Tab 1 (`Jianlai Ink-Wash Studio`) to `preset_idx`, rebuilding the sculpted studio `World3D` and controller with zero basic boxes.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Preset index (`0=JianlaiCliff, 1=SpiritSwordsGallery, 2=ImmortalPavilionMultiCam`).
     ///
     /// # Returns
     ///
@@ -133,15 +203,229 @@ impl BlenderStudioRuntime {
             2 => BlenderStudioPreset::ArchitecturalMultiCam,
             _ => BlenderStudioPreset::RiggedMech,
         };
-        let (next_world, provenance): (World3D, String) = build_studio_preset_world(preset);
+        let (next_world, next_ctrl, provenance, sdna_summary): (
+            World3D,
+            Option<JianlaiSceneController>,
+            String,
+            String,
+        ) = build_studio_preset_world_with_controller(preset);
         let summary: EuvViewport3DSceneSummary = EuvViewport3DSceneSummary::from_world(&next_world);
         if let Ok(mut world_guard) = self.get_studio_world().try_borrow_mut() {
             *world_guard = next_world;
         }
+        {
+            let Self {
+                jianlai_controller, ..
+            } = self;
+            *jianlai_controller = next_ctrl;
+        }
         let _: &mut Self = self
             .set_active_preset(preset_idx)
-            .set_provenance_summary(provenance.clone());
+            .set_provenance_summary(provenance.clone())
+            .set_blend_sdna_summary(sdna_summary);
+        self.sync_jianlai_metrics_signal();
         (summary, provenance)
+    }
+
+    /// Crossfades the Jianlai hero into `action` (`InkStance`, `FlowingSwordDance`, `MyriadSwordsReturn`, `SkyCleavingSwordQi`, `CloudStepGlide`).
+    ///
+    /// # Arguments
+    ///
+    /// - `JianlaiAction` - Target martial arts or ultimate NLA action.
+    pub fn select_jianlai_action(&mut self, action: JianlaiAction) {
+        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
+        {
+            let Self {
+                jianlai_controller, ..
+            } = self;
+            if let (Some(ctrl), Ok(mut world_guard)) =
+                (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
+            {
+                ctrl.select_action(&mut world_guard, action);
+            }
+        }
+        if let Some(ui) = self.get_jianlai_ui() {
+            let _: bool = ui.get_action_idx().set_if_changed(action.as_index());
+        }
+        self.sync_jianlai_metrics_signal();
+    }
+
+    /// Switches Tab 1 live across all 6 Blender render modes (`InkWashDonghua`, `CyclesPbr`, `EeveeVolumetric`, `SolidMatcap`, `WireframeArmature`, `ShaderDebugPass`).
+    ///
+    /// # Arguments
+    ///
+    /// - `JianlaiRenderMode` - Target Blender render mode.
+    pub fn set_jianlai_render_mode(&mut self, mode: JianlaiRenderMode) {
+        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
+        {
+            let Self {
+                jianlai_controller, ..
+            } = self;
+            if let (Some(ctrl), Ok(mut world_guard)) =
+                (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
+            {
+                ctrl.apply_render_mode(&mut world_guard, mode);
+            }
+        }
+        if let Some(ui) = self.get_jianlai_ui() {
+            let _: bool = ui.get_render_mode_idx().set_if_changed(mode.as_index());
+        }
+        self.sync_jianlai_metrics_signal();
+    }
+
+    /// Selects one of the four live shader debug channels (`Normals`, `RoughnessMetallic`, `Depth`, `FreestyleInkContour`).
+    ///
+    /// # Arguments
+    ///
+    /// - `JianlaiDebugChannel` - Target shader debug channel.
+    pub fn set_jianlai_debug_channel(&mut self, channel: JianlaiDebugChannel) {
+        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
+        {
+            let Self {
+                jianlai_controller, ..
+            } = self;
+            if let (Some(ctrl), Ok(mut world_guard)) =
+                (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
+            {
+                ctrl.apply_debug_channel(&mut world_guard, channel);
+            }
+        }
+        self.sync_jianlai_metrics_signal();
+    }
+
+    /// Toggles Sword-Tip IK (`IkSolver3D`) on the Jianlai hero right-arm chain.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether Sword-Tip IK is enabled.
+    pub fn set_jianlai_ik_enabled(&mut self, enabled: bool) {
+        let Self {
+            jianlai_controller, ..
+        } = self;
+        if let Some(ctrl) = jianlai_controller.as_mut() {
+            let _: &mut JianlaiSceneController = ctrl.set_ik_enabled(enabled);
+        }
+        self.sync_jianlai_metrics_signal();
+    }
+
+    /// Toggles live Verlet cloth and hair ribbon simulation on the Jianlai hero.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether Verlet cloth physics is enabled.
+    pub fn set_jianlai_cloth_enabled(&mut self, enabled: bool) {
+        let Self {
+            jianlai_controller, ..
+        } = self;
+        if let Some(ctrl) = jianlai_controller.as_mut() {
+            let _: &mut JianlaiSceneController = ctrl.set_cloth_enabled(enabled);
+        }
+        self.sync_jianlai_metrics_signal();
+    }
+
+    /// Toggles the 3D 27-bone octahedral armature skeleton overlay visibility.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether the 3D bone visualizer is visible.
+    pub fn set_jianlai_bones_visible(&mut self, visible: bool) {
+        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
+        {
+            let Self {
+                jianlai_controller, ..
+            } = self;
+            if let (Some(ctrl), Ok(mut world_guard)) =
+                (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
+            {
+                ctrl.set_bones_overlay(&mut world_guard, visible);
+            }
+        }
+        self.sync_jianlai_metrics_signal();
+    }
+
+    /// Toggles Freestyle inverted-hull dark calligraphy ink silhouette outlines.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether Freestyle outlines are enabled.
+    pub fn set_jianlai_freestyle_enabled(&mut self, enabled: bool) {
+        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
+        {
+            let Self {
+                jianlai_controller, ..
+            } = self;
+            if let (Some(ctrl), Ok(mut world_guard)) =
+                (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
+            {
+                ctrl.set_freestyle_outlines(&mut world_guard, enabled);
+            }
+        }
+        self.sync_jianlai_metrics_signal();
+    }
+
+    /// Switches live between Dual Quaternion Skinning (`DQS`) and Linear Blend Skinning (`LBS`).
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` for DQS, `false` for LBS.
+    pub fn set_jianlai_skinning_dqs(&mut self, use_dqs: bool) {
+        let mode: SkinningMode = if use_dqs {
+            SkinningMode::DualQuaternion
+        } else {
+            SkinningMode::LinearBlend
+        };
+        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
+        {
+            let Self {
+                jianlai_controller, ..
+            } = self;
+            if let (Some(ctrl), Ok(mut world_guard)) =
+                (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
+            {
+                ctrl.set_skinning(&mut world_guard, mode);
+            }
+        }
+        self.sync_jianlai_metrics_signal();
+    }
+
+    /// Updates the live Shape Key Battle Aura morph weight (`0.0..=1.0`).
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Morph target weight in `[0.0, 1.0]`.
+    pub fn set_jianlai_morph_aura(&mut self, weight: f32) {
+        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
+        {
+            let Self {
+                jianlai_controller, ..
+            } = self;
+            if let (Some(ctrl), Ok(mut world_guard)) =
+                (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
+            {
+                ctrl.set_morph_aura(&mut world_guard, weight);
+            }
+        }
+        self.sync_jianlai_metrics_signal();
+    }
+
+    /// Scrubs the Jianlai NLA timeline by `delta_secs` and immediately refreshes skeletal deformation and VFX.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Timeline delta in seconds.
+    pub fn scrub_jianlai_timeline(&mut self, delta_secs: f32) {
+        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
+        {
+            let Self {
+                jianlai_controller, ..
+            } = self;
+            if let (Some(ctrl), Ok(mut world_guard)) =
+                (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
+            {
+                ctrl.scrub_timeline(&mut world_guard, delta_secs);
+            }
+        }
+        self.sync_jianlai_metrics_signal();
     }
 
     /// Updates the Tab 2 VRAM budget mode (`0=64MB, 1=256MB, 2=512MB`), reconfigures `AssetStreamCoordinator`, and enforces immediate budget-compliant mip-tail demotion.
@@ -217,7 +501,7 @@ impl BlenderStudioRuntime {
         self.step_streaming_frame(1.0 / 60.0, true, None);
     }
 
-    /// Advances Tab 1 NLA animations / morph deformation and Tab 2 `.euvpak` streaming, spatial prefetch, GPU upload belt budgeting, and live telemetry.
+    /// Advances Tab 1 Jianlai NLA/IK/Verlet/VFX animations and Tab 2 `.euvpak` streaming, spatial prefetch, GPU upload belt budgeting, and live telemetry.
     ///
     /// # Arguments
     ///
@@ -237,9 +521,25 @@ impl BlenderStudioRuntime {
         } else {
             1.0 / 60.0
         };
-        if studio_playing && let Ok(mut world_guard) = self.get_studio_world().try_borrow_mut() {
-            let _: usize = world_guard.tick_animations(clamped_dt);
-            let _: usize = world_guard.update_deformed_meshes();
+        if studio_playing {
+            let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
+            let mut stepped_jianlai: bool = false;
+            {
+                let Self {
+                    jianlai_controller, ..
+                } = self;
+                if let (Some(ctrl), Ok(mut world_guard)) =
+                    (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
+                {
+                    ctrl.step(&mut world_guard, clamped_dt);
+                    stepped_jianlai = true;
+                }
+            }
+            if !stepped_jianlai && let Ok(mut world_guard) = world_rc.try_borrow_mut() {
+                let _: usize = world_guard.tick_animations(clamped_dt);
+                let _: usize = world_guard.update_deformed_meshes();
+            }
+            self.sync_jianlai_metrics_signal();
         }
         self.step_streaming_frame(clamped_dt, fly_through, stress_cam_sig);
     }
@@ -282,7 +582,7 @@ impl BlenderStudioRuntime {
         if fly_through && let Some(cam_sig) = stress_cam_sig {
             let mut cam: EuvViewport3DCameraState = cam_sig.get_untracked();
             let _: &mut EuvViewport3DCameraState = cam
-                .set_target(Vec3::new(0.0, 1.2, 0.0))
+                .set_target(Vec3::new(0.0, 2.2, 0.0))
                 .set_yaw_rad(next_phase)
                 .set_pitch_rad(-0.34)
                 .set_distance(cam_radius);
@@ -618,7 +918,7 @@ impl LazyBlenderStudioScene {
 
 /// `GameScene` pump integration keeping `/blender` animated ONLY while mounted and unpaused (0 idle rAF on `/`).
 impl GameScene for LazyBlenderStudioScene {
-    /// Steps Studio NLA animations and Stress Lab `.euvpak` streaming budget per tick when `/blender` is active.
+    /// Steps Jianlai NLA/IK/Verlet/VFX animations and Stress Lab `.euvpak` streaming budget per tick when `/blender` is active.
     ///
     /// # Arguments
     ///

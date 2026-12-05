@@ -127,3 +127,33 @@ pub(crate) struct RtTimer {
     #[cfg(target_arch = "wasm32")]
     pub(crate) start: u8,
 }
+
+/// Disjoint row-range mutable pointer wrapper for parallel tonemapping into RGBA8 buffers on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+pub(crate) struct RgbaRowMutView {
+    /// Base raw pointer to destination RGBA8 bytes.
+    pub(crate) ptr: *mut u8,
+}
+
+/// Disjoint row-range mutable pointer bundle for parallel ray-tracing pass accumulation on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+pub(crate) struct RtPassMutView {
+    /// Base raw pointer to `TemporalAccumulator::radiance`.
+    pub(crate) radiance: *mut Vec3,
+    /// Base raw pointer to `TemporalAccumulator::moment_1`.
+    pub(crate) moment_1: *mut f32,
+    /// Base raw pointer to `TemporalAccumulator::moment_2`.
+    pub(crate) moment_2: *mut f32,
+    /// Base raw pointer to `TemporalAccumulator::sample_counts`.
+    pub(crate) sample_counts: *mut u32,
+    /// Base raw pointer to `RtGBuffer::albedo`.
+    pub(crate) albedo: *mut Vec3,
+    /// Base raw pointer to `RtGBuffer::normal`.
+    pub(crate) normal: *mut Vec3,
+    /// Base raw pointer to `RtGBuffer::depth`.
+    pub(crate) depth: *mut f32,
+    /// Base raw pointer to `RtGBuffer::hit_mask`.
+    pub(crate) hit_mask: *mut u8,
+}

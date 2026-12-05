@@ -2490,3 +2490,307 @@ fn adjacent_footnote_citations_have_token_separation_and_markdown_blocks_share_4
         (),
     );
 }
+
+#[test]
+fn markdown_image_lightbox_mouse_sweep_has_zero_scrim_color_shift() {
+    reset_reactive_runtime();
+    clear_network_image_cache();
+    let svg_url: &str = "https://euv.local/flowchart-pipeline.svg";
+    let mut svg_pixels: Vec<u8> = vec![0u8; 640 * 124 * 4];
+    for py in 8..116usize {
+        for px in 8..632usize {
+            let off: usize = (py * 640 + px) * 4;
+            svg_pixels[off] = 15;
+            svg_pixels[off + 1] = 23;
+            svg_pixels[off + 2] = 42;
+            svg_pixels[off + 3] = 255;
+        }
+    }
+    cache_network_image(svg_url, ImageBuffer::new(640, 124, svg_pixels));
+    let mut win: WindowConfig = WindowConfig::default();
+    let mut rcfg: RenderConfig = RenderConfig::software();
+    let _: &mut RenderConfig = rcfg.set_dirty_rect_optimization(true);
+    let _: &mut WindowConfig = win.set_size(960, 640).set_render(rcfg);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let doc: String = format!(
+        "## Cross-Platform Target Matrix\n\n![Euv Unified Retained Scene Pipeline]({svg_url})\n"
+    );
+    let _: NodeId = app.mount(move || {
+        let root_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Background(Color::rgb(37, 99, 235))
+            Padding(Edges::all(24.0))
+            Gap(16.0)
+        };
+        let band_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(72.0))
+            Background(Color::rgb(16, 185, 129))
+        };
+        let md_node: NodeId = EuvMarkdown::new(doc, tokens).mount();
+        view! {
+            column {
+                style: root_st
+                view {
+                    style: band_st
+                }
+                { md_node }
+            }
+        }
+    });
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let img_center: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if matches!(node.get_kind(), NodeKind::Image(_))
+                        && tree.is_node_visible(nid)
+                        && let Some(bounds) = tree.node_screen_bounds(nid)
+                    {
+                        return Point::new(
+                            bounds.get_x() + bounds.get_width() * 0.5,
+                            bounds.get_y() + bounds.get_height() * 0.5,
+                        );
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            Point::new(-1.0, -1.0)
+        },
+        Point::new(-1.0, -1.0),
+    );
+    assert!(img_center.get_x() > 0.0 && img_center.get_y() > 0.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(img_center.get_x(), img_center.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(img_center.get_x(), img_center.get_y()),
+    ));
+    for _ in 0..45usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (lb_portal, preview_bounds, chrome_bounds, pill_bounds, zoom_in_bounds, cap_bounds): (
+        NodeId,
+        Rect,
+        Rect,
+        Rect,
+        Rect,
+        Rect,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut portal_id: NodeId = NodeId::default();
+            for &pid in tree.portal_nodes() {
+                if tree.is_node_visible(pid)
+                    && tree.get_node(pid).is_some_and(|node: &SceneNode| {
+                        node.a11y_props_ref()
+                            .is_some_and(|a11y: &A11yProps| a11y.get_label() == "Image preview")
+                    })
+                {
+                    portal_id = pid;
+                    break;
+                }
+            }
+            let kids: Vec<NodeId> = tree.children_vec(portal_id);
+            let stage_id: NodeId = kids[0];
+            let chrome_id: NodeId = kids[1];
+            let preview_id: NodeId = tree.children_vec(stage_id)[0];
+            let chrome_kids: Vec<NodeId> = tree.children_vec(chrome_id);
+            let pill_id: NodeId = chrome_kids[0];
+            let cap_id: NodeId = chrome_kids[1];
+            let pill_kids: Vec<NodeId> = tree.children_vec(pill_id);
+            let zoom_in_id: NodeId = pill_kids[2];
+            (
+                portal_id,
+                tree.node_screen_bounds(preview_id).unwrap_or_default(),
+                tree.node_screen_bounds(chrome_id).unwrap_or_default(),
+                tree.node_screen_bounds(pill_id).unwrap_or_default(),
+                tree.node_screen_bounds(zoom_in_id).unwrap_or_default(),
+                tree.node_screen_bounds(cap_id).unwrap_or_default(),
+            )
+        },
+        (
+            NodeId::default(),
+            Rect::default(),
+            Rect::default(),
+            Rect::default(),
+            Rect::default(),
+            Rect::default(),
+        ),
+    );
+    assert!(lb_portal != NodeId::default());
+    assert!(preview_bounds.get_width() > 100.0);
+    fn read_rgb(frame_buf: &Framebuffer, px: u32, py: u32) -> [u8; 3] {
+        let stride: usize = (frame_buf.get_width() as usize) * 4;
+        let off: usize = (py as usize) * stride + (px as usize) * 4;
+        let data: &[u8] = frame_buf.get_pixels().as_slice();
+        [data[off], data[off + 1], data[off + 2]]
+    }
+    let probes: [(&str, u32, u32); 7] = [
+        ("scrim_tl", 30, 30),
+        ("scrim_tr", 930, 30),
+        ("scrim_mid_left", 24, 320),
+        ("scrim_mid_right", 936, 320),
+        (
+            "chrome_left",
+            40,
+            (chrome_bounds.get_y() + chrome_bounds.get_height() * 0.5) as u32,
+        ),
+        (
+            "chrome_right",
+            920,
+            (chrome_bounds.get_y() + chrome_bounds.get_height() * 0.5) as u32,
+        ),
+        (
+            "img_margin_corner",
+            (preview_bounds.get_x() + 2.0) as u32,
+            (preview_bounds.get_y() + 2.0) as u32,
+        ),
+    ];
+    let baseline: [[u8; 3]; 7] = {
+        let fb: &Framebuffer = app.get_renderer().framebuffer().unwrap();
+        let mut out: [[u8; 3]; 7] = [[0; 3]; 7];
+        for (idx, &(_, px, py)) in probes.iter().enumerate() {
+            out[idx] = read_rgb(fb, px, py);
+        }
+        out
+    };
+    let sweep: [(&str, f32, f32); 10] = [
+        ("scrim_tl", 30.0, 30.0),
+        (
+            "preview_img",
+            preview_bounds.get_x() + preview_bounds.get_width() * 0.5,
+            preview_bounds.get_y() + preview_bounds.get_height() * 0.5,
+        ),
+        ("scrim_tr", 930.0, 30.0),
+        (
+            "chrome_left",
+            40.0,
+            chrome_bounds.get_y() + chrome_bounds.get_height() * 0.5,
+        ),
+        (
+            "pill_left_pad",
+            pill_bounds.get_x() + 4.0,
+            pill_bounds.get_y() + pill_bounds.get_height() * 0.5,
+        ),
+        (
+            "zoom_in_btn",
+            zoom_in_bounds.get_x() + zoom_in_bounds.get_width() * 0.5,
+            zoom_in_bounds.get_y() + zoom_in_bounds.get_height() * 0.5,
+        ),
+        (
+            "pill_right_pad",
+            pill_bounds.right() - 4.0,
+            pill_bounds.get_y() + pill_bounds.get_height() * 0.5,
+        ),
+        (
+            "caption_box",
+            cap_bounds.get_x() + cap_bounds.get_width() * 0.5,
+            cap_bounds.get_y() + cap_bounds.get_height() * 0.5,
+        ),
+        ("scrim_mid_left", 24.0, 320.0),
+        ("scrim_mid_right", 936.0, 320.0),
+    ];
+    let zoom_in_px: (u32, u32) = (
+        (zoom_in_bounds.get_x() + 5.0) as u32,
+        (zoom_in_bounds.get_y() + zoom_in_bounds.get_height() * 0.5) as u32,
+    );
+    let baseline_zoom_btn: [u8; 3] = read_rgb(
+        app.get_renderer().framebuffer().unwrap(),
+        zoom_in_px.0,
+        zoom_in_px.1,
+    );
+    let mut max_drift: u8 = 0;
+    let mut drift_log: Vec<String> = Vec::new();
+    let mut saw_btn_highlight: bool = false;
+    let mut passive_skips: usize = 0;
+    for &(step_name, mx, my) in sweep.iter() {
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(mx, my)));
+        let frame_stats: FrameStats = app.step_frame().unwrap();
+        if step_name != "zoom_in_btn"
+            && step_name != "pill_right_pad"
+            && frame_stats.get_submit_outcome() == FrameSubmitOutcome::SkippedNoDamage
+        {
+            passive_skips += 1;
+        }
+        let fb: &Framebuffer = app.get_renderer().framebuffer().unwrap();
+        if step_name == "zoom_in_btn" {
+            let btn_cur: [u8; 3] = read_rgb(fb, zoom_in_px.0, zoom_in_px.1);
+            if btn_cur != baseline_zoom_btn {
+                saw_btn_highlight = true;
+            }
+        }
+        for (idx, &(probe_name, px, py)) in probes.iter().enumerate() {
+            let cur: [u8; 3] = read_rgb(fb, px, py);
+            let base: [u8; 3] = baseline[idx];
+            let channel_diff: u8 = cur[0]
+                .abs_diff(base[0])
+                .max(cur[1].abs_diff(base[1]))
+                .max(cur[2].abs_diff(base[2]));
+            if channel_diff > 0 {
+                max_drift = max_drift.max(channel_diff);
+                drift_log.push(format!(
+                    "step={step_name} probe={probe_name} base={base:?} cur={cur:?} diff={channel_diff}"
+                ));
+            }
+        }
+    }
+    assert!(saw_btn_highlight);
+    assert!(passive_skips >= 5);
+    let z_cx: f32 = zoom_in_bounds.get_x() + zoom_in_bounds.get_width() * 0.5;
+    let z_cy: f32 = zoom_in_bounds.get_y() + zoom_in_bounds.get_height() * 0.5;
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(z_cx, z_cy),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(z_cx, z_cy),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(z_cx, z_cy)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let zoom_label_after_click: String = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut texts: Vec<String> = Vec::new();
+            collect_scene_texts(tree, lb_portal, &mut texts);
+            texts
+                .into_iter()
+                .find(|entry: &String| entry.ends_with('%'))
+                .unwrap_or_default()
+        },
+        String::new(),
+    );
+    assert_eq!(zoom_label_after_click, "125%");
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(30.0, 30.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(30.0, 30.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(30.0, 30.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let dismissed: bool = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| !tree.is_node_visible(lb_portal), false);
+    assert!(dismissed);
+    clear_network_image_cache();
+    assert_eq!(
+        max_drift,
+        0,
+        "expected 0.00 pixel color drift on lightbox scrim/chrome/image-margin across pointer sweep, got max_drift={max_drift}:\n{}",
+        drift_log.join("\n")
+    );
+}

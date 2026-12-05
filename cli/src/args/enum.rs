@@ -190,6 +190,25 @@ pub enum ProjectTemplateArg {
     Docs,
 }
 
+/// Verification suite selector for `euv verify --suite`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize, ValueEnum)]
+pub enum VerifySuiteArg {
+    /// Run all four verification suites (UI, interaction, performance, visual + 3D).
+    #[default]
+    All,
+    /// Run UI consistency and 34-theme contrast checks only.
+    Ui,
+    /// Run interaction logic, scroll, WebView, portal, and 3D simulation checks only.
+    Interaction,
+    /// Run latency, TTFF, steady-state allocation, and idle settle checks only.
+    Perf,
+    /// Run HiDPI sharpness, contrast floor, 3D temporal anti-flicker, and SSIM/PSNR checks only.
+    Visual,
+    /// Run 3D boost, NPC traffic, and 3D temporal anti-flicker checks only.
+    #[value(name = "3d")]
+    ThreeD,
+}
+
 /// Shell type selector for `euv completions <shell>`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
 pub enum ShellKindArg {
@@ -1121,5 +1140,26 @@ pub enum Commands {
         /// Blender toolchain subcommand to run.
         #[command(subcommand)]
         action: BlenderAction,
+    },
+    /// Executes the deterministic EuvVerifyProtocol v1 QA suite (UI, interaction, perf, visual, 3D) against versioned baselines.
+    Verify {
+        /// Verification suite selector (`all`, `ui`, `interaction`, `perf`, `visual`, `3d`).
+        #[arg(long, value_enum, default_value_t = VerifySuiteArg::All)]
+        suite: VerifySuiteArg,
+        /// Optional path to a versioned `euv-verify-baseline/v1` JSON baseline file.
+        #[arg(long)]
+        baseline: Option<PathBuf>,
+        /// Optional live `DevAutomationBridge` HTTP base URL (e.g. `http://127.0.0.1:4174`).
+        #[arg(long)]
+        live_url: Option<String>,
+        /// Optional output file path where pretty `VerifyProtocolReportV1` JSON will be written.
+        #[arg(long)]
+        json_out: Option<PathBuf>,
+        /// Stop executing remaining suites immediately on the first suite failure.
+        #[arg(long, default_value_t = false)]
+        fail_fast: bool,
+        /// Emit raw `VerifyProtocolReportV1` JSON to stdout instead of the tabular summary.
+        #[arg(long, default_value_t = false)]
+        json: bool,
     },
 }

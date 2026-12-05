@@ -214,7 +214,8 @@ fn icon_brand_png_ico_and_icns_round_trip_and_headers() {
     );
     let bg_xml: String =
         fs::read_to_string(android_res.join("values/ic_launcher_background.xml")).unwrap();
-    assert!(bg_xml.contains("#09090B"));
+    assert!(bg_xml.contains("#FFFFFF"));
+    assert!(!bg_xml.contains("#09090B"));
     let ios_dir: PathBuf = temp_dir.join("ios");
     let ios_icons: Vec<PathBuf> = write_ios_bundle_icons(&ios_dir, None).unwrap();
     assert_eq!(ios_icons.len(), 5);
@@ -365,6 +366,23 @@ fn ai_schema_scanner_detects_v1_v2_and_passes_clean_artifacts() {
     assert_eq!(dirty_report.get_v2_matches(), 1);
     assert_eq!(dirty_report.get_total_matches(), 3);
     assert!(verify_no_ai_schema_leak(&dirty_path).is_err());
+    let extra_markers: [&[u8]; 6] = [
+        b"euv-verify-protocol",
+        b"euv-display-snapshot",
+        b"euv-event-trace",
+        b"euv-runtime-telemetry",
+        b"__euvAiProtocol",
+        b"euv_ai_protocol_dispatch",
+    ];
+    for (idx, marker) in extra_markers.iter().enumerate() {
+        let marker_path: PathBuf = temp_dir.join(format!("extra-{idx}.wasm"));
+        fs::write(&marker_path, marker).unwrap();
+        let report: AiSchemaScanReport = scan_file_for_ai_schema(&marker_path).unwrap();
+        assert_eq!(report.get_v1_matches(), 0);
+        assert_eq!(report.get_v2_matches(), 0);
+        assert_eq!(report.get_total_matches(), 1);
+        assert!(verify_no_ai_schema_leak(&marker_path).is_err());
+    }
     let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
 }
 
@@ -412,6 +430,10 @@ fn web_zero_js_packaging_preserves_css_preload_export_stripping_and_404_parity()
     let fallback_html: String = fs::read_to_string(temp_dir.join("404.html")).unwrap();
     assert_eq!(index_html, fallback_html);
     assert!(index_html.contains("rel=\"manifest\" href=\"./manifest.webmanifest\""));
+    assert!(
+        index_html
+            .contains("rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"./apple-touch-icon.png\"")
+    );
     assert!(index_html.contains("-webkit-tap-highlight-color:transparent"));
     assert!(index_html.contains("-webkit-touch-callout:none"));
     assert!(index_html.contains("user-select:none"));
@@ -578,5 +600,238 @@ fn custom_icon_override_and_zip_tar_gz_cross_tool_validity() {
     {
         assert!(py_out.status.success());
     }
+    let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
+}
+
+fn read_rgba_pixel(image: &RgbaImage, x: usize, y: usize) -> [u8; 4] {
+    let w: usize = image.get_width() as usize;
+    let off: usize = (y * w + x) * 4;
+    let px: &[u8] = image.get_pixels();
+    [px[off], px[off + 1], px[off + 2], px[off + 3]]
+}
+
+fn assert_luminous_white_outer_ring(image: &RgbaImage) {
+    let w: usize = image.get_width() as usize;
+    let h: usize = image.get_height() as usize;
+    let ring: usize = cmp::max(1, w / 10);
+    let mut y: usize = 0;
+    while y < h {
+        let mut x: usize = 0;
+        while x < w {
+            let in_x_ring: bool = x < ring || x >= w - ring;
+            let in_y_ring: bool = y < ring || y >= h - ring;
+            if in_x_ring || in_y_ring {
+                let px: [u8; 4] = read_rgba_pixel(image, x, y);
+                assert_eq!(px[3], 255);
+                assert!(px[0] >= 240 && px[1] >= 240 && px[2] >= 240);
+            }
+            x += 1;
+        }
+        y += 1;
+    }
+    let mut has_emblem_stroke: bool = false;
+    let start: usize = w / 4;
+    let end: usize = (w * 3) / 4;
+    let mut cy: usize = start;
+    while cy < end && !has_emblem_stroke {
+        let mut cx: usize = start;
+        while cx < end {
+            let px: [u8; 4] = read_rgba_pixel(image, cx, cy);
+            let min_ch: u8 = cmp::min(px[0], cmp::min(px[1], px[2]));
+            if min_ch < 180 {
+                has_emblem_stroke = true;
+                break;
+            }
+            cx += 1;
+        }
+        cy += 1;
+    }
+    assert!(has_emblem_stroke);
+}
+
+fn assert_transparent_corners(image: &RgbaImage) {
+    let w: usize = image.get_width() as usize;
+    let h: usize = image.get_height() as usize;
+    assert_eq!(read_rgba_pixel(image, 0, 0)[3], 0);
+    assert_eq!(read_rgba_pixel(image, w - 1, 0)[3], 0);
+    assert_eq!(read_rgba_pixel(image, 0, h - 1)[3], 0);
+    assert_eq!(read_rgba_pixel(image, w - 1, h - 1)[3], 0);
+}
+
+#[test]
+fn app_icons_use_luminous_studio_canvas_and_safe_zone_centering() {
+    let brand_png: Vec<u8> = default_brand_logo_png_bytes().unwrap();
+    let decoded: RgbaImage = decode_png_rgba(&brand_png).unwrap();
+    let cropped: RgbaImage = crop_icon_optical_bounds(&decoded);
+    assert!(cropped.get_width() >= 860 && cropped.get_width() <= 890);
+    assert!(cropped.get_height() >= 870 && cropped.get_height() <= 900);
+    let mut off_center_px: Vec<u8> = vec![0u8; 32 * 32 * 4];
+    let mut oy: usize = 2;
+    while oy < 10 {
+        let mut ox: usize = 18;
+        while ox < 26 {
+            let off: usize = (oy * 32 + ox) * 4;
+            off_center_px[off] = 30;
+            off_center_px[off + 1] = 80;
+            off_center_px[off + 2] = 220;
+            off_center_px[off + 3] = 255;
+            ox += 1;
+        }
+        oy += 1;
+    }
+    let off_center_img: RgbaImage = RgbaImage::new(32, 32, off_center_px);
+    let cropped_custom: RgbaImage = crop_icon_optical_bounds(&off_center_img);
+    assert_eq!(cropped_custom.get_width(), 8);
+    assert_eq!(cropped_custom.get_height(), 8);
+    let temp_dir: PathBuf = make_temp_test_dir("studio-icons");
+    let ios_dir: PathBuf = temp_dir.join("ios");
+    let _: Vec<PathBuf> = write_ios_bundle_icons(&ios_dir, None).unwrap();
+    for &(name, expected_dim) in IOS_BUNDLE_ICON_SPECS.iter() {
+        let raw_ios: Vec<u8> = fs::read(ios_dir.join(name)).unwrap();
+        assert_eq!(raw_ios[25], 2);
+        let ios_img: RgbaImage = decode_png_rgba(&raw_ios).unwrap();
+        assert_eq!(ios_img.get_width(), expected_dim);
+        assert_eq!(ios_img.get_height(), expected_dim);
+        assert_luminous_white_outer_ring(&ios_img);
+    }
+    let android_res: PathBuf = temp_dir.join("android_res");
+    let _: Vec<PathBuf> = write_android_mipmap_icons(&android_res, None).unwrap();
+    let bg_xml: String =
+        fs::read_to_string(android_res.join("values/ic_launcher_background.xml")).unwrap();
+    assert!(bg_xml.contains("#FFFFFF"));
+    assert!(!bg_xml.contains("#09090B"));
+    for &(density_dir, layer_dim) in ANDROID_ADAPTIVE_FOREGROUND_SPECS.iter() {
+        let fg_img: RgbaImage = decode_png_rgba(
+            &fs::read(
+                android_res
+                    .join(density_dir)
+                    .join("ic_launcher_foreground.png"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(fg_img.get_width(), layer_dim);
+        let center: f64 = f64::from(layer_dim) * 0.5;
+        let safe_radius: f64 = f64::from(layer_dim) * (33.0 / 108.0);
+        let dim_u: usize = layer_dim as usize;
+        let mut inside_opaque: usize = 0;
+        let mut y: usize = 0;
+        while y < dim_u {
+            let dy: f64 = (y as f64) + 0.5 - center;
+            let mut x: usize = 0;
+            while x < dim_u {
+                let dx: f64 = (x as f64) + 0.5 - center;
+                let px: [u8; 4] = read_rgba_pixel(&fg_img, x, y);
+                if dx.hypot(dy) > safe_radius {
+                    assert_eq!(px[3], 0);
+                } else if px[3] > 200 {
+                    inside_opaque += 1;
+                }
+                x += 1;
+            }
+            y += 1;
+        }
+        assert!(inside_opaque > 0);
+    }
+    for &(density_dir, dim) in ANDROID_MIPMAP_SPECS.iter() {
+        let round_img: RgbaImage = decode_png_rgba(
+            &fs::read(android_res.join(density_dir).join("ic_launcher_round.png")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(round_img.get_width(), dim);
+        assert_transparent_corners(&round_img);
+        let dim_u: usize = dim as usize;
+        let inset_probe: usize = cmp::max(2, (dim_u * 8) / 100);
+        let top_disc: [u8; 4] = read_rgba_pixel(&round_img, dim_u / 2, inset_probe);
+        assert_eq!(top_disc[3], 255);
+        assert!(top_disc[0] >= 240 && top_disc[1] >= 240 && top_disc[2] >= 240);
+        let legacy_img: RgbaImage = decode_png_rgba(
+            &fs::read(android_res.join(density_dir).join("ic_launcher.png")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(legacy_img.get_width(), dim);
+        assert_luminous_white_outer_ring(&legacy_img);
+    }
+    let icns_bytes: Vec<u8> = encode_icns_from_rgba(&decoded);
+    let mut cursor: usize = 8;
+    while cursor < icns_bytes.len() {
+        let chunk_len: usize = u32::from_be_bytes([
+            icns_bytes[cursor + 4],
+            icns_bytes[cursor + 5],
+            icns_bytes[cursor + 6],
+            icns_bytes[cursor + 7],
+        ]) as usize;
+        let chunk_img: RgbaImage =
+            decode_png_rgba(&icns_bytes[cursor + 8..cursor + chunk_len]).unwrap();
+        assert_transparent_corners(&chunk_img);
+        let dim_u: usize = chunk_img.get_width() as usize;
+        let tile_y: usize = cmp::max(2, (dim_u * 14) / 100);
+        let tile_px: [u8; 4] = read_rgba_pixel(&chunk_img, dim_u / 2, tile_y);
+        assert_eq!(tile_px[3], 255);
+        assert!(tile_px[0] >= 235 && tile_px[1] >= 235 && tile_px[2] >= 235);
+        cursor += chunk_len;
+    }
+    let ico_bytes: Vec<u8> = encode_ico_from_rgba(&decoded);
+    let mut frame_idx: usize = 0;
+    while frame_idx < ICO_ICON_SIZES.len() {
+        let dir_off: usize = 6 + frame_idx * 16;
+        let frame_len: usize = u32::from_le_bytes([
+            ico_bytes[dir_off + 8],
+            ico_bytes[dir_off + 9],
+            ico_bytes[dir_off + 10],
+            ico_bytes[dir_off + 11],
+        ]) as usize;
+        let frame_off: usize = u32::from_le_bytes([
+            ico_bytes[dir_off + 12],
+            ico_bytes[dir_off + 13],
+            ico_bytes[dir_off + 14],
+            ico_bytes[dir_off + 15],
+        ]) as usize;
+        let frame_img: RgbaImage =
+            decode_png_rgba(&ico_bytes[frame_off..frame_off + frame_len]).unwrap();
+        assert_transparent_corners(&frame_img);
+        let dim_u: usize = frame_img.get_width() as usize;
+        let badge_y: usize = cmp::max(1, (dim_u * 10) / 100);
+        let badge_px: [u8; 4] = read_rgba_pixel(&frame_img, dim_u / 2, badge_y);
+        assert_eq!(badge_px[3], 255);
+        assert!(badge_px[0] >= 235 && badge_px[1] >= 235 && badge_px[2] >= 235);
+        frame_idx += 1;
+    }
+    let linux_dir: PathBuf = temp_dir.join("linux");
+    let _: Vec<PathBuf> = write_linux_desktop_icons(&linux_dir, None).unwrap();
+    let linux_256: RgbaImage =
+        decode_png_rgba(&fs::read(linux_dir.join("euv-256.png")).unwrap()).unwrap();
+    assert_transparent_corners(&linux_256);
+    let linux_badge: [u8; 4] = read_rgba_pixel(&linux_256, 128, 24);
+    assert_eq!(linux_badge[3], 255);
+    assert!(linux_badge[0] >= 235 && linux_badge[1] >= 235 && linux_badge[2] >= 235);
+    let web_dir: PathBuf = temp_dir.join("web");
+    let _: Vec<PathBuf> = write_web_icons(&web_dir, None).unwrap();
+    let favicon_img: RgbaImage =
+        decode_png_rgba(&fs::read(web_dir.join("favicon.png")).unwrap()).unwrap();
+    assert_transparent_corners(&favicon_img);
+    let favicon_badge: [u8; 4] = read_rgba_pixel(&favicon_img, 32, 6);
+    assert_eq!(favicon_badge[3], 255);
+    assert!(favicon_badge[0] >= 235 && favicon_badge[1] >= 235 && favicon_badge[2] >= 235);
+    for opaque_name in [
+        "apple-touch-icon.png",
+        "icon-180.png",
+        "icon-192.png",
+        "icon-512.png",
+    ] {
+        let raw_web: Vec<u8> = fs::read(web_dir.join(opaque_name)).unwrap();
+        assert_eq!(raw_web[25], 2);
+        let web_img: RgbaImage = decode_png_rgba(&raw_web).unwrap();
+        assert_luminous_white_outer_ring(&web_img);
+    }
+    let default_uri: String = resolve_icon_data_uri(None).unwrap();
+    let uri_payload: &str = default_uri.strip_prefix(PNG_DATA_URI_PREFIX).unwrap();
+    let uri_img: RgbaImage = decode_png_rgba(&decode_base64(uri_payload).unwrap()).unwrap();
+    assert_eq!(uri_img.get_width(), 192);
+    assert_eq!(uri_img.get_height(), 192);
+    assert_transparent_corners(&uri_img);
+    let uri_badge: [u8; 4] = read_rgba_pixel(&uri_img, 96, 20);
+    assert_eq!(uri_badge[3], 255);
+    assert!(uri_badge[0] >= 235 && uri_badge[1] >= 235 && uri_badge[2] >= 235);
     let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
 }

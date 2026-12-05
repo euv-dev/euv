@@ -38,6 +38,7 @@ theme-antdesign = ["euv-ui/theme-antdesign"]
 theme-bootstrap = ["euv-ui/theme-bootstrap"]
 theme-cupertino = ["euv-ui/theme-cupertino"]
 theme-monochrome = ["euv-ui/theme-monochrome"]
+devtools = ["euv/devtools", "euv-automation/devtools"]
 
 [dependencies]
 euv = { workspace = true }

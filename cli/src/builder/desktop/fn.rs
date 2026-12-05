@@ -93,27 +93,38 @@ pub fn build_desktop_client(config: &DesktopBuildConfig) -> io::Result<DesktopBu
     };
     let bundle_cli: bool =
         config.get_include_cli() && meta.has_cli_member && meta.package_name != DESKTOP_CLI_PACKAGE;
-    let mut cargo_args: Vec<String> = vec![DESKTOP_ARG_BUILD.to_string()];
+    let mut app_cargo_args: Vec<String> = vec![DESKTOP_ARG_BUILD.to_string()];
     if config.get_release() {
-        cargo_args.push(DESKTOP_ARG_RELEASE.to_string());
+        app_cargo_args.push(DESKTOP_ARG_RELEASE.to_string());
     }
     if let Some(triple) = config.try_get_target_triple() {
-        cargo_args.push(DESKTOP_ARG_TARGET.to_string());
-        cargo_args.push(triple.clone());
+        app_cargo_args.push(DESKTOP_ARG_TARGET.to_string());
+        app_cargo_args.push(triple.clone());
     }
-    cargo_args.push(DESKTOP_ARG_PACKAGE.to_string());
-    cargo_args.push(meta.package_name.clone());
-    if bundle_cli {
-        cargo_args.push(DESKTOP_ARG_PACKAGE.to_string());
-        cargo_args.push(DESKTOP_CLI_PACKAGE.to_string());
-    }
+    app_cargo_args.push(DESKTOP_ARG_PACKAGE.to_string());
+    app_cargo_args.push(meta.package_name.clone());
     if !config.get_features().is_empty() {
-        cargo_args.push(DESKTOP_ARG_FEATURES.to_string());
-        cargo_args.push(config.get_features().join(","));
+        app_cargo_args.push(DESKTOP_ARG_FEATURES.to_string());
+        app_cargo_args.push(config.get_features().join(","));
     }
-    let mut build_cmd: Command = Command::new(DESKTOP_BIN_CARGO);
-    let _: &mut Command = build_cmd.current_dir(repo_root).args(&cargo_args);
-    run_desktop_command(&mut build_cmd)?;
+    let mut app_build_cmd: Command = Command::new(DESKTOP_BIN_CARGO);
+    let _: &mut Command = app_build_cmd.current_dir(repo_root).args(&app_cargo_args);
+    run_desktop_command(&mut app_build_cmd)?;
+    if bundle_cli {
+        let mut cli_cargo_args: Vec<String> = vec![DESKTOP_ARG_BUILD.to_string()];
+        if config.get_release() {
+            cli_cargo_args.push(DESKTOP_ARG_RELEASE.to_string());
+        }
+        if let Some(triple) = config.try_get_target_triple() {
+            cli_cargo_args.push(DESKTOP_ARG_TARGET.to_string());
+            cli_cargo_args.push(triple.clone());
+        }
+        cli_cargo_args.push(DESKTOP_ARG_PACKAGE.to_string());
+        cli_cargo_args.push(DESKTOP_CLI_PACKAGE.to_string());
+        let mut cli_build_cmd: Command = Command::new(DESKTOP_BIN_CARGO);
+        let _: &mut Command = cli_build_cmd.current_dir(repo_root).args(&cli_cargo_args);
+        run_desktop_command(&mut cli_build_cmd)?;
+    }
     let profile_dir: &str = if config.get_release() {
         DESKTOP_PROFILE_RELEASE
     } else {

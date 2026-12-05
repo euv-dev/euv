@@ -488,6 +488,11 @@ pub(crate) fn surface_detail_to_u8(mode: SurfaceDetailMode) -> u8 {
         SurfaceDetailMode::ArchitecturalFacade => 1,
         SurfaceDetailMode::RoadSurface => 2,
         SurfaceDetailMode::OceanWater => 3,
+        SurfaceDetailMode::MasonryBrick => 4,
+        SurfaceDetailMode::StoneCobble => 5,
+        SurfaceDetailMode::OrganicFoliage => 6,
+        SurfaceDetailMode::VolumetricCloud => 7,
+        SurfaceDetailMode::RiverWater => 8,
     }
 }
 
@@ -506,6 +511,11 @@ pub(crate) fn u8_to_surface_detail(tag: u8) -> SurfaceDetailMode {
         1 => SurfaceDetailMode::ArchitecturalFacade,
         2 => SurfaceDetailMode::RoadSurface,
         3 => SurfaceDetailMode::OceanWater,
+        4 => SurfaceDetailMode::MasonryBrick,
+        5 => SurfaceDetailMode::StoneCobble,
+        6 => SurfaceDetailMode::OrganicFoliage,
+        7 => SurfaceDetailMode::VolumetricCloud,
+        8 => SurfaceDetailMode::RiverWater,
         _ => SurfaceDetailMode::None,
     }
 }

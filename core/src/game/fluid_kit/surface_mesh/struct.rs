@@ -109,3 +109,11 @@ pub struct LiquidSurfaceMesher {
     /// Reusable scalar-field, edge-welding, and 2D raster scratch buffers.
     pub(crate) scratch: LiquidMesherScratch,
 }
+
+/// Disjoint row-range mutable pointer wrapper for parallel 2D metaball RGBA8 shading on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+pub(crate) struct LiquidRgbaMutView {
+    /// Base raw pointer to destination RGBA8 bytes.
+    pub(crate) ptr: *mut u8,
+}

@@ -436,6 +436,32 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
             }
         }
         Commands::Blender { action } => execute_blender_action(action),
+        Commands::Verify {
+            suite,
+            baseline,
+            live_url,
+            json_out,
+            fail_fast,
+            json,
+        } => {
+            let suite_filter: VerifySuiteFilter = match suite {
+                VerifySuiteArg::All => VerifySuiteFilter::All,
+                VerifySuiteArg::Ui => VerifySuiteFilter::Ui,
+                VerifySuiteArg::Interaction => VerifySuiteFilter::Interaction,
+                VerifySuiteArg::Perf => VerifySuiteFilter::Perf,
+                VerifySuiteArg::Visual => VerifySuiteFilter::Visual,
+                VerifySuiteArg::ThreeD => VerifySuiteFilter::ThreeD,
+            };
+            let opts: VerifyCliOptions = VerifyCliOptions::new(
+                suite_filter,
+                baseline.clone(),
+                live_url.clone(),
+                json_out.clone(),
+                *fail_fast,
+                *json,
+            );
+            execute_verify_command(&opts)
+        }
     }
 }
 

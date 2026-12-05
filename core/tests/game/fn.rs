@@ -4279,12 +4279,22 @@ fn game_engine3d_zero_static_prop_overlap_and_solid_prop_colliders() {
     for (obj_idx, obj) in objects.iter().enumerate() {
         let name: &str = obj.get_name().as_str();
         let is_surface: bool = name == "city_ground" || name == CITY_OCEAN_MESH_NAME;
-        let is_surface_or_stud: bool = is_surface || name.starts_with("stripe_");
+        let is_attached_dynamic_fx: bool = name.starts_with("player_wheel_")
+            || name.starts_with("npc_wheel_")
+            || name.starts_with("exhaust_flame_");
+        let is_surface_or_stud: bool =
+            is_surface || name.starts_with("stripe_") || is_attached_dynamic_fx;
         if is_surface_or_stud {
             assert!(
                 !obj.get_solid_collider(),
-                "non-blocking surface `{name}` must not have solid_collider"
+                "non-blocking surface or attached fx `{name}` must not have solid_collider"
             );
+            if is_attached_dynamic_fx {
+                assert!(
+                    obj.get_is_dynamic(),
+                    "attached visual sub-object `{name}` must be dynamic"
+                );
+            }
         } else {
             assert!(
                 obj.get_solid_collider(),
@@ -4399,4 +4409,1412 @@ fn game_engine3d_player_car_collides_with_lamp_poles_arch_pillars_palms_and_skyl
             target_pos_x + 1.5
         );
     }
+}
+
+fn assert_sculpted_vehicle_mesh_invariants(
+    mesh: &Mesh3D,
+    label: &str,
+    min_tris: usize,
+    max_tris: usize,
+) {
+    assert!(mesh.get_is_closed(), "{label} must be marked closed");
+    let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
+    let tris: &[[u32; 3]] = mesh.get_indices().as_slice();
+    let tri_mats: &[u16] = mesh.get_tri_materials().as_slice();
+    assert!(
+        tris.len() >= min_tris && tris.len() <= max_tris,
+        "{label} triangle count {} outside budget [{min_tris}, {max_tris}]",
+        tris.len()
+    );
+    assert_eq!(
+        tri_mats.len(),
+        tris.len(),
+        "{label} tri_materials length must match triangle count"
+    );
+    assert!(
+        mesh.get_sub_materials().len() >= 8,
+        "{label} must define rich multi-material PBR sub-materials"
+    );
+    for (v_idx, vert) in verts.iter().enumerate() {
+        let p: Vec3 = vert.get_position();
+        let n: Vec3 = vert.get_normal();
+        let uv: [f32; 2] = vert.get_uv0();
+        assert!(
+            p.get_x().is_finite() && p.get_y().is_finite() && p.get_z().is_finite(),
+            "{label} vertex {v_idx} position must be finite"
+        );
+        assert!(
+            n.get_x().is_finite() && n.get_y().is_finite() && n.get_z().is_finite(),
+            "{label} vertex {v_idx} normal must be finite"
+        );
+        let n_len: f32 = n.length();
+        assert!(
+            (0.98..=1.02).contains(&n_len),
+            "{label} vertex {v_idx} normal length {n_len} must be unit"
+        );
+        assert!(
+            uv[0].is_finite()
+                && uv[1].is_finite()
+                && (0.0..=1.0).contains(&uv[0])
+                && (0.0..=1.0).contains(&uv[1]),
+            "{label} vertex {v_idx} UV [{}, {}] must stay within [0, 1]",
+            uv[0],
+            uv[1]
+        );
+    }
+    let mut smooth_tris: usize = 0;
+    let mut aligned_tris: usize = 0;
+    for (t_idx, tri) in tris.iter().enumerate() {
+        let i0: usize = tri[0] as usize;
+        let i1: usize = tri[1] as usize;
+        let i2: usize = tri[2] as usize;
+        assert!(
+            i0 < verts.len() && i1 < verts.len() && i2 < verts.len(),
+            "{label} triangle {t_idx} index out of bounds"
+        );
+        assert!(
+            i0 != i1 && i1 != i2 && i2 != i0,
+            "{label} triangle {t_idx} has duplicate vertex indices"
+        );
+        let p0: Vec3 = verts[i0].get_position();
+        let p1: Vec3 = verts[i1].get_position();
+        let p2: Vec3 = verts[i2].get_position();
+        let cross: Vec3 = p1.sub(p0).cross(p2.sub(p0));
+        assert!(
+            cross.length_sq() > 1.0e-12,
+            "{label} triangle {t_idx} is degenerate (area_sq={})",
+            cross.length_sq()
+        );
+        let face_n: Vec3 = cross.normalize();
+        let n0: Vec3 = verts[i0].get_normal();
+        let n1: Vec3 = verts[i1].get_normal();
+        let n2: Vec3 = verts[i2].get_normal();
+        let avg_n: Vec3 = n0.add(n1).add(n2);
+        if avg_n.length_sq() > 1.0e-8 && face_n.dot(avg_n.normalize()) > 0.0 {
+            aligned_tris += 1;
+        }
+        if n0.dot(n1) < 0.9999 || n1.dot(n2) < 0.9999 || n2.dot(n0) < 0.9999 {
+            smooth_tris += 1;
+        }
+    }
+    let smooth_ratio: f32 = (smooth_tris as f32) / (tris.len() as f32);
+    let align_ratio: f32 = (aligned_tris as f32) / (tris.len() as f32);
+    let bounds: AxisAlignedBox3D = mesh.get_bounds();
+    println!(
+        "[vehicle_metrics] {label}: verts={} tris={} smooth={:.1}% outward={:.1}% size=({:.2}x{:.2}x{:.2}) min_y={:.4}",
+        verts.len(),
+        tris.len(),
+        smooth_ratio * 100.0,
+        align_ratio * 100.0,
+        bounds.get_max().get_x() - bounds.get_min().get_x(),
+        bounds.get_max().get_y() - bounds.get_min().get_y(),
+        bounds.get_max().get_z() - bounds.get_min().get_z(),
+        bounds.get_min().get_y(),
+    );
+    assert!(
+        smooth_ratio >= 0.70,
+        "{label} must use smooth curved vertex normals, got ratio {smooth_ratio:.3}"
+    );
+    assert!(
+        align_ratio >= 0.99,
+        "{label} outward CCW normal alignment ratio {align_ratio:.4} must be >= 0.99"
+    );
+    assert!(
+        bounds.get_min().get_y().abs() <= 0.02,
+        "{label} tires must rest cleanly on y=0, got min_y={}",
+        bounds.get_min().get_y()
+    );
+}
+
+#[test]
+fn game3d_continuous_shift_boost_ten_seconds_zero_cutoff_zero_stutter() {
+    let actions: ActionMap = ActionMap::default();
+    let mut world: World3D = World3D::default();
+    let ground_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::ground_plane(
+        "boost_test_ground",
+        2_400.0,
+        2_400.0,
+        8,
+        PbrMaterial::default(),
+    )));
+    let _: usize = world.spawn_object(
+        "boost_ground",
+        ground_mesh,
+        Transform3D::new(Vec3::new(0.0, 0.0, -500.0), 0.0, Vec3::splat(1.0)),
+        PbrMaterial::default(),
+        false,
+    );
+    let car_mesh: usize = world.register_mesh(MeshLodChain::single_level(Mesh3D::aventador_svj(
+        "boost_test_car_mesh",
+        PbrMaterial::default(),
+    )));
+    let car_idx: usize = world.spawn_object(
+        "player_gt_car",
+        car_mesh,
+        Transform3D::new(Vec3::new(0.0, 0.0, 400.0), 0.0, Vec3::splat(1.1)),
+        PbrMaterial::default(),
+        true,
+    );
+    let _: bool = world.set_object_dynamic(car_idx, true);
+    world.set_player_vehicle_index(Some(car_idx));
+    let mut boost_input: InputState = InputState::new();
+    boost_input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(
+            KeyCode::Character('w'),
+            Modifiers::new(true, false, false, false),
+            false,
+        ),
+    ));
+    let mut dropout_ticks: usize = 0;
+    let mut min_cruise_speed: f32 = f32::INFINITY;
+    let mut max_speed_drop: f32 = 0.0;
+    let mut prev_speed: f32 = 0.0;
+    let mut min_charge: f32 = 1.0;
+    for tick in 0..600_usize {
+        world.step_simulation(1.0 / 60.0, &boost_input, &actions);
+        let speed: f32 = world.player_speed_mps();
+        if !world.player_boost_active() {
+            dropout_ticks += 1;
+        }
+        min_charge = min_charge.min(world.player_boost_charge());
+        if tick >= 180 {
+            min_cruise_speed = min_cruise_speed.min(speed);
+            if prev_speed > speed {
+                max_speed_drop = max_speed_drop.max(prev_speed - speed);
+            }
+        }
+        prev_speed = speed;
+    }
+    assert_eq!(
+        dropout_ticks, 0,
+        "holding Shift for 10s must have ZERO boost cutoffs"
+    );
+    assert!(
+        min_cruise_speed >= 47.5,
+        "sustained boost speed must hold >= 47.5 m/s across 10s (min={min_cruise_speed:.2})"
+    );
+    assert!(
+        max_speed_drop < 0.05,
+        "continuous Shift boost must have zero stutter speed drops (max_drop={max_speed_drop:.4})"
+    );
+    assert!(
+        min_charge >= 0.80,
+        "continuous Shift boost gauge must stay smoothly high >= 0.80 (min={min_charge:.3})"
+    );
+    assert!(world.player_boost_spool() > 0.95);
+    let mut normal_w: InputState = InputState::new();
+    normal_w.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let mut release_max_step_drop: f32 = 0.0;
+    let mut last_v: f32 = world.player_speed_mps();
+    for _ in 0..180_usize {
+        world.step_simulation(1.0 / 60.0, &normal_w, &actions);
+        let cur_v: f32 = world.player_speed_mps();
+        if last_v > cur_v {
+            release_max_step_drop = release_max_step_drop.max(last_v - cur_v);
+        }
+        last_v = cur_v;
+    }
+    assert!(
+        release_max_step_drop < 0.35,
+        "releasing Shift must decelerate smoothly via natural aero drag (max_step_drop={release_max_step_drop:.3})"
+    );
+    assert!(
+        (31.5..46.0).contains(&last_v),
+        "releasing Shift with W held must glide smoothly toward normal top speed (got {last_v:.2})"
+    );
+}
+
+#[test]
+fn game_engine3d_sculpted_supercars_and_npc_fleet_geometry_and_smooth_normals() {
+    let lambo: Mesh3D = Mesh3D::lamborghini_revuelto(
+        "sculpt_lambo",
+        World3D::hero_vehicle_material(HeroVehicleStyle::AventadorV12),
+    );
+    let mustang: Mesh3D = Mesh3D::mustang_s650(
+        "sculpt_mustang",
+        World3D::hero_vehicle_material(HeroVehicleStyle::ShelbyCobra),
+    );
+    let sedan: Mesh3D = Mesh3D::npc_sedan(
+        "sculpt_sedan",
+        PbrMaterial::pbr(Color::hex(0x38BDF8), 0.72, 0.14, 0.56),
+    );
+    let coupe: Mesh3D = Mesh3D::npc_coupe(
+        "sculpt_coupe",
+        PbrMaterial::pbr(Color::hex(0x22C55E), 0.72, 0.14, 0.56),
+    );
+    let suv: Mesh3D = Mesh3D::npc_suv(
+        "sculpt_suv",
+        PbrMaterial::pbr(Color::hex(0xF59E0B), 0.65, 0.18, 0.48),
+    );
+    assert_sculpted_vehicle_mesh_invariants(&lambo, "lamborghini_revuelto", 2500, 4500);
+    assert_sculpted_vehicle_mesh_invariants(&mustang, "mustang_s650", 2500, 4500);
+    assert_sculpted_vehicle_mesh_invariants(&sedan, "npc_sedan", 1000, 1800);
+    assert_sculpted_vehicle_mesh_invariants(&coupe, "npc_coupe", 1000, 1800);
+    assert_sculpted_vehicle_mesh_invariants(&suv, "npc_suv", 1000, 1800);
+    assert_ne!(lambo.get_indices().len(), mustang.get_indices().len());
+    let lb: AxisAlignedBox3D = lambo.get_bounds();
+    let mb: AxisAlignedBox3D = mustang.get_bounds();
+    let sb: AxisAlignedBox3D = sedan.get_bounds();
+    let cb: AxisAlignedBox3D = coupe.get_bounds();
+    let ub: AxisAlignedBox3D = suv.get_bounds();
+    let lambo_len: f32 = lb.get_max().get_z() - lb.get_min().get_z();
+    let lambo_wid: f32 = lb.get_max().get_x() - lb.get_min().get_x();
+    let lambo_hgt: f32 = lb.get_max().get_y() - lb.get_min().get_y();
+    let mustang_len: f32 = mb.get_max().get_z() - mb.get_min().get_z();
+    let mustang_wid: f32 = mb.get_max().get_x() - mb.get_min().get_x();
+    let mustang_hgt: f32 = mb.get_max().get_y() - mb.get_min().get_y();
+    assert!((4.80..=5.10).contains(&lambo_len), "lambo_len={lambo_len}");
+    assert!((1.96..=2.24).contains(&lambo_wid), "lambo_wid={lambo_wid}");
+    assert!((1.12..=1.26).contains(&lambo_hgt), "lambo_hgt={lambo_hgt}");
+    assert!(
+        (4.68..=4.96).contains(&mustang_len),
+        "mustang_len={mustang_len}"
+    );
+    assert!(
+        (1.82..=2.16).contains(&mustang_wid),
+        "mustang_wid={mustang_wid}"
+    );
+    assert!(
+        (1.33..=1.46).contains(&mustang_hgt),
+        "mustang_hgt={mustang_hgt}"
+    );
+    assert!(
+        mustang_hgt > lambo_hgt + 0.12,
+        "mustang fastback height ({mustang_hgt}) must exceed low-slung lamborghini wedge ({lambo_hgt})"
+    );
+    assert!(
+        ub.get_max().get_y() > sb.get_max().get_y() + 0.20,
+        "npc SUV must be taller than npc sedan"
+    );
+    assert!(
+        sb.get_max().get_y() > cb.get_max().get_y() + 0.08,
+        "npc sedan must be taller than npc coupe"
+    );
+    let mut lambo_nose_max_y: f32 = 0.0;
+    for vert in lambo.get_vertices().iter() {
+        let p: Vec3 = vert.get_position();
+        if p.get_z() < -2.15 && p.get_y() > lambo_nose_max_y {
+            lambo_nose_max_y = p.get_y();
+        }
+    }
+    assert!(
+        lambo_nose_max_y > 0.25 && lambo_nose_max_y < 0.65,
+        "lamborghini pointed nose height ({lambo_nose_max_y}) must stay low aerodynamic wedge"
+    );
+    let dispatched: Mesh3D =
+        build_sculpted_vehicle(SculptedVehicleKind::MustangS650, "", PbrMaterial::default());
+    assert_eq!(dispatched.get_indices().len(), mustang.get_indices().len());
+}
+
+#[test]
+fn game_engine3d_sculpted_supercars_exhaust_tips_and_wheel_clearance() {
+    let lambo: Mesh3D = Mesh3D::aventador_svj(
+        "exhaust_lambo",
+        World3D::hero_vehicle_material(HeroVehicleStyle::AventadorV12),
+    );
+    let mustang: Mesh3D = Mesh3D::shelby_cobra(
+        "exhaust_mustang",
+        World3D::hero_vehicle_material(HeroVehicleStyle::ShelbyCobra),
+    );
+    let lambo_tips: [Vec3; 2] = lamborghini_exhaust_tips_local();
+    assert!((lambo_tips[0].get_x() + 0.20).abs() < 0.005);
+    assert!((lambo_tips[1].get_x() - 0.20).abs() < 0.005);
+    assert!((lambo_tips[0].get_y() - 0.56).abs() < 0.005);
+    assert!((lambo_tips[0].get_z() - 2.44).abs() < 0.005);
+    for tip in lambo_tips.into_iter() {
+        let nearest_sq: f32 = lambo
+            .get_vertices()
+            .iter()
+            .map(|v: &Vertex3D| v.get_position().sub(tip).length_sq())
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            nearest_sq.sqrt() <= 0.11,
+            "lamborghini mesh must contain sculpted exhaust geometry at {tip:?} (nearest={})",
+            nearest_sq.sqrt()
+        );
+    }
+    let mustang_tips: [Vec3; 4] = mustang_s650_exhaust_tips_local();
+    let expected_x: [f32; 4] = [-0.64, -0.46, 0.46, 0.64];
+    for (idx, tip) in mustang_tips.into_iter().enumerate() {
+        assert!((tip.get_x() - expected_x[idx]).abs() < 0.005);
+        assert!((tip.get_y() - 0.31).abs() < 0.005);
+        assert!((tip.get_z() - 2.42).abs() < 0.005);
+        let nearest_sq: f32 = mustang
+            .get_vertices()
+            .iter()
+            .map(|v: &Vertex3D| v.get_position().sub(tip).length_sq())
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            nearest_sq.sqrt() <= 0.08,
+            "mustang mesh must contain sculpted quad exhaust geometry at {tip:?} (nearest={})",
+            nearest_sq.sqrt()
+        );
+    }
+    for (label, mesh, front_z, rear_z, tire_r) in [
+        ("lambo", &lambo, -1.39_f32, 1.39_f32, 0.35_f32),
+        ("mustang", &mustang, -1.36_f32, 1.36_f32, 0.355_f32),
+    ] {
+        let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
+        let mut tire_min_y: f32 = f32::INFINITY;
+        let mut body_clipped_tire: usize = 0;
+        for (tri_idx, tri) in mesh.get_indices().iter().enumerate() {
+            let slot: u16 = mesh.get_tri_materials()[tri_idx];
+            if slot == 2 {
+                for &vi in tri.iter() {
+                    let y: f32 = verts[vi as usize].get_position().get_y();
+                    if y < tire_min_y {
+                        tire_min_y = y;
+                    }
+                }
+            } else if slot == 0 {
+                let c: Vec3 = verts[tri[0] as usize]
+                    .get_position()
+                    .add(verts[tri[1] as usize].get_position())
+                    .add(verts[tri[2] as usize].get_position())
+                    .scale(1.0 / 3.0);
+                for axle_z in [front_z, rear_z] {
+                    let dz: f32 = c.get_z() - axle_z;
+                    let dy: f32 = c.get_y() - tire_r;
+                    let rad_dist: f32 = (dz * dz + dy * dy).sqrt();
+                    if c.get_x().abs() > 0.72 && rad_dist < tire_r * 0.88 {
+                        body_clipped_tire += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            tire_min_y.abs() <= 0.015,
+            "{label} tire tread must contact y=0 cleanly (tire_min_y={tire_min_y})"
+        );
+        assert_eq!(
+            body_clipped_tire, 0,
+            "{label} painted body shell clipped inside carved wheel wells ({body_clipped_tire} tris)"
+        );
+    }
+}
+
+#[test]
+fn game_engine3d_wheelless_chassis_standalone_wheels_and_wheel_layouts() {
+    let paint: PbrMaterial = World3D::hero_vehicle_material(HeroVehicleStyle::AventadorV12);
+    let cases: [(&str, Mesh3D, Mesh3D, VehicleWheelLayout3D); 5] = [
+        (
+            "lamborghini",
+            build_lamborghini_chassis_mesh("lambo_chassis", paint),
+            build_lamborghini_wheel_mesh("lambo_wheel"),
+            lamborghini_wheel_layout(),
+        ),
+        (
+            "mustang_s650",
+            build_mustang_s650_chassis_mesh("mustang_chassis", paint),
+            build_mustang_s650_wheel_mesh("mustang_wheel"),
+            mustang_s650_wheel_layout(),
+        ),
+        (
+            "npc_sedan",
+            build_npc_chassis_mesh(SculptedVehicleKind::NpcSedan, "sedan_chassis", paint),
+            build_npc_wheel_mesh(SculptedVehicleKind::NpcSedan, "sedan_wheel"),
+            npc_wheel_layout(SculptedVehicleKind::NpcSedan),
+        ),
+        (
+            "npc_coupe",
+            build_npc_chassis_mesh(SculptedVehicleKind::NpcCoupe, "coupe_chassis", paint),
+            build_npc_wheel_mesh(SculptedVehicleKind::NpcCoupe, "coupe_wheel"),
+            npc_wheel_layout(SculptedVehicleKind::NpcCoupe),
+        ),
+        (
+            "npc_suv",
+            build_npc_chassis_mesh(SculptedVehicleKind::NpcSuv, "suv_chassis", paint),
+            build_npc_wheel_mesh(SculptedVehicleKind::NpcSuv, "suv_wheel"),
+            npc_wheel_layout(SculptedVehicleKind::NpcSuv),
+        ),
+    ];
+    for (label, chassis, wheel, layout) in cases.iter() {
+        assert!(chassis.get_is_closed(), "{label} chassis must be closed");
+        assert!(wheel.get_is_closed(), "{label} wheel must be closed");
+        let tire_tris_on_chassis: usize = chassis
+            .get_tri_materials()
+            .iter()
+            .filter(|slot: &&u16| **slot == 2)
+            .count();
+        assert_eq!(
+            tire_tris_on_chassis, 0,
+            "{label} wheel-less chassis must contain zero baked tire triangles"
+        );
+        let r: f32 = layout.get_wheel_radius_m();
+        assert!(r > 0.25 && r < 0.50, "{label} wheel radius {r} invalid");
+        for hub in [
+            layout.get_front_left(),
+            layout.get_front_right(),
+            layout.get_rear_left(),
+            layout.get_rear_right(),
+        ] {
+            assert!(
+                (hub.get_y() - r).abs() < 0.002,
+                "{label} hub Y ({}) must match wheel_radius_m ({r})",
+                hub.get_y()
+            );
+        }
+        assert!(layout.get_front_left().get_x() < 0.0 && layout.get_front_left().get_z() < 0.0);
+        assert!(layout.get_front_right().get_x() > 0.0 && layout.get_front_right().get_z() < 0.0);
+        assert!(layout.get_rear_left().get_x() < 0.0 && layout.get_rear_left().get_z() > 0.0);
+        assert!(layout.get_rear_right().get_x() > 0.0 && layout.get_rear_right().get_z() > 0.0);
+        let wb: AxisAlignedBox3D = wheel.get_bounds();
+        assert!(
+            (wb.get_max().get_y() - r).abs() <= 0.015 && (wb.get_min().get_y() + r).abs() <= 0.015,
+            "{label} standalone wheel must be centered vertically at 0 with radius {r} (bounds={wb:?})"
+        );
+        assert!(
+            (wb.get_max().get_z() - r).abs() <= 0.015 && (wb.get_min().get_z() + r).abs() <= 0.015,
+            "{label} standalone wheel must be centered longitudinally at 0 with radius {r} (bounds={wb:?})"
+        );
+        assert!(
+            (wb.get_max().get_x() + wb.get_min().get_x()).abs() <= 0.01,
+            "{label} standalone wheel must be centered laterally along X axle (bounds={wb:?})"
+        );
+        assert!(
+            wheel.get_indices().len() >= 250 && wheel.get_indices().len() <= 1400,
+            "{label} standalone wheel tri count {} out of expected range",
+            wheel.get_indices().len()
+        );
+        assert!(
+            wheel.get_sub_materials().len() >= 5,
+            "{label} standalone wheel must have 5 contrasting sub-materials"
+        );
+        let zero_slot_tris: usize = wheel
+            .get_tri_materials()
+            .iter()
+            .filter(|slot: &&u16| **slot == 0)
+            .count();
+        assert_eq!(
+            zero_slot_tris, 0,
+            "{label} standalone wheel should bind all triangles to dedicated wheel sub-materials"
+        );
+    }
+}
+
+#[test]
+fn game3d_photorealistic_volumetric_exhaust_pipes_backfire_and_glow_light() {
+    assert_eq!(
+        World3D::hero_exhaust_tips_local(HeroVehicleStyle::AventadorV12).len(),
+        2
+    );
+    assert_eq!(
+        World3D::hero_exhaust_tips_local(HeroVehicleStyle::ShelbyCobra).len(),
+        4
+    );
+    assert_eq!(
+        World3D::hero_exhaust_tips_local(HeroVehicleStyle::AventadorV12),
+        &LAMBORGHINI_EXHAUST_TIPS_LOCAL
+    );
+    assert_eq!(
+        World3D::hero_exhaust_tips_local(HeroVehicleStyle::ShelbyCobra),
+        &MUSTANG_S650_EXHAUST_TIPS_LOCAL
+    );
+    let actions: ActionMap = ActionMap::default();
+    let mut world: World3D = World3D::create_open_world_city();
+    let idle_input: InputState = InputState::new();
+    for _ in 0..24_usize {
+        world.step_simulation(1.0 / 60.0, &idle_input, &actions);
+    }
+    assert_eq!(world.active_exhaust_flame_count(), 0);
+    assert_eq!(world.exhaust_glow_light_intensity(), 0.0);
+    assert!(
+        world.get_niagara().get_active_count() > 0,
+        "idle supercar must emit subtle warm translucent exhaust vapor"
+    );
+    let mut boost_input: InputState = InputState::new();
+    boost_input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(
+            KeyCode::Character('w'),
+            Modifiers::new(true, false, false, false),
+            false,
+        ),
+    ));
+    for _ in 0..45_usize {
+        world.step_simulation(1.0 / 60.0, &boost_input, &actions);
+    }
+    assert_eq!(
+        world.active_exhaust_flame_count(),
+        6,
+        "Lamborghini twin pipes must render 2x3=6 layered volumetric flame cones"
+    );
+    assert!(
+        world.exhaust_glow_light_intensity() > 2.5,
+        "boost afterburner must power dynamic rear exhaust glow light (got {:.2})",
+        world.exhaust_glow_light_intensity()
+    );
+    assert!(
+        world.get_niagara().get_active_count() >= 12,
+        "boost afterburner must emit multi-stage sparks, embers, and shimmer smoke"
+    );
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let car_tr: Transform3D = world.get_objects()[car_idx].get_transform();
+    let lambo_tip0_world: Vec3 = car_tr.transform_point(Vec3::new(
+        LAMBORGHINI_EXHAUST_TIPS_LOCAL[0][0],
+        LAMBORGHINI_EXHAUST_TIPS_LOCAL[0][1],
+        LAMBORGHINI_EXHAUST_TIPS_LOCAL[0][2],
+    ));
+    let flame0_idx: usize = world
+        .get_objects()
+        .iter()
+        .position(|obj: &SceneObject3D| obj.get_name().as_str() == "exhaust_flame_0")
+        .unwrap();
+    let flame0_pos: Vec3 = world.get_objects()[flame0_idx]
+        .get_transform()
+        .get_position();
+    assert!(
+        flame0_pos.sub(lambo_tip0_world).length() < 0.02,
+        "volumetric flame cone must lock with zero gap onto Lamborghini pipe tip"
+    );
+    assert!(world.set_hero_vehicle_style(HeroVehicleStyle::ShelbyCobra));
+    for _ in 0..8_usize {
+        world.step_simulation(1.0 / 60.0, &boost_input, &actions);
+    }
+    assert_eq!(
+        world.active_exhaust_flame_count(),
+        12,
+        "Mustang S650 quad outboard pipes must render 4x3=12 layered volumetric flame cones"
+    );
+    let mut saw_backfire: bool = false;
+    for _ in 0..10_usize {
+        world.step_simulation(1.0 / 60.0, &idle_input, &actions);
+        if world.player_backfire_active() {
+            saw_backfire = true;
+        }
+    }
+    assert!(
+        saw_backfire,
+        "releasing Shift and throttle at high speed must trigger crisp exhaust backfire burst"
+    );
+}
+
+#[test]
+fn game3d_npc_thirty_second_soak_zero_head_on_deadlocks_zero_wall_stuck() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let actions: ActionMap = ActionMap::default();
+    let idle_input: InputState = InputState::new();
+    let car_idx: usize = world.vehicle_index().unwrap();
+    assert!(world.teleport_object(
+        car_idx,
+        Transform3D::new(Vec3::new(-98.0, 0.0, -98.0), 0.0, Vec3::splat(1.1)),
+    ));
+    let npc0_obj: usize = world.traffic_vehicle_object_index(0).unwrap();
+    let npc2_obj: usize = world.traffic_vehicle_object_index(2).unwrap();
+    let npc4_obj: usize = world.traffic_vehicle_object_index(4).unwrap();
+    let npc5_obj: usize = world.traffic_vehicle_object_index(5).unwrap();
+    let place_npc: fn(&mut World3D, usize, Vec3, f32) =
+        |w: &mut World3D, obj_i: usize, pos: Vec3, yaw: f32| {
+            let mesh_i: usize = w.get_objects()[obj_i].get_mesh_id();
+            let lb: AxisAlignedBox3D = w.get_mesh_library()[mesh_i]
+                .get_levels()
+                .first()
+                .unwrap()
+                .get_bounds();
+            let tr: Transform3D = Transform3D::new(pos, yaw, Vec3::splat(1.04));
+            let wb: AxisAlignedBox3D = tr.transform_bounds(lb);
+            if let Some(o) = w.get_mut_objects().get_mut(obj_i) {
+                o.set_transform(tr);
+                o.set_world_bounds(wb);
+            }
+        };
+    place_npc(&mut world, npc0_obj, Vec3::new(-5.6, 0.0, -52.0), PI);
+    place_npc(&mut world, npc2_obj, Vec3::new(-5.6, 0.0, -24.0), 0.0);
+    let tower_pos: Vec3 = world
+        .get_objects()
+        .iter()
+        .find(|o: &&SceneObject3D| o.get_name().as_str() == "landmark_tower_4")
+        .unwrap()
+        .get_transform()
+        .get_position();
+    place_npc(
+        &mut world,
+        npc4_obj,
+        Vec3::new(tower_pos.get_x() - 12.2, 0.0, tower_pos.get_z()),
+        -FRAC_PI_2,
+    );
+    place_npc(
+        &mut world,
+        npc5_obj,
+        Vec3::new(tower_pos.get_x() + 12.2, 0.0, tower_pos.get_z()),
+        FRAC_PI_2,
+    );
+    let npc_count: usize = world.traffic_vehicle_count();
+    assert_eq!(npc_count, 8);
+    let mut prev_pos: Vec<Vec3> = Vec::with_capacity(npc_count);
+    let mut window_anchor: Vec<Vec3> = Vec::with_capacity(npc_count);
+    let mut total_travel: Vec<f32> = vec![0.0; npc_count];
+    for slot in 0..npc_count {
+        let oi: usize = world.traffic_vehicle_object_index(slot).unwrap();
+        let p: Vec3 = world.get_objects()[oi].get_transform().get_position();
+        prev_pos.push(p);
+        window_anchor.push(p);
+    }
+    let mut head_on_passed: bool = false;
+    let mut stuck_windows: usize = 0;
+    for tick in 0..1_800_usize {
+        world.step_simulation(1.0 / 60.0, &idle_input, &actions);
+        let z0: f32 = world.get_objects()[npc0_obj]
+            .get_transform()
+            .get_position()
+            .get_z();
+        let z2: f32 = world.get_objects()[npc2_obj]
+            .get_transform()
+            .get_position()
+            .get_z();
+        if z0 > z2 + 4.0 {
+            head_on_passed = true;
+        }
+        for slot in 0..npc_count {
+            let oi: usize = world.traffic_vehicle_object_index(slot).unwrap();
+            let obj: &SceneObject3D = &world.get_objects()[oi];
+            assert_eq!(
+                obj.get_teleport_epoch(),
+                0,
+                "NPC slot {slot} must never teleport during 30s soak"
+            );
+            let p: Vec3 = obj.get_transform().get_position();
+            let step_d: f32 = Vec3::new(
+                p.get_x() - prev_pos[slot].get_x(),
+                0.0,
+                p.get_z() - prev_pos[slot].get_z(),
+            )
+            .length();
+            assert!(
+                step_d < 2.0,
+                "NPC slot {slot} jumped discontinuously ({step_d:.2}m) at tick {tick}"
+            );
+            total_travel[slot] += step_d;
+            prev_pos[slot] = p;
+            if tick % 360 == 359 {
+                let net_disp: f32 = Vec3::new(
+                    p.get_x() - window_anchor[slot].get_x(),
+                    0.0,
+                    p.get_z() - window_anchor[slot].get_z(),
+                )
+                .length();
+                if net_disp < 3.5 {
+                    stuck_windows += 1;
+                }
+                window_anchor[slot] = p;
+            }
+        }
+    }
+    assert!(
+        head_on_passed,
+        "head-on oncoming NPC pair must pass each other cleanly with zero mutual deadlock"
+    );
+    assert_eq!(
+        stuck_windows, 0,
+        "all 8 NPCs must remain continuously unstuck across every 6s window of the 30s soak"
+    );
+    for (slot, &dist) in total_travel.iter().enumerate() {
+        assert!(
+            dist >= 80.0,
+            "NPC slot {slot} must travel >= 80m during 30s soak (traveled {dist:.1}m)"
+        );
+    }
+}
+
+#[test]
+fn game3d_rotating_and_steering_wheels_player_and_npcs() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let actions: ActionMap = ActionMap::default();
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let p_wheels: [Option<usize>; 4] = world.player_wheel_object_indices();
+    for (w_i, slot) in p_wheels.into_iter().enumerate() {
+        assert!(slot.is_some(), "player wheel {w_i} must be mounted");
+    }
+    let start_pos: Vec3 = world.get_objects()[car_idx].get_transform().get_position();
+    let mut drive_fwd: InputState = InputState::new();
+    drive_fwd.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    for _ in 0..60_usize {
+        world.step_simulation(1.0 / 60.0, &drive_fwd, &actions);
+    }
+    let end_pos: Vec3 = world.get_objects()[car_idx].get_transform().get_position();
+    let dist_fwd: f32 = start_pos.sub(end_pos).length();
+    let spin_after_fwd: f32 = world.player_wheel_spin_rad();
+    let expected_spin: f32 = -(dist_fwd / (0.35 * 1.1));
+    assert!(
+        spin_after_fwd < -10.0,
+        "driving forward must spin player wheels negatively so top rolls forward (got {spin_after_fwd:.2})"
+    );
+    assert!(
+        (spin_after_fwd - expected_spin).abs() < expected_spin.abs() * 0.12 + 1.5,
+        "wheel spin ({spin_after_fwd:.2}) must match physical -distance/radius ({expected_spin:.2})"
+    );
+    for slot in 0..world.traffic_vehicle_count() {
+        let npc_spin: f32 = world.traffic_vehicle_wheel_spin_rad(slot).unwrap();
+        assert!(
+            npc_spin.abs() > 2.0,
+            "NPC slot {slot} wheels must spin continuously as it drives (got {npc_spin:.2})"
+        );
+        let npc_wheels: [Option<usize>; 4] =
+            world.traffic_vehicle_wheel_object_indices(slot).unwrap();
+        assert!(npc_wheels.into_iter().all(|w: Option<usize>| w.is_some()));
+    }
+    let mut steer_left: InputState = drive_fwd;
+    steer_left.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('a'), Modifiers::default(), false),
+    ));
+    for _ in 0..20_usize {
+        world.step_simulation(1.0 / 60.0, &steer_left, &actions);
+    }
+    let left_steer: f32 = world.player_front_steer_rad();
+    assert!(
+        left_steer > 0.25,
+        "steering left must visibly angle front wheels left (got {left_steer:.3})"
+    );
+    let fl_tr: Transform3D = world.get_objects()[p_wheels[0].unwrap()].get_transform();
+    let rl_tr: Transform3D = world.get_objects()[p_wheels[2].unwrap()].get_transform();
+    let fl_axle: Vec3 = fl_tr.get_rotation().rotate_vec3(Vec3::new(1.0, 0.0, 0.0));
+    let rl_axle: Vec3 = rl_tr.get_rotation().rotate_vec3(Vec3::new(1.0, 0.0, 0.0));
+    assert!(
+        fl_axle.get_y().abs() < 1e-4 && rl_axle.get_y().abs() < 1e-4,
+        "wheel spin axles must stay strictly horizontal with zero wobble"
+    );
+    assert!(
+        fl_axle.dot(rl_axle) < 0.98,
+        "front wheel steering axle must visibly diverge from straight rear wheel axle (dot={:.4})",
+        fl_axle.dot(rl_axle)
+    );
+    let mut steer_right: InputState = drive_fwd;
+    steer_right.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('d'), Modifiers::default(), false),
+    ));
+    for _ in 0..24_usize {
+        world.step_simulation(1.0 / 60.0, &steer_right, &actions);
+    }
+    assert!(
+        world.player_front_steer_rad() < -0.25,
+        "steering right must visibly angle front wheels right (got {:.3})",
+        world.player_front_steer_rad()
+    );
+    assert!(world.reset_player_vehicle());
+    let mut rev_input: InputState = InputState::new();
+    rev_input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('s'), Modifiers::default(), false),
+    ));
+    for _ in 0..50_usize {
+        world.step_simulation(1.0 / 60.0, &rev_input, &actions);
+    }
+    assert!(
+        world.player_wheel_spin_rad() > 5.0,
+        "reversing must spin wheels in positive reverse direction (got {:.2})",
+        world.player_wheel_spin_rad()
+    );
+    let before_wheel_mesh: usize = world.get_objects()[p_wheels[0].unwrap()].get_mesh_id();
+    assert!(world.set_hero_vehicle_style(HeroVehicleStyle::ShelbyCobra));
+    let after_wheel_mesh: usize = world.get_objects()[p_wheels[0].unwrap()].get_mesh_id();
+    assert_ne!(
+        before_wheel_mesh, after_wheel_mesh,
+        "switching supercar must swap mounted rotating wheel meshes too"
+    );
+}
+
+#[test]
+fn game3d_car_and_city_cameras_plus_time_and_weather_state_machine() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let actions: ActionMap = ActionMap::default();
+    let idle: InputState = InputState::new();
+    assert_eq!(world.active_camera_mode(), CameraMode3D::Chase);
+    let expected_car_cycle: [CameraMode3D; 5] = [
+        CameraMode3D::Hood,
+        CameraMode3D::Cockpit,
+        CameraMode3D::Orbit,
+        CameraMode3D::Aerial,
+        CameraMode3D::Chase,
+    ];
+    let mut prev_eye: Vec3 = world.get_camera().get_position();
+    for expected in expected_car_cycle {
+        let actual: CameraMode3D = world.cycle_car_camera_mode();
+        assert_eq!(actual, expected);
+        for _ in 0..4_usize {
+            world.step_simulation(1.0 / 60.0, &idle, &actions);
+        }
+        let eye: Vec3 = world.get_camera().get_position();
+        assert!(eye.sub(prev_eye).length() > 0.25);
+        prev_eye = eye;
+    }
+    let expected_city_cycle: [CameraMode3D; 5] = [
+        CameraMode3D::CitySkylinePanorama,
+        CameraMode3D::CityRiverfrontBridge,
+        CameraMode3D::CityDowntownIntersection,
+        CameraMode3D::CityAerialDroneOrbit,
+        CameraMode3D::Chase,
+    ];
+    for expected in expected_city_cycle {
+        let actual: CameraMode3D = world.cycle_city_camera_mode();
+        assert_eq!(actual, expected);
+        for _ in 0..4_usize {
+            world.step_simulation(1.0 / 60.0, &idle, &actions);
+        }
+        let eye: Vec3 = world.get_camera().get_position();
+        assert!(eye.sub(prev_eye).length() > 1.0);
+        prev_eye = eye;
+    }
+    let initial_tod: TimeOfDayPreset3D = world.time_of_day_preset();
+    assert_eq!(initial_tod, TimeOfDayPreset3D::GoldenSunset);
+    let next_midnight: TimeOfDayPreset3D = world.cycle_time_of_day_preset();
+    assert_eq!(next_midnight, TimeOfDayPreset3D::NeonMidnight);
+    let midnight_headlight: f32 = world.get_spot_lights()[0].get_intensity();
+    let next_sunrise: TimeOfDayPreset3D = world.cycle_time_of_day_preset();
+    assert_eq!(next_sunrise, TimeOfDayPreset3D::MorningSunrise);
+    let next_noon: TimeOfDayPreset3D = world.cycle_time_of_day_preset();
+    assert_eq!(next_noon, TimeOfDayPreset3D::BrightNoon);
+    let noon_headlight: f32 = world.get_spot_lights()[0].get_intensity();
+    assert!(
+        midnight_headlight > noon_headlight * 3.0,
+        "Neon Midnight headlights ({midnight_headlight:.2}) must blaze brighter than Bright Noon ({noon_headlight:.2})"
+    );
+    assert_eq!(
+        world.cycle_time_of_day_preset(),
+        TimeOfDayPreset3D::GoldenSunset
+    );
+    assert_eq!(world.weather_preset(), WeatherPreset3D::ClearSunny);
+    assert!(!world.is_wet_asphalt());
+    let fog_clear: f32 = world.effective_fog_density(true);
+    assert_eq!(world.cycle_weather_preset(), WeatherPreset3D::PartlyCloudy);
+    let fog_cloudy: f32 = world.effective_fog_density(true);
+    assert_eq!(world.cycle_weather_preset(), WeatherPreset3D::MistyFog);
+    let fog_mist: f32 = world.effective_fog_density(true);
+    assert!(world.is_wet_asphalt());
+    assert_eq!(world.cycle_weather_preset(), WeatherPreset3D::Rainstorm);
+    let fog_rain: f32 = world.effective_fog_density(true);
+    assert!(world.is_wet_asphalt());
+    assert!(fog_clear < fog_cloudy && fog_cloudy < fog_rain && fog_rain < fog_mist);
+    for _ in 0..12_usize {
+        world.step_simulation(1.0 / 60.0, &idle, &actions);
+    }
+    assert!(
+        world.get_niagara().get_active_count() >= 8,
+        "Rainstorm weather must continuously emit live diagonal rain streaks"
+    );
+    assert_eq!(world.cycle_weather_preset(), WeatherPreset3D::ClearSunny);
+}
+
+#[test]
+fn game_engine3d_city_eco_perimeter_furniture_river_and_botanical_inventory() {
+    let world: World3D = World3D::create_open_world_city();
+    let eco: &CityEcosystemState3D = world.get_city_ecosystem();
+    assert!(eco.get_populated());
+    let summary: CityEcosystemSummary3D = eco.get_summary();
+    assert!(
+        summary.get_perimeter_building_count() >= 55,
+        "expected >=55 dense perimeter skyline buildings, got {}",
+        summary.get_perimeter_building_count()
+    );
+    assert!(
+        summary.get_coastal_hill_count() >= 8,
+        "expected >=8 rolling coastal horizon hills, got {}",
+        summary.get_coastal_hill_count()
+    );
+    assert!(
+        summary.get_traffic_light_count() >= 7,
+        "expected >=7 animated traffic lights, got {}",
+        summary.get_traffic_light_count()
+    );
+    assert_eq!(summary.get_directional_gantry_count(), 3);
+    assert!(
+        summary.get_roadside_sign_count() >= 14,
+        "expected >=14 roadside traffic/wayfinding signs, got {}",
+        summary.get_roadside_sign_count()
+    );
+    assert!(
+        summary.get_street_furniture_count() >= 55,
+        "expected >=55 urban street furniture pieces, got {}",
+        summary.get_street_furniture_count()
+    );
+    assert!(
+        summary.get_cumulus_cloud_count() >= 18,
+        "expected >=18 volumetric cumulus clouds, got {}",
+        summary.get_cumulus_cloud_count()
+    );
+    assert!(
+        summary.get_flocking_bird_count() >= 14,
+        "expected >=14 BoidsFlockSolver birds, got {}",
+        summary.get_flocking_bird_count()
+    );
+    assert!(
+        summary.get_river_structure_count() >= 25,
+        "expected >=25 river bridges and embankments, got {}",
+        summary.get_river_structure_count()
+    );
+    assert!(
+        summary.get_river_water_ribbon_count() >= 10,
+        "expected >=10 river water surface ribbons, got {}",
+        summary.get_river_water_ribbon_count()
+    );
+    assert!(
+        summary.get_distinct_tree_species_count() >= 6,
+        "expected >=6 distinct tree species, got {}",
+        summary.get_distinct_tree_species_count()
+    );
+    assert!(
+        summary.get_tree_count() >= 45,
+        "expected >=45 multi-species trees, got {}",
+        summary.get_tree_count()
+    );
+    assert!(
+        summary.get_shrub_and_hedge_count() >= 18,
+        "expected >=18 shrubs and boxwood hedges, got {}",
+        summary.get_shrub_and_hedge_count()
+    );
+    assert!(
+        summary.get_flowerbed_count() >= 10,
+        "expected >=10 flowerbeds, got {}",
+        summary.get_flowerbed_count()
+    );
+    assert!(
+        summary.get_ground_flora_and_boulder_count() >= 30,
+        "expected >=30 reeds, river boulders, and grass clumps, got {}",
+        summary.get_ground_flora_and_boulder_count()
+    );
+    let mut min_perim_x: f32 = f32::INFINITY;
+    let mut max_perim_x: f32 = f32::NEG_INFINITY;
+    let mut min_perim_z: f32 = f32::INFINITY;
+    let mut max_perim_z: f32 = f32::NEG_INFINITY;
+    let mut oak_n: usize = 0;
+    let mut cypress_n: usize = 0;
+    let mut willow_n: usize = 0;
+    let mut cherry_n: usize = 0;
+    let mut pine_n: usize = 0;
+    let mut palm_n: usize = 0;
+    let mut bin_n: usize = 0;
+    let mut bench_n: usize = 0;
+    let mut bollard_n: usize = 0;
+    let mut hydrant_n: usize = 0;
+    let mut shelter_n: usize = 0;
+    for obj in world.get_objects().iter() {
+        let name: &str = obj.get_name().as_str();
+        let pos: Vec3 = obj.get_transform().get_position();
+        if name.starts_with("eco_perimeter_bldg_") {
+            min_perim_x = min_perim_x.min(pos.get_x());
+            max_perim_x = max_perim_x.max(pos.get_x());
+            min_perim_z = min_perim_z.min(pos.get_z());
+            max_perim_z = max_perim_z.max(pos.get_z());
+        } else if name.starts_with("eco_tree_oak_") {
+            oak_n += 1;
+        } else if name.starts_with("eco_tree_cypress_") {
+            cypress_n += 1;
+        } else if name.starts_with("eco_tree_willow_") {
+            willow_n += 1;
+        } else if name.starts_with("eco_tree_cherry_") {
+            cherry_n += 1;
+        } else if name.starts_with("eco_tree_pine_") {
+            pine_n += 1;
+        } else if name.starts_with("palm_") {
+            palm_n += 1;
+        } else if name.starts_with("eco_trash_bin_") {
+            bin_n += 1;
+        } else if name.starts_with("eco_park_bench_") {
+            bench_n += 1;
+        } else if name.starts_with("eco_bollard_") {
+            bollard_n += 1;
+        } else if name.starts_with("eco_fire_hydrant_") {
+            hydrant_n += 1;
+        } else if name.starts_with("eco_bus_shelter_") {
+            shelter_n += 1;
+        }
+    }
+    assert!(min_perim_x <= -135.0);
+    assert!(max_perim_x >= 110.0);
+    assert!(min_perim_z <= -285.0);
+    assert!(max_perim_z >= 285.0);
+    assert!(
+        oak_n >= 8
+            && cypress_n >= 8
+            && willow_n >= 8
+            && cherry_n >= 6
+            && pine_n >= 8
+            && palm_n >= 6,
+        "species counts: oak={oak_n}, cypress={cypress_n}, willow={willow_n}, cherry={cherry_n}, pine={pine_n}, palm={palm_n}"
+    );
+    assert!(
+        bin_n >= 10 && bench_n >= 10 && bollard_n >= 10 && hydrant_n >= 6 && shelter_n >= 4,
+        "furniture counts: bin={bin_n}, bench={bench_n}, bollard={bollard_n}, hydrant={hydrant_n}, shelter={shelter_n}"
+    );
+}
+
+#[test]
+fn game_engine3d_city_eco_live_animation_traffic_clouds_birds_reeds_and_river() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let first_signal: TrafficSignalUnit3D = world.get_city_ecosystem().get_traffic_signals()[0];
+    let first_cloud_idx: usize = world.get_city_ecosystem().get_clouds()[0].get_object_index();
+    let first_bird: FlockingBirdInstance3D = world.get_city_ecosystem().get_birds()[0];
+    let first_reed_idx: usize =
+        world.get_city_ecosystem().get_wind_sway_props()[0].get_object_index();
+    let init_cloud_pos: Vec3 = world.get_objects()[first_cloud_idx]
+        .get_transform()
+        .get_position();
+    let init_bird_pos: Vec3 = world.get_objects()[first_bird.get_body_obj_idx()]
+        .get_transform()
+        .get_position();
+    let init_reed_pos: Vec3 = world.get_objects()[first_reed_idx]
+        .get_transform()
+        .get_position();
+    let init_reed_rot: Quat = world.get_objects()[first_reed_idx]
+        .get_transform()
+        .get_rotation();
+    let mut saw_green: bool = false;
+    let mut saw_amber: bool = false;
+    let mut saw_red: bool = false;
+    let mut min_wing_dot: f32 = 1.0;
+    let mut max_wing_dot: f32 = -1.0;
+    let mut reed_rot_delta: f32 = 0.0;
+    let mut sim_t: f32 = 0.0;
+    for _ in 0..85_usize {
+        sim_t += 0.2;
+        step_city_ecosystem(&mut world, 0.05, sim_t);
+        let phase: TrafficLightPhase3D =
+            world.get_city_ecosystem().get_traffic_signals()[0].get_active_phase();
+        let red_em: f32 = world.get_objects()[first_signal.get_red_obj_idx()]
+            .get_material()
+            .get_emissive()
+            .length();
+        let amber_em: f32 = world.get_objects()[first_signal.get_amber_obj_idx()]
+            .get_material()
+            .get_emissive()
+            .length();
+        let green_em: f32 = world.get_objects()[first_signal.get_green_obj_idx()]
+            .get_material()
+            .get_emissive()
+            .length();
+        match phase {
+            TrafficLightPhase3D::Green => {
+                saw_green = true;
+                assert!(green_em > 1.0 && red_em < 0.05 && amber_em < 0.05);
+            }
+            TrafficLightPhase3D::Amber => {
+                saw_amber = true;
+                assert!(amber_em > 1.0 && red_em < 0.05 && green_em < 0.05);
+            }
+            TrafficLightPhase3D::Red => {
+                saw_red = true;
+                assert!(red_em > 1.0 && amber_em < 0.05 && green_em < 0.05);
+            }
+        }
+        let body_q: Quat = world.get_objects()[first_bird.get_body_obj_idx()]
+            .get_transform()
+            .get_rotation();
+        let wing_l_q: Quat = world.get_objects()[first_bird.get_left_wing_obj_idx()]
+            .get_transform()
+            .get_rotation();
+        let body_up: Vec3 = body_q.rotate_vec3(Vec3::new(0.0, 1.0, 0.0));
+        let wing_dir: Vec3 = wing_l_q.rotate_vec3(Vec3::new(-1.0, 0.0, 0.0));
+        let flap_proj: f32 = wing_dir.dot(body_up);
+        min_wing_dot = min_wing_dot.min(flap_proj);
+        max_wing_dot = max_wing_dot.max(flap_proj);
+        let reed_q: Quat = world.get_objects()[first_reed_idx]
+            .get_transform()
+            .get_rotation();
+        let reed_diff: f32 = (reed_q.get_x() - init_reed_rot.get_x()).abs()
+            + (reed_q.get_z() - init_reed_rot.get_z()).abs();
+        reed_rot_delta = reed_rot_delta.max(reed_diff);
+    }
+    assert!(saw_green && saw_amber && saw_red);
+    assert!(
+        max_wing_dot - min_wing_dot > 0.35,
+        "bird wings must actively flap across ticks (span={:.3})",
+        max_wing_dot - min_wing_dot
+    );
+    assert!(reed_rot_delta > 0.02);
+    let end_cloud_pos: Vec3 = world.get_objects()[first_cloud_idx]
+        .get_transform()
+        .get_position();
+    assert!(end_cloud_pos.sub(init_cloud_pos).length() > 4.0);
+    assert!(
+        end_cloud_pos.get_x() >= CITY_GROUND_X_MIN && end_cloud_pos.get_x() <= CITY_GROUND_X_MAX
+    );
+    let end_bird_pos: Vec3 = world.get_objects()[first_bird.get_body_obj_idx()]
+        .get_transform()
+        .get_position();
+    assert!(end_bird_pos.sub(init_bird_pos).length() > 8.0);
+    assert!(end_bird_pos.get_y() >= 20.0 && end_bird_pos.get_y() <= 48.0);
+    let end_reed_pos: Vec3 = world.get_objects()[first_reed_idx]
+        .get_transform()
+        .get_position();
+    assert!(end_reed_pos.sub(init_reed_pos).length() < 1.0e-4);
+}
+
+#[test]
+fn game_engine3d_city_eco_solid_colliders_on_furniture_bridges_and_perimeter_buildings() {
+    let world: World3D = World3D::create_open_world_city();
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let car_mesh_id: usize = world.get_objects()[car_idx].get_mesh_id();
+    let car_local_bounds: AxisAlignedBox3D = world.get_mesh_library()[car_mesh_id]
+        .get_levels()
+        .first()
+        .unwrap()
+        .get_bounds();
+    for &bz in RIVER_ROAD_BRIDGE_Z.iter() {
+        let rcx: f32 = river_center_x(bz);
+        for step in -2..=2_i32 {
+            let probe_x: f32 = rcx + (step as f32) * 3.2;
+            let bridge_tr: Transform3D =
+                Transform3D::new(Vec3::new(probe_x, 0.0, bz), FRAC_PI_2, Vec3::splat(1.1));
+            let bridge_obb: OrientedBox3D = bridge_tr.to_oriented_box(car_local_bounds);
+            assert!(
+                world
+                    .mesh_oriented_box_collision(bridge_obb, Some(car_idx))
+                    .is_none(),
+                "road bridge deck at z={bz} must stay drivable and obstacle-free at x={probe_x:.2}"
+            );
+        }
+    }
+    let prefixes: [&str; 3] = [
+        "eco_bus_shelter_",
+        "eco_river_bridge_0_0",
+        "eco_perimeter_bldg_0",
+    ];
+    for prefix in prefixes.iter() {
+        let obj_idx: usize = world
+            .get_objects()
+            .iter()
+            .position(|obj: &SceneObject3D| obj.get_name().starts_with(prefix))
+            .unwrap();
+        let obj: &SceneObject3D = &world.get_objects()[obj_idx];
+        assert!(obj.get_solid_collider());
+        let bounds: AxisAlignedBox3D = obj.get_world_bounds();
+        let center: Vec3 = bounds.get_min().add(bounds.get_max()).scale(0.5);
+        let probe_tr: Transform3D = Transform3D::new(
+            Vec3::new(center.get_x(), 0.25, center.get_z()),
+            0.0,
+            Vec3::splat(1.1),
+        );
+        let hit: Option<MeshCollisionHit3D> = world
+            .mesh_oriented_box_collision(probe_tr.to_oriented_box(car_local_bounds), Some(car_idx));
+        assert!(
+            hit.is_some(),
+            "solid collider `{}` must block overlapping vehicle OBB",
+            obj.get_name()
+        );
+    }
+}
+
+#[test]
+fn game_engine3d_pbr_six_backend_surface_materials_and_sky_clouds_parity() {
+    let modes: [(SurfaceDetailMode, u8); 5] = [
+        (SurfaceDetailMode::MasonryBrick, 4),
+        (SurfaceDetailMode::StoneCobble, 5),
+        (SurfaceDetailMode::OrganicFoliage, 6),
+        (SurfaceDetailMode::VolumetricCloud, 7),
+        (SurfaceDetailMode::RiverWater, 8),
+    ];
+    for &(mode, tag) in modes.iter() {
+        assert_eq!(surface_detail_to_u8(mode), tag);
+        assert_eq!(u8_to_surface_detail(tag), mode);
+    }
+    let backend_shaders: [(&str, &str); 5] = [
+        ("Metal", include_str!("../../src/render/gpu/const.rs")),
+        ("WebGL2", include_str!("../../src/platform/web/const.rs")),
+        (
+            "AndroidGLES3",
+            include_str!("../../src/platform/android/const.rs"),
+        ),
+        (
+            "LinuxGLES3",
+            include_str!("../../src/platform/linux/const.rs"),
+        ),
+        (
+            "WindowsD3D11",
+            include_str!("../../src/platform/windows/const.rs"),
+        ),
+    ];
+    for &(label, src) in backend_shaders.iter() {
+        assert!(
+            src.contains("d_river") && src.contains("bridge_deck"),
+            "{label} mesh shader missing winding river & bridge deck PBR logic"
+        );
+        assert!(
+            src.contains("detail_mode > 7.5") && src.contains("detail_mode > 6.5"),
+            "{label} mesh shader missing VolumetricCloud & RiverWater PBR modes"
+        );
+        assert!(
+            src.contains("detail_mode > 4.5") && src.contains("detail_mode > 5.5"),
+            "{label} mesh shader missing StoneCobble & OrganicFoliage PBR modes"
+        );
+        assert!(
+            src.contains("detail_mode > 3.5"),
+            "{label} mesh shader missing MasonryBrick PBR mode"
+        );
+        assert!(
+            src.contains("slab_joint") && src.contains("curb_joint"),
+            "{label} mesh shader missing procedural sidewalk paving slab & granite curb PBR"
+        );
+        assert!(
+            src.contains("cloud_top") && src.contains("cloud_shadow"),
+            "{label} sky shader missing volumetric cumulus & cirrus cloud layers"
+        );
+    }
+    let mut world: World3D = World3D::create_open_world_city();
+    world.ensure_bvh();
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    let rgba: &[u8] = renderer.render_world_rgba(&mut world, 240, 135, &quality);
+    assert_eq!(rgba.len(), 240 * 135 * 4);
+    let first_r: u8 = rgba[0];
+    let first_g: u8 = rgba[1];
+    let first_b: u8 = rgba[2];
+    let mut distinct_pixels: usize = 0;
+    for chunk in rgba.as_chunks::<4>().0 {
+        if chunk[0] != first_r || chunk[1] != first_g || chunk[2] != first_b {
+            distinct_pixels += 1;
+        }
+    }
+    assert!(distinct_pixels > 5000);
+}
+
+#[test]
+fn game3d_v057_integrated_wheelless_chassis_rotating_wheels_and_weather_city_eco() {
+    let lambo_tips: [Vec3; 2] = lamborghini_exhaust_tips_local();
+    for (idx, tip) in lambo_tips.iter().enumerate() {
+        assert_eq!(
+            [tip.get_x(), tip.get_y(), tip.get_z()],
+            LAMBORGHINI_EXHAUST_TIPS_LOCAL[idx]
+        );
+    }
+    let mustang_tips: [Vec3; 4] = mustang_s650_exhaust_tips_local();
+    for (idx, tip) in mustang_tips.iter().enumerate() {
+        assert_eq!(
+            [tip.get_x(), tip.get_y(), tip.get_z()],
+            MUSTANG_S650_EXHAUST_TIPS_LOCAL[idx]
+        );
+    }
+    let mut world: World3D = World3D::create_open_world_city();
+    let full_lambo: Mesh3D = Mesh3D::lamborghini_revuelto(
+        "cmp_full_lambo",
+        World3D::hero_vehicle_material(HeroVehicleStyle::AventadorV12),
+    );
+    let full_mustang: Mesh3D = Mesh3D::mustang_s650(
+        "cmp_full_mustang",
+        World3D::hero_vehicle_material(HeroVehicleStyle::ShelbyCobra),
+    );
+    let car_idx: usize = world.vehicle_index().expect("player vehicle");
+    let lambo_mesh_id: usize = world.get_objects()[car_idx].get_mesh_id();
+    let lambo_mesh: &Mesh3D = &world.get_mesh_library()[lambo_mesh_id].get_levels()[0];
+    assert!(
+        lambo_mesh.get_indices().len() < full_lambo.get_indices().len(),
+        "open-world player Lamborghini must use wheel-less chassis"
+    );
+    assert!(
+        lambo_mesh.get_bounds().get_min().get_y() > 0.04,
+        "wheel-less Lamborghini chassis must clear ground for standalone wheels"
+    );
+    let p_wheels: [Option<usize>; 4] = world.player_wheel_object_indices();
+    for (w_i, slot) in p_wheels.into_iter().enumerate() {
+        let w_obj: &SceneObject3D = &world.get_objects()[slot.expect("player wheel")];
+        let min_y: f32 = w_obj.get_world_bounds().get_min().get_y();
+        assert!(
+            min_y.abs() <= 0.03,
+            "player Lamborghini wheel {w_i} must rest cleanly on ground (min_y={min_y:.4})"
+        );
+    }
+    assert!(world.set_hero_vehicle_style(HeroVehicleStyle::ShelbyCobra));
+    let mustang_mesh_id: usize = world.get_objects()[car_idx].get_mesh_id();
+    let mustang_mesh: &Mesh3D = &world.get_mesh_library()[mustang_mesh_id].get_levels()[0];
+    assert!(
+        mustang_mesh.get_indices().len() < full_mustang.get_indices().len(),
+        "switched open-world Mustang S650 must use wheel-less chassis"
+    );
+    for (w_i, slot) in p_wheels.into_iter().enumerate() {
+        let w_obj: &SceneObject3D = &world.get_objects()[slot.expect("mustang wheel")];
+        let min_y: f32 = w_obj.get_world_bounds().get_min().get_y();
+        assert!(
+            min_y.abs() <= 0.03,
+            "player Mustang S650 wheel {w_i} must rest cleanly on ground (min_y={min_y:.4})"
+        );
+    }
+    for npc_slot in 0..world.traffic_vehicle_count() {
+        let npc_obj_idx: usize = world.traffic_vehicle_object_index(npc_slot).unwrap();
+        let npc_mesh_id: usize = world.get_objects()[npc_obj_idx].get_mesh_id();
+        let npc_mesh: &Mesh3D = &world.get_mesh_library()[npc_mesh_id].get_levels()[0];
+        assert!(
+            npc_mesh.get_bounds().get_min().get_y() > 0.04,
+            "NPC {npc_slot} must use wheel-less sculpted chassis"
+        );
+        let npc_wheels: [Option<usize>; 4] = world
+            .traffic_vehicle_wheel_object_indices(npc_slot)
+            .unwrap();
+        for (w_i, w_opt) in npc_wheels.into_iter().enumerate() {
+            let w_obj: &SceneObject3D = &world.get_objects()[w_opt.expect("npc wheel")];
+            let min_y: f32 = w_obj.get_world_bounds().get_min().get_y();
+            assert!(
+                min_y.abs() <= 0.03,
+                "NPC {npc_slot} wheel {w_i} must rest cleanly on ground (min_y={min_y:.4})"
+            );
+        }
+    }
+    let cloud_obj_idx: usize = world.get_city_ecosystem().get_clouds()[0].get_object_index();
+    let river_obj_idx: usize = world.get_city_ecosystem().get_river_water_objects()[0];
+    let sunset_cloud_col: Vec3 = world.get_objects()[cloud_obj_idx]
+        .get_material()
+        .get_base_color();
+    let sunset_river_col: Vec3 = world.get_objects()[river_obj_idx]
+        .get_material()
+        .get_base_color();
+    assert_eq!(
+        world.get_objects()[cloud_obj_idx]
+            .get_material()
+            .get_surface_detail(),
+        SurfaceDetailMode::VolumetricCloud
+    );
+    assert_eq!(
+        world.get_objects()[river_obj_idx]
+            .get_material()
+            .get_surface_detail(),
+        SurfaceDetailMode::RiverWater
+    );
+    let _: TimeOfDayPreset3D = world.cycle_time_of_day_preset();
+    let midnight_cloud_col: Vec3 = world.get_objects()[cloud_obj_idx]
+        .get_material()
+        .get_base_color();
+    assert!(
+        sunset_cloud_col.sub(midnight_cloud_col).length() > 0.25,
+        "cycling T (TimeOfDay) must smoothly tint city_eco clouds"
+    );
+    let _: TimeOfDayPreset3D = world.cycle_time_of_day_preset();
+    let _: TimeOfDayPreset3D = world.cycle_time_of_day_preset();
+    let noon_cloud_col: Vec3 = world.get_objects()[cloud_obj_idx]
+        .get_material()
+        .get_base_color();
+    let _: WeatherPreset3D = world.cycle_weather_preset();
+    let _: WeatherPreset3D = world.cycle_weather_preset();
+    let _: WeatherPreset3D = world.cycle_weather_preset();
+    let storm_cloud_col: Vec3 = world.get_objects()[cloud_obj_idx]
+        .get_material()
+        .get_base_color();
+    let storm_river_col: Vec3 = world.get_objects()[river_obj_idx]
+        .get_material()
+        .get_base_color();
+    assert!(
+        noon_cloud_col.sub(storm_cloud_col).length() > 0.30,
+        "cycling Y (Weather) to Rainstorm must darken city_eco storm clouds"
+    );
+    assert!(
+        sunset_river_col.sub(storm_river_col).length() > 0.08,
+        "cycling T/Y must smoothly modulate city_eco river water tint"
+    );
+    assert_eq!(
+        world.get_objects()[cloud_obj_idx]
+            .get_material()
+            .get_surface_detail(),
+        SurfaceDetailMode::VolumetricCloud
+    );
+    assert_eq!(
+        world.get_objects()[river_obj_idx]
+            .get_material()
+            .get_surface_detail(),
+        SurfaceDetailMode::RiverWater
+    );
 }

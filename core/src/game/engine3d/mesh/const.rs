@@ -2,7 +2,6 @@
 pub const VERTEX3D_STRIDE_BYTES: usize = 64;
 
 pub(crate) const MESHLET_MAX_TRIS: usize = 64;
-pub(crate) const MESH_CAR_WHEEL_SEGMENTS: usize = 16;
 pub(crate) const MESH_CYLINDER_TOWER_SEGMENTS: usize = 16;
 pub(crate) const MESH_PALM_TRUNK_SEGMENTS: usize = 6;
 pub(crate) const MESH_PALM_FROND_COUNT: usize = 8;

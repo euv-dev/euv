@@ -14,14 +14,15 @@ mod tests;
 
 pub use {app::*, pages::*, state::*};
 
-#[cfg(debug_assertions)]
+#[cfg(feature = "devtools")]
 use euv_automation::AI_SCHEMA_PROTOCOL_VERSION;
+#[cfg(target_arch = "wasm32")]
+use euv_automation::install_wasm_ai_protocol_bridge;
 #[cfg(test)]
 use euv_automation::{
     AiAction, AiAnomalyKind, AiLayoutAnomaly, AiRuntimeSnapshot, AiSchemaRequest, AiSchemaResponse,
     UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyFinding, UiAnomalyReport, UiAnomalySeverity,
 };
-#[cfg(any(debug_assertions, test))]
 use euv_automation::{AiAppHooks, AiSchemaProtocol, Value};
 use std::{
     cell::{Cell, RefCell},

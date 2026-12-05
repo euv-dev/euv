@@ -809,12 +809,19 @@ impl Default for PlayerVehiclePhysics3D {
             body_pitch_rad: 0.0,
             boost_active: false,
             boost_charge: 1.0,
+            boost_spool: 0.0,
+            engine_rpm_norm: 0.14,
+            active_gear: 1,
+            prev_throttle: 0.0,
+            backfire_timer: 0.0,
             drift_active: false,
             drift_slip_angle: 0.0,
             drift_duration: 0.0,
             drift_peak_slip: 0.0,
             camera_fov_boost: 0.0,
             camera_shake: 0.0,
+            wheel_spin_rad: 0.0,
+            front_steer_rad: 0.0,
         }
     }
 }
@@ -860,6 +867,18 @@ impl NpcVehicle3D {
             nav_target: target_pos,
             waypoint_idx: 0,
             route_id: 0,
+            stuck_timer: 0.0,
+            unstick_timer: 0.0,
+            unstick_steer: 1.0,
+            escape_heading: face_yaw,
+            escape_timer: 0.0,
+            lane_avoid_offset: 0.0,
+            last_wall_normal_x: 0.0,
+            last_wall_normal_z: 0.0,
+            wheel_spin_rad: 0.0,
+            front_steer_rad: 0.0,
+            wheel_object_indices: [None; 4],
+            vehicle_kind: SculptedVehicleKind::NpcSedan,
         }
     }
 
@@ -902,6 +921,18 @@ impl NpcVehicle3D {
             nav_target: Vec3::new(tx, 0.0, tz),
             waypoint_idx: safe_idx,
             route_id,
+            stuck_timer: 0.0,
+            unstick_timer: 0.0,
+            unstick_steer: 1.0,
+            escape_heading: face_yaw,
+            escape_timer: 0.0,
+            lane_avoid_offset: 0.0,
+            last_wall_normal_x: 0.0,
+            last_wall_normal_z: 0.0,
+            wheel_spin_rad: 0.0,
+            front_steer_rad: 0.0,
+            wheel_object_indices: [None; 4],
+            vehicle_kind: SculptedVehicleKind::NpcSedan,
         }
     }
 
@@ -960,9 +991,9 @@ impl NpcVehicle3D {
     }
 }
 
-/// Conversion helpers for `CameraMode3D`.
+/// Conversion and label helpers for `CameraMode3D`.
 impl CameraMode3D {
-    /// Converts a numeric mode index (`0..=5`) into a typed `CameraMode3D`.
+    /// Converts a numeric mode index (`0..=10`) into a typed `CameraMode3D`.
     ///
     /// # Arguments
     ///
@@ -979,11 +1010,16 @@ impl CameraMode3D {
             3 => Self::Aerial,
             4 => Self::FreeFly,
             5 => Self::CinematicDolly,
+            6 => Self::Cockpit,
+            7 => Self::CitySkylinePanorama,
+            8 => Self::CityRiverfrontBridge,
+            9 => Self::CityDowntownIntersection,
+            10 => Self::CityAerialDroneOrbit,
             _ => Self::Chase,
         }
     }
 
-    /// Converts this `CameraMode3D` into its stable numeric index (`0..=5`).
+    /// Converts this `CameraMode3D` into its stable numeric index (`0..=10`).
     ///
     /// # Arguments
     ///
@@ -1001,6 +1037,267 @@ impl CameraMode3D {
             Self::Aerial => 3,
             Self::FreeFly => 4,
             Self::CinematicDolly => 5,
+            Self::Cockpit => 6,
+            Self::CitySkylinePanorama => 7,
+            Self::CityRiverfrontBridge => 8,
+            Self::CityDowntownIntersection => 9,
+            Self::CityAerialDroneOrbit => 10,
+        }
+    }
+
+    /// Returns `true` when this camera mode is a world/city viewpoint rather than a vehicle-mounted angle.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Camera mode variant.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for city panorama, riverfront, downtown street, or aerial drone views.
+    #[must_use]
+    pub const fn is_city_camera(self) -> bool {
+        matches!(
+            self,
+            Self::CitySkylinePanorama
+                | Self::CityRiverfrontBridge
+                | Self::CityDowntownIntersection
+                | Self::CityAerialDroneOrbit
+        )
+    }
+
+    /// Returns the concise human-readable English display label for this camera angle.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Camera mode variant.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Human-readable camera label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Chase => CAMERA_LABEL_CHASE,
+            Self::Hood => CAMERA_LABEL_HOOD,
+            Self::Cockpit => CAMERA_LABEL_COCKPIT,
+            Self::Orbit => CAMERA_LABEL_ORBIT,
+            Self::Aerial => CAMERA_LABEL_AERIAL,
+            Self::FreeFly => CAMERA_LABEL_FREE_FLY,
+            Self::CinematicDolly => CAMERA_LABEL_CINEMATIC_DOLLY,
+            Self::CitySkylinePanorama => CAMERA_LABEL_CITY_SKYLINE,
+            Self::CityRiverfrontBridge => CAMERA_LABEL_CITY_RIVERFRONT,
+            Self::CityDowntownIntersection => CAMERA_LABEL_CITY_DOWNTOWN,
+            Self::CityAerialDroneOrbit => CAMERA_LABEL_CITY_DRONE,
+        }
+    }
+}
+
+/// Conversion, hour, and display helpers for `TimeOfDayPreset3D`.
+impl TimeOfDayPreset3D {
+    /// Converts a numeric index (`0..=3`) into a typed `TimeOfDayPreset3D`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Time-of-day preset index (`0=MorningSunrise, 1=BrightNoon, 2=GoldenSunset, 3=NeonMidnight`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Corresponding `TimeOfDayPreset3D`.
+    #[must_use]
+    pub const fn from_u8(index: u8) -> Self {
+        match index {
+            0 => Self::MorningSunrise,
+            1 => Self::BrightNoon,
+            3 => Self::NeonMidnight,
+            _ => Self::GoldenSunset,
+        }
+    }
+
+    /// Converts this `TimeOfDayPreset3D` into its stable numeric index (`0..=3`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Time-of-day preset variant.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Numeric index.
+    #[must_use]
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::MorningSunrise => 0,
+            Self::BrightNoon => 1,
+            Self::GoldenSunset => 2,
+            Self::NeonMidnight => 3,
+        }
+    }
+
+    /// Advances to the next time-of-day preset in cyclical order (`MorningSunrise -> BrightNoon -> GoldenSunset -> NeonMidnight`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Current time-of-day preset.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Next time-of-day preset.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::MorningSunrise => Self::BrightNoon,
+            Self::BrightNoon => Self::GoldenSunset,
+            Self::GoldenSunset => Self::NeonMidnight,
+            Self::NeonMidnight => Self::MorningSunrise,
+        }
+    }
+
+    /// Returns the representative 24-hour clock hour for this preset.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Time-of-day preset variant.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Hour of day in `[0.0, 24.0]`.
+    #[must_use]
+    pub const fn hour(self) -> f32 {
+        match self {
+            Self::MorningSunrise => ATMOSPHERE_HOUR_SUNRISE,
+            Self::BrightNoon => ATMOSPHERE_HOUR_NOON,
+            Self::GoldenSunset => ATMOSPHERE_HOUR_SUNSET,
+            Self::NeonMidnight => ATMOSPHERE_HOUR_MIDNIGHT,
+        }
+    }
+
+    /// Returns the concise human-readable English display label for this time-of-day preset.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Time-of-day preset variant.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Display label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::MorningSunrise => TIME_LABEL_MORNING_SUNRISE,
+            Self::BrightNoon => TIME_LABEL_BRIGHT_NOON,
+            Self::GoldenSunset => TIME_LABEL_GOLDEN_SUNSET,
+            Self::NeonMidnight => TIME_LABEL_NEON_MIDNIGHT,
+        }
+    }
+}
+
+/// Conversion, physical fog/wetness, and display helpers for `WeatherPreset3D`.
+impl WeatherPreset3D {
+    /// Converts a numeric index (`0..=3`) into a typed `WeatherPreset3D`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Weather preset index (`0=ClearSunny, 1=PartlyCloudy, 2=MistyFog, 3=Rainstorm`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Corresponding `WeatherPreset3D`.
+    #[must_use]
+    pub const fn from_u8(index: u8) -> Self {
+        match index {
+            1 => Self::PartlyCloudy,
+            2 => Self::MistyFog,
+            3 => Self::Rainstorm,
+            _ => Self::ClearSunny,
+        }
+    }
+
+    /// Converts this `WeatherPreset3D` into its stable numeric index (`0..=3`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Weather preset variant.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Numeric index.
+    #[must_use]
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::ClearSunny => 0,
+            Self::PartlyCloudy => 1,
+            Self::MistyFog => 2,
+            Self::Rainstorm => 3,
+        }
+    }
+
+    /// Advances to the next weather preset in cyclical order (`ClearSunny -> PartlyCloudy -> MistyFog -> Rainstorm`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Current weather preset.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Next weather preset.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::ClearSunny => Self::PartlyCloudy,
+            Self::PartlyCloudy => Self::MistyFog,
+            Self::MistyFog => Self::Rainstorm,
+            Self::Rainstorm => Self::ClearSunny,
+        }
+    }
+
+    /// Returns whether this weather condition produces wet reflective specular sheen on road asphalt.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Weather preset variant.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for damp fog and rainstorm conditions.
+    #[must_use]
+    pub const fn is_wet_asphalt(self) -> bool {
+        matches!(self, Self::MistyFog | Self::Rainstorm)
+    }
+
+    /// Returns the base exponential atmospheric fog density for this weather condition.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Weather preset variant.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Exponential fog density coefficient.
+    #[must_use]
+    pub const fn base_fog_density(self) -> f32 {
+        match self {
+            Self::ClearSunny => 0.0022,
+            Self::PartlyCloudy => 0.0038,
+            Self::MistyFog => 0.0145,
+            Self::Rainstorm => 0.0086,
+        }
+    }
+
+    /// Returns the concise human-readable English display label for this weather preset.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Weather preset variant.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Display label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ClearSunny => WEATHER_LABEL_CLEAR_SUNNY,
+            Self::PartlyCloudy => WEATHER_LABEL_PARTLY_CLOUDY,
+            Self::MistyFog => WEATHER_LABEL_MISTY_FOG,
+            Self::Rainstorm => WEATHER_LABEL_RAINSTORM,
         }
     }
 }
@@ -1291,13 +1588,26 @@ impl Default for World3D {
             player_vehicle_index: None,
             hero_vehicle_style: HeroVehicleStyle::AventadorV12,
             hero_vehicle_meshes: [None, None],
+            hero_wheel_meshes: [None, None],
+            player_wheel_objects: [None; 4],
             imported_model_count: 0,
             camera_mode: 0,
+            last_car_camera_mode: CameraMode3D::Chase,
             camera_orbit_rad: 0.4,
             point_lights: Vec::new(),
             spot_lights: Vec::new(),
             niagara: NiagaraSystem3D::default(),
             atmosphere_preset: 0,
+            time_of_day_preset: TimeOfDayPreset3D::GoldenSunset,
+            weather_preset: WeatherPreset3D::ClearSunny,
+            wet_asphalt: false,
+            weather_fog_density: WeatherPreset3D::ClearSunny.base_fog_density(),
+            weather_ambient_strength: 0.34,
+            weather_exposure: 1.15,
+            exhaust_flame_objects: [None; EXHAUST_TOTAL_FLAME_OBJECTS],
+            exhaust_flame_visible: [false; EXHAUST_TOTAL_FLAME_OBJECTS],
+            exhaust_light_index: None,
+            road_ground_object_index: None,
             traffic_vehicles: Vec::new(),
             player_physics: PlayerVehiclePhysics3D::default(),
             world_time_secs: 0.0,
@@ -1316,6 +1626,7 @@ impl Default for World3D {
             use_agx_tonemap: false,
             gpu_pass_scratch: World3dGpuPassScratch::default(),
             pbr_pass_scratch: World3dPbrPassScratch::default(),
+            city_ecosystem: CityEcosystemState3D::default(),
         }
     }
 }
@@ -2624,9 +2935,11 @@ impl World3D {
             let sig_mat: PbrMaterial = Self::hero_vehicle_material(style);
             let built_mesh: Mesh3D = match style {
                 HeroVehicleStyle::AventadorV12 => {
-                    Mesh3D::aventador_svj(CITY_MESH_AVENTADOR, sig_mat)
+                    build_lamborghini_chassis_mesh(CITY_MESH_AVENTADOR, sig_mat)
                 }
-                HeroVehicleStyle::ShelbyCobra => Mesh3D::shelby_cobra(CITY_MESH_SHELBY, sig_mat),
+                HeroVehicleStyle::ShelbyCobra => {
+                    build_mustang_s650_chassis_mesh(CITY_MESH_SHELBY, sig_mat)
+                }
             };
             let new_mesh_id: usize = self.register_mesh(MeshLodChain::single_level(built_mesh));
             let Self {
@@ -2650,13 +2963,66 @@ impl World3D {
             .and_then(|chain: &MeshLodChain| chain.get_levels().first())
             .map(Mesh3D::get_bounds)
             .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-1.2), Vec3::splat(1.2)));
+        let mut live_car_tr: Transform3D = Transform3D::default();
         if let Some(car_obj) = self.get_mut_objects().get_mut(car_idx) {
             let live_tr: Transform3D = car_obj.get_transform();
+            live_car_tr = live_tr;
             car_obj.set_mesh_id(target_mesh_id);
             car_obj.set_material(target_mat);
             car_obj.set_world_bounds(live_tr.transform_bounds(new_local_bounds));
         }
+        let cached_wheel_pair: Option<(usize, PbrMaterial)> = {
+            let Self {
+                hero_wheel_meshes, ..
+            } = self;
+            hero_wheel_meshes[slot_idx]
+        };
+        let target_wheel_pair: (usize, PbrMaterial) = if let Some(pair) = cached_wheel_pair {
+            pair
+        } else {
+            let built_wheel: Mesh3D = match style {
+                HeroVehicleStyle::AventadorV12 => {
+                    build_lamborghini_wheel_mesh(WHEEL_MESH_LAMBORGHINI)
+                }
+                HeroVehicleStyle::ShelbyCobra => build_mustang_s650_wheel_mesh(WHEEL_MESH_MUSTANG),
+            };
+            let wheel_mat: PbrMaterial = built_wheel.get_material();
+            let new_wheel_id: usize = self.register_mesh(MeshLodChain::single_level(built_wheel));
+            let Self {
+                hero_wheel_meshes, ..
+            } = self;
+            hero_wheel_meshes[slot_idx] = Some((new_wheel_id, wheel_mat));
+            (new_wheel_id, wheel_mat)
+        };
+        let player_wheels: [Option<usize>; 4] = {
+            let Self {
+                player_wheel_objects,
+                ..
+            } = self;
+            *player_wheel_objects
+        };
+        let (w_mesh_id, w_mat): (usize, PbrMaterial) = target_wheel_pair;
+        for wheel_opt in player_wheels.into_iter().flatten() {
+            if let Some(wheel_obj) = self.get_mut_objects().get_mut(wheel_opt) {
+                wheel_obj.set_mesh_id(w_mesh_id);
+                wheel_obj.set_material(w_mat);
+            }
+        }
         self.set_hero_vehicle_style_raw(style);
+        let (spin_now, steer_now): (f32, f32) =
+            (self.player_wheel_spin_rad(), self.player_front_steer_rad());
+        let layout: VehicleWheelLayout3D = Self::hero_wheel_layout(style);
+        let _: bool = self.sync_vehicle_wheel_transforms(
+            player_wheels,
+            (
+                live_car_tr.get_position(),
+                live_car_tr.get_yaw_rad(),
+                live_car_tr.get_scale().get_x().max(0.5),
+            ),
+            layout,
+            (spin_now, steer_now),
+            true,
+        );
         self.set_dynamic_topology_dirty(true);
         self.set_dynamic_bvh_dirty(true);
         self.sync_dynamic_ray_instances();
@@ -2791,13 +3157,20 @@ impl World3D {
             24,
             asphalt_mat,
         )));
-        let _: usize = world.spawn_object(
+        let road_ground_idx: usize = world.spawn_object(
             CITY_GROUND_OBJ_NAME,
             road_mesh,
             Transform3D::new(Vec3::new(ground_cx, 0.0, ground_cz), 0.0, Vec3::splat(1.0)),
             asphalt_mat,
             false,
         );
+        {
+            let Self {
+                road_ground_object_index,
+                ..
+            } = &mut world;
+            *road_ground_object_index = Some(road_ground_idx);
+        }
         let ocean_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x063846), 0.05, 0.06, 0.86)
             .with_surface_detail(SurfaceDetailMode::OceanWater);
         let ocean_mesh: usize =
@@ -3102,18 +3475,59 @@ impl World3D {
             Self::hero_vehicle_material(HeroVehicleStyle::AventadorV12);
         let shelby_mat: PbrMaterial = Self::hero_vehicle_material(HeroVehicleStyle::ShelbyCobra);
         let aventador_mesh: usize = world.register_mesh(MeshLodChain::single_level(
-            Mesh3D::aventador_svj(CITY_MESH_AVENTADOR, aventador_mat),
+            build_lamborghini_chassis_mesh(CITY_MESH_AVENTADOR, aventador_mat),
         ));
         let shelby_mesh: usize = world.register_mesh(MeshLodChain::single_level(
-            Mesh3D::shelby_cobra(CITY_MESH_SHELBY, shelby_mat),
+            build_mustang_s650_chassis_mesh(CITY_MESH_SHELBY, shelby_mat),
+        ));
+        let npc_default_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x38BDF8), 0.84, 0.13, 0.76);
+        let npc_sedan_mesh: usize =
+            world.register_mesh(MeshLodChain::single_level(build_npc_chassis_mesh(
+                SculptedVehicleKind::NpcSedan,
+                CITY_MESH_NPC_SEDAN,
+                npc_default_mat,
+            )));
+        let npc_coupe_mesh: usize =
+            world.register_mesh(MeshLodChain::single_level(build_npc_chassis_mesh(
+                SculptedVehicleKind::NpcCoupe,
+                CITY_MESH_NPC_COUPE,
+                npc_default_mat,
+            )));
+        let npc_suv_mesh: usize =
+            world.register_mesh(MeshLodChain::single_level(build_npc_chassis_mesh(
+                SculptedVehicleKind::NpcSuv,
+                CITY_MESH_NPC_SUV,
+                npc_default_mat,
+            )));
+        let lambo_wheel_proto: Mesh3D = build_lamborghini_wheel_mesh(WHEEL_MESH_LAMBORGHINI);
+        let lambo_wheel_mat: PbrMaterial = lambo_wheel_proto.get_material();
+        let lambo_wheel_mesh: usize =
+            world.register_mesh(MeshLodChain::single_level(lambo_wheel_proto));
+        let mustang_wheel_proto: Mesh3D = build_mustang_s650_wheel_mesh(WHEEL_MESH_MUSTANG);
+        let mustang_wheel_mat: PbrMaterial = mustang_wheel_proto.get_material();
+        let mustang_wheel_mesh: usize =
+            world.register_mesh(MeshLodChain::single_level(mustang_wheel_proto));
+        let npc_sedan_wheel_proto: Mesh3D =
+            build_npc_wheel_mesh(SculptedVehicleKind::NpcSedan, WHEEL_MESH_NPC_SEDAN);
+        let npc_wheel_mat: PbrMaterial = npc_sedan_wheel_proto.get_material();
+        let npc_sedan_wheel_mesh: usize =
+            world.register_mesh(MeshLodChain::single_level(npc_sedan_wheel_proto));
+        let npc_coupe_wheel_mesh: usize = world.register_mesh(MeshLodChain::single_level(
+            build_npc_wheel_mesh(SculptedVehicleKind::NpcCoupe, WHEEL_MESH_NPC_COUPE),
+        ));
+        let npc_suv_wheel_mesh: usize = world.register_mesh(MeshLodChain::single_level(
+            build_npc_wheel_mesh(SculptedVehicleKind::NpcSuv, WHEEL_MESH_NPC_SUV),
         ));
         {
             let Self {
                 hero_vehicle_meshes,
+                hero_wheel_meshes,
                 ..
             } = &mut world;
             hero_vehicle_meshes[0] = Some((aventador_mesh, aventador_mat));
             hero_vehicle_meshes[1] = Some((shelby_mesh, shelby_mat));
+            hero_wheel_meshes[0] = Some((lambo_wheel_mesh, lambo_wheel_mat));
+            hero_wheel_meshes[1] = Some((mustang_wheel_mesh, mustang_wheel_mat));
         }
         let car_idx: usize = world.spawn_object(
             CITY_OBJ_PLAYER_CAR,
@@ -3124,19 +3538,95 @@ impl World3D {
         );
         let _: bool = world.set_object_dynamic(car_idx, true);
         world.set_player_vehicle_index(Some(car_idx));
+        let mut p_wheels: [Option<usize>; 4] = [None; 4];
+        for (w_idx, slot_out) in p_wheels.iter_mut().enumerate() {
+            let w_obj_id: usize = world.spawn_object(
+                &format!("{PLAYER_WHEEL_OBJ_PREFIX}{w_idx}"),
+                lambo_wheel_mesh,
+                Transform3D::default(),
+                lambo_wheel_mat,
+                false,
+            );
+            let _: bool = world.set_object_dynamic(w_obj_id, true);
+            *slot_out = Some(w_obj_id);
+        }
+        {
+            let Self {
+                player_wheel_objects,
+                ..
+            } = &mut world;
+            *player_wheel_objects = p_wheels;
+        }
+        let _: bool = world.sync_vehicle_wheel_transforms(
+            p_wheels,
+            (Vec3::zero(), 0.0, 1.1),
+            Self::hero_wheel_layout(HeroVehicleStyle::AventadorV12),
+            (0.0, 0.0),
+            true,
+        );
         let _: usize = world.add_point_light(PointLight3D::new(
             Vec3::new(0.0, 0.95, 2.9),
             Color::hex(0xFF1744),
             1.85,
             8.5,
         ));
-        let traffic_specs: [(f32, f32, f32, usize, Color); 4] = [
-            (156.0, 5.6, -11.5, shelby_mesh, Color::hex(0x38BDF8)),
-            (620.0, 5.6, -11.5, aventador_mesh, Color::hex(0xA855F7)),
-            (164.0, -5.6, 13.0, aventador_mesh, Color::hex(0x22C55E)),
-            (645.0, -5.6, 13.0, shelby_mesh, Color::hex(0xF59E0B)),
+        let flame_cone_mesh: usize = world.register_mesh(MeshLodChain::single_level(
+            Self::build_volumetric_flame_cone_mesh(),
+        ));
+        let flame_init_mat: PbrMaterial = PbrMaterial::neon(Color::rgb(205, 244, 255), 4.2);
+        let mut flame_slots: [Option<usize>; EXHAUST_TOTAL_FLAME_OBJECTS] =
+            [None; EXHAUST_TOTAL_FLAME_OBJECTS];
+        for (slot_idx, slot_entry) in flame_slots.iter_mut().enumerate() {
+            let flame_obj_idx: usize = world.spawn_object(
+                &format!("{EXHAUST_FLAME_OBJ_PREFIX}{slot_idx}"),
+                flame_cone_mesh,
+                Transform3D::new(Vec3::new(0.0, 0.5, 2.4), 0.0, Vec3::splat(0.01)),
+                flame_init_mat,
+                false,
+            );
+            let _: bool = world.set_object_dynamic(flame_obj_idx, true);
+            *slot_entry = Some(flame_obj_idx);
+        }
+        {
+            let Self {
+                exhaust_flame_objects,
+                exhaust_flame_visible,
+                ..
+            } = &mut world;
+            *exhaust_flame_objects = flame_slots;
+            *exhaust_flame_visible = [false; EXHAUST_TOTAL_FLAME_OBJECTS];
+        }
+        let traffic_specs: [(f32, f32, f32, SculptedVehicleKind, Color); 4] = [
+            (
+                156.0,
+                5.6,
+                -11.5,
+                SculptedVehicleKind::NpcSedan,
+                Color::hex(0x38BDF8),
+            ),
+            (
+                620.0,
+                5.6,
+                -11.5,
+                SculptedVehicleKind::NpcCoupe,
+                Color::hex(0xA855F7),
+            ),
+            (
+                164.0,
+                -5.6,
+                13.0,
+                SculptedVehicleKind::NpcSuv,
+                Color::hex(0x22C55E),
+            ),
+            (
+                645.0,
+                -5.6,
+                13.0,
+                SculptedVehicleKind::MustangS650,
+                Color::hex(0xF59E0B),
+            ),
         ];
-        for (t_idx, &(start_s, lane_u, speed_mps, t_mesh, t_col)) in
+        for (t_idx, &(start_s, lane_u, speed_mps, npc_kind, t_col)) in
             traffic_specs.iter().enumerate()
         {
             let (t_pos, base_yaw): (Vec3, f32) = Self::loop_pose_at(start_s, lane_u);
@@ -3144,6 +3634,21 @@ impl World3D {
                 base_yaw
             } else {
                 base_yaw + PI
+            };
+            let (t_mesh, npc_wheel_mesh, npc_w_mat): (usize, usize, PbrMaterial) = match npc_kind {
+                SculptedVehicleKind::LamborghiniRevuelto => {
+                    (aventador_mesh, lambo_wheel_mesh, lambo_wheel_mat)
+                }
+                SculptedVehicleKind::MustangS650 => {
+                    (shelby_mesh, mustang_wheel_mesh, mustang_wheel_mat)
+                }
+                SculptedVehicleKind::NpcSedan => {
+                    (npc_sedan_mesh, npc_sedan_wheel_mesh, npc_wheel_mat)
+                }
+                SculptedVehicleKind::NpcCoupe => {
+                    (npc_coupe_mesh, npc_coupe_wheel_mesh, npc_wheel_mat)
+                }
+                SculptedVehicleKind::NpcSuv => (npc_suv_mesh, npc_suv_wheel_mesh, npc_wheel_mat),
             };
             let tmat: PbrMaterial = PbrMaterial::pbr(t_col, 0.84, 0.13, 0.76);
             let obj_id: usize = world.spawn_object(
@@ -3154,21 +3659,42 @@ impl World3D {
                 true,
             );
             let _: bool = world.set_object_dynamic(obj_id, true);
+            let mut npc_wheels: [Option<usize>; 4] = [None; 4];
+            for (w_idx, slot_out) in npc_wheels.iter_mut().enumerate() {
+                let w_obj_id: usize = world.spawn_object(
+                    &format!("{NPC_WHEEL_OBJ_PREFIX}{t_idx}_{w_idx}"),
+                    npc_wheel_mesh,
+                    Transform3D::default(),
+                    npc_w_mat,
+                    false,
+                );
+                let _: bool = world.set_object_dynamic(w_obj_id, true);
+                *slot_out = Some(w_obj_id);
+            }
+            let _: bool = world.sync_vehicle_wheel_transforms(
+                npc_wheels,
+                (t_pos, face_yaw, 1.04),
+                npc_wheel_layout(npc_kind),
+                (0.0, 0.0),
+                true,
+            );
+            let mut npc_entry: NpcVehicle3D =
+                NpcVehicle3D::new_boulevard(obj_id, start_s, lane_u, speed_mps, face_yaw);
+            npc_entry.set_wheel_object_indices(npc_wheels);
+            npc_entry.set_vehicle_kind(npc_kind);
             let Self {
                 traffic_vehicles, ..
             } = &mut world;
-            traffic_vehicles.push(NpcVehicle3D::new_boulevard(
-                obj_id, start_s, lane_u, speed_mps, face_yaw,
-            ));
+            traffic_vehicles.push(npc_entry);
         }
-        let offroad_specs: [(Vec3, f32, u8, usize, f32, usize, Color); 4] = [
+        let offroad_specs: [(Vec3, f32, u8, usize, f32, SculptedVehicleKind, Color); 4] = [
             (
                 Vec3::new(38.0, 0.0, -40.0),
                 0.0,
                 0,
                 0,
                 10.5,
-                aventador_mesh,
+                SculptedVehicleKind::NpcCoupe,
                 Color::hex(0x14B8A6),
             ),
             (
@@ -3177,7 +3703,7 @@ impl World3D {
                 0,
                 3,
                 10.0,
-                shelby_mesh,
+                SculptedVehicleKind::NpcSedan,
                 Color::hex(0xFB7185),
             ),
             (
@@ -3186,7 +3712,7 @@ impl World3D {
                 1,
                 1,
                 11.0,
-                aventador_mesh,
+                SculptedVehicleKind::NpcSuv,
                 Color::hex(0xEAB308),
             ),
             (
@@ -3195,14 +3721,29 @@ impl World3D {
                 2,
                 1,
                 9.5,
-                shelby_mesh,
+                SculptedVehicleKind::LamborghiniRevuelto,
                 Color::hex(0x6366F1),
             ),
         ];
-        for (o_idx, &(o_pos, o_yaw, route_id, wp_idx, o_speed, o_mesh, o_col)) in
+        for (o_idx, &(o_pos, o_yaw, route_id, wp_idx, o_speed, npc_kind, o_col)) in
             offroad_specs.iter().enumerate()
         {
             let traffic_serial: usize = traffic_specs.len() + o_idx;
+            let (o_mesh, npc_wheel_mesh, npc_w_mat): (usize, usize, PbrMaterial) = match npc_kind {
+                SculptedVehicleKind::LamborghiniRevuelto => {
+                    (aventador_mesh, lambo_wheel_mesh, lambo_wheel_mat)
+                }
+                SculptedVehicleKind::MustangS650 => {
+                    (shelby_mesh, mustang_wheel_mesh, mustang_wheel_mat)
+                }
+                SculptedVehicleKind::NpcSedan => {
+                    (npc_sedan_mesh, npc_sedan_wheel_mesh, npc_wheel_mat)
+                }
+                SculptedVehicleKind::NpcCoupe => {
+                    (npc_coupe_mesh, npc_coupe_wheel_mesh, npc_wheel_mat)
+                }
+                SculptedVehicleKind::NpcSuv => (npc_suv_mesh, npc_suv_wheel_mesh, npc_wheel_mat),
+            };
             let omat: PbrMaterial = PbrMaterial::pbr(o_col, 0.84, 0.13, 0.76);
             let obj_id: usize = world.spawn_object(
                 &format!("ai_traffic_{traffic_serial}"),
@@ -3212,12 +3753,33 @@ impl World3D {
                 true,
             );
             let _: bool = world.set_object_dynamic(obj_id, true);
+            let mut npc_wheels: [Option<usize>; 4] = [None; 4];
+            for (w_idx, slot_out) in npc_wheels.iter_mut().enumerate() {
+                let w_obj_id: usize = world.spawn_object(
+                    &format!("{NPC_WHEEL_OBJ_PREFIX}{traffic_serial}_{w_idx}"),
+                    npc_wheel_mesh,
+                    Transform3D::default(),
+                    npc_w_mat,
+                    false,
+                );
+                let _: bool = world.set_object_dynamic(w_obj_id, true);
+                *slot_out = Some(w_obj_id);
+            }
+            let _: bool = world.sync_vehicle_wheel_transforms(
+                npc_wheels,
+                (o_pos, o_yaw, 1.04),
+                npc_wheel_layout(npc_kind),
+                (0.0, 0.0),
+                true,
+            );
+            let mut npc_entry: NpcVehicle3D =
+                NpcVehicle3D::new_free_roam(obj_id, route_id, wp_idx, o_speed, o_yaw);
+            npc_entry.set_wheel_object_indices(npc_wheels);
+            npc_entry.set_vehicle_kind(npc_kind);
             let Self {
                 traffic_vehicles, ..
             } = &mut world;
-            traffic_vehicles.push(NpcVehicle3D::new_free_roam(
-                obj_id, route_id, wp_idx, o_speed, o_yaw,
-            ));
+            traffic_vehicles.push(npc_entry);
         }
         let lamp_palette: [Color; 4] = [
             Color::hex(0x38BDF8),
@@ -3275,6 +3837,19 @@ impl World3D {
             24.0,
             (14.0, 26.0),
         ));
+        let exhaust_glow_idx: usize = world.add_point_light(PointLight3D::new(
+            Vec3::new(0.0, 0.56, 2.9),
+            Color::rgb(64, 210, 255),
+            0.0,
+            9.5,
+        ));
+        {
+            let Self {
+                exhaust_light_index,
+                ..
+            } = &mut world;
+            *exhaust_light_index = Some(exhaust_glow_idx);
+        }
         world.set_camera(Camera3D {
             position: Vec3::new(0.0, 4.15, 9.2),
             yaw: -FRAC_PI_2,
@@ -3283,6 +3858,8 @@ impl World3D {
             near: 0.3,
             far: 560.0,
         });
+        populate_city_ecosystem_and_furniture(&mut world);
+        world.sync_environment_lighting();
         world.ensure_bvh();
         world
     }
@@ -3401,6 +3978,279 @@ impl World3D {
         self.player_velocity().dot(forward_dir)
     }
 
+    /// Returns the canonical local-space sculpted wheel hub layout for hero vehicle `style`.
+    ///
+    /// # Arguments
+    ///
+    /// - `HeroVehicleStyle` - Target hero vehicle archetype.
+    ///
+    /// # Returns
+    ///
+    /// - `VehicleWheelLayout3D` - Local-space `[FL, FR, RL, RR]` wheel hub coordinates and rolling tire radius.
+    #[must_use]
+    pub(crate) fn hero_wheel_layout(style: HeroVehicleStyle) -> VehicleWheelLayout3D {
+        match style {
+            HeroVehicleStyle::AventadorV12 => lamborghini_wheel_layout(),
+            HeroVehicleStyle::ShelbyCobra => mustang_s650_wheel_layout(),
+        }
+    }
+
+    /// Synchronizes all 4 dynamic wheel `SceneObject3D` transforms for a vehicle, keeping every standalone real-meter tire planted cleanly on the ground (`y = car_y + hub_y * car_scale`) at exact yaw-rotated chassis corners with zero wobble via `Quat::from_euler_yxz(car_yaw + steer, wheel_spin_rad, 0.0)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `[Option<usize>; 4]` - Wheel object indices `[FL, FR, RL, RR]`.
+    /// - `(Vec3, f32, f32)` - Vehicle `(position, yaw_rad, uniform_scale)`.
+    /// - `VehicleWheelLayout3D` - Unscaled local sculpted wheel hub layout.
+    /// - `(f32, f32)` - Wheel `(rolling_spin_rad, front_steer_rad)` angles in radians.
+    /// - `bool` - Whether to bump `teleport_epoch` for discontinuous snap updates.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one wheel object transform was updated.
+    fn sync_vehicle_wheel_transforms(
+        &mut self,
+        wheel_slots: [Option<usize>; 4],
+        car_pose: (Vec3, f32, f32),
+        layout: VehicleWheelLayout3D,
+        wheel_angles: (f32, f32),
+        bump_teleport: bool,
+    ) -> bool {
+        let (car_pos, car_yaw, car_scale): (Vec3, f32, f32) = car_pose;
+        let (wheel_spin_rad, front_steer_rad): (f32, f32) = wheel_angles;
+        let right: Vec3 = Vec3::new(car_yaw.cos(), 0.0, -car_yaw.sin());
+        let rear: Vec3 = Vec3::new(car_yaw.sin(), 0.0, car_yaw.cos());
+        let corners: [Vec3; 4] = [
+            layout.get_front_left(),
+            layout.get_front_right(),
+            layout.get_rear_left(),
+            layout.get_rear_right(),
+        ];
+        let mut updated_any: bool = false;
+        for (w_idx, obj_opt) in wheel_slots.into_iter().enumerate() {
+            let Some(obj_idx) = obj_opt else {
+                continue;
+            };
+            let is_front: bool = w_idx < 2;
+            let corner: Vec3 = corners[w_idx];
+            let world_pos: Vec3 = Vec3::new(car_pos.get_x(), car_pos.get_y(), car_pos.get_z())
+                .add(right.scale(corner.get_x() * car_scale))
+                .add(rear.scale(corner.get_z() * car_scale))
+                .add(Vec3::new(0.0, corner.get_y() * car_scale, 0.0));
+            let wheel_yaw: f32 = car_yaw + if is_front { front_steer_rad } else { 0.0 };
+            let wheel_rot: Quat = Quat::from_euler_yxz(wheel_yaw, wheel_spin_rad, 0.0);
+            let wheel_tr: Transform3D =
+                Transform3D::from_trs(world_pos, wheel_rot, Vec3::splat(car_scale));
+            let mesh_id_opt: Option<usize> = self
+                .get_objects()
+                .get(obj_idx)
+                .map(SceneObject3D::get_mesh_id);
+            if let Some(m_id) = mesh_id_opt {
+                let local_b: AxisAlignedBox3D = self.local_bounds_for_mesh(m_id);
+                let world_b: AxisAlignedBox3D = wheel_tr.transform_bounds(local_b);
+                if let Some(obj_mut) = self.get_mut_objects().get_mut(obj_idx) {
+                    obj_mut.set_transform(wheel_tr);
+                    obj_mut.set_world_bounds(world_b);
+                    if bump_teleport {
+                        let next_ep: u32 = obj_mut.get_teleport_epoch().wrapping_add(1);
+                        obj_mut.set_teleport_epoch(next_ep);
+                    }
+                    updated_any = true;
+                }
+            }
+        }
+        updated_any
+    }
+
+    /// Returns the player vehicle's cumulative physical wheel rolling angle in radians around the local X axle.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Cumulative wheel spin angle in radians (decreases driving forward, increases reversing).
+    #[must_use]
+    pub fn player_wheel_spin_rad(&self) -> f32 {
+        let Self { player_physics, .. } = self;
+        player_physics.get_wheel_spin_rad()
+    }
+
+    /// Returns the player vehicle's active physical front-wheel steering yaw angle in radians.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Front-wheel steering offset in `[-0.48, +0.48]` radians.
+    #[must_use]
+    pub fn player_front_steer_rad(&self) -> f32 {
+        let Self { player_physics, .. } = self;
+        player_physics.get_front_steer_rad()
+    }
+
+    /// Returns the four dynamic wheel `SceneObject3D` indices `[FL, FR, RL, RR]` mounted on the player vehicle.
+    ///
+    /// # Returns
+    ///
+    /// - `[Option<usize>; 4]` - Player wheel object indices.
+    #[must_use]
+    pub fn player_wheel_object_indices(&self) -> [Option<usize>; 4] {
+        let Self {
+            player_wheel_objects,
+            ..
+        } = self;
+        *player_wheel_objects
+    }
+
+    /// Returns the cumulative physical wheel spin angle in radians for NPC traffic vehicle `slot`.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Zero-based NPC vehicle slot index.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f32>` - Cumulative wheel spin angle in radians if `slot` exists.
+    #[must_use]
+    pub fn traffic_vehicle_wheel_spin_rad(&self, slot: usize) -> Option<f32> {
+        let Self {
+            traffic_vehicles, ..
+        } = self;
+        traffic_vehicles
+            .get(slot)
+            .map(NpcVehicle3D::get_wheel_spin_rad)
+    }
+
+    /// Returns the active front-wheel steering yaw angle in radians for NPC traffic vehicle `slot`.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Zero-based NPC vehicle slot index.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f32>` - Front-wheel steering offset in radians if `slot` exists.
+    #[must_use]
+    pub fn traffic_vehicle_front_steer_rad(&self, slot: usize) -> Option<f32> {
+        let Self {
+            traffic_vehicles, ..
+        } = self;
+        traffic_vehicles
+            .get(slot)
+            .map(NpcVehicle3D::get_front_steer_rad)
+    }
+
+    /// Returns the four dynamic wheel `SceneObject3D` indices `[FL, FR, RL, RR]` mounted on NPC traffic vehicle `slot`.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Zero-based NPC vehicle slot index.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<[Option<usize>; 4]>` - NPC wheel object indices if `slot` exists.
+    #[must_use]
+    pub fn traffic_vehicle_wheel_object_indices(&self, slot: usize) -> Option<[Option<usize>; 4]> {
+        let Self {
+            traffic_vehicles, ..
+        } = self;
+        traffic_vehicles
+            .get(slot)
+            .map(NpcVehicle3D::get_wheel_object_indices)
+    }
+
+    /// Returns the local-space exhaust pipe tip coordinates `[x, y, z]` aligned to `style`.
+    ///
+    /// # Arguments
+    ///
+    /// - `HeroVehicleStyle` - Active hero vehicle bodywork archetype.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static [[f32; 3]]` - Two high central rear-deck tips for Lamborghini or four outboard low-diffuser tips for Mustang S650.
+    #[must_use]
+    pub fn hero_exhaust_tips_local(style: HeroVehicleStyle) -> &'static [[f32; 3]] {
+        match style {
+            HeroVehicleStyle::AventadorV12 => &LAMBORGHINI_EXHAUST_TIPS_LOCAL,
+            HeroVehicleStyle::ShelbyCobra => &MUSTANG_S650_EXHAUST_TIPS_LOCAL,
+        }
+    }
+
+    /// Builds the closed, smooth-normal, 6-ring Mach-diamond volumetric exhaust afterburner flame cone mesh extending along `+Z` from `z = -0.05` inside the tailpipe to a pointed apex at `z = 1.0`.
+    ///
+    /// # Returns
+    ///
+    /// - `Mesh3D` - Sculpted volumetric afterburner flame cone prototype mesh.
+    #[must_use]
+    fn build_volumetric_flame_cone_mesh() -> Mesh3D {
+        let radial_segs: usize = 12;
+        let profile: [(f32, f32); 6] = [
+            (-0.05, 0.72),
+            (0.08, 1.00),
+            (0.28, 0.66),
+            (0.48, 0.84),
+            (0.74, 0.42),
+            (1.00, 0.02),
+        ];
+        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(profile.len() * radial_segs + 2);
+        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(profile.len() * radial_segs * 2);
+        for (ring_idx, &(z_pos, rad)) in profile.iter().enumerate() {
+            let dr_dz: f32 = if ring_idx == 0 {
+                (profile[1].1 - rad) / (profile[1].0 - z_pos)
+            } else if ring_idx + 1 == profile.len() {
+                (rad - profile[ring_idx - 1].1) / (z_pos - profile[ring_idx - 1].0)
+            } else {
+                (profile[ring_idx + 1].1 - profile[ring_idx - 1].1)
+                    / (profile[ring_idx + 1].0 - profile[ring_idx - 1].0)
+            };
+            for seg in 0..radial_segs {
+                let theta: f32 = ((seg as f32) / (radial_segs as f32)) * (2.0 * PI);
+                let (sin_t, cos_t): (f32, f32) = theta.sin_cos();
+                let pos: Vec3 = Vec3::new(rad * cos_t, rad * sin_t, z_pos);
+                let nrm: Vec3 = Vec3::new(cos_t, sin_t, -dr_dz).normalize();
+                vertices.push(Vertex3D::new(pos, nrm));
+            }
+        }
+        let ring_count: usize = profile.len();
+        for r in 0..(ring_count - 1) {
+            let base0: u32 = (r * radial_segs) as u32;
+            let base1: u32 = ((r + 1) * radial_segs) as u32;
+            for seg in 0..radial_segs {
+                let next_seg: usize = (seg + 1) % radial_segs;
+                let a: u32 = base0 + (seg as u32);
+                let b: u32 = base0 + (next_seg as u32);
+                let c: u32 = base1 + (next_seg as u32);
+                let d: u32 = base1 + (seg as u32);
+                indices.push([a, b, d]);
+                indices.push([b, c, d]);
+            }
+        }
+        let base_cap_center: u32 = vertices.len() as u32;
+        vertices.push(Vertex3D::new(
+            Vec3::new(0.0, 0.0, profile[0].0),
+            Vec3::new(0.0, 0.0, -1.0),
+        ));
+        let tip_cap_center: u32 = vertices.len() as u32;
+        vertices.push(Vertex3D::new(
+            Vec3::new(0.0, 0.0, profile[ring_count - 1].0),
+            Vec3::new(0.0, 0.0, 1.0),
+        ));
+        let last_ring_base: u32 = ((ring_count - 1) * radial_segs) as u32;
+        for seg in 0..radial_segs {
+            let next_seg: usize = (seg + 1) % radial_segs;
+            indices.push([base_cap_center, next_seg as u32, seg as u32]);
+            indices.push([
+                tip_cap_center,
+                last_ring_base + (seg as u32),
+                last_ring_base + (next_seg as u32),
+            ]);
+        }
+        let mut mesh: Mesh3D = Mesh3D::from_parts(
+            EXHAUST_FLAME_CONE_MESH_NAME.to_string(),
+            vertices,
+            indices,
+            PbrMaterial::neon(Color::rgb(205, 244, 255), 4.2),
+        );
+        mesh.set_is_closed(true);
+        mesh
+    }
+
     /// Resets the player hero vehicle to the coastal boulevard starting grid with full nitro charge and cleared particle trails.
     ///
     /// # Returns
@@ -3416,9 +4266,30 @@ impl World3D {
             return false;
         }
         {
-            let Self { player_physics, .. } = self;
-            player_physics.set_boost_charge(1.0);
+            let Self {
+                player_physics,
+                exhaust_flame_visible,
+                exhaust_light_index,
+                point_lights,
+                ..
+            } = self;
+            *player_physics = PlayerVehiclePhysics3D::default();
+            *exhaust_flame_visible = [false; EXHAUST_TOTAL_FLAME_OBJECTS];
+            if let Some(light_idx) = *exhaust_light_index
+                && let Some(light) = point_lights.get_mut(light_idx)
+            {
+                light.set_intensity(0.0);
+            }
         }
+        let player_wheels: [Option<usize>; 4] = self.player_wheel_object_indices();
+        let layout: VehicleWheelLayout3D = Self::hero_wheel_layout(self.get_hero_vehicle_style());
+        let _: bool = self.sync_vehicle_wheel_transforms(
+            player_wheels,
+            (Vec3::zero(), 0.0, 1.1),
+            layout,
+            (0.0, 0.0),
+            true,
+        );
         self.get_mut_niagara().clear();
         let mut reset_cam: Camera3D = self.get_camera();
         let eye_pos: Vec3 = Vec3::new(0.0, 4.25, 9.8);
@@ -3476,15 +4347,82 @@ impl World3D {
         player_physics.get_boost_active()
     }
 
-    /// Returns the player vehicle's normalized remaining nitro boost charge in `[0.0, 1.0]`.
+    /// Returns the player vehicle's normalized turbo overdrive reserve gauge in `[0.0, 1.0]`.
     ///
     /// # Returns
     ///
-    /// - `f32` - Normalized boost charge in `[0.0, 1.0]`.
+    /// - `f32` - Normalized boost gauge in `[0.0, 1.0]`.
     #[must_use]
     pub fn player_boost_charge(&self) -> f32 {
         let Self { player_physics, .. } = self;
         player_physics.get_boost_charge()
+    }
+
+    /// Returns the player vehicle's smooth progressive turbocharger spool-up factor in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Smooth turbo spool factor in `[0.0, 1.0]`.
+    #[must_use]
+    pub fn player_boost_spool(&self) -> f32 {
+        let Self { player_physics, .. } = self;
+        player_physics.get_boost_spool()
+    }
+
+    /// Returns `true` when an off-throttle lift or upshift exhaust backfire burst is currently firing.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether backfire crackle bursts are active.
+    #[must_use]
+    pub fn player_backfire_active(&self) -> bool {
+        let Self { player_physics, .. } = self;
+        player_physics.get_backfire_timer() > 0.0
+    }
+
+    /// Returns the active sequential gearbox gear index (`1..=6`) for the player supercar.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Active gear index (`1..=6`).
+    #[must_use]
+    pub fn player_active_gear(&self) -> u8 {
+        let Self { player_physics, .. } = self;
+        player_physics.get_active_gear()
+    }
+
+    /// Returns the number of currently visible 3D volumetric exhaust flame cone layers attached to the player vehicle.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Active volumetric exhaust flame cone count (`0..=12`).
+    #[must_use]
+    pub fn active_exhaust_flame_count(&self) -> usize {
+        let Self {
+            exhaust_flame_visible,
+            ..
+        } = self;
+        exhaust_flame_visible
+            .iter()
+            .filter(|visible: &&bool| **visible)
+            .count()
+    }
+
+    /// Returns the live luminous intensity of the dedicated dynamic rear exhaust afterburner glow light.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Current exhaust point light intensity (`0.0` at idle).
+    #[must_use]
+    pub fn exhaust_glow_light_intensity(&self) -> f32 {
+        let Self {
+            exhaust_light_index,
+            point_lights,
+            ..
+        } = self;
+        exhaust_light_index
+            .and_then(|idx: usize| point_lights.get(idx))
+            .map_or(0.0, PointLight3D::get_intensity)
     }
 
     /// Returns `true` when Space handbrake powerslide drift is currently active.
@@ -3553,7 +4491,448 @@ impl World3D {
         player_physics.get_camera_shake()
     }
 
-    /// Applies an atmospheric mood preset (`0=Sunset, 1=RainyNight, 2=Noon, 3=Midnight`), updating sun lighting and ambient Niagara rain streaks.
+    /// Returns the active time-of-day preset cycled via the `T` shortcut.
+    ///
+    /// # Returns
+    ///
+    /// - `TimeOfDayPreset3D` - Active time-of-day lighting preset.
+    #[must_use]
+    pub fn time_of_day_preset(&self) -> TimeOfDayPreset3D {
+        let Self {
+            time_of_day_preset, ..
+        } = self;
+        *time_of_day_preset
+    }
+
+    /// Returns the active atmospheric weather preset cycled via the `Y` shortcut.
+    ///
+    /// # Returns
+    ///
+    /// - `WeatherPreset3D` - Active weather preset.
+    #[must_use]
+    pub fn weather_preset(&self) -> WeatherPreset3D {
+        let Self { weather_preset, .. } = self;
+        *weather_preset
+    }
+
+    /// Returns whether the active weather preset enables wet specular asphalt sheen.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` during damp mist or rainstorm conditions.
+    #[must_use]
+    pub fn is_wet_asphalt(&self) -> bool {
+        let Self { wet_asphalt, .. } = self;
+        *wet_asphalt
+    }
+
+    /// Computes the active atmospheric exponential fog density honoring both weather and `volumetric_fog`.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether volumetric fog is enabled in the active quality configuration.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Effective exponential fog density coefficient.
+    #[must_use]
+    pub fn effective_fog_density(&self, volumetric_fog: bool) -> f32 {
+        let Self {
+            weather_fog_density,
+            ..
+        } = self;
+        if volumetric_fog {
+            *weather_fog_density
+        } else {
+            (*weather_fog_density * 0.35).max(0.0008)
+        }
+    }
+
+    /// Returns the human-readable display label for the currently active 3D camera mode.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Active camera mode label.
+    #[must_use]
+    pub fn camera_mode_label(&self) -> &'static str {
+        self.active_camera_mode().label()
+    }
+
+    /// Returns the human-readable display label for the active time-of-day preset.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Active time-of-day label.
+    #[must_use]
+    pub fn time_of_day_label(&self) -> &'static str {
+        self.time_of_day_preset().label()
+    }
+
+    /// Returns the human-readable display label for the active weather preset.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Active weather label.
+    #[must_use]
+    pub fn weather_label(&self) -> &'static str {
+        self.weather_preset().label()
+    }
+
+    /// Recomputes directional sun elevation/color, sky zenith/horizon tint, fog density, ambient/exposure balance, wet asphalt material, streetlamp/neon emissives, and car headlight/taillight glow from the active `(TimeOfDayPreset3D, WeatherPreset3D)` pair.
+    fn sync_environment_lighting(&mut self) {
+        let tod: TimeOfDayPreset3D = self.time_of_day_preset();
+        let weather: WeatherPreset3D = self.weather_preset();
+        let (
+            sun_dir,
+            base_sun_col,
+            base_zenith,
+            base_horizon,
+            hour,
+            base_ambient,
+            base_exposure,
+            mut lamp_scale,
+            mut headlight_scale,
+            headlight_range,
+            mut neon_scale,
+        ): (Vec3, Vec3, Vec3, Vec3, f32, f32, f32, f32, f32, f32, f32) = match tod {
+            TimeOfDayPreset3D::MorningSunrise => (
+                Vec3::new(0.68, 0.24, -0.69).normalize(),
+                Vec3::new(2.48, 1.58, 0.96),
+                Vec3::new(0.085, 0.165, 0.46),
+                Vec3::new(0.80, 0.49, 0.36),
+                ATMOSPHERE_HOUR_SUNRISE,
+                0.36,
+                1.12,
+                0.45,
+                0.65,
+                20.0,
+                0.55,
+            ),
+            TimeOfDayPreset3D::BrightNoon => (
+                Vec3::new(-0.18, 0.88, -0.44).normalize(),
+                Vec3::new(2.60, 2.48, 2.28),
+                Vec3::new(0.075, 0.26, 0.72),
+                Vec3::new(0.50, 0.72, 0.94),
+                ATMOSPHERE_HOUR_NOON,
+                0.44,
+                1.04,
+                0.12,
+                0.30,
+                14.0,
+                0.25,
+            ),
+            TimeOfDayPreset3D::GoldenSunset => (
+                Vec3::new(-0.16, 0.17, -0.97).normalize(),
+                Vec3::new(2.85, 1.42, 0.66),
+                Vec3::new(0.028, 0.038, 0.155),
+                Vec3::new(0.62, 0.24, 0.22),
+                ATMOSPHERE_HOUR_SUNSET,
+                0.34,
+                1.15,
+                1.00,
+                1.00,
+                24.0,
+                1.00,
+            ),
+            TimeOfDayPreset3D::NeonMidnight => (
+                Vec3::new(-0.40, 0.60, -0.69).normalize(),
+                Vec3::new(0.40, 0.44, 0.98),
+                Vec3::new(0.008, 0.008, 0.032),
+                Vec3::new(0.115, 0.048, 0.215),
+                ATMOSPHERE_HOUR_MIDNIGHT,
+                0.26,
+                1.24,
+                1.90,
+                2.25,
+                38.0,
+                1.85,
+            ),
+        };
+        let sky_luma: f32 = (base_horizon.get_x() * 0.30
+            + base_horizon.get_y() * 0.55
+            + base_horizon.get_z() * 0.15)
+            .clamp(0.16, 0.88);
+        let (sun_col, sky_zenith, sky_horizon, ambient, exposure): (Vec3, Vec3, Vec3, f32, f32) =
+            match weather {
+                WeatherPreset3D::ClearSunny => (
+                    base_sun_col,
+                    base_zenith,
+                    base_horizon,
+                    base_ambient,
+                    base_exposure,
+                ),
+                WeatherPreset3D::PartlyCloudy => (
+                    base_sun_col.scale(0.76),
+                    base_zenith.lerp(Vec3::new(0.32, 0.38, 0.46).scale(sky_luma * 0.85), 0.32),
+                    base_horizon.lerp(Vec3::new(0.62, 0.68, 0.76).scale(sky_luma), 0.26),
+                    base_ambient * 1.08,
+                    base_exposure * 1.02,
+                ),
+                WeatherPreset3D::MistyFog => (
+                    base_sun_col.scale(0.48),
+                    base_zenith.lerp(Vec3::new(0.56, 0.64, 0.72).scale(sky_luma), 0.56),
+                    base_horizon.lerp(Vec3::new(0.74, 0.80, 0.86).scale(sky_luma), 0.62),
+                    base_ambient * 1.18,
+                    base_exposure * 1.04,
+                ),
+                WeatherPreset3D::Rainstorm => {
+                    lamp_scale *= 1.35;
+                    headlight_scale *= 1.30;
+                    neon_scale *= 1.30;
+                    (
+                        base_sun_col.scale(0.32),
+                        base_zenith.lerp(Vec3::new(0.035, 0.062, 0.115), 0.64),
+                        base_horizon.lerp(Vec3::new(0.125, 0.195, 0.295), 0.62),
+                        base_ambient * 0.92,
+                        base_exposure * 1.08,
+                    )
+                }
+            };
+        let wet_now: bool = weather.is_wet_asphalt();
+        let fog_now: f32 = weather.base_fog_density();
+        let effective_hour: f32 =
+            if tod == TimeOfDayPreset3D::NeonMidnight && weather == WeatherPreset3D::Rainstorm {
+                ATMOSPHERE_HOUR_RAINY_NIGHT
+            } else {
+                hour
+            };
+        self.set_sun(DirectionalLight3D {
+            direction: sun_dir,
+            color: sun_col,
+            sky_zenith,
+            sky_horizon,
+            time_of_day: effective_hour,
+        });
+        {
+            let Self {
+                wet_asphalt,
+                weather_fog_density,
+                weather_ambient_strength,
+                weather_exposure,
+                ..
+            } = self;
+            *wet_asphalt = wet_now;
+            *weather_fog_density = fog_now;
+            *weather_ambient_strength = ambient;
+            *weather_exposure = exposure;
+        }
+        let exhaust_light_opt: Option<usize> = {
+            let Self {
+                exhaust_light_index,
+                ..
+            } = self;
+            *exhaust_light_index
+        };
+        for (l_idx, light_mut) in self.get_mut_point_lights().iter_mut().enumerate() {
+            if Some(l_idx) == exhaust_light_opt {
+                continue;
+            }
+            if l_idx == 0 {
+                light_mut.set_intensity((1.85 * lamp_scale).clamp(0.75, 3.6));
+            } else {
+                light_mut.set_intensity((2.35 * lamp_scale).clamp(0.25, 5.2));
+            }
+        }
+        for spot_mut in self.get_mut_spot_lights().iter_mut() {
+            spot_mut.set_intensity((2.8 * headlight_scale).clamp(0.75, 7.2));
+            spot_mut.set_range(headlight_range);
+        }
+        let road_idx_opt: Option<usize> = {
+            let Self {
+                road_ground_object_index,
+                ..
+            } = self;
+            *road_ground_object_index
+        };
+        if let Some(road_idx) = road_idx_opt
+            && let Some(road_obj) = self.get_mut_objects().get_mut(road_idx)
+        {
+            let road_mat: PbrMaterial = match weather {
+                WeatherPreset3D::Rainstorm => {
+                    PbrMaterial::pbr(Color::hex(0x070B12), 0.24, 0.08, 0.88)
+                        .with_surface_detail(SurfaceDetailMode::RoadSurface)
+                }
+                WeatherPreset3D::MistyFog => {
+                    PbrMaterial::pbr(Color::hex(0x0B1018), 0.14, 0.16, 0.74)
+                        .with_surface_detail(SurfaceDetailMode::RoadSurface)
+                }
+                _ => PbrMaterial::pbr(Color::hex(0x0E131C), 0.08, 0.24, 0.62)
+                    .with_surface_detail(SurfaceDetailMode::RoadSurface),
+            };
+            road_obj.set_material(road_mat);
+        }
+        for obj_mut in self.get_mut_objects().iter_mut() {
+            let name_str: &str = obj_mut.get_name().as_str();
+            if name_str.starts_with(CITY_OBJ_ARCH_GLOW_PREFIX)
+                || name_str.starts_with(CITY_OBJ_LAMP_HEAD_PREFIX)
+            {
+                let mut mat: PbrMaterial = obj_mut.get_material();
+                let base_c: Vec3 = mat.get_base_color();
+                let base_gain: f32 = if name_str.starts_with(CITY_OBJ_ARCH_GLOW_PREFIX) {
+                    2.1
+                } else {
+                    2.2
+                };
+                mat.set_emissive(base_c.scale(base_gain * neon_scale));
+                obj_mut.set_material(mat);
+            }
+        }
+        let (base_cloud_rgb, base_cloud_em, base_river_rgb): (Vec3, Vec3, Vec3) = match tod {
+            TimeOfDayPreset3D::MorningSunrise => (
+                Vec3::new(0.99, 0.89, 0.82),
+                Vec3::new(0.18, 0.11, 0.07),
+                Vec3::new(0.10, 0.42, 0.56),
+            ),
+            TimeOfDayPreset3D::BrightNoon => (
+                Vec3::new(0.97, 0.98, 0.99),
+                Vec3::new(0.14, 0.15, 0.17),
+                Vec3::new(0.06, 0.46, 0.57),
+            ),
+            TimeOfDayPreset3D::GoldenSunset => (
+                Vec3::new(0.97, 0.77, 0.63),
+                Vec3::new(0.22, 0.10, 0.06),
+                Vec3::new(0.16, 0.34, 0.45),
+            ),
+            TimeOfDayPreset3D::NeonMidnight => (
+                Vec3::new(0.20, 0.25, 0.36),
+                Vec3::new(0.03, 0.04, 0.09),
+                Vec3::new(0.04, 0.14, 0.26),
+            ),
+        };
+        let (cloud_rgb, cloud_em, river_rgb, river_rough): (Vec3, Vec3, Vec3, f32) = match weather {
+            WeatherPreset3D::ClearSunny => (base_cloud_rgb, base_cloud_em, base_river_rgb, 0.08),
+            WeatherPreset3D::PartlyCloudy => (
+                base_cloud_rgb.lerp(Vec3::new(0.76, 0.81, 0.87), 0.28),
+                base_cloud_em.scale(0.72),
+                base_river_rgb.lerp(Vec3::new(0.10, 0.36, 0.48), 0.22),
+                0.10,
+            ),
+            WeatherPreset3D::MistyFog => (
+                base_cloud_rgb.lerp(Vec3::new(0.72, 0.78, 0.84), 0.48),
+                base_cloud_em.scale(0.45),
+                base_river_rgb.lerp(Vec3::new(0.14, 0.32, 0.40), 0.38),
+                0.07,
+            ),
+            WeatherPreset3D::Rainstorm => (
+                base_cloud_rgb.lerp(Vec3::new(0.16, 0.21, 0.29), 0.66),
+                base_cloud_em.scale(0.22),
+                base_river_rgb.lerp(Vec3::new(0.04, 0.14, 0.22), 0.58),
+                0.045,
+            ),
+        };
+        let cloud_color: Color = Color::rgb(
+            (cloud_rgb.get_x().clamp(0.0, 1.0) * 255.0) as u8,
+            (cloud_rgb.get_y().clamp(0.0, 1.0) * 255.0) as u8,
+            (cloud_rgb.get_z().clamp(0.0, 1.0) * 255.0) as u8,
+        );
+        let mut cloud_mat: PbrMaterial = PbrMaterial::dielectric(cloud_color, 0.92)
+            .with_surface_detail(SurfaceDetailMode::VolumetricCloud);
+        cloud_mat.set_emissive(cloud_em);
+        let river_color: Color = Color::rgb(
+            (river_rgb.get_x().clamp(0.0, 1.0) * 255.0) as u8,
+            (river_rgb.get_y().clamp(0.0, 1.0) * 255.0) as u8,
+            (river_rgb.get_z().clamp(0.0, 1.0) * 255.0) as u8,
+        );
+        let river_mat: PbrMaterial = PbrMaterial::pbr(river_color, 0.08, river_rough, 0.86)
+            .with_surface_detail(SurfaceDetailMode::RiverWater);
+        {
+            let Self {
+                city_ecosystem,
+                objects,
+                ..
+            } = self;
+            for cloud in city_ecosystem.get_clouds().iter() {
+                if let Some(cloud_obj) = objects.get_mut(cloud.get_object_index()) {
+                    cloud_obj.set_material(cloud_mat);
+                }
+            }
+            for &river_idx in city_ecosystem.get_river_water_objects().iter() {
+                if let Some(river_obj) = objects.get_mut(river_idx) {
+                    river_obj.set_material(river_mat);
+                }
+            }
+        }
+        if weather == WeatherPreset3D::Rainstorm
+            && self.get_niagara().get_active_count() < RAINY_NIGHT_MAX_PARTICLES
+        {
+            let cam_pos: Vec3 = self.get_camera().get_position();
+            let cam_fwd: Vec3 = self.get_camera().forward();
+            let mut rain_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
+            rain_cfg.set_origin(
+                cam_pos
+                    .add(cam_fwd.scale(14.0))
+                    .add(Vec3::new(0.0, 6.5, 0.0)),
+            );
+            rain_cfg.set_base_velocity(Vec3::new(-3.2, -21.0, 1.6));
+            rain_cfg.set_velocity_spread(3.8);
+            rain_cfg.set_start_color(Color::rgba(175, 224, 255, 195));
+            rain_cfg.set_end_color(Color::rgba(92, 162, 235, 45));
+            rain_cfg.set_start_size_m(0.055);
+            rain_cfg.set_end_size_m(0.022);
+            rain_cfg.set_min_lifetime(0.45);
+            rain_cfg.set_max_lifetime(0.85);
+            rain_cfg.set_emissive_boost(1.1);
+            self.get_mut_niagara().emit_burst(12, &rain_cfg);
+        }
+        self.bump_world_revision();
+    }
+
+    /// Applies an explicit `TimeOfDayPreset3D`, updating sun direction, sky gradients, shadows, streetlamps, and car lights.
+    ///
+    /// # Arguments
+    ///
+    /// - `TimeOfDayPreset3D` - Desired time-of-day preset.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Corresponding time-of-day hour in `[0.0, 24.0]`.
+    pub fn set_time_of_day_preset(&mut self, preset: TimeOfDayPreset3D) -> f32 {
+        {
+            let Self {
+                time_of_day_preset, ..
+            } = self;
+            *time_of_day_preset = preset;
+        }
+        self.sync_environment_lighting();
+        self.get_sun().get_time_of_day()
+    }
+
+    /// Cycles the active time-of-day lighting preset (`Morning Sunrise` -> `Bright Noon` -> `Golden Sunset` -> `Neon Midnight`).
+    ///
+    /// # Returns
+    ///
+    /// - `TimeOfDayPreset3D` - Newly activated time-of-day preset.
+    pub fn cycle_time_of_day_preset(&mut self) -> TimeOfDayPreset3D {
+        let next: TimeOfDayPreset3D = self.time_of_day_preset().next();
+        let _: f32 = self.set_time_of_day_preset(next);
+        next
+    }
+
+    /// Applies an explicit `WeatherPreset3D`, updating atmospheric fog, sky cloud darkness, wet-asphalt sheen, and rain streaks.
+    ///
+    /// # Arguments
+    ///
+    /// - `WeatherPreset3D` - Desired weather preset.
+    pub fn set_weather_preset(&mut self, preset: WeatherPreset3D) {
+        {
+            let Self { weather_preset, .. } = self;
+            *weather_preset = preset;
+        }
+        self.sync_environment_lighting();
+    }
+
+    /// Cycles the active weather preset (`Clear Sunny` -> `Partly Cloudy` -> `Misty Fog` -> `Rainstorm`).
+    ///
+    /// # Returns
+    ///
+    /// - `WeatherPreset3D` - Newly activated weather preset.
+    pub fn cycle_weather_preset(&mut self) -> WeatherPreset3D {
+        let next: WeatherPreset3D = self.weather_preset().next();
+        self.set_weather_preset(next);
+        next
+    }
+
+    /// Applies an atmospheric mood preset (`0=Sunset, 1=RainyNight, 2=Noon, 3=Midnight`), updating sun lighting, weather, and ambient Niagara rain streaks.
     ///
     /// # Arguments
     ///
@@ -3564,48 +4943,24 @@ impl World3D {
     /// - `f32` - Corresponding time-of-day hour in `[0.0, 24.0]`.
     pub fn apply_atmosphere_preset(&mut self, preset: u8) -> f32 {
         let clamped: u8 = preset.min(3);
-        let hour: f32 = match clamped {
-            1 => ATMOSPHERE_HOUR_RAINY_NIGHT,
-            2 => ATMOSPHERE_HOUR_NOON,
-            3 => ATMOSPHERE_HOUR_MIDNIGHT,
-            _ => ATMOSPHERE_HOUR_SUNSET,
-        };
         self.set_atmosphere_preset(clamped);
-        let sun_light: DirectionalLight3D = match clamped {
-            1 => DirectionalLight3D {
-                direction: Vec3::new(-0.32, 0.48, -0.82).normalize(),
-                color: Vec3::new(0.56, 0.78, 1.24),
-                sky_zenith: Vec3::new(0.015, 0.038, 0.105),
-                sky_horizon: Vec3::new(0.078, 0.155, 0.275),
-                time_of_day: hour,
-            },
-            3 => DirectionalLight3D {
-                direction: Vec3::new(-0.42, 0.62, -0.66).normalize(),
-                color: Vec3::new(0.36, 0.34, 0.88),
-                sky_zenith: Vec3::new(0.007, 0.005, 0.024),
-                sky_horizon: Vec3::new(0.135, 0.036, 0.215),
-                time_of_day: hour,
-            },
-            _ => DirectionalLight3D::from_time_of_day(hour),
+        let (tod, weather): (TimeOfDayPreset3D, WeatherPreset3D) = match clamped {
+            1 => (TimeOfDayPreset3D::NeonMidnight, WeatherPreset3D::Rainstorm),
+            2 => (TimeOfDayPreset3D::BrightNoon, WeatherPreset3D::ClearSunny),
+            3 => (TimeOfDayPreset3D::NeonMidnight, WeatherPreset3D::ClearSunny),
+            _ => (TimeOfDayPreset3D::GoldenSunset, WeatherPreset3D::ClearSunny),
         };
-        self.set_sun(sun_light);
-        if clamped == 1 && self.get_niagara().get_active_count() < RAINY_NIGHT_MAX_PARTICLES {
-            let cam_pos: Vec3 = self.get_camera().get_position();
-            let mut rain_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
-            rain_cfg.set_origin(cam_pos.add(Vec3::new(0.0, 4.5, -14.0)));
-            rain_cfg.set_base_velocity(Vec3::new(-0.4, -17.0, 0.3));
-            rain_cfg.set_velocity_spread(2.4);
-            rain_cfg.set_start_color(Color::rgba(175, 222, 255, 165));
-            rain_cfg.set_end_color(Color::rgba(92, 162, 235, 42));
-            rain_cfg.set_start_size_m(0.042);
-            rain_cfg.set_end_size_m(0.016);
-            rain_cfg.set_min_lifetime(0.55);
-            rain_cfg.set_max_lifetime(0.95);
-            rain_cfg.set_emissive_boost(0.85);
-            self.get_mut_niagara().emit_burst(8, &rain_cfg);
+        {
+            let Self {
+                time_of_day_preset,
+                weather_preset,
+                ..
+            } = self;
+            *time_of_day_preset = tod;
+            *weather_preset = weather;
         }
-        self.bump_world_revision();
-        hour
+        self.sync_environment_lighting();
+        self.get_sun().get_time_of_day()
     }
 
     /// Registers a dynamic `PointLight3D` into this world for UE5 Clustered Deferred Lighting and returns its index.
@@ -3747,19 +5102,82 @@ impl World3D {
         world
     }
 
-    /// Cycles the active 3D camera perspective (`Chase` -> `Hood` -> `Orbit` -> `Aerial`) safely without clipping.
+    /// Cycles the active car camera perspective (`Chase Dynamic` -> `Close Low Hood` -> `Cockpit Driver` -> `Cinematic Orbit` -> `Overhead Helicopter`) for the `C` shortcut.
     ///
-    /// # Arguments
+    /// # Returns
     ///
-    /// - `&Self` - Mutable world.
+    /// - `CameraMode3D` - Newly activated car camera mode.
+    pub fn cycle_car_camera_mode(&mut self) -> CameraMode3D {
+        let cur_mode: CameraMode3D = self.active_camera_mode();
+        let next_mode: CameraMode3D = if cur_mode.is_city_camera() {
+            let Self {
+                last_car_camera_mode,
+                ..
+            } = self;
+            *last_car_camera_mode
+        } else {
+            let cur_pos: Option<usize> = CAR_CAMERA_CYCLE
+                .iter()
+                .position(|m: &CameraMode3D| *m == cur_mode);
+            let next_idx: usize =
+                cur_pos.map_or(0, |idx: usize| (idx + 1) % CAR_CAMERA_CYCLE.len());
+            CAR_CAMERA_CYCLE[next_idx]
+        };
+        {
+            let Self {
+                last_car_camera_mode,
+                ..
+            } = self;
+            *last_car_camera_mode = next_mode;
+        }
+        self.set_camera_mode(next_mode.as_u8());
+        self.bump_world_revision();
+        next_mode
+    }
+
+    /// Cycles the active city/world camera viewpoint (`City Skyline` -> `Riverfront Bridge` -> `Downtown Street` -> `Aerial Drone Orbit` -> `Back to Car Camera`) for the `K` shortcut.
+    ///
+    /// # Returns
+    ///
+    /// - `CameraMode3D` - Newly activated city or restored car camera mode.
+    pub fn cycle_city_camera_mode(&mut self) -> CameraMode3D {
+        let cur_mode: CameraMode3D = self.active_camera_mode();
+        let next_mode: CameraMode3D = if !cur_mode.is_city_camera() {
+            {
+                let Self {
+                    last_car_camera_mode,
+                    ..
+                } = self;
+                *last_car_camera_mode = cur_mode;
+            }
+            CITY_CAMERA_CYCLE[0]
+        } else {
+            let cur_pos: Option<usize> = CITY_CAMERA_CYCLE
+                .iter()
+                .position(|m: &CameraMode3D| *m == cur_mode);
+            match cur_pos {
+                Some(idx) if idx + 1 < CITY_CAMERA_CYCLE.len() => CITY_CAMERA_CYCLE[idx + 1],
+                _ => {
+                    let Self {
+                        last_car_camera_mode,
+                        ..
+                    } = self;
+                    *last_car_camera_mode
+                }
+            }
+        };
+        self.set_camera_mode(next_mode.as_u8());
+        self.bump_world_revision();
+        next_mode
+    }
+
+    /// Cycles the active 3D car camera perspective (`Chase` -> `Hood` -> `Cockpit` -> `Orbit` -> `Aerial`) safely without clipping.
     ///
     /// # Returns
     ///
     /// - `u8` - New active camera mode index.
     pub fn cycle_camera_mode(&mut self) -> u8 {
-        let next: u8 = (self.get_camera_mode() + 1) % 4;
-        self.set_camera_mode(next);
-        next
+        self.cycle_car_camera_mode().as_u8()
     }
 
     /// Computes horizontal playable world bounds from non-solid ground meshes when present, preventing hardcoded invisible walls.
@@ -5090,49 +6508,546 @@ impl World3D {
         }
     }
 
-    /// Emits luminous dual exhaust nitro boost flames via `World3D::niagara`.
+    /// Updates the multi-layer 3D volumetric exhaust flame cones, dedicated rear afterburner glow point light, and multi-stage `NiagaraSystem3D` exhaust plumes (idle vapor, high-RPM/boost sparks + embers + hot smoke, and off-throttle/upshift backfire pops) locked directly to the active hero vehicle's physical tailpipes.
     ///
     /// # Arguments
     ///
-    /// - `Vec3` - Player vehicle world position.
-    /// - `Vec3` - Unit forward heading vector.
-    /// - `Vec3` - Unit right lateral vector.
-    /// - `Vec3` - Current player vehicle world velocity in meters per second.
-    fn emit_boost_flame(
+    /// - `Transform3D` - Live world-space transform of the player hero vehicle.
+    /// - `Vec3` - Live world-space velocity vector of the player vehicle in meters per second.
+    /// - `PlayerVehiclePhysics3D` - Active player vehicle physics snapshot including boost spool, RPM, and backfire timer.
+    /// - `f32` - Active forward/reverse throttle command in `[-1.0, 1.0]`.
+    /// - `u64` - Monotonic simulation tick counter for deterministic cadence.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when any volumetric exhaust flame cone object updated its visibility or world transform.
+    fn update_volumetric_exhaust_fx(
         &mut self,
-        car_origin: Vec3,
-        car_fwd: Vec3,
-        car_right: Vec3,
+        car_tr: Transform3D,
         car_vel: Vec3,
-    ) {
-        if self.get_niagara().get_active_count() >= 96 {
-            return;
+        phys: PlayerVehiclePhysics3D,
+        throttle: f32,
+        sim_tick: u64,
+    ) -> bool {
+        let style: HeroVehicleStyle = self.get_hero_vehicle_style();
+        let tips_local: &[[f32; 3]] = Self::hero_exhaust_tips_local(style);
+        let pipe_count: usize = tips_local.len().min(EXHAUST_MAX_PIPES);
+        let car_rot: Quat = car_tr.get_rotation();
+        let car_scale: f32 = car_tr.get_scale().get_x().max(0.5);
+        let exhaust_dir: Vec3 = car_tr.rotate_vec(Vec3::new(0.0, 0.0, 1.0)).normalize();
+        let speed_mps: f32 =
+            (car_vel.get_x() * car_vel.get_x() + car_vel.get_z() * car_vel.get_z()).sqrt();
+        let speed_ratio: f32 = (speed_mps / VEHICLE_BOOST_TOP_SPEED_MPS).clamp(0.0, 1.0);
+        let boost_active: bool = phys.get_boost_active();
+        let spool: f32 = phys.get_boost_spool().clamp(0.0, 1.0);
+        let backfire_t: f32 = phys.get_backfire_timer().max(0.0);
+        let backfire_env: f32 = (backfire_t / VEHICLE_BACKFIRE_DURATION_SECS).clamp(0.0, 1.0);
+        let rpm_norm: f32 = phys.get_engine_rpm_norm().clamp(0.0, 1.0);
+        let t_secs: f32 = self.get_world_time_secs();
+        let high_rpm_lick: f32 = if !boost_active && throttle > 0.72 && rpm_norm > 0.84 {
+            ((rpm_norm - 0.84) / 0.16).clamp(0.0, 1.0) * 0.28
+        } else {
+            0.0
+        };
+        let boost_intensity: f32 = if boost_active {
+            (0.46 + 0.54 * spool).clamp(0.0, 1.0)
+        } else {
+            spool * 0.40
+        };
+        let backfire_pulse: f32 = backfire_env * (0.62 + 0.38 * (t_secs * 62.0).sin().abs());
+        let flame_intensity: f32 = boost_intensity.max(backfire_pulse).max(high_rpm_lick);
+        let is_backfire_dominant: bool = !boost_active && backfire_pulse > 0.12;
+        let show_cones: bool = flame_intensity > 0.04;
+        let mut any_cone_updated: bool = false;
+        let flame_slots: [Option<usize>; EXHAUST_TOTAL_FLAME_OBJECTS] = {
+            let Self {
+                exhaust_flame_objects,
+                ..
+            } = self;
+            *exhaust_flame_objects
+        };
+        let mut prev_vis: [bool; EXHAUST_TOTAL_FLAME_OBJECTS] = {
+            let Self {
+                exhaust_flame_visible,
+                ..
+            } = self;
+            *exhaust_flame_visible
+        };
+        let mut next_vis: [bool; EXHAUST_TOTAL_FLAME_OBJECTS] =
+            [false; EXHAUST_TOTAL_FLAME_OBJECTS];
+        for (slot_idx, obj_opt) in flame_slots.iter().enumerate() {
+            let Some(obj_idx) = *obj_opt else {
+                continue;
+            };
+            let pipe_idx: usize = slot_idx / EXHAUST_LAYERS_PER_PIPE;
+            let layer_idx: usize = slot_idx % EXHAUST_LAYERS_PER_PIPE;
+            let active_slot: bool = show_cones && pipe_idx < pipe_count;
+            next_vis[slot_idx] = active_slot;
+            if active_slot {
+                let tip: [f32; 3] = tips_local[pipe_idx];
+                let world_tip: Vec3 = car_tr.transform_point(Vec3::new(tip[0], tip[1], tip[2]));
+                let phase_base: f32 =
+                    t_secs * 44.0 + (pipe_idx as f32) * 1.93 + (layer_idx as f32) * 1.31;
+                let turb_a: f32 = (phase_base).sin();
+                let turb_b: f32 = (phase_base * 1.63 + 0.7).cos();
+                let turb_c: f32 = (phase_base * 2.41 - 0.5).sin();
+                let (base_rad, base_len, mat): (f32, f32, PbrMaterial) = match layer_idx {
+                    0 => {
+                        let rad: f32 = 0.056 * car_scale * (0.90 + 0.14 * turb_a);
+                        let len: f32 = (0.44 + 0.40 * speed_ratio)
+                            * car_scale
+                            * flame_intensity
+                            * (0.90 + 0.16 * turb_b);
+                        let m: PbrMaterial = PbrMaterial::neon(Color::rgb(212, 246, 255), 4.8);
+                        (rad, len, m)
+                    }
+                    1 => {
+                        let rad: f32 = 0.092 * car_scale * (0.86 + 0.18 * turb_b);
+                        let len: f32 = (0.78 + 0.66 * speed_ratio)
+                            * car_scale
+                            * flame_intensity
+                            * (0.86 + 0.20 * turb_c);
+                        let m: PbrMaterial = if is_backfire_dominant {
+                            PbrMaterial::neon(Color::rgb(255, 174, 44), 4.0)
+                        } else {
+                            PbrMaterial::neon(Color::rgb(52, 214, 255), 3.7)
+                        };
+                        (rad, len, m)
+                    }
+                    _ => {
+                        let rad: f32 = 0.132 * car_scale * (0.82 + 0.24 * turb_c);
+                        let len: f32 = (1.12 + 0.96 * speed_ratio)
+                            * car_scale
+                            * flame_intensity
+                            * (0.82 + 0.26 * turb_a);
+                        let m: PbrMaterial = PbrMaterial::neon(Color::rgb(255, 118, 22), 3.2);
+                        (rad, len, m)
+                    }
+                };
+                let flick_yaw: f32 = turb_a * (0.045 + (layer_idx as f32) * 0.025);
+                let flick_pitch: f32 = turb_b * (0.040 + (layer_idx as f32) * 0.022);
+                let spin_roll: f32 = (t_secs * (12.0 + (layer_idx as f32) * 7.0)
+                    + (pipe_idx as f32) * 1.5)
+                    .rem_euclid(2.0 * PI);
+                let flick_rot: Quat = Quat::from_euler_yxz(flick_yaw, flick_pitch, spin_roll);
+                let cone_tr: Transform3D = Transform3D::from_trs(
+                    world_tip,
+                    car_rot.mul_quat(flick_rot),
+                    Vec3::new(base_rad, base_rad, base_len.max(0.08)),
+                );
+                let mesh_id_opt: Option<usize> = self
+                    .get_objects()
+                    .get(obj_idx)
+                    .map(SceneObject3D::get_mesh_id);
+                if let Some(m_id) = mesh_id_opt {
+                    let local_b: AxisAlignedBox3D = self.local_bounds_for_mesh(m_id);
+                    let world_b: AxisAlignedBox3D = cone_tr.transform_bounds(local_b);
+                    if let Some(obj_mut) = self.get_mut_objects().get_mut(obj_idx) {
+                        obj_mut.set_transform(cone_tr);
+                        obj_mut.set_material(mat);
+                        obj_mut.set_world_bounds(world_b);
+                        if !prev_vis[slot_idx] {
+                            let next_ep: u32 = obj_mut.get_teleport_epoch().wrapping_add(1);
+                            obj_mut.set_teleport_epoch(next_ep);
+                        }
+                    }
+                    any_cone_updated = true;
+                }
+            } else if prev_vis[slot_idx] {
+                any_cone_updated = true;
+            }
+            prev_vis[slot_idx] = active_slot;
         }
-        let exhaust_center: Vec3 = car_origin
-            .sub(car_fwd.scale(2.35))
-            .add(Vec3::new(0.0, 0.44, 0.0));
-        let base_jet_vel: Vec3 = car_vel
-            .scale(0.88)
-            .add(car_fwd.scale(-5.5))
-            .add(Vec3::new(0.0, 0.28, 0.0));
-        for side in [-0.46_f32, 0.46_f32] {
-            let pipe_pos: Vec3 = exhaust_center.add(car_right.scale(side));
-            let mut flame_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
-            flame_cfg.set_origin(pipe_pos);
-            flame_cfg.set_base_velocity(base_jet_vel);
-            flame_cfg.set_velocity_spread(0.75);
-            flame_cfg.set_start_color(Color::rgba(0, 224, 255, 255));
-            flame_cfg.set_end_color(Color::rgba(255, 104, 16, 110));
-            flame_cfg.set_start_size_m(0.28);
-            flame_cfg.set_end_size_m(0.10);
-            flame_cfg.set_min_lifetime(0.12);
-            flame_cfg.set_max_lifetime(0.26);
-            flame_cfg.set_emissive_boost(2.15);
-            self.get_mut_niagara().emit_burst(3, &flame_cfg);
+        {
+            let Self {
+                exhaust_flame_visible,
+                ..
+            } = self;
+            *exhaust_flame_visible = next_vis;
         }
+        let exhaust_light_opt: Option<usize> = {
+            let Self {
+                exhaust_light_index,
+                ..
+            } = self;
+            *exhaust_light_index
+        };
+        if let Some(light_idx) = exhaust_light_opt {
+            let avg_tip_y: f32 = tips_local[0][1];
+            let avg_tip_z: f32 = tips_local[0][2];
+            let glow_pos: Vec3 = car_tr
+                .transform_point(Vec3::new(0.0, avg_tip_y, avg_tip_z))
+                .add(exhaust_dir.scale(0.55));
+            let flicker: f32 = 0.84 + 0.16 * (t_secs * 58.0).sin() * (t_secs * 37.0).cos();
+            let (glow_color, glow_intensity, glow_radius): (Vec3, f32, f32) = if boost_active {
+                let mix_amber: f32 = (0.35 + 0.30 * (t_secs * 29.0).sin().abs()).clamp(0.0, 1.0);
+                let col: Vec3 =
+                    Vec3::new(0.38, 0.84, 1.0).lerp(Vec3::new(1.0, 0.56, 0.16), mix_amber);
+                (col, (3.4 + 3.2 * spool) * flicker, 8.5 + 4.0 * spool)
+            } else if backfire_pulse > 0.08 {
+                (
+                    Vec3::new(1.0, 0.48, 0.14),
+                    4.8 * backfire_pulse * flicker,
+                    9.2,
+                )
+            } else if high_rpm_lick > 0.05 {
+                (Vec3::new(1.0, 0.58, 0.22), 1.2 * high_rpm_lick, 5.5)
+            } else {
+                (Vec3::new(0.38, 0.84, 1.0), 0.0, 6.0)
+            };
+            if let Some(light_mut) = self.get_mut_point_lights().get_mut(light_idx) {
+                light_mut.set_position(glow_pos);
+                light_mut.set_color(glow_color);
+                light_mut.set_intensity(glow_intensity);
+                light_mut.set_radius(glow_radius);
+            }
+        }
+        let active_particles: usize = self.get_niagara().get_active_count();
+        if boost_active {
+            if active_particles < EXHAUST_BOOST_MAX_PARTICLES {
+                let core_jet_vel: Vec3 = car_vel
+                    .scale(0.84)
+                    .add(exhaust_dir.scale(10.5 + 4.5 * spool))
+                    .add(Vec3::new(0.0, 0.20, 0.0));
+                let ember_vel: Vec3 = car_vel
+                    .scale(0.72)
+                    .add(exhaust_dir.scale(8.5 + 3.0 * spool))
+                    .add(Vec3::new(0.0, 0.45, 0.0));
+                let smoke_vel: Vec3 = car_vel
+                    .scale(0.45)
+                    .add(exhaust_dir.scale(4.2))
+                    .add(Vec3::new(0.0, 0.72, 0.0));
+                let core_per_pipe: usize = if pipe_count <= 2 { 2 } else { 1 };
+                for (p_idx, tip) in tips_local.iter().take(pipe_count).enumerate() {
+                    let world_tip: Vec3 = car_tr.transform_point(Vec3::new(tip[0], tip[1], tip[2]));
+                    let mut core_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
+                    core_cfg.set_origin(world_tip.add(exhaust_dir.scale(0.24)));
+                    core_cfg.set_base_velocity(core_jet_vel);
+                    core_cfg.set_velocity_spread(0.65);
+                    core_cfg.set_start_color(Color::rgba(198, 246, 255, 255));
+                    core_cfg.set_end_color(Color::rgba(48, 204, 255, 95));
+                    core_cfg.set_start_size_m(0.14);
+                    core_cfg.set_end_size_m(0.045);
+                    core_cfg.set_min_lifetime(0.08);
+                    core_cfg.set_max_lifetime(0.17);
+                    core_cfg.set_drag(1.6);
+                    core_cfg.set_turbulence(1.1);
+                    core_cfg.set_emissive_boost(3.15);
+                    self.get_mut_niagara().emit_burst(core_per_pipe, &core_cfg);
+                    if ((sim_tick as usize + p_idx) & 1) == 0 {
+                        let mut ember_cfg: NiagaraEmitterConfig3D =
+                            NiagaraEmitterConfig3D::default();
+                        ember_cfg.set_origin(world_tip.add(exhaust_dir.scale(0.55)));
+                        ember_cfg.set_base_velocity(ember_vel);
+                        ember_cfg.set_velocity_spread(1.65);
+                        ember_cfg.set_start_color(Color::rgba(255, 202, 64, 250));
+                        ember_cfg.set_end_color(Color::rgba(255, 68, 12, 30));
+                        ember_cfg.set_start_size_m(0.095);
+                        ember_cfg.set_end_size_m(0.025);
+                        ember_cfg.set_min_lifetime(0.18);
+                        ember_cfg.set_max_lifetime(0.42);
+                        ember_cfg.set_drag(2.2);
+                        ember_cfg.set_turbulence(2.6);
+                        ember_cfg.set_emissive_boost(2.65);
+                        self.get_mut_niagara().emit_burst(1, &ember_cfg);
+                    }
+                    if (sim_tick as usize + p_idx).is_multiple_of(3) {
+                        let mut shimmer_cfg: NiagaraEmitterConfig3D =
+                            NiagaraEmitterConfig3D::default();
+                        shimmer_cfg.set_origin(world_tip.add(exhaust_dir.scale(0.85)));
+                        shimmer_cfg.set_base_velocity(smoke_vel);
+                        shimmer_cfg.set_velocity_spread(1.15);
+                        shimmer_cfg.set_start_color(Color::rgba(232, 214, 196, 125));
+                        shimmer_cfg.set_end_color(Color::rgba(136, 146, 160, 0));
+                        shimmer_cfg.set_start_size_m(0.16);
+                        shimmer_cfg.set_end_size_m(0.52);
+                        shimmer_cfg.set_min_lifetime(0.32);
+                        shimmer_cfg.set_max_lifetime(0.65);
+                        shimmer_cfg.set_drag(2.4);
+                        shimmer_cfg.set_turbulence(2.8);
+                        shimmer_cfg.set_emissive_boost(0.24);
+                        self.get_mut_niagara().emit_burst(1, &shimmer_cfg);
+                    }
+                }
+            }
+        } else if backfire_pulse > 0.12 {
+            if active_particles < EXHAUST_BOOST_MAX_PARTICLES && (sim_tick & 1) == 0 {
+                let pop_vel: Vec3 = car_vel
+                    .scale(0.65)
+                    .add(exhaust_dir.scale(11.0))
+                    .add(Vec3::new(0.0, 0.35, 0.0));
+                for tip in tips_local.iter().take(pipe_count) {
+                    let world_tip: Vec3 = car_tr.transform_point(Vec3::new(tip[0], tip[1], tip[2]));
+                    let mut pop_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
+                    pop_cfg.set_origin(world_tip.add(exhaust_dir.scale(0.18)));
+                    pop_cfg.set_base_velocity(pop_vel);
+                    pop_cfg.set_velocity_spread(2.1);
+                    pop_cfg.set_start_color(Color::rgba(110, 224, 255, 255));
+                    pop_cfg.set_end_color(Color::rgba(255, 112, 20, 40));
+                    pop_cfg.set_start_size_m(0.15);
+                    pop_cfg.set_end_size_m(0.04);
+                    pop_cfg.set_min_lifetime(0.10);
+                    pop_cfg.set_max_lifetime(0.24);
+                    pop_cfg.set_drag(2.6);
+                    pop_cfg.set_turbulence(2.2);
+                    pop_cfg.set_emissive_boost(3.0);
+                    self.get_mut_niagara().emit_burst(2, &pop_cfg);
+                }
+            }
+        } else if active_particles < EXHAUST_VAPOR_MAX_PARTICLES {
+            let vapor_cadence: u64 = if throttle.abs() > 0.25 { 4 } else { 10 };
+            if sim_tick.is_multiple_of(vapor_cadence) {
+                let pipe_pick: usize = ((sim_tick / vapor_cadence) as usize) % pipe_count.max(1);
+                let tip: [f32; 3] = tips_local[pipe_pick];
+                let world_tip: Vec3 = car_tr.transform_point(Vec3::new(tip[0], tip[1], tip[2]));
+                let vapor_push: f32 = 1.6 + throttle.abs() * 2.8 + speed_ratio * 2.2;
+                let mut vapor_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
+                vapor_cfg.set_origin(world_tip.add(exhaust_dir.scale(0.08)));
+                vapor_cfg.set_base_velocity(
+                    car_vel
+                        .scale(0.35)
+                        .add(exhaust_dir.scale(vapor_push))
+                        .add(Vec3::new(0.0, 0.55, 0.0)),
+                );
+                vapor_cfg.set_velocity_spread(0.42);
+                vapor_cfg.set_start_color(Color::rgba(220, 228, 238, 102));
+                vapor_cfg.set_end_color(Color::rgba(176, 188, 202, 0));
+                vapor_cfg.set_start_size_m(0.085);
+                vapor_cfg.set_end_size_m(0.28);
+                vapor_cfg.set_min_lifetime(0.42);
+                vapor_cfg.set_max_lifetime(0.82);
+                vapor_cfg.set_drag(2.2);
+                vapor_cfg.set_turbulence(1.1);
+                vapor_cfg.set_emissive_boost(0.12);
+                self.get_mut_niagara().emit_burst(1, &vapor_cfg);
+            }
+        }
+        any_cone_updated
     }
 
-    /// Measures the closest slower or stationary dynamic vehicle directly ahead of `npc_idx` along its forward lane corridor for cautious AI braking.
+    /// Probes whether placing an NPC at distance `probe_dist` along `heading_yaw` (plus an intermediate midpoint check for long probes) is free of static obstacles, map borders, and the East coastal bay.
+    ///
+    /// # Arguments
+    ///
+    /// - `(usize, Vec3, Vec3, AxisAlignedBox3D)` - Querying NPC `(object_index, position, scale, local_bounds)`.
+    /// - `f32` - Candidate heading yaw in radians.
+    /// - `f32` - Forward probe distance in meters.
+    /// - `(Option<(f32, f32, f32, f32)>, f32)` - Playable `(ground_limits, vehicle_margin_m)`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the probed corridor is completely obstacle-free and inside playable limits.
+    #[must_use]
+    fn npc_probe_heading_clear(
+        &self,
+        npc_geo: (usize, Vec3, Vec3, AxisAlignedBox3D),
+        heading_yaw: f32,
+        probe_dist: f32,
+        bounds_ctx: (Option<(f32, f32, f32, f32)>, f32),
+    ) -> bool {
+        let (npc_idx, pos, scale, local_bounds): (usize, Vec3, Vec3, AxisAlignedBox3D) = npc_geo;
+        let (ground_limits, margin): (Option<(f32, f32, f32, f32)>, f32) = bounds_ctx;
+        let dir: Vec3 = Vec3::new(-heading_yaw.sin(), 0.0, -heading_yaw.cos());
+        let check_dists: [f32; 2] = if probe_dist > 5.0 {
+            [probe_dist * 0.52, probe_dist]
+        } else {
+            [probe_dist, probe_dist]
+        };
+        let check_len: usize = if probe_dist > 5.0 { 2 } else { 1 };
+        for dist_m in check_dists.into_iter().take(check_len) {
+            let probe_pos: Vec3 = pos.add(dir.scale(dist_m));
+            if let Some((min_x, max_x, min_z, max_z)) = ground_limits {
+                let bound_pad: f32 = margin + 2.0;
+                let east_limit: f32 = (max_x - bound_pad).min(CITY_EAST_OCEAN_MIN_X - 3.5);
+                if probe_pos.get_x() < min_x + bound_pad
+                    || probe_pos.get_x() > east_limit
+                    || probe_pos.get_z() < min_z + bound_pad
+                    || probe_pos.get_z() > max_z - bound_pad
+                {
+                    return false;
+                }
+            }
+            let probe_tr: Transform3D = Transform3D::new(probe_pos, heading_yaw, scale);
+            if self
+                .mesh_oriented_box_static_collision(
+                    probe_tr.to_oriented_box(local_bounds),
+                    Some(npc_idx),
+                )
+                .is_some()
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Evaluates the 5-ray multi-range obstacle feeler fan (`-55°, -25°, 0°, +25°, +55°` at near `3.5m` and far `9.5m`) for any NPC vehicle, returning an avoidance steering override, speed multiplier, and left/right overtake clearance flags.
+    ///
+    /// # Arguments
+    ///
+    /// - `(usize, Vec3, Vec3, AxisAlignedBox3D)` - Querying NPC `(object_index, position, scale, local_bounds)`.
+    /// - `f32` - Current NPC yaw in radians.
+    /// - `f32` - Unmodified desired heading error in radians.
+    /// - `(Option<(f32, f32, f32, f32)>, f32)` - Playable `(ground_limits, vehicle_margin_m)`.
+    ///
+    /// # Returns
+    ///
+    /// - `(Option<f32>, f32, bool, bool)` - `(avoid_yaw_override, speed_scale, left_open, right_open)`.
+    #[must_use]
+    fn npc_evaluate_5ray_feelers(
+        &self,
+        npc_geo: (usize, Vec3, Vec3, AxisAlignedBox3D),
+        yaw: f32,
+        desired_yaw_err: f32,
+        bounds_ctx: (Option<(f32, f32, f32, f32)>, f32),
+    ) -> (Option<f32>, f32, bool, bool) {
+        let center_near: bool =
+            self.npc_probe_heading_clear(npc_geo, yaw, NPC_FEELER_NEAR_M, bounds_ctx);
+        let center_far: bool =
+            center_near && self.npc_probe_heading_clear(npc_geo, yaw, NPC_FEELER_FAR_M, bounds_ctx);
+        let inner_right_near: bool = self.npc_probe_heading_clear(
+            npc_geo,
+            yaw + NPC_FEELER_ANGLES_RAD[1],
+            NPC_FEELER_NEAR_M,
+            bounds_ctx,
+        );
+        let inner_left_near: bool = self.npc_probe_heading_clear(
+            npc_geo,
+            yaw + NPC_FEELER_ANGLES_RAD[3],
+            NPC_FEELER_NEAR_M,
+            bounds_ctx,
+        );
+        if center_far {
+            let left_open: bool = inner_left_near
+                || self.npc_probe_heading_clear(
+                    npc_geo,
+                    yaw + NPC_FEELER_ANGLES_RAD[4],
+                    NPC_FEELER_NEAR_M,
+                    bounds_ctx,
+                );
+            let right_open: bool = inner_right_near
+                || self.npc_probe_heading_clear(
+                    npc_geo,
+                    yaw + NPC_FEELER_ANGLES_RAD[0],
+                    NPC_FEELER_NEAR_M,
+                    bounds_ctx,
+                );
+            return (None, 1.0, left_open, right_open);
+        }
+        let mut best_angle: f32 = 0.0;
+        let mut best_score: f32 = -1.0e6;
+        let mut any_near_clear: bool = false;
+        let mut left_open: bool = inner_left_near;
+        let mut right_open: bool = inner_right_near;
+        for (ray_idx, &ang_off) in NPC_FEELER_ANGLES_RAD.iter().enumerate() {
+            let near_ok: bool = match ray_idx {
+                1 => inner_right_near,
+                2 => center_near,
+                3 => inner_left_near,
+                _ => self.npc_probe_heading_clear(
+                    npc_geo,
+                    yaw + ang_off,
+                    NPC_FEELER_NEAR_M,
+                    bounds_ctx,
+                ),
+            };
+            let far_ok: bool = if !near_ok {
+                false
+            } else if ray_idx == 2 {
+                center_far
+            } else {
+                self.npc_probe_heading_clear(npc_geo, yaw + ang_off, NPC_FEELER_FAR_M, bounds_ctx)
+            };
+            if ray_idx == 0 && near_ok {
+                right_open = true;
+            }
+            if ray_idx == 4 && near_ok {
+                left_open = true;
+            }
+            if near_ok {
+                any_near_clear = true;
+                let align_bonus: f32 = if ang_off * desired_yaw_err >= 0.0 {
+                    0.35
+                } else {
+                    0.0
+                };
+                let score: f32 =
+                    2.0 + if far_ok { 3.0 } else { 0.0 } - ang_off.abs() * 0.55 + align_bonus;
+                if score > best_score {
+                    best_score = score;
+                    best_angle = ang_off;
+                }
+            }
+        }
+        if !any_near_clear {
+            let fallback_steer: f32 = if desired_yaw_err >= 0.0 { 1.15 } else { -1.15 };
+            return (Some(fallback_steer), 0.22, left_open, right_open);
+        }
+        let speed_scale: f32 = if center_near { 0.72 } else { 0.48 };
+        (Some(best_angle), speed_scale, left_open, right_open)
+    }
+
+    /// Scans 8 candidate forward escape headings (`±35°, ±70°, ±105°, ±140°`) plus straight-ahead and full turnaround after a reverse unstick maneuver to lock onto a verified obstacle-free escape route.
+    ///
+    /// # Arguments
+    ///
+    /// - `(usize, Vec3, Vec3, AxisAlignedBox3D)` - Querying NPC `(object_index, position, scale, local_bounds)`.
+    /// - `f32` - Current NPC yaw in radians.
+    /// - `Vec3` - Last recorded outward wall normal to steer away from.
+    /// - `(Option<(f32, f32, f32, f32)>, f32)` - Playable `(ground_limits, vehicle_margin_m)`.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Verified obstacle-free world escape heading in radians.
+    #[must_use]
+    fn npc_scan_escape_heading(
+        &self,
+        npc_geo: (usize, Vec3, Vec3, AxisAlignedBox3D),
+        yaw: f32,
+        last_wall_n: Vec3,
+        bounds_ctx: (Option<(f32, f32, f32, f32)>, f32),
+    ) -> f32 {
+        let mut best_yaw: f32 = Self::wrap_angle_rad(yaw + PI);
+        let mut best_score: f32 = -1.0e6;
+        let has_wall_n: bool = last_wall_n.length_sq() > 0.1;
+        let candidates: [f32; 10] = [
+            0.0,
+            NPC_ESCAPE_CANDIDATE_ANGLES_RAD[0],
+            NPC_ESCAPE_CANDIDATE_ANGLES_RAD[1],
+            NPC_ESCAPE_CANDIDATE_ANGLES_RAD[2],
+            NPC_ESCAPE_CANDIDATE_ANGLES_RAD[3],
+            NPC_ESCAPE_CANDIDATE_ANGLES_RAD[4],
+            NPC_ESCAPE_CANDIDATE_ANGLES_RAD[5],
+            NPC_ESCAPE_CANDIDATE_ANGLES_RAD[6],
+            NPC_ESCAPE_CANDIDATE_ANGLES_RAD[7],
+            PI,
+        ];
+        for &offset in candidates.iter() {
+            let cand_yaw: f32 = Self::wrap_angle_rad(yaw + offset);
+            let near_ok: bool =
+                self.npc_probe_heading_clear(npc_geo, cand_yaw, NPC_FEELER_NEAR_M, bounds_ctx);
+            if !near_ok {
+                continue;
+            }
+            let far_ok: bool =
+                self.npc_probe_heading_clear(npc_geo, cand_yaw, NPC_FEELER_FAR_M, bounds_ctx);
+            let cand_fwd: Vec3 = Vec3::new(-cand_yaw.sin(), 0.0, -cand_yaw.cos());
+            let away_wall: f32 = if has_wall_n {
+                cand_fwd.dot(last_wall_n) * 1.4
+            } else {
+                0.0
+            };
+            let turn_cost: f32 = offset.abs() * 0.22;
+            let score: f32 = 3.0 + if far_ok { 5.0 } else { 0.0 } + away_wall - turn_cost;
+            if score > best_score {
+                best_score = score;
+                best_yaw = cand_yaw;
+            }
+        }
+        best_yaw
+    }
+
+    /// Evaluates nearby dynamic vehicles ahead of `npc_idx`, separating stationary-player cautious waiting from oncoming reciprocal right-hand passing (zero mutual deadlock) and same-direction smooth overtaking.
     ///
     /// # Arguments
     ///
@@ -5141,20 +7056,25 @@ impl World3D {
     /// - `Vec3` - Unit forward direction of the NPC.
     /// - `Vec3` - Unit right vector of the NPC.
     /// - `f32` - Current forward speed of the NPC in meters per second.
+    /// - `(bool, bool)` - `(left_open, right_open)` lateral obstacle clearance flags from the 5-ray feelers.
     ///
     /// # Returns
     ///
-    /// - `Option<f32>` - Forward center-to-center distance in meters to the closest blocking vehicle ahead within `16.0m`.
+    /// - `(Option<f32>, f32, f32)` - `(stationary_player_gap, traffic_steer_bias_rad, traffic_speed_scale)`.
     #[must_use]
-    fn npc_forward_blocking_gap(
+    fn npc_sense_traffic(
         &self,
         npc_idx: usize,
         pos: Vec3,
         fwd: Vec3,
         right: Vec3,
         npc_fwd_speed: f32,
-    ) -> Option<f32> {
-        let mut closest: Option<f32> = None;
+        side_open: (bool, bool),
+    ) -> (Option<f32>, f32, f32) {
+        let (left_open, right_open): (bool, bool) = side_open;
+        let mut stationary_player_gap: Option<f32> = None;
+        let mut steer_bias: f32 = 0.0;
+        let mut speed_scale: f32 = 1.0;
         let objects: &[SceneObject3D] = self.get_objects().as_slice();
         let player_opt: Option<usize> = self.vehicle_index();
         let player_vel: Vec3 = self.player_velocity();
@@ -5167,21 +7087,24 @@ impl World3D {
             if other_idx == npc_idx || !other_obj.get_is_dynamic() || !other_solid {
                 continue;
             }
-            let other_pos: Vec3 = other_obj.get_transform().get_position();
+            let other_tr: Transform3D = other_obj.get_transform();
+            let other_pos: Vec3 = other_tr.get_position();
             let diff: Vec3 = Vec3::new(
                 other_pos.get_x() - pos.get_x(),
                 0.0,
                 other_pos.get_z() - pos.get_z(),
             );
             let fwd_d: f32 = diff.dot(fwd);
-            if fwd_d <= 0.5 || fwd_d >= 16.0 {
+            if fwd_d <= 0.35 || fwd_d >= 18.0 {
                 continue;
             }
-            let lat_d: f32 = diff.dot(right).abs();
-            if lat_d > 2.75 {
+            let lat_signed: f32 = diff.dot(right);
+            let lat_abs: f32 = lat_signed.abs();
+            if lat_abs > 3.6 {
                 continue;
             }
-            let other_vel: Vec3 = if player_opt == Some(other_idx) {
+            let is_player: bool = player_opt == Some(other_idx);
+            let other_vel: Vec3 = if is_player {
                 player_vel
             } else {
                 traffic_vehicles
@@ -5190,12 +7113,67 @@ impl World3D {
                     .map(NpcVehicle3D::get_vel)
                     .unwrap_or_else(Vec3::zero)
             };
-            let other_fwd_speed: f32 = other_vel.dot(fwd);
-            if other_fwd_speed < npc_fwd_speed - 0.5 || other_fwd_speed.abs() < 1.5 {
-                closest = Some(closest.map(|prev: f32| prev.min(fwd_d)).unwrap_or(fwd_d));
+            let other_speed: f32 = (other_vel.get_x() * other_vel.get_x()
+                + other_vel.get_z() * other_vel.get_z())
+            .sqrt();
+            if is_player && other_speed < 0.8 && fwd_d < 16.0 && lat_abs <= 2.75 {
+                stationary_player_gap = Some(
+                    stationary_player_gap
+                        .map(|prev: f32| prev.min(fwd_d))
+                        .unwrap_or(fwd_d),
+                );
+                continue;
+            }
+            let other_yaw: f32 = other_tr.get_yaw_rad();
+            let other_fwd: Vec3 = Vec3::new(-other_yaw.sin(), 0.0, -other_yaw.cos());
+            let heading_dot: f32 = fwd.dot(other_fwd);
+            let urgency: f32 = ((18.0 - fwd_d) / 14.0).clamp(0.25, 1.0);
+            if heading_dot < -0.30 {
+                let avoid_sign: f32 = if !right_open && left_open {
+                    1.0
+                } else if !left_open && right_open {
+                    -1.0
+                } else if lat_signed > 0.65 {
+                    1.0
+                } else if lat_signed < -0.65 {
+                    -1.0
+                } else {
+                    if right_open || npc_idx < other_idx {
+                        -1.0
+                    } else {
+                        1.0
+                    }
+                };
+                steer_bias += avoid_sign * (0.55 + 0.65 * urgency);
+                speed_scale = speed_scale.min(0.76 - 0.16 * urgency);
+            } else if fwd_d < 15.0 && lat_abs < 2.85 {
+                let other_fwd_speed: f32 = other_vel.dot(fwd);
+                if other_fwd_speed < npc_fwd_speed - 0.5 || other_speed < 1.8 {
+                    let pass_sign: f32 = if left_open && !right_open {
+                        1.0
+                    } else if right_open && !left_open {
+                        -1.0
+                    } else if left_open && right_open {
+                        if lat_signed >= 0.0 { 1.0 } else { -1.0 }
+                    } else {
+                        0.0
+                    };
+                    if pass_sign != 0.0 {
+                        steer_bias += pass_sign * (0.48 + 0.52 * urgency);
+                        speed_scale = speed_scale.min(0.84 - 0.18 * urgency);
+                    } else if fwd_d < 7.0 {
+                        speed_scale = speed_scale.min(((fwd_d - 4.0) / 3.0).clamp(0.18, 0.70));
+                    } else {
+                        speed_scale = speed_scale.min(0.65);
+                    }
+                }
             }
         }
-        closest
+        (
+            stationary_player_gap,
+            steer_bias.clamp(-1.35, 1.35),
+            speed_scale.clamp(0.18, 1.0),
+        )
     }
 
     /// Resolves all dynamic vehicle-vs-vehicle rigid-body OBB SAT collisions (Player-vs-NPC and NPC-vs-NPC) with positional separation, momentum transfer, spin torque, off-road knockback, and collision sparks.
@@ -5579,19 +7557,23 @@ impl World3D {
                 let speed_now: f32 = (v_fwd * v_fwd + v_lat * v_lat).sqrt();
                 let was_boosting: bool = phys.get_boost_active();
                 let mut boost_charge: f32 = phys.get_boost_charge();
-                let can_boost: bool = if was_boosting {
-                    boost_charge > 0.0
-                } else {
-                    boost_charge >= VEHICLE_BOOST_MIN_REIGNITE
-                };
-                let boost_active: bool = boost_pressed && can_boost && throttle >= -0.05;
+                let mut boost_spool: f32 = phys.get_boost_spool();
+                let boost_active: bool = boost_pressed && throttle >= -0.05;
                 let was_drifting: bool = phys.get_drift_active();
                 let drift_active: bool = drift_pressed
                     && speed_now > VEHICLE_DRIFT_MIN_SPEED_MPS
                     && v_fwd > VEHICLE_DRIFT_MIN_FWD_MPS;
                 if boost_active {
-                    boost_charge = (boost_charge - VEHICLE_BOOST_DRAIN_PER_SEC * sub_dt).max(0.0);
+                    let spool_blend: f32 = 1.0 - (-VEHICLE_BOOST_SPOOL_UP_RATE * sub_dt).exp();
+                    boost_spool += (1.0 - boost_spool) * spool_blend;
+                    let gauge_blend: f32 =
+                        1.0 - (-VEHICLE_BOOST_GAUGE_APPROACH_RATE * sub_dt).exp();
+                    boost_charge += (VEHICLE_BOOST_SUSTAIN_CHARGE - boost_charge) * gauge_blend;
                 } else {
+                    boost_spool *= (-VEHICLE_BOOST_SPOOL_DOWN_RATE * sub_dt).exp();
+                    if boost_spool < 0.002 {
+                        boost_spool = 0.0;
+                    }
                     let regen_rate: f32 = if drift_active {
                         VEHICLE_BOOST_DRIFT_REGEN_PER_SEC
                     } else {
@@ -5625,20 +7607,26 @@ impl World3D {
                 } else {
                     throttle
                 };
+                let spool_drive: f32 = 0.40 + 0.60 * boost_spool;
                 let top_fwd: f32 = if boost_active {
-                    VEHICLE_BOOST_TOP_SPEED_MPS
+                    VEHICLE_NORMAL_TOP_SPEED_MPS
+                        + (VEHICLE_BOOST_TOP_SPEED_MPS - VEHICLE_NORMAL_TOP_SPEED_MPS) * spool_drive
                 } else {
                     VEHICLE_NORMAL_TOP_SPEED_MPS
                 };
                 let long_accel: f32 = if eff_throttle > 0.05 {
                     if v_fwd < -0.5 {
                         VEHICLE_BRAKE_DECEL_MPS2
+                    } else if !boost_active && v_fwd > VEHICLE_NORMAL_TOP_SPEED_MPS {
+                        let overspeed: f32 = v_fwd - VEHICLE_NORMAL_TOP_SPEED_MPS;
+                        -(overspeed * VEHICLE_OVERSPEED_AERO_BLEED
+                            + VEHICLE_AERO_DRAG * 0.35 * overspeed * overspeed)
                     } else {
                         let launch: f32 = VEHICLE_NORMAL_ACCEL_MPS2
                             + VEHICLE_LAUNCH_BONUS_MPS2
                                 * (-(v_fwd.abs()) / VEHICLE_LAUNCH_TAPER_MPS).exp();
                         let mult: f32 = if boost_active {
-                            VEHICLE_BOOST_THRUST_MULT
+                            1.0 + (VEHICLE_BOOST_THRUST_MULT - 1.0) * spool_drive
                         } else {
                             1.0
                         };
@@ -5669,14 +7657,41 @@ impl World3D {
                     v_fwd = 0.0;
                     v_lat = 0.0;
                 } else {
-                    let max_allowed_fwd: f32 = if boost_active || exit_kick_triggered {
-                        VEHICLE_BOOST_TOP_SPEED_MPS
-                    } else if v_fwd > VEHICLE_NORMAL_TOP_SPEED_MPS {
-                        (v_fwd - 10.0 * sub_dt).max(VEHICLE_NORMAL_TOP_SPEED_MPS)
+                    v_fwd =
+                        v_fwd.clamp(-VEHICLE_REVERSE_TOP_SPEED_MPS, VEHICLE_BOOST_TOP_SPEED_MPS);
+                }
+                let prev_gear: u8 = phys.get_active_gear().clamp(1, 6);
+                let fwd_abs: f32 = v_fwd.abs();
+                let mut next_gear: u8 = 1;
+                for (g_idx, &thresh) in VEHICLE_GEAR_THRESHOLDS_MPS.iter().enumerate() {
+                    if fwd_abs >= thresh {
+                        next_gear = (g_idx + 1) as u8;
+                    }
+                }
+                let gear_floor: f32 = VEHICLE_GEAR_THRESHOLDS_MPS[(next_gear - 1) as usize];
+                let gear_ceil: f32 = if (next_gear as usize) < VEHICLE_GEAR_THRESHOLDS_MPS.len() {
+                    VEHICLE_GEAR_THRESHOLDS_MPS[next_gear as usize]
+                } else {
+                    VEHICLE_BOOST_TOP_SPEED_MPS
+                };
+                let gear_span: f32 = (gear_ceil - gear_floor).max(4.0);
+                let engine_rpm_norm: f32 = (0.16
+                    + 0.84 * ((fwd_abs - gear_floor) / gear_span).clamp(0.0, 1.0)
+                    + if boost_active {
+                        0.12 * boost_spool
                     } else {
-                        VEHICLE_NORMAL_TOP_SPEED_MPS
-                    };
-                    v_fwd = v_fwd.clamp(-VEHICLE_REVERSE_TOP_SPEED_MPS, max_allowed_fwd);
+                        0.0
+                    })
+                .clamp(0.14, 1.0);
+                let mut backfire_timer: f32 = (phys.get_backfire_timer() - sub_dt).max(0.0);
+                let upshift_pop: bool =
+                    next_gear > prev_gear && eff_throttle > 0.45 && fwd_abs > 10.0;
+                let lift_off_pop: bool =
+                    phys.get_prev_throttle() > 0.45 && eff_throttle <= 0.08 && fwd_abs > 13.0;
+                let boost_release_pop: bool = was_boosting && !boost_active && fwd_abs > 16.0;
+                let any_throttle_pop: bool = upshift_pop || lift_off_pop;
+                if any_throttle_pop || boost_release_pop {
+                    backfire_timer = VEHICLE_BACKFIRE_DURATION_SECS;
                 }
                 let slip_before: f32 = v_lat.atan2(v_fwd.abs().max(1.0));
                 let lat_grip: f32 = if drift_active {
@@ -5778,7 +7793,7 @@ impl World3D {
                     0.0
                 };
                 let target_pitch: f32 = if boost_active {
-                    0.036
+                    0.020 + 0.022 * boost_spool
                 } else if long_accel > 8.0 {
                     0.018
                 } else if long_accel < -15.0 {
@@ -5797,7 +7812,7 @@ impl World3D {
                     body_pitch = 0.0;
                 }
                 let target_fov_boost: f32 = if boost_active {
-                    CAMERA_BOOST_FOV_MAX_DEG
+                    CAMERA_BOOST_FOV_MAX_DEG * (0.45 + 0.55 * boost_spool)
                 } else if exit_kick_triggered {
                     CAMERA_BOOST_FOV_MAX_DEG * 0.6
                 } else if drift_active && post_slip.abs() > 0.18 {
@@ -5811,18 +7826,47 @@ impl World3D {
                 if cam_fov_boost < 0.02 && target_fov_boost == 0.0 {
                     cam_fov_boost = 0.0;
                 }
+                let wheel_rad_world: f32 = Self::hero_wheel_layout(self.get_hero_vehicle_style())
+                    .get_wheel_radius_m()
+                    * flat_tr.get_scale().get_x().max(0.5);
+                let mut wheel_spin_rad: f32 =
+                    phys.get_wheel_spin_rad() - (post_vfwd / wheel_rad_world.max(0.1)) * sub_dt;
+                if wheel_spin_rad.abs() > 10_000.0 * PI {
+                    wheel_spin_rad = wheel_spin_rad.rem_euclid(2.0 * PI);
+                }
+                let drift_counter_steer: f32 = if drift_active {
+                    (post_slip * 0.35).clamp(-0.22, 0.22)
+                } else {
+                    0.0
+                };
+                let target_front_steer: f32 = (-steer * VEHICLE_MAX_FRONT_STEER_RAD
+                    + drift_counter_steer)
+                    .clamp(-VEHICLE_MAX_FRONT_STEER_RAD, VEHICLE_MAX_FRONT_STEER_RAD);
+                let steer_blend: f32 = 1.0 - (-VEHICLE_FRONT_STEER_RESP_RATE * sub_dt).exp();
+                let mut front_steer_rad: f32 = phys.get_front_steer_rad()
+                    + (target_front_steer - phys.get_front_steer_rad()) * steer_blend;
+                if front_steer_rad.abs() < 0.0005 && target_front_steer == 0.0 {
+                    front_steer_rad = 0.0;
+                }
                 phys.set_vel(vel);
                 phys.set_yaw_rate(yaw_rate);
                 phys.set_body_roll_rad(body_roll);
                 phys.set_body_pitch_rad(body_pitch);
                 phys.set_boost_active(boost_active);
                 phys.set_boost_charge(boost_charge);
+                phys.set_boost_spool(boost_spool);
+                phys.set_engine_rpm_norm(engine_rpm_norm);
+                phys.set_active_gear(next_gear);
+                phys.set_prev_throttle(eff_throttle);
+                phys.set_backfire_timer(backfire_timer);
                 phys.set_drift_active(drift_active);
                 phys.set_drift_slip_angle(post_slip);
                 phys.set_drift_duration(drift_duration);
                 phys.set_drift_peak_slip(drift_peak_slip);
                 phys.set_camera_fov_boost(cam_fov_boost);
                 phys.set_camera_shake(cam_shake);
+                phys.set_wheel_spin_rad(wheel_spin_rad);
+                phys.set_front_steer_rad(front_steer_rad);
                 {
                     let Self { player_physics, .. } = self;
                     *player_physics = phys;
@@ -5900,6 +7944,13 @@ impl World3D {
                 let mut vel: Vec3 = npc.get_vel();
                 let mut yaw_rate: f32 = npc.get_yaw_rate();
                 let mut recovery: f32 = npc.get_recovery_timer();
+                let mut stuck_timer: f32 = npc.get_stuck_timer();
+                let mut unstick_timer: f32 = npc.get_unstick_timer();
+                let mut unstick_steer: f32 = npc.get_unstick_steer();
+                let mut escape_heading: f32 = npc.get_escape_heading();
+                let mut escape_timer: f32 = npc.get_escape_timer();
+                let mut lane_avoid: f32 = npc.get_lane_avoid_offset();
+                let mut waiting_stationary_player: bool = false;
                 if recovery > 0.0 {
                     recovery = (recovery - sub_dt).max(0.0);
                     let mut v_fwd: f32 = vel.dot(fwd);
@@ -5908,12 +7959,69 @@ impl World3D {
                     v_lat *= (-2.85 * sub_dt).exp();
                     vel = fwd.scale(v_fwd).add(right.scale(v_lat));
                     yaw_rate *= (-2.3 * sub_dt).exp();
+                    stuck_timer = 0.0;
                     if recovery <= 0.0 && yaw_rate.abs() < 0.8 {
                         let (route_id, wp_idx, wp_pos): (u8, usize, Vec3) =
                             NpcVehicle3D::nearest_open_waypoint(pos);
                         npc.set_route_id(route_id);
                         npc.set_waypoint_idx(wp_idx);
                         npc.set_nav_target(wp_pos);
+                    }
+                } else if unstick_timer > 0.0 {
+                    unstick_timer = (unstick_timer - sub_dt).max(0.0);
+                    let rear_clear: bool = self.npc_probe_heading_clear(
+                        (npc_idx, pos, tr.get_scale(), local_bounds),
+                        Self::wrap_angle_rad(yaw + PI),
+                        2.3,
+                        (ground_limits, margin),
+                    );
+                    if !rear_clear && unstick_timer < NPC_UNSTICK_REVERSE_SECS - 0.25 {
+                        unstick_timer = 0.0;
+                    }
+                    let mut v_fwd: f32 = vel.dot(fwd);
+                    let mut v_lat: f32 = vel.dot(right);
+                    let target_rev: f32 = if rear_clear {
+                        NPC_UNSTICK_REVERSE_SPEED_MPS
+                    } else {
+                        -1.5
+                    };
+                    let speed_diff: f32 = target_rev - v_fwd;
+                    v_fwd += speed_diff.clamp(-24.0 * sub_dt, 24.0 * sub_dt);
+                    v_lat *= (-8.5 * sub_dt).exp();
+                    let target_omega: f32 = unstick_steer * NPC_UNSTICK_YAW_RATE_RAD_S;
+                    let omega_blend: f32 = 1.0 - (-14.0 * sub_dt).exp();
+                    yaw_rate += (target_omega - yaw_rate) * omega_blend;
+                    vel = fwd.scale(v_fwd).add(right.scale(v_lat));
+                    stuck_timer = 0.0;
+                    if unstick_timer <= 0.0 {
+                        let last_wn: Vec3 = Vec3::new(
+                            npc.get_last_wall_normal_x(),
+                            0.0,
+                            npc.get_last_wall_normal_z(),
+                        );
+                        escape_heading = self.npc_scan_escape_heading(
+                            (npc_idx, pos, tr.get_scale(), local_bounds),
+                            yaw,
+                            last_wn,
+                            (ground_limits, margin),
+                        );
+                        escape_timer = NPC_ESCAPE_HOLD_SECS;
+                        let (_, cur_road_u): (f32, f32) =
+                            Self::loop_lateral_offset(pos.get_x(), pos.get_z());
+                        if cur_road_u.abs() > CITY_LOOP_SIDEWALK_HALF_WIDTH + 1.0 {
+                            npc.set_free_roam_mode(true);
+                        }
+                        if npc.get_free_roam_mode() {
+                            let (route_id, wp_idx, wp_pos): (u8, usize, Vec3) =
+                                NpcVehicle3D::nearest_open_waypoint(pos.add(Vec3::new(
+                                    -escape_heading.sin() * 14.0,
+                                    0.0,
+                                    -escape_heading.cos() * 14.0,
+                                )));
+                            npc.set_route_id(route_id);
+                            npc.set_waypoint_idx(wp_idx);
+                            npc.set_nav_target(wp_pos);
+                        }
                     }
                 } else {
                     let mut v_fwd: f32 = vel.dot(fwd);
@@ -5938,7 +8046,7 @@ impl World3D {
                         }
                     } else {
                         let cur_s: f32 = npc.get_loop_arc_s();
-                        let lane_u: f32 = npc.get_loop_lane_u();
+                        let lane_u: f32 = (npc.get_loop_lane_u() + lane_avoid).clamp(-8.6, 8.6);
                         let dir: f32 = npc.get_loop_dir();
                         let (_, base_yaw_at_s): (Vec3, f32) = Self::loop_pose_at(cur_s, lane_u);
                         let tan_yaw: f32 = if dir >= 0.0 {
@@ -5955,79 +8063,64 @@ impl World3D {
                         npc.set_nav_target(look_pt);
                         look_pt
                     };
-                    let to_target: Vec3 = Vec3::new(
-                        target_pt.get_x() - pos.get_x(),
-                        0.0,
-                        target_pt.get_z() - pos.get_z(),
-                    );
-                    let desired_yaw: f32 = if to_target.length_sq() > 1.0e-4 {
-                        (-to_target.get_x()).atan2(-to_target.get_z())
+                    let desired_yaw: f32 = if escape_timer > 0.0 {
+                        escape_timer = (escape_timer - sub_dt).max(0.0);
+                        escape_heading
                     } else {
-                        yaw
+                        let to_target: Vec3 = Vec3::new(
+                            target_pt.get_x() - pos.get_x(),
+                            0.0,
+                            target_pt.get_z() - pos.get_z(),
+                        );
+                        if to_target.length_sq() > 1.0e-4 {
+                            (-to_target.get_x()).atan2(-to_target.get_z())
+                        } else {
+                            yaw
+                        }
                     };
                     let mut yaw_err: f32 = Self::wrap_angle_rad(desired_yaw - yaw);
-                    let mut obstacle_slow: f32 = 1.0;
-                    if npc.get_free_roam_mode() {
-                        let probe_dist: f32 = (v_fwd.abs() * 0.55 + 5.5).clamp(5.0, 11.0);
-                        let probe_tr: Transform3D =
-                            Transform3D::new(pos.add(fwd.scale(probe_dist)), yaw, tr.get_scale());
-                        if self
-                            .mesh_oriented_box_static_collision(
-                                probe_tr.to_oriented_box(local_bounds),
-                                Some(npc_idx),
-                            )
-                            .is_some()
-                        {
-                            let left_yaw: f32 = yaw + 0.55;
-                            let right_yaw: f32 = yaw - 0.55;
-                            let left_fwd: Vec3 = Vec3::new(-left_yaw.sin(), 0.0, -left_yaw.cos());
-                            let right_fwd: Vec3 =
-                                Vec3::new(-right_yaw.sin(), 0.0, -right_yaw.cos());
-                            let left_clear: bool = self
-                                .mesh_oriented_box_static_collision(
-                                    Transform3D::new(
-                                        pos.add(left_fwd.scale(probe_dist)),
-                                        left_yaw,
-                                        tr.get_scale(),
-                                    )
-                                    .to_oriented_box(local_bounds),
-                                    Some(npc_idx),
-                                )
-                                .is_none();
-                            let right_clear: bool = self
-                                .mesh_oriented_box_static_collision(
-                                    Transform3D::new(
-                                        pos.add(right_fwd.scale(probe_dist)),
-                                        right_yaw,
-                                        tr.get_scale(),
-                                    )
-                                    .to_oriented_box(local_bounds),
-                                    Some(npc_idx),
-                                )
-                                .is_none();
-                            if left_clear && !right_clear {
-                                yaw_err = 0.85;
-                                obstacle_slow = 0.65;
-                            } else if right_clear && !left_clear {
-                                yaw_err = -0.85;
-                                obstacle_slow = 0.65;
-                            } else if left_clear {
-                                yaw_err = if yaw_err >= 0.0 { 0.85 } else { -0.85 };
-                                obstacle_slow = 0.7;
-                            } else {
-                                yaw_err = 1.1;
-                                obstacle_slow = 0.25;
-                            }
+                    let (feeler_override, feeler_slow, left_open, right_open): (
+                        Option<f32>,
+                        f32,
+                        bool,
+                        bool,
+                    ) = self.npc_evaluate_5ray_feelers(
+                        (npc_idx, pos, tr.get_scale(), local_bounds),
+                        yaw,
+                        yaw_err,
+                        (ground_limits, margin),
+                    );
+                    if let Some(avoid_ang) = feeler_override {
+                        yaw_err = avoid_ang;
+                    }
+                    let (player_gap, traffic_steer, traffic_slow): (Option<f32>, f32, f32) = self
+                        .npc_sense_traffic(
+                            npc_idx,
+                            pos,
+                            fwd,
+                            right,
+                            v_fwd,
+                            (left_open, right_open),
+                        );
+                    if traffic_steer.abs() > 0.01 {
+                        yaw_err = (yaw_err * 0.35 + traffic_steer).clamp(-1.35, 1.35);
+                        let lane_shift_delta: f32 = -traffic_steer * 2.4 * sub_dt;
+                        lane_avoid = (lane_avoid + lane_shift_delta).clamp(-3.4, 3.4);
+                    } else {
+                        lane_avoid *= (-1.8 * sub_dt).exp();
+                        if lane_avoid.abs() < 0.02 {
+                            lane_avoid = 0.0;
                         }
                     }
-                    let mut target_speed: f32 = npc.get_cruise_speed() * obstacle_slow;
-                    if let Some(gap_m) =
-                        self.npc_forward_blocking_gap(npc_idx, pos, fwd, right, v_fwd)
-                    {
+                    let mut target_speed: f32 =
+                        npc.get_cruise_speed() * feeler_slow.min(traffic_slow);
+                    if let Some(gap_m) = player_gap {
                         if gap_m < 9.5 {
                             target_speed = 0.0;
+                            waiting_stationary_player = true;
                         } else if gap_m < 14.5 {
                             target_speed *= ((gap_m - 9.5) / 5.0).clamp(0.0, 1.0);
+                            waiting_stationary_player = true;
                         }
                     }
                     let speed_diff: f32 = target_speed - v_fwd;
@@ -6037,10 +8130,10 @@ impl World3D {
                         v_fwd = 0.0;
                     }
                     v_lat *= (-8.5 * sub_dt).exp();
-                    let target_omega: f32 = (yaw_err * 3.8).clamp(-2.6, 2.6);
+                    let target_omega: f32 = (yaw_err * 3.8).clamp(-2.8, 2.8);
                     let omega_blend: f32 = 1.0 - (-12.0 * sub_dt).exp();
                     yaw_rate += (target_omega - yaw_rate) * omega_blend;
-                    if v_fwd.abs() < 0.1 {
+                    if waiting_stationary_player && v_fwd.abs() < 0.1 {
                         yaw_rate *= (-8.0 * sub_dt).exp();
                     }
                     vel = fwd.scale(v_fwd).add(right.scale(v_lat));
@@ -6064,16 +8157,98 @@ impl World3D {
                 if npc_wall_imp > 3.5 {
                     let spark_int: f32 = ((npc_wall_imp - 2.5) / 22.0).clamp(0.15, 0.9);
                     self.emit_collision_sparks(npc_wall_cp, npc_wall_n, spark_int);
-                    if npc.get_free_roam_mode() && recovery <= 0.0 {
-                        let wps: &[(f32, f32)] = NpcVehicle3D::route_waypoints(npc.get_route_id());
-                        let next_wp: usize = (npc.get_waypoint_idx() + 1) % wps.len();
-                        npc.set_waypoint_idx(next_wp);
-                        npc.set_nav_target(Vec3::new(wps[next_wp].0, 0.0, wps[next_wp].1));
-                    }
                 }
+                let post_speed_mps: f32 =
+                    (vel.get_x() * vel.get_x() + vel.get_z() * vel.get_z()).sqrt();
+                let hit_wall_forward: bool =
+                    npc_wall_imp > 0.40 && npc_wall_n.dot(fwd) < -0.25 && recovery <= 0.0;
+                if hit_wall_forward {
+                    npc.set_last_wall_normal_x(npc_wall_n.get_x());
+                    npc.set_last_wall_normal_z(npc_wall_n.get_z());
+                }
+                if !waiting_stationary_player && recovery <= 0.0 && unstick_timer <= 0.0 {
+                    if post_speed_mps < NPC_STUCK_SPEED_MPS {
+                        stuck_timer += sub_dt;
+                    } else if post_speed_mps > NPC_STUCK_SPEED_MPS + 0.6 {
+                        stuck_timer = (stuck_timer - sub_dt * 2.0).max(0.0);
+                    }
+                    if stuck_timer >= NPC_STUCK_TRIGGER_SECS || hit_wall_forward {
+                        let ref_wn: Vec3 = if hit_wall_forward {
+                            npc_wall_n
+                        } else {
+                            Vec3::new(
+                                npc.get_last_wall_normal_x(),
+                                0.0,
+                                npc.get_last_wall_normal_z(),
+                            )
+                        };
+                        let wn_right: f32 = ref_wn.dot(right);
+                        let chosen_steer: f32 = if wn_right > 0.12 {
+                            -1.0
+                        } else if wn_right < -0.12 {
+                            1.0
+                        } else {
+                            let rear_geo: (usize, Vec3, Vec3, AxisAlignedBox3D) =
+                                (npc_idx, tr.get_position(), tr.get_scale(), local_bounds);
+                            let rear_left_ok: bool = self.npc_probe_heading_clear(
+                                rear_geo,
+                                Self::wrap_angle_rad(tr.get_yaw_rad() + PI - 0.45),
+                                3.8,
+                                (ground_limits, margin),
+                            );
+                            let rear_right_ok: bool = self.npc_probe_heading_clear(
+                                rear_geo,
+                                Self::wrap_angle_rad(tr.get_yaw_rad() + PI + 0.45),
+                                3.8,
+                                (ground_limits, margin),
+                            );
+                            if rear_right_ok && !rear_left_ok {
+                                1.0
+                            } else if rear_left_ok && !rear_right_ok {
+                                -1.0
+                            } else if (npc_idx & 1) == 0 {
+                                1.0
+                            } else {
+                                -1.0
+                            }
+                        };
+                        unstick_steer = chosen_steer;
+                        unstick_timer = NPC_UNSTICK_REVERSE_SECS;
+                        stuck_timer = 0.0;
+                        escape_timer = 0.0;
+                    }
+                } else if waiting_stationary_player {
+                    stuck_timer = 0.0;
+                }
+                let npc_yaw_post: f32 = tr.get_yaw_rad();
+                let npc_fwd_post: Vec3 = Vec3::new(-npc_yaw_post.sin(), 0.0, -npc_yaw_post.cos());
+                let npc_vfwd_post: f32 = vel.dot(npc_fwd_post);
+                let npc_scale_val: f32 = tr.get_scale().get_x().max(0.5);
+                let npc_layout: VehicleWheelLayout3D = npc_wheel_layout(npc.get_vehicle_kind());
+                let npc_wheel_r: f32 = npc_layout.get_wheel_radius_m() * npc_scale_val;
+                let mut npc_wheel_spin: f32 =
+                    npc.get_wheel_spin_rad() - (npc_vfwd_post / npc_wheel_r.max(0.1)) * sub_dt;
+                if npc_wheel_spin.abs() > 10_000.0 * PI {
+                    npc_wheel_spin = npc_wheel_spin.rem_euclid(2.0 * PI);
+                }
+                let npc_steer_dir: f32 = if npc_vfwd_post < -0.35 { -1.0 } else { 1.0 };
+                let npc_target_steer: f32 = (yaw_rate * 0.26 * npc_steer_dir)
+                    .clamp(-VEHICLE_MAX_FRONT_STEER_RAD, VEHICLE_MAX_FRONT_STEER_RAD);
+                let npc_steer_blend: f32 = 1.0 - (-12.0 * sub_dt).exp();
+                let npc_front_steer: f32 = npc.get_front_steer_rad()
+                    + (npc_target_steer - npc.get_front_steer_rad()) * npc_steer_blend;
                 npc.set_vel(vel);
                 npc.set_yaw_rate(yaw_rate);
                 npc.set_recovery_timer(recovery);
+                npc.set_stuck_timer(stuck_timer);
+                npc.set_unstick_timer(unstick_timer);
+                npc.set_unstick_steer(unstick_steer);
+                npc.set_escape_heading(escape_heading);
+                npc.set_escape_timer(escape_timer);
+                npc.set_lane_avoid_offset(lane_avoid);
+                npc.set_wheel_spin_rad(npc_wheel_spin);
+                npc.set_front_steer_rad(npc_front_steer);
+                let npc_wheels: [Option<usize>; 4] = npc.get_wheel_object_indices();
                 {
                     let Self {
                         traffic_vehicles, ..
@@ -6091,6 +8266,16 @@ impl World3D {
                     } else {
                         any_static_moved = true;
                     }
+                }
+                if self.sync_vehicle_wheel_transforms(
+                    npc_wheels,
+                    (tr.get_position(), npc_yaw_post, npc_scale_val),
+                    npc_layout,
+                    (npc_wheel_spin, npc_front_steer),
+                    false,
+                ) && (npc_moved || npc_vfwd_post.abs() > 0.05 || yaw_rate.abs() > 0.02)
+                {
+                    any_dynamic_moved = true;
                 }
             }
             let (dyn_moved, dyn_imp, _dyn_cp, _dyn_n): (bool, f32, Vec3, Vec3) =
@@ -6143,7 +8328,17 @@ impl World3D {
                 let Self { player_physics, .. } = self;
                 *player_physics
             };
-            if player_moved_any || phys.get_boost_active() || phys.get_drift_active() {
+            let tod_tail_scale: f32 = match self.time_of_day_preset() {
+                TimeOfDayPreset3D::BrightNoon => 0.45,
+                TimeOfDayPreset3D::MorningSunrise => 0.80,
+                TimeOfDayPreset3D::GoldenSunset => 1.05,
+                TimeOfDayPreset3D::NeonMidnight => 1.65,
+            };
+            if player_moved_any
+                || phys.get_boost_active()
+                || phys.get_drift_active()
+                || phys.get_backfire_timer() > 0.0
+            {
                 let beam_dir: Vec3 = Vec3::new(car_fwd.get_x(), -0.14, car_fwd.get_z()).normalize();
                 if self.get_spot_lights().len() >= 2 {
                     let front_center: Vec3 = car_pos
@@ -6159,7 +8354,7 @@ impl World3D {
                 }
                 if let Some(tail_light) = self.get_mut_point_lights().first_mut()
                     && tail_light.get_color().get_x() > 0.90
-                    && tail_light.get_color().get_y() < 0.15
+                    && tail_light.get_color().get_y() < 0.20
                 {
                     let rear_pos: Vec3 = car_pos
                         .sub(car_fwd.scale(2.9))
@@ -6167,20 +8362,17 @@ impl World3D {
                     tail_light.set_position(rear_pos);
                     if phys.get_boost_active() {
                         tail_light.set_color(Vec3::new(1.0, 0.14, 0.06));
-                        tail_light.set_intensity(4.5);
+                        tail_light.set_intensity(4.5 * tod_tail_scale);
                         tail_light.set_radius(10.5);
                     } else if phys.get_drift_active() || throttle < -0.15 {
                         tail_light.set_color(Vec3::new(1.0, 0.06, 0.18));
-                        tail_light.set_intensity(3.85);
+                        tail_light.set_intensity(3.85 * tod_tail_scale);
                         tail_light.set_radius(9.6);
                     } else {
                         tail_light.set_color(Vec3::new(1.0, 0.09, 0.27));
-                        tail_light.set_intensity(1.85);
+                        tail_light.set_intensity(1.85 * tod_tail_scale);
                         tail_light.set_radius(8.5);
                     }
-                }
-                if phys.get_boost_active() && (sim_tick & 1) == 0 {
-                    self.emit_boost_flame(car_pos, car_fwd, car_right, phys.get_vel());
                 }
                 if phys.get_drift_active()
                     && phys.get_drift_slip_angle().abs() > 0.12
@@ -6192,60 +8384,135 @@ impl World3D {
                         car_right,
                         phys.get_drift_slip_angle().abs(),
                     );
-                } else if throttle.abs() > 0.25
-                    && !phys.get_boost_active()
-                    && (sim_tick & 3) == 0
-                    && self.get_niagara().get_active_count() < 24
-                {
-                    let exhaust_pos: Vec3 = car_pos
-                        .sub(car_fwd.scale(2.3))
-                        .add(Vec3::new(0.0, 0.42, 0.0));
-                    let mut spark_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
-                    spark_cfg.set_origin(exhaust_pos);
-                    spark_cfg.set_base_velocity(car_fwd.scale(-4.5).add(Vec3::new(0.0, 1.1, 0.0)));
-                    spark_cfg.set_start_size_m(0.11);
-                    spark_cfg.set_end_size_m(0.03);
-                    self.get_mut_niagara().emit_burst(1, &spark_cfg);
                 }
             }
-            let cam_mode: u8 = self.get_camera_mode();
+            let player_wheels: [Option<usize>; 4] = self.player_wheel_object_indices();
+            let player_wheel_layout: VehicleWheelLayout3D =
+                Self::hero_wheel_layout(self.get_hero_vehicle_style());
+            if self.sync_vehicle_wheel_transforms(
+                player_wheels,
+                (car_pos, yaw, final_car_tr.get_scale().get_x().max(0.5)),
+                player_wheel_layout,
+                (phys.get_wheel_spin_rad(), phys.get_front_steer_rad()),
+                false,
+            ) && (player_moved_any || phys.get_front_steer_rad().abs() > 0.005)
+            {
+                any_dynamic_moved = true;
+            }
+            if self.update_volumetric_exhaust_fx(
+                final_car_tr,
+                phys.get_vel(),
+                phys,
+                throttle,
+                sim_tick,
+            ) {
+                any_dynamic_moved = true;
+            }
+            if self.weather_preset() == WeatherPreset3D::Rainstorm {
+                let speed_spray: f32 = phys.get_vel().length();
+                if speed_spray > 4.5
+                    && (sim_tick & 1) == 0
+                    && self.get_niagara().get_active_count() < EXHAUST_BOOST_MAX_PARTICLES
+                {
+                    let rear_center: Vec3 = car_pos
+                        .sub(car_fwd.scale(1.85))
+                        .add(Vec3::new(0.0, 0.18, 0.0));
+                    let spray_ratio: f32 = ((speed_spray - 4.0) / 36.0).clamp(0.2, 1.0);
+                    for side in [-0.92_f32, 0.92_f32] {
+                        let wheel_pos: Vec3 = rear_center.add(car_right.scale(side));
+                        let mut spray_cfg: NiagaraEmitterConfig3D =
+                            NiagaraEmitterConfig3D::default();
+                        spray_cfg.set_origin(wheel_pos);
+                        spray_cfg.set_base_velocity(
+                            phys.get_vel()
+                                .scale(0.25)
+                                .sub(car_fwd.scale(3.5 + 4.0 * spray_ratio))
+                                .add(Vec3::new(0.0, 1.4 + 1.5 * spray_ratio, 0.0)),
+                        );
+                        spray_cfg.set_velocity_spread(1.1);
+                        spray_cfg.set_start_color(Color::rgba(205, 226, 245, 160));
+                        spray_cfg.set_end_color(Color::rgba(148, 178, 210, 0));
+                        spray_cfg.set_start_size_m(0.14 + 0.10 * spray_ratio);
+                        spray_cfg.set_end_size_m(0.46 + 0.24 * spray_ratio);
+                        spray_cfg.set_min_lifetime(0.25);
+                        spray_cfg.set_max_lifetime(0.55);
+                        spray_cfg.set_drag(2.0);
+                        spray_cfg.set_turbulence(1.8);
+                        spray_cfg.set_emissive_boost(0.20);
+                        self.get_mut_niagara().emit_burst(1, &spray_cfg);
+                    }
+                }
+            }
+            let cam_mode_enum: CameraMode3D = self.active_camera_mode();
             let fov_boost: f32 = phys.get_camera_fov_boost();
             let chase_pullback: f32 = fov_boost * 0.14;
             let reverse_speed_mps: f32 = -phys.get_vel().dot(car_fwd);
             let reverse_blend: f32 = ((reverse_speed_mps - 0.5) / 8.0).clamp(0.0, 1.0);
-            let (mut desired_eye, look_target): (Vec3, Vec3) = match cam_mode {
-                1 => {
+            let world_t: f32 = self.get_world_time_secs();
+            let is_city_cam: bool = cam_mode_enum.is_city_camera();
+            let is_interior_cam: bool =
+                matches!(cam_mode_enum, CameraMode3D::Hood | CameraMode3D::Cockpit);
+            let (mut desired_eye, look_target, desired_fov): (Vec3, Vec3, f32) = match cam_mode_enum
+            {
+                CameraMode3D::Hood => {
                     let eye: Vec3 = Vec3::new(
-                        car_pos.get_x() - yaw.sin() * 1.4,
-                        2.15,
-                        car_pos.get_z() - yaw.cos() * 1.4,
+                        car_pos.get_x() - yaw.sin() * 1.55,
+                        1.28,
+                        car_pos.get_z() - yaw.cos() * 1.55,
                     );
                     let tgt: Vec3 = Vec3::new(
-                        car_pos.get_x() - yaw.sin() * 18.0,
-                        1.8,
-                        car_pos.get_z() - yaw.cos() * 18.0,
+                        car_pos.get_x() - yaw.sin() * 24.0,
+                        1.15,
+                        car_pos.get_z() - yaw.cos() * 24.0,
                     );
-                    (eye, tgt)
+                    (eye, tgt, CAMERA_BASE_FOV_DEG + fov_boost * 1.15)
                 }
-                2 => {
-                    let orbit: f32 = self.get_camera_orbit_rad() + dt * 0.45;
+                CameraMode3D::Cockpit => {
+                    let eye_h: f32 =
+                        if self.get_hero_vehicle_style() == HeroVehicleStyle::ShelbyCobra {
+                            1.28
+                        } else {
+                            1.16
+                        };
+                    let eye: Vec3 = Vec3::new(
+                        car_pos.get_x() - yaw.sin() * 0.25 - car_right.get_x() * 0.36,
+                        eye_h,
+                        car_pos.get_z() - yaw.cos() * 0.25 - car_right.get_z() * 0.36,
+                    );
+                    let tgt: Vec3 = Vec3::new(
+                        car_pos.get_x() - yaw.sin() * 28.0 - car_right.get_x() * 0.20,
+                        eye_h - 0.12,
+                        car_pos.get_z() - yaw.cos() * 28.0 - car_right.get_z() * 0.20,
+                    );
+                    (eye, tgt, CAMERA_BASE_FOV_DEG + 4.0 + fov_boost * 1.2)
+                }
+                CameraMode3D::Orbit => {
+                    let orbit: f32 = self.get_camera_orbit_rad() + dt * 0.48;
                     self.set_camera_orbit_rad(orbit);
                     let eye: Vec3 = Vec3::new(
-                        car_pos.get_x() + orbit.sin() * 10.5,
-                        5.2,
-                        car_pos.get_z() + orbit.cos() * 10.5,
+                        car_pos.get_x() + orbit.sin() * 8.6,
+                        2.75 + (orbit * 1.3).sin() * 0.55,
+                        car_pos.get_z() + orbit.cos() * 8.6,
                     );
-                    (eye, Vec3::new(car_pos.get_x(), 1.6, car_pos.get_z()))
+                    (
+                        eye,
+                        Vec3::new(car_pos.get_x(), 1.15, car_pos.get_z()),
+                        CAMERA_BASE_FOV_DEG + fov_boost * 0.5,
+                    )
                 }
-                3 => {
+                CameraMode3D::Aerial => {
                     let eye: Vec3 = Vec3::new(
-                        car_pos.get_x() + yaw.sin() * 18.0,
-                        18.5,
-                        car_pos.get_z() + yaw.cos() * 18.0,
+                        car_pos.get_x() + yaw.sin() * 16.5,
+                        22.0,
+                        car_pos.get_z() + yaw.cos() * 16.5,
                     );
-                    (eye, Vec3::new(car_pos.get_x(), 1.2, car_pos.get_z()))
+                    (
+                        eye,
+                        Vec3::new(car_pos.get_x(), 1.2, car_pos.get_z()),
+                        CAMERA_BASE_FOV_DEG + fov_boost * 0.35,
+                    )
                 }
-                4 => {
+                CameraMode3D::FreeFly => {
                     let cur_cam: Camera3D = self.get_camera();
                     let fwd_c: Vec3 = cur_cam.forward();
                     let right_c: Vec3 = cur_cam.right();
@@ -6254,9 +8521,9 @@ impl World3D {
                         .add(fwd_c.scale(throttle * 18.0 * dt))
                         .add(right_c.scale(steer * 14.0 * dt));
                     let eye: Vec3 = Vec3::new(moved.get_x(), moved.get_y().max(1.5), moved.get_z());
-                    (eye, eye.add(fwd_c.scale(16.0)))
+                    (eye, eye.add(fwd_c.scale(16.0)), CAMERA_BASE_FOV_DEG)
                 }
-                5 => {
+                CameraMode3D::CinematicDolly => {
                     let orbit: f32 = self.get_camera_orbit_rad() + dt * 0.28;
                     self.set_camera_orbit_rad(orbit);
                     let eye: Vec3 = Vec3::new(
@@ -6264,61 +8531,110 @@ impl World3D {
                         3.6 + (orbit * 1.5).sin() * 1.4,
                         car_pos.get_z() + orbit.cos() * 13.5,
                     );
-                    (eye, Vec3::new(car_pos.get_x(), 1.8, car_pos.get_z() - 3.0))
+                    (
+                        eye,
+                        Vec3::new(car_pos.get_x(), 1.8, car_pos.get_z() - 3.0),
+                        CAMERA_BASE_FOV_DEG + fov_boost * 0.4,
+                    )
                 }
-                _ => {
-                    let chase_dist: f32 = 9.8 + chase_pullback + reverse_blend * 2.4;
+                CameraMode3D::CitySkylinePanorama => {
+                    let sway: f32 = (world_t * 0.16).sin() * 8.0;
+                    let eye: Vec3 = Vec3::new(-94.0 + sway * 0.35, 38.0, 96.0 + sway);
+                    let tgt: Vec3 = Vec3::new(42.0, 14.0, -24.0);
+                    (eye, tgt, 56.0)
+                }
+                CameraMode3D::CityRiverfrontBridge => {
+                    let glide: f32 = (world_t * 0.18).sin() * 12.0;
+                    let eye: Vec3 = Vec3::new(158.0, 14.5, 52.0 + glide);
+                    let tgt: Vec3 = Vec3::new(72.0, 8.5, -24.0);
+                    (eye, tgt, 58.0)
+                }
+                CameraMode3D::CityDowntownIntersection => {
+                    let pan: f32 = (world_t * 0.22).sin() * 1.4;
+                    let eye: Vec3 = Vec3::new(-9.0 + pan * 0.35, 6.2, 34.0);
+                    let tgt: Vec3 = Vec3::new(0.0, 4.2, -62.0);
+                    (eye, tgt, 60.0)
+                }
+                CameraMode3D::CityAerialDroneOrbit => {
+                    let orbit: f32 = self.get_camera_orbit_rad() + dt * 0.16;
+                    self.set_camera_orbit_rad(orbit);
+                    let eye: Vec3 = Vec3::new(
+                        36.0 + orbit.sin() * 128.0,
+                        66.0 + (orbit * 0.7).sin() * 6.0,
+                        orbit.cos() * 128.0,
+                    );
+                    let tgt: Vec3 = Vec3::new(36.0, 10.0, -8.0);
+                    (eye, tgt, 56.0)
+                }
+                CameraMode3D::Chase => {
+                    let chase_dist: f32 = 9.4 + chase_pullback + reverse_blend * 2.4;
                     let eye: Vec3 = Vec3::new(
                         car_pos.get_x() + yaw.sin() * chase_dist,
-                        4.25 + chase_pullback * 0.12 + reverse_blend * 0.55,
+                        4.05 + chase_pullback * 0.12 + reverse_blend * 0.55,
                         car_pos.get_z() + yaw.cos() * chase_dist,
                     );
                     let tgt: Vec3 = Vec3::new(
                         car_pos.get_x() - yaw.sin() * 16.0,
-                        2.40 - reverse_blend * 0.65,
+                        2.25 - reverse_blend * 0.65,
                         car_pos.get_z() - yaw.cos() * 16.0,
                     );
-                    (eye, tgt)
+                    (eye, tgt, CAMERA_BASE_FOV_DEG + fov_boost)
                 }
             };
             let shake_amp: f32 = phys.get_camera_shake();
-            if shake_amp > 0.005 {
-                let phase: f32 = self.get_world_time_secs() * 54.0;
+            if shake_amp > 0.005 && !is_city_cam {
+                let phase: f32 = world_t * 54.0;
                 let sx: f32 = phase.sin() * shake_amp * 0.34;
                 let sy: f32 = (phase * 1.37).cos() * shake_amp * 0.22;
                 desired_eye = desired_eye
                     .add(car_right.scale(sx))
                     .add(Vec3::new(0.0, sy, 0.0));
             }
-            let boom_anchor: Vec3 =
-                Vec3::new(car_pos.get_x(), car_pos.get_y() + 1.8, car_pos.get_z());
-            let boom_vec: Vec3 = desired_eye.sub(boom_anchor);
-            let boom_len: f32 = boom_vec.length();
-            if boom_len > 0.25 {
-                let boom_dir: Vec3 = boom_vec.scale(1.0 / boom_len);
-                if let Some(hit) =
-                    self.raycast_solid_meshes(boom_anchor, boom_dir, boom_len, Some(car_idx))
-                {
-                    let safe_dist: f32 = (hit.get_distance() - 0.55).max(0.8);
-                    desired_eye = boom_anchor.add(boom_dir.scale(safe_dist));
+            if !is_city_cam && !is_interior_cam {
+                let boom_anchor: Vec3 =
+                    Vec3::new(car_pos.get_x(), car_pos.get_y() + 1.8, car_pos.get_z());
+                let boom_vec: Vec3 = desired_eye.sub(boom_anchor);
+                let boom_len: f32 = boom_vec.length();
+                if boom_len > 0.25 {
+                    let boom_dir: Vec3 = boom_vec.scale(1.0 / boom_len);
+                    if let Some(hit) =
+                        self.raycast_solid_meshes(boom_anchor, boom_dir, boom_len, Some(car_idx))
+                    {
+                        let safe_dist: f32 = (hit.get_distance() - 0.55).max(0.8);
+                        desired_eye = boom_anchor.add(boom_dir.scale(safe_dist));
+                    }
                 }
             }
-            let cam_probe: OrientedBox3D = OrientedBox3D::from_bounds(AxisAlignedBox3D::new(
-                desired_eye.sub(Vec3::splat(0.45)),
-                desired_eye.add(Vec3::splat(0.45)),
-            ));
-            if let Some(hit) = self.mesh_oriented_box_collision(cam_probe, Some(car_idx)) {
-                desired_eye = desired_eye.add(hit.get_normal().scale(hit.get_penetration() + 0.1));
+            if !is_interior_cam {
+                let cam_probe: OrientedBox3D = OrientedBox3D::from_bounds(AxisAlignedBox3D::new(
+                    desired_eye.sub(Vec3::splat(0.45)),
+                    desired_eye.add(Vec3::splat(0.45)),
+                ));
+                if let Some(hit) = self.mesh_oriented_box_collision(cam_probe, Some(car_idx)) {
+                    desired_eye =
+                        desired_eye.add(hit.get_normal().scale(hit.get_penetration() + 0.1));
+                }
             }
             let prev_cam: Camera3D = self.get_camera();
             let mut cam: Camera3D = prev_cam;
-            let follow_rate: f32 = 7.0 + reverse_blend * 5.0;
-            let smooth: f32 = (dt * follow_rate).clamp(0.05, 1.0);
+            let smooth: f32 = if is_interior_cam {
+                1.0
+            } else if is_city_cam {
+                let jump_dist_sq: f32 = prev_cam.get_position().sub(desired_eye).length_sq();
+                if jump_dist_sq > 144.0 {
+                    1.0
+                } else {
+                    (dt * 4.5).clamp(0.05, 1.0)
+                }
+            } else {
+                let follow_rate: f32 = 7.0 + reverse_blend * 5.0;
+                (dt * follow_rate).clamp(0.05, 1.0)
+            };
             cam.set_position(cam.get_position().lerp(desired_eye, smooth));
             let look_dir: Vec3 = look_target.sub(cam.get_position()).normalize();
             cam.set_yaw(look_dir.get_z().atan2(look_dir.get_x()));
             cam.set_pitch(look_dir.get_y().clamp(-0.92, 0.92).asin());
-            cam.set_fov_deg(CAMERA_BASE_FOV_DEG + fov_boost);
+            cam.set_fov_deg(desired_fov);
             self.set_camera(cam);
             if cam != prev_cam {
                 self.bump_world_revision();
@@ -6348,23 +8664,31 @@ impl World3D {
                 }
             }
         }
-        if self.get_atmosphere_preset() == 1
-            && (sim_tick & 1) == 0
+        if self.weather_preset() == WeatherPreset3D::Rainstorm
             && self.get_niagara().get_active_count() < RAINY_NIGHT_MAX_PARTICLES
         {
-            let cam_pos: Vec3 = self.get_camera().get_position();
+            let cam_now: Camera3D = self.get_camera();
+            let cam_pos: Vec3 = cam_now.get_position();
+            let cam_fwd: Vec3 = cam_now.forward();
+            let cam_right: Vec3 = cam_now.right();
+            let phase: f32 = ((sim_tick % 11) as f32) - 5.0;
             let mut rain_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
-            rain_cfg.set_origin(cam_pos.add(Vec3::new(0.0, 5.0, -14.0)));
-            rain_cfg.set_base_velocity(Vec3::new(-0.5, -15.5, 0.3));
-            rain_cfg.set_velocity_spread(3.6);
-            rain_cfg.set_start_color(Color::rgba(150, 218, 255, 210));
-            rain_cfg.set_end_color(Color::rgba(68, 152, 240, 60));
-            rain_cfg.set_start_size_m(0.07);
-            rain_cfg.set_end_size_m(0.03);
-            rain_cfg.set_min_lifetime(0.6);
-            rain_cfg.set_max_lifetime(0.95);
-            rain_cfg.set_emissive_boost(1.4);
-            self.get_mut_niagara().emit_burst(2, &rain_cfg);
+            rain_cfg.set_origin(
+                cam_pos
+                    .add(cam_fwd.scale(14.0 + (phase.abs() * 1.4)))
+                    .add(cam_right.scale(phase * 1.8))
+                    .add(Vec3::new(0.0, 8.5, 0.0)),
+            );
+            rain_cfg.set_base_velocity(Vec3::new(-3.4, -22.5, 1.8));
+            rain_cfg.set_velocity_spread(4.2);
+            rain_cfg.set_start_color(Color::rgba(168, 224, 255, 210));
+            rain_cfg.set_end_color(Color::rgba(76, 158, 240, 55));
+            rain_cfg.set_start_size_m(0.058);
+            rain_cfg.set_end_size_m(0.022);
+            rain_cfg.set_min_lifetime(0.42);
+            rain_cfg.set_max_lifetime(0.82);
+            rain_cfg.set_emissive_boost(1.25);
+            self.get_mut_niagara().emit_burst(4, &rain_cfg);
         }
         if self.get_niagara().get_active_count() > 0 {
             let _: usize = self.get_mut_niagara().update(dt, 0.0);
@@ -6375,6 +8699,7 @@ impl World3D {
                 any_dynamic_moved = true;
             }
         }
+        step_city_ecosystem(self, dt, self.get_world_time_secs());
         if any_static_moved {
             self.set_bvh_dirty(true);
         }
@@ -6511,6 +8836,20 @@ impl World3D {
         let Some(obj) = self.get_objects().get(obj_idx) else {
             return false;
         };
+        let Self {
+            exhaust_flame_objects,
+            exhaust_flame_visible,
+            ..
+        } = self;
+        if let Some(first_idx) = exhaust_flame_objects[0]
+            && obj_idx >= first_idx
+            && obj_idx < first_idx + EXHAUST_TOTAL_FLAME_OBJECTS
+        {
+            let slot: usize = obj_idx - first_idx;
+            if exhaust_flame_objects[slot] == Some(obj_idx) {
+                return exhaust_flame_visible[slot];
+            }
+        }
         if let Some(node_id) = obj.try_get_node_id() {
             return self.get_scene_graph().is_node_effectively_visible(node_id);
         }
@@ -8143,6 +10482,11 @@ impl World3D {
                 SurfaceDetailMode::RoadSurface => 1.0,
                 SurfaceDetailMode::ArchitecturalFacade => 2.0,
                 SurfaceDetailMode::OceanWater => 3.0,
+                SurfaceDetailMode::MasonryBrick => 4.0,
+                SurfaceDetailMode::StoneCobble => 5.0,
+                SurfaceDetailMode::OrganicFoliage => 6.0,
+                SurfaceDetailMode::VolumetricCloud => 7.0,
+                SurfaceDetailMode::RiverWater => 8.0,
             };
             scratch.mesh_counts[mesh_id] = scratch.mesh_counts[mesh_id].saturating_add(1);
             scratch.visible_scratch.push((
@@ -8217,22 +10561,36 @@ impl World3D {
         let sun_col: Vec3 = sun.get_color();
         let sky_hor: Vec3 = sun.get_sky_horizon();
         let sky_zen: Vec3 = sun.get_sky_zenith();
-        let fog_density: f32 = if quality.get_volumetric_fog() {
-            0.0028
-        } else {
-            0.0008
+        let fog_density: f32 = self.effective_fog_density(quality.get_volumetric_fog());
+        let (ambient_strength, exposure_val): (f32, f32) = {
+            let Self {
+                weather_ambient_strength,
+                weather_exposure,
+                ..
+            } = self;
+            (*weather_ambient_strength, *weather_exposure)
         };
         out.target_width = target_width;
         out.target_height = target_height;
         out.view_proj = view_proj_mat.get_elements();
-        out.camera_pos = [cam_pos.get_x(), cam_pos.get_y(), cam_pos.get_z(), 1.15];
+        out.camera_pos = [
+            cam_pos.get_x(),
+            cam_pos.get_y(),
+            cam_pos.get_z(),
+            exposure_val,
+        ];
         out.sun_dir_fog = [
             sun_dir.get_x(),
             sun_dir.get_y(),
             sun_dir.get_z(),
             fog_density,
         ];
-        out.sun_color_ambient = [sun_col.get_x(), sun_col.get_y(), sun_col.get_z(), 0.34];
+        out.sun_color_ambient = [
+            sun_col.get_x(),
+            sun_col.get_y(),
+            sun_col.get_z(),
+            ambient_strength,
+        ];
         let anim_time: f32 =
             (sun.get_time_of_day() + self.get_world_time_secs()).rem_euclid(3600.0);
         out.sky_horizon_tod = [sky_hor.get_x(), sky_hor.get_y(), sky_hor.get_z(), anim_time];
@@ -8868,24 +11226,38 @@ impl World3D {
                 *watermark = (*watermark).min(uploaded.get_mip_level());
             }
         }
-        let fog_density: f32 = if quality.get_volumetric_fog() {
-            0.0028
-        } else {
-            0.0008
+        let fog_density: f32 = self.effective_fog_density(quality.get_volumetric_fog());
+        let (ambient_strength, exposure_val): (f32, f32) = {
+            let Self {
+                weather_ambient_strength,
+                weather_exposure,
+                ..
+            } = self;
+            (*weather_ambient_strength, *weather_exposure)
         };
         let agx_flag: f32 = if self.get_use_agx_tonemap() { 1.0 } else { 0.0 };
         out.set_target_width(target_width);
         out.set_target_height(target_height);
         out.set_prev_view_proj(prev_vp);
         out.set_view_proj(view_proj_mat.get_elements());
-        out.set_camera_pos_exposure([cam_pos.get_x(), cam_pos.get_y(), cam_pos.get_z(), 1.15]);
+        out.set_camera_pos_exposure([
+            cam_pos.get_x(),
+            cam_pos.get_y(),
+            cam_pos.get_z(),
+            exposure_val,
+        ]);
         out.set_sun_dir_fog([
             sun_dir.get_x(),
             sun_dir.get_y(),
             sun_dir.get_z(),
             fog_density,
         ]);
-        out.set_sun_color_ambient([sun_col.get_x(), sun_col.get_y(), sun_col.get_z(), 0.34]);
+        out.set_sun_color_ambient([
+            sun_col.get_x(),
+            sun_col.get_y(),
+            sun_col.get_z(),
+            ambient_strength,
+        ]);
         out.set_sky_horizon_tod([
             sky_hor.get_x(),
             sky_hor.get_y(),

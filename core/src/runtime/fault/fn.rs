@@ -33,6 +33,7 @@ pub fn run_isolated<CallbackFn, ReturnValue>(operation: CallbackFn) -> Result<Re
 where
     CallbackFn: FnOnce() -> ReturnValue,
 {
+    install_panic_forensics_hook();
     match catch_unwind(AssertUnwindSafe(operation)) {
         Ok(value) => Ok(value),
         Err(payload) => Err(extract_panic_message(payload.as_ref())),

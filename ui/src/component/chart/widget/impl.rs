@@ -789,12 +789,12 @@ impl EuvEChart {
                 let on_fs = move |_: &UiEvent| {
                     let _: bool = fs_open.set_if_changed(true);
                 };
-                toolbox_nodes.push(build_toolbox_icon_button(
-                    base_tokens,
-                    ChartToolboxIcon::Fullscreen,
-                    ECHART_BUTTON_FULLSCREEN,
-                    on_fs,
-                ));
+                toolbox_nodes.push(
+                    EuvFullscreenButton::enter(base_tokens)
+                        .a11y_label(ECHART_BUTTON_FULLSCREEN)
+                        .on_click(on_fs)
+                        .mount(),
+                );
             }
         }
         let fs_opt_rc: Rc<LazyChartOption> = Rc::clone(&static_opt_rc);
@@ -809,7 +809,6 @@ impl EuvEChart {
             let live_p: ThemePalette = live_tok.get_palette();
             let live_g: ThemeGeometry = live_tok.get_geometry();
             let modal_ctrl_h: f32 = live_g.get_control_sm();
-            let close_surface: SurfaceColors = live_p.surface(SurfaceRole::Primary);
             let cur_opt: EuvChartOption = match opt_sig_opt {
                 Some(sig) => sig.get_untracked(),
                 None => fs_opt_rc.resolve_clone(),
@@ -962,19 +961,13 @@ impl EuvEChart {
                     });
                 }
             };
-            let paint_close_icon = move |bounds: Rect, command_list: &mut DisplayList| {
-                let cur_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
-                let close_fg: Color = cur_p.surface(SurfaceRole::Primary).get_fg();
-                draw_chart_toolbox_icon(
-                    ChartToolboxIcon::ExitFullscreen,
-                    bounds,
-                    command_list,
-                    close_fg,
-                );
-            };
             let on_close_fs = move |_: &UiEvent| {
                 let _: bool = fs_open.set_if_changed(false);
             };
+            let close_fs_btn: NodeId = EuvFullscreenButton::exit(base_tokens)
+                .a11y_label(ECHART_BUTTON_CLOSE)
+                .on_click(on_close_fs)
+                .mount();
             let zoom_sig: Signal<f32> = Signal::new(1.0);
             let on_zoom_out = move |_: &UiEvent| {
                 let _: bool = {
@@ -1111,21 +1104,6 @@ impl EuvEChart {
                 TextColor(live_p.get_foreground())
                 TextOverflow::Clip
             };
-            let row_seventh_style: Style = style! {
-                Width(Length::Px(modal_ctrl_h))
-                Height(Length::Px(modal_ctrl_h))
-                JustifyContent::Center
-                AlignItems::Center
-                Radius(live_g.get_radius_sm())
-                Overflow::Hidden
-                CursorIcon::Pointer
-                Background(close_surface.get_bg())
-            };
-            let canvas_secondary_style: Style = style! {
-                Width(Length::Px(16.0))
-                Height(Length::Px(16.0))
-                FlexShrink(0.0)
-            };
             let view_style: Style = style! {
                 Width(Length::Percent(100.0))
                 Height(Length::Px(1.0))
@@ -1194,17 +1172,7 @@ impl EuvEChart {
                                     { ECHART_ZOOM_PLUS }
                                 }
                             }
-                            row {
-                                style: row_seventh_style
-                                role: A11yRole::Button
-                                a11y_label: ECHART_BUTTON_CLOSE.to_string()
-                                on_click: on_close_fs
-                                canvas {
-                                    caching: CanvasCaching::RetainedStatic
-                                    style: canvas_secondary_style
-                                    painter: paint_close_icon
-                                }
-                            }
+                            { close_fs_btn }
                         }
                     }
                     view {

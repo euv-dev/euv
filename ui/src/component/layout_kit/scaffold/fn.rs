@@ -54,12 +54,12 @@ pub(crate) fn resolve_viewport_frame_height(
     from_aspect.clamp(safe_min, max_from_vh)
 }
 
-/// Mounts a dark cinema-surface vector fullscreen toggle button with strict hover-invariant foreground and border colors.
+/// Mounts the unified icon-only fullscreen enter/exit button matching `EuvEChart` pixel-for-pixel.
 ///
 /// # Arguments
 ///
 /// - `Signal<bool>` - Controlled fullscreen active signal.
-/// - `bool` - When `true`, renders the exit-fullscreen minimize icon; otherwise renders enter-fullscreen maximize.
+/// - `bool` - When `true`, renders the exit-fullscreen collapse icon; otherwise renders enter-fullscreen expand.
 /// - `ThemeTokens` - Fallback theme token bundle.
 ///
 /// # Returns
@@ -70,89 +70,14 @@ pub(crate) fn mount_frame_fullscreen_button(
     is_exit: bool,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let hovered: Signal<bool> = Signal::new(false);
-    let pressed: Signal<bool> = Signal::new(false);
-    let on_enter = move |_: &UiEvent| {
-        let _: bool = hovered.set_if_changed(true);
-    };
-    let on_leave = move |_: &UiEvent| {
-        let _: bool = hovered.set_if_changed(false);
-        let _: bool = pressed.set_if_changed(false);
-    };
-    let on_down = move |_: &UiEvent| {
-        let _: bool = pressed.set_if_changed(true);
-    };
-    let on_up = move |_: &UiEvent| {
-        let _: bool = pressed.set_if_changed(false);
-    };
-    let on_toggle = move |_: &UiEvent| {
-        let _: bool = fullscreen_sig.set_if_changed(!is_exit);
-    };
-    let btn_style = move || -> Style {
-        let dark_tok: ThemeTokens =
-            ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
-        let dark_p: ThemePalette = dark_tok.get_palette();
-        let dark_g: ThemeGeometry = dark_tok.get_geometry();
-        let surface: SurfaceColors = dark_p.interaction_colors(
-            InteractionRole::OutlineSurface,
-            false,
-            hovered.get(),
-            pressed.get(),
-        );
-        style! {
-            FlexDirection::Row
-            Width(Length::Px(GAME_VIEWPORT_FS_BTN_SIZE))
-            Height(Length::Px(GAME_VIEWPORT_FS_BTN_SIZE))
-            JustifyContent::Center
-            AlignItems::Center
-            Radius(RADIUS_PILL)
-            Background(surface.get_bg().with_alpha(232))
-            Border::new(dark_g.get_border_width(), surface.get_border())
-            CursorIcon::Pointer
-            PointerEvents::Auto
-            StopEventPropagation(true)
-        }
-    };
-    let icon_name: EuvIconName = if is_exit {
-        EuvIconName::Minimize
+    if is_exit {
+        EuvFullscreenButton::exit(tokens)
+            .fullscreen_sig(fullscreen_sig)
+            .mount()
     } else {
-        EuvIconName::Maximize
-    };
-    let paint_icon = move |bounds: Rect, display_list: &mut DisplayList| {
-        let dark_tok: ThemeTokens =
-            ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark);
-        let surface: SurfaceColors = dark_tok.get_palette().interaction_colors(
-            InteractionRole::OutlineSurface,
-            false,
-            false,
-            false,
-        );
-        draw_euv_icon(icon_name, bounds, display_list, surface.get_fg());
-    };
-    let icon_canvas_style: Style = style! {
-        Width(Length::Px(GAME_VIEWPORT_FS_ICON_SIZE))
-        Height(Length::Px(GAME_VIEWPORT_FS_ICON_SIZE))
-    };
-    let label: String = if is_exit {
-        GAME_VIEWPORT_EXIT_FS_LABEL.to_string()
-    } else {
-        GAME_VIEWPORT_ENTER_FS_LABEL.to_string()
-    };
-    view! {
-        row {
-            bind_style: btn_style
-            role: A11yRole::Button
-            a11y_label: label
-            on_pointer_enter: on_enter
-            on_pointer_leave: on_leave
-            on_pointer_down: on_down
-            on_pointer_up: on_up
-            on_click: on_toggle
-            canvas {
-                caching: CanvasCaching::RetainedStatic
-                style: icon_canvas_style
-                painter: paint_icon
-            }
-        }
+        EuvFullscreenButton::enter(tokens)
+            .fullscreen_sig(fullscreen_sig)
+            .hide_when_fullscreen(fullscreen_sig)
+            .mount()
     }
 }

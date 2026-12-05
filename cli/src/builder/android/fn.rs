@@ -142,7 +142,7 @@ pub fn render_mode_const_expr(render_mode: RenderArg) -> &'static str {
     }
 }
 
-/// Counts occurrences of dev-only `euv.ai.schema.v1` and `euv.ai.schema.v2` markers in binary bytes.
+/// Counts occurrences of `devtools`-only AI schema and verification protocol markers in binary bytes.
 ///
 /// # Arguments
 ///
@@ -150,12 +150,15 @@ pub fn render_mode_const_expr(render_mode: RenderArg) -> &'static str {
 ///
 /// # Returns
 ///
-/// - `usize` - Total number of matching dev-only AI schema byte sequences.
+/// - `usize` - Total number of matching `devtools`-only byte sequences.
 #[must_use]
 pub fn count_ai_schema_markers(bytes: &[u8]) -> usize {
-    let v1_hits: usize = count_subslice_occurrences(bytes, MOBILE_AI_SCHEMA_V1_MARKER);
-    let v2_hits: usize = count_subslice_occurrences(bytes, MOBILE_AI_SCHEMA_V2_MARKER);
-    v1_hits + v2_hits
+    let mut hits: usize = count_subslice_occurrences(bytes, MOBILE_AI_SCHEMA_V1_MARKER)
+        + count_subslice_occurrences(bytes, MOBILE_AI_SCHEMA_V2_MARKER);
+    for marker in MOBILE_DEVTOOLS_EXTRA_MARKERS.iter() {
+        hits += count_subslice_occurrences(bytes, marker);
+    }
+    hits
 }
 
 /// Counts non-overlapping occurrences of `needle` inside `haystack`.
@@ -1010,6 +1013,7 @@ fn write_android_resources(
     for (density_dir, size_px) in ANDROID_MIPMAP_DENSITIES.iter().copied() {
         let icon_path: PathBuf = res_dir.join(density_dir).join(ANDROID_LAUNCHER_ICON_FILE);
         write_icon_or_fallback(icon_writer, &icon_path, size_px)?;
+        convert_png_file_to_android_legacy_icon(&icon_path, size_px)?;
         let round_path: PathBuf = res_dir
             .join(density_dir)
             .join(ANDROID_LAUNCHER_ROUND_ICON_FILE);

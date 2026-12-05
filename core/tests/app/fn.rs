@@ -4428,3 +4428,31 @@ fn distant_small_dirty_rects_stay_multi_rect_instead_of_giant_merged_bbox() {
     assert_eq!(app.get_last_frame_damage().active_rect_count(), 2);
     assert!(app.get_last_frame_telemetry().get_dirty_area_ratio() < 0.02);
 }
+
+#[test]
+fn retained_layer_restore_never_refocuses_input_node() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.create_view(Style::default());
+    let wrapper: NodeId = tree.create_view(Style::default());
+    let input_id: NodeId = tree.create_input(InputNodeState::default(), Style::default());
+    let button_id: NodeId = tree.create_view(Style::default());
+    tree.append_child(root, wrapper);
+    tree.append_child(wrapper, input_id);
+    tree.append_child(wrapper, button_id);
+    let mut reg: RetainedLayerRegistry = RetainedLayerRegistry::default();
+    tree.get_mut_focus().set_focused(Some(input_id));
+    let _: RetainedScrollLayer = reg.capture_page_state(&mut tree, "/forms", wrapper, 0.0);
+    tree.get_mut_focus().set_focused(None);
+    let restored: Option<RetainedScrollLayer> = reg.restore_page_state(&mut tree, "/forms");
+    assert!(restored.is_some());
+    assert!(
+        tree.get_focus().focused_node().is_none(),
+        "restoring a retained frozen page must never restore focus onto NodeKind::Input"
+    );
+    tree.get_mut_focus().set_focused(Some(button_id));
+    let _: RetainedScrollLayer = reg.capture_page_state(&mut tree, "/forms", wrapper, 0.0);
+    tree.get_mut_focus().set_focused(None);
+    let restored_btn: Option<RetainedScrollLayer> = reg.restore_page_state(&mut tree, "/forms");
+    assert!(restored_btn.is_some());
+    assert_eq!(tree.get_focus().focused_node(), Some(button_id));
+}

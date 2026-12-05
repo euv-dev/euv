@@ -106,3 +106,21 @@ pub struct SvgfDenoiser {
     #[set(skip)]
     pub(crate) pong_variance: Vec<f32>,
 }
+
+/// Disjoint row-range mutable pointer wrapper for parallel variance computation on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+pub(crate) struct VarianceRowMutView {
+    /// Raw base pointer to the pre-allocated output variance buffer.
+    pub(crate) var_ptr: *mut f32,
+}
+
+/// Disjoint row-range mutable pointer wrapper for parallel À-Trous wavelet passes on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+pub(crate) struct SvgfRowMutView {
+    /// Raw base pointer to the destination HDR color buffer.
+    pub(crate) color_ptr: *mut Vec3,
+    /// Raw base pointer to the destination variance buffer.
+    pub(crate) var_ptr: *mut f32,
+}

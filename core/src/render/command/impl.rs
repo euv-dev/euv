@@ -2656,6 +2656,113 @@ impl PaintPass {
         display_list.arena.portal_ancestors_scratch = portal_ancestors;
     }
 
+    /// Returns `true` when `node` is a portal, fixed layer, or absolute overlay backdrop excluded from automatic hover/press tinting.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneNode` - Candidate scene node.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `node` must never receive synthetic hover/press background tinting.
+    #[must_use]
+    pub(crate) fn is_overlay_backdrop_node(node: &SceneNode) -> bool {
+        let style: &Style = node.style_ref();
+        let layout: &LayoutStyle = style.layout_ref();
+        let paint: &PaintStyle = style.paint_ref();
+        if matches!(node.get_kind(), NodeKind::Portal) || layout.get_position() == Position::Fixed {
+            return true;
+        }
+        if layout.get_position() != Position::Absolute || node.hover_paint().is_some() {
+            return false;
+        }
+        let no_border: bool = paint.get_border().get_width() <= 0.0;
+        let no_radius: bool = paint.get_radius().max_radius() <= 0.0;
+        let full_inset_cover: bool = layout.top_offset().is_some()
+            && layout.right_offset().is_some()
+            && layout.bottom_offset().is_some()
+            && layout.left_offset().is_some();
+        let full_percent_cover: bool = layout.get_width() == Length::Percent(100.0)
+            && layout.get_height() == Length::Percent(100.0);
+        if no_border && no_radius && (full_inset_cover || full_percent_cover) {
+            return true;
+        }
+        let has_visible_bg: bool = paint
+            .background_color()
+            .is_some_and(|bg_color: Color| bg_color.get_alpha() > 0)
+            || paint.background_gradient().is_some();
+        let spans_axis: bool = (layout.left_offset().is_some() && layout.right_offset().is_some())
+            || (layout.top_offset().is_some() && layout.bottom_offset().is_some())
+            || layout.get_width() == Length::Percent(100.0)
+            || layout.get_height() == Length::Percent(100.0);
+        !has_visible_bg && no_border && no_radius && spans_axis
+    }
+
+    /// Returns `true` when `node` is an interactive control eligible for automatic hover/press background tinting.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneNode` - Candidate scene node.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `node` may receive automatic hover/press tinting.
+    #[must_use]
+    pub(crate) fn is_auto_hover_tint_eligible(node: &SceneNode) -> bool {
+        if Self::is_overlay_backdrop_node(node) {
+            return false;
+        }
+        let paint: &PaintStyle = node.style_ref().paint_ref();
+        let has_visible_bg: bool = paint
+            .background_color()
+            .is_some_and(|bg_color: Color| bg_color.get_alpha() > 0)
+            || paint.background_gradient().is_some();
+        let is_transparent_media: bool =
+            matches!(node.get_kind(), NodeKind::Canvas(_) | NodeKind::Image(_)) && !has_visible_bg;
+        if is_transparent_media {
+            return false;
+        }
+        paint.get_cursor() == CursorIcon::Pointer
+            || node
+                .get_handlers()
+                .handler_for(&UiEventKind::Click(Point::default()))
+                .is_some()
+    }
+
+    /// Resolves the single innermost interactive non-backdrop node along `start`'s ancestor chain, stopping at portal, fixed, or event-propagation barriers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `Option<NodeId>` - Starting hovered leaf node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Innermost interactive node eligible for automatic hover tinting.
+    #[must_use]
+    pub(crate) fn resolve_hover_tint_target(
+        tree: &SceneTree,
+        start: Option<NodeId>,
+    ) -> Option<NodeId> {
+        let mut cursor: Option<NodeId> = start;
+        while let Some(id) = cursor {
+            let Some(node) = tree.get_node(id) else {
+                break;
+            };
+            if Self::is_auto_hover_tint_eligible(node) {
+                return Some(id);
+            }
+            let style: &Style = node.style_ref();
+            let is_top_layer_barrier: bool = matches!(node.get_kind(), NodeKind::Portal)
+                || style.layout_ref().get_position() == Position::Fixed;
+            if is_top_layer_barrier || style.paint_ref().get_stop_event_propagation() {
+                break;
+            }
+            cursor = node.parent_id();
+        }
+        None
+    }
+
     /// Resolves the single innermost interactive non-scrim node along the active hover chain so nested controls never stack duplicate hover fills.
     ///
     /// # Arguments
@@ -2667,30 +2774,7 @@ impl PaintPass {
     /// - `Option<NodeId>` - Innermost interactive node eligible for hover tinting.
     #[must_use]
     fn resolve_active_hover_target(tree: &SceneTree) -> Option<NodeId> {
-        let mut cursor: Option<NodeId> = tree.get_focus().hovered_node();
-        while let Some(id) = cursor {
-            let Some(node) = tree.get_node(id) else {
-                break;
-            };
-            let style: &Style = node.style_ref();
-            let paint: &PaintStyle = &style.paint;
-            let is_scrim: bool = matches!(node.get_kind(), NodeKind::Portal)
-                || style.layout.get_position() == Position::Fixed;
-            let is_transparent_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas(_))
-                && paint.background_color().is_none();
-            if !is_scrim && !is_transparent_canvas {
-                let is_interactive: bool = paint.get_cursor() == CursorIcon::Pointer
-                    || node
-                        .get_handlers()
-                        .handler_for(&UiEventKind::Click(Point::default()))
-                        .is_some();
-                if is_interactive {
-                    return Some(id);
-                }
-            }
-            cursor = node.parent_id();
-        }
-        None
+        Self::resolve_hover_tint_target(tree, tree.get_focus().hovered_node())
     }
 
     /// Computes subtle shadcn-aligned hover/pressed color tinting for interactive controls.
@@ -2879,28 +2963,15 @@ impl PaintPass {
             && (hover_visual || pressed)
             && paint_owned.is_none()
             && (hovered || node.hover_paint().is_none())
+            && Self::is_auto_hover_tint_eligible(node)
         {
-            let base_paint: &PaintStyle = &style.paint;
-            let is_scrim: bool = matches!(node.get_kind(), NodeKind::Portal)
-                || layout.get_position() == Position::Fixed;
-            let is_transparent_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas(_))
-                && base_paint.background_color().is_none();
-            if !is_scrim && !is_transparent_canvas {
-                let is_interactive: bool = base_paint.get_cursor() == CursorIcon::Pointer
-                    || node
-                        .get_handlers()
-                        .handler_for(&UiEventKind::Click(Point::default()))
-                        .is_some();
-                if is_interactive {
-                    let mut tinted: PaintStyle = *base_paint;
-                    tinted.set_background(Self::interactive_tint(
-                        tinted.background_color(),
-                        hover_visual,
-                        pressed,
-                    ));
-                    paint_owned = Some(tinted);
-                }
-            }
+            let mut tinted: PaintStyle = *style.paint_ref();
+            tinted.set_background(Self::interactive_tint(
+                tinted.background_color(),
+                hover_visual,
+                pressed,
+            ));
+            paint_owned = Some(tinted);
         }
         let paint: &PaintStyle = paint_owned.as_ref().unwrap_or(&style.paint);
         let phys_scale_milli: u32 = Self::quantize_scale_milli(scale);

@@ -605,7 +605,7 @@ fn fast_wheel_scroll_scrollbar_slider_drag_animations_touch_scroll_and_game_keys
     ));
     assert_eq!(state.get_engine3d_camera_mode().get_untracked(), 1);
     assert_ne!(f3d_before.get_frame_hash(), f3d_hood.get_frame_hash());
-    for expected_cam in [2_u8, 3, 0] {
+    for expected_cam in [6_u8, 2, 3, 0] {
         app.dispatch_window_event(WindowEvent::KeyDown(
             wid,
             KeyEvent::new(KeyCode::Character('c'), Modifiers::default(), false),
@@ -3614,7 +3614,6 @@ fn showcase_topbar_palette_dropdown_and_settings_scheme_dropdown_pass_auditor() 
     );
 }
 
-/// Verifies the zero-overhead unified automation control protocol (`GetConfig`, `ApplyConfig`, single-frame `ExecuteBatch`, and `euv://automation/...` URI dispatch) across every supported platform target.
 #[test]
 fn test_all_platforms_unified_automation_control_protocol() {
     let platforms: [PlatformKind; 12] = [
@@ -4824,4 +4823,65 @@ fn all_showcase_routes_have_zero_canvas_graphic_over_text_overlaps_across_viewpo
         "Showcase canvas/blur audit failures:\n{}",
         violations.join("\n")
     );
+}
+
+#[test]
+fn game3d_keyboard_car_city_cameras_time_weather_pause_zero_extra_buttons() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 900, 1.0));
+    let _: bool = state.get_route().set(ROUTE_GAME_3D.to_string());
+    for _ in 0..6_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let tap_key: fn(&mut App, WindowId, char) -> FrameStats =
+        |target_app: &mut App, win_id: WindowId, ch: char| -> FrameStats {
+            target_app.dispatch_window_event(WindowEvent::KeyDown(
+                win_id,
+                KeyEvent::new(KeyCode::Character(ch), Modifiers::default(), false),
+            ));
+            let fs: FrameStats = target_app.step_game_frame(1.0 / 60.0).unwrap();
+            target_app.dispatch_window_event(WindowEvent::KeyUp(
+                win_id,
+                KeyEvent::new(KeyCode::Character(ch), Modifiers::default(), false),
+            ));
+            fs
+        };
+    for expected_car_cam in [1_u8, 6, 2, 3, 0] {
+        let _: FrameStats = tap_key(&mut app, wid, 'c');
+        assert_eq!(
+            state.get_engine3d_camera_mode().get_untracked(),
+            expected_car_cam
+        );
+    }
+    for expected_city_cam in [7_u8, 8, 9, 10, 0] {
+        let _: FrameStats = tap_key(&mut app, wid, 'k');
+        assert_eq!(
+            state.get_engine3d_camera_mode().get_untracked(),
+            expected_city_cam
+        );
+    }
+    for expected_tod in [3_u8, 0, 1, 2] {
+        let _: FrameStats = tap_key(&mut app, wid, 't');
+        assert_eq!(
+            state.get_engine3d_time_preset_idx().get_untracked(),
+            expected_tod
+        );
+    }
+    for expected_weather in [1_u8, 2, 3, 0] {
+        let _: FrameStats = tap_key(&mut app, wid, 'y');
+        assert_eq!(
+            state.get_engine3d_weather_idx().get_untracked(),
+            expected_weather
+        );
+    }
+    let _: FrameStats = tap_key(&mut app, wid, 'p');
+    assert_eq!(state.get_engine3d_drive_state().get_untracked() & 8, 8);
+    let _: FrameStats = tap_key(&mut app, wid, 'p');
+    assert_eq!(state.get_engine3d_drive_state().get_untracked() & 8, 0);
+    assert_eq!(map_web_dom_key("t", "KeyT"), KeyCode::Character('t'));
+    assert_eq!(map_web_dom_key("y", "KeyY"), KeyCode::Character('y'));
+    reset_reactive_runtime();
 }

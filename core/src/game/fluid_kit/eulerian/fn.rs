@@ -927,3 +927,247 @@ pub(crate) fn mac_project_3d(
     scratch.set_cg_p(cg_p);
     scratch.set_cg_ap(cg_ap);
 }
+
+/// Evaluates a 1D Catmull-Rom cubic spline through four uniformly spaced samples `(p0, p1, p2, p3)` at `t in [0, 1]`.
+///
+/// # Arguments
+///
+/// - `f32` - Sample at index `-1`.
+/// - `f32` - Sample at index `0`.
+/// - `f32` - Sample at index `+1`.
+/// - `f32` - Sample at index `+2`.
+/// - `f32` - Fractional interpolation offset in `[0.0, 1.0]`.
+///
+/// # Returns
+///
+/// - `f32` - Smooth C1 cubic interpolated scalar value.
+#[must_use]
+pub(crate) fn mac_catmull_rom_1d(p0: f32, p1: f32, p2: f32, p3: f32, t: f32) -> f32 {
+    let t2: f32 = t * t;
+    let t3: f32 = t2 * t;
+    0.5 * ((2.0 * p1)
+        + (-p0 + p2) * t
+        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+        + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
+}
+
+/// Samples a 2D cell-centered scalar slice using monotone-clamped 4x4 Catmull-Rom bicubic interpolation.
+///
+/// # Arguments
+///
+/// - `&[f32]` - Flat row-major field of size `nx * ny`.
+/// - `usize` - Grid width `nx`.
+/// - `usize` - Grid height `ny`.
+/// - `f32` - Continuous sample X coordinate in cell-center space `[0, nx - 1]`.
+/// - `f32` - Continuous sample Y coordinate in cell-center space `[0, ny - 1]`.
+///
+/// # Returns
+///
+/// - `f32` - Smooth bicubic interpolated value clamped to the central 2x2 neighborhood bounds.
+#[must_use]
+pub(crate) fn mac_sample_bicubic_2d(field: &[f32], nx: usize, ny: usize, fx: f32, fy: f32) -> f32 {
+    let max_x: isize = (nx as isize).saturating_sub(1);
+    let max_y: isize = (ny as isize).saturating_sub(1);
+    let cx: f32 = mac_sanitize_f32(fx, 0.0).clamp(0.0, max_x as f32);
+    let cy: f32 = mac_sanitize_f32(fy, 0.0).clamp(0.0, max_y as f32);
+    let ix: isize = cx.floor() as isize;
+    let iy: isize = cy.floor() as isize;
+    let tx: f32 = cx - (ix as f32);
+    let ty: f32 = cy - (iy as f32);
+    let x0: usize = (ix - 1).clamp(0, max_x) as usize;
+    let x1: usize = ix.clamp(0, max_x) as usize;
+    let x2: usize = (ix + 1).clamp(0, max_x) as usize;
+    let x3: usize = (ix + 2).clamp(0, max_x) as usize;
+    let mut rows: [f32; 4] = [0.0; 4];
+    for (k, slot) in rows.iter_mut().enumerate() {
+        let ry: usize = (iy + (k as isize) - 1).clamp(0, max_y) as usize;
+        let base: usize = ry * nx;
+        *slot = mac_catmull_rom_1d(
+            field[base + x0],
+            field[base + x1],
+            field[base + x2],
+            field[base + x3],
+            tx,
+        );
+    }
+    let cubic: f32 = mac_catmull_rom_1d(rows[0], rows[1], rows[2], rows[3], ty);
+    let y1: usize = iy.clamp(0, max_y) as usize;
+    let y2: usize = (iy + 1).clamp(0, max_y) as usize;
+    let c00: f32 = field[y1 * nx + x1];
+    let c10: f32 = field[y1 * nx + x2];
+    let c01: f32 = field[y2 * nx + x1];
+    let c11: f32 = field[y2 * nx + x2];
+    let lo: f32 = c00.min(c10).min(c01).min(c11);
+    let hi: f32 = c00.max(c10).max(c01).max(c11);
+    cubic.clamp(lo, hi)
+}
+
+/// Samples a smooth bilinearly filtered solid-mask coverage and its local gradient `(cov, gx, gy)` for anti-aliased obstacle rims.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Solid cell mask (`0` = fluid, `1` = solid).
+/// - `usize` - Grid width `nx`.
+/// - `usize` - Grid height `ny`.
+/// - `f32` - Continuous sample X coordinate in cell-center space.
+/// - `f32` - Continuous sample Y coordinate in cell-center space.
+///
+/// # Returns
+///
+/// - `(f32, f32, f32)` - Tuple `(smooth_solid, grad_x, grad_y)`.
+#[must_use]
+pub(crate) fn mac_sample_solid_smooth_2d(
+    solid: &[u8],
+    nx: usize,
+    ny: usize,
+    fx: f32,
+    fy: f32,
+) -> (f32, f32, f32) {
+    let max_x: f32 = (nx.saturating_sub(1)) as f32;
+    let max_y: f32 = (ny.saturating_sub(1)) as f32;
+    let cx: f32 = mac_sanitize_f32(fx, 0.0).clamp(0.0, max_x);
+    let cy: f32 = mac_sanitize_f32(fy, 0.0).clamp(0.0, max_y);
+    let x0: usize = (cx.floor() as usize).min(nx.saturating_sub(1));
+    let y0: usize = (cy.floor() as usize).min(ny.saturating_sub(1));
+    let x1: usize = (x0 + 1).min(nx.saturating_sub(1));
+    let y1: usize = (y0 + 1).min(ny.saturating_sub(1));
+    let tx: f32 = cx - (x0 as f32);
+    let ty: f32 = cy - (y0 as f32);
+    let s00: f32 = if solid[y0 * nx + x0] != 0 { 1.0 } else { 0.0 };
+    let s10: f32 = if solid[y0 * nx + x1] != 0 { 1.0 } else { 0.0 };
+    let s01: f32 = if solid[y1 * nx + x0] != 0 { 1.0 } else { 0.0 };
+    let s11: f32 = if solid[y1 * nx + x1] != 0 { 1.0 } else { 0.0 };
+    let top: f32 = s00 + (s10 - s00) * tx;
+    let bot: f32 = s01 + (s11 - s01) * tx;
+    let val: f32 = top + (bot - top) * ty;
+    let gx: f32 = (s10 - s00) * (1.0 - ty) + (s11 - s01) * ty;
+    let gy: f32 = (s01 - s00) * (1.0 - tx) + (s11 - s10) * tx;
+    (val, gx, gy)
+}
+
+/// Shades a contiguous high-resolution RGBA8 row band `[rows.0..rows.1)` from `grid` via bicubic Catmull-Rom dye/heat and vorticity curl highlights.
+///
+/// # Arguments
+///
+/// - `&MacFluidGrid2D` - Source incompressible 2D MAC fluid grid.
+/// - `(usize, usize)` - Output framebuffer dimensions `(out_w, out_h)`.
+/// - `(usize, usize)` - Contiguous `(y_start, y_end)` row band.
+/// - `&mut [u8]` - Disjoint destination RGBA8 slice sized `(y_end - y_start) * out_w * 4`.
+pub(crate) fn mac_shade_scaled_row_band(
+    grid: &MacFluidGrid2D,
+    out_dims: (usize, usize),
+    rows: (usize, usize),
+    out_rgba: &mut [u8],
+) {
+    let (out_w, out_h): (usize, usize) = out_dims;
+    let (y_start, y_end): (usize, usize) = rows;
+    let nx: usize = grid.get_nx();
+    let ny: usize = grid.get_ny();
+    let dye: &[f32] = grid.get_dye();
+    let temp: &[f32] = grid.get_temperature();
+    let solid: &[u8] = grid.get_solid();
+    let u_vel: &[f32] = grid.get_u();
+    let v_vel: &[f32] = grid.get_v();
+    let ambient: f32 = grid.get_config().get_ambient_temperature();
+    let dims: MacDims2D = MacDims2D::new(nx, ny, grid.get_config().get_cell_size_m());
+    let inv_w: f32 = 1.0 / (out_w.max(1) as f32);
+    let inv_h: f32 = 1.0 / (out_h.max(1) as f32);
+    let nx_f: f32 = nx as f32;
+    let ny_f: f32 = ny as f32;
+    let grid_step_px: f32 = ((out_w as f32) / 10.0).max(32.0);
+    for py in y_start..y_end {
+        let local_row: usize = (py - y_start) * out_w;
+        let v_norm: f32 = ((py as f32) + 0.5) * inv_h;
+        let gy: f32 = v_norm * ny_f;
+        let fy: f32 = gy - 0.5;
+        let gy_grid_dist: f32 =
+            ((py as f32) % grid_step_px).min(grid_step_px - ((py as f32) % grid_step_px));
+        let h_line: f32 = (1.0 - gy_grid_dist).clamp(0.0, 1.0);
+        for px in 0..out_w {
+            let u_norm: f32 = ((px as f32) + 0.5) * inv_w;
+            let gx: f32 = u_norm * nx_f;
+            let fx: f32 = gx - 0.5;
+            let d_raw: f32 = mac_sample_bicubic_2d(dye, nx, ny, fx, fy).max(0.0);
+            let t_raw: f32 = mac_sample_bicubic_2d(temp, nx, ny, fx, fy) - ambient;
+            let vel_c: Vec2 = mac_sample_vel_2d(dims, u_vel, v_vel, gx, gy);
+            let vel_px: Vec2 = mac_sample_vel_2d(dims, u_vel, v_vel, gx + 0.5, gy);
+            let vel_mx: Vec2 = mac_sample_vel_2d(dims, u_vel, v_vel, gx - 0.5, gy);
+            let vel_py: Vec2 = mac_sample_vel_2d(dims, u_vel, v_vel, gx, gy + 0.5);
+            let vel_my: Vec2 = mac_sample_vel_2d(dims, u_vel, v_vel, gx, gy - 0.5);
+            let curl: f32 =
+                ((vel_px.get_y() - vel_mx.get_y()) - (vel_py.get_x() - vel_my.get_x())).abs();
+            let speed: f32 = (vel_c.get_x() * vel_c.get_x() + vel_c.get_y() * vel_c.get_y()).sqrt();
+            let d_curve: f32 = (1.0 - (-d_raw * 1.15).exp()).clamp(0.0, 1.0);
+            let h_curve: f32 = (t_raw * 0.14).clamp(0.0, 1.0);
+            let curl_glow: f32 = (curl * 0.045).clamp(0.0, 1.0) * (0.25 + 0.75 * d_curve);
+            let speed_sheen: f32 = (speed * 0.025).clamp(0.0, 0.55) * (0.18 + 0.82 * d_curve);
+            let gx_grid_dist: f32 =
+                ((px as f32) % grid_step_px).min(grid_step_px - ((px as f32) % grid_step_px));
+            let grid_line: f32 = h_line.max((1.0 - gx_grid_dist).clamp(0.0, 1.0)) * 0.018;
+            let rad_sq: f32 = (u_norm - 0.5) * (u_norm - 0.5) + (v_norm - 0.5) * (v_norm - 0.5);
+            let radial_glow: f32 = (-rad_sq * 2.2).exp();
+            let bg_r: f32 = 0.022 + 0.036 * u_norm + 0.028 * radial_glow + grid_line * 0.55;
+            let bg_g: f32 = 0.038 + 0.044 * (1.0 - v_norm) + 0.048 * radial_glow + grid_line * 0.78;
+            let bg_b: f32 = 0.082 + 0.078 * (1.0 - u_norm * 0.5) + 0.095 * radial_glow + grid_line;
+            let cool_r: f32 = 0.05 * d_curve;
+            let cool_g: f32 = 0.68 * d_curve;
+            let cool_b: f32 = 0.96 * d_curve;
+            let warm_w: f32 = h_curve * (0.35 + 0.65 * d_curve);
+            let mut r: f32 = bg_r * (1.0 - d_curve * 0.82)
+                + cool_r * (1.0 - warm_w * 0.65)
+                + warm_w * 0.98
+                + curl_glow * 0.52
+                + speed_sheen * 0.24;
+            let mut g: f32 = bg_g * (1.0 - d_curve * 0.82)
+                + cool_g * (1.0 - warm_w * 0.42)
+                + warm_w * 0.46
+                + curl_glow * 0.20
+                + speed_sheen * 0.36;
+            let mut b: f32 = bg_b * (1.0 - d_curve * 0.82)
+                + cool_b * (1.0 - warm_w * 0.78)
+                + warm_w * 0.14
+                + curl_glow * 0.82
+                + speed_sheen * 0.48;
+            let core_hot: f32 = (d_curve * h_curve).powi(2);
+            r += core_hot * 0.42;
+            g += core_hot * 0.38;
+            b += core_hot * 0.24;
+            let (solid_val, s_gx, s_gy): (f32, f32, f32) =
+                mac_sample_solid_smooth_2d(solid, nx, ny, fx, fy);
+            if solid_val > 0.02 {
+                let halo: f32 = ((solid_val - 0.02) / 0.32).clamp(0.0, 1.0);
+                let obs_t: f32 = ((solid_val - 0.32) / 0.28).clamp(0.0, 1.0);
+                let obs_cov: f32 = obs_t * obs_t * (3.0 - 2.0 * obs_t);
+                let shadow_mul: f32 = 1.0 - halo * 0.38 * (1.0 - obs_cov);
+                r *= shadow_mul;
+                g *= shadow_mul;
+                b *= shadow_mul;
+                if obs_cov > 1e-4 {
+                    let g_len: f32 = (s_gx * s_gx + s_gy * s_gy).sqrt();
+                    let (nx_s, ny_s): (f32, f32) = if g_len > 1e-4 {
+                        (-s_gx / g_len, -s_gy / g_len)
+                    } else {
+                        (0.0, -1.0)
+                    };
+                    let bevel: f32 = (nx_s * -0.58 + ny_s * -0.76).clamp(-1.0, 1.0);
+                    let rim: f32 = (1.0 - (obs_cov - 0.5).abs() * 2.0).clamp(0.0, 1.0);
+                    let shade: f32 = (0.24 + 0.14 * bevel + 0.22 * rim).clamp(0.08, 0.75);
+                    let obs_r: f32 = shade * 0.88;
+                    let obs_g: f32 = shade * 0.96;
+                    let obs_b: f32 = shade * 1.12;
+                    r = r * (1.0 - obs_cov) + obs_r * obs_cov;
+                    g = g * (1.0 - obs_cov) + obs_g * obs_cov;
+                    b = b * (1.0 - obs_cov) + obs_b * obs_cov;
+                }
+            }
+            let r_tm: f32 = (r / (1.0 + r * 0.45)).clamp(0.0, 1.0).powf(0.88);
+            let g_tm: f32 = (g / (1.0 + g * 0.45)).clamp(0.0, 1.0).powf(0.88);
+            let b_tm: f32 = (b / (1.0 + b * 0.45)).clamp(0.0, 1.0).powf(0.88);
+            let base: usize = (local_row + px) * 4;
+            out_rgba[base] = (r_tm * 255.0).round() as u8;
+            out_rgba[base + 1] = (g_tm * 255.0).round() as u8;
+            out_rgba[base + 2] = (b_tm * 255.0).round() as u8;
+            out_rgba[base + 3] = 255;
+        }
+    }
+}

@@ -1,0 +1,256 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://euv.dev/schemas/observability/verify-protocol-v1.schema.json",
+  "title": "EuvVerifyProtocol v1 Machine-Verifiable QA Report",
+  "description": "Strict deterministic schema for euv-verify-protocol/v1 reports enforcing MeasuredValue<T> truthfulness, zero fake zeros, all 4 verification suites, and structured failure diagnostics.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "commit_sha",
+    "platform",
+    "execution_mode",
+    "suite_filter",
+    "timestamp_utc",
+    "elapsed_ms",
+    "verdict",
+    "suites",
+    "failures"
+  ],
+  "$defs": {
+    "measuredU64": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "value"],
+          "properties": {
+            "status": { "const": "measured" },
+            "value": { "type": "integer", "minimum": 0 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "reason"],
+          "properties": {
+            "status": { "const": "unobservable" },
+            "reason": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "measuredF64": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "value"],
+          "properties": {
+            "status": { "const": "measured" },
+            "value": { "type": "number" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "reason"],
+          "properties": {
+            "status": { "const": "unobservable" },
+            "reason": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "suiteStatus": {
+      "type": "string",
+      "enum": ["pass", "fail", "skipped"]
+    },
+    "verifyFailure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "suite",
+        "rule_id",
+        "severity",
+        "expected",
+        "actual",
+        "route",
+        "diagnostic_artifact"
+      ],
+      "properties": {
+        "suite": {
+          "type": "string",
+          "enum": [
+            "ui_consistency",
+            "interaction_logic",
+            "perf_non_regression",
+            "visual_quality"
+          ]
+        },
+        "rule_id": { "type": "string", "minLength": 1 },
+        "severity": { "type": "string", "enum": ["error", "warning"] },
+        "expected": { "type": "string", "minLength": 1 },
+        "actual": { "type": "string", "minLength": 1 },
+        "route": { "type": "string", "minLength": 1 },
+        "diagnostic_artifact": { "type": ["string", "null"] }
+      }
+    }
+  },
+  "properties": {
+    "schema_version": { "const": "euv-verify-protocol/v1" },
+    "commit_sha": { "type": "string", "minLength": 1 },
+    "platform": { "type": "string", "minLength": 1 },
+    "execution_mode": {
+      "type": "string",
+      "enum": ["headless_cpu", "live_bridge"]
+    },
+    "suite_filter": {
+      "type": "string",
+      "enum": ["all", "ui", "interaction", "perf", "visual", "3d"]
+    },
+    "timestamp_utc": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 20
+    },
+    "elapsed_ms": { "type": "integer", "minimum": 0 },
+    "verdict": { "type": "string", "enum": ["pass", "fail"] },
+    "suites": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ui_consistency",
+        "interaction_logic",
+        "perf_non_regression",
+        "visual_quality"
+      ],
+      "properties": {
+        "ui_consistency": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "elapsed_ms",
+            "anomaly_error_count",
+            "anomaly_warning_count",
+            "overlap_count",
+            "clipping_overflow_count",
+            "blur_zorder_violation_count",
+            "theme_pairs_checked",
+            "min_wcag_contrast_ratio",
+            "single_fullscreen_button_violations"
+          ],
+          "properties": {
+            "status": { "$ref": "#/$defs/suiteStatus" },
+            "elapsed_ms": { "type": "integer", "minimum": 0 },
+            "anomaly_error_count": { "$ref": "#/$defs/measuredU64" },
+            "anomaly_warning_count": { "$ref": "#/$defs/measuredU64" },
+            "overlap_count": { "$ref": "#/$defs/measuredU64" },
+            "clipping_overflow_count": { "$ref": "#/$defs/measuredU64" },
+            "blur_zorder_violation_count": { "$ref": "#/$defs/measuredU64" },
+            "theme_pairs_checked": { "$ref": "#/$defs/measuredU64" },
+            "min_wcag_contrast_ratio": { "$ref": "#/$defs/measuredF64" },
+            "single_fullscreen_button_violations": {
+              "$ref": "#/$defs/measuredU64"
+            }
+          }
+        },
+        "interaction_logic": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "elapsed_ms",
+            "hover_invariance_violations",
+            "route_pre_reveal_violations",
+            "smooth_scroll_continuity_violations",
+            "scrollbar_grab_max_jump_px",
+            "webview_frame0_native_dispatches",
+            "portal_pointer_move_max_rgb_drift",
+            "boost_3d_dropout_count",
+            "npc_3d_deadlock_count"
+          ],
+          "properties": {
+            "status": { "$ref": "#/$defs/suiteStatus" },
+            "elapsed_ms": { "type": "integer", "minimum": 0 },
+            "hover_invariance_violations": { "$ref": "#/$defs/measuredU64" },
+            "route_pre_reveal_violations": { "$ref": "#/$defs/measuredU64" },
+            "smooth_scroll_continuity_violations": {
+              "$ref": "#/$defs/measuredU64"
+            },
+            "scrollbar_grab_max_jump_px": { "$ref": "#/$defs/measuredF64" },
+            "webview_frame0_native_dispatches": {
+              "$ref": "#/$defs/measuredU64"
+            },
+            "portal_pointer_move_max_rgb_drift": {
+              "$ref": "#/$defs/measuredF64"
+            },
+            "boost_3d_dropout_count": { "$ref": "#/$defs/measuredU64" },
+            "npc_3d_deadlock_count": { "$ref": "#/$defs/measuredU64" }
+          }
+        },
+        "perf_non_regression": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "elapsed_ms",
+            "frame_latency_p50_ms",
+            "frame_latency_p95_ms",
+            "frame_latency_p99_ms",
+            "cold_ttff_ms",
+            "steady_state_alloc_count",
+            "idle_live_fps",
+            "idle_present_fps",
+            "idle_redraw_count",
+            "idle_cpu_percent"
+          ],
+          "properties": {
+            "status": { "$ref": "#/$defs/suiteStatus" },
+            "elapsed_ms": { "type": "integer", "minimum": 0 },
+            "frame_latency_p50_ms": { "$ref": "#/$defs/measuredF64" },
+            "frame_latency_p95_ms": { "$ref": "#/$defs/measuredF64" },
+            "frame_latency_p99_ms": { "$ref": "#/$defs/measuredF64" },
+            "cold_ttff_ms": { "$ref": "#/$defs/measuredF64" },
+            "steady_state_alloc_count": { "$ref": "#/$defs/measuredU64" },
+            "idle_live_fps": { "$ref": "#/$defs/measuredF64" },
+            "idle_present_fps": { "$ref": "#/$defs/measuredF64" },
+            "idle_redraw_count": { "$ref": "#/$defs/measuredU64" },
+            "idle_cpu_percent": { "$ref": "#/$defs/measuredF64" }
+          }
+        },
+        "visual_quality": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "elapsed_ms",
+            "hidpi_sharpness_score",
+            "wcag_contrast_floor",
+            "temporal_3d_flicker_variance",
+            "reference_ssim",
+            "reference_psnr_db",
+            "gpu_validation_errors",
+            "console_errors"
+          ],
+          "properties": {
+            "status": { "$ref": "#/$defs/suiteStatus" },
+            "elapsed_ms": { "type": "integer", "minimum": 0 },
+            "hidpi_sharpness_score": { "$ref": "#/$defs/measuredF64" },
+            "wcag_contrast_floor": { "$ref": "#/$defs/measuredF64" },
+            "temporal_3d_flicker_variance": { "$ref": "#/$defs/measuredF64" },
+            "reference_ssim": { "$ref": "#/$defs/measuredF64" },
+            "reference_psnr_db": { "$ref": "#/$defs/measuredF64" },
+            "gpu_validation_errors": { "$ref": "#/$defs/measuredU64" },
+            "console_errors": { "$ref": "#/$defs/measuredU64" }
+          }
+        }
+      }
+    },
+    "failures": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/verifyFailure" }
+    }
+  }
+}

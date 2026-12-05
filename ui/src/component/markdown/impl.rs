@@ -355,7 +355,6 @@ impl EuvCodeBlock {
             Option<&MarkdownStrCallback>,
         ) = extra;
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let live_p: ThemePalette = live_tok.get_palette();
         let live_g: ThemeGeometry = live_tok.get_geometry();
         let live_eva: CodeThemePalette = CodeThemePalette::resolve(live_tok.get_mode());
         let (modal_body_row, modal_code_col): (NodeId, NodeId) = mount_code_split_body(
@@ -426,15 +425,13 @@ impl EuvCodeBlock {
                 );
             }
         };
-        let paint_close_icon = move |bounds: Rect, draw_commands: &mut DisplayList| {
-            let cur_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-            let close_fg: Color = cur_p.surface(SurfaceRole::Secondary).get_fg();
-            draw_euv_icon(EuvIconName::Minimize, bounds, draw_commands, close_fg);
-        };
         let on_close_btn = move |_: &UiEvent| {
             let _: bool = fs_open.set_if_changed(false);
         };
-        let close_surface: SurfaceColors = live_p.surface(SurfaceRole::Secondary);
+        let close_fs_btn: NodeId = EuvFullscreenButton::exit(tokens)
+            .a11y_label(CODE_BUTTON_CLOSE)
+            .on_click(on_close_btn)
+            .mount();
         let modal_ctrl_h: f32 = live_g.get_control_sm();
         let m_title: &str = modal_filename.unwrap_or(live_eva.get_theme_name());
         let m_lang: &str = modal_lang;
@@ -559,17 +556,6 @@ impl EuvCodeBlock {
             Width(Length::Px(14.0))
             Height(Length::Px(14.0))
         };
-        let row_fourteenth_style: Style = style! {
-            Width(Length::Px(modal_ctrl_h))
-            Height(Length::Px(modal_ctrl_h))
-            JustifyContent::Center
-            AlignItems::Center
-            Radius(live_g.get_radius_sm())
-            Overflow::Hidden
-            CursorIcon::Pointer
-            Background(close_surface.get_bg())
-            Border::new(1.0, close_surface.get_border())
-        };
         let view_seventh_style: Style = style! {
             Width(Length::Percent(100.0))
             Height(Length::Px(1.0))
@@ -642,16 +628,7 @@ impl EuvCodeBlock {
                                 painter: paint_modal_copy_icon
                             }
                         }
-                        row {
-                            style: row_fourteenth_style
-                            role: A11yRole::Button
-                            a11y_label: CODE_BUTTON_CLOSE.to_string()
-                            on_click: on_close_btn
-                            canvas {
-                                style: canvas_secondary_style
-                                painter: paint_close_icon
-                            }
-                        }
+                        { close_fs_btn }
                     }
                 }
                 view {
@@ -942,21 +919,11 @@ impl EuvCodeBlock {
             .set_background(Some(eva_bg))
             .set_border(eva_border)
             .set_cursor(CursorIcon::Pointer);
-        let fs_btn: NodeId = tree.create_view(icon_btn_st);
         let mut icon_st: Style = Style::default();
         icon_st
             .get_mut_layout()
             .set_width(Length::Px(13.0))
             .set_height(Length::Px(13.0));
-        let paint_fs_icon: CanvasDrawCallback = Rc::new(RefCell::new(
-            move |bounds: Rect, display_list: &mut DisplayList| {
-                let live_eva: CodeThemePalette =
-                    CodeThemePalette::resolve(live_tokens_untracked(base_tokens).get_mode());
-                draw_code_fullscreen_icon(bounds, display_list, live_eva.get_function());
-            },
-        ));
-        let fs_icon: NodeId = tree.create_canvas(icon_st, paint_fs_icon);
-        tree.append_child(fs_btn, fs_icon);
         let copy_btn: NodeId = tree.create_view(icon_btn_st);
         let copied_for_icon: Rc<Cell<bool>> = Rc::clone(&copied_cell);
         let paint_copy_icon: CanvasDrawCallback = Rc::new(RefCell::new(
@@ -982,7 +949,6 @@ impl EuvCodeBlock {
         ));
         let copy_txt_node: NodeId = tree.create_canvas(icon_st, paint_copy_icon);
         tree.append_child(copy_btn, copy_txt_node);
-        tree.append_children(right_row, &[lang_badge, fs_btn, copy_btn]);
         tree.append_children(header_row, &[left_row, right_row]);
         let mut div_st: Style = Style::default();
         div_st
@@ -1303,15 +1269,11 @@ impl EuvCodeBlock {
                 (),
             );
         }));
-        if let Some(node) = tree.get_node_mut(fs_btn) {
-            node.get_mut_handlers()
-                .set_on_click(Some(on_open_fs_handler));
-            node.get_mut_interaction().set_focusable(true);
-            *node.get_mut_a11y() = Some(A11yProps::new(
-                A11yRole::Button,
-                CODE_BUTTON_FULLSCREEN.to_string(),
-            ));
-        }
+        let fs_btn: NodeId = EuvFullscreenButton::enter(base_tokens)
+            .a11y_label(CODE_BUTTON_FULLSCREEN)
+            .on_click_handler(on_open_fs_handler)
+            .mount_in_tree(tree, ctx.get_scene().clone());
+        tree.append_children(right_row, &[lang_badge, fs_btn, copy_btn]);
         tree.append_children(root, &[header_row, div_node, scroll_node, fs_portal]);
         root
     }
@@ -4453,7 +4415,6 @@ impl EuvMarkdownTable {
         let (text_select, fs_open): (Option<TextSelectMode>, Signal<bool>) = opts;
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
-        let live_g: ThemeGeometry = live_tok.get_geometry();
         let live_eva: CodeThemePalette = CodeThemePalette::resolve(live_tok.get_mode());
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
@@ -4481,12 +4442,10 @@ impl EuvMarkdownTable {
         let on_close_click = move |_: &UiEvent| {
             let _: bool = fs_open.set_if_changed(false);
         };
-        let paint_close_icon = move |bounds: Rect, display_list: &mut DisplayList| {
-            let cur_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-            let close_fg: Color = cur_p.surface(SurfaceRole::Card).get_fg();
-            draw_euv_icon(EuvIconName::Close, bounds, display_list, close_fg);
-        };
-        let close_btn_sz: f32 = live_g.get_control_sm();
+        let close_fs_btn: NodeId = EuvFullscreenButton::exit(tokens)
+            .a11y_label(CODE_BUTTON_CLOSE)
+            .on_click(on_close_click)
+            .mount();
         let mut top_bar_node: NodeId = NodeId::default();
         let mut body_scroll_node: NodeId = NodeId::default();
         let column_quaternary_style: Style = style! {
@@ -4519,22 +4478,6 @@ impl EuvMarkdownTable {
             TextColor(live_p.get_foreground())
             TextOverflow::Ellipsis
         };
-        let row_fifth_style: Style = style! {
-            Width(Length::Px(close_btn_sz))
-            Height(Length::Px(close_btn_sz))
-            FlexShrink(0.0)
-            JustifyContent::Center
-            AlignItems::Center
-            Background(live_p.get_card())
-            Border::new(live_g.get_border_width(), live_p.get_border())
-            Radius(live_g.get_radius_sm())
-            Overflow::Hidden
-            CursorIcon::Pointer
-        };
-        let canvas_style: Style = style! {
-            Width(Length::Px(14.0))
-            Height(Length::Px(14.0))
-        };
         let view_tertiary_style: Style = style! {
             Width(Length::Percent(100.0))
             Height(Length::Px(1.0))
@@ -4565,16 +4508,7 @@ impl EuvMarkdownTable {
                         style: text_tertiary_style
                         { summary_text }
                     }
-                    row {
-                        style: row_fifth_style
-                        role: A11yRole::Button
-                        a11y_label: CODE_BUTTON_CLOSE.to_string()
-                        on_click: on_close_click
-                        canvas {
-                            style: canvas_style
-                            painter: paint_close_icon
-                        }
-                    }
+                    { close_fs_btn }
                 }
                 view {
                     style: view_tertiary_style
@@ -4644,7 +4578,6 @@ impl EuvMarkdownTable {
         let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
         let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
-        let ctrl_sm: f32 = geometry.get_control_sm();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let Self {
             headers,
@@ -4663,7 +4596,6 @@ impl EuvMarkdownTable {
             rows.len()
         );
         let radius_md: CornerRadius = CornerRadius::all(geometry.get_radius_md().max(0.0));
-        let radius_sm: CornerRadius = CornerRadius::all(geometry.get_radius_sm().max(0.0));
         let mut root_st: Style = Style::default();
         root_st
             .get_mut_layout()
@@ -4706,38 +4638,6 @@ impl EuvMarkdownTable {
             .set_color(palette.get_muted_foreground())
             .set_overflow(TextOverflow::Ellipsis);
         let title_node: NodeId = tree.create_text(summary_text, title_st);
-        let mut fs_btn_st: Style = Style::default();
-        fs_btn_st
-            .get_mut_layout()
-            .set_flex_direction(FlexDirection::Row)
-            .set_width(Length::Px(ctrl_sm))
-            .set_height(Length::Px(ctrl_sm))
-            .set_flex_shrink(0.0)
-            .set_justify_content(JustifyContent::Center)
-            .set_align_items(AlignItems::Center)
-            .set_overflow(Overflow::Hidden);
-        fs_btn_st
-            .get_mut_paint()
-            .set_background(Some(palette.get_card()))
-            .set_border(Border::new(1.0, palette.get_border()))
-            .set_radius(radius_sm)
-            .set_cursor(CursorIcon::Pointer);
-        let fs_btn: NodeId = tree.create_view(fs_btn_st);
-        let mut icon_st: Style = Style::default();
-        icon_st
-            .get_mut_layout()
-            .set_width(Length::Px(13.0))
-            .set_height(Length::Px(13.0));
-        let paint_fs_icon: CanvasDrawCallback = Rc::new(RefCell::new(
-            move |bounds: Rect, display_list: &mut DisplayList| {
-                let cur_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
-                let fg: Color = cur_p.surface(SurfaceRole::Card).get_fg();
-                draw_euv_icon(EuvIconName::Maximize, bounds, display_list, fg);
-            },
-        ));
-        let fs_icon: NodeId = tree.create_canvas(icon_st, paint_fs_icon);
-        tree.append_child(fs_btn, fs_icon);
-        tree.append_children(toolbar_row, &[title_node, fs_btn]);
         let mut div_st: Style = Style::default();
         div_st
             .get_mut_layout()
@@ -4998,14 +4898,11 @@ impl EuvMarkdownTable {
                 (),
             );
         }));
-        if let Some(node) = tree.get_node_mut(fs_btn) {
-            node.get_mut_handlers().set_on_click(Some(on_open_fs));
-            node.get_mut_interaction().set_focusable(true);
-            *node.get_mut_a11y() = Some(A11yProps::new(
-                A11yRole::Button,
-                CODE_BUTTON_FULLSCREEN.to_string(),
-            ));
-        }
+        let fs_btn: NodeId = EuvFullscreenButton::enter(base_tokens)
+            .a11y_label(CODE_BUTTON_FULLSCREEN)
+            .on_click_handler(on_open_fs)
+            .mount_in_tree(tree, ctx.get_scene().clone());
+        tree.append_children(toolbar_row, &[title_node, fs_btn]);
         tree.append_children(root, &[toolbar_row, div_node, scroll_id, fs_portal]);
         root
     }

@@ -199,3 +199,11 @@ pub(crate) struct MacDims3D {
     #[get(type(copy))]
     pub(crate) dx: f32,
 }
+
+/// Disjoint row-range mutable pointer wrapper for parallel bicubic MAC dye rasterization on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+pub(crate) struct MacRgbaMutView {
+    /// Base raw pointer to destination RGBA8 bytes.
+    pub(crate) ptr: *mut u8,
+}

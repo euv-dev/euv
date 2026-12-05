@@ -4,16 +4,54 @@ pub enum CameraMode3D {
     /// Dynamic third-person chase camera trailing behind the player vehicle.
     #[default]
     Chase,
-    /// Low hood/cockpit driving perspective mounted over the front axle.
+    /// Close low bumper and hood racing perspective mounted over the front axle.
     Hood,
-    /// Continuous 360-degree orbital turntable camera around the active subject.
+    /// Continuous 360-degree cinematic side orbital camera around the active vehicle.
     Orbit,
-    /// High-altitude aerial overview camera for open-world navigation.
+    /// High-altitude overhead helicopter tracking camera above the player vehicle.
     Aerial,
     /// Unrestricted 6-DOF free-fly camera controlled directly by user input.
     FreeFly,
     /// Smooth cinematic dolly camera gliding along a sinusoidal showcase arc.
     CinematicDolly,
+    /// First-person driver cockpit camera mounted over the steering column looking through the windshield.
+    Cockpit,
+    /// Elevated wide city skyline panorama overlooking the downtown towers and coastal bay.
+    CitySkylinePanorama,
+    /// Scenic riverfront and waterfront bridge overlook framing the shoreline promenade and traffic.
+    CityRiverfrontBridge,
+    /// Street-level downtown boulevard intersection angle watching supercars and traffic pass by.
+    CityDowntownIntersection,
+    /// Sweeping high-altitude aerial drone orbit circling the entire coastal metropolis.
+    CityAerialDroneOrbit,
+}
+
+/// Selectable physical time-of-day lighting presets cycled via the `T` shortcut in `World3D`.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum TimeOfDayPreset3D {
+    /// Low warm eastern sunrise sun with rose-gold horizon and soft morning shadows.
+    MorningSunrise,
+    /// High brilliant midday sun with vivid azure sky and crisp overhead lighting.
+    BrightNoon,
+    /// Rich amber-coral golden sunset over Vice Boulevard with warm specular highlights.
+    #[default]
+    GoldenSunset,
+    /// Deep neon midnight with silvery moonlight, boosted streetlamps, and blazing car headlights.
+    NeonMidnight,
+}
+
+/// Selectable dynamic atmospheric weather presets cycled via the `Y` shortcut in `World3D`.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum WeatherPreset3D {
+    /// Crisp clear sky with minimal atmospheric haze and dry asphalt grip appearance.
+    #[default]
+    ClearSunny,
+    /// Soft diffused cloud-filtered sunlight with subtle warm-cool horizon haze.
+    PartlyCloudy,
+    /// Dense atmospheric mist reducing visibility distance with damp road sheen.
+    MistyFog,
+    /// Overcast storm sky with wet specular asphalt, diagonal wind-driven rain streaks, and tire spray.
+    Rainstorm,
 }
 
 /// Selectable sculpted hero supercar bodywork and livery archetype for `World3D`.

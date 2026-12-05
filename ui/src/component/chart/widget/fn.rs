@@ -101,7 +101,6 @@ pub fn draw_chart_toolbox_icon(
     let oy: f32 = bounds.get_y() + (height_val - side) * 0.5;
     let tex_u: f32 = side / 24.0;
     let stroke_width: f32 = (side * 0.095).clamp(1.3, 2.0);
-    let arm_r: f32 = (stroke_width * 0.45).max(0.5);
     match icon {
         ChartToolboxIcon::Restore => {
             let ring_rect: Rect = Rect::new(
@@ -212,119 +211,15 @@ pub fn draw_chart_toolbox_icon(
             );
         }
         ChartToolboxIcon::Fullscreen => {
-            let tr_x1: f32 = ox + 19.8 * tex_u;
-            let tr_y0: f32 = oy + 4.2 * tex_u;
-            let arm_len: f32 = 5.8 * tex_u;
-            tb_icon_bar(
-                display_list,
-                Rect::new(tr_x1 - arm_len, tr_y0, arm_len, stroke_width),
-                arm_r,
-                color,
-            );
-            tb_icon_bar(
-                display_list,
-                Rect::new(
-                    tr_x1 - stroke_width,
-                    tr_y0 + stroke_width * 0.5,
-                    stroke_width,
-                    (arm_len - stroke_width * 0.5).max(1.0),
-                ),
-                arm_r,
-                color,
-            );
-            tb_icon_line(
-                display_list,
-                tb_icon_pt(ox, oy, tex_u, 13.8, 10.2),
-                tb_icon_pt(ox, oy, tex_u, 18.5, 5.5),
-                color,
-                stroke_width,
-            );
-            let bl_x0: f32 = ox + 4.2 * tex_u;
-            let bl_y1: f32 = oy + 19.8 * tex_u;
-            tb_icon_bar(
-                display_list,
-                Rect::new(bl_x0, bl_y1 - stroke_width, arm_len, stroke_width),
-                arm_r,
-                color,
-            );
-            tb_icon_bar(
-                display_list,
-                Rect::new(
-                    bl_x0,
-                    bl_y1 - arm_len,
-                    stroke_width,
-                    (arm_len - stroke_width * 0.5).max(1.0),
-                ),
-                arm_r,
-                color,
-            );
-            tb_icon_line(
-                display_list,
-                tb_icon_pt(ox, oy, tex_u, 10.2, 13.8),
-                tb_icon_pt(ox, oy, tex_u, 5.5, 18.5),
-                color,
-                stroke_width,
-            );
+            draw_fullscreen_expand_icon(bounds, display_list, color);
         }
         ChartToolboxIcon::ExitFullscreen => {
-            let arm_len: f32 = 5.6 * tex_u;
-            let tr_cx: f32 = ox + 14.0 * tex_u;
-            let tr_cy: f32 = oy + 10.0 * tex_u;
-            tb_icon_bar(
-                display_list,
-                Rect::new(tr_cx, tr_cy - arm_len, stroke_width, arm_len),
-                arm_r,
-                color,
-            );
-            tb_icon_bar(
-                display_list,
-                Rect::new(
-                    tr_cx + stroke_width * 0.5,
-                    tr_cy - stroke_width,
-                    (arm_len - stroke_width * 0.5).max(1.0),
-                    stroke_width,
-                ),
-                arm_r,
-                color,
-            );
-            tb_icon_line(
-                display_list,
-                tb_icon_pt(ox, oy, tex_u, 19.5, 4.5),
-                tb_icon_pt(ox, oy, tex_u, 15.2, 8.8),
-                color,
-                stroke_width,
-            );
-            let bl_cx: f32 = ox + 10.0 * tex_u;
-            let bl_cy: f32 = oy + 14.0 * tex_u;
-            tb_icon_bar(
-                display_list,
-                Rect::new(bl_cx - arm_len, bl_cy, arm_len, stroke_width),
-                arm_r,
-                color,
-            );
-            tb_icon_bar(
-                display_list,
-                Rect::new(
-                    bl_cx - stroke_width,
-                    bl_cy + stroke_width * 0.5,
-                    stroke_width,
-                    (arm_len - stroke_width * 0.5).max(1.0),
-                ),
-                arm_r,
-                color,
-            );
-            tb_icon_line(
-                display_list,
-                tb_icon_pt(ox, oy, tex_u, 4.5, 19.5),
-                tb_icon_pt(ox, oy, tex_u, 8.8, 15.2),
-                color,
-                stroke_width,
-            );
+            draw_fullscreen_collapse_icon(bounds, display_list, color);
         }
     }
 }
 
-/// Builds a compact square native vector icon-only toolbox button for `EuvEChart`.
+/// Builds a compact square native vector icon-only toolbox button for `EuvEChart` matching `EuvFullscreenButton`.
 ///
 /// # Arguments
 ///
@@ -346,31 +241,33 @@ where
     CallbackFn: FnMut(&UiEvent) + 'static,
 {
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
-    let palette: ThemePalette = init_tok.get_palette();
-    let geometry: ThemeGeometry = init_tok.get_geometry();
-    let btn_sz: f32 = geometry.get_control_sm();
+    let hovered_sig: Signal<bool> = Signal::new(false);
+    let pressed_sig: Signal<bool> = Signal::new(false);
+    let on_enter = move |_: &UiEvent| {
+        let _: bool = hovered_sig.set_if_changed(true);
+    };
+    let on_leave = move |_: &UiEvent| {
+        let _: bool = hovered_sig.set_if_changed(false);
+        let _: bool = pressed_sig.set_if_changed(false);
+    };
+    let on_down = move |_: &UiEvent| {
+        let _: bool = pressed_sig.set_if_changed(true);
+    };
+    let on_up = move |_: &UiEvent| {
+        let _: bool = pressed_sig.set_if_changed(false);
+    };
     let paint_icon = move |bounds: Rect, display_list: &mut DisplayList| {
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        let eff_bg: Color = blend_over(live_p.get_muted().multiply_alpha(0.55), live_p.get_card());
-        let fg: Color = live_p.readable_foreground_with(live_p.get_muted_foreground(), eff_bg);
-        draw_chart_toolbox_icon(icon, bounds, display_list, fg);
+        let surface: SurfaceColors =
+            resolve_fullscreen_button_surface(live_p, EuvFullscreenButtonMode::Enter, false, false);
+        draw_chart_toolbox_icon(icon, bounds, display_list, surface.get_fg());
     };
     let mut icon_canvas: NodeId = NodeId::default();
-    let row_style: Style = style! {
-        Width(Length::Px(btn_sz))
-        Height(Length::Px(btn_sz))
-        FlexShrink(0.0)
-        JustifyContent::Center
-        AlignItems::Center
-        Radius(geometry.get_radius_sm())
-        Overflow::Hidden
-        Background(palette.get_muted().multiply_alpha(0.55))
-        Border::new(1.0, palette.get_border())
-        CursorIcon::Pointer
-    };
+    let row_style: Style =
+        fullscreen_button_base_style(init_tok, EuvFullscreenButtonMode::Enter, false, false);
     let canvas_style: Style = style! {
-        Width(Length::Px(16.0))
-        Height(Length::Px(16.0))
+        Width(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
+        Height(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
         FlexShrink(0.0)
     };
     let node_id: NodeId = view! {
@@ -378,6 +275,10 @@ where
             style: row_style
             role: A11yRole::Button
             a11y_label: a11y_label.to_string()
+            on_pointer_enter: on_enter
+            on_pointer_leave: on_leave
+            on_pointer_down: on_down
+            on_pointer_up: on_up
             on_click: on_click
             canvas {
                 node_ref: icon_canvas
@@ -389,26 +290,55 @@ where
     };
     let ctx: Context = current_context();
     let scene: SceneHandle = ctx.get_scene().clone();
+    let first_run: Cell<bool> = Cell::new(true);
     let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let live_tok: ThemeTokens = use_live_tokens(tokens);
-            let next_key: ThemeKey = live_tok.key();
-            if prev_key.replace(next_key) == next_key {
+            let is_hov: bool = hovered_sig.get();
+            let is_press: bool = pressed_sig.get();
+            if first_run.replace(false) {
                 return;
             }
+            let next_key: ThemeKey = live_tok.key();
+            let theme_changed: bool = prev_key.replace(next_key) != next_key;
             let live_p: ThemePalette = live_tok.get_palette();
+            let live_g: ThemeGeometry = live_tok.get_geometry();
+            let surface: SurfaceColors = resolve_fullscreen_button_surface(
+                live_p,
+                EuvFullscreenButtonMode::Enter,
+                is_hov,
+                is_press,
+            );
             scene.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(item_count) = tree.get_node_mut(node_id) {
-                        item_count
-                            .get_mut_style()
+                    if let Some(node) = tree.get_node_mut(node_id) {
+                        let st: &mut Style = node.get_mut_style();
+                        let _: &mut PaintStyle = st
                             .get_mut_paint()
-                            .set_background(Some(live_p.get_muted().multiply_alpha(0.55)))
-                            .set_border(Border::new(1.0, live_p.get_border()));
-                        tree.mark_dirty(node_id, DIRTY_PAINT);
+                            .set_background(Some(surface.get_bg()))
+                            .set_border(Border::new(
+                                live_g.get_border_width(),
+                                surface.get_border(),
+                            ))
+                            .set_radius(CornerRadius::all(live_g.get_radius_sm()));
+                        if theme_changed {
+                            let btn_sz: f32 = live_g.get_control_sm();
+                            let _: &mut LayoutStyle = st
+                                .get_mut_layout()
+                                .set_width(Length::Px(btn_sz))
+                                .set_height(Length::Px(btn_sz));
+                        }
+                        let dirty: u16 = if theme_changed {
+                            DIRTY_LAYOUT | DIRTY_PAINT
+                        } else {
+                            DIRTY_PAINT
+                        };
+                        tree.mark_dirty(node_id, dirty);
                     }
-                    tree.mark_dirty(icon_canvas, DIRTY_PAINT);
+                    if theme_changed {
+                        tree.mark_dirty(icon_canvas, DIRTY_PAINT);
+                    }
                 },
                 (),
             );
@@ -416,6 +346,7 @@ where
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
+            mark_theme_owned(tree, &[node_id, icon_canvas]);
             tree.attach_scope(node_id, scope);
         },
         (),

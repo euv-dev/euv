@@ -286,13 +286,28 @@ pub struct World3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) hero_vehicle_meshes: [Option<(usize, PbrMaterial)>; 2],
+    /// Pre-registered rotating wheel `(mesh_id, rim_material)` handles indexed by `HeroVehicleStyle` for zero-allocation live car switching.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) hero_wheel_meshes: [Option<(usize, PbrMaterial)>; 2],
+    /// Pre-allocated dynamic wheel `SceneObject3D` indices `[FL, FR, RL, RR]` mounted on the player vehicle.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) player_wheel_objects: [Option<usize>; 4],
     /// Total imported external 3D models (`.obj` / `.gltf`).
     #[get(type(copy))]
     pub(crate) imported_model_count: usize,
-    /// Active 3D camera mode index (`0=Chase`, `1=Hood`, `2=Orbit`, `3=Aerial`, `4=FreeFly`, `5=CinematicDolly`).
+    /// Active 3D camera mode index (`0=Chase..=10=CityAerialDroneOrbit`).
     #[get(type(copy))]
     pub(crate) camera_mode: u8,
-    /// Continuous orbit angle in radians used for `Orbit` and `CinematicDolly` modes.
+    /// Last active car-mounted camera mode restored when cycling `K` back from city views.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_car_camera_mode: CameraMode3D,
+    /// Continuous orbit angle in radians used for `Orbit`, `CinematicDolly`, and `CityAerialDroneOrbit` modes.
     #[get(type(copy))]
     pub(crate) camera_orbit_rad: f32,
     /// Dynamic world-space omnidirectional point lights binned by `LightClusterGrid3D`.
@@ -304,6 +319,56 @@ pub struct World3D {
     /// Active atmospheric mood preset (`0=Sunset, 1=RainyNight, 2=Noon, 3=Midnight`).
     #[get(type(copy))]
     pub(crate) atmosphere_preset: u8,
+    /// Active independent time-of-day preset cycled via the `T` shortcut.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) time_of_day_preset: TimeOfDayPreset3D,
+    /// Active independent atmospheric weather preset cycled via the `Y` shortcut.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) weather_preset: WeatherPreset3D,
+    /// Whether current weather produces wet reflective specular sheen on city asphalt.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) wet_asphalt: bool,
+    /// Active volumetric fog density multiplier applied to GPU and software atmospheric depth fog.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) weather_fog_density: f32,
+    /// Active ambient hemisphere lighting factor tuned jointly by time of day and weather.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) weather_ambient_strength: f32,
+    /// Active exposure scale tuned jointly by time of day and weather.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) weather_exposure: f32,
+    /// Pre-allocated object indices of the layered 3D volumetric exhaust flame cones (`4 pipes x 3 layers`).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) exhaust_flame_objects: [Option<usize>; EXHAUST_TOTAL_FLAME_OBJECTS],
+    /// Per-object visibility mask for volumetric exhaust flame cones (`true` while actively emitting flame).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) exhaust_flame_visible: [bool; EXHAUST_TOTAL_FLAME_OBJECTS],
+    /// Dedicated dynamic point light index illuminating the rear diffuser and asphalt during boost and backfire.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) exhaust_light_index: Option<usize>,
+    /// Scene object index of the primary city road ground mesh for live wet/dry asphalt material tuning.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) road_ground_object_index: Option<usize>,
     /// Dynamic rigid-body autonomous NPC vehicles supporting boulevard cruising, off-road plaza free-roaming, and momentum-transfer impacts.
     #[get(skip)]
     #[get_mut(skip)]
@@ -369,6 +434,8 @@ pub struct World3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) pbr_pass_scratch: World3dPbrPassScratch,
+    /// Persistent living city ecosystem state driving live traffic lights, drifting cumulus clouds, `BoidsFlockSolver` flocking birds, river shimmer, and wind sway.
+    pub(crate) city_ecosystem: CityEcosystemState3D,
 }
 
 /// Persistent flat scratch buffers reused by `World3D::build_gpu_scene_pass_into` for zero-allocation O(N) instanced batch building.
@@ -436,9 +503,24 @@ pub(crate) struct PlayerVehiclePhysics3D {
     /// Whether Shift nitro boost is currently delivering extra thrust.
     #[get(type(copy))]
     pub(crate) boost_active: bool,
-    /// Normalized remaining nitro boost charge in `[0.0, 1.0]`.
+    /// Normalized turbo overdrive reserve gauge in `[0.0, 1.0]` staying smoothly high during continuous boost.
     #[get(type(copy))]
     pub(crate) boost_charge: f32,
+    /// Smooth progressive turbocharger spool-up factor in `[0.0, 1.0]` driving continuous thrust and exhaust afterburner stretch.
+    #[get(type(copy))]
+    pub(crate) boost_spool: f32,
+    /// Normalized engine RPM estimate in `[0.0, 1.0]` across the 6-speed gearbox.
+    #[get(type(copy))]
+    pub(crate) engine_rpm_norm: f32,
+    /// Active sequential gearbox gear index (`1..=6`) for realistic upshift exhaust crackle detection.
+    #[get(type(copy))]
+    pub(crate) active_gear: u8,
+    /// Previous tick throttle command used to detect crisp off-throttle lift-off backfires.
+    #[get(type(copy))]
+    pub(crate) prev_throttle: f32,
+    /// Remaining duration in seconds of active off-throttle or upshift exhaust backfire flame pops.
+    #[get(type(copy))]
+    pub(crate) backfire_timer: f32,
     /// Whether Space handbrake powerslide drift is currently active.
     #[get(type(copy))]
     pub(crate) drift_active: bool,
@@ -457,6 +539,12 @@ pub(crate) struct PlayerVehiclePhysics3D {
     /// Smoothly decaying impact camera shake amplitude in `[0.0, 1.0]`.
     #[get(type(copy))]
     pub(crate) camera_shake: f32,
+    /// Cumulative wheel rolling angle in radians around the local X axle (negative forward, positive reverse).
+    #[get(type(copy))]
+    pub(crate) wheel_spin_rad: f32,
+    /// Smoothly damped front-wheel physical steering yaw offset in `[-0.48, +0.48]` radians.
+    #[get(type(copy))]
+    pub(crate) front_steer_rad: f32,
 }
 
 /// Full dynamic rigid-body state for an autonomous NPC vehicle capable of boulevard cruising, off-road plaza free-roaming, and momentum-transfer impacts.
@@ -501,6 +589,42 @@ pub(crate) struct NpcVehicle3D {
     /// Open-city off-road route identifier (`0=InnerPlaza, 1=OuterWestPlaza, 2=CrossCourtyard`).
     #[get(type(copy))]
     pub(crate) route_id: u8,
+    /// Accumulated stalled time in seconds while intending to move below `NPC_STUCK_SPEED_MPS`.
+    #[get(type(copy))]
+    pub(crate) stuck_timer: f32,
+    /// Remaining duration in seconds of the active 3-point Ackermann reverse-and-turn unstick maneuver.
+    #[get(type(copy))]
+    pub(crate) unstick_timer: f32,
+    /// Signed Ackermann reverse steering direction (`-1.0` or `+1.0`) steering away from the blocking wall normal.
+    #[get(type(copy))]
+    pub(crate) unstick_steer: f32,
+    /// Verified obstacle-free escape heading in radians locked after scanning 8 candidate headings.
+    #[get(type(copy))]
+    pub(crate) escape_heading: f32,
+    /// Remaining duration in seconds to hold `escape_heading` before resuming normal navigation.
+    #[get(type(copy))]
+    pub(crate) escape_timer: f32,
+    /// Smoothly damped lateral avoidance offset in meters for reciprocal oncoming passing and overtaking.
+    #[get(type(copy))]
+    pub(crate) lane_avoid_offset: f32,
+    /// Last horizontal wall contact normal X component used to bias reverse unstick away from obstacles.
+    #[get(type(copy))]
+    pub(crate) last_wall_normal_x: f32,
+    /// Last horizontal wall contact normal Z component used to bias reverse unstick away from obstacles.
+    #[get(type(copy))]
+    pub(crate) last_wall_normal_z: f32,
+    /// Cumulative wheel rolling angle in radians around the local X axle (negative forward, positive reverse).
+    #[get(type(copy))]
+    pub(crate) wheel_spin_rad: f32,
+    /// Smoothly damped front-wheel physical steering yaw offset in `[-0.48, +0.48]` radians.
+    #[get(type(copy))]
+    pub(crate) front_steer_rad: f32,
+    /// Pre-allocated dynamic wheel `SceneObject3D` indices `[FL, FR, RL, RR]` mounted on this NPC vehicle.
+    #[get(type(copy))]
+    pub(crate) wheel_object_indices: [Option<usize>; 4],
+    /// Sculpted vehicle archetype controlling wheel hub layout and rolling tire radius.
+    #[get(type(copy))]
+    pub(crate) vehicle_kind: SculptedVehicleKind,
 }
 
 /// Per-substep CCD stepping context carrying substep duration, optional playable ground bounds, and vehicle half-extent margin.

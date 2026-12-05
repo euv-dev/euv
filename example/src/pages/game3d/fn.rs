@@ -23,6 +23,9 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let speed_sig: Signal<u16> = state.get_engine3d_speed_kmh();
     let boost_pct_sig: Signal<u8> = state.get_engine3d_boost_pct();
     let drive_state_sig: Signal<u8> = state.get_engine3d_drive_state();
+    let camera_mode_sig: Signal<u8> = state.get_engine3d_camera_mode();
+    let time_preset_sig: Signal<u8> = state.get_engine3d_time_preset_idx();
+    let weather_sig: Signal<u8> = state.get_engine3d_weather_idx();
     let telemetry_text = move || -> String {
         let car_name: &str = if vehicle_idx.get() == 1 {
             GAME3D_VEHICLE_SHELBY
@@ -32,7 +35,9 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         let kmh: u16 = speed_sig.get();
         let nitro: u8 = boost_pct_sig.get();
         let state_bits: u8 = drive_state_sig.get();
-        let mode_str: &str = if (state_bits & 3) == 3 {
+        let mode_str: &str = if (state_bits & 8) != 0 {
+            GAME3D_DRIVE_STATE_PAUSED
+        } else if (state_bits & 3) == 3 {
             GAME3D_DRIVE_STATE_BOOST_DRIFT
         } else if (state_bits & 1) != 0 {
             GAME3D_DRIVE_STATE_BOOST
@@ -43,7 +48,12 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         } else {
             GAME3D_DRIVE_STATE_CRUISE
         };
-        format!("{car_name} · {kmh} km/h · Nitro {nitro}% · {mode_str}")
+        let cam_label: &str = CameraMode3D::from_u8(camera_mode_sig.get()).label();
+        let time_label: &str = TimeOfDayPreset3D::from_u8(time_preset_sig.get()).label();
+        let weather_label: &str = WeatherPreset3D::from_u8(weather_sig.get()).label();
+        format!(
+            "{car_name} · {kmh} km/h · Nitro {nitro}% · {mode_str} · {cam_label} · {time_label} · {weather_label}"
+        )
     };
     let telemetry_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
@@ -59,8 +69,7 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
     });
-    let fs_enter_btn: NodeId =
-        mount_game_fullscreen_enter_button(BTN_GAME3D_FULLSCREEN, fs_3d_open, tokens);
+    let fs_enter_btn: NodeId = mount_game_fullscreen_enter_button(fs_3d_open, tokens);
     let vp_sig: Signal<Size> = use_viewport_size();
     let vp_frame_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);

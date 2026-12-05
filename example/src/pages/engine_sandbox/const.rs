@@ -3,7 +3,7 @@ pub(crate) const SANDBOX_TITLE: &str = "3D Raytrace, Fluid & Algorithms Studio";
 /// Page subtitle for `/engine-sandbox`.
 pub(crate) const SANDBOX_SUBTITLE: &str = "Declarative EuvSceneStudio integrating live progressive PBR Path Tracing + SVGF, multi-model Ocean/SPH/MAC Fluid simulation, 3D Modeling, Physical Sky/LTC Lighting, and Game Algorithms.";
 /// Eyebrow label for `/engine-sandbox`.
-pub(crate) const SANDBOX_EYEBROW: &str = "V0.56.0 3D ENGINE KITS";
+pub(crate) const SANDBOX_EYEBROW: &str = "V0.57.0 3D ENGINE KITS";
 /// Version badge text for `/engine-sandbox`.
 pub(crate) const SANDBOX_BADGE: &str = "5 Core Kits";
 /// Toolbar badge text for ray tracing mode.

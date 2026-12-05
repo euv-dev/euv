@@ -1230,12 +1230,10 @@ impl EuvTable {
         let on_close_click = move |_: &UiEvent| {
             let _: bool = fs_open.set_if_changed(false);
         };
-        let paint_close_icon = move |bounds: Rect, display_list: &mut DisplayList| {
-            let cur_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-            let close_fg: Color = cur_p.surface(SurfaceRole::Card).get_fg();
-            draw_euv_icon(EuvIconName::Close, bounds, display_list, close_fg);
-        };
-        let close_btn_sz: f32 = live_g.get_control_sm();
+        let close_fs_btn: NodeId = EuvFullscreenButton::exit(tokens)
+            .a11y_label(TABLE_BUTTON_CLOSE)
+            .on_click(on_close_click)
+            .mount();
         let mut top_bar_node: NodeId = NodeId::default();
         let mut body_scroll_node: NodeId = NodeId::default();
         let column_style: Style = style! {
@@ -1268,22 +1266,6 @@ impl EuvTable {
             TextColor(live_p.get_foreground())
             TextOverflow::Ellipsis
         };
-        let row_secondary_style: Style = style! {
-            Width(Length::Px(close_btn_sz))
-            Height(Length::Px(close_btn_sz))
-            FlexShrink(0.0)
-            JustifyContent::Center
-            AlignItems::Center
-            Background(live_p.get_card())
-            Border::new(live_g.get_border_width(), live_p.get_border())
-            Radius(live_g.get_radius_sm())
-            Overflow::Hidden
-            CursorIcon::Pointer
-        };
-        let canvas_style: Style = style! {
-            Width(Length::Px(14.0))
-            Height(Length::Px(14.0))
-        };
         let view_style: Style = style! {
             Width(Length::Percent(100.0))
             Height(Length::Px(live_g.get_border_width().max(1.0)))
@@ -1314,16 +1296,7 @@ impl EuvTable {
                         style: text_style
                         { summary_text }
                     }
-                    row {
-                        style: row_secondary_style
-                        role: A11yRole::Button
-                        a11y_label: TABLE_BUTTON_CLOSE.to_string()
-                        on_click: on_close_click
-                        canvas {
-                            style: canvas_style
-                            painter: paint_close_icon
-                        }
-                    }
+                    { close_fs_btn }
                 }
                 view {
                     style: view_style
@@ -1422,9 +1395,7 @@ impl EuvTable {
         let col_widths_rc: Rc<[f32]> = Rc::from(col_widths.as_slice());
         let fs_open_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
         let radius_md: CornerRadius = CornerRadius::all(geometry.get_radius_md().max(0.0));
-        let radius_sm: CornerRadius = CornerRadius::all(geometry.get_radius_sm().max(0.0));
         let border_w: f32 = geometry.get_border_width().max(1.0);
-        let ctrl_sm: f32 = geometry.get_control_sm();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let mut root_st: Style = Style::default();
@@ -1473,41 +1444,6 @@ impl EuvTable {
                     .set_color(theme_palette.get_muted_foreground())
                     .set_overflow(TextOverflow::Ellipsis);
                 let title_node: NodeId = tree.create_text(summary_text, title_st);
-                let mut fs_btn_st: Style = Style::default();
-                fs_btn_st
-                    .get_mut_layout()
-                    .set_flex_direction(FlexDirection::Row)
-                    .set_width(Length::Px(ctrl_sm))
-                    .set_height(Length::Px(ctrl_sm))
-                    .set_flex_shrink(0.0)
-                    .set_justify_content(JustifyContent::Center)
-                    .set_align_items(AlignItems::Center)
-                    .set_overflow(Overflow::Hidden);
-                fs_btn_st
-                    .get_mut_paint()
-                    .set_background(Some(theme_palette.get_card()))
-                    .set_border(Border::new(
-                        geometry.get_border_width(),
-                        theme_palette.get_border(),
-                    ))
-                    .set_radius(radius_sm)
-                    .set_cursor(CursorIcon::Pointer);
-                let fs_btn: NodeId = tree.create_view(fs_btn_st);
-                let mut icon_st: Style = Style::default();
-                icon_st
-                    .get_mut_layout()
-                    .set_width(Length::Px(13.0))
-                    .set_height(Length::Px(13.0));
-                let paint_fs_icon: CanvasDrawCallback = Rc::new(RefCell::new(
-                    move |bounds: Rect, display_list: &mut DisplayList| {
-                        let cur_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
-                        let fg: Color = cur_p.surface(SurfaceRole::Card).get_fg();
-                        draw_euv_icon(EuvIconName::Maximize, bounds, display_list, fg);
-                    },
-                ));
-                let fs_icon: NodeId = tree.create_canvas(icon_st, paint_fs_icon);
-                tree.append_child(fs_btn, fs_icon);
-                tree.append_children(toolbar_row, &[title_node, fs_btn]);
                 let mut div_st: Style = Style::default();
                 div_st
                     .get_mut_layout()
@@ -1769,14 +1705,11 @@ impl EuvTable {
                         (),
                     );
                 }));
-                if let Some(node) = tree.get_node_mut(fs_btn) {
-                    node.get_mut_handlers().set_on_click(Some(on_open_fs));
-                    node.get_mut_interaction().set_focusable(true);
-                    *node.get_mut_a11y() = Some(A11yProps::new(
-                        A11yRole::Button,
-                        TABLE_BUTTON_FULLSCREEN.to_string(),
-                    ));
-                }
+                let fs_btn: NodeId = EuvFullscreenButton::enter(base_tokens)
+                    .a11y_label(TABLE_BUTTON_FULLSCREEN)
+                    .on_click_handler(on_open_fs)
+                    .mount_in_tree(tree, ctx.get_scene().clone());
+                tree.append_children(toolbar_row, &[title_node, fs_btn]);
                 tree.append_children(root, &[toolbar_row, div_node, scroll_node, fs_portal]);
                 root
             },

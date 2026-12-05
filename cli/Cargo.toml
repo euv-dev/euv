@@ -26,6 +26,7 @@ update-server = ["dep:hyperlane", "dep:hyperlane-plugin-sse"]
 [dependencies]
 euv-core = { workspace = true }
 euv-docs = { workspace = true }
+euv-automation = { workspace = true, features = ["devtools"] }
 
 clap = { workspace = true }
 serde = { workspace = true }

@@ -31,6 +31,16 @@ pub enum BlendBlockKind {
     Armature,
     /// Animation Action (`AC`).
     Action,
+    /// Shape Key datablock (`KE`).
+    ShapeKey,
+    /// World Environment & Mist datablock (`WO`).
+    World,
+    /// Freestyle Ink LineStyle datablock (`LS`).
+    FreestyleLineStyle,
+    /// Bezier / NURBS Curve datablock (`CU`).
+    Curve,
+    /// Particle / Hair Settings datablock (`PA`).
+    ParticleSettings,
     /// Image Texture (`IM`).
     Image,
     /// Shader/Geometry Node Tree (`NT`).

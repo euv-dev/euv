@@ -10,12 +10,12 @@ pub(crate) const AUTOMATION_ANOMALY_READY: &str =
     "Ready — run anomaly audit to verify live SceneTree geometry.";
 pub(crate) const AUTOMATION_ANOMALY_CLEAN: &str = "Clean — 0 layout anomalies detected";
 pub(crate) const AUTOMATION_BRIDGE_CARD_TITLE: &str = "DevBridge Endpoint Status";
-pub(crate) const AUTOMATION_BRIDGE_CARD_SUB: &str = "Non-blocking async HTTP+JSON bridge active in debug builds and compiled to 0 bytes in release.";
+pub(crate) const AUTOMATION_BRIDGE_CARD_SUB: &str = "Non-blocking async HTTP+JSON bridge active with the devtools feature and compiled to 0 bytes in default release builds.";
 pub(crate) const AUTOMATION_BRIDGE_ACTIVE: &str = "dev-active";
 pub(crate) const AUTOMATION_BRIDGE_OFF: &str = "0B-release";
-#[cfg(debug_assertions)]
+#[cfg(feature = "devtools")]
 pub(crate) const AUTOMATION_SCHEMA_V2: &str = "euv.ai.schema.v2";
-#[cfg(not(debug_assertions))]
+#[cfg(not(feature = "devtools"))]
 pub(crate) const AUTOMATION_SCHEMA_STRIPPED: &str = "stripped-in-release";
 pub(crate) const AUTOMATION_BRIDGE_ENDPOINTS: &str = "GET  /ai/schema      | /ai/observation\nGET  /ai/snapshot    | /ai/a11y | /ai/health\nPOST /ai/query       | /ai/action | /ai/script\nHeader: x-euv-session-token (0B in release)";
 pub(crate) const AUTOMATION_RUNNER_CARD_TITLE: &str = "Interactive UiAutomator Action Runner";

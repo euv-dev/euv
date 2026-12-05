@@ -5599,3 +5599,378 @@ fn hardware_renderer_mid_frame_glyph_and_image_atlas_growth_preserves_exact_uvs(
     assert_eq!(img_count, 8);
     assert!(img_v_max > 33_000);
 }
+
+#[test]
+fn translucent_portal_lightbox_pointer_sweep_zero_drift_and_zero_spurious_invalidation() {
+    fn read_px(frame_buf: &Framebuffer, px: u32, py: u32) -> Color {
+        let stride: usize = (frame_buf.get_width() as usize) * 4;
+        let off: usize = (py as usize) * stride + (px as usize) * 4;
+        let data: &[u8] = frame_buf.get_pixels().as_slice();
+        Color::rgba(data[off], data[off + 1], data[off + 2], data[off + 3])
+    }
+    for dirty_rect_enabled in [true, false] {
+        reset_reactive_runtime();
+        let mut img_pixels: Vec<u8> = vec![0u8; 320 * 100 * 4];
+        for py in 10..90usize {
+            for px in 10..310usize {
+                let off: usize = (py * 320 + px) * 4;
+                img_pixels[off] = 15;
+                img_pixels[off + 1] = 23;
+                img_pixels[off + 2] = 42;
+                img_pixels[off + 3] = 255;
+            }
+        }
+        let sample_img: ImageBuffer = ImageBuffer::new(320, 100, img_pixels);
+        let mut win: WindowConfig = WindowConfig::default();
+        let mut rcfg: RenderConfig = RenderConfig::software();
+        let _: &mut RenderConfig = rcfg.set_dirty_rect_optimization(dirty_rect_enabled);
+        let _: &mut WindowConfig = win.set_size(640, 420).set_render(rcfg);
+        let mut cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = cfg.set_window(win);
+        let mut app: App = App::headless(cfg).unwrap();
+        let ids_slot: Rc<Cell<[NodeId; 7]>> = Rc::new(Cell::new([NodeId::default(); 7]));
+        let ids_write: Rc<Cell<[NodeId; 7]>> = Rc::clone(&ids_slot);
+        let img_mount: ImageBuffer = sample_img.clone();
+        let _: NodeId = app.mount(move || {
+            let mut ctx: Context = current_context();
+            let root: NodeId = ctx.view(
+                Style::default()
+                    .column()
+                    .width(Length::Percent(100.0))
+                    .height(Length::Percent(100.0))
+                    .background(Color::rgb(37, 99, 235))
+                    .padding(Edges::all(20.0))
+                    .gap(16.0),
+            );
+            let top_band: NodeId = ctx.view(
+                Style::default()
+                    .width(Length::Percent(100.0))
+                    .height(Length::Px(80.0))
+                    .background(Color::rgb(16, 185, 129)),
+            );
+            let parent_card: NodeId = ctx.view(
+                Style::default()
+                    .width(Length::Percent(100.0))
+                    .height(Length::Px(140.0))
+                    .background(Color::rgb(245, 158, 11))
+                    .cursor(CursorIcon::Pointer),
+            );
+            ctx.on_click(parent_card, |_: &UiEvent| {});
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(parent_card) {
+                        let mut hover_p: PaintStyle = node.style_ref().get_paint();
+                        let _: &mut PaintStyle =
+                            hover_p.set_background(Some(Color::rgb(239, 68, 68)));
+                        let _: &mut SceneNode = node.set_hover_style(Some(hover_p));
+                    }
+                },
+                (),
+            );
+            let mut portal_st: Style = Style::default();
+            let _: &mut LayoutStyle = portal_st
+                .get_mut_layout()
+                .set_display(Display::Flex)
+                .set_position(Position::Fixed)
+                .set_top(Some(0.0))
+                .set_right(Some(0.0))
+                .set_bottom(Some(0.0))
+                .set_left(Some(0.0))
+                .set_width(Length::Percent(100.0))
+                .set_height(Length::Percent(100.0))
+                .set_justify_content(JustifyContent::Center)
+                .set_align_items(AlignItems::Center);
+            let _: &mut PaintStyle = portal_st
+                .get_mut_paint()
+                .set_background(Some(Color::rgba(9, 9, 11, 219)))
+                .set_stop_scroll_propagation(true)
+                .set_stop_event_propagation(true);
+            let portal: NodeId = ctx.portal(portal_st);
+            ctx.on_click(portal, |_: &UiEvent| {});
+            let mut stage_st: Style = Style::default();
+            let _: &mut LayoutStyle = stage_st
+                .get_mut_layout()
+                .set_position(Position::Absolute)
+                .set_top(Some(0.0))
+                .set_right(Some(0.0))
+                .set_bottom(Some(0.0))
+                .set_left(Some(0.0))
+                .set_width(Length::Percent(100.0))
+                .set_height(Length::Percent(100.0))
+                .set_justify_content(JustifyContent::Center)
+                .set_align_items(AlignItems::Center);
+            let stage: NodeId = ctx.view(stage_st);
+            ctx.on_click(stage, |_: &UiEvent| {});
+            let mut preview_st: Style = Style::default();
+            let _: &mut LayoutStyle = preview_st
+                .get_mut_layout()
+                .set_width(Length::Px(320.0))
+                .set_height(Length::Px(100.0));
+            let _: &mut PaintStyle = preview_st
+                .get_mut_paint()
+                .set_radius(CornerRadius::all(8.0))
+                .set_cursor(CursorIcon::Pointer)
+                .set_stop_event_propagation(true);
+            let preview_img: NodeId = ctx.get_scene().with_write(
+                |tree: &mut SceneTree| tree.create_image(img_mount, preview_st),
+                NodeId::default(),
+            );
+            ctx.on_click(preview_img, |_: &UiEvent| {});
+            ctx.append(stage, preview_img);
+            let mut chrome_st: Style = Style::default();
+            let _: &mut LayoutStyle = chrome_st
+                .get_mut_layout()
+                .set_position(Position::Absolute)
+                .set_bottom(Some(20.0))
+                .set_left(Some(0.0))
+                .set_right(Some(0.0))
+                .set_flex_direction(FlexDirection::Column)
+                .set_justify_content(JustifyContent::Center)
+                .set_align_items(AlignItems::Center)
+                .set_row_gap(8.0);
+            let chrome: NodeId = ctx.view(chrome_st);
+            ctx.on_click(chrome, |_: &UiEvent| {});
+            let mut pill_st: Style = Style::default();
+            let _: &mut LayoutStyle = pill_st
+                .get_mut_layout()
+                .set_flex_direction(FlexDirection::Row)
+                .set_align_items(AlignItems::Center)
+                .set_padding(Edges::symmetric(6.0, 12.0))
+                .set_column_gap(10.0);
+            let _: &mut PaintStyle = pill_st
+                .get_mut_paint()
+                .set_background(Some(Color::rgba(24, 24, 27, 238)))
+                .set_radius(CornerRadius::all(999.0))
+                .set_stop_event_propagation(true);
+            let pill: NodeId = ctx.view(pill_st);
+            let mut btn_st: Style = Style::default();
+            let _: &mut LayoutStyle = btn_st
+                .get_mut_layout()
+                .set_width(Length::Px(32.0))
+                .set_height(Length::Px(32.0));
+            let _: &mut PaintStyle = btn_st
+                .get_mut_paint()
+                .set_background(Some(Color::rgb(39, 39, 42)))
+                .set_radius(CornerRadius::all(999.0))
+                .set_cursor(CursorIcon::Pointer)
+                .set_stop_event_propagation(true);
+            let btn_a: NodeId = ctx.view(btn_st);
+            let btn_b: NodeId = ctx.view(btn_st);
+            ctx.on_click(btn_a, |_: &UiEvent| {});
+            ctx.on_click(btn_b, |_: &UiEvent| {});
+            let mut cap_st: Style = Style::default();
+            let _: &mut LayoutStyle = cap_st
+                .get_mut_layout()
+                .set_width(Length::Px(180.0))
+                .set_height(Length::Px(24.0));
+            let _: &mut PaintStyle = cap_st
+                .get_mut_paint()
+                .set_background(Some(Color::rgba(24, 24, 27, 214)))
+                .set_radius(CornerRadius::all(8.0))
+                .set_stop_event_propagation(true);
+            let caption: NodeId = ctx.view(cap_st);
+            ctx.append(pill, btn_a);
+            ctx.append(pill, btn_b);
+            ctx.append(chrome, pill);
+            ctx.append(chrome, caption);
+            ctx.append(portal, stage);
+            ctx.append(portal, chrome);
+            ctx.append(parent_card, portal);
+            ctx.append(root, top_band);
+            ctx.append(root, parent_card);
+            ids_write.set([
+                parent_card,
+                portal,
+                preview_img,
+                chrome,
+                pill,
+                btn_a,
+                caption,
+            ]);
+            root
+        });
+        let wid: WindowId = app.get_window_state().get_id();
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: FrameStats = app.step_frame().unwrap();
+        let [
+            parent_card,
+            _portal,
+            preview_img,
+            chrome,
+            pill,
+            btn_a,
+            caption,
+        ]: [NodeId; 7] = ids_slot.get();
+        let (img_r, chrome_r, pill_r, btn_a_r, cap_r): (Rect, Rect, Rect, Rect, Rect) =
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    (
+                        tree.node_screen_bounds(preview_img).unwrap_or_default(),
+                        tree.node_screen_bounds(chrome).unwrap_or_default(),
+                        tree.node_screen_bounds(pill).unwrap_or_default(),
+                        tree.node_screen_bounds(btn_a).unwrap_or_default(),
+                        tree.node_screen_bounds(caption).unwrap_or_default(),
+                    )
+                },
+                (
+                    Rect::default(),
+                    Rect::default(),
+                    Rect::default(),
+                    Rect::default(),
+                    Rect::default(),
+                ),
+            );
+        let probes: [(u32, u32); 7] = [
+            (36, 36),
+            (600, 36),
+            (40, 150),
+            (600, 150),
+            (32, (chrome_r.get_y() + chrome_r.get_height() * 0.5) as u32),
+            (608, (chrome_r.get_y() + chrome_r.get_height() * 0.5) as u32),
+            ((img_r.get_x() + 2.0) as u32, (img_r.get_y() + 2.0) as u32),
+        ];
+        let baseline: [Color; 7] = {
+            let fb: &Framebuffer = app.get_renderer().framebuffer().unwrap();
+            let mut arr: [Color; 7] = [COLOR_TRANSPARENT; 7];
+            for (idx, &(px, py)) in probes.iter().enumerate() {
+                arr[idx] = read_px(fb, px, py);
+            }
+            arr
+        };
+        let btn_a_px: (u32, u32) = (
+            (btn_a_r.get_x() + btn_a_r.get_width() * 0.5) as u32,
+            (btn_a_r.get_y() + btn_a_r.get_height() * 0.5) as u32,
+        );
+        let baseline_btn_a: Color = read_px(
+            app.get_renderer().framebuffer().unwrap(),
+            btn_a_px.0,
+            btn_a_px.1,
+        );
+        let passive_points: [(f32, f32); 6] = [
+            (36.0, 36.0),
+            (
+                img_r.get_x() + img_r.get_width() * 0.5,
+                img_r.get_y() + img_r.get_height() * 0.5,
+            ),
+            (600.0, 36.0),
+            (32.0, chrome_r.get_y() + chrome_r.get_height() * 0.5),
+            (
+                pill_r.get_x() + 4.0,
+                pill_r.get_y() + pill_r.get_height() * 0.5,
+            ),
+            (
+                cap_r.get_x() + cap_r.get_width() * 0.5,
+                cap_r.get_y() + cap_r.get_height() * 0.5,
+            ),
+        ];
+        let mut hw: HardwareRenderer = HardwareRenderer::with_backend(
+            GraphicsBackend::Metal,
+            640,
+            420,
+            RenderConfig::hardware_direct(),
+            false,
+        );
+        let mut hybrid: HybridRenderer =
+            HybridRenderer::with_backend(GraphicsBackend::Metal, 640, 420, RenderConfig::hybrid());
+        let hover_tint_packed: u32 =
+            GpuPrimitiveInstance::pack_color_rgba8(Color::rgba(113, 113, 122, 26));
+        let press_tint_packed: u32 =
+            GpuPrimitiveInstance::pack_color_rgba8(Color::rgba(113, 113, 122, 42));
+        for &(mx, my) in passive_points.iter() {
+            app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(mx, my)));
+            let stats: FrameStats = app.step_frame().unwrap();
+            assert_eq!(
+                stats.get_submit_outcome(),
+                FrameSubmitOutcome::SkippedNoDamage,
+                "unexpected repaint at ({mx}, {my}) dirty_rect={dirty_rect_enabled} reason={:?} dirty_ratio={}",
+                app.get_last_frame_telemetry().get_full_redraw_reason(),
+                app.get_last_frame_telemetry().get_dirty_area_ratio()
+            );
+            let fb: &Framebuffer = app.get_renderer().framebuffer().unwrap();
+            for (idx, &(px, py)) in probes.iter().enumerate() {
+                assert_eq!(read_px(fb, px, py), baseline[idx]);
+            }
+            let parent_hovered: bool = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    tree.get_node(parent_card)
+                        .is_some_and(|node: &SceneNode| node.get_interaction().get_hovered())
+                },
+                true,
+            );
+            assert!(!parent_hovered);
+            let dl: &DisplayList = app.get_renderer().get_display_list();
+            let _: (usize, usize) = hw.render(dl, DamageRegion::full()).unwrap();
+            let _: (usize, usize) = hybrid.render(dl, DamageRegion::full()).unwrap();
+            for batch in hw.active_batches_slice().iter() {
+                for prim in batch.get_primitives().iter() {
+                    assert_ne!(prim.get_color_rgba(), hover_tint_packed);
+                    assert_ne!(prim.get_color_rgba(), press_tint_packed);
+                }
+            }
+        }
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(
+                btn_a_r.get_x() + btn_a_r.get_width() * 0.5,
+                btn_a_r.get_y() + btn_a_r.get_height() * 0.5,
+            ),
+        ));
+        let btn_stats: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            btn_stats.get_submit_outcome(),
+            FrameSubmitOutcome::Submitted
+        );
+        let hovered_btn_a: Color = read_px(
+            app.get_renderer().framebuffer().unwrap(),
+            btn_a_px.0,
+            btn_a_px.1,
+        );
+        assert_ne!(hovered_btn_a, baseline_btn_a);
+        for (idx, &(px, py)) in probes.iter().enumerate() {
+            assert_eq!(
+                read_px(app.get_renderer().framebuffer().unwrap(), px, py),
+                baseline[idx]
+            );
+        }
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(36.0, 36.0),
+        ));
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            read_px(
+                app.get_renderer().framebuffer().unwrap(),
+                btn_a_px.0,
+                btn_a_px.1
+            ),
+            baseline_btn_a
+        );
+        for (idx, &(px, py)) in probes.iter().enumerate() {
+            assert_eq!(
+                read_px(app.get_renderer().framebuffer().unwrap(), px, py),
+                baseline[idx]
+            );
+        }
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(
+                img_r.get_x() + img_r.get_width() * 0.5,
+                img_r.get_y() + img_r.get_height() * 0.5,
+            ),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::mouse(
+                img_r.get_x() + img_r.get_width() * 0.5,
+                img_r.get_y() + img_r.get_height() * 0.5,
+            ),
+        ));
+        let _: FrameStats = app.step_frame().unwrap();
+        for (idx, &(px, py)) in probes.iter().enumerate() {
+            assert_eq!(
+                read_px(app.get_renderer().framebuffer().unwrap(), px, py),
+                baseline[idx]
+            );
+        }
+    }
+}

@@ -14,12 +14,10 @@ use std::{
 
 #[cfg(target_os = "macos")]
 use euv::{MIN_REFRESH_RATE_HZ, PlatformKind};
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-use euv_automation::{AiAppHooks, AiSchemaProtocol, DEV_AI_INSPECTOR_ADDR, DevAutomationBridge};
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-use euv_example::{
-    ENV_AI_INSPECTOR_ADDR, FLAG_AI_QUERY, FLAG_AI_SCHEMA, FLAG_AI_URI, dispatch_automation_uri,
-};
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+use euv_automation::{AiAppHooks, AiSchemaProtocol};
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+use euv_example::{FLAG_AI_QUERY, FLAG_AI_SCHEMA, FLAG_AI_URI, dispatch_automation_uri};
 #[cfg(not(target_arch = "wasm32"))]
 use euv_example::{FLAG_CAPTURE_DIR, capture_showcase_screenshots};
 #[cfg(target_os = "macos")]
@@ -27,12 +25,13 @@ use euv_example::{MACOS_CF_STRING_ENCODING_UTF8, MACOS_EVENT_TRACKING_RUN_LOOP_M
 use {
     euv::{
         AdaptiveFrameMetrics, AdaptiveRouterSnapshot, App, FrameStats, PlatformError, Rect,
-        RenderMode,
+        RenderMode, install_panic_forensics_hook,
     },
+    euv_automation::{DEV_AI_INSPECTOR_ADDR, DevAutomationBridge},
     euv_example::{
-        FLAG_HARDWARE, FLAG_HEADLESS, FLAG_HYBRID, FLAG_INTERACTIVE, FLAG_SOFTWARE,
-        ShowcaseAdaptiveSyncKey, ShowcaseState, create_showcase_app, run_headless_smoke,
-        showcase_has_active_game_viewport, sync_showcase_adaptive_if_changed,
+        ENV_AI_INSPECTOR_ADDR, FLAG_HARDWARE, FLAG_HEADLESS, FLAG_HYBRID, FLAG_INTERACTIVE,
+        FLAG_SOFTWARE, ShowcaseAdaptiveSyncKey, ShowcaseState, create_showcase_app,
+        run_headless_smoke, showcase_has_active_game_viewport, sync_showcase_adaptive_if_changed,
     },
 };
 
@@ -266,18 +265,15 @@ fn macos_remove_tracking_resize_timer(timer: *mut c_void) {
 ///
 /// - `FrameStats` - Telemetry from the final rendered frame.
 fn run_interactive_showcase(app: &mut App, state: &ShowcaseState) -> FrameStats {
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
     let explicit_bridge_env: bool = env::var(ENV_AI_INSPECTOR_ADDR)
         .ok()
         .is_some_and(|text_value: String| !text_value.trim().is_empty());
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-    let mut dev_bridge: DevAutomationBridge = {
-        let bind_addr: String = env::var(ENV_AI_INSPECTOR_ADDR)
-            .ok()
-            .filter(|text_value: &String| !text_value.trim().is_empty())
-            .unwrap_or_else(|| DEV_AI_INSPECTOR_ADDR.to_string());
-        DevAutomationBridge::start(&bind_addr).with_hooks(state.build_ai_hooks())
-    };
+    let bind_addr: String = env::var(ENV_AI_INSPECTOR_ADDR)
+        .ok()
+        .filter(|text_value: &String| !text_value.trim().is_empty())
+        .unwrap_or_else(|| DEV_AI_INSPECTOR_ADDR.to_string());
+    let mut dev_bridge: DevAutomationBridge =
+        DevAutomationBridge::start(&bind_addr).with_hooks_builder(|| state.build_ai_hooks());
     #[cfg(target_os = "macos")]
     let mut live_resize_state: MainMacosLiveResizeState = MainMacosLiveResizeState {
         app_ptr: app as *mut App,
@@ -298,10 +294,7 @@ fn run_interactive_showcase(app: &mut App, state: &ShowcaseState) -> FrameStats 
     while app.get_running() {
         let async_loaded: bool = state.poll_async_loads();
         let has_game: bool = showcase_has_active_game_viewport(app, state, &mut active_game_bounds);
-        #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-        let bridge_requires_poll: bool = explicit_bridge_env;
-        #[cfg(not(all(debug_assertions, not(target_arch = "wasm32"))))]
-        let bridge_requires_poll: bool = false;
+        let bridge_requires_poll: bool = DevAutomationBridge::is_enabled() && explicit_bridge_env;
         if !app.should_pump_frames() {
             let wait_result: Result<FrameStats, PlatformError> = app.wait_background_events();
             match wait_result {
@@ -383,10 +376,7 @@ fn run_interactive_showcase(app: &mut App, state: &ShowcaseState) -> FrameStats 
                 break;
             }
         }
-        #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-        {
-            let _: usize = dev_bridge.poll(app);
-        }
+        let _: usize = dev_bridge.poll(app);
         if let Some(fps_cap) = app.fps_limit() {
             let target_hz: f64 = f64::from(fps_cap.max(1));
             let target: Duration = Duration::from_secs_f64(1.0 / target_hz);
@@ -411,6 +401,7 @@ fn run_interactive_showcase(app: &mut App, state: &ShowcaseState) -> FrameStats 
 
 /// Body of the `main` free function.
 fn main() {
+    install_panic_forensics_hook();
     let args: Vec<String> = env::args().collect();
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(pos) = args.iter().position(|arg: &String| arg == FLAG_CAPTURE_DIR)
@@ -422,7 +413,7 @@ fn main() {
         }
         return;
     }
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
     if args.iter().any(|arg: &String| arg == FLAG_AI_SCHEMA) {
         if let Ok((mut app, state)) = create_showcase_app(true, RenderMode::Software) {
             drop(app.step_frame());
@@ -434,7 +425,7 @@ fn main() {
         }
         return;
     }
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
     if let Some(pos) = args.iter().position(|arg: &String| arg == FLAG_AI_QUERY)
         && let Some(query_json) = args.get(pos + 1)
     {
@@ -448,7 +439,7 @@ fn main() {
         }
         return;
     }
-    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
     if let Some(pos) = args.iter().position(|arg: &String| arg == FLAG_AI_URI)
         && let Some(uri) = args.get(pos + 1)
     {

@@ -23,13 +23,29 @@ impl RaytraceViewportRuntime {
         width: u32,
         height: u32,
     ) -> Self {
-        let safe_w: u32 = width.clamp(48, 640);
-        let safe_h: u32 = height.clamp(32, 360);
+        let auto_res: bool = width == 0
+            || height == 0
+            || (width == RT_VP_DEFAULT_RENDER_W && height == RT_VP_DEFAULT_RENDER_H);
+        let eff_w: u32 = if width == 0 {
+            RT_VP_DEFAULT_RENDER_W
+        } else {
+            width
+        };
+        let eff_h: u32 = if height == 0 {
+            RT_VP_DEFAULT_RENDER_H
+        } else {
+            height
+        };
+        let safe_w: u32 = eff_w.clamp(RT_VP_MIN_CUSTOM_W, RT_VP_MAX_CUSTOM_W);
+        let safe_h: u32 = eff_h.clamp(RT_VP_MIN_CUSTOM_H, RT_VP_MAX_CUSTOM_H);
         let aspect: f32 = (safe_w as f32) / (safe_h as f32);
         let (_, yaw, pitch, dist, _): (Vec3, f32, f32, f32, f32) = default_raytrace_orbit(preset);
+        let mut svgf: SvgfConfig = SvgfConfig::default();
+        svgf.set_demodulate_albedo(true);
         let cfg: RaytraceConfig = RaytraceConfig::new(safe_w, safe_h)
             .with_integrator(integrator)
             .with_tile_size(RT_VP_TILE_SIZE)
+            .with_svgf(svgf)
             .with_denoiser(denoiser);
         let mut runtime: Self = Self {
             session: RaytraceSession::new(cfg),
@@ -40,9 +56,10 @@ impl RaytraceViewportRuntime {
             orbit_distance: dist,
             dragging: false,
             last_pointer: Point::default(),
+            auto_resolution: auto_res,
             cached_image: None,
         };
-        let _: RaytraceStats = runtime.render_pass();
+        let _: RaytraceStats = runtime.render_initial_passes();
         runtime
     }
 
@@ -67,7 +84,7 @@ impl RaytraceViewportRuntime {
             preset, aspect, yaw, pitch, dist,
         ));
         self.get_mut_session().reset();
-        self.render_pass()
+        self.render_initial_passes()
     }
 
     /// Updates the integrator mode and SVGF denoiser flag, resetting accumulation when either changed.
@@ -94,7 +111,41 @@ impl RaytraceViewportRuntime {
         cfg.set_integrator(integrator);
         cfg.set_enable_denoiser(denoiser);
         self.set_session(RaytraceSession::new(cfg));
-        self.render_pass()
+        self.render_initial_passes()
+    }
+
+    /// Dynamically adapts the internal ray-tracing resolution to the live viewport bounds, physical `scale_factor`, and fullscreen state when `auto_resolution` is active.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Live logical canvas bounds.
+    /// - `f32` - Live display `scale_factor`.
+    /// - `bool` - Whether the viewport is in fullscreen mode.
+    pub(crate) fn sync_viewport_resolution(
+        &mut self,
+        bounds: Rect,
+        scale_factor: f32,
+        fullscreen: bool,
+    ) {
+        if !self.get_auto_resolution() || bounds.get_width() < 32.0 || bounds.get_height() < 32.0 {
+            return;
+        }
+        let (target_w, target_h): (u32, u32) =
+            compute_raytrace_target_dims(bounds, scale_factor, fullscreen);
+        let cfg: RaytraceConfig = self.get_session().get_config();
+        if cfg.get_width() == target_w && cfg.get_height() == target_h {
+            return;
+        }
+        let aspect: f32 = (target_w as f32) / (target_h.max(1) as f32);
+        let preset: EuvRaytracePreset = self.get_preset();
+        let yaw: f32 = self.get_orbit_yaw();
+        let pitch: f32 = self.get_orbit_pitch();
+        let dist: f32 = self.get_orbit_distance();
+        self.get_mut_session().resize(target_w, target_h);
+        self.set_scene(build_raytrace_preset_scene(
+            preset, aspect, yaw, pitch, dist,
+        ));
+        let _: RaytraceStats = self.render_initial_passes();
     }
 
     /// Applies an incremental pointer-drag orbit delta in logical pixels and renders an immediate interactive preview pass.
@@ -124,19 +175,72 @@ impl RaytraceViewportRuntime {
         self.render_pass()
     }
 
+    /// Completes an interactive orbit drag by refining the settled camera view up to `RT_VP_INITIAL_SAMPLES`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<RaytraceStats>` - Updated telemetry if additional anti-aliased samples were rendered.
+    pub(crate) fn finish_orbit_and_refine(&mut self) -> Option<RaytraceStats> {
+        let completed: u32 = self.get_session().get_stats().get_completed_passes();
+        if completed >= RT_VP_INITIAL_SAMPLES {
+            return None;
+        }
+        let needed: u32 = RT_VP_INITIAL_SAMPLES.saturating_sub(completed);
+        Some(self.render_samples_batch(needed))
+    }
+
+    /// Accumulates additional jittered progressive passes up to `RT_VP_MAX_SPP` and refreshes `cached_image`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<RaytraceStats>` - Updated telemetry if convergence had not yet reached `RT_VP_MAX_SPP`.
+    pub(crate) fn refine_progressive(&mut self) -> Option<RaytraceStats> {
+        let completed: u32 = self.get_session().get_stats().get_completed_passes();
+        if completed >= RT_VP_MAX_SPP {
+            return None;
+        }
+        let remaining: u32 = RT_VP_MAX_SPP.saturating_sub(completed);
+        let batch: u32 = remaining.min(RT_VP_REFINE_STEP_SAMPLES);
+        Some(self.render_samples_batch(batch))
+    }
+
+    /// Renders a crystal-clear denoised initial batch (`RT_VP_INITIAL_SAMPLES`) for Frame 0 or camera/preset resets.
+    ///
+    /// # Returns
+    ///
+    /// - `RaytraceStats` - Telemetry reported by `RaytraceSession::render_samples`.
+    pub(crate) fn render_initial_passes(&mut self) -> RaytraceStats {
+        self.render_samples_batch(RT_VP_INITIAL_SAMPLES)
+    }
+
+    /// Renders `samples` anti-aliased jittered passes with a single SVGF denoise + AgX tonemap and refreshes `cached_image`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Number of jittered full-frame samples to accumulate (`>= 1`).
+    ///
+    /// # Returns
+    ///
+    /// - `RaytraceStats` - Updated telemetry snapshot.
+    pub(crate) fn render_samples_batch(&mut self, samples: u32) -> RaytraceStats {
+        let scene_snapshot: RaytraceScene = self.get_scene().clone();
+        let stats: RaytraceStats = self
+            .get_mut_session()
+            .render_samples(&scene_snapshot, samples.max(1));
+        let cfg: RaytraceConfig = self.get_session().get_config();
+        let pixels: Vec<u8> = self.get_session().rgba8_slice().to_vec();
+        let image: ImageBuffer = ImageBuffer::new(cfg.get_width(), cfg.get_height(), pixels);
+        self.set_cached_image(Some(image));
+        stats
+    }
+
     /// Renders one full progressive sample pass and refreshes the cached `ImageBuffer`.
     ///
     /// # Returns
     ///
     /// - `RaytraceStats` - Telemetry reported by `RaytraceSession::render_full_pass`.
     pub(crate) fn render_pass(&mut self) -> RaytraceStats {
-        let scene_snapshot: RaytraceScene = self.get_scene().clone();
-        let stats: RaytraceStats = self.get_mut_session().render_full_pass(&scene_snapshot);
-        let cfg: RaytraceConfig = self.get_session().get_config();
-        let pixels: Vec<u8> = self.get_session().rgba8_slice().to_vec();
-        let image: ImageBuffer = ImageBuffer::new(cfg.get_width(), cfg.get_height(), pixels);
-        self.set_cached_image(Some(image));
-        stats
+        self.render_samples_batch(1)
     }
 
     /// Clones the latest rendered `ImageBuffer` if available.
@@ -254,8 +358,18 @@ impl EuvRaytraceViewport {
         let initial_preset: EuvRaytracePreset = self.get_preset();
         let render_w: u32 = self.get_render_width();
         let render_h: u32 = self.get_render_height();
-        let aspect_val: f32 = self.get_aspect_ratio();
-        let min_h_val: f32 = self.get_min_height();
+        let raw_aspect: f32 = self.get_aspect_ratio();
+        let aspect_val: f32 = if raw_aspect.is_finite() && raw_aspect > 0.1 {
+            raw_aspect
+        } else {
+            RT_VP_DEFAULT_ASPECT
+        };
+        let raw_min_h: f32 = self.get_min_height();
+        let min_h_val: f32 = if raw_min_h.is_finite() && raw_min_h > 32.0 {
+            raw_min_h
+        } else {
+            RT_VP_DEFAULT_MIN_HEIGHT
+        };
         let Self {
             preset_sig,
             integrator_sig,
@@ -298,18 +412,23 @@ impl EuvRaytraceViewport {
         };
         let rt_paint: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
         let paint_rt = move |bounds: Rect, canvas_dl: &mut DisplayList| {
+            let live_scale: f32 = canvas_dl.get_scale_factor().clamp(0.5, 4.0);
+            let is_fs: bool = active_fs.get_untracked();
             let mut snapshot: Option<(ImageBuffer, String)> = None;
-            if let Ok(guard) = rt_paint.try_borrow()
-                && let Some(img) = guard.image_clone()
-            {
-                let cfg: RaytraceConfig = guard.get_session().get_config();
-                let hud: String = format_raytrace_hud_line(
-                    guard.get_preset(),
-                    cfg.get_integrator(),
-                    cfg.get_enable_denoiser(),
-                    guard.get_session().get_stats(),
-                );
-                snapshot = Some((img, hud));
+            if let Ok(mut guard) = rt_paint.try_borrow_mut() {
+                guard.sync_viewport_resolution(bounds, live_scale, is_fs);
+                if let Some(img) = guard.image_clone() {
+                    let cfg: RaytraceConfig = guard.get_session().get_config();
+                    let hud_base: String = format_raytrace_hud_line(
+                        guard.get_preset(),
+                        cfg.get_integrator(),
+                        cfg.get_enable_denoiser(),
+                        guard.get_session().get_stats(),
+                    );
+                    let hud: String =
+                        format!("{}x{} · {hud_base}", img.get_width(), img.get_height());
+                    snapshot = Some((img, hud));
+                }
             }
             if let Some((img, hud)) = snapshot {
                 canvas_dl.push(DrawCommand::Image {
@@ -372,9 +491,28 @@ impl EuvRaytraceViewport {
             }
         });
         let rt_up: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
+        let scene_up: SceneHandle = ctx.get_scene().clone();
         ctx.on_pointer_up(canvas_node, move |_: &UiEvent| {
-            if let Ok(mut guard) = rt_up.try_borrow_mut() {
-                guard.set_dragging(false);
+            let refined_stats: Option<RaytraceStats> = rt_up.try_borrow_mut().ok().and_then(
+                |mut guard: RefMut<'_, RaytraceViewportRuntime>| {
+                    let was_dragging: bool = guard.get_dragging();
+                    guard.set_dragging(false);
+                    if was_dragging {
+                        guard.finish_orbit_and_refine()
+                    } else {
+                        None
+                    }
+                },
+            );
+            if let Some(st) = refined_stats {
+                let _: bool = active_stats.set_if_changed(st);
+                scene_up.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.mark_dirty(canvas_node, DIRTY_PAINT);
+                        notify_frame_needed();
+                    },
+                    (),
+                );
             }
         });
         let rt_key: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
@@ -401,6 +539,21 @@ impl EuvRaytraceViewport {
                 KeyCode::Character('d') | KeyCode::Character('D') => {
                     let next_d: bool = !active_denoiser.get_untracked();
                     let _: bool = active_denoiser.set_if_changed(next_d);
+                }
+                KeyCode::Space => {
+                    let next_stats: Option<RaytraceStats> = rt_key.try_borrow_mut().ok().and_then(
+                        |mut guard: RefMut<'_, RaytraceViewportRuntime>| guard.refine_progressive(),
+                    );
+                    if let Some(st) = next_stats {
+                        let _: bool = active_stats.set_if_changed(st);
+                        scene_key.with_write(
+                            |tree: &mut SceneTree| {
+                                tree.mark_dirty(canvas_node, DIRTY_PAINT);
+                                notify_frame_needed();
+                            },
+                            (),
+                        );
+                    }
                 }
                 KeyCode::Character('r') | KeyCode::Character('R') => {
                     let cur_p: EuvRaytracePreset = active_preset.get_untracked();
@@ -437,15 +590,28 @@ impl EuvRaytraceViewport {
         let prev_preset_cell: Cell<EuvRaytracePreset> = Cell::new(init_preset);
         let prev_mode_cell: Cell<RtIntegratorMode> = Cell::new(init_mode);
         let prev_denoise_cell: Cell<bool> = Cell::new(init_denoise);
+        let prev_fs_cell: Cell<bool> = Cell::new(active_fs.get_untracked());
         let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let p: EuvRaytracePreset = active_preset.get();
                 let m: RtIntegratorMode = active_mode.get();
                 let d: bool = active_denoiser.get();
+                let fs: bool = active_fs.get();
                 let preset_changed: bool = prev_preset_cell.replace(p) != p;
                 let mode_changed: bool = prev_mode_cell.replace(m) != m;
                 let denoise_changed: bool = prev_denoise_cell.replace(d) != d;
-                if !preset_changed && !mode_changed && !denoise_changed {
+                let fs_changed: bool = prev_fs_cell.replace(fs) != fs;
+                if !preset_changed && !mode_changed && !denoise_changed && !fs_changed {
+                    return;
+                }
+                if !preset_changed && !mode_changed && !denoise_changed && fs_changed {
+                    scene_sync.with_write(
+                        |tree: &mut SceneTree| {
+                            tree.mark_dirty(canvas_node, DIRTY_PAINT);
+                            notify_frame_needed();
+                        },
+                        (),
+                    );
                     return;
                 }
                 let next_stats: Option<RaytraceStats> = rt_sync.try_borrow_mut().ok().map(

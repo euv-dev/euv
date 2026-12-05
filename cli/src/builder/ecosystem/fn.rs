@@ -672,11 +672,9 @@ pub fn generate_miniapp_project(
         let cfg_json: String = render_miniapp_project_config(vendor);
         fs::write(out_dir.join(cfg_file), cfg_json)?;
     }
-    write_icon_or_fallback(
-        icon_writer,
-        &assets_dir.join(FILE_LOGO_PNG),
-        ECOSYSTEM_ICON_SIZE_256,
-    )?;
+    let miniapp_logo_path: PathBuf = assets_dir.join(FILE_LOGO_PNG);
+    write_icon_or_fallback(icon_writer, &miniapp_logo_path, ECOSYSTEM_ICON_SIZE_256)?;
+    convert_png_file_to_studio_card_icon(&miniapp_logo_path, ECOSYSTEM_ICON_SIZE_256)?;
     if let Some(artifacts) = wasm_artifacts {
         let _: u64 = fs::copy(
             artifacts.get_wasm_path(),
@@ -834,11 +832,9 @@ pub fn generate_quickapp_project(
     fs::write(common_dir.join(FILE_EUV_BRIDGE_JS), bridge_js)?;
     fs::write(out_dir.join(REL_SRC_APP_UX), QUICKAPP_APP_UX_TEMPLATE)?;
     fs::write(index_dir.join(FILE_INDEX_UX), QUICKAPP_INDEX_UX_TEMPLATE)?;
-    write_icon_or_fallback(
-        icon_writer,
-        &common_dir.join(FILE_LOGO_PNG),
-        ECOSYSTEM_ICON_SIZE_256,
-    )?;
+    let quickapp_logo_path: PathBuf = common_dir.join(FILE_LOGO_PNG);
+    write_icon_or_fallback(icon_writer, &quickapp_logo_path, ECOSYSTEM_ICON_SIZE_256)?;
+    convert_png_file_to_studio_card_icon(&quickapp_logo_path, ECOSYSTEM_ICON_SIZE_256)?;
     if let Some(artifacts) = wasm_artifacts {
         let _: u64 = fs::copy(
             artifacts.get_wasm_path(),
@@ -1176,11 +1172,9 @@ pub const HOST_HARMONY_DEVICE: HarmonyDeviceType = {};\n",
         out_dir.join(REL_APPSCOPE_ELEMENT).join(FILE_STRING_JSON),
         HARMONY_APP_STRING_JSON,
     )?;
-    write_icon_or_fallback(
-        icon_writer,
-        &out_dir.join(REL_APPSCOPE_MEDIA).join(FILE_APP_ICON_PNG),
-        ECOSYSTEM_ICON_SIZE_512,
-    )?;
+    let harmony_icon_path: PathBuf = out_dir.join(REL_APPSCOPE_MEDIA).join(FILE_APP_ICON_PNG);
+    write_icon_or_fallback(icon_writer, &harmony_icon_path, ECOSYSTEM_ICON_SIZE_512)?;
+    convert_png_file_to_studio_card_icon(&harmony_icon_path, ECOSYSTEM_ICON_SIZE_512)?;
     fs::write(out_dir.join(REL_HARMONY_MODULE_JSON5), module_json5)?;
     fs::write(
         out_dir.join(REL_HARMONY_PROFILE).join(FILE_MAIN_PAGES_JSON),
@@ -1731,11 +1725,9 @@ fn generate_vela_watch_project(
     fs::write(common_dir.join(FILE_EUV_BRIDGE_JS), bridge_js)?;
     fs::write(out_dir.join(REL_SRC_APP_UX), VELA_APP_UX)?;
     fs::write(pages_dir.join(FILE_INDEX_UX), VELA_INDEX_UX_TEMPLATE)?;
-    write_icon_or_fallback(
-        icon_writer,
-        &common_dir.join(FILE_LOGO_PNG),
-        ECOSYSTEM_ICON_SIZE_192,
-    )?;
+    let wearable_logo_path: PathBuf = common_dir.join(FILE_LOGO_PNG);
+    write_icon_or_fallback(icon_writer, &wearable_logo_path, ECOSYSTEM_ICON_SIZE_192)?;
+    convert_png_file_to_studio_card_icon(&wearable_logo_path, ECOSYSTEM_ICON_SIZE_192)?;
     if let Some(artifacts) = wasm_artifacts {
         let _: u64 = fs::copy(
             artifacts.get_wasm_path(),
@@ -1847,11 +1839,9 @@ fn generate_vivo_blueos_project(
     fs::write(common_dir.join(FILE_EUV_BRIDGE_JS), bridge_js)?;
     fs::write(out_dir.join(REL_SRC_APP_UX), VIVO_APP_UX_TEMPLATE)?;
     fs::write(pages_dir.join(FILE_INDEX_UX), VIVO_INDEX_UX_TEMPLATE)?;
-    write_icon_or_fallback(
-        icon_writer,
-        &common_dir.join(FILE_LOGO_PNG),
-        ECOSYSTEM_ICON_SIZE_192,
-    )?;
+    let wearable_logo_path: PathBuf = common_dir.join(FILE_LOGO_PNG);
+    write_icon_or_fallback(icon_writer, &wearable_logo_path, ECOSYSTEM_ICON_SIZE_192)?;
+    convert_png_file_to_studio_card_icon(&wearable_logo_path, ECOSYSTEM_ICON_SIZE_192)?;
     if let Some(artifacts) = wasm_artifacts {
         let _: u64 = fs::copy(
             artifacts.get_wasm_path(),
@@ -1940,16 +1930,12 @@ fn generate_oppo_watch_project(
         java_dir.join(FILE_OPPO_ACTIVITY_JAVA),
         OPPO_WATCH_ACTIVITY_TEMPLATE,
     )?;
-    write_icon_or_fallback(
-        icon_writer,
-        &out_dir.join(REL_OPPO_ICON_XXHDPI),
-        ECOSYSTEM_ICON_SIZE_144,
-    )?;
-    write_icon_or_fallback(
-        icon_writer,
-        &out_dir.join(REL_OPPO_ICON_XXXHDPI),
-        ECOSYSTEM_ICON_SIZE_192,
-    )?;
+    let oppo_144_path: PathBuf = out_dir.join(REL_OPPO_ICON_XXHDPI);
+    write_icon_or_fallback(icon_writer, &oppo_144_path, ECOSYSTEM_ICON_SIZE_144)?;
+    convert_png_file_to_studio_card_icon(&oppo_144_path, ECOSYSTEM_ICON_SIZE_144)?;
+    let oppo_192_path: PathBuf = out_dir.join(REL_OPPO_ICON_XXXHDPI);
+    write_icon_or_fallback(icon_writer, &oppo_192_path, ECOSYSTEM_ICON_SIZE_192)?;
+    convert_png_file_to_studio_card_icon(&oppo_192_path, ECOSYSTEM_ICON_SIZE_192)?;
     Ok(out_dir)
 }
 
@@ -2011,11 +1997,9 @@ fn generate_garmin_watch_project(
     fs::write(&strings_path, GARMIN_STRINGS_XML)?;
     fs::write(&drawables_path, GARMIN_DRAWABLES_XML)?;
     fs::write(&source_path, GARMIN_APP_MC_TEMPLATE)?;
-    write_icon_or_fallback(
-        icon_writer,
-        &out_dir.join(REL_GARMIN_ICON),
-        ECOSYSTEM_ICON_SIZE_64,
-    )?;
+    let garmin_icon_path: PathBuf = out_dir.join(REL_GARMIN_ICON);
+    write_icon_or_fallback(icon_writer, &garmin_icon_path, ECOSYSTEM_ICON_SIZE_64)?;
+    convert_png_file_to_studio_card_icon(&garmin_icon_path, ECOSYSTEM_ICON_SIZE_64)?;
     Ok(out_dir)
 }
 
@@ -2092,11 +2076,9 @@ fn generate_zeppos_watch_project(
     fs::write(out_dir.join(FILE_APP_JS), ZEPPOS_APP_JS_TEMPLATE)?;
     fs::write(utils_dir.join(FILE_EUV_BRIDGE_JS), bridge_js)?;
     fs::write(page_dir.join(FILE_INDEX_JS), ZEPPOS_INDEX_JS_TEMPLATE)?;
-    write_icon_or_fallback(
-        icon_writer,
-        &assets_dir.join(FILE_ICON_PNG),
-        ECOSYSTEM_ICON_SIZE_100,
-    )?;
+    let zeppos_icon_path: PathBuf = assets_dir.join(FILE_ICON_PNG);
+    write_icon_or_fallback(icon_writer, &zeppos_icon_path, ECOSYSTEM_ICON_SIZE_100)?;
+    convert_png_file_to_studio_card_icon(&zeppos_icon_path, ECOSYSTEM_ICON_SIZE_100)?;
     if let Some(artifacts) = wasm_artifacts {
         let _: u64 = fs::copy(
             artifacts.get_wasm_path(),

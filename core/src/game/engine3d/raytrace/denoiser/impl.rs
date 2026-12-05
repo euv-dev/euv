@@ -1,5 +1,41 @@
 use super::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+// SAFETY: `EngineWorkerPool::parallel_for_chunks` assigns disjoint row ranges `y0..y1` to each worker.
+unsafe impl Sync for VarianceRowMutView {}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl VarianceRowMutView {
+    /// Returns the base mutable variance pointer while capturing the `Sync` wrapper by reference.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut f32` - Base pointer to the pre-allocated variance buffer.
+    #[must_use]
+    pub(crate) fn ptr(&self) -> *mut f32 {
+        let Self { var_ptr } = *self;
+        var_ptr
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+// SAFETY: `EngineWorkerPool::parallel_for_chunks` assigns disjoint row ranges `y0..y1` to each worker.
+unsafe impl Sync for SvgfRowMutView {}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SvgfRowMutView {
+    /// Returns the base mutable `(color, variance)` pointers while capturing the `Sync` wrapper by reference.
+    ///
+    /// # Returns
+    ///
+    /// - `(*mut Vec3, *mut f32)` - Base pointers to destination color and variance buffers.
+    #[must_use]
+    pub(crate) fn ptrs(&self) -> (*mut Vec3, *mut f32) {
+        let Self { color_ptr, var_ptr } = *self;
+        (color_ptr, var_ptr)
+    }
+}
+
 /// Persistent G-buffer allocation, clearing, and per-pixel update helpers for `RtGBuffer`.
 impl RtGBuffer {
     /// Allocates a new `RtGBuffer` sized for `width x height` pixels.
@@ -240,52 +276,26 @@ impl TemporalAccumulator {
         if out_variance.len() < len || len == 0 {
             return;
         }
-        let m1: &[f32] = self.get_moment_1().as_slice();
-        let m2: &[f32] = self.get_moment_2().as_slice();
-        let counts: &[u32] = self.get_sample_counts().as_slice();
-        let rad: &[Vec3] = self.get_radiance().as_slice();
-        let hit_mask: &[u8] = gbuffer.get_hit_mask().as_slice();
-        let wi: isize = w as isize;
-        let hi: isize = h as isize;
-        for py in 0..h {
-            for px in 0..w {
-                let idx: usize = py * w + px;
-                if counts[idx] >= 2 {
-                    out_variance[idx] = (m2[idx] - m1[idx] * m1[idx]).max(0.0);
-                } else {
-                    let center_hit: u8 = hit_mask.get(idx).copied().unwrap_or(0);
-                    let mut sum_l: f32 = 0.0;
-                    let mut sum_l2: f32 = 0.0;
-                    let mut n_valid: f32 = 0.0;
-                    for dy in -1_isize..=1_isize {
-                        let ny: isize = (py as isize) + dy;
-                        if ny < 0 || ny >= hi {
-                            continue;
-                        }
-                        for dx in -1_isize..=1_isize {
-                            let nx: isize = (px as isize) + dx;
-                            if nx < 0 || nx >= wi {
-                                continue;
-                            }
-                            let n_idx: usize = (ny as usize) * w + (nx as usize);
-                            if hit_mask.get(n_idx).copied().unwrap_or(0) != center_hit {
-                                continue;
-                            }
-                            let l: f32 = rgb_luminance(rad[n_idx]);
-                            sum_l += l;
-                            sum_l2 += l * l;
-                            n_valid += 1.0;
-                        }
-                    }
-                    if n_valid > 1.0 {
-                        let mean: f32 = sum_l / n_valid;
-                        out_variance[idx] = (sum_l2 / n_valid - mean * mean).max(0.0);
-                    } else {
-                        out_variance[idx] = 0.0;
-                    }
-                }
-            }
+        #[cfg(not(target_arch = "wasm32"))]
+        if h >= 16 && len >= 4096 {
+            let view: VarianceRowMutView = VarianceRowMutView {
+                var_ptr: out_variance.as_mut_ptr(),
+            };
+            global_engine_worker_pool().parallel_for_chunks(
+                h,
+                8,
+                |y0: usize, y1: usize, _: usize| {
+                    let offset: usize = y0 * w;
+                    let slice_len: usize = (y1 - y0) * w;
+                    // SAFETY: Workers receive strictly disjoint row spans `[y0..y1)` within `len`.
+                    let row_out: &mut [f32] =
+                        unsafe { from_raw_parts_mut(view.ptr().add(offset), slice_len) };
+                    eval_variance_row_band(self, gbuffer, y0, y1, row_out);
+                },
+            );
+            return;
         }
+        eval_variance_row_band(self, gbuffer, 0, h, &mut out_variance[..len]);
     }
 
     /// Computes the average temporal variance across all accumulated pixels.
@@ -437,8 +447,6 @@ impl SvgfDenoiser {
         let cfg: SvgfConfig = self.get_config();
         let iterations: u32 = cfg.get_iterations().clamp(1, SVGF_MAX_ITERATIONS);
         let demod: bool = cfg.get_demodulate_albedo();
-        let normals: &[Vec3] = gbuffer.get_normal().as_slice();
-        let depths: &[f32] = gbuffer.get_depth().as_slice();
         let albedos: &[Vec3] = gbuffer.get_albedo().as_slice();
         let hit_mask: &[u8] = gbuffer.get_hit_mask().as_slice();
         let Self {
@@ -462,76 +470,60 @@ impl SvgfDenoiser {
             }
             ping_variance[idx] = input_variance[idx].max(0.0);
         }
-        let wi: isize = w as isize;
-        let hi: isize = h as isize;
-        let var_floor: f32 = cfg.get_variance_floor().max(1e-6);
         for pass in 0..iterations {
             let step: isize = 1_isize << pass;
-            let step_f: f32 = step as f32;
-            for py in 0..h {
-                for px in 0..w {
-                    let p_idx: usize = py * w + px;
-                    let p_color: Vec3 = ping_color[p_idx];
-                    let p_var: f32 = ping_variance[p_idx];
-                    let p_hit: u8 = hit_mask[p_idx];
-                    if p_hit == 0 {
-                        pong_color[p_idx] = p_color;
-                        pong_variance[p_idx] = p_var;
-                        continue;
-                    }
-                    let p_normal: Vec3 = normals[p_idx];
-                    let p_depth: f32 = depths[p_idx];
-                    let p_luma: f32 = rgb_luminance(p_color);
-                    let filtered_var: f32 =
-                        filter_variance_3x3(ping_variance.as_slice(), hit_mask, [w, h], [px, py]);
-                    let luma_sigma: f32 = filtered_var.max(var_floor).sqrt();
-                    let grad_z: f32 = estimate_depth_gradient(depths, hit_mask, [w, h], [px, py]);
-                    let center_k: f32 = SVGF_ATROUS_KERNEL_1D[0] * SVGF_ATROUS_KERNEL_1D[0];
-                    let mut sum_color: Vec3 = p_color.scale(center_k);
-                    let mut sum_var: f32 = p_var * center_k * center_k;
-                    let mut sum_w: f32 = center_k;
-                    for ky in -2_isize..=2_isize {
-                        let qy: isize = (py as isize) + ky * step;
-                        if qy < 0 || qy >= hi {
-                            continue;
-                        }
-                        let wy_k: f32 = SVGF_ATROUS_KERNEL_1D[ky.unsigned_abs()];
-                        for kx in -2_isize..=2_isize {
-                            if kx == 0 && ky == 0 {
-                                continue;
-                            }
-                            let qx: isize = (px as isize) + kx * step;
-                            if qx < 0 || qx >= wi {
-                                continue;
-                            }
-                            let q_idx: usize = (qy as usize) * w + (qx as usize);
-                            if hit_mask[q_idx] != p_hit {
-                                continue;
-                            }
-                            let k_weight: f32 = wy_k * SVGF_ATROUS_KERNEL_1D[kx.unsigned_abs()];
-                            let q_color: Vec3 = ping_color[q_idx];
-                            let q_luma: f32 = rgb_luminance(q_color);
-                            let dist_step: f32 = ((kx * kx + ky * ky) as f32).sqrt() * step_f;
-                            let edge_w: f32 = svgf_edge_stopping_weight(
-                                [p_normal, normals[q_idx]],
-                                [p_depth, depths[q_idx]],
-                                [p_luma, q_luma],
-                                grad_z * dist_step + 0.02,
-                                luma_sigma,
-                                cfg,
-                            );
-                            let total_w: f32 = k_weight * edge_w;
-                            if total_w > 1e-6 {
-                                sum_color = sum_color.add(q_color.scale(total_w));
-                                sum_var += ping_variance[q_idx] * total_w * total_w;
-                                sum_w += total_w;
-                            }
-                        }
-                    }
-                    let inv_w: f32 = 1.0 / sum_w.max(SVGF_EPSILON);
-                    pong_color[p_idx] = sum_color.scale(inv_w);
-                    pong_variance[p_idx] = (sum_var * inv_w * inv_w).max(0.0);
-                }
+            let src_color: &[Vec3] = ping_color.as_slice();
+            let src_var: &[f32] = ping_variance.as_slice();
+            #[cfg(not(target_arch = "wasm32"))]
+            if h >= 16 && len >= 4096 {
+                let row_view: SvgfRowMutView = SvgfRowMutView {
+                    color_ptr: pong_color.as_mut_ptr(),
+                    var_ptr: pong_variance.as_mut_ptr(),
+                };
+                global_engine_worker_pool().parallel_for_chunks(
+                    h,
+                    8,
+                    |y0: usize, y1: usize, _: usize| {
+                        let offset: usize = y0 * w;
+                        let slice_len: usize = (y1 - y0) * w;
+                        let (c_ptr, v_ptr): (*mut Vec3, *mut f32) = row_view.ptrs();
+                        // SAFETY: Workers receive strictly disjoint row spans `[y0..y1)` within `len`.
+                        let (dst_c, dst_v): (&mut [Vec3], &mut [f32]) = unsafe {
+                            (
+                                from_raw_parts_mut(c_ptr.add(offset), slice_len),
+                                from_raw_parts_mut(v_ptr.add(offset), slice_len),
+                            )
+                        };
+                        eval_atrous_row_band(
+                            cfg,
+                            gbuffer,
+                            (src_color, src_var),
+                            step,
+                            (y0, y1),
+                            (dst_c, dst_v),
+                        );
+                    },
+                );
+            } else {
+                eval_atrous_row_band(
+                    cfg,
+                    gbuffer,
+                    (src_color, src_var),
+                    step,
+                    (0, h),
+                    (&mut pong_color[..len], &mut pong_variance[..len]),
+                );
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                eval_atrous_row_band(
+                    cfg,
+                    gbuffer,
+                    (src_color, src_var),
+                    step,
+                    (0, h),
+                    (&mut pong_color[..len], &mut pong_variance[..len]),
+                );
             }
             swap(ping_color, pong_color);
             swap(ping_variance, pong_variance);

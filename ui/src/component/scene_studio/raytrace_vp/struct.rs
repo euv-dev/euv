@@ -25,6 +25,9 @@ pub(crate) struct RaytraceViewportRuntime {
     /// Previous logical pointer position recorded during orbit dragging.
     #[get(type(copy))]
     pub(crate) last_pointer: Point,
+    /// Whether live viewport bounds and physical `scale_factor` dynamically resize the ray-tracing framebuffer.
+    #[get(type(copy))]
+    pub(crate) auto_resolution: bool,
     /// Most recent RGBA8 image buffer ready for `DrawCommand::Image` painting.
     #[get(skip)]
     pub(crate) cached_image: Option<ImageBuffer>,
@@ -63,12 +66,12 @@ pub struct EuvRaytraceViewport {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) stats_sig: Option<Signal<RaytraceStats>>,
-    /// Internal ray-tracing framebuffer width in pixels (`160` by default).
+    /// Internal ray-tracing framebuffer width in pixels (`576` native / `512` wasm by default, auto-fitted to viewport HiDPI).
     #[new(skip)]
     #[get(type(copy))]
     #[prop(default = RT_VP_DEFAULT_RENDER_W)]
     pub(crate) render_width: u32,
-    /// Internal ray-tracing framebuffer height in pixels (`90` by default).
+    /// Internal ray-tracing framebuffer height in pixels (`324` native / `288` wasm by default, auto-fitted to viewport HiDPI).
     #[new(skip)]
     #[get(type(copy))]
     #[prop(default = RT_VP_DEFAULT_RENDER_H)]

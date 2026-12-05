@@ -17,10 +17,16 @@ pub(crate) struct FluidViewportRuntime {
     pub(crate) wake: WaveHeightfield2D,
     /// 2D Position-Based Fluids SPH liquid particle solver.
     pub(crate) sph: SphLiquidSolver3D,
-    /// Reusable metaball rasterizer for SPH particles.
-    pub(crate) mesher: LiquidSurfaceMesher,
     /// 2D staggered MAC grid Eulerian dye and thermal smoke solver.
     pub(crate) mac: MacFluidGrid2D,
+    /// Active HiDPI output framebuffer width in pixels shared across all 3 solvers.
+    #[get(type(copy))]
+    pub(crate) render_width: u32,
+    /// Active HiDPI output framebuffer height in pixels shared across all 3 solvers.
+    #[get(type(copy))]
+    pub(crate) render_height: u32,
+    /// Pre-allocated 2D SPH metaball scalar density staging buffer for zero-churn HiDPI rasterization.
+    pub(crate) sph_scalar_scratch: Vec<f32>,
     /// Pre-allocated RGBA8 pixel staging buffer for zero-churn blitting.
     pub(crate) rgba_scratch: Vec<u8>,
     /// Most recent rendered RGBA8 frame for `DrawCommand::Image`.
@@ -87,4 +93,12 @@ pub struct EuvFluidViewport {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+}
+
+/// Disjoint row-range mutable pointer wrapper for parallel fluid RGBA8 rasterization on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+pub(crate) struct FluidRgbaMutView {
+    /// Base raw pointer to destination RGBA8 bytes.
+    pub(crate) ptr: *mut u8,
 }
