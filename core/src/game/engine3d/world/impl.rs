@@ -1567,13 +1567,13 @@ impl Default for World3D {
     /// - `Self` - Empty `World3D`.
     fn default() -> Self {
         Self {
-            mesh_library: Vec::new(),
+            mesh_library: Arc::new(Vec::new()),
             objects: Vec::new(),
             camera: Camera3D::default(),
             sun: DirectionalLight3D::default(),
-            bvh: Bvh3D::default(),
-            dynamic_bvh: Bvh3D::default(),
-            mesh_local_bvhs: Vec::new(),
+            bvh: Arc::new(Bvh3D::default()),
+            dynamic_bvh: Arc::new(Bvh3D::default()),
+            mesh_local_bvhs: Arc::new(Vec::new()),
             dynamic_instances: Vec::new(),
             bvh_dirty: true,
             dynamic_bvh_dirty: true,
@@ -1633,6 +1633,150 @@ impl Default for World3D {
 
 /// Open-world construction, model importing, BVH rebuild, and live vehicle/camera simulation for `World3D`.
 impl World3D {
+    /// Returns a direct reference to the shared copy-on-write LOD mesh library with zero per-item indirection.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&Vec<MeshLodChain>` - Registered LOD mesh chains indexed by `mesh_id`.
+    #[inline]
+    #[must_use]
+    pub fn get_mesh_library(&self) -> &Vec<MeshLodChain> {
+        let Self { mesh_library, .. } = self;
+        mesh_library.as_ref()
+    }
+
+    /// Returns a mutable reference to the LOD mesh library, cloning on write only if shared across worlds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Vec<MeshLodChain>` - Unique mutable mesh library.
+    #[inline]
+    pub fn get_mut_mesh_library(&mut self) -> &mut Vec<MeshLodChain> {
+        let Self { mesh_library, .. } = self;
+        Arc::make_mut(mesh_library)
+    }
+
+    /// Replaces the entire LOD mesh library with a newly allocated shared vector.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world reference.
+    /// - `Vec<MeshLodChain>` - Replacement mesh library.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Self` - Updated world reference.
+    #[inline]
+    pub fn set_mesh_library(&mut self, next_mesh_library: Vec<MeshLodChain>) -> &mut Self {
+        let Self { mesh_library, .. } = self;
+        *mesh_library = Arc::new(next_mesh_library);
+        self
+    }
+
+    /// Returns a direct flat `&Bvh3D` reference to the static scene BVH (zero per-ray `Arc` indirection).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&Bvh3D` - Static scene acceleration structure.
+    #[inline]
+    #[must_use]
+    pub fn get_bvh(&self) -> &Bvh3D {
+        let Self { bvh, .. } = self;
+        bvh.as_ref()
+    }
+
+    /// Returns a mutable reference to the static scene BVH, cloning on write only if shared.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Bvh3D` - Unique mutable static scene BVH.
+    #[inline]
+    pub fn get_mut_bvh(&mut self) -> &mut Bvh3D {
+        let Self { bvh, .. } = self;
+        Arc::make_mut(bvh)
+    }
+
+    /// Replaces the static scene BVH with a newly built acceleration structure.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world reference.
+    /// - `Bvh3D` - Newly constructed static BVH.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Self` - Updated world reference.
+    #[inline]
+    pub fn set_bvh(&mut self, next_bvh: Bvh3D) -> &mut Self {
+        let Self { bvh, .. } = self;
+        *bvh = Arc::new(next_bvh);
+        self
+    }
+
+    /// Returns a direct flat `&Bvh3D` reference to the dynamic scene BVH (zero per-ray `Arc` indirection).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&Bvh3D` - Dynamic scene acceleration structure.
+    #[inline]
+    #[must_use]
+    pub fn get_dynamic_bvh(&self) -> &Bvh3D {
+        let Self { dynamic_bvh, .. } = self;
+        dynamic_bvh.as_ref()
+    }
+
+    /// Returns a mutable reference to the dynamic scene BVH, cloning on write only if shared.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Bvh3D` - Unique mutable dynamic scene BVH.
+    #[inline]
+    pub fn get_mut_dynamic_bvh(&mut self) -> &mut Bvh3D {
+        let Self { dynamic_bvh, .. } = self;
+        Arc::make_mut(dynamic_bvh)
+    }
+
+    /// Replaces the dynamic scene BVH with a newly built acceleration structure.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world reference.
+    /// - `Bvh3D` - Newly constructed dynamic BVH.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Self` - Updated world reference.
+    #[inline]
+    pub fn set_dynamic_bvh(&mut self, next_bvh: Bvh3D) -> &mut Self {
+        let Self { dynamic_bvh, .. } = self;
+        *dynamic_bvh = Arc::new(next_bvh);
+        self
+    }
+
     /// Registers a `MeshLodChain` in the instancing library and returns its `mesh_id`.
     ///
     /// # Arguments
@@ -2039,20 +2183,20 @@ impl World3D {
                 true,
                 dynamic_tris_scratch,
             );
+            let dyn_bvh: &mut Bvh3D = Arc::make_mut(dynamic_bvh);
             if dynamic_tris_scratch.is_empty() {
-                dynamic_bvh.rebuild_in_place(&[]);
-            } else if !topology_dirty
-                && dynamic_bvh.refit_from_source(dynamic_tris_scratch.as_slice())
+                dyn_bvh.rebuild_in_place(&[]);
+            } else if !topology_dirty && dyn_bvh.refit_from_source(dynamic_tris_scratch.as_slice())
             {
                 let check_degraded: bool = ((*dynamic_bvh_refits + 1) & 15) == 0;
-                if check_degraded && dynamic_bvh.needs_rebuild_after_refit(3.5) {
-                    dynamic_bvh.rebuild_in_place(dynamic_tris_scratch.as_slice());
+                if check_degraded && dyn_bvh.needs_rebuild_after_refit(3.5) {
+                    dyn_bvh.rebuild_in_place(dynamic_tris_scratch.as_slice());
                     *dynamic_bvh_rebuilds = dynamic_bvh_rebuilds.saturating_add(1);
                 } else {
                     *dynamic_bvh_refits = dynamic_bvh_refits.saturating_add(1);
                 }
             } else {
-                dynamic_bvh.rebuild_in_place(dynamic_tris_scratch.as_slice());
+                dyn_bvh.rebuild_in_place(dynamic_tris_scratch.as_slice());
                 *dynamic_bvh_rebuilds = dynamic_bvh_rebuilds.saturating_add(1);
             }
             *dynamic_bvh_dirty = false;
@@ -2075,7 +2219,7 @@ impl World3D {
             ..
         } = self;
         if mesh_local_bvhs.len() < mesh_library.len() {
-            mesh_local_bvhs.resize_with(mesh_library.len(), || None);
+            Arc::make_mut(mesh_local_bvhs).resize_with(mesh_library.len(), || None);
         }
         dynamic_instances.clear();
         for (obj_idx, obj) in objects.iter().enumerate() {
@@ -2109,7 +2253,7 @@ impl World3D {
                         ));
                     }
                 }
-                mesh_local_bvhs[mesh_id] = Some(Bvh3D::build(local_tris));
+                Arc::make_mut(mesh_local_bvhs)[mesh_id] = Some(Bvh3D::build(local_tris));
             }
             let transform_val: Transform3D = obj.get_transform();
             dynamic_instances.push(DynamicRayInstance {
@@ -2547,7 +2691,7 @@ impl World3D {
         let mut scale_factor: u32 = u32::MAX;
         let mut dc: u32 = u32::MAX;
         Self::trace_any_shadow_with_instances(
-            bvh,
+            bvh.as_ref(),
             dynamic_instances.as_slice(),
             mesh_local_bvhs.as_slice(),
             (
@@ -2588,7 +2732,7 @@ impl World3D {
             ..
         } = self;
         let raw: [Option<(f32, Vec3, PbrMaterial)>; 4] = Self::trace_closest_packet4_with_instances(
-            bvh,
+            bvh.as_ref(),
             dynamic_instances.as_slice(),
             mesh_local_bvhs.as_slice(),
             pkt,
@@ -2641,7 +2785,7 @@ impl World3D {
         } = self;
         let (blend_factor, normal, material): (f32, Vec3, PbrMaterial) =
             Self::trace_closest_with_instances(
-                bvh,
+                bvh.as_ref(),
                 dynamic_instances.as_slice(),
                 mesh_local_bvhs.as_slice(),
                 (
@@ -3861,6 +4005,14 @@ impl World3D {
         populate_city_ecosystem_and_furniture(&mut world);
         world.sync_environment_lighting();
         world.ensure_bvh();
+        {
+            let Self {
+                dynamic_tris_scratch,
+                ..
+            } = &mut world;
+            dynamic_tris_scratch.clear();
+            dynamic_tris_scratch.shrink_to_fit();
+        }
         world
     }
 
