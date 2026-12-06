@@ -2570,7 +2570,7 @@ fn game_engine3d_all_city_buildings_and_props_block_top_speed_car_without_penetr
             assert!(obj.get_solid_collider());
         } else if name.starts_with("lamp_pole_") {
             lamp_count += 1;
-            assert!(obj.get_solid_collider());
+            assert!(obj.get_is_dynamic());
         } else if name == "player_gt_car" || name.starts_with("ai_traffic_") {
             let v_bounds: AxisAlignedBox3D = world.get_mesh_library()[obj.get_mesh_id()]
                 .get_levels()
@@ -2615,7 +2615,7 @@ fn game_engine3d_all_city_buildings_and_props_block_top_speed_car_without_penetr
         "skyline_silhouette_4",
         "palm_1_0",
         "arch_pillar_0_0",
-        "lamp_pole_2",
+        "eco_bus_shelter_0",
         "coastal_seawall_2",
     ];
     let actions: ActionMap = ActionMap::default();
@@ -2630,7 +2630,7 @@ fn game_engine3d_all_city_buildings_and_props_block_top_speed_car_without_penetr
             .get_objects()
             .iter()
             .position(|obj: &SceneObject3D| obj.get_name().as_str() == *target_name)
-            .unwrap();
+            .unwrap_or_else(|| panic!("missing static collider target `{target_name}`"));
         let target_bounds: AxisAlignedBox3D = world.get_objects()[target_idx].get_world_bounds();
         let target_x: f32 =
             (target_bounds.get_min().get_x() + target_bounds.get_max().get_x()) * 0.5;
@@ -2803,7 +2803,7 @@ fn water_sailboat_camera_remains_smooth_across_60hz_and_180hz_with_active_waves_
         solver.capture_snapshot_into(&mut init_snap);
         let mut snapshots: DoubleBufferedSnapshot<FluidSimSnapshot> =
             DoubleBufferedSnapshot::new(init_snap);
-        let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::new_renderer();
+        let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
         let mut pass: GpuOceanScenePass = GpuOceanScenePass::default();
         let fixed_dt: f32 = 1.0 / 60.0;
         let mut prev_horizon: Option<f32> = None;
@@ -3575,9 +3575,9 @@ fn racing_car_touch_reverse_steering_all_quadrants_and_pointer_cancel() {
     let (fr_dx, fr_dz, fr_yaw): (f32, f32, f32) = run_drag(48.0, -48.0, &actions);
     assert!(fr_dx > 0.05 && fr_dz < -0.5 && fr_yaw < -0.05);
     let (rl_dx, rl_dz, rl_yaw): (f32, f32, f32) = run_drag(-48.0, 48.0, &actions);
-    assert!(rl_dx < -0.05 && rl_dz > 0.5 && rl_yaw < -0.05);
+    assert!(rl_dx > 0.05 && rl_dz > 0.5 && rl_yaw > 0.05);
     let (rr_dx, rr_dz, rr_yaw): (f32, f32, f32) = run_drag(48.0, 48.0, &actions);
-    assert!(rr_dx > 0.05 && rr_dz > 0.5 && rr_yaw > 0.05);
+    assert!(rr_dx < -0.05 && rr_dz > 0.5 && rr_yaw < -0.05);
     let mut kb_world: World3D = World3D::create_open_world_city();
     let kb_idx: usize = kb_world.vehicle_index().expect("street racer vehicle");
     let kb_start: Vec3 = kb_world.get_objects()[kb_idx]
@@ -4071,7 +4071,7 @@ fn game3d_gpu_scene_pass_emits_niagara_particles_and_reverse_framing_clears_hud(
     let particle_mesh_idx: usize = world.get_mesh_library().len();
     assert_eq!(mesh_ranges.len(), particle_mesh_idx + 1);
     let (particle_vert_start, particle_vert_count): (u32, u32) = mesh_ranges[particle_mesh_idx];
-    assert_eq!(particle_vert_count, 24);
+    assert_eq!(particle_vert_count, 6);
     let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
     let init_snap: World3DSnapshot =
         World3DSnapshot::capture(&world, 0, true, Vec::new(), Vec::new());
@@ -4108,14 +4108,14 @@ fn game3d_gpu_scene_pass_emits_niagara_particles_and_reverse_framing_clears_hud(
         (&mesh_buf, mesh_ranges.as_slice()),
         &mut pass,
     );
-    let particle_batch: Option<GpuWorld3dMeshRange> =
-        pass.get_draw_batches()
-            .iter()
-            .copied()
-            .find(|batch: &GpuWorld3dMeshRange| {
-                batch.get_vertex_start() == particle_vert_start
-                    && batch.get_vertex_count() == particle_vert_count
-            });
+    let particle_batch: Option<GpuWorld3dMeshRange> = pass
+        .get_alpha_draw_batches()
+        .iter()
+        .copied()
+        .find(|batch: &GpuWorld3dMeshRange| {
+            batch.get_vertex_start() == particle_vert_start
+                && batch.get_vertex_count() == particle_vert_count
+        });
     assert!(
         particle_batch.is_some_and(|batch: GpuWorld3dMeshRange| batch.get_instance_count() > 0),
         "boost must emit visible GPU Niagara particle instances"
@@ -4148,14 +4148,14 @@ fn game3d_gpu_scene_pass_emits_niagara_particles_and_reverse_framing_clears_hud(
         (&mesh_buf, mesh_ranges.as_slice()),
         &mut pass,
     );
-    let drift_batch: Option<GpuWorld3dMeshRange> =
-        pass.get_draw_batches()
-            .iter()
-            .copied()
-            .find(|batch: &GpuWorld3dMeshRange| {
-                batch.get_vertex_start() == particle_vert_start
-                    && batch.get_vertex_count() == particle_vert_count
-            });
+    let drift_batch: Option<GpuWorld3dMeshRange> = pass
+        .get_alpha_draw_batches()
+        .iter()
+        .copied()
+        .find(|batch: &GpuWorld3dMeshRange| {
+            batch.get_vertex_start() == particle_vert_start
+                && batch.get_vertex_count() == particle_vert_count
+        });
     assert!(
         drift_batch.is_some_and(|batch: GpuWorld3dMeshRange| batch.get_instance_count() > 0),
         "drift must emit visible GPU Niagara smoke instances"
@@ -4219,7 +4219,7 @@ fn game3d_gpu_scene_pass_emits_niagara_particles_and_reverse_framing_clears_hud(
             &mut pass,
         );
         let parity_boost_batch: Option<GpuWorld3dMeshRange> = pass
-            .get_draw_batches()
+            .get_alpha_draw_batches()
             .iter()
             .copied()
             .find(|batch: &GpuWorld3dMeshRange| {
@@ -4256,7 +4256,7 @@ fn game3d_gpu_scene_pass_emits_niagara_particles_and_reverse_framing_clears_hud(
             &mut pass,
         );
         let parity_drift_batch: Option<GpuWorld3dMeshRange> = pass
-            .get_draw_batches()
+            .get_alpha_draw_batches()
             .iter()
             .copied()
             .find(|batch: &GpuWorld3dMeshRange| {
@@ -4278,18 +4278,35 @@ fn game_engine3d_zero_static_prop_overlap_and_solid_prop_colliders() {
     let mut static_solid_indices: Vec<usize> = Vec::new();
     for (obj_idx, obj) in objects.iter().enumerate() {
         let name: &str = obj.get_name().as_str();
-        let is_surface: bool = name == "city_ground" || name == CITY_OCEAN_MESH_NAME;
+        let is_surface: bool = name == "city_ground"
+            || name == CITY_OCEAN_MESH_NAME
+            || name.starts_with("eco_river_water_")
+            || name.starts_with("eco_bridge_deck_");
         let is_attached_dynamic_fx: bool = name.starts_with("player_wheel_")
             || name.starts_with("npc_wheel_")
             || name.starts_with("exhaust_flame_");
-        let is_surface_or_stud: bool =
-            is_surface || name.starts_with("stripe_") || is_attached_dynamic_fx;
+        let is_interactive_prop: bool = name.starts_with("lamp_pole_")
+            || name.starts_with("lamp_head_")
+            || name.starts_with(ECO_PREFIX_TRASH_BIN)
+            || name.starts_with(ECO_PREFIX_HYDRANT)
+            || name.starts_with(ECO_PREFIX_PROMENADE_LAMP)
+            || name.starts_with(ECO_PREFIX_BOLLARD)
+            || name.starts_with(ECO_PREFIX_BENCH)
+            || name.starts_with(ECO_PREFIX_ROAD_SIGN)
+            || name.starts_with(ECO_PREFIX_FLOWERBED)
+            || name.starts_with(ECO_PREFIX_SHRUB)
+            || name.starts_with(ECO_PREFIX_REED)
+            || name.starts_with(ECO_PREFIX_GRASS);
+        let is_surface_or_stud: bool = is_surface
+            || name.starts_with("stripe_")
+            || is_attached_dynamic_fx
+            || is_interactive_prop;
         if is_surface_or_stud {
             assert!(
                 !obj.get_solid_collider(),
                 "non-blocking surface or attached fx `{name}` must not have solid_collider"
             );
-            if is_attached_dynamic_fx {
+            if is_attached_dynamic_fx || is_interactive_prop {
                 assert!(
                     obj.get_is_dynamic(),
                     "attached visual sub-object `{name}` must be dynamic"
@@ -4349,8 +4366,7 @@ fn game_engine3d_zero_static_prop_overlap_and_solid_prop_colliders() {
 
 #[test]
 fn game_engine3d_player_car_collides_with_lamp_poles_arch_pillars_palms_and_skyline() {
-    let targets: [(&str, f32, f32, f32); 4] = [
-        ("lamp_pole_2", -6.5, -26.0, FRAC_PI_2),
+    let targets: [(&str, f32, f32, f32); 3] = [
         ("arch_pillar_0_0", -6.5, -36.0, FRAC_PI_2),
         ("palm_3_0", -6.5, -18.0, FRAC_PI_2),
         ("skyline_silhouette_4", -35.0, 40.0, FRAC_PI_2),
@@ -4650,11 +4666,11 @@ fn game_engine3d_sculpted_supercars_and_npc_fleet_geometry_and_smooth_normals() 
         "sculpt_suv",
         PbrMaterial::pbr(Color::hex(0xF59E0B), 0.65, 0.18, 0.48),
     );
-    assert_sculpted_vehicle_mesh_invariants(&lambo, "lamborghini_revuelto", 2500, 4500);
-    assert_sculpted_vehicle_mesh_invariants(&mustang, "mustang_s650", 2500, 4500);
-    assert_sculpted_vehicle_mesh_invariants(&sedan, "npc_sedan", 1000, 1800);
-    assert_sculpted_vehicle_mesh_invariants(&coupe, "npc_coupe", 1000, 1800);
-    assert_sculpted_vehicle_mesh_invariants(&suv, "npc_suv", 1000, 1800);
+    assert_sculpted_vehicle_mesh_invariants(&lambo, "lamborghini_revuelto", 2500, 9000);
+    assert_sculpted_vehicle_mesh_invariants(&mustang, "mustang_s650", 2500, 9000);
+    assert_sculpted_vehicle_mesh_invariants(&sedan, "npc_sedan", 1000, 5000);
+    assert_sculpted_vehicle_mesh_invariants(&coupe, "npc_coupe", 1000, 5000);
+    assert_sculpted_vehicle_mesh_invariants(&suv, "npc_suv", 1000, 5000);
     assert_ne!(lambo.get_indices().len(), mustang.get_indices().len());
     let lb: AxisAlignedBox3D = lambo.get_bounds();
     let mb: AxisAlignedBox3D = mustang.get_bounds();
@@ -4876,7 +4892,7 @@ fn game_engine3d_wheelless_chassis_standalone_wheels_and_wheel_layouts() {
             "{label} standalone wheel must be centered laterally along X axle (bounds={wb:?})"
         );
         assert!(
-            wheel.get_indices().len() >= 250 && wheel.get_indices().len() <= 1400,
+            wheel.get_indices().len() >= 250 && wheel.get_indices().len() <= 2200,
             "{label} standalone wheel tri count {} out of expected range",
             wheel.get_indices().len()
         );
@@ -5816,5 +5832,453 @@ fn game3d_v057_integrated_wheelless_chassis_rotating_wheels_and_weather_city_eco
             .get_material()
             .get_surface_detail(),
         SurfaceDetailMode::RiverWater
+    );
+}
+
+#[test]
+fn game_engine3d_volumetric_drift_smoke_alpha_billboards_and_clouds() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let actions: ActionMap = ActionMap::default();
+    let wid: WindowId = WindowId::new(1);
+    let mut input: InputState = InputState::new();
+    input.ingest(&WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    for _ in 0..45usize {
+        world.step_simulation(1.0 / 60.0, &input, &actions);
+    }
+    input.ingest(&WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Space, Modifiers::default(), false),
+    ));
+    input.ingest(&WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('d'), Modifiers::default(), false),
+    ));
+    input.set_virtual_drift(true);
+    for _ in 0..36usize {
+        world.step_simulation(1.0 / 60.0, &input, &actions);
+    }
+    assert!(
+        world.get_niagara().get_active_count() > 0,
+        "drifting at speed must emit volumetric Niagara drift smoke particles"
+    );
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    let (mesh_buf, mesh_ranges): (Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) =
+        world.build_gpu_mesh_buffer(1);
+    let init_snap: World3DSnapshot =
+        World3DSnapshot::capture(&world, 0, true, Vec::new(), Vec::new());
+    let snapshots: DoubleBufferedSnapshot<World3DSnapshot> = DoubleBufferedSnapshot::new(init_snap);
+    let pass: GpuWorld3dScenePass = world.build_gpu_scene_pass(
+        &snapshots,
+        1.0,
+        (1280, 720),
+        &quality,
+        (&mesh_buf, mesh_ranges.as_slice()),
+    );
+    assert!(
+        !pass.get_alpha_draw_batches().is_empty(),
+        "translucent alpha_draw_batches must contain smoke billboards, volumetric clouds, or river water"
+    );
+    let mut saw_smoke_quad: bool = false;
+    for batch in pass.get_alpha_draw_batches().iter() {
+        let inst_start: usize = batch.get_instance_start() as usize;
+        let inst_end: usize = inst_start + (batch.get_instance_count() as usize);
+        for inst in pass.get_instances()[inst_start..inst_end].iter() {
+            let mode: f32 = inst.get_model()[15];
+            if (8.5..9.5).contains(&mode) {
+                saw_smoke_quad = true;
+                assert_eq!(
+                    batch.get_vertex_count(),
+                    6,
+                    "drift smoke must render as 6-vertex volumetric billboard quads, never 24-vertex octahedrons"
+                );
+            }
+        }
+    }
+    assert!(
+        saw_smoke_quad,
+        "GPU alpha pass must contain volumetric smoke billboard instances (detail_mode == 9.0)"
+    );
+    let backend_shaders: [(&str, &str); 5] = [
+        ("Metal", include_str!("../../src/render/gpu/const.rs")),
+        ("WebGL2", include_str!("../../src/platform/web/const.rs")),
+        (
+            "AndroidGLES3",
+            include_str!("../../src/platform/android/const.rs"),
+        ),
+        (
+            "LinuxGLES3",
+            include_str!("../../src/platform/linux/const.rs"),
+        ),
+        (
+            "WindowsD3D11",
+            include_str!("../../src/platform/windows/const.rs"),
+        ),
+    ];
+    for &(label, src) in backend_shaders.iter() {
+        assert!(
+            src.contains("detail_mode > 8.5")
+                && src.contains("detail_mode > 9.5")
+                && src.contains("silver_hg")
+                && src.contains("riv_depth")
+                && src.contains("out_alpha"),
+            "{label} shader missing volumetric smoke billboard, Beer-powder sky cloud, or river depth alpha parity"
+        );
+    }
+}
+
+#[test]
+fn game_engine3d_carved_3d_river_depth_and_drivable_vehicle_entry_exit() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let sample_north: f32 = 36.0;
+    let center_east: f32 = river_center_x(sample_north);
+    assert!(
+        river_bed_height(center_east, sample_north) <= -2.15,
+        "carved riverbed center must have real vertical depth <= -2.15m"
+    );
+    assert!(
+        city_terrain_height(center_east, sample_north) < RIVER_WATER_SURFACE_ELEV - 1.5,
+        "river water channel must have >= 1.5m water depth below waterline"
+    );
+    for &bridge_north in RIVER_ROAD_BRIDGE_Z.iter() {
+        let bridge_east: f32 = river_center_x(bridge_north);
+        assert!(
+            city_terrain_height(bridge_east, bridge_north).abs() < 1.0e-4,
+            "road bridge deck at z={bridge_north} must remain flat at y = 0.0"
+        );
+    }
+    let ground_idx: usize = world
+        .get_objects()
+        .iter()
+        .position(|obj: &SceneObject3D| obj.get_name() == "city_ground")
+        .unwrap();
+    let ground_mesh_id: usize = world.get_objects()[ground_idx].get_mesh_id();
+    let ground_mesh: &Mesh3D = world.get_mesh_library()[ground_mesh_id]
+        .get_levels()
+        .first()
+        .unwrap();
+    let mut min_ground_elev: f32 = f32::INFINITY;
+    for vert in ground_mesh.get_vertices().iter() {
+        min_ground_elev = min_ground_elev.min(vert.get_position().get_y());
+    }
+    assert!(
+        min_ground_elev <= -2.0,
+        "city_ground 3D mesh must physically carve riverbed below -2.0m, got {min_ground_elev:.3}"
+    );
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let start_east: f32 = center_east + 12.6;
+    let car_mesh_id: usize = world.get_objects()[car_idx].get_mesh_id();
+    let car_bounds: AxisAlignedBox3D = world.get_mesh_library()[car_mesh_id]
+        .get_levels()
+        .first()
+        .unwrap()
+        .get_bounds();
+    let start_tr: Transform3D = Transform3D::new(
+        Vec3::new(start_east, 0.0, sample_north),
+        FRAC_PI_2,
+        Vec3::splat(1.1),
+    );
+    {
+        let obj_mut: &mut SceneObject3D = &mut world.get_mut_objects()[car_idx];
+        obj_mut.set_transform(start_tr);
+        obj_mut.set_world_bounds(start_tr.transform_bounds(car_bounds));
+    }
+    let actions: ActionMap = ActionMap::default();
+    let wid: WindowId = WindowId::new(1);
+    let mut input: InputState = InputState::new();
+    input.ingest(&WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let mut min_car_elev: f32 = f32::INFINITY;
+    let mut peak_water_fold: f32 = 0.0;
+    let mut saw_on_water: bool = false;
+    let mut saw_water_splash: bool = false;
+    let mut min_cam_elev: f32 = f32::INFINITY;
+    for _ in 0..240usize {
+        world.step_simulation(1.0 / 60.0, &input, &actions);
+        let pos: Vec3 = world.get_objects()[car_idx].get_transform().get_position();
+        min_car_elev = min_car_elev.min(pos.get_y());
+        peak_water_fold = peak_water_fold.max(world.player_water_fold_progress());
+        if world.player_on_water() {
+            saw_on_water = true;
+            if world.get_niagara().get_active_count() > 0 {
+                saw_water_splash = true;
+            }
+        }
+        min_cam_elev = min_cam_elev.min(world.get_camera().get_position().get_y());
+    }
+    let end_pos: Vec3 = world.get_objects()[car_idx].get_transform().get_position();
+    assert!(
+        saw_on_water,
+        "driving across carved river must engage buoyant amphibious hydroplane mode"
+    );
+    assert!(
+        min_car_elev >= RIVER_WATER_SURFACE_ELEV - 0.14,
+        "amphibious vehicle must float on water without clipping underwater (min_car_elev={min_car_elev:.3})"
+    );
+    assert!(
+        peak_water_fold > 0.70,
+        "amphibious vehicle must fold all four wheels horizontally on water (peak_water_fold={peak_water_fold:.3})"
+    );
+    assert!(
+        saw_water_splash,
+        "hydroplaning over river water must emit wake splash spray particles"
+    );
+    assert!(
+        end_pos.get_x() < center_east - 11.2 && end_pos.get_y() >= -0.08,
+        "vehicle must transition smoothly back onto dry land (end_pos={end_pos:?}, center_east={center_east:.2})"
+    );
+    assert!(
+        min_cam_elev >= RIVER_WATER_SURFACE_ELEV + 0.90,
+        "chase camera must stay above waterline while hydroplaning across river (min_cam_elev={min_cam_elev:.3})"
+    );
+    let ocean_tr: Transform3D = Transform3D::new(
+        Vec3::new(165.0, RIVER_WATER_SURFACE_ELEV + 0.06, -266.0),
+        -FRAC_PI_2,
+        Vec3::splat(1.1),
+    );
+    assert!(world.teleport_object(car_idx, ocean_tr));
+    for _ in 0..45usize {
+        world.step_simulation(1.0 / 60.0, &input, &actions);
+    }
+    let ocean_pos: Vec3 = world.get_objects()[car_idx].get_transform().get_position();
+    assert!(world.player_on_water());
+    assert!(world.player_water_fold_progress() > 0.85);
+    assert!(ocean_pos.get_y() >= RIVER_WATER_SURFACE_ELEV - 0.12);
+}
+
+#[test]
+fn game_engine3d_interactive_props_knock_lamps_bins_hydrants_and_crush_flora() {
+    let mut world: World3D = World3D::create_open_world_city();
+    assert!(world.interactive_prop_count() >= 100);
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let actions: ActionMap = ActionMap::default();
+    let wid: WindowId = WindowId::new(1);
+    let mut forward_input: InputState = InputState::new();
+    forward_input.ingest(&WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let prop_prefixes: [&str; 5] = [
+        "lamp_pole_2",
+        "eco_trash_bin_0",
+        "eco_fire_hydrant_0",
+        "eco_flowerbed_0",
+        "eco_grass_clump_0",
+    ];
+    for target_name in prop_prefixes.into_iter() {
+        let target_idx: usize = world
+            .get_objects()
+            .iter()
+            .position(|obj: &SceneObject3D| obj.get_name().as_str() == target_name)
+            .unwrap();
+        let target_pos: Vec3 = world.get_objects()[target_idx]
+            .get_transform()
+            .get_position();
+        let before_tr: Transform3D = world.get_objects()[target_idx].get_transform();
+        let approach_tr: Transform3D = Transform3D::new(
+            Vec3::new(target_pos.get_x(), 0.0, target_pos.get_z() + 4.8),
+            0.0,
+            Vec3::splat(1.1),
+        );
+        assert!(world.teleport_object(car_idx, approach_tr));
+        for _ in 0..45usize {
+            world.step_simulation(1.0 / 60.0, &forward_input, &actions);
+        }
+        let after_tr: Transform3D = world.get_objects()[target_idx].get_transform();
+        assert_ne!(
+            before_tr, after_tr,
+            "interactive prop `{target_name}` must react physically when struck or run over"
+        );
+    }
+    assert!(world.disturbed_interactive_prop_count() >= 5);
+}
+
+#[test]
+fn game_engine3d_realistic_procedural_modeling_fidelity_for_trees_furniture_and_vehicles() {
+    let world: World3D = World3D::create_open_world_city();
+    let find_mesh_counts = move |obj_prefix: &str| -> (usize, usize) {
+        let obj: &SceneObject3D = world
+            .get_objects()
+            .iter()
+            .find(|item: &&SceneObject3D| item.get_name().starts_with(obj_prefix))
+            .unwrap();
+        let mesh: &Mesh3D = world.get_mesh_library()[obj.get_mesh_id()]
+            .get_levels()
+            .first()
+            .unwrap();
+        (mesh.get_vertices().len(), mesh.get_indices().len())
+    };
+    let (bench_verts, bench_tris): (usize, usize) = find_mesh_counts("eco_park_bench_");
+    assert!(
+        bench_verts >= 350 && bench_tris >= 450,
+        "realistic multi-slat cast-iron park bench expected >=350v/>=450t, got ({bench_verts}, {bench_tris})"
+    );
+    let (bin_verts, bin_tris): (usize, usize) = find_mesh_counts("eco_trash_bin_");
+    assert!(
+        bin_verts >= 350 && bin_tris >= 450,
+        "realistic slatted hooded trash bin expected >=350v/>=450t, got ({bin_verts}, {bin_tris})"
+    );
+    for &(prefix, min_verts, min_tris) in [
+        ("eco_tree_oak_", 450usize, 600usize),
+        ("eco_tree_cypress_", 450, 600),
+        ("eco_tree_willow_", 450, 600),
+        ("eco_tree_cherry_", 450, 600),
+        ("eco_tree_pine_", 450, 600),
+        ("palm_", 450, 600),
+        ("eco_shrub_", 250, 350),
+        ("eco_boxwood_hedge_", 250, 350),
+        ("eco_flowerbed_", 250, 350),
+        ("eco_river_reed_", 250, 350),
+        ("eco_river_boulder_", 160, 240),
+        ("eco_grass_clump_", 180, 240),
+    ]
+    .iter()
+    {
+        let (vert_count, tri_count): (usize, usize) = find_mesh_counts(prefix);
+        assert!(
+            vert_count >= min_verts && tri_count >= min_tris,
+            "realistic asset `{prefix}` expected >=({min_verts}v, {min_tris}t), got ({vert_count}v, {tri_count}t)"
+        );
+    }
+    let paint: PbrMaterial = PbrMaterial::pbr(Color::hex(0xEF4444), 0.85, 0.14, 0.80);
+    let lambo: Mesh3D = Mesh3D::lamborghini_revuelto("lambo_hd", paint);
+    let mustang: Mesh3D = Mesh3D::mustang_s650("mustang_hd", paint);
+    let sedan: Mesh3D = Mesh3D::npc_sedan("sedan_hd", paint);
+    let coupe: Mesh3D = Mesh3D::npc_coupe("coupe_hd", paint);
+    let suv: Mesh3D = Mesh3D::npc_suv("suv_hd", paint);
+    assert!(lambo.get_indices().len() >= 5500);
+    assert!(mustang.get_indices().len() >= 5500);
+    assert!(sedan.get_indices().len() >= 3000);
+    assert!(coupe.get_indices().len() >= 3000);
+    assert!(suv.get_indices().len() >= 3000);
+}
+
+#[test]
+fn game_engine3d_spatial_grid_lod1_and_template_prewarm_preserve_closeup_lod0_and_speed() {
+    World3D::prewarm_open_world_city_template_async();
+    let (mut world, first_mesh_buf, first_mesh_ranges): (
+        World3D,
+        Arc<GpuWorld3dMeshBuffer>,
+        Vec<(u32, u32)>,
+    ) = World3D::create_open_world_city_with_gpu_cache();
+    let (_second_world, second_mesh_buf, second_mesh_ranges): (
+        World3D,
+        Arc<GpuWorld3dMeshBuffer>,
+        Vec<(u32, u32)>,
+    ) = World3D::create_open_world_city_with_gpu_cache();
+    assert!(
+        Arc::ptr_eq(&first_mesh_buf, &second_mesh_buf),
+        "cached open-world GPU mesh buffer must share Arc allocation in O(1)"
+    );
+    assert_eq!(first_mesh_ranges, second_mesh_ranges);
+    let lod1_ranges: &[(u32, u32)] = first_mesh_buf.get_lod1_ranges().as_slice();
+    let mut populated_lod1_count: usize = 0;
+    for (mesh_id, &(_, lod1_verts)) in lod1_ranges.iter().enumerate() {
+        if lod1_verts > 0 {
+            let lod0_verts: u32 = first_mesh_ranges[mesh_id].1;
+            assert!(
+                lod1_verts < lod0_verts,
+                "mesh_id={mesh_id} LOD1 vertex count ({lod1_verts}) must be strictly smaller than LOD0 ({lod0_verts})"
+            );
+            populated_lod1_count += 1;
+        }
+    }
+    assert!(
+        populated_lod1_count >= 8,
+        "expected >= 8 sculpted LOD1 prototypes for distant GPU & BVH speedup, got {populated_lod1_count}"
+    );
+    let oak_obj: &SceneObject3D = world
+        .get_objects()
+        .iter()
+        .find(|item: &&SceneObject3D| item.get_name().starts_with("eco_tree_oak_"))
+        .unwrap();
+    let oak_mesh_id: usize = oak_obj.get_mesh_id();
+    let oak_center: Vec3 = oak_obj.get_world_bounds().center();
+    let oak_probe: OrientedBox3D = Transform3D::new(oak_center, 0.0, Vec3::splat(1.0))
+        .to_oriented_box(AxisAlignedBox3D::new(
+            Vec3::new(-1.2, -1.2, -1.2),
+            Vec3::new(1.2, 1.2, 1.2),
+        ));
+    assert!(
+        world.mesh_oriented_box_collision(oak_probe, None).is_some(),
+        "StaticColliderGrid3D must detect collision against sculpted oak tree"
+    );
+    let open_road_probe: OrientedBox3D =
+        Transform3D::new(Vec3::new(0.0, 0.85, 0.0), 0.0, Vec3::splat(1.0)).to_oriented_box(
+            AxisAlignedBox3D::new(Vec3::new(-0.9, -0.5, -1.8), Vec3::new(0.9, 0.5, 1.8)),
+        );
+    let player_idx: Option<usize> = world.vehicle_index();
+    assert!(
+        world
+            .mesh_oriented_box_collision(open_road_probe, player_idx)
+            .is_none(),
+        "StaticColliderGrid3D must report zero false collisions on clear central avenue"
+    );
+    let oak_lod0_range: (u32, u32) = first_mesh_ranges[oak_mesh_id];
+    let closeup_cam_pos: Vec3 = oak_center.add(Vec3::new(0.0, 2.0, 14.0));
+    world.get_mut_camera().set_position(closeup_cam_pos);
+    world.get_mut_camera().look_at(oak_center);
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    let snap: World3DSnapshot = World3DSnapshot::capture(&world, 0, true, Vec::new(), Vec::new());
+    let snapshots: DoubleBufferedSnapshot<World3DSnapshot> = DoubleBufferedSnapshot::new(snap);
+    let mut scene_pass: Box<GpuWorld3dScenePass> = take_recycled_world3d_scene_pass();
+    world.build_gpu_scene_pass_into(
+        &snapshots,
+        1.0,
+        (1280, 720),
+        &quality,
+        (&first_mesh_buf, first_mesh_ranges.as_slice()),
+        &mut scene_pass,
+    );
+    let has_closeup_lod0: bool =
+        scene_pass
+            .get_draw_batches()
+            .iter()
+            .any(|batch: &GpuWorld3dMeshRange| {
+                batch.get_vertex_start() == oak_lod0_range.0
+                    && batch.get_vertex_count() == oak_lod0_range.1
+                    && batch.get_instance_count() > 0
+            });
+    assert!(
+        has_closeup_lod0,
+        "close-up sculpted oak tree must render with full lossless LOD0 geometry"
+    );
+    world
+        .get_mut_camera()
+        .set_position(Vec3::new(0.0, 12.0, -210.0));
+    world.get_mut_camera().look_at(Vec3::new(-40.0, 4.0, 80.0));
+    let overview_snap: World3DSnapshot =
+        World3DSnapshot::capture(&world, 1, true, Vec::new(), Vec::new());
+    let overview_snaps: DoubleBufferedSnapshot<World3DSnapshot> =
+        DoubleBufferedSnapshot::new(overview_snap);
+    world.build_gpu_scene_pass_into(
+        &overview_snaps,
+        1.0,
+        (1280, 720),
+        &quality,
+        (&first_mesh_buf, first_mesh_ranges.as_slice()),
+        &mut scene_pass,
+    );
+    let has_distant_lod1: bool =
+        scene_pass
+            .get_draw_batches()
+            .iter()
+            .any(|batch: &GpuWorld3dMeshRange| {
+                lod1_ranges
+                    .iter()
+                    .any(|&(lod1_start, lod1_count): &(u32, u32)| {
+                        lod1_count > 0
+                            && batch.get_vertex_start() == lod1_start
+                            && batch.get_vertex_count() == lod1_count
+                            && batch.get_instance_count() > 0
+                    })
+            });
+    assert!(
+        has_distant_lod1,
+        "distant background trees/props beyond threshold must route to sculpted LOD1 batches"
     );
 }

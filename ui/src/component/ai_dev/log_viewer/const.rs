@@ -18,6 +18,8 @@ pub(crate) const LOG_BTN_FOLLOWING: &str = "Following";
 pub(crate) const LOG_BTN_PAUSED: &str = "Paused";
 /// Button label to copy visible filtered logs.
 pub(crate) const LOG_BTN_COPY: &str = "Copy";
+/// Button label shown transiently after copying filtered logs.
+pub(crate) const LOG_BTN_COPIED: &str = "Copied";
 /// Button label to clear the log buffer.
 pub(crate) const LOG_BTN_CLEAR: &str = "Clear";
 /// Empty state text when no logs match current filters.
@@ -28,12 +30,18 @@ pub(crate) const LOG_A11Y_ROOT: &str = "Virtualized streaming log console";
 pub(crate) const LOG_DEFAULT_VIEWPORT_HEIGHT: f32 = 320.0;
 /// Default fixed height per virtualized log row in logical pixels.
 pub(crate) const LOG_DEFAULT_ROW_HEIGHT: f32 = 26.0;
+/// Minimum fixed height per virtualized log row in logical pixels ensuring crisp single-line badges.
+pub(crate) const LOG_MIN_ROW_HEIGHT: f32 = 24.0;
+/// Compact level pill width in logical pixels for aligned virtualized log rows.
+pub(crate) const LOG_BADGE_WIDTH: f32 = 46.0;
+/// Compact level pill height in logical pixels centered inside each virtualized log row.
+pub(crate) const LOG_BADGE_HEIGHT: f32 = 18.0;
 /// Extra overscan rows materialized above and below the visible log window.
 pub(crate) const LOG_DEFAULT_OVERSCAN: usize = 4;
 /// Width of the timestamp column in logical pixels.
-pub(crate) const LOG_TS_COL_WIDTH: f32 = 82.0;
+pub(crate) const LOG_TS_COL_WIDTH: f32 = 74.0;
 /// Width of the source module column in logical pixels.
-pub(crate) const LOG_SRC_COL_WIDTH: f32 = 108.0;
+pub(crate) const LOG_SRC_COL_WIDTH: f32 = 76.0;
 /// Stretched heading accent bar width in logical pixels.
 pub(crate) const LOG_ACCENT_BAR_WIDTH: f32 = 4.0;
 /// Upward scroll delta threshold that automatically pauses follow-tail.

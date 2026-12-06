@@ -105,6 +105,16 @@ pub struct SvgfDenoiser {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) pong_variance: Vec<f32>,
+    /// Persistent per-pixel luminance cache eliminating redundant dot products across À-Trous taps.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) ping_luma: Vec<f32>,
+    /// Persistent per-pixel linear depth gradient cache computed once per `denoise()` call.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) depth_grad: Vec<f32>,
 }
 
 /// Disjoint row-range mutable pointer wrapper for parallel variance computation on native targets.

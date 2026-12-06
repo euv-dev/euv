@@ -696,7 +696,6 @@ impl EuvSplitPane {
             let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
             let mut st: Style = style! {
                 Width(Length::Percent(100.0))
-                MinHeight(Length::Px(SPLIT_PANE_DEFAULT_MIN_HEIGHT))
                 AlignItems::Stretch
                 Background(card_s.get_bg())
                 Border::new(geo.get_border_width(), card_s.get_border())
@@ -708,7 +707,7 @@ impl EuvSplitPane {
             } else {
                 st.get_mut_layout()
                     .set_flex_direction(FlexDirection::Column)
-                    .set_height(Length::Px(SPLIT_PANE_DEFAULT_MIN_HEIGHT))
+                    .set_min_height(Length::Px(SPLIT_PANE_DEFAULT_MIN_HEIGHT))
             };
             st.with_overrides(opt_style)
         };

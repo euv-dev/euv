@@ -33,11 +33,11 @@ fn blender_fixtures_parse_offline_with_zero_external_blender() {
     assert_eq!(glb_scene.get_cameras().len(), 2);
     assert_eq!(glb_scene.get_skins().len(), 1);
     assert_eq!(glb_scene.get_animations().len(), 2);
-    let baked_v2: Vec<u8> =
+    let baked_pkg: Vec<u8> =
         Euv3dPackage::bake_v2_from_scene(&glb_scene, &Euv3dBakeConfig::default()).unwrap();
-    assert!(!baked_v2.is_empty());
+    assert!(!baked_pkg.is_empty());
     let mut world: World3D = World3D::default();
-    let spawned: Vec<usize> = world.load_euv3d_bytes(&baked_v2).unwrap();
+    let spawned: Vec<usize> = world.load_euv3d_bytes(&baked_pkg).unwrap();
     assert!(!spawned.is_empty());
 }
 
@@ -176,9 +176,9 @@ fn blender_route_zero_ui_anomalies_mobile_and_desktop_light_and_dark() {
         ),
     ];
     let mut violations: Vec<String> = Vec::new();
-    for (label, vw, vh, safe_area, mode) in matrix {
+    for (label, width_px, height_px, safe_area, mode) in matrix {
         let _: bool = state.get_theme().get_mode().set_if_changed(mode);
-        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
+        app.dispatch_window_event(WindowEvent::Resized(wid, width_px, height_px, 1.0));
         app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe_area));
         for tab_idx in [0usize, 1usize] {
             let _: bool = state.get_blender_active_tab().set_if_changed(tab_idx);
@@ -215,8 +215,13 @@ fn blender_tab2_trigger_burst_button_has_clickable_height_and_width() {
     let wid: WindowId = app.get_window_state().get_id();
     let _: bool = state.get_route().set_if_changed(ROUTE_BLENDER.to_string());
     let _: bool = state.get_blender_active_tab().set_if_changed(1usize);
-    for (viewport_w, viewport_h) in [(1280u32, 800u32), (390u32, 844u32)] {
-        app.dispatch_window_event(WindowEvent::Resized(wid, viewport_w, viewport_h, 1.0));
+    for (viewport_width, viewport_height) in [(1280u32, 800u32), (390u32, 844u32)] {
+        app.dispatch_window_event(WindowEvent::Resized(
+            wid,
+            viewport_width,
+            viewport_height,
+            1.0,
+        ));
         let _: FrameStats = step_blender_frames(&mut app, 6);
         let btn_bounds: Option<Rect> = app.get_scene().with_read(
             |tree: &SceneTree| {
@@ -241,18 +246,18 @@ fn blender_tab2_trigger_burst_button_has_clickable_height_and_width() {
         let rect: Rect = btn_bounds.expect("Trigger Burst button bounds on /blender Tab 2");
         assert!(
             rect.get_height() >= 32.0,
-            "Trigger Burst button collapsed vertically at {viewport_w}x{viewport_h}: {rect:?}"
+            "Trigger Burst button collapsed vertically at {viewport_width}x{viewport_height}: {rect:?}"
         );
         assert!(
             rect.get_width() >= 72.0,
-            "Trigger Burst button collapsed horizontally at {viewport_w}x{viewport_h}: {rect:?}"
+            "Trigger Burst button collapsed horizontally at {viewport_width}x{viewport_height}: {rect:?}"
         );
     }
     reset_reactive_runtime();
 }
 
 #[test]
-fn blender_jianlai_studio_actions_render_modes_and_rig_controls_work_end_to_end() {
+fn blender_single_object_modeling_presets_turntable_and_material_controls_work_end_to_end() {
     reset_reactive_runtime();
     set_reduced_motion(true);
     let (mut app, state): (App, ShowcaseState) =
@@ -261,44 +266,15 @@ fn blender_jianlai_studio_actions_render_modes_and_rig_controls_work_end_to_end(
     app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
     let _: bool = state.get_route().set_if_changed(ROUTE_BLENDER.to_string());
     let _: FrameStats = step_blender_frames(&mut app, 6);
-    if let Some(rt) = state.get_blender_runtime_cell().borrow_mut().as_mut() {
-        let init_m: JianlaiRigMetrics = rt.current_jianlai_metrics();
-        assert_eq!(init_m.get_bone_count(), JIANLAI_BONE_COUNT);
-        assert!(init_m.get_hero_triangles() >= 1_200);
-        assert!(init_m.get_total_triangles() >= 8_000);
-        rt.select_jianlai_action(JianlaiAction::MyriadSwordsReturn);
-        rt.step_frame(1.0 / 30.0, true, false, None);
-        assert_eq!(
-            rt.current_jianlai_metrics().get_flying_swords_active(),
-            JIANLAI_MYRIAD_SWORD_COUNT
-        );
-        rt.select_jianlai_action(JianlaiAction::SkyCleavingSwordQi);
-        for _ in 0..24usize {
-            rt.step_frame(1.0 / 30.0, true, false, None);
-        }
-        assert!(rt.current_jianlai_metrics().get_niagara_particles() > 0);
-        rt.set_jianlai_render_mode(JianlaiRenderMode::WireframeArmature);
-        assert_eq!(
-            rt.current_jianlai_metrics().get_render_mode(),
-            JianlaiRenderMode::WireframeArmature
-        );
-        rt.set_jianlai_render_mode(JianlaiRenderMode::ShaderDebugPass);
-        rt.set_jianlai_debug_channel(JianlaiDebugChannel::FreestyleInkContour);
-        assert_eq!(
-            rt.current_jianlai_metrics().get_debug_channel(),
-            JianlaiDebugChannel::FreestyleInkContour
-        );
-        rt.set_jianlai_render_mode(JianlaiRenderMode::InkWashDonghua);
-        rt.set_jianlai_skinning_dqs(false);
-        assert_eq!(
-            rt.current_jianlai_metrics().get_skinning_mode(),
-            SkinningMode::LinearBlend
-        );
-        rt.set_jianlai_skinning_dqs(true);
-        rt.set_jianlai_bones_visible(true);
-        assert!(rt.current_jianlai_metrics().get_show_bones());
-        rt.set_jianlai_morph_aura(0.85);
-        assert!((rt.current_jianlai_metrics().get_morph_aura_weight() - 0.85).abs() < 1.0e-4);
+    if let Some(runtime) = state.get_blender_runtime_cell().borrow_mut().as_mut() {
+        let init_metrics: BlenderObjectMetrics = runtime.current_object_metrics();
+        assert_eq!(init_metrics.get_preset_idx(), 0);
+        assert!(init_metrics.get_hero_part_count() >= 1);
+        assert!(init_metrics.get_triangle_count() >= 1_200);
+        let deg_before: f32 = init_metrics.get_turntable_deg();
+        runtime.rotate_turntable(PI / 6.0);
+        let deg_after: f32 = runtime.current_object_metrics().get_turntable_deg();
+        assert!((deg_after - deg_before).abs() > 10.0);
     } else {
         panic!("blender runtime initialized");
     }
@@ -306,6 +282,12 @@ fn blender_jianlai_studio_actions_render_modes_and_rig_controls_work_end_to_end(
         state.switch_blender_preset(preset_idx);
         let frame: FrameStats = step_blender_frames(&mut app, 4);
         assert_ne!(frame.get_frame_hash(), 0);
+        if let Some(runtime) = state.get_blender_runtime_cell().borrow().as_ref() {
+            let metrics: BlenderObjectMetrics = runtime.current_object_metrics();
+            assert_eq!(metrics.get_preset_idx(), preset_idx);
+            assert!(metrics.get_triangle_count() >= 1_000);
+            assert!(metrics.get_vertex_count() >= 500);
+        }
     }
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
     let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);

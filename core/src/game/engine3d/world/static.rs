@@ -20,6 +20,12 @@ thread_local! {
             mesh_counts: Vec::new(),
             mesh_cursors: Vec::new(),
             visible_scratch: Vec::new(),
+            lod1_mesh_counts: Vec::new(),
+            lod1_mesh_cursors: Vec::new(),
+            lod1_visible_scratch: Vec::new(),
+            alpha_mesh_counts: Vec::new(),
+            alpha_mesh_cursors: Vec::new(),
+            alpha_visible_scratch: Vec::new(),
         }) };
     /// Single-threaded WebAssembly cache holding the immutable Vice Boulevard open-world city template without regenerating meshes or BVHs.
     #[cfg(target_arch = "wasm32")]

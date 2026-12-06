@@ -643,3 +643,57 @@ pub fn draw_euv_icon(
         }
     }
 }
+
+/// Draws a crisp VS Code Codicon-style disclosure chevron (`›` collapsed, `⌄` expanded) mathematically centered at the exact vertical and horizontal midpoint of `bounds`.
+///
+/// # Arguments
+///
+/// - `bool` - `true` for expanded down-pointing chevron, `false` for collapsed right-pointing chevron.
+/// - `Rect` - Target logical bounding box.
+/// - `&mut DisplayList` - Destination vector draw command list.
+/// - `Color` - Foreground stroke color.
+pub fn draw_disclosure_chevron(
+    expanded: bool,
+    bounds: Rect,
+    display_list: &mut DisplayList,
+    color: Color,
+) {
+    let width_val: f32 = bounds.get_width().max(8.0);
+    let height_val: f32 = bounds.get_height().max(8.0);
+    let side: f32 = width_val.min(height_val);
+    let origin_left: f32 = bounds.get_x() + (width_val - side) * 0.5;
+    let origin_top: f32 = bounds.get_y() + (height_val - side) * 0.5;
+    let unit_scale: f32 = side / 16.0;
+    let stroke_width: f32 = (side * 0.095).clamp(1.25, 1.85);
+    if expanded {
+        icon_line(
+            display_list,
+            icon_pt(origin_left, origin_top, unit_scale, 4.2, 6.0),
+            icon_pt(origin_left, origin_top, unit_scale, 8.0, 10.0),
+            color,
+            stroke_width,
+        );
+        icon_line(
+            display_list,
+            icon_pt(origin_left, origin_top, unit_scale, 8.0, 10.0),
+            icon_pt(origin_left, origin_top, unit_scale, 11.8, 6.0),
+            color,
+            stroke_width,
+        );
+    } else {
+        icon_line(
+            display_list,
+            icon_pt(origin_left, origin_top, unit_scale, 6.0, 4.2),
+            icon_pt(origin_left, origin_top, unit_scale, 10.0, 8.0),
+            color,
+            stroke_width,
+        );
+        icon_line(
+            display_list,
+            icon_pt(origin_left, origin_top, unit_scale, 10.0, 8.0),
+            icon_pt(origin_left, origin_top, unit_scale, 6.0, 11.8),
+            color,
+            stroke_width,
+        );
+    }
+}

@@ -15,26 +15,6 @@ autotests = false
 [lib]
 crate-type = ["rlib"]
 
-[features]
-default = []
-theme-park = []
-theme-geist = []
-theme-radix = []
-theme-fluent = []
-theme-heroui = []
-theme-linear = []
-theme-notion = []
-theme-shadcn = []
-theme-stripe = []
-theme-daisyui = []
-theme-mantine = []
-theme-material = []
-theme-supabase = []
-theme-antdesign = []
-theme-bootstrap = []
-theme-cupertino = []
-theme-monochrome = []
-
 [dependencies]
 euv = { workspace = true }
 

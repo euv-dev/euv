@@ -1558,12 +1558,14 @@ impl HardwareRenderer {
                                     line_glyphs.push((Some(placement), adv_phys));
                                 }
                             }
-                            let fit_scale: f32 =
-                                if box_w_phys > 1.0 && actual_line_w > box_w_phys + 1.0 {
-                                    (box_w_phys / actual_line_w).clamp(0.72, 1.0)
-                                } else {
-                                    1.0
-                                };
+                            let fit_scale: f32 = if style.get_overflow() != TextOverflow::Clip
+                                && box_w_phys > 1.0
+                                && actual_line_w > box_w_phys + 1.0
+                            {
+                                (box_w_phys / actual_line_w).clamp(0.94, 1.0)
+                            } else {
+                                1.0
+                            };
                             let fitted_w: f32 = actual_line_w * fit_scale;
                             let align_x: f32 = match style.get_align() {
                                 TextAlign::Left => 0.0,

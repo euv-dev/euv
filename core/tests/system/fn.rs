@@ -174,7 +174,7 @@ fn dynamic_island_permissions_haptics_biometrics_and_tray_adapt_per_platform() {
 
 #[test]
 fn system_event_normalizer_enforces_canonical_order_and_deduplicates_events() {
-    let mut norm: SystemEventNormalizer = SystemEventNormalizer::new();
+    let mut norm: SystemEventNormalizer = SystemEventNormalizer::default();
     assert_eq!(norm.state(), AppState::Active);
     assert!(norm.is_visible());
     let bg_events: Vec<SystemEvent> = norm.normalize(SystemEvent::Background);
@@ -233,7 +233,7 @@ fn system_event_normalizer_enforces_canonical_order_and_deduplicates_events() {
     assert!(norm.normalize(SystemEvent::Appear).is_empty());
     assert!(norm.normalize(SystemEvent::Foreground).is_empty());
     assert!(norm.normalize(SystemEvent::BackPressed).is_empty());
-    let mut env_norm: SystemEventNormalizer = SystemEventNormalizer::new();
+    let mut env_norm: SystemEventNormalizer = SystemEventNormalizer::default();
     assert_eq!(
         env_norm.normalize(SystemEvent::FocusChanged(true)),
         vec![SystemEvent::FocusChanged(true)]
@@ -755,7 +755,7 @@ fn style_and_scene_soa_sizes_and_effect_table_recycling_meet_budgets() {
     assert!(size_of::<LayoutStyle>() <= 112);
     assert_eq!(size_of::<NodeMeta>(), 8);
     assert_eq!(size_of::<NodeTopology>(), 24);
-    let mut table: EffectTable = EffectTable::new();
+    let mut table: EffectTable = EffectTable::default();
     assert!(table.is_empty());
     let empty_id: u32 = table.insert(PaintEffectEntry::default());
     assert_eq!(empty_id, EFFECT_ID_NONE);

@@ -411,10 +411,17 @@ pub(crate) fn build_sequence_commands(
             (mermaid_measure_line_width(kind_str, SEQ_BLOCK_TAB_FONT, FontWeight::Bold) + 16.0)
                 .max(48.0);
         let tab_h: f32 = 20.0;
+        let border_inset: f32 = 1.2;
+        let divider_inset: f32 = 1.5;
         local_dl.push(DrawCommand::FillRoundedRect {
-            rect: Rect::new(bx, by, tab_w, tab_h),
+            rect: Rect::new(
+                bx + border_inset,
+                by + border_inset,
+                (tab_w - border_inset).max(0.0),
+                (tab_h - border_inset).max(0.0),
+            ),
             color: blk_col.with_alpha(205),
-            radius: CornerRadius::new(6.0, 0.0, 6.0, 0.0),
+            radius: CornerRadius::new(6.0 - border_inset, 0.0, 6.0, 0.0),
             border: Border::default(),
         });
         let _: Rect = draw_mermaid_single_line(
@@ -433,7 +440,12 @@ pub(crate) fn build_sequence_commands(
                 FontWeight::SemiBold,
             );
             local_dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(bx + tab_w + 4.0, by + 1.0, lbl_w + 8.0, tab_h - 2.0),
+                rect: Rect::new(
+                    bx + tab_w + 4.0,
+                    by + divider_inset,
+                    lbl_w + 8.0,
+                    (tab_h - divider_inset * 2.0).max(0.0),
+                ),
                 color: eva.get_background(),
                 radius: CornerRadius::all(3.0),
                 border: Border::default(),
@@ -452,8 +464,8 @@ pub(crate) fn build_sequence_commands(
             let dy: f32 = bl.get_divider_ys()[d_idx];
             mermaid_draw_dashed_line(
                 &mut local_dl,
-                Point::new(bx, dy),
-                Point::new(bx + bw, dy),
+                Point::new(bx + divider_inset, dy),
+                Point::new(bx + bw - divider_inset, dy),
                 blk_col.with_alpha(165),
                 1.1,
             );

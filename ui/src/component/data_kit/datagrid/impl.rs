@@ -548,7 +548,7 @@ impl EuvDataGrid {
             let clear_btn: NodeId = view! {
                 EuvButton {
                     label: DATAGRID_CLEAR_SELECTION.to_string()
-                    variant: EuvButtonVariant::Ghost
+                    variant: EuvButtonVariant::Outline
                     size: EuvButtonSize::Small
                     tokens: live
                     on_click: on_clear
@@ -629,10 +629,14 @@ impl EuvDataGrid {
                     Background(if all_selected { pal.get_primary() } else { pal.get_card() })
                     Border::new(geo.get_border_width(), if all_selected { pal.get_primary() } else { pal.get_border() })
                 };
-                let chk_mark_style: Style = style! {
-                    FontSize(11.0)
-                    FontWeight::Bold
-                    TextColor(pal.get_primary_foreground())
+                let chk_icon_style: Style = style! {
+                    Width(Length::Px(10.0))
+                    Height(Length::Px(10.0))
+                    FlexShrink(0.0)
+                };
+                let check_fg: Color = pal.get_primary_foreground();
+                let paint_header_check = move |bounds: Rect, display_list: &mut DisplayList| {
+                    draw_euv_icon(EuvIconName::Check, bounds, display_list, check_fg);
                 };
                 let header_chk: NodeId = view! {
                     row {
@@ -643,9 +647,9 @@ impl EuvDataGrid {
                         row {
                             style: chk_box_style
                             if all_selected {
-                                text {
-                                    style: chk_mark_style
-                                    { "x" }
+                                canvas {
+                                    style: chk_icon_style
+                                    painter: paint_header_check
                                 }
                             }
                         }
@@ -823,10 +827,14 @@ impl EuvDataGrid {
                             Background(if is_selected { pal.get_primary() } else { pal.get_card() })
                             Border::new(geo.get_border_width(), if is_selected { pal.get_primary() } else { pal.get_border() })
                         };
-                        let chk_mark_style: Style = style! {
-                            FontSize(11.0)
-                            FontWeight::Bold
-                            TextColor(pal.get_primary_foreground())
+                        let chk_icon_style: Style = style! {
+                            Width(Length::Px(10.0))
+                            Height(Length::Px(10.0))
+                            FlexShrink(0.0)
+                        };
+                        let check_fg: Color = pal.get_primary_foreground();
+                        let draw_check = move |bounds: Rect, list: &mut DisplayList| {
+                            draw_euv_icon(EuvIconName::Check, bounds, list, check_fg);
                         };
                         let row_chk: NodeId = view! {
                             row {
@@ -837,9 +845,9 @@ impl EuvDataGrid {
                                 row {
                                     style: chk_box_style
                                     if is_selected {
-                                        text {
-                                            style: chk_mark_style
-                                            { "x" }
+                                        canvas {
+                                            style: chk_icon_style
+                                            painter: draw_check
                                         }
                                     }
                                 }

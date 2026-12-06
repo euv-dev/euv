@@ -825,19 +825,6 @@ impl Default for Tlas3D {
     ///
     /// - `Self` - Empty TLAS.
     fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// SAH construction, zero-alloc bottom-up refit, and instanced traversal for `Tlas3D`.
-impl Tlas3D {
-    /// Creates an empty top-level acceleration structure.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Empty TLAS.
-    #[must_use]
-    pub fn new() -> Self {
         Self {
             nodes: Vec::new(),
             instances: Vec::new(),
@@ -847,7 +834,10 @@ impl Tlas3D {
             rebuild_count: 0,
         }
     }
+}
 
+/// SAH construction, zero-alloc bottom-up refit, and instanced traversal for `Tlas3D`.
+impl Tlas3D {
     /// Registers a new `RtInstance` and returns its stable caller-facing instance identifier.
     ///
     /// # Arguments

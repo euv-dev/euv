@@ -2,16 +2,6 @@ use super::*;
 
 /// Typed blackboard storage and retrieval methods for `Blackboard`.
 impl Blackboard {
-    /// Creates a new empty `Blackboard`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Empty typed blackboard.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Inserts or replaces a boolean entry under `key`.
     ///
     /// # Arguments
@@ -189,16 +179,6 @@ impl Blackboard {
 
 /// Tree construction, reset, and tick execution for `BehaviorTree`.
 impl BehaviorTree {
-    /// Creates an empty `BehaviorTree`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Empty arena-backed behavior tree.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Appends a node to the arena and returns its stable node handle.
     ///
     /// # Arguments
@@ -371,16 +351,6 @@ impl HfsmTransition {
 
 /// Nested state lifecycle, LCA transitions, and parent fallback for `HierarchicalFsm`.
 impl HierarchicalFsm {
-    /// Creates an empty `HierarchicalFsm`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Unstarted hierarchical state machine.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Registers a state definition with optional parent and initial child.
     ///
     /// # Arguments

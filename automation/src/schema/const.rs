@@ -199,6 +199,7 @@ pub(crate) const ALIGN_CENTER: &str = "Center";
 pub(crate) const ALIGN_END: &str = "End";
 pub(crate) const ALIGN_AUTO: &str = "Auto";
 pub(crate) const LENGTH_AUTO_LABEL: &str = "Auto";
+pub(crate) const LENGTH_FIT_CONTENT_LABEL: &str = "FitContent";
 pub(crate) const FONT_FAMILY_SANS: &str = "Sans";
 pub(crate) const FONT_FAMILY_MONOSPACE: &str = "Monospace";
 pub(crate) const FONT_FAMILY_SERIF: &str = "Serif";

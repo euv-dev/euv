@@ -57,6 +57,9 @@ pub(crate) const ASCII_FIRST_PRINTABLE: u32 = 0x20;
 /// Last printable ASCII code point present in the built-in font table.
 pub(crate) const ASCII_LAST_PRINTABLE: u32 = 0x7E;
 
+/// Unicode code points with zero horizontal advance width (ZWSP, ZWNJ, ZWJ, VS15, VS16).
+pub(crate) const ZERO_WIDTH_CODEPOINTS: [u32; 5] = [0x200B, 0x200C, 0x200D, 0xFE0E, 0xFE0F];
+
 /// Fallback glyph bitmap rendered for code points outside printable ASCII.
 pub(crate) const FALLBACK_GLYPH_ROWS: [u8; BITMAP_GLYPH_HEIGHT] = [
     0b11111, 0b10001, 0b10101, 0b10001, 0b10101, 0b10001, 0b11111,

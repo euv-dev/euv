@@ -1296,7 +1296,7 @@ pub fn pack_blender_bundle(config: &BlenderPackConfig) -> io::Result<BlenderPack
         ));
     }
     let lods: usize = config.get_lods().clamp(1, EUV3D_DEFAULT_LOD_LEVELS);
-    let mut writer: EuvPakWriter = EuvPakWriter::new();
+    let mut writer: EuvPakWriter = EuvPakWriter::default();
     let mut used_paths: BTreeSet<String> = BTreeSet::new();
     let mut entry_reports: Vec<BlenderPackEntryReport> = Vec::with_capacity(inputs.len());
     for (idx, input_path) in inputs.iter().enumerate() {

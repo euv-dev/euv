@@ -807,8 +807,7 @@ impl EuvEChart {
             let mut local_fs_ctx: Context = ctx_fs.clone();
             let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
-            let live_g: ThemeGeometry = live_tok.get_geometry();
-            let modal_ctrl_h: f32 = live_g.get_control_sm();
+            let modal_header_surface: SurfaceColors = resolve_toolbar_header_surface(live_p);
             let cur_opt: EuvChartOption = match opt_sig_opt {
                 Some(sig) => sig.get_untracked(),
                 None => fs_opt_rc.resolve_clone(),
@@ -1029,10 +1028,30 @@ impl EuvEChart {
                 .get_mut_layout()
                 .set_flex_direction(FlexDirection::Column)
                 .set_align_items(AlignItems::Start);
+            let (zoom_out_btn, _): (NodeId, NodeId) = mount_toolbar_label_button(
+                base_tokens,
+                ECHART_ZOOM_MINUS,
+                ECHART_BUTTON_ZOOM_OUT,
+                (false, true),
+                on_zoom_out,
+            );
+            let (zoom_reset_btn, zoom_reset_txt): (NodeId, NodeId) = mount_toolbar_label_button(
+                base_tokens,
+                ECHART_ZOOM_INIT_LABEL,
+                ECHART_BUTTON_ZOOM_RESET,
+                (true, false),
+                on_zoom_reset,
+            );
+            let (zoom_in_btn, _): (NodeId, NodeId) = mount_toolbar_label_button(
+                base_tokens,
+                ECHART_ZOOM_PLUS,
+                ECHART_BUTTON_ZOOM_IN,
+                (false, true),
+                on_zoom_in,
+            );
             let mut top_bar_node: NodeId = NodeId::default();
             let mut body_host_node: NodeId = NodeId::default();
             let mut modal_canvas: NodeId = NodeId::default();
-            let mut zoom_reset_txt: NodeId = NodeId::default();
             let column_tertiary_style: Style = style! {
                 Width(Length::Percent(100.0))
                 Height(Length::Percent(100.0))
@@ -1053,7 +1072,7 @@ impl EuvEChart {
                 AlignItems::Center
                 Gap(SPACE_SM)
                 Overflow::Hidden
-                Background(live_p.get_muted().multiply_alpha(0.4))
+                Background(modal_header_surface.get_bg())
             };
             let text_tertiary_style: Style = style! {
                 FlexShrink(1.0)
@@ -1062,47 +1081,12 @@ impl EuvEChart {
                 TextOverflow::Ellipsis
                 FontSize(13.5)
                 FontWeight::SemiBold
-                TextColor(live_p.get_foreground())
+                TextColor(modal_header_surface.get_fg())
             };
             let row_quaternary_style: Style = style! {
                 FlexShrink(0.0)
                 AlignItems::Center
                 Gap(SPACE_XS)
-            };
-            let row_fifth_style: Style = style! {
-                Width(Length::Px(modal_ctrl_h))
-                Height(Length::Px(modal_ctrl_h))
-                JustifyContent::Center
-                AlignItems::Center
-                Radius(live_g.get_radius_sm())
-                Overflow::Hidden
-                CursorIcon::Pointer
-                Background(live_p.get_card())
-                Border::new(1.0, live_p.get_border())
-            };
-            let text_quaternary_style: Style = style! {
-                FontSize(14.0)
-                FontWeight::Bold
-                TextColor(live_p.get_foreground())
-                TextOverflow::Clip
-            };
-            let row_sixth_style: Style = style! {
-                Height(Length::Px(modal_ctrl_h))
-                Padding(Edges::symmetric(0.0, SPACE_SM))
-                JustifyContent::Center
-                AlignItems::Center
-                Radius(live_g.get_radius_sm())
-                Overflow::Hidden
-                CursorIcon::Pointer
-                Background(live_p.get_card())
-                Border::new(1.0, live_p.get_border())
-            };
-            let text_fifth_style: Style = style! {
-                FontSize(11.0)
-                FontFamily::Monospace
-                FontWeight::SemiBold
-                TextColor(live_p.get_foreground())
-                TextOverflow::Clip
             };
             let view_style: Style = style! {
                 Width(Length::Percent(100.0))
@@ -1141,37 +1125,9 @@ impl EuvEChart {
                         }
                         row {
                             style: row_quaternary_style
-                            row {
-                                style: row_fifth_style
-                                role: A11yRole::Button
-                                a11y_label: ECHART_BUTTON_ZOOM_OUT.to_string()
-                                on_click: on_zoom_out
-                                text {
-                                    style: text_quaternary_style
-                                    { ECHART_ZOOM_MINUS }
-                                }
-                            }
-                            row {
-                                style: row_sixth_style
-                                role: A11yRole::Button
-                                a11y_label: ECHART_BUTTON_ZOOM_RESET.to_string()
-                                on_click: on_zoom_reset
-                                text {
-                                    node_ref: zoom_reset_txt
-                                    style: text_fifth_style
-                                    { ECHART_ZOOM_INIT_LABEL }
-                                }
-                            }
-                            row {
-                                style: row_fifth_style
-                                role: A11yRole::Button
-                                a11y_label: ECHART_BUTTON_ZOOM_IN.to_string()
-                                on_click: on_zoom_in
-                                text {
-                                    style: text_quaternary_style
-                                    { ECHART_ZOOM_PLUS }
-                                }
-                            }
+                            { zoom_out_btn }
+                            { zoom_reset_btn }
+                            { zoom_in_btn }
                             { close_fs_btn }
                         }
                     }
@@ -1348,6 +1304,7 @@ impl EuvEChart {
             Overflow::Hidden
         }
         .with_overrides(outer_overrides);
+        let inline_header_surface: SurfaceColors = resolve_toolbar_header_surface(palette);
         let row_style: Style = style! {
             Width(Length::Percent(100.0))
             FlexShrink(0.0)
@@ -1356,6 +1313,7 @@ impl EuvEChart {
             AlignItems::Center
             Padding(Edges::new(SPACE_SM + 2.0, SPACE_MD, SPACE_XS + 2.0, SPACE_MD))
             Gap(SPACE_SM)
+            Background(inline_header_surface.get_bg())
             Overflow::Hidden
         };
         let column_style: Style = style! {
@@ -1617,13 +1575,21 @@ impl EuvEChart {
                     return;
                 }
                 let live_p: ThemePalette = live_tok.get_palette();
+                let next_header_surface: SurfaceColors = resolve_toolbar_header_surface(live_p);
                 scene_theme.with_write(
                     |tree: &mut SceneTree| {
+                        if let Some(header_node) = tree.get_node_mut(header_row) {
+                            let _: &mut PaintStyle = header_node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(next_header_surface.get_bg()));
+                            tree.mark_dirty(header_row, DIRTY_PAINT);
+                        }
                         if let Some(item_count_primary) = tree.get_node_mut(title_txt_node) {
                             item_count_primary
                                 .get_mut_style()
                                 .get_mut_text()
-                                .set_color(live_p.get_foreground());
+                                .set_color(next_header_surface.get_fg());
                             tree.mark_dirty(title_txt_node, DIRTY_PAINT);
                         }
                         if let Some(item_count_secondary) = tree.get_node_mut(subtext_txt_node) {
@@ -1827,10 +1793,9 @@ impl EuvEChart {
                                     computed_style_next
                                         .get_mut_paint()
                                         .set_background(Some(live_bg))
-                                        .set_pointer_events(PointerEvents::Auto)
-                                        .set_opacity(1.0)
-                                        .set_transform(Transform2D::default());
+                                        .set_pointer_events(PointerEvents::Auto);
                                 }
+                                animate_fullscreen_portal_enter(tree, fs_portal);
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                 tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
                                 notify_frame_needed();
@@ -1858,7 +1823,7 @@ impl EuvEChart {
                     if fs_acquired.replace(false) {
                         exit_fullscreen();
                     }
-                    scene_fs.dismiss_portal_immediate(fs_portal);
+                    animate_fullscreen_portal_exit(&ctx_build, fs_portal, true);
                 }
             })
         });

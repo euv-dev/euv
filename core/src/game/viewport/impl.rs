@@ -1075,7 +1075,13 @@ impl GameEngineHost {
     /// - `&Self` - Engine host reference.
     /// - `bool` - `true` to pause simulation; `false` to resume.
     pub fn set_paused(&self, paused: bool) {
-        self.get_paused().set(paused);
+        let was_paused: bool = self.get_paused().replace(paused);
+        if was_paused
+            && !paused
+            && let Ok(mut clock) = self.get_clock().try_borrow_mut()
+        {
+            let _: &mut FrameClock = clock.set_accumulator_ns(0).set_accumulator(0.0);
+        }
     }
 
     /// Returns `true` when this game engine host is currently paused.

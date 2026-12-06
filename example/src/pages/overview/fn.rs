@@ -507,6 +507,78 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let on_open_themes = move |_: &UiEvent| {
         let _: bool = route_sig.set_if_changed(ROUTE_THEMES.to_string());
     };
+    let on_open_github = move |_: &UiEvent| {
+        let _: bool = open_external_url(PROJECT_GITHUB_URL);
+    };
+    let on_open_github_link = move |_: &UiEvent| {
+        let _: bool = open_external_url(PROJECT_GITHUB_URL);
+    };
+    let github_hovered: Signal<bool> = Signal::new(false);
+    let on_github_enter = move |_: &UiEvent| {
+        let _: bool = github_hovered.set_if_changed(true);
+    };
+    let on_github_leave = move |_: &UiEvent| {
+        let _: bool = github_hovered.set_if_changed(false);
+    };
+    let github_bar_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        let live_palette: ThemePalette = live.get_palette();
+        let live_geometry: ThemeGeometry = live.get_geometry();
+        let is_hov: bool = github_hovered.get();
+        let surf: SurfaceColors =
+            live_palette.interaction_colors(InteractionRole::OutlineSurface, false, is_hov, false);
+        style! {
+            FlexDirection::Row
+            Width(Length::Percent(100.0))
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Gap(SPACE_SM)
+            Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Background(surf.get_bg())
+            Border::new(live_geometry.get_border_width(), surf.get_border())
+            Radius(live_geometry.get_radius_md())
+            CursorIcon::Pointer
+            Overflow::Hidden
+        }
+    };
+    let github_url_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        let live_palette: ThemePalette = live.get_palette();
+        let link_fg: Color = live_palette
+            .readable_foreground_with(live_palette.get_primary(), live_palette.get_card());
+        style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            AlignSelf::Center
+            FontFamily::Monospace
+            FontSize(12.5)
+            FontWeight::Medium
+            TextColor(link_fg)
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        }
+    };
+    let github_arrow_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        style! {
+            FlexShrink(0.0)
+            AlignSelf::Center
+            FontSize(12.5)
+            FontWeight::SemiBold
+            TextColor(live.get_palette().get_muted_foreground())
+            TextOverflow::Clip
+        }
+    };
+    let github_left_style: Style = style! {
+        FlexDirection::Row
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        AlignItems::Center
+        Gap(SPACE_SM)
+        Overflow::Hidden
+    };
     let hero_brand_logo: ImageBuffer = euv_brand_logo_image();
     let column_style: Style = style! {
         FlexGrow(1.0)
@@ -573,10 +645,41 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     bind_style: hero_desc_style
                     { HERO_DESCRIPTION }
                 }
+                row {
+                    bind_style: github_bar_style
+                    role: A11yRole::Link
+                    a11y_label: OVERVIEW_GITHUB_LINK_A11Y.to_string()
+                    on_pointer_enter: on_github_enter
+                    on_pointer_leave: on_github_leave
+                    on_click: on_open_github_link
+                    row {
+                        style: github_left_style
+                        EuvBadge {
+                            label: OVERVIEW_GITHUB_BADGE.to_string()
+                            tone: EuvTone::Neutral
+                            tokens: tokens
+                        }
+                        text {
+                            bind_style: github_url_style
+                            { PROJECT_GITHUB_URL }
+                        }
+                    }
+                    text {
+                        bind_style: github_arrow_style
+                        { HOME_DIR_ARROW }
+                    }
+                }
                 EuvActionRow {
+                    EuvButton {
+                        label: BTN_OPEN_GITHUB.to_string()
+                        tokens: tokens
+                        small()
+                        on_click: on_open_github
+                    }
                     EuvButton {
                         label: BTN_OPEN_CHARTS.to_string()
                         tokens: tokens
+                        outline()
                         small()
                         on_click: on_open_charts
                     }

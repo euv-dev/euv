@@ -392,8 +392,8 @@ fn raytrace_viewport_hidpi_anti_mosaic_and_crisp_frame_zero_across_presets() {
     assert!(img_fs.get_width() >= 768 && img_fs.get_height() >= 432);
     assert_crisp_non_mosaic_image(&img_fs, "RT Fullscreen 2x");
     let _: bool = fs_sig.set(false);
-    for _ in 0..3usize {
-        let _: FrameStats = app.step_frame().expect("settle");
+    for _ in 0..16_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("settle");
     }
     assert!(app.is_idle());
 }

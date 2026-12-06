@@ -11,3 +11,6 @@ pub type DeferredSceneWrite = Box<dyn FnOnce(&mut SceneTree)>;
 
 /// Callback invoked when a cached or asynchronously decoded network image resolves.
 pub type NetworkImageCallback = Rc<dyn Fn(Option<ImageBuffer>)>;
+
+/// One-shot callback executed when a scheduled `Context` timeout elapses.
+pub type ContextTimeoutCallback = Box<dyn FnOnce()>;

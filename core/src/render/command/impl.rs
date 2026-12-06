@@ -3259,6 +3259,31 @@ impl PaintPass {
                     );
                     let line_h: f32 =
                         (text_style.get_font_size() * text_style.get_line_height()).max(1.0);
+                    let show_caret: bool = is_focused && tree.get_caret_visible();
+                    let caret_text: String = if is_focused && !is_empty_value {
+                        let caret_prefix: &str =
+                            input_state.caret_prefix_for_display(rendered_text.as_str());
+                        display_list.alloc_text(caret_prefix)
+                    } else {
+                        String::new()
+                    };
+                    let single_line_pan_offset: f32 = if !input_state.get_multiline()
+                        && is_focused
+                        && !is_empty_value
+                        && shifted_content.get_width() > 8.0
+                    {
+                        let caret_width: f32 = DeterministicTextMeasurer
+                            .measure_size(caret_text.as_str(), text_style, None)
+                            .get_width();
+                        let visible_limit: f32 = (shifted_content.get_width() - 6.0).max(1.0);
+                        if caret_width > visible_limit {
+                            ((caret_width - visible_limit) * scale).round() * inv_scale
+                        } else {
+                            0.0
+                        }
+                    } else {
+                        0.0
+                    };
                     let text_rect: Rect = if input_state.get_multiline() {
                         shifted_content
                     } else {
@@ -3268,7 +3293,7 @@ impl PaintPass {
                                 .round();
                         let text_y: f32 = (cy0 + total_off_y + v_off_phys) * inv_scale;
                         Rect::new(
-                            shifted_content.get_x(),
+                            shifted_content.get_x() - single_line_pan_offset,
                             text_y,
                             shifted_content.get_width(),
                             line_h,
@@ -3288,14 +3313,6 @@ impl PaintPass {
                         } else {
                             text_rect
                         };
-                    let show_caret: bool = is_focused && tree.get_caret_visible();
-                    let caret_text: String = if show_caret && !is_empty_value {
-                        let caret_prefix: &str =
-                            input_state.caret_prefix_for_display(rendered_text.as_str());
-                        display_list.alloc_text(caret_prefix)
-                    } else {
-                        String::new()
-                    };
                     display_list.push(DrawCommand::PushClip(shifted_content));
                     if is_focused
                         && !is_empty_value

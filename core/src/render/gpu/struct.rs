@@ -74,6 +74,9 @@ pub struct NativeGpuDriver {
     /// Opaque hardware GPU 3D PBR instanced depth-buffered pipeline handle (`id<MTLRenderPipelineState>`).
     #[get(type(copy))]
     pub(crate) scene_3d_mesh_pipeline_handle: usize,
+    /// Opaque hardware GPU 3D PBR instanced alpha-blended translucent pipeline handle (`id<MTLRenderPipelineState>`).
+    #[get(type(copy))]
+    pub(crate) scene_3d_mesh_alpha_pipeline_handle: usize,
     /// Opaque Metal depth-stencil state (`Less`, depth write enabled) for 3D Z-buffered rendering.
     #[get(type(copy))]
     pub(crate) scene_depth_stencil_handle: usize,
@@ -300,6 +303,8 @@ pub(crate) struct NativeGpuProbeOutput {
     pub(crate) scene_3d_sky_pipeline_handle: usize,
     /// Retained GPU 3D PBR instanced mesh pipeline handle (`0` when headless).
     pub(crate) scene_3d_mesh_pipeline_handle: usize,
+    /// Retained GPU 3D PBR instanced alpha-blended mesh pipeline handle (`0` when headless).
+    pub(crate) scene_3d_mesh_alpha_pipeline_handle: usize,
     /// Retained GPU 3D depth-stencil state handle (`0` when headless).
     pub(crate) scene_depth_stencil_handle: usize,
     /// Retained 1x1 fallback R8Unorm texture handle (`0` when headless).
@@ -451,6 +456,8 @@ pub(crate) struct MetalSharedPipelineCache {
     pub(crate) scene_3d_sky_pipeline: usize,
     /// Retained `id<MTLRenderPipelineState>` handle for the GPU 3D PBR depth-buffered mesh pass.
     pub(crate) scene_3d_mesh_pipeline: usize,
+    /// Retained `id<MTLRenderPipelineState>` handle for the GPU 3D PBR alpha-blended translucent pass.
+    pub(crate) scene_3d_mesh_alpha_pipeline: usize,
     /// Retained `id<MTLDepthStencilState>` handle (`Less`, depth writes enabled) for 3D rendering.
     pub(crate) scene_depth_stencil: usize,
     /// Retained PBR scene pipelines `[sky, opaque, skinned, alpha_blend, depth_read_only]`.

@@ -5,7 +5,7 @@ pub(crate) const ANDROID_DEFAULT_BUILD_TOOLS: &str = "35.0.0";
 /// Minimum Android API level for DEX compilation and AndroidManifest minSdkVersion.
 pub(crate) const ANDROID_MIN_SDK_LEVEL: &str = "30";
 /// Default Android application package identifier.
-pub(crate) const ANDROID_DEFAULT_PACKAGE_ID: &str = "vip.ltpp.euv.showcase";
+pub(crate) const ANDROID_DEFAULT_PACKAGE_ID: &str = "dev.euv.showcase";
 /// Default Android launcher activity component suffix.
 pub(crate) const ANDROID_ACTIVITY_COMPONENT: &str = ".EuvActivity";
 /// Default Android phone application display label.
@@ -131,7 +131,7 @@ pub(crate) const ANDROID_HOST_SO_NAME: &str = "libeuv_android_host.so";
 /// Compiled Android DEX filename packed at the APK root.
 pub(crate) const ANDROID_CLASSES_DEX_NAME: &str = "classes.dex";
 /// Java source package relative directory path.
-pub(crate) const ANDROID_JAVA_PKG_REL: &str = "java/vip/ltpp/euv/showcase";
+pub(crate) const ANDROID_JAVA_PKG_REL: &str = "java/dev/euv/showcase";
 /// Java JNI native bridge source filename.
 pub(crate) const ANDROID_JAVA_BRIDGE_FILE: &str = "EuvNativeBridge.java";
 /// Java Activity host source filename.

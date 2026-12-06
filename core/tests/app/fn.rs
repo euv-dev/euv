@@ -4345,7 +4345,7 @@ fn surgical_portal_backdrop_non_intersecting_damage_never_escalates_full_frame()
 #[test]
 fn distant_small_dirty_rects_stay_multi_rect_instead_of_giant_merged_bbox() {
     reset_reactive_runtime();
-    let mut set: DirtyRectSet = DirtyRectSet::new();
+    let mut set: DirtyRectSet = DirtyRectSet::default();
     set.add_rect_clamped(Rect::new(1120.0, 12.0, 64.0, 24.0), 1200, 800);
     set.add_rect_clamped(Rect::new(16.0, 760.0, 24.0, 24.0), 1200, 800);
     assert_eq!(set.get_len(), 2);

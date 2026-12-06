@@ -298,7 +298,10 @@ fn universal_ai_protocol_dispatcher_serves_all_six_operations() {
     assert_eq!(act_val["ok"], true);
 }
 
-#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
 #[test]
 fn dev_automation_bridge_exposes_all_five_verify_protocol_http_endpoints() {
     reset_reactive_runtime();

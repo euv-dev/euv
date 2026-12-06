@@ -667,6 +667,9 @@ pub(crate) struct Win32D3d11ScenePipeline {
     /// `ID3D11DepthStencilState*` with depth test/write enabled (`LESS`).
     #[get(type(copy))]
     pub(crate) depth_on_state: usize,
+    /// `ID3D11DepthStencilState*` with depth test enabled (`LESS`) and depth writes disabled for translucent passes.
+    #[get(type(copy))]
+    pub(crate) depth_ro_state: usize,
     /// `ID3D11DepthStencilState*` with depth test/write disabled.
     #[get(type(copy))]
     pub(crate) depth_off_state: usize,

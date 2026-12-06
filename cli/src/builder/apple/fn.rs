@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `&str` - Semantic version written to `CFBundleShortVersionString`.
 /// - `&str` - Monotonic build number written to `CFBundleVersion`.
-/// - `&str` - Application `CFBundleIdentifier` (for example `vip.ltpp.euv.showcase`).
+/// - `&str` - Application `CFBundleIdentifier` (for example `dev.euv.showcase`).
 ///
 /// # Returns
 ///

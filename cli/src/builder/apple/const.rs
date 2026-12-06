@@ -31,13 +31,13 @@ pub(crate) const APPLE_IOS_BUNDLE_NAME: &str = "EuvShowcase.app";
 /// Default iOS/iPadOS executable binary name inside the bundle.
 pub(crate) const APPLE_IOS_EXEC_NAME: &str = "EuvShowcase";
 /// Default iOS/iPadOS bundle identifier.
-pub(crate) const APPLE_IOS_BUNDLE_ID: &str = "vip.ltpp.euv.showcase";
+pub(crate) const APPLE_IOS_BUNDLE_ID: &str = "dev.euv.showcase";
 /// Default watchOS `.app` bundle directory name.
 pub(crate) const APPLE_WATCHOS_BUNDLE_NAME: &str = "EuvWatch.app";
 /// Default watchOS executable binary name inside the bundle.
 pub(crate) const APPLE_WATCHOS_EXEC_NAME: &str = "EuvWatch";
 /// Default watchOS bundle identifier.
-pub(crate) const APPLE_WATCHOS_BUNDLE_ID: &str = "vip.ltpp.euv.showcase.watchkitapp";
+pub(crate) const APPLE_WATCHOS_BUNDLE_ID: &str = "dev.euv.showcase.watchkitapp";
 /// Default output subdirectory under `dist/` for iOS/iPadOS builds.
 pub(crate) const APPLE_OUT_SUBDIR_IOS: &str = "ios";
 /// Default output subdirectory under `dist/` for watchOS builds.

@@ -178,19 +178,19 @@ pub(crate) const VERIFY_ROLE_GENERIC: &str = "generic";
 pub(crate) const VERIFY_PROBE_BTN_LABEL: &str = "Fullscreen";
 pub(crate) const VERIFY_PROBE_ITEM_PREFIX: &str = "Verify Row";
 pub(crate) const VERIFY_PROBE_CARD_PREFIX: &str = "Metric Card";
-#[cfg(all(target_arch = "wasm32", feature = "devtools"))]
+#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
 pub(crate) const VERIFY_WASM_GLOBAL_BRIDGE: &str = "__euvAiProtocol";
-#[cfg(all(target_arch = "wasm32", feature = "devtools"))]
+#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
 pub(crate) const VERIFY_WASM_FN_INVOKE: &str = "invoke";
-#[cfg(all(target_arch = "wasm32", feature = "devtools"))]
+#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
 pub(crate) const VERIFY_WASM_FN_VERIFY: &str = "verifyProtocol";
-#[cfg(all(target_arch = "wasm32", feature = "devtools"))]
+#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
 pub(crate) const VERIFY_WASM_FN_DISPLAY: &str = "displaySnapshot";
-#[cfg(all(target_arch = "wasm32", feature = "devtools"))]
+#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
 pub(crate) const VERIFY_WASM_FN_EVENTS: &str = "eventTrace";
-#[cfg(all(target_arch = "wasm32", feature = "devtools"))]
+#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
 pub(crate) const VERIFY_WASM_FN_TELEMETRY: &str = "runtimeTelemetry";
-#[cfg(all(target_arch = "wasm32", feature = "devtools"))]
+#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
 pub(crate) const VERIFY_WASM_FN_PANICS: &str = "panicForensics";
-#[cfg(all(target_arch = "wasm32", feature = "devtools"))]
+#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
 pub(crate) const VERIFY_WASM_FN_ACTION: &str = "dispatchAction";

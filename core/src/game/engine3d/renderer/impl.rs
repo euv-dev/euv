@@ -2,6 +2,7 @@ use super::*;
 
 /// Persistent work-stealing multi-core thread pool for `Engine3dWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
+/// Inherent implementation of [`Engine3dWorkerPool`].
 impl Engine3dWorkerPool {
     /// Creates a warm persistent worker pool sized to host CPU cores (`1..=24` total threads including caller) with extended lock-free spin-before-park dispatch.
     ///
@@ -2053,24 +2054,45 @@ impl Renderer3D {
                 col = col.add(Vec3::new(0.85, 0.92, 1.15).scale(star_bright * 1.45));
             }
         }
-        if up > 0.015 {
-            let proj_inv: f32 = 1.0 / (up + 0.14);
-            let cloud_u: f32 = dir.get_x() * proj_inv * 0.95;
-            let cloud_v: f32 = dir.get_z() * proj_inv * 0.95;
-            let warp: f32 = Self::sky_value_noise(cloud_u * 0.7 + 2.3, cloud_v * 0.7 - 1.9);
-            let raw_c: f32 =
-                Self::sky_cloud_fbm(cloud_u + (warp - 0.5) * 0.85, cloud_v + (warp - 0.5) * 0.65);
-            let rim_c: f32 = Self::sky_cloud_fbm(
-                cloud_u + sun_dir.get_x() * 0.22,
-                cloud_v + sun_dir.get_z() * 0.22,
+        if up > 0.012 {
+            let proj_inv: f32 = 1.0 / (up + 0.16);
+            let cloud_east: f32 = dir.get_x() * proj_inv * 0.72;
+            let cloud_north: f32 = dir.get_z() * proj_inv * 0.72;
+            let warp_east: f32 =
+                Self::sky_value_noise(cloud_east * 0.72 + 2.3, cloud_north * 0.72 - 1.9) - 0.5;
+            let warp_north: f32 =
+                Self::sky_value_noise(cloud_east * 0.72 - 4.1, cloud_north * 0.72 + 3.6) - 0.5;
+            let warped_east: f32 = cloud_east + warp_east * 0.82;
+            let warped_north: f32 = cloud_north + warp_north * 0.68;
+            let fbm_cloud: f32 = Self::sky_cloud_fbm(warped_east, warped_north);
+            let detail_noise: f32 =
+                Self::sky_value_noise(warped_east * 4.6 - 2.7, warped_north * 4.6 + 6.3);
+            let billow: f32 = 1.0 - (detail_noise * 2.0 - 1.0).abs();
+            let raw_cloud: f32 = fbm_cloud * 0.78 + billow * 0.22;
+            let rim_near: f32 = Self::sky_cloud_fbm(
+                warped_east + sun_dir.get_x() * 0.16,
+                warped_north + sun_dir.get_z() * 0.16,
             );
-            let horizon_fade: f32 = ((up - 0.015) * 9.0).clamp(0.0, 1.0);
-            let density_thresh: f32 = if is_night { 0.38 } else { 0.44 };
-            let cov: f32 = ((raw_c - density_thresh) * 3.1).clamp(0.0, 1.0);
-            let cloud_alpha: f32 = cov * cov * (3.0 - 2.0 * cov) * horizon_fade * 0.84;
+            let rim_far: f32 = Self::sky_cloud_fbm(
+                warped_east + sun_dir.get_x() * 0.36,
+                warped_north + sun_dir.get_z() * 0.36,
+            );
+            let horizon_fade: f32 =
+                ((up - 0.012) * 8.5).clamp(0.0, 1.0) * (1.0 - ((up - 0.74) * 4.0).clamp(0.0, 1.0));
+            let density_thresh: f32 = if is_night { 0.40 } else { 0.45 };
+            let cov: f32 = ((raw_cloud - density_thresh) * 3.1).clamp(0.0, 1.0);
+            let density: f32 = cov * cov * (3.0 - 2.0 * cov);
+            let cloud_alpha: f32 = density * horizon_fade * 0.84;
             if cloud_alpha > 0.005 {
-                let silver_rim: f32 =
-                    ((raw_c - rim_c) * 3.2 + 0.25).clamp(0.0, 1.0) * (0.28 + 0.72 * sd4);
+                let od_sun: f32 =
+                    (rim_near - 0.43).max(0.0) * 1.65 + (rim_far - 0.43).max(0.0) * 1.15;
+                let beer: f32 = (-od_sun * 2.2).exp();
+                let powder: f32 = 1.0 - (-density * 3.6).exp();
+                let silver_rim: f32 = (beer * (0.62 + 0.56 * powder)
+                    + (raw_cloud - rim_near) * 1.55
+                    + 0.18
+                    + sd4 * 0.35)
+                    .clamp(0.0, 1.0);
                 let cloud_col: Vec3 = if is_sunset {
                     let base_shadow: Vec3 = Vec3::new(0.11, 0.07, 0.18);
                     let warm_belly: Vec3 = Vec3::new(1.18, 0.42, 0.34);
@@ -2091,11 +2113,33 @@ impl Renderer3D {
                         .lerp(neon_glow, (horizon_band * 0.85 + 0.18).clamp(0.0, 1.0))
                         .add(sun_col.scale(silver_rim * 0.35))
                 } else {
-                    let cool_base: Vec3 = Vec3::new(0.46, 0.56, 0.72);
-                    let bright_top: Vec3 = Vec3::new(1.38, 1.36, 1.32);
-                    cool_base.lerp(bright_top, (0.45 + 0.55 * silver_rim).clamp(0.0, 1.0))
+                    let cool_base: Vec3 = Vec3::new(0.42, 0.52, 0.68);
+                    let bright_top: Vec3 = Vec3::new(1.32, 1.30, 1.26);
+                    cool_base.lerp(bright_top, silver_rim)
                 };
                 col = col.lerp(cloud_col, cloud_alpha);
+            }
+            let cirrus_east: f32 = dir.get_x() * proj_inv * 1.85;
+            let cirrus_north: f32 = dir.get_z() * proj_inv * 0.54;
+            let cirrus_warp: f32 =
+                Self::sky_value_noise(cirrus_east * 0.9, cirrus_north * 0.9) - 0.5;
+            let cirrus_noise: f32 = Self::sky_value_noise(
+                (cirrus_east + cirrus_warp * 0.85) * 1.6,
+                (cirrus_north + cirrus_warp * 0.22) * 1.6,
+            ) * 0.62
+                + Self::sky_value_noise(
+                    (cirrus_east + cirrus_warp * 0.85) * 3.8 + 3.7,
+                    (cirrus_north + cirrus_warp * 0.22) * 3.8 - 1.5,
+                ) * 0.38;
+            let cirrus_ratio: f32 = ((cirrus_noise - 0.56) * 3.4).clamp(0.0, 1.0);
+            let cirrus_alpha: f32 = cirrus_ratio
+                * cirrus_ratio
+                * (3.0 - 2.0 * cirrus_ratio)
+                * ((up - 0.08) * 5.0).clamp(0.0, 1.0)
+                * 0.24;
+            if cirrus_alpha > 0.005 {
+                let cir_col: Vec3 = Vec3::new(0.92, 0.94, 0.98).lerp(sun_col, 0.24);
+                col = col.lerp(cir_col, cirrus_alpha);
             }
         }
         col
@@ -4648,29 +4692,10 @@ impl Renderer3D {
                 0.0
             };
             let riv_water_w: f32 =
-                (1.0 - Self::box_step(d_river, 6.8, fw_xz)) * (1.0 - bridge_deck);
-            if riv_water_w >= 0.995 {
-                let rw_a: f32 = Self::sky_value_noise(
-                    wpx * 0.25 + world_time * 0.14,
-                    wpz * 0.15 - world_time * 0.52,
-                ) * 2.2;
-                let rp: f32 =
-                    (wpx * 0.48 + wpz * 0.32 + rw_a - world_time * 1.85).sin() * 0.5 + 0.5;
-                let caust_raw: f32 = (wpx * 1.35 + wpz * 0.95 + rw_a - world_time * 2.1).sin();
-                let caust: f32 = (caust_raw * caust_raw)
-                    * (1.0 - ((depth - 35.0) * (1.0 / 95.0)).clamp(0.0, 1.0));
-                let bt: f32 = ((d_river - 1.2) * (1.0 / 5.4)).clamp(0.0, 1.0);
-                let bank_t: f32 = bt * bt * (3.0 - 2.0 * bt);
-                let riv_col: Vec3 = Vec3::new(0.014, 0.115, 0.148)
-                    .lerp(Vec3::new(0.048, 0.255, 0.235), bank_t)
-                    .scale(0.88 + 0.24 * rp)
-                    .add(Vec3::new(0.035, 0.125, 0.110).scale(caust));
-                let foam_t: f32 = ((d_river - 5.8) * (1.0 / 0.95)).clamp(0.0, 1.0);
-                let foam_w: f32 = foam_t * foam_t * (3.0 - 2.0 * foam_t) * 0.55;
-                let final_riv: Vec3 = riv_col.lerp(Vec3::new(0.84, 0.90, 0.94), foam_w);
-                let riv_refl: f32 = ((f_water * (1.0 - foam_w)) * inv_refl_f).clamp(0.0, 1.0);
-                return (final_riv, riv_refl);
-            }
+                (1.0 - Self::box_step(d_river, 8.6, fw_xz)) * (1.0 - bridge_deck);
+            let bed_ratio: f32 = ((d_river - 3.2) * (1.0 / 7.4)).clamp(0.0, 1.0);
+            let bed_elev: f32 = -2.20 * (1.0 - bed_ratio * bed_ratio * (3.0 - 2.0 * bed_ratio));
+            let wet_depth: f32 = (-0.34 - bed_elev).clamp(0.0, 2.5);
             let cob_row: f32 = (wpz * 1.65).floor();
             let cob_u: f32 = wpx * 1.25 + 0.5 * (cob_row * 0.5).fract();
             let cob_su: f32 = Self::box_pulse(cob_u, 0.0, 0.075, fw_x * 1.25);
@@ -4727,28 +4752,41 @@ impl Renderer3D {
                 )
                 .scale(0.92 + 0.16 * grain_n * micro_fade);
             let mut land_col: Vec3 = cobble_col.lerp(grass_col, park_w);
-            let shore_t: f32 = ((8.6 - d_river) * (1.0 / 1.5)).clamp(0.0, 1.0);
-            let shore_sand_w: f32 = shore_t
-                * shore_t
-                * (3.0 - 2.0 * shore_t)
-                * (1.0 - riv_water_w)
-                * (1.0 - bridge_deck);
-            let emb_stone_w: f32 = Self::box_band(d_river, 8.2, 10.2, fw_xz) * (1.0 - bridge_deck);
-            let pebble_col: Vec3 = Vec3::new(0.32, 0.29, 0.23).scale(0.78 + 0.40 * agg_h);
-            let emb_col: Vec3 = Vec3::new(0.30, 0.31, 0.29)
+            let shore_ratio: f32 = ((10.8 - d_river) * (1.0 / 3.2)).clamp(0.0, 1.0);
+            let shore_sand_weight: f32 =
+                shore_ratio * shore_ratio * (3.0 - 2.0 * shore_ratio) * (1.0 - bridge_deck);
+            let emb_stone_weight: f32 =
+                Self::box_band(d_river, 9.6, 11.4, fw_xz) * (1.0 - bridge_deck);
+            let bed_peb: f32 = Self::sky_value_noise(wpx * 2.4, wpz * 2.4) * 0.6
+                + Self::sky_value_noise(wpx * 7.2 + 3.1, wpz * 7.2 - 1.9) * 0.4;
+            let dry_peb: Vec3 = Vec3::new(0.36, 0.33, 0.27).scale(0.76 + 0.44 * bed_peb);
+            let sub_bed: Vec3 = Vec3::new(0.16, 0.18, 0.14)
                 .lerp(
-                    Vec3::new(0.12, 0.20, 0.10),
+                    Vec3::new(0.06, 0.10, 0.09),
+                    (wet_depth * (1.0 / 1.8)).clamp(0.0, 1.0),
+                )
+                .scale(0.72 + 0.52 * bed_peb);
+            let pebble_col: Vec3 = dry_peb.lerp(sub_bed, riv_water_w);
+            let emb_col: Vec3 = Vec3::new(0.32, 0.33, 0.31)
+                .lerp(
+                    Vec3::new(0.14, 0.22, 0.12),
                     0.35 * cob_joint + 0.25 * grass_n2,
                 )
                 .scale(1.0 - 0.32 * cob_joint);
-            land_col = land_col.lerp(pebble_col, shore_sand_w);
-            land_col = land_col.lerp(emb_col, emb_stone_w * 0.88);
+            land_col = land_col.lerp(pebble_col, shore_sand_weight.max(riv_water_w));
+            land_col = land_col.lerp(emb_col, emb_stone_weight * 0.72);
             if bridge_deck > 0.005 {
                 let br_col: Vec3 =
                     Vec3::new(0.35, 0.34, 0.32).scale(cob_var * (1.0 - 0.28 * cob_joint));
                 land_col = land_col.lerp(br_col, bridge_deck);
             }
-            let east_mask: f32 = d_bay_t * d_bay_t * (3.0 - 2.0 * d_bay_t);
+            let est_off_bay: f32 = 4.5 * (wpx * 0.032).sin();
+            let est_mouth_dist: f32 = (wpz - (-266.0 + est_off_bay))
+                .abs()
+                .min((wpz - (266.0 + est_off_bay)).abs());
+            let est_open_ratio: f32 = ((est_mouth_dist - 8.2) / 8.3).clamp(0.0, 1.0);
+            let estuary_open: f32 = est_open_ratio * est_open_ratio * (3.0 - 2.0 * est_open_ratio);
+            let east_mask: f32 = d_bay_t * d_bay_t * (3.0 - 2.0 * d_bay_t) * estuary_open;
             let seawall_coping: f32 = Self::box_band(wpx, 142.4, 144.0, fw_x) * east_mask;
             let seawall_lip: f32 = Self::box_band(wpx, 143.65, 144.0, fw_x) * east_mask;
             let sea_spray: f32 = Self::fast_exp_neg_3d((144.0 - wpx).max(0.0) * 0.65) * east_mask;
@@ -4758,14 +4796,6 @@ impl Renderer3D {
             land_col = land_col.lerp(coping_col, seawall_coping);
             let land_refl: f32 =
                 (((0.025 + 0.04 * fresnel_t) * (1.0 - park_w * 0.7)) * inv_refl_f).clamp(0.0, 1.0);
-            if riv_water_w > 0.005 {
-                let riv_shallow: Vec3 = Vec3::new(0.048, 0.255, 0.235);
-                let riv_refl: f32 = (f_water * inv_refl_f).clamp(0.0, 1.0);
-                return (
-                    land_col.lerp(riv_shallow, riv_water_w),
-                    land_refl * (1.0 - riv_water_w) + riv_refl * riv_water_w,
-                );
-            }
             if bay_w <= 1.0e-4 {
                 return (land_col, land_refl);
             }
@@ -7286,13 +7316,18 @@ impl Renderer3D {
                 (col, out_em, 0.04)
             }
             SurfaceDetailMode::VolumetricCloud => {
-                let w_time: f32 = frame_context.world_time_secs;
-                let puff: f32 = Self::sky_value_noise(
-                    world_p.get_x() * 0.14 - w_time * 0.03,
-                    world_p.get_z() * 0.14 + world_p.get_y() * 0.22,
+                let world_time: f32 = frame_context.world_time_secs;
+                let cpx: f32 = world_p.get_x() * 0.085 - world_time * 0.018;
+                let cpy: f32 = world_p.get_y() * 0.085;
+                let cpz: f32 = world_p.get_z() * 0.085 + world_time * 0.010;
+                let puff_primary: f32 = Self::sky_value_noise(cpx + cpy * 0.9, cpz - cpy * 0.7);
+                let puff_detail: f32 = Self::sky_value_noise(
+                    cpx * 2.35 + 4.2 - cpy * 1.4,
+                    cpz * 2.35 - 3.1 + cpy * 1.1,
                 );
+                let puff: f32 = puff_primary * 0.62 + puff_detail * 0.38;
                 let top_lit: f32 =
-                    (norm.get_y() * 0.55 + 0.50 + (puff - 0.5) * 0.25).clamp(0.0, 1.0);
+                    (norm.get_y() * 0.52 + 0.52 + (puff - 0.48) * 0.38).clamp(0.0, 1.0);
                 let sun_dir: Vec3 = frame_context.sun.get_direction();
                 let sun_col: Vec3 = frame_context.sun.get_color();
                 let sun_fwd: f32 = view_dir.scale(-1.0).dot(sun_dir).clamp(0.0, 1.0);
@@ -7300,30 +7335,61 @@ impl Renderer3D {
                 let sun_luma: f32 =
                     (sun_col.get_x() * 0.30 + sun_col.get_y() * 0.55 + sun_col.get_z() * 0.15)
                         .clamp(0.16, 1.45);
-                let under_c: Vec3 = frame_context
+                let under_col: Vec3 = frame_context
                     .sun
                     .get_sky_zenith()
-                    .scale(0.58)
-                    .add(frame_context.sun.get_sky_horizon().scale(0.42))
-                    .lerp(Vec3::new(0.48, 0.56, 0.70).scale(sun_luma), 0.52);
-                let crown_c: Vec3 = Vec3::new(1.04, 1.03, 1.01)
+                    .scale(0.52)
+                    .add(frame_context.sun.get_sky_horizon().scale(0.46))
+                    .lerp(Vec3::new(0.44, 0.52, 0.66).scale(sun_luma), 0.48);
+                let crown_col: Vec3 = Vec3::new(1.12, 1.10, 1.08)
                     .scale(sun_luma)
-                    .add(sun_col.scale(0.16 + 0.32 * silver));
-                let col: Vec3 = under_c.lerp(crown_c, top_lit);
-                (col, col.scale(0.52), 0.0)
+                    .add(sun_col.scale(0.22 + 0.42 * silver));
+                let col: Vec3 = under_col.lerp(crown_col, top_lit);
+                (col, col.scale(0.56), 0.0)
             }
             SurfaceDetailMode::RiverWater => {
-                let w_time: f32 = frame_context.world_time_secs;
-                let rw_a: f32 = Self::sky_value_noise(
-                    world_p.get_x() * 0.35 + w_time * 0.22,
-                    world_p.get_z() * 0.28 - w_time * 0.95,
-                ) * 2.0;
+                let world_time: f32 = frame_context.world_time_secs;
+                let world_east: f32 = world_p.get_x();
+                let world_north: f32 = world_p.get_z();
+                let river_center: f32 =
+                    -92.0 + 9.0 * (world_north * 0.022).sin() + 3.5 * (world_north * 0.048).cos();
+                let dist_ns: f32 = if world_north.abs() < 274.0 {
+                    (world_east - river_center).abs()
+                } else {
+                    999.0
+                };
+                let est_offset: f32 = 4.5 * (world_east * 0.032).sin();
+                let dist_est_north: f32 = if world_east >= river_center - 6.0 && world_east <= 146.0
+                {
+                    (world_north - (-266.0 + est_offset)).abs()
+                } else {
+                    999.0
+                };
+                let dist_est_south: f32 = if world_east >= river_center - 6.0 && world_east <= 146.0
+                {
+                    (world_north - (266.0 + est_offset)).abs()
+                } else {
+                    999.0
+                };
+                let dist_river: f32 = dist_ns.min(dist_est_north.min(dist_est_south));
+                let bed_ratio: f32 = ((dist_river - 3.2) * (1.0 / 7.4)).clamp(0.0, 1.0);
+                let bed_elev: f32 = -2.20 * (1.0 - bed_ratio * bed_ratio * (3.0 - 2.0 * bed_ratio));
+                let riv_depth: f32 = (world_p.get_y() - bed_elev).max(0.0);
+                let depth_ratio: f32 = 1.0 - (-riv_depth * 0.92).exp();
+                let wave_phase: f32 = Self::sky_value_noise(
+                    world_east * 0.35 + world_time * 0.22,
+                    world_north * 0.28 - world_time * 0.95,
+                ) * 2.2;
                 let caust_raw: f32 =
-                    (world_p.get_x() * 1.2 + world_p.get_z() * 0.9 + rw_a - w_time * 1.9).sin();
-                let caust: f32 = caust_raw * caust_raw;
-                let col: Vec3 =
-                    Vec3::new(0.022, 0.168, 0.185).add(Vec3::new(0.032, 0.115, 0.105).scale(caust));
-                (col, emissive, 0.85)
+                    (world_east * 1.25 + world_north * 0.95 + wave_phase - world_time * 2.0).sin();
+                let caust: f32 = caust_raw * caust_raw * (1.0 - depth_ratio * 0.65);
+                let base_water: Vec3 = Vec3::new(0.065, 0.310, 0.275)
+                    .lerp(Vec3::new(0.010, 0.095, 0.135), depth_ratio)
+                    .add(Vec3::new(0.042, 0.145, 0.130).scale(caust));
+                let foam_ratio: f32 = ((0.32 - riv_depth) * (1.0 / 0.29)).clamp(0.0, 1.0);
+                let foam: f32 = foam_ratio * foam_ratio * (3.0 - 2.0 * foam_ratio) * 0.55;
+                let col: Vec3 = base_water.lerp(Vec3::new(0.84, 0.90, 0.94), foam);
+                (col, emissive, 0.85 * (1.0 - foam * 0.7))
             }
             _ => (base, emissive, refl),
         }

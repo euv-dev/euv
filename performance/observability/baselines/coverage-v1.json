@@ -1,0 +1,23 @@
+{
+  "schema_version": "euv-coverage-baseline/v1",
+  "target_full_line_percent": 100.0,
+  "target_full_branch_percent": 100.0,
+  "target_incremental_line_percent": 100.0,
+  "target_incremental_branch_percent": 100.0,
+  "min_full_line_percent": 78.0,
+  "min_full_branch_percent": 58.0,
+  "min_incremental_line_percent": 90.0,
+  "min_incremental_branch_percent": 70.0,
+  "measured_full_line_percent": 83.26,
+  "measured_full_branch_percent": 64.73,
+  "measured_incremental_line_percent": 92.69,
+  "measured_incremental_branch_percent": 74.48,
+  "measured_full_lines_covered": 272029,
+  "measured_full_lines_total": 326740,
+  "measured_full_branches_covered": 42210,
+  "measured_full_branches_total": 65214,
+  "measured_incremental_lines_covered": 10980,
+  "measured_incremental_lines_total": 11846,
+  "measured_incremental_branches_covered": 1369,
+  "measured_incremental_branches_total": 1838
+}

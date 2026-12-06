@@ -570,6 +570,22 @@ impl EuvAppShell {
         self
     }
 
+    /// Binds a reactive toggle showing or hiding the Desktop left sidebar rail and its vertical divider cleanly per route.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source app shell.
+    /// - `Signal<bool>` - Reactive sidebar visibility signal (`false` hides the desktop sidebar and divider).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated app shell.
+    #[must_use]
+    pub fn sidebar_visible(mut self, visible: Signal<bool>) -> Self {
+        self.set_sidebar_visible(Some(visible));
+        self
+    }
+
     /// Resolves unified bottom padding for both the desktop `nav_rail` and mobile `drawer_scroll` containers.
     ///
     /// Preserves a compact `SIDEBAR_BOTTOM_SPACER_PX` (`8.0px`) margin on rectangular viewports while respecting
@@ -1386,6 +1402,8 @@ impl ShellChromePreRevealTargets {
                 if dock_needs_sync || (show_bottom_nav && was_dock_hidden) {
                     tree.cancel_node_transitions(bottom_bar_host);
                     if let Some(dock_node) = tree.get_node_mut(bottom_bar_host) {
+                        let dock_bottom_opt: Option<f32> = chrome.get_dock_bottom();
+                        let dock_top_opt: Option<f32> = chrome.get_dock_top();
                         let dock_st: &mut Style = dock_node.get_mut_style();
                         dock_st
                             .get_mut_layout()
@@ -1393,9 +1411,9 @@ impl ShellChromePreRevealTargets {
                             .set_width(Length::Px(chrome.get_dock_width()))
                             .set_height(Length::Px(chrome.get_dock_height()))
                             .set_left(Some(chrome.get_dock_left()))
-                            .set_bottom(chrome.get_dock_bottom())
+                            .set_bottom(dock_bottom_opt)
                             .set_right(None)
-                            .set_top(chrome.get_dock_top());
+                            .set_top(dock_top_opt);
                         EuvAppShell::apply_dock_host_surface(
                             dock_st,
                             chrome.get_dock_frameless(),
@@ -1534,6 +1552,7 @@ impl EuvAppShell {
             brand_logo,
             drawer_open,
             layout_mode,
+            sidebar_visible,
             ..
         } = self;
         let sidebar: NodeId = *sidebar;
@@ -1553,6 +1572,9 @@ impl EuvAppShell {
         let brand_logo_ref: Option<&ImageBuffer> = brand_logo.as_ref();
         let drawer_open_opt: Option<Signal<bool>> = *drawer_open;
         let layout_mode_opt: Option<Signal<EuvShellLayoutMode>> = *layout_mode;
+        let sidebar_visible_opt: Option<Signal<bool>> = *sidebar_visible;
+        let init_sidebar_visible: bool =
+            sidebar_visible_opt.is_none_or(|sig: Signal<bool>| sig.get_untracked());
         let brand_owned: String = brand.clone();
         let init_vp: Size = vp_sig.get_untracked();
         let init_mode: EuvShellLayoutMode =
@@ -2011,7 +2033,7 @@ impl EuvAppShell {
         };
         let scroll_style: Style = style! {
             FlexDirection::Column
-            if init_desktop { Display::Flex } else { Display::None }
+            if init_desktop && init_sidebar_visible { Display::Flex } else { Display::None }
             Width(Length::Px(SHELL_DESKTOP_SIDEBAR_WIDTH))
             Height(Length::Percent(100.0))
             MinHeight(Length::Px(0.0))
@@ -2022,7 +2044,7 @@ impl EuvAppShell {
             ZIndex(Z_INDEX_CHROME)
         };
         let view_tertiary_style: Style = style! {
-            if init_desktop { Display::Flex } else { Display::None }
+            if init_desktop && init_sidebar_visible { Display::Flex } else { Display::None }
             Width(Length::Px(div_h))
             Height(Length::Percent(100.0))
             FlexShrink(0.0)
@@ -3018,10 +3040,13 @@ impl EuvAppShell {
                 } else {
                     drawer_def_w
                 };
-                let desktop_disp: Display = if is_fullscreen || is_mobile {
-                    Display::None
-                } else {
+                let show_desktop_sidebar: bool = !is_fullscreen
+                    && !is_mobile
+                    && sidebar_visible_opt.is_none_or(|sig: Signal<bool>| sig.get());
+                let desktop_disp: Display = if show_desktop_sidebar {
                     Display::Flex
+                } else {
+                    Display::None
                 };
                 let mut deferred_page_edges: Option<Edges> = None;
                 handle_layout.with_write(
@@ -3235,7 +3260,7 @@ impl EuvAppShell {
                         };
                         let page_top_pad: f32 = main_pad + overlay_top_pad;
                         let main_bottom_pad: f32 = main_pad + chrome.get_content_extra_bottom_pad();
-                        let extra_stage_left: f32 = if is_desktop || is_fullscreen {
+                        let extra_stage_left: f32 = if show_desktop_sidebar || is_fullscreen {
                             0.0
                         } else {
                             (left_inset - route_stage_insets.get_left()).max(0.0)

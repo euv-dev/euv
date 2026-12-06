@@ -3065,6 +3065,9 @@ fn fullscreen_code_and_mermaid_edge_to_edge_hides_app_shell_chrome_and_restores_
     click_point_in_ui(&mut app, code_fs_pt);
     assert!(is_fullscreen_active());
     assert!(app.is_immersive_fullscreen());
+    for _ in 0..16_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
     let (portal_bounds, chrome_hidden): (Option<Rect>, bool) = app.get_scene().with_read(
         |tree: &SceneTree| {
             let mut fs_rect: Option<Rect> = None;
@@ -3163,6 +3166,9 @@ fn fullscreen_code_and_mermaid_edge_to_edge_hides_app_shell_chrome_and_restores_
         find_a11y_button_center(&app, "Fullscreen", 1).expect("mermaid fullscreen icon button");
     click_point_in_ui(&mut app, mermaid_fs_pt);
     assert!(is_fullscreen_active());
+    for _ in 0..16_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
     let mermaid_rect: Rect = app
         .get_scene()
         .with_read(
@@ -6311,6 +6317,9 @@ fn euv_table_and_markdown_table_support_fullscreen_2d_scroll_and_zero_ellipsis()
         click_point_in_ui(&mut app, fs_btn);
         assert!(is_fullscreen_active());
         assert_eq!(EuvOverlayStack::active_count(), 1);
+        for _ in 0..16_usize {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
         let (portal_rect, fs_scroll_opt, fs_ellipsis): (
             Option<Rect>,
             Option<(NodeId, Rect)>,
@@ -6385,6 +6394,9 @@ fn euv_table_and_markdown_table_support_fullscreen_2d_scroll_and_zero_ellipsis()
         click_point_in_ui(&mut app, close_btn);
         assert!(!is_fullscreen_active());
         assert_eq!(EuvOverlayStack::active_count(), 0);
+        for _ in 0..16_usize {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
     }
 }
 

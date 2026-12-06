@@ -14,7 +14,7 @@ fn build_deterministic_rgba(width: u32, height: u32, seed: u32) -> Vec<u8> {
 }
 
 fn build_massive_test_euvpak(texture_count: usize, mesh_count: usize) -> Vec<u8> {
-    let mut writer: EuvPakWriter = EuvPakWriter::new();
+    let mut writer: EuvPakWriter = EuvPakWriter::default();
     for idx in 0..texture_count {
         let tail_rgba: Vec<u8> = build_deterministic_rgba(16, 16, idx as u32);
         let tail_payload: Vec<u8> = encode_euvtex_mip_payload(16, 16, 4, 5, true, &tail_rgba);
@@ -198,7 +198,7 @@ fn euvpak_mmap_1024_textures_and_256_meshes_burst_stream_and_crc_integrity() {
 
 #[test]
 fn priority_queue_100_way_coalescing_escalation_and_cancellation_storm() {
-    let queue: PriorityStreamQueue = PriorityStreamQueue::new();
+    let queue: PriorityStreamQueue = PriorityStreamQueue::default();
     let telemetry: StreamingTelemetryCounters = StreamingTelemetryCounters::default();
     let shared_key: u64 = hash_euvpak_path("tex/hero_albedo.mip0");
     let first_item: StreamWorkItem = StreamWorkItem {
@@ -208,7 +208,7 @@ fn priority_queue_100_way_coalescing_escalation_and_cancellation_storm() {
         target_tier: TextureResidencyTier::MipTail,
         texture_slot: 7,
         generation: 0,
-        cancel_token: CancelToken::new(),
+        cancel_token: CancelToken::default(),
         is_srgb: true,
     };
     let (first_handle, first_new): (StreamRequestHandle, bool) =
@@ -233,7 +233,7 @@ fn priority_queue_100_way_coalescing_escalation_and_cancellation_storm() {
             target_tier: tier,
             texture_slot: 7,
             generation: 0,
-            cancel_token: CancelToken::new(),
+            cancel_token: CancelToken::default(),
             is_srgb: true,
         };
         let (handle, is_new): (StreamRequestHandle, bool) =
@@ -266,7 +266,7 @@ fn priority_queue_100_way_coalescing_escalation_and_cancellation_storm() {
             target_tier: TextureResidencyTier::Unloaded,
             texture_slot: 0,
             generation: 0,
-            cancel_token: CancelToken::new(),
+            cancel_token: CancelToken::default(),
             is_srgb: false,
         };
         let (handle, is_new): (StreamRequestHandle, bool) =
@@ -442,7 +442,7 @@ fn clock_lru_o1_eviction_latency_at_4096_slots() {
 
 #[test]
 fn wasm_cooperative_time_sliced_decoder_enforces_1500us_frame_budget() {
-    let mut writer: EuvPakWriter = EuvPakWriter::new();
+    let mut writer: EuvPakWriter = EuvPakWriter::default();
     let payload_len: usize = 512 * 1024;
     for idx in 0..16usize {
         let mut blob: Vec<u8> = Vec::with_capacity(payload_len);
@@ -504,7 +504,7 @@ fn wasm_cooperative_time_sliced_decoder_enforces_1500us_frame_budget() {
 
 #[test]
 fn camera_velocity_spatial_prefetcher_schedules_ahead_and_cancels_behind() {
-    let mut writer: EuvPakWriter = EuvPakWriter::new();
+    let mut writer: EuvPakWriter = EuvPakWriter::default();
     let positions: [f32; 6] = [-40.0, 0.0, 22.0, 34.0, 82.0, 94.0];
     let mut hashes: Vec<u64> = Vec::with_capacity(positions.len());
     for (idx, _) in positions.iter().enumerate() {
@@ -644,7 +644,7 @@ fn euvpak_empty_file_mmap_safety_and_png_euv3d_async_decode_pipeline() {
     assert!(!empty_map.is_os_mapped());
     let png_rgba: Vec<u8> = build_deterministic_rgba(64, 64, 99);
     let png_bytes: Vec<u8> = encode_png_rgba(64, 64, &png_rgba).unwrap();
-    let mut writer: EuvPakWriter = EuvPakWriter::new();
+    let mut writer: EuvPakWriter = EuvPakWriter::default();
     let png_hash: u64 = writer.add_entry(
         "tex/albedo_png.png",
         &png_bytes,
@@ -758,7 +758,7 @@ fn aaa_v054_streaming_quantitative_targets_and_telemetry_report() {
     let avg_pump_us: f64 = (pump_total_us as f64) / (pump_calls.max(1) as f64);
     assert!(coordinator.is_idle());
     assert!(avg_pump_us.is_finite());
-    let mut coop_writer: EuvPakWriter = EuvPakWriter::new();
+    let mut coop_writer: EuvPakWriter = EuvPakWriter::default();
     let coop_blob: Vec<u8> = lz4_src[..2 * 1024 * 1024].to_vec();
     for idx in 0..12usize {
         let _: u64 = coop_writer.add_entry(

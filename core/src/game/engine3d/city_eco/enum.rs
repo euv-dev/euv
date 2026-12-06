@@ -41,3 +41,25 @@ pub enum RoadsideSignKind3D {
     /// Green and blue street-name and park directional wayfinding sign.
     DirectionalBlade,
 }
+
+/// Interactive physical response category for destructible street furniture and crushable urban flora.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum InteractivePropKind3D {
+    /// Lightweight urban trash or recycling bin that launches and tumbles on vehicle impact.
+    #[default]
+    TrashBin,
+    /// Pressurized crimson fire hydrant that snaps free and erupts a vertical water fountain geyser.
+    FireHydrant,
+    /// Boulevard or promenade streetlamp pole that sparks, topples with its head, and dims its light.
+    StreetLamp,
+    /// Sidewalk steel bollard that shears off and tumbles with metallic sparks.
+    Bollard,
+    /// Wooden-slat cast-iron park bench that skids and flips aside on collision.
+    ParkBench,
+    /// Roadside regulatory or wayfinding signpost that bends and launches spinning.
+    RoadSign,
+    /// Ornamental multi-blossom urban flowerbed that flattens under tires and bursts petals.
+    Flowerbed,
+    /// Crushable shrub, riverside reed cluster, or park grass tuft that flattens and springs back.
+    FoliageClump,
+}

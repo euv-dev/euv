@@ -119,16 +119,6 @@ impl Default for DeviceMotionSample {
 
 /// Physical coordinate, orientation, and sanitization helpers for `DeviceMotionSample`.
 impl DeviceMotionSample {
-    /// Returns an upright stationary `DeviceMotionSample` with standard Earth gravity along `+y`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Upright gravity sample (`0.0, 9.80665, 0.0`).
-    #[must_use]
-    pub fn upright() -> Self {
-        Self::default()
-    }
-
     /// Constructs a sanitized screen-aligned `DeviceMotionSample` from grouped 3-axis gravity, linear acceleration, gyroscope, and attitude vectors.
     ///
     /// # Arguments
@@ -354,16 +344,6 @@ impl Default for SystemEventNormalizer {
 
 /// Canonical cross-platform lifecycle normalization and deduplication state machine.
 impl SystemEventNormalizer {
-    /// Creates a new `SystemEventNormalizer` starting in `AppState::Active`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Initialized state machine.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Returns the current canonical `AppState`.
     ///
     /// # Arguments

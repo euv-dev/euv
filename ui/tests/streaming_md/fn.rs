@@ -935,3 +935,276 @@ fn rich_text_toolbar_formats_markdown_and_keeps_hover_invariant_buttons_across_3
         assert_eq!(fired.borrow().as_slice(), &[RichFormatAction::Bold]);
     }
 }
+
+#[test]
+fn diff_viewer_uses_eva_code_theme_and_vscode_syntax_word_intersection() {
+    let (badge, lang): (String, CodeLang) =
+        resolve_diff_code_lang("old.rs", "new.rs", "let x = 1;");
+    assert_eq!(badge, "RUST");
+    assert_eq!(lang, CodeLang::Rust);
+    let (_, new_words): (Vec<DiffWordSpan>, Vec<DiffWordSpan>) =
+        compute_word_diff("let count: u32 = 10;", "let count: u32 = 42;");
+    let intersected: Vec<(String, CodeTokenKind, bool)> = intersect_diff_syntax_and_words(
+        "let count: u32 = 42;",
+        new_words.as_slice(),
+        CodeLang::Rust,
+    );
+    let joined: String = intersected
+        .iter()
+        .map(|(txt, _, _): &(String, CodeTokenKind, bool)| txt.as_str())
+        .collect();
+    assert_eq!(joined, "let count: u32 = 42;");
+    assert!(
+        intersected
+            .iter()
+            .any(|(txt, kind, chg): &(String, CodeTokenKind, bool)| {
+                txt == "42" && *kind == CodeTokenKind::Number && *chg
+            })
+    );
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        let eva: CodeThemePalette = CodeThemePalette::resolve(mode);
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, mode);
+        let pal: ThemePalette = tokens.get_palette();
+        for kind in [DiffLineKind::Added, DiffLineKind::Removed] {
+            let (_, gutter_bg, _, sign_fg, _): (Color, Color, Color, Color, Color) =
+                diff_vscode_line_colors(kind, eva, pal);
+            assert!(contrast_ratio(sign_fg, gutter_bg) >= CONTRAST_MIN_TEXT);
+        }
+        reset_reactive_runtime();
+        let mut config: AppConfig = AppConfig::default();
+        config.set_window(WindowConfig::default().set_size(960, 640).clone());
+        let mut app: App = App::headless(config).expect("headless app");
+        let root_id: NodeId = app.mount(move || {
+            EuvDiffViewer::new("let a = 1;".to_string(), "let a = 2;".to_string(), tokens)
+                .old_title("old.rs")
+                .new_title("new.rs")
+                .mount()
+        });
+        let _: FrameStats = app.step_frame().expect("diff eva frame");
+        let root_bg: Option<Color> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(root_id)
+                    .and_then(|node: &SceneNode| node.style_ref().get_paint().background_color())
+            },
+            None,
+        );
+        assert_eq!(root_bg, Some(eva.get_background()));
+    }
+}
+
+#[test]
+fn tree_and_json_tree_vertically_center_disclosure_chevron_with_text_and_row() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, ThemeMode::Dark);
+    let mut config: AppConfig = AppConfig::default();
+    config.set_window(WindowConfig::default().set_size(900, 640).clone());
+    let mut app: App = App::headless(config).expect("headless app");
+    let tree_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let json_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let tree_ref: Rc<Cell<NodeId>> = Rc::clone(&tree_slot);
+    let json_ref: Rc<Cell<NodeId>> = Rc::clone(&json_slot);
+    let _: NodeId = app.mount(move || {
+        let dir_tree: NodeId = EuvTree::new(
+            vec![EuvTreeNode::new(
+                "workspace".to_string(),
+                vec![EuvTreeNode::new("main.rs".to_string(), Vec::new())],
+            )],
+            tokens,
+        )
+        .mount();
+        let json_tree: NodeId = EuvJsonTree::new(
+            r#"{"service":"euv","meta":{"fps":240}}"#.to_string(),
+            tokens,
+        )
+        .mount();
+        tree_ref.set(dir_tree);
+        json_ref.set(json_tree);
+        let col_st: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Column
+            Gap(SPACE_MD)
+            Padding(Edges::all(SPACE_MD))
+        };
+        view! {
+            column {
+                style: col_st
+                { dir_tree }
+                { json_tree }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("tree layout frame");
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let dir_rows: Vec<NodeId> = tree.children_vec(tree_slot.get());
+            let branch_row: NodeId = dir_rows[0];
+            let branch_children: Vec<NodeId> = tree.children_vec(branch_row);
+            assert_eq!(branch_children.len(), 2);
+            let row_bounds: Rect = tree
+                .node_screen_bounds(branch_row)
+                .expect("branch row rect");
+            let chev_bounds: Rect = tree
+                .node_screen_bounds(branch_children[0])
+                .expect("branch chevron rect");
+            let label_bounds: Rect = tree
+                .node_screen_bounds(branch_children[1])
+                .expect("branch label rect");
+            let row_center: f32 = row_bounds.get_y() + row_bounds.get_height() * 0.5;
+            let chev_center: f32 = chev_bounds.get_y() + chev_bounds.get_height() * 0.5;
+            let label_center: f32 = label_bounds.get_y() + label_bounds.get_height() * 0.5;
+            assert!(
+                (chev_center - label_center).abs() <= 0.5,
+                "EuvTree chevron center={chev_center} vs label center={label_center}"
+            );
+            assert!(
+                (label_center - row_center).abs() <= 0.5,
+                "EuvTree label center={label_center} vs row center={row_center}"
+            );
+            let mut stack: Vec<NodeId> = vec![json_slot.get()];
+            let mut checked_json_rows: usize = 0;
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    let is_toggle: bool = node.a11y_props_ref().is_some_and(|props: &A11yProps| {
+                        props.get_role() == A11yRole::Button
+                            && props.get_label().starts_with("Toggle node")
+                    });
+                    if is_toggle
+                        && let Some(left_group) = node.parent_id()
+                        && let Some(row_node) =
+                            tree.get_node(left_group).and_then(SceneNode::parent_id)
+                    {
+                        let row_rect: Rect =
+                            tree.node_screen_bounds(row_node).expect("json row rect");
+                        let chev_rect: Rect =
+                            tree.node_screen_bounds(nid).expect("json chevron rect");
+                        let key_node: NodeId = tree
+                            .children_iter(left_group)
+                            .find(|&cid: &NodeId| {
+                                tree.get_node(cid).is_some_and(|child_node: &SceneNode| {
+                                    matches!(child_node.get_kind(), NodeKind::Text(_))
+                                })
+                            })
+                            .expect("json key text node");
+                        let key_rect: Rect =
+                            tree.node_screen_bounds(key_node).expect("json key rect");
+                        let row_mid: f32 = row_rect.get_y() + row_rect.get_height() * 0.5;
+                        let chev_mid: f32 = chev_rect.get_y() + chev_rect.get_height() * 0.5;
+                        let key_mid: f32 = key_rect.get_y() + key_rect.get_height() * 0.5;
+                        assert!(
+                            (chev_mid - key_mid).abs() <= 0.5,
+                            "EuvJsonTree chevron mid={chev_mid} vs key mid={key_mid}"
+                        );
+                        assert!(
+                            (key_mid - row_mid).abs() <= 0.5,
+                            "EuvJsonTree key mid={key_mid} vs row mid={row_mid}"
+                        );
+                        checked_json_rows += 1;
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            assert!(checked_json_rows >= 2);
+        },
+        (),
+    );
+}
+
+#[test]
+fn log_viewer_smooth_subpixel_scroll_avoids_rebuilds_on_ten_thousand_rows() {
+    reset_reactive_runtime();
+    let mut entries: Vec<LogEntry> = Vec::with_capacity(10_000);
+    for idx in 0u64..10_000u64 {
+        entries.push(LogEntry::new(
+            idx + 1,
+            format!("12:00:{:02}.{:03}", (idx / 1000) % 60, idx % 1000),
+            LogLevel::Info,
+            "engine".to_string(),
+            format!("frame #{idx}"),
+        ));
+    }
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, ThemeMode::Dark);
+    let mut config: AppConfig = AppConfig::default();
+    config.set_window(WindowConfig::default().set_size(960, 640).clone());
+    let mut app: App = App::headless(config).expect("headless app");
+    let entries_sig: Signal<Vec<LogEntry>> = Signal::new(entries);
+    let root_id: NodeId = app.mount(move || {
+        EuvLogViewer::new(entries_sig, tokens)
+            .viewport_height(260.0)
+            .row_height(26.0)
+            .follow_tail(false)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("log smooth frame 0");
+    let (viewport_id, rows_before): (NodeId, Vec<NodeId>) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut stack: Vec<NodeId> = vec![root_id];
+            let mut viewport_found: NodeId = NodeId::default();
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if node
+                        .a11y_props_ref()
+                        .is_some_and(|props: &A11yProps| props.get_role() == A11yRole::List)
+                    {
+                        viewport_found = nid;
+                        break;
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            let host: NodeId = tree
+                .children_iter(viewport_found)
+                .next()
+                .expect("rows host");
+            (viewport_found, tree.children_vec(host))
+        },
+        (NodeId::default(), Vec::new()),
+    );
+    assert_ne!(viewport_id, NodeId::default());
+    assert!(!rows_before.is_empty());
+    let _: bool = fire_node_event(
+        &app,
+        UiEvent::new(viewport_id, UiEventKind::Scroll(Point::new(0.0, 11.5))),
+    );
+    let _: FrameStats = app.step_frame().expect("log smooth frame 1");
+    let (offset_after_sub, rows_after_sub): (Point, Vec<NodeId>) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let host: NodeId = tree.children_iter(viewport_id).next().expect("rows host");
+            let scroll_pos: Point = tree
+                .get_node(viewport_id)
+                .map(|node: &SceneNode| node.get_layout_box().get_scroll_offset())
+                .unwrap_or_default();
+            (scroll_pos, tree.children_vec(host))
+        },
+        (Point::default(), Vec::new()),
+    );
+    assert!(
+        (offset_after_sub.get_y() - 11.5).abs() < 0.05,
+        "expected smooth sub-pixel scroll_offset.y=11.5, got {}",
+        offset_after_sub.get_y()
+    );
+    assert_eq!(
+        rows_after_sub, rows_before,
+        "sub-row scroll must reuse 100% of mounted row nodes with zero rebuild churn"
+    );
+    let _: bool = fire_node_event(
+        &app,
+        UiEvent::new(viewport_id, UiEventKind::Scroll(Point::new(0.0, 260.0))),
+    );
+    let _: FrameStats = app.step_frame().expect("log smooth frame 2");
+    let (offset_mid, rows_mid): (Point, Vec<NodeId>) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let host: NodeId = tree.children_iter(viewport_id).next().expect("rows host");
+            let scroll_pos: Point = tree
+                .get_node(viewport_id)
+                .map(|node: &SceneNode| node.get_layout_box().get_scroll_offset())
+                .unwrap_or_default();
+            (scroll_pos, tree.children_vec(host))
+        },
+        (Point::default(), Vec::new()),
+    );
+    assert!(rows_mid.len() <= 22);
+    assert!(
+        offset_mid.get_y() > 0.0,
+        "mid-list scroll must keep non-zero sub-pixel local offset across overscan rows"
+    );
+}

@@ -107,6 +107,7 @@ impl EuvDescriptions {
     ///
     /// - `NodeId` - Mounted descriptions root node handle.
     fn render(&self) -> NodeId {
+        let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let bp_sig: Signal<Breakpoint> = use_breakpoint();
@@ -123,6 +124,8 @@ impl EuvDescriptions {
         let title_owned: String = title.clone();
         let has_title: bool = !title_owned.trim().is_empty();
         let copied_idx: Signal<Option<usize>> = Signal::new(None);
+        let copy_timer_slot: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+        let mut copy_icon_nodes: Vec<NodeId> = Vec::new();
         let mut item_nodes: Vec<NodeId> = Vec::with_capacity(items.len());
         for (idx, item) in items.iter().enumerate() {
             let label_txt: String = item.get_label().clone();
@@ -182,8 +185,14 @@ impl EuvDescriptions {
                 let copy_hovered: Signal<bool> = Signal::new(false);
                 let copy_pressed: Signal<bool> = Signal::new(false);
                 let val_for_copy: String = val_txt.clone();
+                let ctx_copy: Context = ctx.clone();
+                let timer_for_copy: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
                 let on_copy_click = move |_: &UiEvent| {
+                    let _: bool = ctx_copy.copy_to_clipboard(val_for_copy.as_str());
                     let _: bool = copied_idx.set_if_changed(Some(idx));
+                    schedule_copy_feedback_reset(&ctx_copy, &timer_for_copy, move || {
+                        let _: bool = copied_idx.set_if_changed(None);
+                    });
                     if let Some(cb) = cb_opt.as_ref() {
                         cb(&val_for_copy);
                     }
@@ -203,27 +212,11 @@ impl EuvDescriptions {
                 };
                 let copy_btn_style = move || -> Style {
                     let live: ThemeTokens = use_live_tokens(base_tokens);
-                    let geo: ThemeGeometry = live.get_geometry();
-                    let surf: SurfaceColors = live.get_palette().interaction_colors(
-                        InteractionRole::GhostSurface,
-                        false,
-                        copy_hovered.get(),
-                        copy_pressed.get(),
-                    );
-                    style! {
-                        FlexDirection::Row
-                        Width(Length::Px(26.0))
-                        Height(Length::Px(26.0))
-                        JustifyContent::Center
-                        AlignItems::Center
-                        FlexShrink(0.0)
-                        Radius(geo.get_radius_sm())
-                        Background(surf.get_bg())
-                        CursorIcon::Pointer
-                    }
+                    toolbar_action_button_style(live, true, copy_hovered.get(), copy_pressed.get())
                 };
                 let paint_copy = move |bounds: Rect, display_list: &mut DisplayList| {
                     let live: ThemeTokens = live_tokens_untracked(base_tokens);
+                    let live_palette: ThemePalette = live.get_palette();
                     let is_copied: bool = copied_idx.get_untracked() == Some(idx);
                     let icon: EuvIconName = if is_copied {
                         EuvIconName::Check
@@ -231,11 +224,9 @@ impl EuvDescriptions {
                         EuvIconName::Copy
                     };
                     let fg: Color = if is_copied {
-                        live.get_palette().get_primary()
+                        live_palette.get_success()
                     } else {
-                        live.get_palette()
-                            .interaction_colors(InteractionRole::GhostSurface, false, false, false)
-                            .get_fg()
+                        resolve_toolbar_action_surface(live_palette, false, false).get_fg()
                     };
                     draw_euv_icon(icon, bounds, display_list, fg);
                 };
@@ -243,7 +234,8 @@ impl EuvDescriptions {
                     Width(Length::Px(14.0))
                     Height(Length::Px(14.0))
                 };
-                Some(view! {
+                let mut copy_icon_node: NodeId = NodeId::default();
+                let copy_node: NodeId = view! {
                     row {
                         bind_style: copy_btn_style
                         role: A11yRole::Button
@@ -254,11 +246,14 @@ impl EuvDescriptions {
                         on_pointer_up: on_c_up
                         on_click: on_copy_click
                         canvas {
+                            node_ref: copy_icon_node
                             style: icon_box_style
                             painter: paint_copy
                         }
                     }
-                })
+                };
+                copy_icon_nodes.push(copy_icon_node);
+                Some(copy_node)
             } else {
                 None
             };
@@ -337,7 +332,7 @@ impl EuvDescriptions {
         } else {
             DESC_DEFAULT_A11Y_LABEL.to_string()
         };
-        view! {
+        let root: NodeId = view! {
             column {
                 bind_style: root_style
                 role: A11yRole::Region
@@ -360,7 +355,38 @@ impl EuvDescriptions {
                     ..item_nodes
                 }
             }
+        };
+        if !copy_icon_nodes.is_empty() {
+            let handle_copy: SceneHandle = ctx.get_scene().clone();
+            let ctx_cleanup: Context = ctx.clone();
+            let timer_cleanup: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
+            let (copy_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                on_cleanup(move || {
+                    let pending_id: u64 = timer_cleanup.replace(0);
+                    if pending_id != 0 {
+                        ctx_cleanup.cancel_timeout(pending_id);
+                    }
+                });
+                Effect::new(move || {
+                    let _: Option<usize> = copied_idx.get();
+                    handle_copy.with_write(
+                        |tree: &mut SceneTree| {
+                            for &icon_id in copy_icon_nodes.iter() {
+                                tree.mark_dirty(icon_id, DIRTY_PAINT);
+                            }
+                        },
+                        (),
+                    );
+                })
+            });
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(root, copy_scope);
+                },
+                (),
+            );
         }
+        root
     }
 }
 
@@ -1271,7 +1297,7 @@ impl EuvNotificationCenter {
             let btn_mark_all: NodeId = view! {
                 EuvButton {
                     label: NOTIF_MARK_ALL_READ.to_string()
-                    variant: EuvButtonVariant::Ghost
+                    variant: EuvButtonVariant::Outline
                     size: EuvButtonSize::Small
                     disabled: unread_n == 0
                     tokens: live

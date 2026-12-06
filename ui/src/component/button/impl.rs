@@ -337,7 +337,7 @@ impl EuvButton {
                 .set_min_width(Length::Px(72.0))
                 .set_min_height(Length::Px(height));
         } else if variant == EuvButtonVariant::Link {
-            let _: &mut LayoutStyle = layout.set_align_self(AlignSelf::Start);
+            let _: &mut LayoutStyle = layout.set_width(Length::FitContent);
         }
         let paint: &mut PaintStyle = style.get_mut_paint();
         let _: &mut PaintStyle = paint

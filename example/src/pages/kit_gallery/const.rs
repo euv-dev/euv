@@ -1,7 +1,7 @@
 /// Page title for `/kit-gallery`.
 pub(crate) const KIT_TITLE: &str = "Enterprise UI Kit Gallery";
 /// Page subtitle for `/kit-gallery`.
-pub(crate) const KIT_SUBTITLE: &str = "Zero-boilerplate declarative page assembled 100% from euv-ui v0.57.0 forms_kit, layout_kit, and data_kit primitives across all 34 themes.";
+pub(crate) const KIT_SUBTITLE: &str = "Zero-boilerplate declarative page assembled 100% from euv-ui v0.58.0 forms_kit, layout_kit, and data_kit primitives across all 34 themes.";
 /// Eyebrow badge text for `/kit-gallery`.
 pub(crate) const KIT_EYEBROW: &str = "ENTERPRISE COMPONENT KITS";
 /// Version/theme badge text for `/kit-gallery`.
@@ -121,7 +121,7 @@ pub(crate) const KIT_MASONRY_3_TITLE: &str = "Direct OS Rendering";
 pub(crate) const KIT_MASONRY_3_SUB: &str =
     "Metal, Vulkan, DirectX 12, WebGPU, Software, and Terminal.";
 /// Result headline text.
-pub(crate) const KIT_RESULT_TITLE: &str = "v0.57.0 Assembly Verified";
+pub(crate) const KIT_RESULT_TITLE: &str = "v0.58.0 Assembly Verified";
 /// Result subtitle text.
 pub(crate) const KIT_RESULT_SUB: &str =
     "All 8 Wave-1 kits and scene studio components passed clippy and WCAG contrast audits.";

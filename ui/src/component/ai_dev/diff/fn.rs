@@ -84,46 +84,49 @@ pub fn compute_word_diff(old_line: &str, new_line: &str) -> (Vec<DiffWordSpan>, 
         );
     }
     let cols: usize = new_len + 1;
-    let mut dp: Vec<usize> = vec![0; (old_len + 1) * cols];
-    let mut row_i: usize = old_len;
-    while row_i > 0 {
-        row_i -= 1;
-        let mut col_j: usize = new_len;
-        while col_j > 0 {
-            col_j -= 1;
-            let cur_idx: usize = row_i * cols + col_j;
-            if old_toks[row_i] == new_toks[col_j] {
-                dp[cur_idx] = dp[(row_i + 1) * cols + (col_j + 1)] + 1;
+    let mut lcs_table: Vec<usize> = vec![0; (old_len + 1) * cols];
+    let mut row_index: usize = old_len;
+    while row_index > 0 {
+        row_index -= 1;
+        let mut col_index: usize = new_len;
+        while col_index > 0 {
+            col_index -= 1;
+            let cur_idx: usize = row_index * cols + col_index;
+            if old_toks[row_index] == new_toks[col_index] {
+                lcs_table[cur_idx] = lcs_table[(row_index + 1) * cols + (col_index + 1)] + 1;
             } else {
-                dp[cur_idx] = dp[(row_i + 1) * cols + col_j].max(dp[row_i * cols + (col_j + 1)]);
+                lcs_table[cur_idx] = lcs_table[(row_index + 1) * cols + col_index]
+                    .max(lcs_table[row_index * cols + (col_index + 1)]);
             }
         }
     }
     let mut old_spans: Vec<DiffWordSpan> = Vec::new();
     let mut new_spans: Vec<DiffWordSpan> = Vec::new();
-    let mut idx_a: usize = 0;
-    let mut idx_b: usize = 0;
-    while idx_a < old_len && idx_b < new_len {
-        if old_toks[idx_a] == new_toks[idx_b] {
-            old_spans.push(DiffWordSpan::new(old_toks[idx_a].clone(), false));
-            new_spans.push(DiffWordSpan::new(new_toks[idx_b].clone(), false));
-            idx_a += 1;
-            idx_b += 1;
-        } else if dp[(idx_a + 1) * cols + idx_b] >= dp[idx_a * cols + (idx_b + 1)] {
-            old_spans.push(DiffWordSpan::new(old_toks[idx_a].clone(), true));
-            idx_a += 1;
+    let mut old_index: usize = 0;
+    let mut new_index: usize = 0;
+    while old_index < old_len && new_index < new_len {
+        if old_toks[old_index] == new_toks[new_index] {
+            old_spans.push(DiffWordSpan::new(old_toks[old_index].clone(), false));
+            new_spans.push(DiffWordSpan::new(new_toks[new_index].clone(), false));
+            old_index += 1;
+            new_index += 1;
+        } else if lcs_table[(old_index + 1) * cols + new_index]
+            >= lcs_table[old_index * cols + (new_index + 1)]
+        {
+            old_spans.push(DiffWordSpan::new(old_toks[old_index].clone(), true));
+            old_index += 1;
         } else {
-            new_spans.push(DiffWordSpan::new(new_toks[idx_b].clone(), true));
-            idx_b += 1;
+            new_spans.push(DiffWordSpan::new(new_toks[new_index].clone(), true));
+            new_index += 1;
         }
     }
-    while idx_a < old_len {
-        old_spans.push(DiffWordSpan::new(old_toks[idx_a].clone(), true));
-        idx_a += 1;
+    while old_index < old_len {
+        old_spans.push(DiffWordSpan::new(old_toks[old_index].clone(), true));
+        old_index += 1;
     }
-    while idx_b < new_len {
-        new_spans.push(DiffWordSpan::new(new_toks[idx_b].clone(), true));
-        idx_b += 1;
+    while new_index < new_len {
+        new_spans.push(DiffWordSpan::new(new_toks[new_index].clone(), true));
+        new_index += 1;
     }
     (
         coalesce_word_spans(old_spans),
@@ -167,132 +170,135 @@ pub fn compute_line_diff(old_text: &str, new_text: &str) -> Vec<DiffLine> {
         new_end -= 1;
     }
     let mut out: Vec<DiffLine> = Vec::with_capacity(old_lines.len().max(new_lines.len()));
-    let mut p_idx: usize = 0;
-    while p_idx < prefix {
-        let text: String = old_lines[p_idx].to_string();
+    let mut prefix_index: usize = 0;
+    while prefix_index < prefix {
+        let text: String = old_lines[prefix_index].to_string();
         out.push(DiffLine::new(
             DiffLineKind::Context,
-            Some(p_idx + 1),
-            Some(p_idx + 1),
+            Some(prefix_index + 1),
+            Some(prefix_index + 1),
             text.clone(),
             vec![DiffWordSpan::new(text, false)],
         ));
-        p_idx += 1;
+        prefix_index += 1;
     }
     let mid_old: &[&str] = &old_lines[prefix..old_end];
     let mid_new: &[&str] = &new_lines[prefix..new_end];
-    let m_len: usize = mid_old.len();
-    let n_len: usize = mid_new.len();
-    if m_len.saturating_mul(n_len) <= DIFF_MAX_DP_CELLS {
-        let cols: usize = n_len + 1;
-        let mut dp: Vec<usize> = vec![0; (m_len + 1) * cols];
-        let mut r_i: usize = m_len;
-        while r_i > 0 {
-            r_i -= 1;
-            let mut c_j: usize = n_len;
-            while c_j > 0 {
-                c_j -= 1;
-                let cell: usize = r_i * cols + c_j;
-                if mid_old[r_i] == mid_new[c_j] {
-                    dp[cell] = dp[(r_i + 1) * cols + (c_j + 1)] + 1;
+    let mid_old_len: usize = mid_old.len();
+    let mid_new_len: usize = mid_new.len();
+    if mid_old_len.saturating_mul(mid_new_len) <= DIFF_MAX_DP_CELLS {
+        let cols: usize = mid_new_len + 1;
+        let mut lcs_table: Vec<usize> = vec![0; (mid_old_len + 1) * cols];
+        let mut row_index: usize = mid_old_len;
+        while row_index > 0 {
+            row_index -= 1;
+            let mut col_index: usize = mid_new_len;
+            while col_index > 0 {
+                col_index -= 1;
+                let cell: usize = row_index * cols + col_index;
+                if mid_old[row_index] == mid_new[col_index] {
+                    lcs_table[cell] = lcs_table[(row_index + 1) * cols + (col_index + 1)] + 1;
                 } else {
-                    dp[cell] = dp[(r_i + 1) * cols + c_j].max(dp[r_i * cols + (c_j + 1)]);
+                    lcs_table[cell] = lcs_table[(row_index + 1) * cols + col_index]
+                        .max(lcs_table[row_index * cols + (col_index + 1)]);
                 }
             }
         }
-        let mut idx_a: usize = 0;
-        let mut idx_b: usize = 0;
-        while idx_a < m_len && idx_b < n_len {
-            if mid_old[idx_a] == mid_new[idx_b] {
-                let text: String = mid_old[idx_a].to_string();
+        let mut old_index: usize = 0;
+        let mut new_index: usize = 0;
+        while old_index < mid_old_len && new_index < mid_new_len {
+            if mid_old[old_index] == mid_new[new_index] {
+                let text: String = mid_old[old_index].to_string();
                 out.push(DiffLine::new(
                     DiffLineKind::Context,
-                    Some(prefix + idx_a + 1),
-                    Some(prefix + idx_b + 1),
+                    Some(prefix + old_index + 1),
+                    Some(prefix + new_index + 1),
                     text.clone(),
                     vec![DiffWordSpan::new(text, false)],
                 ));
-                idx_a += 1;
-                idx_b += 1;
-            } else if dp[(idx_a + 1) * cols + idx_b] >= dp[idx_a * cols + (idx_b + 1)] {
-                let text: String = mid_old[idx_a].to_string();
+                old_index += 1;
+                new_index += 1;
+            } else if lcs_table[(old_index + 1) * cols + new_index]
+                >= lcs_table[old_index * cols + (new_index + 1)]
+            {
+                let text: String = mid_old[old_index].to_string();
                 out.push(DiffLine::new(
                     DiffLineKind::Removed,
-                    Some(prefix + idx_a + 1),
+                    Some(prefix + old_index + 1),
                     None,
                     text.clone(),
                     vec![DiffWordSpan::new(text, false)],
                 ));
-                idx_a += 1;
+                old_index += 1;
             } else {
-                let text: String = mid_new[idx_b].to_string();
+                let text: String = mid_new[new_index].to_string();
                 out.push(DiffLine::new(
                     DiffLineKind::Added,
                     None,
-                    Some(prefix + idx_b + 1),
+                    Some(prefix + new_index + 1),
                     text.clone(),
                     vec![DiffWordSpan::new(text, false)],
                 ));
-                idx_b += 1;
+                new_index += 1;
             }
         }
-        while idx_a < m_len {
-            let text: String = mid_old[idx_a].to_string();
+        while old_index < mid_old_len {
+            let text: String = mid_old[old_index].to_string();
             out.push(DiffLine::new(
                 DiffLineKind::Removed,
-                Some(prefix + idx_a + 1),
+                Some(prefix + old_index + 1),
                 None,
                 text.clone(),
                 vec![DiffWordSpan::new(text, false)],
             ));
-            idx_a += 1;
+            old_index += 1;
         }
-        while idx_b < n_len {
-            let text: String = mid_new[idx_b].to_string();
+        while new_index < mid_new_len {
+            let text: String = mid_new[new_index].to_string();
             out.push(DiffLine::new(
                 DiffLineKind::Added,
                 None,
-                Some(prefix + idx_b + 1),
+                Some(prefix + new_index + 1),
                 text.clone(),
                 vec![DiffWordSpan::new(text, false)],
             ));
-            idx_b += 1;
+            new_index += 1;
         }
     } else {
-        for (idx_a, line_str) in mid_old.iter().enumerate() {
+        for (old_index, line_str) in mid_old.iter().enumerate() {
             let text: String = (*line_str).to_string();
             out.push(DiffLine::new(
                 DiffLineKind::Removed,
-                Some(prefix + idx_a + 1),
+                Some(prefix + old_index + 1),
                 None,
                 text.clone(),
                 vec![DiffWordSpan::new(text, false)],
             ));
         }
-        for (idx_b, line_str) in mid_new.iter().enumerate() {
+        for (new_index, line_str) in mid_new.iter().enumerate() {
             let text: String = (*line_str).to_string();
             out.push(DiffLine::new(
                 DiffLineKind::Added,
                 None,
-                Some(prefix + idx_b + 1),
+                Some(prefix + new_index + 1),
                 text.clone(),
                 vec![DiffWordSpan::new(text, false)],
             ));
         }
     }
-    let mut s_old: usize = old_end;
-    let mut s_new: usize = new_end;
-    while s_old < old_lines.len() && s_new < new_lines.len() {
-        let text: String = old_lines[s_old].to_string();
+    let mut suffix_old: usize = old_end;
+    let mut suffix_new: usize = new_end;
+    while suffix_old < old_lines.len() && suffix_new < new_lines.len() {
+        let text: String = old_lines[suffix_old].to_string();
         out.push(DiffLine::new(
             DiffLineKind::Context,
-            Some(s_old + 1),
-            Some(s_new + 1),
+            Some(suffix_old + 1),
+            Some(suffix_new + 1),
             text.clone(),
             vec![DiffWordSpan::new(text, false)],
         ));
-        s_old += 1;
-        s_new += 1;
+        suffix_old += 1;
+        suffix_new += 1;
     }
     attach_paired_word_diffs(&mut out);
     out
@@ -321,15 +327,15 @@ fn attach_paired_word_diffs(lines: &mut [DiffLine]) {
         }
         let add_end: usize = idx;
         let pair_count: usize = (rem_end - rem_start).min(add_end - add_start);
-        let mut p_i: usize = 0;
-        while p_i < pair_count {
-            let old_text: String = lines[rem_start + p_i].get_text().clone();
-            let new_text: String = lines[add_start + p_i].get_text().clone();
+        let mut pair_index: usize = 0;
+        while pair_index < pair_count {
+            let old_text: String = lines[rem_start + pair_index].get_text().clone();
+            let new_text: String = lines[add_start + pair_index].get_text().clone();
             let (old_spans, new_spans): (Vec<DiffWordSpan>, Vec<DiffWordSpan>) =
                 compute_word_diff(old_text.as_str(), new_text.as_str());
-            let _: &mut DiffLine = lines[rem_start + p_i].set_word_spans(old_spans);
-            let _: &mut DiffLine = lines[add_start + p_i].set_word_spans(new_spans);
-            p_i += 1;
+            let _: &mut DiffLine = lines[rem_start + pair_index].set_word_spans(old_spans);
+            let _: &mut DiffLine = lines[add_start + pair_index].set_word_spans(new_spans);
+            pair_index += 1;
         }
     }
 }
@@ -381,12 +387,12 @@ pub fn group_diff_hunks(lines: &[DiffLine], context_lines: usize) -> Vec<DiffHun
     let mut keep: Vec<bool> = vec![false; lines.len()];
     for (idx, line) in lines.iter().enumerate() {
         if line.get_kind() != DiffLineKind::Context {
-            let lo: usize = idx.saturating_sub(ctx);
-            let hi: usize = (idx + ctx + 1).min(lines.len());
-            let mut k_idx: usize = lo;
-            while k_idx < hi {
-                keep[k_idx] = true;
-                k_idx += 1;
+            let keep_start: usize = idx.saturating_sub(ctx);
+            let keep_end: usize = (idx + ctx + 1).min(lines.len());
+            let mut keep_index: usize = keep_start;
+            while keep_index < keep_end {
+                keep[keep_index] = true;
+                keep_index += 1;
             }
         }
     }
@@ -466,4 +472,168 @@ pub fn diff_line_colors(kind: DiffLineKind, palette: ThemePalette) -> (Color, Co
             (row_bg, word_bg, fg, sign_fg)
         }
     }
+}
+
+/// Resolves VS Code `Eva Light Bold` / `Eva Dark Bold` diff line surface colors `(row_bg, gutter_bg, word_bg, sign_fg, accent_bar)`.
+///
+/// # Arguments
+///
+/// - `DiffLineKind` - Line change classification.
+/// - `CodeThemePalette` - Resolved Eva code palette matching `EuvCodeBlock`.
+/// - `ThemePalette` - Active theme palette used for WCAG AA readability guards.
+///
+/// # Returns
+///
+/// - `(Color, Color, Color, Color, Color)` - `(row_bg, gutter_bg, word_bg, sign_fg, left_bar_color)`.
+#[must_use]
+pub(crate) fn diff_vscode_line_colors(
+    kind: DiffLineKind,
+    eva: CodeThemePalette,
+    palette: ThemePalette,
+) -> (Color, Color, Color, Color, Color) {
+    let base_bg: Color = eva.get_background();
+    match kind {
+        DiffLineKind::Context => (
+            base_bg,
+            base_bg,
+            base_bg,
+            eva.get_line_number(),
+            COLOR_TRANSPARENT,
+        ),
+        DiffLineKind::Added => {
+            let accent: Color = eva.get_diff_add();
+            let row_bg: Color = blend_over(accent.with_alpha(DIFF_ROW_TINT_ALPHA), base_bg);
+            let gutter_bg: Color = blend_over(accent.with_alpha(DIFF_GUTTER_TINT_ALPHA), base_bg);
+            let word_bg: Color = blend_over(accent.with_alpha(DIFF_WORD_TINT_ALPHA), base_bg);
+            let sign_fg: Color = palette.readable_foreground_with(accent, gutter_bg);
+            (row_bg, gutter_bg, word_bg, sign_fg, accent)
+        }
+        DiffLineKind::Removed => {
+            let accent: Color = eva.get_diff_del();
+            let row_bg: Color = blend_over(accent.with_alpha(DIFF_ROW_TINT_ALPHA), base_bg);
+            let gutter_bg: Color = blend_over(accent.with_alpha(DIFF_GUTTER_TINT_ALPHA), base_bg);
+            let word_bg: Color = blend_over(accent.with_alpha(DIFF_WORD_TINT_ALPHA), base_bg);
+            let sign_fg: Color = palette.readable_foreground_with(accent, gutter_bg);
+            (row_bg, gutter_bg, word_bg, sign_fg, accent)
+        }
+    }
+}
+
+/// Infers `(display_badge, CodeLang)` from diff revision titles or fallback source code content.
+///
+/// # Arguments
+///
+/// - `&str` - Original file revision title.
+/// - `&str` - Modified file revision title.
+/// - `&str` - Representative source code sample.
+///
+/// # Returns
+///
+/// - `(String, CodeLang)` - Uppercase language badge label and resolved `CodeLang` tokenizer hint.
+#[must_use]
+pub(crate) fn resolve_diff_code_lang(
+    old_title: &str,
+    new_title: &str,
+    sample_code: &str,
+) -> (String, CodeLang) {
+    for title in [new_title, old_title] {
+        let lower: String = title.trim().to_ascii_lowercase();
+        if lower.ends_with(DIFF_EXT_RS) {
+            return (DIFF_LANG_RUST_BADGE.to_string(), CodeLang::Rust);
+        }
+        if lower.ends_with(DIFF_EXT_JSON) {
+            return (DIFF_LANG_JSON_BADGE.to_string(), CodeLang::Json);
+        }
+        if lower.ends_with(DIFF_EXT_TOML) {
+            return (DIFF_LANG_TOML_BADGE.to_string(), CodeLang::Toml);
+        }
+        if lower.ends_with(DIFF_EXT_YAML) || lower.ends_with(DIFF_EXT_YML) {
+            return (DIFF_LANG_YAML_BADGE.to_string(), CodeLang::Yaml);
+        }
+        if lower.ends_with(DIFF_EXT_DIFF) || lower.ends_with(DIFF_EXT_PATCH) {
+            return (DIFF_LANG_DIFF_BADGE.to_string(), CodeLang::Diff);
+        }
+    }
+    let inferred: &str = infer_code_language(sample_code);
+    (inferred.to_ascii_uppercase(), CodeLang::from_name(inferred))
+}
+
+/// Intersects syntax-highlighted `CodeSpan` ranges with word-level `DiffWordSpan` change flags so VS Code diff lines preserve full Eva syntax coloring alongside inline word highlights.
+///
+/// # Arguments
+///
+/// - `&str` - Raw source line text.
+/// - `&[DiffWordSpan]` - Inline word-level diff spans covering the exact bytes of `line_text`.
+/// - `CodeLang` - Pre-resolved language hint for Eva tokenization.
+///
+/// # Returns
+///
+/// - `Vec<(String, CodeTokenKind, bool)>` - Ordered `(slice, token_kind, word_changed)` triples.
+#[must_use]
+pub(crate) fn intersect_diff_syntax_and_words(
+    line_text: &str,
+    word_spans: &[DiffWordSpan],
+    lang: CodeLang,
+) -> Vec<(String, CodeTokenKind, bool)> {
+    if line_text.is_empty() {
+        return Vec::new();
+    }
+    let syntax_spans: Vec<CodeSpan> = tokenize_code_line_with_lang(line_text, lang);
+    let mut word_ranges: Vec<(usize, usize, bool)> = Vec::with_capacity(word_spans.len());
+    let mut word_pos: usize = 0;
+    for span in word_spans.iter() {
+        let seg_len: usize = span.get_text().len();
+        if seg_len > 0 {
+            let word_end: usize = (word_pos + seg_len).min(line_text.len());
+            word_ranges.push((word_pos, word_end, span.get_changed()));
+            word_pos = word_end;
+        }
+    }
+    if word_ranges.is_empty() {
+        return syntax_spans
+            .into_iter()
+            .map(|code_span: CodeSpan| (code_span.get_text().clone(), code_span.get_kind(), false))
+            .collect();
+    }
+    let mut out: Vec<(String, CodeTokenKind, bool)> =
+        Vec::with_capacity(syntax_spans.len().max(word_ranges.len()));
+    let mut syntax_pos: usize = 0;
+    let mut word_index: usize = 0;
+    for syntax_span in syntax_spans.iter() {
+        let syntax_len: usize = syntax_span.get_text().len();
+        if syntax_len == 0 {
+            continue;
+        }
+        let syntax_end: usize = (syntax_pos + syntax_len).min(line_text.len());
+        let mut cursor: usize = syntax_pos;
+        while cursor < syntax_end {
+            while word_index < word_ranges.len() && word_ranges[word_index].1 <= cursor {
+                word_index += 1;
+            }
+            let (seg_end, is_changed): (usize, bool) = if word_index < word_ranges.len() {
+                let (word_start, word_limit, word_changed): (usize, usize, bool) =
+                    word_ranges[word_index];
+                if cursor < word_start {
+                    (syntax_end.min(word_start), false)
+                } else {
+                    (syntax_end.min(word_limit), word_changed)
+                }
+            } else {
+                (syntax_end, false)
+            };
+            if seg_end > cursor
+                && line_text.is_char_boundary(cursor)
+                && line_text.is_char_boundary(seg_end)
+            {
+                out.push((
+                    line_text[cursor..seg_end].to_string(),
+                    syntax_span.get_kind(),
+                    is_changed,
+                ));
+            }
+            cursor = seg_end.max(cursor + 1);
+        }
+        syntax_pos = syntax_end;
+    }
+    out
 }

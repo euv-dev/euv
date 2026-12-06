@@ -253,10 +253,10 @@ fn automation_page_renders_ai_schema_v2_and_clean_anomaly_check() {
     for _ in 0..20 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
-    let expected_schema_marker: &str = euv_devtools_or_prod! {
-        devtools => "euv.ai.schema.v2",
-        prod => "stripped-in-release",
-    };
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    let expected_schema_marker: &str = "euv.ai.schema.v2";
+    #[cfg(not(any(debug_assertions, feature = "devtools")))]
+    let expected_schema_marker: &str = "stripped-in-release";
     let has_schema_marker: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_nodes().iter().any(|scene_node: &SceneNode| {

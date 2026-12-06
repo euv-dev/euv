@@ -3,8 +3,8 @@ pub const VERTEX3D_STRIDE_BYTES: usize = 64;
 
 pub(crate) const MESHLET_MAX_TRIS: usize = 64;
 pub(crate) const MESH_CYLINDER_TOWER_SEGMENTS: usize = 16;
-pub(crate) const MESH_PALM_TRUNK_SEGMENTS: usize = 6;
-pub(crate) const MESH_PALM_FROND_COUNT: usize = 8;
+pub(crate) const MESH_PALM_TRUNK_SEGMENTS: usize = 12;
+pub(crate) const MESH_PALM_FROND_COUNT: usize = 11;
 pub(crate) const MESH_LOD1_SUFFIX: &str = "lod1";
 pub(crate) const MESH_LOD2_SUFFIX: &str = "lod2";
 pub(crate) const MESH_OBJ_DEFAULT_NAME: &str = "imported_obj";

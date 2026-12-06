@@ -36,7 +36,8 @@ Mandatory architecture boundaries, AI-native verification invariants, panic fore
 - **Five Mandatory Non-Regression Gates**: Every code change MUST preserve: (1) UI consistency (zero overlap, clipping, truncation, blur Z-order bleed, 34-theme WCAG AA contrast, uniform icon-only fullscreen buttons, single-button games), (2) UI logic standards, (3) interaction consistency (hover-invariant text/border across 34 themes, route chrome pre-reveal, smooth scrolling with zero-jump thumb grab, zero-hitch WebView Frame 0, zero translucent portal RGB drift, continuous 3D boost and deadlock-free NPCs), (4) zero performance regression (latency within baseline tolerance, zero steady-state allocations, true idle zero FPS/CPU), and (5) zero visual quality regression (HiDPI sharpness, contrast floor, temporal anti-flicker, SSIM/PSNR, zero GPU/console errors).
 - **AI-First Zero-Human-in-the-Loop Verification (All Platforms)**: Verify changes primarily through structured, deterministic runtime protocol data across Web, Mobile, Desktop, HarmonyOS, Wearables, and Terminal (display geometry and draw-command digest, reactive state, bounded event trace, frame/alloc/GPU telemetry, and panic forensics) backed by real stress/unit tests; keep screenshots strictly auxiliary and fail-only, and never emit fake zeros for unobservable metrics.
 - **Mandatory Cross-Platform Panic Forensics**: Preserve always-active cold-path panic forensics (`install_panic_forensics_hook()`, zero hot-path locks/allocations) capturing forced stack backtraces, exact error messages, source locations, and thread metadata on every panic across all platforms (including unwind boundaries and restored terminals), with live scene/event breadcrumbs gated behind `devtools`; never silently swallow panics.
-- **Devtools Isolation & Strict `--release` Stripping Boundary**: Gate AI introspection, `DevAutomationBridge`, `window.__euvAiProtocol`, `euv_ai_protocol_dispatch_json`, and dev hooks strictly behind the opt-in semantic Cargo feature `devtools` (`default = []` across `euv-core`, `euv`, `euv-automation`, `euv-example`; enabled by `euv-cli` for `euv verify`). Encapsulate compile-time isolation macros (`euv_devtools_only!`, `euv_devtools_only_items!`, `euv_prod_only!`, `euv_prod_only_items!`, `euv_devtools_or_prod!`) inside framework/component internals so business code calls normal APIs with zero `#[cfg]` boilerplate. All CI client/release builds compile strictly in `--release` without `devtools` and must contain zero dev/AI protocol markers.
+- **Devtools Isolation & Strict `--release` Stripping Boundary**: Gate AI introspection, `DevAutomationBridge`, `window.__euvAiProtocol`, `euv_ai_protocol_dispatch_json`, and dev hooks strictly behind `#[cfg(any(debug_assertions, feature = "devtools"))]` / `#[cfg(not(any(debug_assertions, feature = "devtools")))]` (`default = []` across `euv-core`, `euv`, `euv-automation`, `euv-example`; enabled in debug builds automatically and opt-in for `--release` `euv-cli` `euv verify`) inside framework/component internals so business code calls normal APIs cleanly. All CI client/release builds compile strictly in `--release` without `devtools` (`debug_assertions = false`) and must contain zero dev/AI protocol markers.
+- **Full & Incremental Line + Branch Coverage Gate**: Every PR MUST pass `./scripts/test/coverage-gate.sh` (`cargo +nightly llvm-cov --all-features --workspace --branch`) enforcing ratcheted full-workspace and incremental line + branch coverage floors in `performance/observability/baselines/coverage-v1.json` toward the 100% line and branch coverage target in CI.
 
 ---
 
@@ -60,11 +61,12 @@ Keep human-facing `README.md` and crate `README.md` files strictly free of AI/ag
    cargo run -p euv-cli -- fmt && cargo run -p euv-cli -- fmt && cargo run -p euv-cli -- fmt --check
    crate fmt && cargo fmt --all -- --check
    ```
-2. **Protocol Verification, Static Analysis & Tests**:
+2. **Protocol Verification, Coverage, Static Analysis & Tests**:
    ```sh
    cargo run -p euv-cli -- verify --suite all
    cargo clippy -p euv-ui --no-default-features --all-targets -- -D warnings
    cargo clippy --all-features --workspace --all-targets -- -D warnings
+   ./scripts/test/coverage-gate.sh
    ./scripts/test/e2e-all.sh
    ```
    Pass all Rust, dependency-order, protocol-validator, and pure-English gates in `~/.agents/skills/rust-standards`, `~/.agents/skills/euv-verify-protocol`, and `~/.agents/skills/git-standards`.

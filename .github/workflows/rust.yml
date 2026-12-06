@@ -91,6 +91,34 @@ jobs:
       - name: Run tests
         run: cargo test --all-features --workspace -- --nocapture
 
+  coverage:
+    name: Unit test line & branch coverage gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Setup nightly Rust with llvm-tools-preview
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: llvm-tools-preview
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Enforce full and incremental line + branch coverage gate
+        run: |
+          set -euo pipefail
+          mkdir -p dist/coverage
+          EUV_COVERAGE_REPORT_JSON="dist/coverage/coverage-report.json" bash scripts/test/coverage-gate.sh
+      - name: Upload coverage report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-coverage-report
+          path: dist/coverage/coverage-report.json
+          if-no-files-found: ignore
+
   clippy:
     runs-on: ubuntu-latest
     steps:
@@ -356,8 +384,8 @@ jobs:
   publish:
     permissions:
       contents: write
-    needs: [setup, check, tests, clippy, build]
-    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.clippy.result == 'success' && needs.build.result == 'success'
+    needs: [setup, check, tests, coverage, clippy, build]
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.coverage.result == 'success' && needs.clippy.result == 'success' && needs.build.result == 'success'
     runs-on: ubuntu-latest
     outputs:
       published: ${{ steps.publish.outputs.published }}
@@ -423,6 +451,7 @@ jobs:
         setup,
         check,
         tests,
+        coverage,
         clippy,
         build,
         publish,

@@ -12,6 +12,12 @@ pub(crate) const BTN_OPEN_3D_RT: &str = "3D Engine (RT)";
 pub(crate) const BTN_OPEN_WATER: &str = "Gyro Liquid Water";
 pub(crate) const BTN_OPEN_STRESS_LAB: &str = "Stress Lab";
 pub(crate) const BTN_OPEN_THEMES: &str = "Design System";
+/// Primary GitHub repository action button label shown in the home page Hero.
+pub(crate) const BTN_OPEN_GITHUB: &str = "GitHub · euv-dev/euv";
+/// Accessible link label for the clickable GitHub repository address on the home page.
+pub(crate) const OVERVIEW_GITHUB_LINK_A11Y: &str = "Open Euv GitHub repository in browser";
+/// Compact label prefix displayed beside the clickable GitHub repository URL.
+pub(crate) const OVERVIEW_GITHUB_BADGE: &str = "GitHub";
 pub(crate) const KPI_THEME_LABEL: &str = "Active Theme";
 pub(crate) const KPI_THEME_CAP: &str = "17 schemes x Light / Dark (color-only switch)";
 pub(crate) const KPI_RENDER_LABEL: &str = "Render Pipeline";

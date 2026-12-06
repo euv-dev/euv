@@ -35,16 +35,6 @@ impl Default for GestureArena {
 
 /// Core arbitration, priority-tier barrier resolution, and stale-contact hygiene for `GestureArena`.
 impl GestureArena {
-    /// Creates a fresh idle `GestureArena`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Initialized gesture arena.
-    #[must_use]
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
     /// Returns the primary pointer identifier currently arbitrated, if any.
     ///
     /// # Arguments
@@ -400,21 +390,6 @@ impl GestureArena {
     pub(crate) fn mark_wheel_scroll_burst(&mut self) {
         self.set_wheel_isolation_secs(GESTURE_WHEEL_ISOLATION_SECS);
         self.cancel_pending_focus();
-    }
-
-    /// Returns `true` while a wheel or trackpad scroll burst is suppressing spurious hover transitions.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Gesture arena reference.
-    ///
-    /// # Returns
-    ///
-    /// - `bool` - `true` during active wheel scroll isolation.
-    #[allow(dead_code)]
-    #[must_use]
-    pub(crate) fn is_wheel_isolated(&self) -> bool {
-        self.get_wheel_isolation_secs() > 0.0
     }
 
     /// Finds the nearest Tier 0 `Portal` or `Position::Fixed` barrier enclosing `start`.

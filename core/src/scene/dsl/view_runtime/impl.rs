@@ -2,17 +2,6 @@ use super::*;
 
 /// Builder methods for `NodeInitPatch` consumed by `view!` procedural macro expansions.
 impl NodeInitPatch {
-    /// Creates an empty `NodeInitPatch` with all modifiers unset.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Empty node initialization patch.
-    #[must_use]
-    #[inline(always)]
-    pub fn empty() -> Self {
-        Self::default()
-    }
-
     /// Sets explicit keyboard focusability on the target node.
     ///
     /// # Arguments

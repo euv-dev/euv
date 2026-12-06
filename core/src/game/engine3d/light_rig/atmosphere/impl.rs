@@ -28,16 +28,6 @@ impl Default for PhysicalSky3D {
 
 /// Physical single-scattering Rayleigh + Mie + Ozone evaluation, solar transmittance, and aerial perspective for `PhysicalSky3D`.
 impl PhysicalSky3D {
-    /// Creates a default Earth physical atmospheric sky model.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Default `PhysicalSky3D`.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Computes instantaneous Rayleigh, Mie, and Ozone relative densities `(rho_r, rho_m, rho_o)` at `altitude_m`.
     ///
     /// # Arguments

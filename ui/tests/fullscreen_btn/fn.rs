@@ -237,6 +237,22 @@ fn fullscreen_button_colors_are_wcag_compliant_and_hover_invariant_across_all_34
                     );
                 }
             }
+            let enter_idle: SurfaceColors = resolve_fullscreen_button_surface(
+                palette,
+                EuvFullscreenButtonMode::Enter,
+                false,
+                false,
+            );
+            let exit_idle: SurfaceColors = resolve_fullscreen_button_surface(
+                palette,
+                EuvFullscreenButtonMode::Exit,
+                false,
+                false,
+            );
+            assert_eq!(
+                enter_idle, exit_idle,
+                "enter and exit fullscreen buttons must share identical OutlineSurface styling for {scheme:?} {mode:?}"
+            );
             checked += 1;
         }
     }
@@ -376,14 +392,14 @@ fn all_ui_fullscreen_components_share_identical_icon_only_enter_and_exit_buttons
     let vp3d_fs: Signal<bool> = Signal::new(false);
     let frame_fs: Signal<bool> = Signal::new(false);
     let _: NodeId = app.mount(move || {
-        let opt: EuvChartOption = EuvChartOption::new()
+        let opt: EuvChartOption = EuvChartOption::default()
             .title(EuvChartTitle::new("Parity Chart"))
-            .toolbox(EuvChartToolbox::full())
+            .toolbox(EuvChartToolbox::default())
             .x_axis(EuvChartAxis::category(vec![
                 "Q1".to_string(),
                 "Q2".to_string(),
             ]))
-            .y_axis(EuvChartAxis::value())
+            .y_axis(EuvChartAxis::default())
             .add_series(EuvChartSeries::new(
                 "Rev",
                 EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![12.0, 24.0])),
@@ -571,5 +587,232 @@ fn all_ui_fullscreen_components_share_identical_icon_only_enter_and_exit_buttons
         click_node_center(&mut app, exit_btn);
         assert!(!is_fullscreen_active());
     }
+    reset_fullscreen_state();
+}
+
+#[test]
+fn toolbar_surfaces_fullscreen_transitions_and_copy_auto_reset_work_uniformly() {
+    reset_reactive_runtime();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    for scheme in DesignScheme::all() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
+            let palette: ThemePalette = tokens.get_palette();
+            let fs_idle: SurfaceColors = resolve_fullscreen_button_surface(
+                palette,
+                EuvFullscreenButtonMode::Enter,
+                false,
+                false,
+            );
+            let tb_idle: SurfaceColors = resolve_toolbar_action_surface(palette, false, false);
+            let tb_hover: SurfaceColors = resolve_toolbar_action_surface(palette, true, false);
+            let tb_press: SurfaceColors = resolve_toolbar_action_surface(palette, true, true);
+            assert_eq!(fs_idle, tb_idle);
+            assert_eq!(tb_hover.get_fg(), tb_idle.get_fg());
+            assert_eq!(tb_press.get_fg(), tb_idle.get_fg());
+            assert_eq!(tb_hover.get_border(), tb_idle.get_border());
+            assert_eq!(tb_press.get_border(), tb_idle.get_border());
+            assert!(contrast_ratio(tb_idle.get_fg(), tb_idle.get_bg()) >= CONTRAST_MIN_TEXT);
+            let hdr: SurfaceColors = resolve_toolbar_header_surface(palette);
+            assert!(contrast_ratio(hdr.get_fg(), hdr.get_bg()) >= CONTRAST_MIN_TEXT);
+        }
+    }
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(900, 720).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("app init");
+    let copied_code_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let copied_code_ref: Rc<Cell<u32>> = Rc::clone(&copied_code_count);
+    let _: NodeId = app.mount(move || {
+        let code_node: NodeId = EuvCodeBlock::new("fn reset_copy() {}".to_string(), tokens)
+            .language("rust")
+            .on_copy(move |_: &str| {
+                copied_code_ref.set(copied_code_ref.get().saturating_add(1));
+            })
+            .mount();
+        let mermaid_node: NodeId =
+            EuvMermaid::new("flowchart LR\nA --> B".to_string(), tokens).mount();
+        let col_st: Style = style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+            Padding(Edges::all(SPACE_SM))
+        };
+        view! {
+            column {
+                style: col_st
+                { code_node }
+                { mermaid_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("frame 0");
+    let copy_btn: NodeId = find_visible_button_by_label(&app, "Copy", 0).expect("code copy button");
+    click_node_center(&mut app, copy_btn);
+    assert_eq!(copied_code_count.get(), 1);
+    assert!(find_visible_button_by_label(&app, "Copied", 0).is_some());
+    assert!(app.get_context().next_timeout_delay_ms().is_some());
+    for _ in 0..120usize {
+        let _: FrameStats = app.step_game_frame(0.016).expect("advance copy reset");
+    }
+    assert_eq!(app.get_context().next_timeout_delay_ms(), None);
+    assert!(find_visible_button_by_label(&app, "Copied", 0).is_none());
+    let mermaid_copy_btn: NodeId =
+        find_visible_button_by_label(&app, "Copy", 1).expect("mermaid copy button");
+    click_node_center(&mut app, mermaid_copy_btn);
+    assert!(find_visible_button_by_label(&app, "Copied", 0).is_some());
+    assert!(app.get_context().next_timeout_delay_ms().is_some());
+    for _ in 0..120usize {
+        let _: FrameStats = app
+            .step_game_frame(0.016)
+            .expect("advance mermaid copy reset");
+    }
+    assert_eq!(app.get_context().next_timeout_delay_ms(), None);
+    assert!(find_visible_button_by_label(&app, "Copied", 0).is_none());
+    let enter_btn: NodeId =
+        find_visible_button_by_label(&app, FULLSCREEN_BTN_ENTER_LABEL, 0).expect("enter btn");
+    click_node_center(&mut app, enter_btn);
+    assert!(is_fullscreen_active());
+    for _ in 0..16usize {
+        let _: FrameStats = app.step_game_frame(0.016).expect("enter anim");
+    }
+    let exit_btn: NodeId = find_visible_button_by_label(&app, FULLSCREEN_BTN_EXIT_LABEL, 0)
+        .or_else(|| find_visible_button_by_label(&app, "Close", 0))
+        .expect("exit btn");
+    click_node_center(&mut app, exit_btn);
+    assert!(!is_fullscreen_active());
+    let portal_pointer_none: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|node: &SceneNode| {
+                node.get_alive()
+                    && node.style_ref().get_layout().get_z_index() == Z_INDEX_FULLSCREEN
+                    && node.style_ref().get_paint().get_pointer_events() == PointerEvents::None
+            })
+        },
+        false,
+    );
+    assert!(portal_pointer_none);
+    for _ in 0..16usize {
+        let _: FrameStats = app.step_game_frame(0.016).expect("exit anim");
+    }
+    let any_fs_visible: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|node: &SceneNode| {
+                node.get_alive()
+                    && node.style_ref().get_layout().get_z_index() == Z_INDEX_FULLSCREEN
+                    && node.style_ref().get_layout().get_display() != Display::None
+            })
+        },
+        true,
+    );
+    assert!(!any_fs_visible);
+    reset_fullscreen_state();
+}
+
+#[test]
+fn fullscreen_portal_reduced_motion_and_modal_copy_auto_reset_cover_all_paths() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    set_reduced_motion(true);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(960, 720).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let _: NodeId = app.mount(move || {
+        let code_node: NodeId = EuvCodeBlock::new("let value: u32 = 42;".to_string(), tokens)
+            .language("rust")
+            .mount();
+        let mermaid_node: NodeId =
+            EuvMermaid::new("flowchart LR\nStart --> End".to_string(), tokens).mount();
+        let col_style: Style = style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+            Padding(Edges::all(SPACE_SM))
+        };
+        view! {
+            column {
+                style: col_style
+                { code_node }
+                { mermaid_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("reduced motion initial");
+    let find_fs_portal_button: fn(&App, &str) -> Option<NodeId> =
+        |host: &App, label: &str| -> Option<NodeId> {
+            host.get_scene().with_read(
+                |tree: &SceneTree| {
+                    for (idx, node) in tree.get_nodes().iter().enumerate() {
+                        if !node.get_alive() {
+                            continue;
+                        }
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        if !tree.is_node_visible(nid) {
+                            continue;
+                        }
+                        if !node.a11y_props_ref().is_some_and(|props: &A11yProps| {
+                            props.get_role() == A11yRole::Button && props.get_label() == label
+                        }) {
+                            continue;
+                        }
+                        let mut cursor: Option<NodeId> = node.parent_id();
+                        while let Some(parent_id) = cursor {
+                            if let Some(parent_node) = tree.get_node(parent_id) {
+                                if matches!(parent_node.get_kind(), NodeKind::Portal)
+                                    && parent_node.style_ref().get_layout().get_z_index()
+                                        == Z_INDEX_FULLSCREEN
+                                {
+                                    return Some(nid);
+                                }
+                                cursor = parent_node.parent_id();
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    None
+                },
+                None,
+            )
+        };
+    let code_enter: NodeId =
+        find_visible_button_by_label(&app, FULLSCREEN_BTN_ENTER_LABEL, 0).expect("code enter");
+    click_node_center(&mut app, code_enter);
+    assert!(is_fullscreen_active());
+    let modal_code_copy: NodeId = find_fs_portal_button(&app, "Copy").expect("modal code copy");
+    click_node_center(&mut app, modal_code_copy);
+    assert!(find_fs_portal_button(&app, "Copied").is_some());
+    for _ in 0..120usize {
+        let _: FrameStats = app.step_game_frame(0.016).expect("code modal copy reset");
+    }
+    assert!(find_fs_portal_button(&app, "Copied").is_none());
+    let code_close: NodeId = find_fs_portal_button(&app, "Close").expect("code close");
+    click_node_center(&mut app, code_close);
+    assert!(!is_fullscreen_active());
+    let mermaid_enter: NodeId =
+        find_visible_button_by_label(&app, FULLSCREEN_BTN_ENTER_LABEL, 1).expect("mermaid enter");
+    click_node_center(&mut app, mermaid_enter);
+    assert!(is_fullscreen_active());
+    let modal_mermaid_copy: NodeId =
+        find_fs_portal_button(&app, "Copy").expect("modal mermaid copy");
+    click_node_center(&mut app, modal_mermaid_copy);
+    assert!(find_fs_portal_button(&app, "Copied").is_some());
+    for _ in 0..120usize {
+        let _: FrameStats = app
+            .step_game_frame(0.016)
+            .expect("mermaid modal copy reset");
+    }
+    assert!(find_fs_portal_button(&app, "Copied").is_none());
+    let mermaid_close: NodeId = find_fs_portal_button(&app, "Close").expect("mermaid close");
+    click_node_center(&mut app, mermaid_close);
+    assert!(!is_fullscreen_active());
+    set_reduced_motion(false);
     reset_fullscreen_state();
 }

@@ -391,7 +391,7 @@ pub const fn resolve_cli_render_mode(
 /// - `String` - Clean UTF-8 plain text containing zero ANSI escape sequences.
 #[must_use]
 pub fn render_static_plain_text(tree: &SceneTree, cols: u16, rows: u16) -> String {
-    let mut renderer: TerminalRenderer = TerminalRenderer::new();
+    let mut renderer: TerminalRenderer = TerminalRenderer::default();
     let (plain, _): (String, TerminalDiffStats) =
         renderer.render_tree(tree, cols, rows, TerminalRenderMode::StaticPlainText);
     plain

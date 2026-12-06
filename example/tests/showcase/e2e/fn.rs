@@ -238,7 +238,7 @@ fn showcase_supports_render_mode_switching_and_theme_cycling() {
     assert!(hw_stats.get_draw_batches() >= 1);
     assert!(hy_stats.get_draw_batches() >= 1);
     assert_ne!(hy_stats.get_frame_hash(), 0);
-    let state: ShowcaseState = ShowcaseState::new();
+    let state: ShowcaseState = ShowcaseState::default();
     let initial: DesignScheme = state.get_theme().get_scheme().get_untracked();
     state.next_scheme();
     assert_ne!(state.get_theme().get_scheme().get_untracked(), initial);
@@ -2166,6 +2166,9 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
     let _: FrameStats = click_at(&mut app, fs_pt);
     assert!(is_fullscreen_active());
     assert!(app.is_immersive_fullscreen());
+    for _ in 0..16_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
     let (fs_bounds, chrome_hidden): (Option<Rect>, bool) = app.get_scene().with_read(
         |tree: &SceneTree| {
             let mut portal_rect: Option<Rect> = None;
@@ -3254,7 +3257,7 @@ fn settings_adaptive_render_diagnostics_and_toggle_pass_ui_anomaly_auditor() {
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
     let mut app: App = App::headless(config_spec).unwrap();
-    let state: ShowcaseState = ShowcaseState::new();
+    let state: ShowcaseState = ShowcaseState::default();
     state.set_default_host_platform_idx(0);
     let wid: WindowId = app.get_window_state().get_id();
     let state_m: ShowcaseState = state.clone();
@@ -4562,12 +4565,17 @@ fn game3d_entry_route_switch_zero_hitch_and_cached_reentry() {
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 900, 1.0));
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let cov_scale: f64 = if env::var_os("LLVM_PROFILE_FILE").is_some() {
+        10.0
+    } else {
+        1.0
+    };
     let entry_start: Instant = Instant::now();
     let _: bool = state.get_route().set(ROUTE_GAME_3D.to_string());
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     let first_entry_ms: f64 = entry_start.elapsed().as_secs_f64() * 1_000.0;
     assert!(
-        first_entry_ms < 80.0,
+        first_entry_ms < 80.0 * cov_scale,
         "initial /game3d route-switch mount frame must stay hitch-free (took {first_entry_ms:.2} ms)"
     );
     for _ in 0..4_usize {
@@ -4584,7 +4592,7 @@ fn game3d_entry_route_switch_zero_hitch_and_cached_reentry() {
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     let reentry_ms: f64 = reentry_start.elapsed().as_secs_f64() * 1_000.0;
     assert!(
-        reentry_ms < 60.0,
+        reentry_ms < 60.0 * cov_scale,
         "cached /game3d re-entry must stay instant (took {reentry_ms:.2} ms)"
     );
     let cached_clone_start: Instant = Instant::now();
@@ -4592,7 +4600,7 @@ fn game3d_entry_route_switch_zero_hitch_and_cached_reentry() {
         World3D::create_open_world_city_with_gpu_cache();
     let cached_clone_ms: f64 = cached_clone_start.elapsed().as_secs_f64() * 1_000.0;
     assert!(
-        cached_clone_ms < 25.0,
+        cached_clone_ms < 25.0 * cov_scale,
         "cached World3D + GPU mesh buffer hydration must complete fast (took {cached_clone_ms:.2} ms)"
     );
     reset_reactive_runtime();

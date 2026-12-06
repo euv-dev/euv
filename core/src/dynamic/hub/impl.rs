@@ -606,7 +606,27 @@ impl Default for DynamicUpdateHub {
     ///
     /// - `Self` - Initialized hub.
     fn default() -> Self {
-        Self::new()
+        let state: DynamicHubState = DynamicHubState {
+            components: HashMap::new(),
+            component_signals: HashMap::new(),
+            pages: HashMap::new(),
+            page_signals: HashMap::new(),
+            routes_signal: Signal::new_detached(0),
+            telemetry_signal: Signal::new_detached(DynamicTelemetry::default()),
+            last_action: Signal::new_detached(None),
+            action_handlers: Vec::new(),
+            hot_update_worker: None,
+            hot_update_cache_dir: None,
+            hot_update_sandbox: WasmSandboxConfig::default(),
+            deferred_hot_candidate: None,
+            hot_update_status: Signal::new_detached(HotUpdateLiveStatus::default()),
+            hot_update_connected: false,
+            runtime_epoch: current_runtime_epoch(),
+        };
+        Self {
+            inner: Rc::new(RefCell::new(state)),
+            hot_update_attention: Arc::new(AtomicBool::new(false)),
+        }
     }
 }
 
@@ -650,36 +670,6 @@ impl Drop for DynamicHubState {
 
 /// Component-level, page-level, and atomic bundle dynamic update orchestration on `DynamicUpdateHub`.
 impl DynamicUpdateHub {
-    /// Creates a new `DynamicUpdateHub` with empty component/page registries and zero telemetry.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Shared dynamic update hub handle.
-    #[must_use]
-    pub fn new() -> Self {
-        let state: DynamicHubState = DynamicHubState {
-            components: HashMap::new(),
-            component_signals: HashMap::new(),
-            pages: HashMap::new(),
-            page_signals: HashMap::new(),
-            routes_signal: Signal::new_detached(0),
-            telemetry_signal: Signal::new_detached(DynamicTelemetry::default()),
-            last_action: Signal::new_detached(None),
-            action_handlers: Vec::new(),
-            hot_update_worker: None,
-            hot_update_cache_dir: None,
-            hot_update_sandbox: WasmSandboxConfig::default(),
-            deferred_hot_candidate: None,
-            hot_update_status: Signal::new_detached(HotUpdateLiveStatus::default()),
-            hot_update_connected: false,
-            runtime_epoch: current_runtime_epoch(),
-        };
-        Self {
-            inner: Rc::new(RefCell::new(state)),
-            hot_update_attention: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
     /// Applies a validated component-level dynamic update and surgically re-renders only that component slot.
     ///
     /// # Arguments

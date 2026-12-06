@@ -150,13 +150,13 @@ fn android_phone_and_wearos_host_generation_uses_dynamic_version_and_icons() {
     assert!(
         phone_report
             .get_build_dir()
-            .join("java/vip/ltpp/euv/showcase/EuvNativeBridge.java")
+            .join("java/dev/euv/showcase/EuvNativeBridge.java")
             .is_file()
     );
     assert!(
         phone_report
             .get_build_dir()
-            .join("java/vip/ltpp/euv/showcase/EuvActivity.java")
+            .join("java/dev/euv/showcase/EuvActivity.java")
             .is_file()
     );
     for style_rel in [
@@ -394,7 +394,7 @@ fn harmony_all_form_factors_and_atomic_service_generation() {
         generate_harmony_atomic_project(&atomic_cfg, None).unwrap();
     assert_eq!(atomic_report.get_version_code(), 10402);
     let atomic_app: String = fs::read_to_string(atomic_out.join("AppScope/app.json5")).unwrap();
-    assert!(atomic_app.contains("\"bundleName\": \"vip.ltpp.euv.atomic\""));
+    assert!(atomic_app.contains("\"bundleName\": \"dev.euv.atomic\""));
     assert!(atomic_app.contains("\"bundleType\": \"atomicService\""));
     let atomic_module: String =
         fs::read_to_string(atomic_out.join("entry/src/main/module.json5")).unwrap();
@@ -474,7 +474,7 @@ fn miniapp_quickapp_and_wearable_projects_generate_all_ecosystems() {
     assert_eq!(qa_report.get_generated_dirs().len(), 2);
     let alliance_manifest: String =
         fs::read_to_string(root.join("dist/quickapp/alliance/src/manifest.json")).unwrap();
-    assert!(alliance_manifest.contains("\"package\": \"vip.ltpp.euv.quickapp\""));
+    assert!(alliance_manifest.contains("\"package\": \"dev.euv.quickapp\""));
     assert!(alliance_manifest.contains("\"versionName\": \"3.1.4\""));
     assert!(alliance_manifest.contains("\"versionCode\": 30104"));
     let alliance_bridge: String =

@@ -37,7 +37,7 @@ fn platform_kind_supports_all_13_targets_and_capabilities_matrix() {
         let proto: ProtocolRegistration = ProtocolRegistration::new(
             "euv".to_string(),
             "Euv App".to_string(),
-            "vip.ltpp.euv".to_string(),
+            "dev.euv".to_string(),
         );
         let entry: ProtocolManifestEntry = proto.platform_descriptor(kind);
         assert!(!entry.get_descriptor().is_empty());
@@ -812,7 +812,7 @@ fn harmony_pc_miniapp_13_quickapp_wearable_and_ios_metal_archive_guard() {
     let _: WindowState = wx.create_window(&WindowConfig::default()).expect("wx win");
     wx.show_toast("saved");
     wx.open_url("https://euv-dev.github.io/euv/");
-    wx.handle_device_motion(DeviceMotionSample::upright());
+    wx.handle_device_motion(DeviceMotionSample::default());
     let motion_evs: Vec<WindowEvent> = wx.poll_events();
     assert!(motion_evs.iter().any(|window_event: &WindowEvent| matches!(
         window_event,
@@ -846,7 +846,7 @@ fn harmony_pc_miniapp_13_quickapp_wearable_and_ios_metal_archive_guard() {
     let mut qa: QuickAppPlatform = QuickAppPlatform::for_vendor(QuickAppVendor::Huawei);
     let qa_state: WindowState = qa.create_window(&WindowConfig::default()).expect("qa win");
     let qa_wid: WindowId = qa_state.get_id();
-    qa.handle_device_motion(DeviceMotionSample::upright());
+    qa.handle_device_motion(DeviceMotionSample::default());
     qa.handle_resize(1200, 2600, 3.0);
     let _: Vec<WindowEvent> =
         qa.handle_lifecycle_hook(QuickAppLifecycleHook::OnNetworkChanged(NetworkStatus::Wifi));

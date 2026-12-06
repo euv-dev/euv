@@ -77,11 +77,11 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
         "Fri".to_string(),
         "Sat".to_string(),
     ];
-    let line_opt: EuvChartOption = EuvChartOption::new()
+    let line_opt: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Smooth Stacked Area Line").subtext("Weekly traffic"))
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .x_axis(EuvChartAxis::category(cats.clone()))
-        .y_axis(EuvChartAxis::value().unit_suffix("k"))
+        .y_axis(EuvChartAxis::default().unit_suffix("k"))
         .add_series(EuvChartSeries::new(
             "Direct",
             EuvChartSeriesData::Line(
@@ -109,10 +109,10 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
             ),
         ));
     verify_option_across_viewports_and_themes(&line_opt, 24);
-    let bar_opt: EuvChartOption = EuvChartOption::new()
+    let bar_opt: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Grouped & Stacked Bars"))
         .x_axis(EuvChartAxis::category(cats.clone()))
-        .y_axis(EuvChartAxis::value())
+        .y_axis(EuvChartAxis::default())
         .add_series(EuvChartSeries::new(
             "Q1",
             EuvChartSeriesData::Bar(
@@ -130,8 +130,8 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
             ),
         ));
     verify_option_across_viewports_and_themes(&bar_opt, 20);
-    let hbar_opt: EuvChartOption = EuvChartOption::new()
-        .x_axis(EuvChartAxis::value())
+    let hbar_opt: EuvChartOption = EuvChartOption::default()
+        .x_axis(EuvChartAxis::default())
         .y_axis(EuvChartAxis::category(vec![
             "Web".to_string(),
             "iOS".to_string(),
@@ -142,7 +142,7 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
             EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![88.0, 72.0, 94.0])),
         ));
     verify_option_across_viewports_and_themes(&hbar_opt, 12);
-    let pie_opt: EuvChartOption = EuvChartOption::new()
+    let pie_opt: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Nightingale Rose Donut"))
         .add_series(EuvChartSeries::new(
             "Traffic",
@@ -159,9 +159,9 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
             ),
         ));
     verify_option_across_viewports_and_themes(&pie_opt, 24);
-    let scatter_opt: EuvChartOption = EuvChartOption::new()
-        .x_axis(EuvChartAxis::value())
-        .y_axis(EuvChartAxis::value())
+    let scatter_opt: EuvChartOption = EuvChartOption::default()
+        .x_axis(EuvChartAxis::default())
+        .y_axis(EuvChartAxis::default())
         .add_series(EuvChartSeries::new(
             "Clusters",
             EuvChartSeriesData::Scatter(
@@ -182,7 +182,7 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
             ])),
         ));
     verify_option_across_viewports_and_themes(&scatter_opt, 24);
-    let radar_opt: EuvChartOption = EuvChartOption::new()
+    let radar_opt: EuvChartOption = EuvChartOption::default()
         .radar(
             EuvChartRadar::new(vec![
                 EuvChartRadarIndicator::new("FPS".to_string(), 0.0, 120.0),
@@ -201,9 +201,9 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
             ])),
         ));
     verify_option_across_viewports_and_themes(&radar_opt, 24);
-    let candle_opt: EuvChartOption = EuvChartOption::new()
+    let candle_opt: EuvChartOption = EuvChartOption::default()
         .x_axis(EuvChartAxis::category(cats.clone()))
-        .y_axis(EuvChartAxis::value())
+        .y_axis(EuvChartAxis::default())
         .add_series(EuvChartSeries::new(
             "KLine",
             EuvChartSeriesData::Candlestick(EuvChartCandlestickSeries::new(vec![
@@ -223,13 +223,13 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
             ),
         ));
     verify_option_across_viewports_and_themes(&candle_opt, 24);
-    let box_opt: EuvChartOption = EuvChartOption::new()
+    let box_opt: EuvChartOption = EuvChartOption::default()
         .x_axis(EuvChartAxis::category(vec![
             "CPU".to_string(),
             "GPU".to_string(),
             "Hybrid".to_string(),
         ]))
-        .y_axis(EuvChartAxis::value())
+        .y_axis(EuvChartAxis::default())
         .add_series(EuvChartSeries::new(
             "Frame Latency",
             EuvChartSeriesData::Boxplot(EuvChartBoxplotSeries::new(vec![
@@ -239,7 +239,7 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
             ])),
         ));
     verify_option_across_viewports_and_themes(&box_opt, 20);
-    let heat_opt: EuvChartOption = EuvChartOption::new()
+    let heat_opt: EuvChartOption = EuvChartOption::default()
         .x_axis(EuvChartAxis::category(vec![
             "00h".to_string(),
             "06h".to_string(),
@@ -262,7 +262,7 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
             ])),
         ));
     verify_option_across_viewports_and_themes(&heat_opt, 20);
-    let cal_opt: EuvChartOption = EuvChartOption::new()
+    let cal_opt: EuvChartOption = EuvChartOption::default()
         .calendar(EuvChartCalendar::new(2026, 16))
         .visual_map(EuvChartVisualMap::continuous(0.0, 20.0))
         .add_series(EuvChartSeries::new(
@@ -278,7 +278,7 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
             ),
         ));
     verify_option_across_viewports_and_themes(&cal_opt, 40);
-    let treemap_opt: EuvChartOption = EuvChartOption::new().add_series(EuvChartSeries::new(
+    let treemap_opt: EuvChartOption = EuvChartOption::default().add_series(EuvChartSeries::new(
         "Bundle Size",
         EuvChartSeriesData::Treemap(EuvChartTreemapSeries::new(vec![
             EuvChartHierarchyNode::branch(
@@ -298,7 +298,7 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
         ])),
     ));
     verify_option_across_viewports_and_themes(&treemap_opt, 10);
-    let sunburst_opt: EuvChartOption = EuvChartOption::new().add_series(EuvChartSeries::new(
+    let sunburst_opt: EuvChartOption = EuvChartOption::default().add_series(EuvChartSeries::new(
         "Taxonomy",
         EuvChartSeriesData::Sunburst(EuvChartSunburstSeries::new(vec![
             EuvChartHierarchyNode::branch(
@@ -318,7 +318,7 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
         ])),
     ));
     verify_option_across_viewports_and_themes(&sunburst_opt, 24);
-    let sankey_opt: EuvChartOption = EuvChartOption::new().add_series(EuvChartSeries::new(
+    let sankey_opt: EuvChartOption = EuvChartOption::default().add_series(EuvChartSeries::new(
         "Traffic Flow",
         EuvChartSeriesData::Sankey(EuvChartSankeySeries::new(
             vec![
@@ -337,7 +337,7 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
         )),
     ));
     verify_option_across_viewports_and_themes(&sankey_opt, 20);
-    let funnel_opt: EuvChartOption = EuvChartOption::new().add_series(EuvChartSeries::new(
+    let funnel_opt: EuvChartOption = EuvChartOption::default().add_series(EuvChartSeries::new(
         "Conversion",
         EuvChartSeriesData::Funnel(
             EuvChartFunnelSeries::new(vec![
@@ -350,7 +350,7 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
         ),
     ));
     verify_option_across_viewports_and_themes(&funnel_opt, 12);
-    let gauge_opt: EuvChartOption = EuvChartOption::new().add_series(EuvChartSeries::new(
+    let gauge_opt: EuvChartOption = EuvChartOption::default().add_series(EuvChartSeries::new(
         "Frame Budget",
         EuvChartSeriesData::Gauge(
             EuvChartGaugeSeries::new(78.5, 0.0, 100.0)
@@ -359,7 +359,7 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
         ),
     ));
     verify_option_across_viewports_and_themes(&gauge_opt, 30);
-    let graph_opt: EuvChartOption = EuvChartOption::new().add_series(EuvChartSeries::new(
+    let graph_opt: EuvChartOption = EuvChartOption::default().add_series(EuvChartSeries::new(
         "Cluster",
         EuvChartSeriesData::Graph(
             EuvChartGraphSeries::new(
@@ -380,7 +380,7 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
         ),
     ));
     verify_option_across_viewports_and_themes(&graph_opt, 20);
-    let tree_opt: EuvChartOption = EuvChartOption::new().add_series(EuvChartSeries::new(
+    let tree_opt: EuvChartOption = EuvChartOption::default().add_series(EuvChartSeries::new(
         "Scene Tree",
         EuvChartSeriesData::Tree(
             EuvChartTreeSeries::new(EuvChartHierarchyNode::branch(
@@ -400,7 +400,7 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
         ),
     ));
     verify_option_across_viewports_and_themes(&tree_opt, 12);
-    let parallel_opt: EuvChartOption = EuvChartOption::new().add_series(EuvChartSeries::new(
+    let parallel_opt: EuvChartOption = EuvChartOption::default().add_series(EuvChartSeries::new(
         "Benchmarks",
         EuvChartSeriesData::Parallel(EuvChartParallelSeries::new(
             vec![
@@ -416,9 +416,9 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
         )),
     ));
     verify_option_across_viewports_and_themes(&parallel_opt, 16);
-    let lines_opt: EuvChartOption = EuvChartOption::new()
-        .x_axis(EuvChartAxis::value().min(0.0).max(100.0))
-        .y_axis(EuvChartAxis::value().min(0.0).max(100.0))
+    let lines_opt: EuvChartOption = EuvChartOption::default()
+        .x_axis(EuvChartAxis::default().min(0.0).max(100.0))
+        .y_axis(EuvChartAxis::default().min(0.0).max(100.0))
         .add_series(EuvChartSeries::new(
             "Routes",
             EuvChartSeriesData::Lines(EuvChartLinesSeries::new(vec![
@@ -427,7 +427,7 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
             ])),
         ));
     verify_option_across_viewports_and_themes(&lines_opt, 20);
-    let river_opt: EuvChartOption = EuvChartOption::new().add_series(EuvChartSeries::new(
+    let river_opt: EuvChartOption = EuvChartOption::default().add_series(EuvChartSeries::new(
         "Streams",
         EuvChartSeriesData::ThemeRiver(EuvChartThemeRiverSeries::new(vec![
             EuvChartThemeRiverPoint::new(1.0, 10.0, "Rust".to_string()),
@@ -441,13 +441,13 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
     verify_option_across_viewports_and_themes(&river_opt, 18);
     let custom_invoked: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let custom_flag: Rc<Cell<bool>> = Rc::clone(&custom_invoked);
-    let pic_custom_opt: EuvChartOption = EuvChartOption::new()
+    let pic_custom_opt: EuvChartOption = EuvChartOption::default()
         .x_axis(EuvChartAxis::category(vec![
             "Alpha".to_string(),
             "Beta".to_string(),
             "Gamma".to_string(),
         ]))
-        .y_axis(EuvChartAxis::value())
+        .y_axis(EuvChartAxis::default())
         .add_series(EuvChartSeries::new(
             "Capsules",
             EuvChartSeriesData::PictorialBar(EuvChartPictorialBarSeries::new(
@@ -476,8 +476,8 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
         ));
     verify_option_across_viewports_and_themes(&pic_custom_opt, 18);
     assert!(custom_invoked.get());
-    let geo_opt: EuvChartOption = EuvChartOption::new()
-        .geo(EuvChartGeo::world())
+    let geo_opt: EuvChartOption = EuvChartOption::default()
+        .geo(EuvChartGeo::default())
         .visual_map(EuvChartVisualMap::continuous(0.0, 100.0))
         .add_series(EuvChartSeries::new(
             "Users",
@@ -521,7 +521,7 @@ fn all_twenty_echarts_series_types_render_valid_finite_vector_commands() {
 
 #[test]
 fn polar_and_single_axis_coordinate_systems_render_cleanly() {
-    let polar_opt: EuvChartOption = EuvChartOption::new()
+    let polar_opt: EuvChartOption = EuvChartOption::default()
         .polar(EuvChartPolar::new(
             EuvChartAxis::category(vec![
                 "N".to_string(),
@@ -529,7 +529,7 @@ fn polar_and_single_axis_coordinate_systems_render_cleanly() {
                 "S".to_string(),
                 "W".to_string(),
             ]),
-            EuvChartAxis::value(),
+            EuvChartAxis::default(),
         ))
         .add_series(EuvChartSeries::new(
             "Wind",
@@ -539,9 +539,9 @@ fn polar_and_single_axis_coordinate_systems_render_cleanly() {
             ),
         ));
     verify_option_across_viewports_and_themes(&polar_opt, 20);
-    let single_opt: EuvChartOption = EuvChartOption::new()
+    let single_opt: EuvChartOption = EuvChartOption::default()
         .single_axis(EuvChartSingleAxis::new(
-            EuvChartAxis::value().min(0.0).max(24.0),
+            EuvChartAxis::default().min(0.0).max(24.0),
         ))
         .add_series(EuvChartSeries::new(
             "Events",
@@ -577,7 +577,7 @@ fn all_four_axis_types_dual_axis_and_nice_ticks_behave_deterministically() {
     assert_eq!(cat_scale.get_categories().len(), 3);
     assert_eq!(cat_scale.get_ticks().len(), 3);
     let val_scale: EuvChartAxisScale = build_axis_scale(
-        &EuvChartAxis::value().unit_suffix("%"),
+        &EuvChartAxis::default().unit_suffix("%"),
         12.0,
         87.0,
         true,
@@ -603,15 +603,15 @@ fn all_four_axis_types_dual_axis_and_nice_ticks_behave_deterministically() {
         build_axis_scale(&EuvChartAxis::log(), 1.0, 10_000.0, false, None);
     assert!(log_scale.get_ticks().len() >= 5);
     assert!((log_scale.normalize(100.0) - 0.5).abs() < 0.05);
-    let dual_opt: EuvChartOption = EuvChartOption::new()
+    let dual_opt: EuvChartOption = EuvChartOption::default()
         .x_axis(EuvChartAxis::category(vec![
             "Jan".to_string(),
             "Feb".to_string(),
             "Mar".to_string(),
         ]))
-        .y_axis(EuvChartAxis::value().name("Revenue").unit_suffix("k"))
+        .y_axis(EuvChartAxis::default().name("Revenue").unit_suffix("k"))
         .y_axis(
-            EuvChartAxis::value()
+            EuvChartAxis::default()
                 .name("Margin")
                 .unit_suffix("%")
                 .position(EuvChartPosition::Right),
@@ -644,14 +644,14 @@ fn all_four_axis_types_dual_axis_and_nice_ticks_behave_deterministically() {
 
 #[test]
 fn interactive_legend_toggle_removes_series_and_rescales_y_axis() {
-    let opt: EuvChartOption = EuvChartOption::new()
+    let opt: EuvChartOption = EuvChartOption::default()
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .x_axis(EuvChartAxis::category(vec![
             "Q1".to_string(),
             "Q2".to_string(),
             "Q3".to_string(),
         ]))
-        .y_axis(EuvChartAxis::value())
+        .y_axis(EuvChartAxis::default())
         .add_series(EuvChartSeries::new(
             "Small",
             EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![10.0, 20.0, 30.0])),
@@ -728,12 +728,12 @@ fn data_zoom_slicing_visual_map_tooltip_annotations_dataset_and_toolbox_work() {
             ],
         ],
     );
-    let opt: EuvChartOption = EuvChartOption::new()
+    let opt: EuvChartOption = EuvChartOption::default()
         .dataset(ds)
         .tooltip(EuvChartTooltip::axis(EuvChartAxisPointerType::Cross))
-        .toolbox(EuvChartToolbox::full())
+        .toolbox(EuvChartToolbox::default())
         .data_zoom(EuvChartDataZoom::inside())
-        .data_zoom(EuvChartDataZoom::slider().range(0.0, 100.0))
+        .data_zoom(EuvChartDataZoom::default().range(0.0, 100.0))
         .add_series(EuvChartSeries::new(
             "Sales",
             EuvChartSeriesData::Line(
@@ -839,26 +839,26 @@ fn data_zoom_slicing_visual_map_tooltip_annotations_dataset_and_toolbox_work() {
 fn euv_echart_widget_mounts_reactively_in_headless_app() {
     reset_reactive_runtime();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let opt_a: EuvChartOption = EuvChartOption::new()
+    let initial_option: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Live Telemetry"))
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
-        .toolbox(EuvChartToolbox::full())
+        .toolbox(EuvChartToolbox::default())
         .tooltip(EuvChartTooltip::axis(EuvChartAxisPointerType::Line))
-        .data_zoom(EuvChartDataZoom::slider())
+        .data_zoom(EuvChartDataZoom::default())
         .x_axis(EuvChartAxis::category(vec![
             "T1".to_string(),
             "T2".to_string(),
             "T3".to_string(),
             "T4".to_string(),
         ]))
-        .y_axis(EuvChartAxis::value())
+        .y_axis(EuvChartAxis::default())
         .add_series(EuvChartSeries::new(
             "FPS",
             EuvChartSeriesData::Line(EuvChartLineSeries::from_values(vec![
                 60.0, 90.0, 118.0, 120.0,
             ])),
         ));
-    let opt_sig: Signal<EuvChartOption> = Signal::new(opt_a.clone());
+    let opt_sig: Signal<EuvChartOption> = Signal::new(initial_option.clone());
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 520).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -890,13 +890,13 @@ fn euv_echart_widget_mounts_reactively_in_headless_app() {
     let init_props: EuvEChart = <EuvEChart as ComponentProps>::init_props();
     assert!(init_props.get_style().is_none());
     assert!(init_props.get_interactive());
-    let opt_b: EuvChartOption = opt_a.add_series(EuvChartSeries::new(
+    let updated_option: EuvChartOption = initial_option.add_series(EuvChartSeries::new(
         "Target",
         EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![
             120.0, 120.0, 120.0, 120.0,
         ])),
     ));
-    let _: bool = opt_sig.set(opt_b);
+    let _: bool = opt_sig.set(updated_option);
     let frame2: FrameStats = app.step_frame().unwrap();
     assert_ne!(frame2.get_frame_hash(), frame1.get_frame_hash());
 }
@@ -982,20 +982,20 @@ fn euv_echart_fullscreen_edge_to_edge_hides_app_shell_chrome_and_restores_on_exi
             if !show_chart.get() {
                 return Vec::new();
             }
-            let opt: EuvChartOption = EuvChartOption::new()
+            let opt: EuvChartOption = EuvChartOption::default()
                 .title(EuvChartTitle::new("Immersive Line"))
                 .legend(EuvChartLegend::at(EuvChartPosition::Top))
-                .toolbox(EuvChartToolbox::full())
+                .toolbox(EuvChartToolbox::default())
                 .tooltip(EuvChartTooltip::axis(EuvChartAxisPointerType::Cross))
                 .data_zoom(EuvChartDataZoom::inside())
-                .data_zoom(EuvChartDataZoom::slider())
+                .data_zoom(EuvChartDataZoom::default())
                 .x_axis(EuvChartAxis::category(vec![
                     "Mon".to_string(),
                     "Tue".to_string(),
                     "Wed".to_string(),
                     "Thu".to_string(),
                 ]))
-                .y_axis(EuvChartAxis::value())
+                .y_axis(EuvChartAxis::default())
                 .add_series(EuvChartSeries::new(
                     "Throughput",
                     EuvChartSeriesData::Line(
@@ -1057,6 +1057,9 @@ fn euv_echart_fullscreen_edge_to_edge_hides_app_shell_chrome_and_restores_on_exi
     assert!(is_fullscreen_active());
     assert!(app.is_immersive_fullscreen());
     assert_eq!(EuvOverlayStack::active_count(), 1);
+    for _ in 0..16_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
     let (portal_bounds, chrome_hidden): (Option<Rect>, bool) = app.get_scene().with_read(
         |tree: &SceneTree| {
             let mut fs_rect: Option<Rect> = None;
@@ -1168,7 +1171,7 @@ fn euv_echart_fullscreen_edge_to_edge_hides_app_shell_chrome_and_restores_on_exi
 fn echart_inline_chains_and_fullscreen_scrolls_over_canvas_center_with_zoom() {
     reset_reactive_runtime();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
-    let opt: EuvChartOption = EuvChartOption::new()
+    let opt: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Throughput Telemetry"))
         .x_axis(EuvChartAxis::category(vec![
             "Mon".to_string(),
@@ -1179,8 +1182,8 @@ fn echart_inline_chains_and_fullscreen_scrolls_over_canvas_center_with_zoom() {
             "Sat".to_string(),
             "Sun".to_string(),
         ]))
-        .y_axis(EuvChartAxis::value())
-        .toolbox(EuvChartToolbox::full())
+        .y_axis(EuvChartAxis::default())
+        .toolbox(EuvChartToolbox::default())
         .add_series(EuvChartSeries::new(
             "Requests",
             EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![
@@ -1566,19 +1569,19 @@ fn find_inline_chart_canvas_bounds(app: &App) -> (NodeId, Rect) {
 fn data_zoom_slider_handles_window_brush_track_click_and_pixel_repaint_work() {
     reset_reactive_runtime();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let opt: EuvChartOption = EuvChartOption::new()
+    let opt: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("DataZoom Interactive"))
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
-        .toolbox(EuvChartToolbox::full())
+        .toolbox(EuvChartToolbox::default())
         .tooltip(EuvChartTooltip::axis(EuvChartAxisPointerType::Cross))
         .data_zoom(EuvChartDataZoom::inside())
-        .data_zoom(EuvChartDataZoom::slider().range(20.0, 80.0))
+        .data_zoom(EuvChartDataZoom::default().range(20.0, 80.0))
         .x_axis(EuvChartAxis::category(
             (1..=10usize)
                 .map(|item_index: usize| format!("D{item_index}"))
                 .collect(),
         ))
-        .y_axis(EuvChartAxis::value())
+        .y_axis(EuvChartAxis::default())
         .add_series(EuvChartSeries::new(
             "Orders",
             EuvChartSeriesData::Line(
@@ -1665,17 +1668,17 @@ fn data_zoom_slider_handles_window_brush_track_click_and_pixel_repaint_work() {
 fn data_zoom_full_span_brush_drag_and_out_of_bounds_continuation_after_page_scroll() {
     reset_reactive_runtime();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
-    let opt: EuvChartOption = EuvChartOption::new()
+    let opt: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Full Span Brush"))
-        .toolbox(EuvChartToolbox::full())
+        .toolbox(EuvChartToolbox::default())
         .data_zoom(EuvChartDataZoom::inside())
-        .data_zoom(EuvChartDataZoom::slider().range(0.0, 100.0))
+        .data_zoom(EuvChartDataZoom::default().range(0.0, 100.0))
         .x_axis(EuvChartAxis::category(
             (1..=12usize)
                 .map(|item_index: usize| format!("M{item_index}"))
                 .collect(),
         ))
-        .y_axis(EuvChartAxis::value())
+        .y_axis(EuvChartAxis::default())
         .add_series(EuvChartSeries::new(
             "Sales",
             EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![
@@ -1807,21 +1810,21 @@ fn dense_chart_overflows_inner_scroll_dataview_is_inset_and_fullscreen_scrolls_w
     let vals: Vec<f32> = (1..=18usize)
         .map(|outer_index: usize| (outer_index as f32) * 14.0)
         .collect();
-    let slider_probe_opt: EuvChartOption = EuvChartOption::new()
-        .data_zoom(EuvChartDataZoom::slider().range(10.0, 80.0))
+    let slider_probe_opt: EuvChartOption = EuvChartOption::default()
+        .data_zoom(EuvChartDataZoom::default().range(10.0, 80.0))
         .x_axis(EuvChartAxis::category(cats.clone()))
-        .y_axis(EuvChartAxis::value())
+        .y_axis(EuvChartAxis::default())
         .add_series(EuvChartSeries::new(
             "SeriesAlpha",
             EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vals.clone())),
         ));
     assert!(compute_chart_min_content_size(&slider_probe_opt).get_width() <= 260.0);
-    let opt: EuvChartOption = EuvChartOption::new()
+    let opt: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Dense Categories"))
-        .toolbox(EuvChartToolbox::full())
+        .toolbox(EuvChartToolbox::default())
         .data_zoom(EuvChartDataZoom::inside())
         .x_axis(EuvChartAxis::category(cats))
-        .y_axis(EuvChartAxis::value())
+        .y_axis(EuvChartAxis::default())
         .add_series(EuvChartSeries::new(
             "SeriesAlpha",
             EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vals.clone())),
@@ -2014,11 +2017,11 @@ fn dense_chart_overflows_inner_scroll_dataview_is_inset_and_fullscreen_scrolls_w
 #[test]
 fn axis_labels_highest_z_order_pinned_on_scroll_x_and_exact_radial_circles() {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let opt: EuvChartOption = EuvChartOption::new()
+    let opt: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Pinned Axes"))
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .tooltip(EuvChartTooltip::axis(EuvChartAxisPointerType::Line))
-        .data_zoom(EuvChartDataZoom::slider().range(0.0, 100.0))
+        .data_zoom(EuvChartDataZoom::default().range(0.0, 100.0))
         .x_axis(EuvChartAxis::category(vec![
             "Jan".to_string(),
             "Feb".to_string(),
@@ -2029,7 +2032,7 @@ fn axis_labels_highest_z_order_pinned_on_scroll_x_and_exact_radial_circles() {
             "Jul".to_string(),
             "Aug".to_string(),
         ]))
-        .y_axis(EuvChartAxis::value())
+        .y_axis(EuvChartAxis::default())
         .add_series(EuvChartSeries::new(
             "Revenue",
             EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![
@@ -2095,7 +2098,7 @@ fn axis_labels_highest_z_order_pinned_on_scroll_x_and_exact_radial_circles() {
     assert!(tooltip_in_vp_found);
     assert!(first_axis_text_idx.expect("axis text") > last_series_clip_end);
     assert!(!res.get_active_tooltip_hits().is_empty());
-    let donut_opt: EuvChartOption = EuvChartOption::new().add_series(EuvChartSeries::new(
+    let donut_opt: EuvChartOption = EuvChartOption::default().add_series(EuvChartSeries::new(
         "Share",
         EuvChartSeriesData::Pie(
             EuvChartPieSeries::new(vec![
@@ -2123,7 +2126,7 @@ fn axis_labels_highest_z_order_pinned_on_scroll_x_and_exact_radial_circles() {
         )
     });
     assert!(donut_has_circle);
-    let sun_opt: EuvChartOption = EuvChartOption::new().add_series(EuvChartSeries::new(
+    let sun_opt: EuvChartOption = EuvChartOption::default().add_series(EuvChartSeries::new(
         "Tax",
         EuvChartSeriesData::Sunburst(EuvChartSunburstSeries::new(vec![
             EuvChartHierarchyNode::branch("Root", vec![EuvChartHierarchyNode::leaf("Leaf", 10.0)]),
@@ -2147,7 +2150,7 @@ fn axis_labels_highest_z_order_pinned_on_scroll_x_and_exact_radial_circles() {
         )
     });
     assert!(sun_has_circle);
-    let gauge_opt: EuvChartOption = EuvChartOption::new().add_series(EuvChartSeries::new(
+    let gauge_opt: EuvChartOption = EuvChartOption::default().add_series(EuvChartSeries::new(
         "Dial",
         EuvChartSeriesData::Gauge(EuvChartGaugeSeries::new(72.0, 0.0, 100.0)),
     ));
@@ -2191,9 +2194,9 @@ fn cartesian_mark_point_and_mark_line_pills_stay_within_narrow_mobile_bounds() {
         "Sat".to_string(),
         "Sun".to_string(),
     ];
-    let opt: EuvChartOption = EuvChartOption::new()
+    let opt: EuvChartOption = EuvChartOption::default()
         .x_axis(EuvChartAxis::category(cats))
-        .y_axis(EuvChartAxis::value().name("Revenue"))
+        .y_axis(EuvChartAxis::default().name("Revenue"))
         .add_series(series);
     let bounds: Rect = Rect::new(0.0, 0.0, 326.0, 260.0);
     let mut display_list: DisplayList = DisplayList::default();
@@ -2262,11 +2265,11 @@ fn echart_candlestick_and_line_pan_continuously_with_smooth_y_bounds_and_zero_ju
         EuvChartOhlcPoint::new(112.0, 118.0, 108.0, 122.0),
     ];
     let ma5: Vec<f32> = candles.iter().map(EuvChartOhlcPoint::get_close).collect();
-    let opt: EuvChartOption = EuvChartOption::new()
+    let opt: EuvChartOption = EuvChartOption::default()
         .x_axis(EuvChartAxis::category(cats))
-        .y_axis(EuvChartAxis::value())
+        .y_axis(EuvChartAxis::default())
         .data_zoom(EuvChartDataZoom::inside().range(10.0, 60.0))
-        .data_zoom(EuvChartDataZoom::slider().range(10.0, 60.0))
+        .data_zoom(EuvChartDataZoom::default().range(10.0, 60.0))
         .add_series(EuvChartSeries::new(
             "KLine",
             EuvChartSeriesData::Candlestick(EuvChartCandlestickSeries::new(candles)),
@@ -2394,13 +2397,13 @@ fn echart_horizontal_scroll_and_inside_pan_follow_canonical_non_inverted_directi
     let vals: Vec<f32> = (1..=16)
         .map(|outer_index: usize| 80.0 + (outer_index as f32) * 10.0)
         .collect();
-    let opt: EuvChartOption = EuvChartOption::new()
+    let opt: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Canonical Scroll"))
         .x_axis(EuvChartAxis::category(cats))
-        .y_axis(EuvChartAxis::value())
-        .toolbox(EuvChartToolbox::full())
+        .y_axis(EuvChartAxis::default())
+        .toolbox(EuvChartToolbox::default())
         .data_zoom(EuvChartDataZoom::inside())
-        .data_zoom(EuvChartDataZoom::slider().range(25.0, 75.0))
+        .data_zoom(EuvChartDataZoom::default().range(25.0, 75.0))
         .add_series(EuvChartSeries::new(
             "Series",
             EuvChartSeriesData::Line(EuvChartLineSeries::from_values(vals)),
@@ -2611,9 +2614,9 @@ fn euv_echart_header_aligns_title_with_toolbox_on_single_row_and_exits_fullscree
     config_spec.set_window(win);
     let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
-        let opt: EuvChartOption = EuvChartOption::new()
+        let opt: EuvChartOption = EuvChartOption::default()
             .title(EuvChartTitle::new("Quarterly Revenue").subtext("USD Millions"))
-            .toolbox(EuvChartToolbox::full())
+            .toolbox(EuvChartToolbox::default())
             .legend(EuvChartLegend::at(EuvChartPosition::Top))
             .x_axis(EuvChartAxis::category(vec![
                 "Q1".to_string(),
@@ -2621,7 +2624,7 @@ fn euv_echart_header_aligns_title_with_toolbox_on_single_row_and_exits_fullscree
                 "Q3".to_string(),
                 "Q4".to_string(),
             ]))
-            .y_axis(EuvChartAxis::value())
+            .y_axis(EuvChartAxis::default())
             .add_series(EuvChartSeries::new(
                 "Revenue",
                 EuvChartSeriesData::Line(EuvChartLineSeries::from_values(vec![
@@ -2713,7 +2716,27 @@ fn euv_echart_header_aligns_title_with_toolbox_on_single_row_and_exits_fullscree
     app.dispatch_window_event(WindowEvent::PointerDown(wid, point_coords));
     app.dispatch_window_event(WindowEvent::PointerUp(wid, point_coords));
     let _: FrameStats = app.step_frame().unwrap();
-    let any_open_fs_after_one_frame: bool = app.get_scene().with_read(
+    let any_pointer_blocking_fs_after_one_frame: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|scene_node: &SceneNode| {
+                scene_node.get_alive()
+                    && matches!(scene_node.get_kind(), NodeKind::Portal)
+                    && scene_node.style_ref().get_layout().get_z_index() == Z_INDEX_FULLSCREEN
+                    && scene_node.style_ref().get_layout().get_display() != Display::None
+                    && scene_node.style_ref().get_paint().get_pointer_events()
+                        != PointerEvents::None
+            })
+        },
+        true,
+    );
+    assert!(
+        !any_pointer_blocking_fs_after_one_frame,
+        "fullscreen portal must release pointer hit-testing immediately on exit"
+    );
+    for _ in 0..16 {
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    let any_open_fs_after_transition: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_nodes().iter().any(|scene_node: &SceneNode| {
                 scene_node.get_alive()
@@ -2725,8 +2748,8 @@ fn euv_echart_header_aligns_title_with_toolbox_on_single_row_and_exits_fullscree
         true,
     );
     assert!(
-        !any_open_fs_after_one_frame,
-        "fullscreen portal must dismiss immediately on the very first frame after exit"
+        !any_open_fs_after_transition,
+        "fullscreen portal must finish smooth exit transition to Display::None"
     );
     reset_fullscreen_state();
 }
@@ -2740,11 +2763,11 @@ fn stacked_bar_seams_background_radius_single_scroll_and_hover_split_cache() {
     let cats: Vec<String> = vec!["Jan".to_string(), "Feb".to_string(), "Mar".to_string()];
     let c_rev: Color = Color::hex(0x2563EB);
     let c_prof: Color = Color::hex(0x16A34A);
-    let opt: EuvChartOption = EuvChartOption::new()
+    let opt: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Stacked Seam Check"))
-        .toolbox(EuvChartToolbox::full())
+        .toolbox(EuvChartToolbox::default())
         .x_axis(EuvChartAxis::category(cats))
-        .y_axis(EuvChartAxis::value())
+        .y_axis(EuvChartAxis::default())
         .add_series(
             EuvChartSeries::new(
                 "Revenue",
@@ -2873,7 +2896,7 @@ fn stacked_bar_seams_background_radius_single_scroll_and_hover_split_cache() {
 fn echart_hidpi_hover_updates_display_list_digest_and_preserves_rounded_card_corners() {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let option_sig: Signal<EuvChartOption> = Signal::new(
-        EuvChartOption::new()
+        EuvChartOption::default()
             .title(EuvChartTitle::new("HiDPI Latency").subtext("Retina Tooltip"))
             .x_axis(EuvChartAxis::category(vec![
                 "P50".to_string(),
@@ -2881,7 +2904,7 @@ fn echart_hidpi_hover_updates_display_list_digest_and_preserves_rounded_card_cor
                 "P99".to_string(),
                 "Max".to_string(),
             ]))
-            .y_axis(EuvChartAxis::value())
+            .y_axis(EuvChartAxis::default())
             .add_series(EuvChartSeries::new(
                 "Read",
                 EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![
@@ -2941,7 +2964,7 @@ fn echart_hidpi_hover_updates_display_list_digest_and_preserves_rounded_card_cor
     );
     assert!((app.get_renderer().get_display_list().get_scale_factor() - 2.0).abs() < 0.01);
     let _: bool = option_sig.set(
-        EuvChartOption::new()
+        EuvChartOption::default()
             .title(EuvChartTitle::new("HiDPI Throughput").subtext("Switched Series"))
             .x_axis(EuvChartAxis::category(vec![
                 "Q1".to_string(),
@@ -2949,7 +2972,7 @@ fn echart_hidpi_hover_updates_display_list_digest_and_preserves_rounded_card_cor
                 "Q3".to_string(),
                 "Q4".to_string(),
             ]))
-            .y_axis(EuvChartAxis::value())
+            .y_axis(EuvChartAxis::default())
             .add_series(EuvChartSeries::new(
                 "RPS",
                 EuvChartSeriesData::Line(EuvChartLineSeries::from_values(vec![
@@ -2989,7 +3012,7 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut polar_cfg: EuvChartPolar = EuvChartPolar::default();
     let _: &mut EuvChartPolar = polar_cfg.set_radius_ratio(0.84);
-    let pie_popped: EuvChartOption = EuvChartOption::new()
+    let pie_popped: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Pie Rose"))
         .legend(EuvChartLegend::at(EuvChartPosition::Bottom))
         .add_series(EuvChartSeries::new(
@@ -3014,10 +3037,10 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
             .mark_line(EuvChartMarkLine::new(EuvChartMarkLineKind::Max, "Ceiling"))
             .mark_area(EuvChartMarkArea::x_range(3.0, 5.0, "Launch"));
     let _: &mut EuvChartLineSeries = line_series_marked.set_show_labels(true);
-    let line_marks: EuvChartOption = EuvChartOption::new()
+    let line_marks: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Weekly Traffic").subtext("Marks + DataZoom"))
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
-        .data_zoom(EuvChartDataZoom::slider().range(10.0, 85.0))
+        .data_zoom(EuvChartDataZoom::default().range(10.0, 85.0))
         .x_axis(EuvChartAxis::category(vec![
             "Mon".to_string(),
             "Tue".to_string(),
@@ -3027,12 +3050,12 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
             "Sat".to_string(),
             "Sun".to_string(),
         ]))
-        .y_axis(EuvChartAxis::value().name("Req/s").unit_suffix("k"))
+        .y_axis(EuvChartAxis::default().name("Req/s").unit_suffix("k"))
         .add_series(EuvChartSeries::new(
             "Direct",
             EuvChartSeriesData::Line(line_series_marked),
         ));
-    let dual_bar_line: EuvChartOption = EuvChartOption::new()
+    let dual_bar_line: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Dual Bar"))
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .x_axis(EuvChartAxis::category(vec![
@@ -3041,9 +3064,9 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
             "Mar".to_string(),
             "Apr".to_string(),
         ]))
-        .y_axis(EuvChartAxis::value().name("Revenue").unit_suffix("k"))
+        .y_axis(EuvChartAxis::default().name("Revenue").unit_suffix("k"))
         .y_axis(
-            EuvChartAxis::value()
+            EuvChartAxis::default()
                 .name("Margin")
                 .unit_suffix("%")
                 .position(EuvChartPosition::Right),
@@ -3062,12 +3085,12 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
                     .smooth(true),
             ),
         ));
-    let effect_scatter: EuvChartOption = EuvChartOption::new()
+    let effect_scatter: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("EffectScatter"))
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .visual_map(EuvChartVisualMap::continuous(10.0, 100.0))
-        .x_axis(EuvChartAxis::value().min(0.0).max(100.0))
-        .y_axis(EuvChartAxis::value().min(0.0).max(100.0))
+        .x_axis(EuvChartAxis::default().min(0.0).max(100.0))
+        .y_axis(EuvChartAxis::default().min(0.0).max(100.0))
         .add_series(EuvChartSeries::new(
             "Hotspots",
             EuvChartSeriesData::EffectScatter(
@@ -3082,19 +3105,19 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
                 .show_labels(true),
             ),
         ));
-    let top_x_axis_chart: EuvChartOption = EuvChartOption::new()
+    let top_horizontal_axis_chart: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Top X Axis"))
         .x_axis(
             EuvChartAxis::category(vec!["Q1".to_string(), "Q2".to_string(), "Q3".to_string()])
                 .position(EuvChartPosition::Top)
                 .name("Quarter"),
         )
-        .y_axis(EuvChartAxis::value())
+        .y_axis(EuvChartAxis::default())
         .add_series(EuvChartSeries::new(
             "Series",
             EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![45.0, 80.0, 95.0])),
         ));
-    let radar_chart: EuvChartOption = EuvChartOption::new()
+    let radar_chart: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Radar"))
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .radar(EuvChartRadar::new(vec![
@@ -3111,7 +3134,7 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
                 vec![98.0, 92.0, 95.0, 90.0, 94.0],
             )])),
         ));
-    let polar_chart: EuvChartOption = EuvChartOption::new()
+    let polar_chart: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Polar"))
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .polar(polar_cfg)
@@ -3122,7 +3145,7 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
                     .coordinate_system(EuvChartCoordinateSystem::Polar),
             ),
         ));
-    let gauge_chart: EuvChartOption = EuvChartOption::new()
+    let gauge_chart: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Gauge"))
         .add_series(EuvChartSeries::new(
             "Efficiency",
@@ -3132,7 +3155,7 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
                     .title("GPU"),
             ),
         ));
-    let parallel_chart: EuvChartOption = EuvChartOption::new()
+    let parallel_chart: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Parallel"))
         .add_series(EuvChartSeries::new(
             "Bench",
@@ -3149,7 +3172,7 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
                 ],
             )),
         ));
-    let calendar_chart: EuvChartOption = EuvChartOption::new()
+    let calendar_chart: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Calendar"))
         .calendar(EuvChartCalendar::new(2026, 16))
         .add_series(EuvChartSeries::new(
@@ -3162,7 +3185,7 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
                 .coordinate_system(EuvChartCoordinateSystem::Calendar),
             ),
         ));
-    let graph_circ: EuvChartOption = EuvChartOption::new()
+    let graph_circ: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Graph Circular"))
         .add_series(EuvChartSeries::new(
             "Topology",
@@ -3179,7 +3202,7 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
                 .layout(EuvChartGraphLayout::Circular),
             ),
         ));
-    let tree_radial: EuvChartOption = EuvChartOption::new()
+    let tree_radial: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Tree Radial"))
         .add_series(EuvChartSeries::new(
             "Scene",
@@ -3196,9 +3219,9 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
                 .layout(EuvChartTreeLayout::Radial),
             ),
         ));
-    let geo_chart: EuvChartOption = EuvChartOption::new()
+    let geo_chart: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("GeoMap"))
-        .geo(EuvChartGeo::world())
+        .geo(EuvChartGeo::default())
         .add_series(EuvChartSeries::new(
             "Hubs",
             EuvChartSeriesData::EffectScatter(
@@ -3214,7 +3237,7 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
                 .show_labels(true),
             ),
         ));
-    let treemap_chart: EuvChartOption = EuvChartOption::new()
+    let treemap_chart: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Treemap"))
         .add_series(EuvChartSeries::new(
             "Footprint",
@@ -3228,7 +3251,7 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
                 ),
             ])),
         ));
-    let sunburst_chart: EuvChartOption = EuvChartOption::new()
+    let sunburst_chart: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Sunburst"))
         .add_series(EuvChartSeries::new(
             "Taxonomy",
@@ -3242,7 +3265,7 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
                 ),
             ])),
         ));
-    let funnel_chart: EuvChartOption = EuvChartOption::new()
+    let funnel_chart: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Funnel"))
         .add_series(EuvChartSeries::new(
             "Onboarding",
@@ -3255,7 +3278,7 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
         ("line_marks", line_marks),
         ("dual_bar_line", dual_bar_line),
         ("effect_scatter", effect_scatter),
-        ("top_x_axis", top_x_axis_chart),
+        ("top_x_axis", top_horizontal_axis_chart),
         ("pie_popped", pie_popped),
         ("radar", radar_chart),
         ("polar", polar_chart),
@@ -3356,7 +3379,7 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
         let mut cfg: AppConfig = AppConfig::default();
         let _: &mut AppConfig = cfg.set_window(win);
         let mut app: App = App::headless(cfg).unwrap();
-        let opt_clone: EuvChartOption = families[0].1.clone().toolbox(EuvChartToolbox::full());
+        let opt_clone: EuvChartOption = families[0].1.clone().toolbox(EuvChartToolbox::default());
         let _: NodeId = app.mount(move || {
             let chart_st: Style = style! {
                 Width(Length::Percent(100.0))
@@ -3511,10 +3534,10 @@ fn top_peak_cartesian_nodes_circles_ripples_labels_and_mark_badges_never_clip() 
         "Wed".to_string(),
         "Thu".to_string(),
     ];
-    let line_peak_opt: EuvChartOption = EuvChartOption::new()
+    let line_peak_opt: EuvChartOption = EuvChartOption::default()
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .x_axis(EuvChartAxis::category(cats.clone()))
-        .y_axis(EuvChartAxis::value().min(0.0).max(300.0))
+        .y_axis(EuvChartAxis::default().min(0.0).max(300.0))
         .add_series(EuvChartSeries::new(
             "Traffic",
             EuvChartSeriesData::Line(
@@ -3565,18 +3588,18 @@ fn top_peak_cartesian_nodes_circles_ripples_labels_and_mark_badges_never_clip() 
         let pin_top: f32 = pin_head_top.expect("peak mark point circular pin head");
         assert!(pill_r.bottom() <= pin_top + 2.5);
     }
-    let vbar_opt: EuvChartOption = EuvChartOption::new()
+    let vbar_opt: EuvChartOption = EuvChartOption::default()
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .x_axis(EuvChartAxis::category(cats.clone()))
-        .y_axis(EuvChartAxis::value().min(0.0).max(100.0))
+        .y_axis(EuvChartAxis::default().min(0.0).max(100.0))
         .add_series(EuvChartSeries::new(
             "Load",
             EuvChartSeriesData::Bar(
                 EuvChartBarSeries::from_values(vec![64.0, 100.0, 82.0, 95.0]).show_labels(true),
             ),
         ));
-    let hbar_opt: EuvChartOption = EuvChartOption::new()
-        .x_axis(EuvChartAxis::value().min(0.0).max(100.0))
+    let hbar_opt: EuvChartOption = EuvChartOption::default()
+        .x_axis(EuvChartAxis::default().min(0.0).max(100.0))
         .y_axis(EuvChartAxis::category(vec![
             "Metal".to_string(),
             "Vulkan".to_string(),
@@ -3588,10 +3611,10 @@ fn top_peak_cartesian_nodes_circles_ripples_labels_and_mark_badges_never_clip() 
                 EuvChartBarSeries::from_values(vec![94.0, 88.0, 100.0]).show_labels(true),
             ),
         ));
-    let scatter_opt: EuvChartOption = EuvChartOption::new()
+    let scatter_opt: EuvChartOption = EuvChartOption::default()
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
-        .x_axis(EuvChartAxis::value().min(0.0).max(100.0))
-        .y_axis(EuvChartAxis::value().min(0.0).max(100.0))
+        .x_axis(EuvChartAxis::default().min(0.0).max(100.0))
+        .y_axis(EuvChartAxis::default().min(0.0).max(100.0))
         .add_series(EuvChartSeries::new(
             "Bursts",
             EuvChartSeriesData::EffectScatter(
@@ -3609,13 +3632,13 @@ fn top_peak_cartesian_nodes_circles_ripples_labels_and_mark_badges_never_clip() 
                 .show_labels(true),
             ),
         ));
-    let box_pic_opt: EuvChartOption = EuvChartOption::new()
+    let box_pic_opt: EuvChartOption = EuvChartOption::default()
         .x_axis(EuvChartAxis::category(vec![
             "C1".to_string(),
             "C2".to_string(),
             "C3".to_string(),
         ]))
-        .y_axis(EuvChartAxis::value().min(0.0).max(100.0))
+        .y_axis(EuvChartAxis::default().min(0.0).max(100.0))
         .add_series(EuvChartSeries::new(
             "Latency",
             EuvChartSeriesData::Boxplot(EuvChartBoxplotSeries::new(vec![
@@ -3661,11 +3684,11 @@ fn top_peak_cartesian_nodes_circles_ripples_labels_and_mark_badges_never_clip() 
         )
     });
     assert!(top_bar_label_above_plot);
-    let scroll_opt: EuvChartOption = EuvChartOption::new()
+    let scroll_opt: EuvChartOption = EuvChartOption::default()
         .x_axis(EuvChartAxis::category(
             (1..=10usize).map(|idx: usize| format!("N{idx}")).collect(),
         ))
-        .y_axis(EuvChartAxis::value().min(0.0).max(200.0))
+        .y_axis(EuvChartAxis::default().min(0.0).max(200.0))
         .add_series(EuvChartSeries::new(
             "PeakScroll",
             EuvChartSeriesData::Line(
@@ -3719,7 +3742,7 @@ fn radial_and_topology_top_nodes_circles_and_labels_stay_in_bounds() {
         Rect::new(0.0, 0.0, 360.0, 240.0),
         Rect::new(0.0, 0.0, 680.0, 360.0),
     ];
-    let pie_top_opt: EuvChartOption = EuvChartOption::new()
+    let pie_top_opt: EuvChartOption = EuvChartOption::default()
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .add_series(EuvChartSeries::new(
             "Slices",
@@ -3741,7 +3764,7 @@ fn radial_and_topology_top_nodes_circles_and_labels_stay_in_bounds() {
         EuvChartRadarIndicator::new("Power".to_string(), 0.0, 100.0),
     ]);
     radar_cfg.set_radius_ratio(0.85);
-    let radar_top_opt: EuvChartOption = EuvChartOption::new()
+    let radar_top_opt: EuvChartOption = EuvChartOption::default()
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .radar(radar_cfg)
         .add_series(EuvChartSeries::new(
@@ -3751,7 +3774,7 @@ fn radial_and_topology_top_nodes_circles_and_labels_stay_in_bounds() {
                 vec![120.0, 100.0, 100.0, 100.0, 100.0],
             )])),
         ));
-    let polar_top_opt: EuvChartOption = EuvChartOption::new()
+    let polar_top_opt: EuvChartOption = EuvChartOption::default()
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .polar(EuvChartPolar::new(
             EuvChartAxis::category(vec![
@@ -3760,7 +3783,7 @@ fn radial_and_topology_top_nodes_circles_and_labels_stay_in_bounds() {
                 "South".to_string(),
                 "West".to_string(),
             ]),
-            EuvChartAxis::value().min(0.0).max(100.0),
+            EuvChartAxis::default().min(0.0).max(100.0),
         ))
         .add_series(EuvChartSeries::new(
             "Pulse",
@@ -3773,7 +3796,7 @@ fn radial_and_topology_top_nodes_circles_and_labels_stay_in_bounds() {
                 .coordinate_system(EuvChartCoordinateSystem::Polar),
             ),
         ));
-    let graph_circ_opt: EuvChartOption = EuvChartOption::new()
+    let graph_circ_opt: EuvChartOption = EuvChartOption::default()
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .add_series(EuvChartSeries::new(
             "Ring",
@@ -3803,7 +3826,7 @@ fn radial_and_topology_top_nodes_circles_and_labels_stay_in_bounds() {
     ))
     .layout(EuvChartTreeLayout::OrthogonalTopBottom);
     tb_tree.set_symbol_size(10.0);
-    let tree_tb_opt: EuvChartOption = EuvChartOption::new()
+    let tree_tb_opt: EuvChartOption = EuvChartOption::default()
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .add_series(EuvChartSeries::new(
             "TopBottomTree",
@@ -3820,16 +3843,16 @@ fn radial_and_topology_top_nodes_circles_and_labels_stay_in_bounds() {
     ))
     .layout(EuvChartTreeLayout::Radial);
     rad_tree.set_symbol_size(9.0);
-    let tree_rad_opt: EuvChartOption = EuvChartOption::new()
+    let tree_rad_opt: EuvChartOption = EuvChartOption::default()
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .add_series(EuvChartSeries::new(
             "RadialTree",
             EuvChartSeriesData::Tree(rad_tree),
         ));
     let mut top_single: EuvChartSingleAxis =
-        EuvChartSingleAxis::new(EuvChartAxis::value().min(0.0).max(24.0));
+        EuvChartSingleAxis::new(EuvChartAxis::default().min(0.0).max(24.0));
     top_single.set_center_y_ratio(0.2);
-    let single_opt: EuvChartOption = EuvChartOption::new()
+    let single_opt: EuvChartOption = EuvChartOption::default()
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .single_axis(top_single)
         .add_series(EuvChartSeries::new(
@@ -3850,9 +3873,9 @@ fn radial_and_topology_top_nodes_circles_and_labels_stay_in_bounds() {
                 .show_labels(true),
             ),
         ));
-    let geo_top_opt: EuvChartOption = EuvChartOption::new()
+    let geo_top_opt: EuvChartOption = EuvChartOption::default()
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
-        .geo(EuvChartGeo::world())
+        .geo(EuvChartGeo::default())
         .add_series(EuvChartSeries::new(
             "ArcticHub",
             EuvChartSeriesData::EffectScatter(

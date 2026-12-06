@@ -5,6 +5,7 @@ use super::*;
 unsafe impl Sync for VarianceRowMutView {}
 
 #[cfg(not(target_arch = "wasm32"))]
+/// Inherent implementation of [`VarianceRowMutView`].
 impl VarianceRowMutView {
     /// Returns the base mutable variance pointer while capturing the `Sync` wrapper by reference.
     ///
@@ -23,6 +24,7 @@ impl VarianceRowMutView {
 unsafe impl Sync for SvgfRowMutView {}
 
 #[cfg(not(target_arch = "wasm32"))]
+/// Inherent implementation of [`SvgfRowMutView`].
 impl SvgfRowMutView {
     /// Returns the base mutable `(color, variance)` pointers while capturing the `Sync` wrapper by reference.
     ///
@@ -386,6 +388,8 @@ impl SvgfDenoiser {
             pong_color: vec![Vec3::zero(); len],
             ping_variance: vec![0.0; len],
             pong_variance: vec![0.0; len],
+            ping_luma: vec![0.0; len],
+            depth_grad: vec![0.015; len],
         }
     }
 
@@ -405,6 +409,8 @@ impl SvgfDenoiser {
             pong_color,
             ping_variance,
             pong_variance,
+            ping_luma,
+            depth_grad,
             ..
         } = self;
         *w_ref = width;
@@ -413,6 +419,8 @@ impl SvgfDenoiser {
         pong_color.resize(len, Vec3::zero());
         ping_variance.resize(len, 0.0);
         pong_variance.resize(len, 0.0);
+        ping_luma.resize(len, 0.0);
+        depth_grad.resize(len, 0.015);
     }
 
     /// Executes multi-pass edge-stopping À-Trous wavelet spatial filtering with zero steady-state heap allocations.
@@ -454,26 +462,49 @@ impl SvgfDenoiser {
             pong_color,
             ping_variance,
             pong_variance,
+            ping_luma,
+            depth_grad,
             ..
         } = self;
-        for idx in 0..len {
-            let raw: Vec3 = input_radiance[idx];
-            if demod && hit_mask[idx] != 0 {
-                let alb: Vec3 = albedos[idx];
-                ping_color[idx] = Vec3::new(
-                    raw.get_x() / alb.get_x().max(SVGF_ALBEDO_DEMOD_FLOOR),
-                    raw.get_y() / alb.get_y().max(SVGF_ALBEDO_DEMOD_FLOOR),
-                    raw.get_z() / alb.get_z().max(SVGF_ALBEDO_DEMOD_FLOOR),
-                );
+        let depths: &[f32] = gbuffer.get_depth().as_slice();
+        for pixel_idx in 0..len {
+            let raw_color: Vec3 = input_radiance[pixel_idx];
+            let demod_color: Vec3 = if demod && hit_mask[pixel_idx] != 0 {
+                let alb: Vec3 = albedos[pixel_idx];
+                Vec3::new(
+                    raw_color.get_x() / alb.get_x().max(SVGF_ALBEDO_DEMOD_FLOOR),
+                    raw_color.get_y() / alb.get_y().max(SVGF_ALBEDO_DEMOD_FLOOR),
+                    raw_color.get_z() / alb.get_z().max(SVGF_ALBEDO_DEMOD_FLOOR),
+                )
             } else {
-                ping_color[idx] = raw;
+                raw_color
+            };
+            ping_color[pixel_idx] = demod_color;
+            ping_variance[pixel_idx] = input_variance[pixel_idx].max(0.0);
+            ping_luma[pixel_idx] = rgb_luminance(demod_color);
+        }
+        for row_idx in 0..h {
+            let row_base: usize = row_idx * w;
+            for col_idx in 0..w {
+                let pixel_idx: usize = row_base + col_idx;
+                depth_grad[pixel_idx] = if hit_mask[pixel_idx] != 0 {
+                    estimate_depth_gradient(depths, hit_mask, [w, h], [col_idx, row_idx])
+                } else {
+                    0.015
+                };
             }
-            ping_variance[idx] = input_variance[idx].max(0.0);
         }
         for pass in 0..iterations {
             let step: isize = 1_isize << pass;
+            if pass > 0 {
+                for pixel_idx in 0..len {
+                    ping_luma[pixel_idx] = rgb_luminance(ping_color[pixel_idx]);
+                }
+            }
             let src_color: &[Vec3] = ping_color.as_slice();
             let src_var: &[f32] = ping_variance.as_slice();
+            let src_luma: &[f32] = ping_luma.as_slice();
+            let grad_slice: &[f32] = depth_grad.as_slice();
             #[cfg(not(target_arch = "wasm32"))]
             if h >= 16 && len >= 4096 {
                 let row_view: SvgfRowMutView = SvgfRowMutView {
@@ -483,24 +514,24 @@ impl SvgfDenoiser {
                 global_engine_worker_pool().parallel_for_chunks(
                     h,
                     8,
-                    |y0: usize, y1: usize, _: usize| {
-                        let offset: usize = y0 * w;
-                        let slice_len: usize = (y1 - y0) * w;
-                        let (c_ptr, v_ptr): (*mut Vec3, *mut f32) = row_view.ptrs();
-                        // SAFETY: Workers receive strictly disjoint row spans `[y0..y1)` within `len`.
-                        let (dst_c, dst_v): (&mut [Vec3], &mut [f32]) = unsafe {
+                    |row_start: usize, row_end: usize, _: usize| {
+                        let offset: usize = row_start * w;
+                        let slice_len: usize = (row_end - row_start) * w;
+                        let (color_ptr, var_ptr): (*mut Vec3, *mut f32) = row_view.ptrs();
+                        // SAFETY: Workers receive strictly disjoint row spans `[row_start..row_end)` within `len`.
+                        let (dst_color, dst_var): (&mut [Vec3], &mut [f32]) = unsafe {
                             (
-                                from_raw_parts_mut(c_ptr.add(offset), slice_len),
-                                from_raw_parts_mut(v_ptr.add(offset), slice_len),
+                                from_raw_parts_mut(color_ptr.add(offset), slice_len),
+                                from_raw_parts_mut(var_ptr.add(offset), slice_len),
                             )
                         };
                         eval_atrous_row_band(
                             cfg,
                             gbuffer,
-                            (src_color, src_var),
+                            (src_color, src_var, src_luma, grad_slice),
                             step,
-                            (y0, y1),
-                            (dst_c, dst_v),
+                            (row_start, row_end),
+                            (dst_color, dst_var),
                         );
                     },
                 );
@@ -508,7 +539,7 @@ impl SvgfDenoiser {
                 eval_atrous_row_band(
                     cfg,
                     gbuffer,
-                    (src_color, src_var),
+                    (src_color, src_var, src_luma, grad_slice),
                     step,
                     (0, h),
                     (&mut pong_color[..len], &mut pong_variance[..len]),
@@ -519,7 +550,7 @@ impl SvgfDenoiser {
                 eval_atrous_row_band(
                     cfg,
                     gbuffer,
-                    (src_color, src_var),
+                    (src_color, src_var, src_luma, grad_slice),
                     step,
                     (0, h),
                     (&mut pong_color[..len], &mut pong_variance[..len]),

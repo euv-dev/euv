@@ -348,7 +348,7 @@ impl App {
             last_frame_damage: DamageRegion::default(),
             display_refresh_rate_hz: native_hz,
             was_animating: false,
-            system_event_normalizer: SystemEventNormalizer::new(),
+            system_event_normalizer: SystemEventNormalizer::default(),
             telemetry_enabled: false,
             last_frame_telemetry: FrameTelemetry::default(),
             pending_full_redraw_reason: FullRedrawReason::FirstFrame,
@@ -365,7 +365,7 @@ impl App {
             background_frozen: false,
             resume_zero_dt_pending: false,
             background_frozen_scopes: Vec::new(),
-            gesture_arena: GestureArena::new(),
+            gesture_arena: GestureArena::default(),
             last_immersive_fullscreen: init_fs,
             last_pointer_device: PointerDevice::Mouse,
             last_touch_event_ns: 0,
@@ -383,9 +383,9 @@ impl App {
             input_resample_head: 0,
             input_resample_len: 0,
             last_scroll_ts_ns: 0,
-            last_dirty_rect_set: DirtyRectSet::new(),
+            last_dirty_rect_set: DirtyRectSet::default(),
             last_dirty_strategy: DirtyRectStrategy::Empty,
-            retained_layers: RetainedLayerRegistry::new(),
+            retained_layers: RetainedLayerRegistry::default(),
             frame_budget_stabilizer: Box::new(FrameBudgetStabilizer::default()),
         })
     }
@@ -888,9 +888,7 @@ impl App {
             .get_context()
             .get_display_refresh_rate()
             .set_if_changed(clamped);
-        if self.get_fps_accum_frames() == 0
-            && (!self.get_is_idle_frame() || self.get_last_rendered_revision() == 0)
-        {
+        if self.get_fps_accum_frames() == 0 && self.get_last_rendered_revision() == 0 {
             let idle_fps: f32 = match self.fps_limit() {
                 Some(cap) => (cap as f32).min(clamped),
                 None => clamped,
@@ -912,9 +910,7 @@ impl App {
         let rounded: f32 = (measured_hz.max(MIN_REFRESH_RATE_HZ) * 10.0).round() * 0.1;
         if (rounded - self.get_display_refresh_rate_hz()).abs() >= 1.5 {
             self.update_display_refresh_rate_hz(rounded);
-        } else if self.get_fps_accum_frames() == 0
-            && (!self.get_is_idle_frame() || self.get_last_rendered_revision() == 0)
-        {
+        } else if self.get_fps_accum_frames() == 0 && self.get_last_rendered_revision() == 0 {
             let effective: f32 = match self.fps_limit() {
                 Some(cap) => (cap as f32).min(rounded),
                 None => rounded,
@@ -1652,11 +1648,13 @@ impl App {
     /// - `bool` - `true` when `transition_to_idle_if_settled` should be invoked immediately without waiting longer.
     #[must_use]
     pub fn has_idle_settle_elapsed(&self) -> bool {
-        if !self.get_running()
-            || self.get_background_frozen()
-            || self.get_is_idle_frame()
-            || self.has_pending_work()
-        {
+        if !self.get_running() || self.get_background_frozen() {
+            return false;
+        }
+        if self.get_context().next_timeout_delay_ms() == Some(0) {
+            return true;
+        }
+        if self.get_is_idle_frame() || self.has_pending_work() {
             return false;
         }
         self.idle_settle_elapsed_ms() >= IDLE_SETTLE_MS
@@ -1673,18 +1671,30 @@ impl App {
     /// - `Option<u64>` - Delay in milliseconds (`1..=350`) for a single low-power settle timer, or `None`.
     #[must_use]
     pub fn idle_settle_delay_ms(&self) -> Option<u64> {
-        if !self.get_running()
-            || self.get_background_frozen()
-            || self.get_is_idle_frame()
-            || self.has_pending_work()
-        {
+        if !self.get_running() || self.get_background_frozen() || self.has_pending_work() {
             return None;
         }
-        let elapsed_ms: u64 = self.idle_settle_elapsed_ms();
-        Some(IDLE_SETTLE_MS.saturating_sub(elapsed_ms).max(1))
+        let settle_delay: Option<u64> = if self.get_is_idle_frame() {
+            None
+        } else {
+            let elapsed_ms: u64 = self.idle_settle_elapsed_ms();
+            Some(IDLE_SETTLE_MS.saturating_sub(elapsed_ms).max(1))
+        };
+        let timer_delay: Option<u64> = self
+            .get_context()
+            .next_timeout_delay_ms()
+            .map(|rem_ms: u64| rem_ms.max(1));
+        match (settle_delay, timer_delay) {
+            (Some(settle_ms), Some(timer_ms)) => Some(settle_ms.min(timer_ms)),
+            (Some(settle_ms), None) => Some(settle_ms),
+            (None, Some(timer_ms)) => Some(timer_ms),
+            (None, None) => None,
+        }
     }
 
     /// Transitions a static scene from active FPS telemetry into `Idle` and flushes reactive badges so the host can paint one clean `Idle` frame before parking at zero CPU.
+    ///
+    /// Also drains any due `Context` one-shot timeouts scheduled during idle sleep so UI feedback timers (such as copy-button auto-reset) run cleanly without busy-spinning.
     ///
     /// # Arguments
     ///
@@ -1692,13 +1702,22 @@ impl App {
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when reactive idle/FPS signals dirtied the scene and require one final `Idle` badge paint frame.
+    /// - `bool` - `true` when reactive idle/FPS signals or expired timeouts dirtied the scene and require a paint frame.
     pub fn transition_to_idle_if_settled(&mut self) -> bool {
-        if !self.get_running()
-            || self.get_background_frozen()
-            || self.get_is_idle_frame()
-            || self.has_pending_work()
-        {
+        if !self.get_running() || self.get_background_frozen() {
+            return false;
+        }
+        let timers_fired: usize = self.get_context().drain_due_timeouts();
+        if timers_fired > 0 {
+            self.flush_reactive_and_scene_updates();
+            self.set_is_idle_frame(false);
+            self.set_idle_secs_since_present(0.0);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.set_last_active_present_at(Some(Instant::now()));
+            notify_frame_needed();
+            return true;
+        }
+        if self.get_is_idle_frame() || self.has_pending_work() {
             return false;
         }
         self.set_idle_secs_since_present(IDLE_SETTLE_SECS);
@@ -1958,7 +1977,7 @@ impl App {
         let needs_reentry: bool = was_terminated || was_stopped;
         if is_reentry_event && (needs_reentry || was_frozen) {
             if was_terminated {
-                let mut revived: SystemEventNormalizer = SystemEventNormalizer::new();
+                let mut revived: SystemEventNormalizer = SystemEventNormalizer::default();
                 let _: Vec<SystemEvent> = revived.normalize(SystemEvent::Background);
                 self.set_system_event_normalizer(revived);
             }
@@ -2058,33 +2077,44 @@ impl App {
                 }
                 SystemEvent::SafeAreaChanged(raw_insets) => {
                     let insets: SafeAreaInsets = Self::sanitize_safe_area(*raw_insets);
-                    self.get_mut_window_state().set_safe_area(insets);
-                    let _: bool = self.get_context().get_safe_area().set_if_changed(insets);
-                    let scene: SceneHandle = self.get_scene().clone();
-                    scene.with_write(
-                        |tree: &mut SceneTree| {
-                            let root: NodeId = tree.get_root();
-                            let layout_bits: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(root, layout_bits | DIRTY_PAINT);
-                        },
-                        (),
-                    );
-                    self.set_pending_full_damage(FullRedrawReason::Forced);
+                    let previous_insets: SafeAreaInsets = self.get_window_state().get_safe_area();
+                    let signal_changed: bool =
+                        self.get_context().get_safe_area().set_if_changed(insets);
+                    if insets != previous_insets || signal_changed {
+                        self.get_mut_window_state().set_safe_area(insets);
+                        let scene: SceneHandle = self.get_scene().clone();
+                        scene.with_write(
+                            |tree: &mut SceneTree| {
+                                let root: NodeId = tree.get_root();
+                                let layout_bits: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree.mark_dirty(root, layout_bits | DIRTY_PAINT);
+                            },
+                            (),
+                        );
+                        self.set_pending_full_damage(FullRedrawReason::Forced);
+                    }
                 }
                 SystemEvent::OrientationChanged(orient) => {
                     let _: bool = self.get_context().get_orientation().set_if_changed(*orient);
                 }
                 SystemEvent::ThemeChanged(mode) => {
-                    self.get_mut_window_state().set_system_theme(*mode);
-                    let _: bool = self.get_context().get_theme_mode().set_if_changed(*mode);
-                    let dpr: f32 = self.get_window_state().get_scale_factor();
-                    let cur_ctx: PrewarmContextKey =
-                        self.get_route_prewarmer().get_active_context();
-                    let mut next_ctx: PrewarmContextKey =
-                        PrewarmContextKey::from_context(cur_ctx.get_resource_version(), *mode, dpr);
-                    next_ctx.set_locale_hash(cur_ctx.get_locale_hash());
-                    let _: usize = self.get_mut_route_prewarmer().invalidate_context(next_ctx);
-                    self.set_pending_full_damage(FullRedrawReason::Forced);
+                    let previous_theme: ThemeMode = self.get_window_state().get_system_theme();
+                    let signal_changed: bool =
+                        self.get_context().get_theme_mode().set_if_changed(*mode);
+                    if *mode != previous_theme || signal_changed {
+                        self.get_mut_window_state().set_system_theme(*mode);
+                        let dpr: f32 = self.get_window_state().get_scale_factor();
+                        let cur_ctx: PrewarmContextKey =
+                            self.get_route_prewarmer().get_active_context();
+                        let mut next_ctx: PrewarmContextKey = PrewarmContextKey::from_context(
+                            cur_ctx.get_resource_version(),
+                            *mode,
+                            dpr,
+                        );
+                        next_ctx.set_locale_hash(cur_ctx.get_locale_hash());
+                        let _: usize = self.get_mut_route_prewarmer().invalidate_context(next_ctx);
+                        self.set_pending_full_damage(FullRedrawReason::Forced);
+                    }
                 }
                 SystemEvent::LocaleChanged(locale) => {
                     let _: bool = self
@@ -2858,10 +2888,26 @@ impl App {
         }
         if self.get_idle_badge_paint_pending() {
             let cancels_idle_badge: bool = match &event {
-                WindowEvent::Resized(..)
-                | WindowEvent::SafeAreaChanged(..)
-                | WindowEvent::ThemeChanged(..)
-                | WindowEvent::PointerDown(..)
+                WindowEvent::Resized(_, next_width, next_height, next_scale) => {
+                    let current_window: WindowState = self.get_window_state();
+                    let safe_scale: f32 = next_scale.max(0.5);
+                    (current_window.get_logical_width() - ((*next_width).max(1) as f32)).abs()
+                        > 1e-3
+                        || (current_window.get_logical_height() - ((*next_height).max(1) as f32))
+                            .abs()
+                            > 1e-3
+                        || (current_window.get_scale_factor() - safe_scale).abs() > 0.001
+                }
+                WindowEvent::SafeAreaChanged(_, raw_insets) => {
+                    let sanitized_insets: SafeAreaInsets = Self::sanitize_safe_area(*raw_insets);
+                    sanitized_insets != self.get_window_state().get_safe_area()
+                        || sanitized_insets != self.get_context().get_safe_area().get_untracked()
+                }
+                WindowEvent::ThemeChanged(_, next_mode) => {
+                    *next_mode != self.get_window_state().get_system_theme()
+                        || *next_mode != self.get_context().get_theme_mode().get_untracked()
+                }
+                WindowEvent::PointerDown(..)
                 | WindowEvent::PointerUp(..)
                 | WindowEvent::Scroll(..)
                 | WindowEvent::KeyDown(..)
@@ -2870,15 +2916,44 @@ impl App {
                 | WindowEvent::Ime(..)
                 | WindowEvent::RedrawRequested(_)
                 | WindowEvent::DeepLink(_) => true,
-                WindowEvent::System(sys_ev) => !matches!(
-                    sys_ev,
+                WindowEvent::System(sys_ev) => match sys_ev {
                     SystemEvent::DeviceMotion(_)
-                        | SystemEvent::FocusChanged(_)
-                        | SystemEvent::NetworkStatusChanged(_)
-                        | SystemEvent::LowPowerModeChanged(_)
-                        | SystemEvent::ClipboardChanged
-                        | SystemEvent::MemoryWarning(_)
-                ),
+                    | SystemEvent::FocusChanged(_)
+                    | SystemEvent::NetworkStatusChanged(_)
+                    | SystemEvent::LowPowerModeChanged(_)
+                    | SystemEvent::ClipboardChanged
+                    | SystemEvent::MemoryWarning(_) => false,
+                    SystemEvent::SafeAreaChanged(raw_insets) => {
+                        let sanitized_insets: SafeAreaInsets =
+                            Self::sanitize_safe_area(*raw_insets);
+                        sanitized_insets != self.get_window_state().get_safe_area()
+                            || sanitized_insets
+                                != self.get_context().get_safe_area().get_untracked()
+                    }
+                    SystemEvent::ThemeChanged(next_mode) => {
+                        *next_mode != self.get_window_state().get_system_theme()
+                            || *next_mode != self.get_context().get_theme_mode().get_untracked()
+                    }
+                    SystemEvent::KeyboardVisibilityChanged { visible, height } => {
+                        let safe_height: f32 = if *visible && height.is_finite() && *height > 0.0 {
+                            *height
+                        } else {
+                            0.0
+                        };
+                        let effective_visible: bool = *visible && safe_height > 0.0;
+                        effective_visible
+                            != self.get_context().get_keyboard_visible().get_untracked()
+                            || (safe_height
+                                - self.get_context().get_keyboard_height().get_untracked())
+                            .abs()
+                                > 0.25
+                    }
+                    SystemEvent::LocaleChanged(next_locale) => {
+                        next_locale.as_str()
+                            != self.get_context().get_locale().get_untracked().as_str()
+                    }
+                    _ => true,
+                },
                 WindowEvent::Focused(..)
                 | WindowEvent::CloseRequested(_)
                 | WindowEvent::PointerMove(..)
@@ -2891,6 +2966,7 @@ impl App {
         }
         match event {
             WindowEvent::Resized(wid, width, height, scale) => {
+                let previous_window: WindowState = self.get_window_state();
                 let safe_scale: f32 = scale.max(0.5);
                 let exact_plat: Option<(u32, u32)> = {
                     let Self { platform, .. } = self;
@@ -2914,71 +2990,107 @@ impl App {
                 if let Some((pw, ph)) = exact_plat {
                     self.set_exact_physical_viewport(pw, ph, safe_scale);
                 } else {
-                    let prev_scale: f32 = self.get_window_state().get_scale_factor();
-                    let dpi_changed: bool = (prev_scale - safe_scale).abs() > 0.001;
-                    self.get_mut_window_state()
-                        .set_logical_width(width.max(1) as f32);
-                    self.get_mut_window_state()
-                        .set_logical_height(height.max(1) as f32);
-                    self.get_mut_window_state().set_scale_factor(safe_scale);
-                    self.get_mut_window_state()
-                        .set_physical_width(((width.max(1) as f32) * safe_scale).round() as u32);
-                    self.get_mut_window_state()
-                        .set_physical_height(((height.max(1) as f32) * safe_scale).round() as u32);
-                    let breakpoint_tier: Breakpoint = self.get_window_state().breakpoint();
-                    let next_size: Size = self.get_window_state().logical_size();
-                    batch(|| {
-                        let _: bool = self
-                            .get_context()
-                            .get_breakpoint()
-                            .set_if_changed(breakpoint_tier);
-                        let _: bool = self
-                            .get_context()
-                            .get_viewport_size()
-                            .set_if_changed(next_size);
-                    });
-                    self.flush_reactive_and_scene_updates();
-                    let scene: SceneHandle = self.get_scene().clone();
-                    scene.with_write(
-                        |tree: &mut SceneTree| {
-                            let root: NodeId = tree.get_root();
-                            let layout_bits: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(root, layout_bits | DIRTY_PAINT);
-                        },
-                        (),
-                    );
-                    self.set_pending_full_damage(if dpi_changed {
-                        FullRedrawReason::DpiChange
-                    } else {
-                        FullRedrawReason::Resize
+                    let next_logical_width: f32 = width.max(1) as f32;
+                    let next_logical_height: f32 = height.max(1) as f32;
+                    let next_physical_width: u32 =
+                        (next_logical_width * safe_scale).round().max(1.0) as u32;
+                    let next_physical_height: u32 =
+                        (next_logical_height * safe_scale).round().max(1.0) as u32;
+                    let dimensions_changed: bool = previous_window.get_physical_width()
+                        != next_physical_width
+                        || previous_window.get_physical_height() != next_physical_height
+                        || previous_window.get_scale_factor().to_bits() != safe_scale.to_bits()
+                        || (previous_window.get_logical_width() - next_logical_width).abs() > 1e-3
+                        || (previous_window.get_logical_height() - next_logical_height).abs()
+                            > 1e-3;
+                    if dimensions_changed {
+                        let prev_scale: f32 = previous_window.get_scale_factor();
+                        let dpi_changed: bool = (prev_scale - safe_scale).abs() > 0.001;
+                        self.get_mut_window_state()
+                            .set_logical_width(next_logical_width);
+                        self.get_mut_window_state()
+                            .set_logical_height(next_logical_height);
+                        self.get_mut_window_state().set_scale_factor(safe_scale);
+                        self.get_mut_window_state()
+                            .set_physical_width(next_physical_width);
+                        self.get_mut_window_state()
+                            .set_physical_height(next_physical_height);
+                        let breakpoint_tier: Breakpoint = self.get_window_state().breakpoint();
+                        let next_size: Size = self.get_window_state().logical_size();
+                        batch(|| {
+                            let _: bool = self
+                                .get_context()
+                                .get_breakpoint()
+                                .set_if_changed(breakpoint_tier);
+                            let _: bool = self
+                                .get_context()
+                                .get_viewport_size()
+                                .set_if_changed(next_size);
+                        });
+                        self.flush_reactive_and_scene_updates();
+                        let scene: SceneHandle = self.get_scene().clone();
+                        scene.with_write(
+                            |tree: &mut SceneTree| {
+                                let root: NodeId = tree.get_root();
+                                let layout_bits: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree.mark_dirty(root, layout_bits | DIRTY_PAINT);
+                            },
+                            (),
+                        );
+                        self.set_pending_full_damage(if dpi_changed {
+                            FullRedrawReason::DpiChange
+                        } else {
+                            FullRedrawReason::Resize
+                        });
+                        notify_frame_needed();
+                    }
+                }
+                let updated_window: WindowState = self.get_window_state();
+                let viewport_changed: bool = previous_window.get_physical_width()
+                    != updated_window.get_physical_width()
+                    || previous_window.get_physical_height()
+                        != updated_window.get_physical_height()
+                    || previous_window.get_scale_factor().to_bits()
+                        != updated_window.get_scale_factor().to_bits()
+                    || (previous_window.get_logical_width() - updated_window.get_logical_width())
+                        .abs()
+                        > 1e-3
+                    || (previous_window.get_logical_height() - updated_window.get_logical_height())
+                        .abs()
+                        > 1e-3;
+                if viewport_changed {
+                    let plat_safe: Option<SafeAreaInsets> = {
+                        let Self { platform, .. } = self;
+                        platform
+                            .window_state(wid)
+                            .map(|active_style: WindowState| active_style.get_safe_area())
+                    };
+                    if let Some(insets) = plat_safe {
+                        let sanitized: SafeAreaInsets = Self::sanitize_safe_area(insets);
+                        if sanitized != self.get_window_state().get_safe_area() {
+                            self.dispatch_system_event(SystemEvent::SafeAreaChanged(sanitized));
+                        }
+                    }
+                    let ws: WindowState = self.get_window_state();
+                    self.dispatch_system_event(SystemEvent::Resize {
+                        width: ws.get_logical_width(),
+                        height: ws.get_logical_height(),
+                        scale_factor: ws.get_scale_factor(),
                     });
                     notify_frame_needed();
                 }
-                let plat_safe: Option<SafeAreaInsets> = {
-                    let Self { platform, .. } = self;
-                    platform
-                        .window_state(wid)
-                        .map(|active_style: WindowState| active_style.get_safe_area())
-                };
-                if let Some(insets) = plat_safe {
-                    let sanitized: SafeAreaInsets = Self::sanitize_safe_area(insets);
-                    if sanitized != self.get_window_state().get_safe_area() {
-                        self.dispatch_system_event(SystemEvent::SafeAreaChanged(sanitized));
-                    }
-                }
-                let ws: WindowState = self.get_window_state();
-                self.dispatch_system_event(SystemEvent::Resize {
-                    width: ws.get_logical_width(),
-                    height: ws.get_logical_height(),
-                    scale_factor: ws.get_scale_factor(),
-                });
-                notify_frame_needed();
             }
             WindowEvent::SafeAreaChanged(_, insets) => {
-                self.dispatch_system_event(SystemEvent::SafeAreaChanged(insets));
-                self.flush_reactive_and_scene_updates();
-                self.set_pending_full_damage(FullRedrawReason::Resize);
-                notify_frame_needed();
+                let sanitized_insets: SafeAreaInsets = Self::sanitize_safe_area(insets);
+                let current_insets: SafeAreaInsets = self.get_window_state().get_safe_area();
+                let signal_insets: SafeAreaInsets =
+                    self.get_context().get_safe_area().get_untracked();
+                if sanitized_insets != current_insets || sanitized_insets != signal_insets {
+                    self.dispatch_system_event(SystemEvent::SafeAreaChanged(sanitized_insets));
+                    self.flush_reactive_and_scene_updates();
+                    self.set_pending_full_damage(FullRedrawReason::Resize);
+                    notify_frame_needed();
+                }
             }
             WindowEvent::ThemeChanged(_, mode) => {
                 self.dispatch_system_event(SystemEvent::ThemeChanged(mode));
@@ -3376,6 +3488,7 @@ impl App {
         }
         self.get_context()
             .advance_clock_ms(((step_dt.max(0.0)) * 1000.0).round() as u64);
+        let _: usize = self.get_context().drain_due_timeouts();
         if self.get_context().get_exit_requested().get_untracked() && self.get_running() {
             let wid: WindowId = self.get_window_state().get_id();
             self.queue_window_command(WindowCommand::Close(wid));
@@ -3978,7 +4091,7 @@ impl App {
                 Ok((
                     FrameStats::default(),
                     false,
-                    DirtyRectSet::new(),
+                    DirtyRectSet::default(),
                     DirtyRectStrategy::Empty,
                 )),
             )?

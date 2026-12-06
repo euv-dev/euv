@@ -1507,6 +1507,36 @@ impl Mesh3D {
                 );
             }
         }
+        for rib_offset in [-0.22_f32, 0.0, 0.22_f32] {
+            for face_sign in [-1.0_f32, 1.0_f32] {
+                Self::push_box_part(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    Vec3::new(rib_offset, 0.369, face_sign * 0.424),
+                    Vec3::new(0.032, 0.326, 0.044),
+                    slot_stone,
+                );
+                Self::push_box_part(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    Vec3::new(face_sign * 0.424, 0.369, rib_offset),
+                    Vec3::new(0.044, 0.326, 0.032),
+                    slot_stone,
+                );
+            }
+        }
+        for canopy_sign in [-1.0_f32, 1.0_f32] {
+            Self::push_box_part(
+                &mut vertices,
+                &mut indices,
+                &mut tri_materials,
+                Vec3::new(0.0, 0.115, canopy_sign * 0.478),
+                Vec3::new(0.420, 0.024, 0.044),
+                slot_metal,
+            );
+        }
         let mut mesh: Self = Self::from_parts(name.to_string(), vertices, indices, material);
         mesh.set_sub_materials(sub_materials);
         mesh.set_tri_materials(tri_materials);
@@ -2082,175 +2112,425 @@ impl Mesh3D {
     /// - `Self` - Multi-material palm tree mesh (`slot 0` warm bark trunk, `slot 1` emerald tropical fronds).
     #[must_use]
     pub fn palm_tree(name: &str) -> Self {
-        let bark_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x4E392B), 0.88);
-        let frond_top_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x227848), 0.05, 0.56, 0.08);
-        let frond_under_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x134A2D), 0.04, 0.68, 0.05);
-        let sub_materials: Vec<PbrMaterial> = vec![frond_top_mat, frond_under_mat];
-        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(520);
-        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(260);
-        let mut tri_materials: Vec<u16> = Vec::with_capacity(260);
-        let ring_specs: [(f32, f32, f32, f32); 5] = [
-            (0.0, 0.0, 0.0, 0.30),
-            (1.9, 0.14, 0.05, 0.25),
-            (3.9, 0.32, 0.08, 0.21),
-            (5.8, 0.44, 0.06, 0.17),
-            (7.5, 0.48, 0.02, 0.14),
-        ];
-        let trunk_step: f32 = (2.0 * PI) / (MESH_PALM_TRUNK_SEGMENTS as f32);
-        for seg_idx in 0..4usize {
-            let (y0, ox0, oz0, r0): (f32, f32, f32, f32) = ring_specs[seg_idx];
-            let (y1, ox1, oz1, r1): (f32, f32, f32, f32) = ring_specs[seg_idx + 1];
-            for side_idx in 0..MESH_PALM_TRUNK_SEGMENTS {
-                let a0: f32 = (side_idx as f32) * trunk_step;
-                let a1: f32 = ((side_idx + 1) as f32) * trunk_step;
-                let (s0, c0): (f32, f32) = a0.sin_cos();
-                let (s1, c1): (f32, f32) = a1.sin_cos();
-                let p0: Vec3 = Vec3::new(ox0 + c0 * r0, y0, oz0 + s0 * r0);
-                let p1: Vec3 = Vec3::new(ox0 + c1 * r0, y0, oz0 + s1 * r0);
-                let p2: Vec3 = Vec3::new(ox1 + c1 * r1, y1, oz1 + s1 * r1);
-                let p3: Vec3 = Vec3::new(ox1 + c0 * r1, y1, oz1 + s0 * r1);
-                Self::push_flat_quad(
+        let bark_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x5B4333), 0.88);
+        let frond_top_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x237B47), 0.05, 0.56, 0.08)
+            .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
+        let frond_under_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x164E2E), 0.04, 0.68, 0.05)
+            .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
+        let crownshaft_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x3D6E3B), 0.72);
+        let coconut_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x5A3A1E), 0.78);
+        let sub_materials: Vec<PbrMaterial> =
+            vec![frond_top_mat, frond_under_mat, crownshaft_mat, coconut_mat];
+        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(2200);
+        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(2800);
+        let mut tri_materials: Vec<u16> = Vec::with_capacity(2800);
+        let trunk_rings: usize = 18;
+        let trunk_segs: usize = MESH_PALM_TRUNK_SEGMENTS;
+        let trunk_step: f32 = (2.0 * PI) / (trunk_segs as f32);
+        let trunk_base: usize = vertices.len();
+        let trunk_tri_start: usize = indices.len();
+        for ring in 0..=trunk_rings {
+            let ratio: f32 = (ring as f32) / (trunk_rings as f32);
+            let elev: f32 = ratio * 7.55;
+            let curve_east: f32 = 0.56 * (ratio * PI * 0.62).sin();
+            let curve_north: f32 = 0.14 * (ratio * PI * 0.85).sin();
+            let root_flare: f32 = 0.22 * (-ratio * 11.0).exp();
+            let ring_ridge: f32 = if ring > 0 && ring < trunk_rings {
+                ((ring as f32) * PI).sin().abs() * 0.018 + if ring % 2 == 1 { 0.016 } else { 0.0 }
+            } else {
+                0.0
+            };
+            let radius: f32 = (0.28 - 0.13 * ratio + root_flare + ring_ridge).max(0.11);
+            for side_idx in 0..trunk_segs {
+                let angle: f32 = (side_idx as f32) * trunk_step;
+                let (sin_ang, cos_ang): (f32, f32) = angle.sin_cos();
+                let flute: f32 = if ratio < 0.16 {
+                    1.0 + 0.08 * (angle * 5.0).cos() * (1.0 - ratio / 0.16)
+                } else {
+                    1.0
+                };
+                let radius_eff: f32 = radius * flute;
+                let pos: Vec3 = Vec3::new(
+                    curve_east + cos_ang * radius_eff,
+                    elev,
+                    curve_north + sin_ang * radius_eff,
+                );
+                vertices.push(Vertex3D::new(pos, Vec3::new(cos_ang, 0.0, sin_ang)));
+            }
+        }
+        for ring in 0..trunk_rings {
+            let ring_curr: u32 = (trunk_base + ring * trunk_segs) as u32;
+            let ring_next: u32 = (trunk_base + (ring + 1) * trunk_segs) as u32;
+            let mat_slot: u16 = if ring >= trunk_rings - 2 { 3 } else { 0 };
+            for side_idx in 0..trunk_segs {
+                let next: usize = (side_idx + 1) % trunk_segs;
+                let corner_bl: u32 = ring_curr + (side_idx as u32);
+                let corner_br: u32 = ring_curr + (next as u32);
+                let corner_tl: u32 = ring_next + (side_idx as u32);
+                let corner_tr: u32 = ring_next + (next as u32);
+                indices.push([corner_bl, corner_tl, corner_br]);
+                indices.push([corner_br, corner_tl, corner_tr]);
+                tri_materials.push(mat_slot);
+                tri_materials.push(mat_slot);
+            }
+        }
+        let trunk_count: usize = vertices.len() - trunk_base;
+        let mut trunk_nrm: Vec<Vec3> = vec![Vec3::zero(); trunk_count];
+        for tri in indices[trunk_tri_start..].iter() {
+            let idx_first: usize = (tri[0] as usize) - trunk_base;
+            let idx_second: usize = (tri[1] as usize) - trunk_base;
+            let idx_third: usize = (tri[2] as usize) - trunk_base;
+            let pt_first: Vec3 = vertices[tri[0] as usize].get_position();
+            let pt_second: Vec3 = vertices[tri[1] as usize].get_position();
+            let pt_third: Vec3 = vertices[tri[2] as usize].get_position();
+            let face_nrm: Vec3 = pt_second.sub(pt_first).cross(pt_third.sub(pt_first));
+            trunk_nrm[idx_first] = trunk_nrm[idx_first].add(face_nrm);
+            trunk_nrm[idx_second] = trunk_nrm[idx_second].add(face_nrm);
+            trunk_nrm[idx_third] = trunk_nrm[idx_third].add(face_nrm);
+        }
+        for (off, acc) in trunk_nrm.into_iter().enumerate() {
+            let len_sq: f32 = acc.dot(acc);
+            let nrm: Vec3 = if len_sq > 1.0e-10 {
+                acc.scale(1.0 / len_sq.sqrt())
+            } else {
+                Vec3::new(0.0, 1.0, 0.0)
+            };
+            vertices[trunk_base + off].set_normal(nrm);
+        }
+        let crown: Vec3 = Vec3::new(0.56 * (PI * 0.62).sin(), 7.45, 0.14 * (PI * 0.85).sin());
+        for nut_idx in 0..5usize {
+            let ang: f32 = (nut_idx as f32) * (2.0 * PI) / 5.0 + 0.3;
+            let (sin_nut, cos_nut): (f32, f32) = ang.sin_cos();
+            let nut_center: Vec3 = crown.add(Vec3::new(
+                cos_nut * 0.24,
+                -0.22 - (nut_idx % 2) as f32 * 0.08,
+                sin_nut * 0.24,
+            ));
+            let nut_rad: f32 = 0.13;
+            let top: Vec3 = nut_center.add(Vec3::new(0.0, nut_rad * 1.15, 0.0));
+            let bot: Vec3 = nut_center.add(Vec3::new(0.0, -nut_rad * 1.15, 0.0));
+            let nut_segs: usize = 6;
+            for seg_idx in 0..nut_segs {
+                let ang_curr: f32 = (seg_idx as f32) * (2.0 * PI) / (nut_segs as f32);
+                let ang_next: f32 = ((seg_idx + 1) as f32) * (2.0 * PI) / (nut_segs as f32);
+                let pt_curr: Vec3 = nut_center.add(Vec3::new(
+                    ang_curr.cos() * nut_rad,
+                    0.0,
+                    ang_curr.sin() * nut_rad,
+                ));
+                let pt_next: Vec3 = nut_center.add(Vec3::new(
+                    ang_next.cos() * nut_rad,
+                    0.0,
+                    ang_next.sin() * nut_rad,
+                ));
+                Self::push_flat_tri(
                     &mut vertices,
                     &mut indices,
                     &mut tri_materials,
-                    [p0, p1, p2, p3],
-                    0,
+                    (top, pt_next, pt_curr),
+                    4,
+                );
+                Self::push_flat_tri(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    (bot, pt_curr, pt_next),
+                    4,
                 );
             }
         }
-        let crown: Vec3 = Vec3::new(0.48, 7.45, 0.02);
-        let frond_step: f32 = (2.0 * PI) / (MESH_PALM_FROND_COUNT as f32);
         for tier_idx in 0..2usize {
             let tier_count: usize = if tier_idx == 0 {
                 MESH_PALM_FROND_COUNT
             } else {
                 5
             };
-            let tier_step: f32 = if tier_idx == 0 {
-                frond_step
-            } else {
-                (2.0 * PI) / 5.0
-            };
-            let tier_yaw_off: f32 = if tier_idx == 0 { 0.25 } else { 0.62 };
-            let tier_origin: Vec3 = crown.add(Vec3::new(0.0, (tier_idx as f32) * 0.22, 0.0));
+            let tier_step: f32 = (2.0 * PI) / (tier_count as f32);
+            let tier_yaw_off: f32 = if tier_idx == 0 { 0.18 } else { 0.56 };
+            let tier_origin: Vec3 = crown.add(Vec3::new(0.0, (tier_idx as f32) * 0.24, 0.0));
             for frond_idx in 0..tier_count {
                 let yaw: f32 = (frond_idx as f32) * tier_step + tier_yaw_off;
-                let (sy, cy): (f32, f32) = yaw.sin_cos();
-                let dir: Vec3 = Vec3::new(cy, 0.0, sy);
-                let right: Vec3 = Vec3::new(-sy, 0.0, cy);
+                let (sin_yaw, cos_yaw): (f32, f32) = yaw.sin_cos();
+                let dir: Vec3 = Vec3::new(cos_yaw, 0.0, sin_yaw);
+                let right: Vec3 = Vec3::new(-sin_yaw, 0.0, cos_yaw);
                 let reach: f32 = if tier_idx == 0 {
-                    if frond_idx % 2 == 0 { 2.85 } else { 2.45 }
+                    2.65 + ((frond_idx % 3) as f32) * 0.22
                 } else {
-                    1.85
+                    1.95 + ((frond_idx % 2) as f32) * 0.20
                 };
-                let lift: f32 = if tier_idx == 0 { 0.48 } else { 0.92 };
-                let drop_tip: f32 = if tier_idx == 0 { -1.18 } else { -0.18 };
-                let p_mid: Vec3 = tier_origin
-                    .add(dir.scale(reach * 0.44))
-                    .add(Vec3::new(0.0, lift, 0.0));
-                let p_arch: Vec3 = tier_origin.add(dir.scale(reach * 0.78)).add(Vec3::new(
+                let arch_lift: f32 = if tier_idx == 0 { 0.68 } else { 1.18 };
+                let tip_drop: f32 = if tier_idx == 0 { -1.32 } else { -0.28 };
+                let spine_steps: usize = 8;
+                for step_idx in 0..spine_steps {
+                    let ratio_curr: f32 = (step_idx as f32) / (spine_steps as f32);
+                    let ratio_next: f32 = ((step_idx + 1) as f32) / (spine_steps as f32);
+                    let elev_curr: f32 = arch_lift * (ratio_curr * PI * 0.85).sin()
+                        + tip_drop * ratio_curr * ratio_curr;
+                    let elev_next: f32 = arch_lift * (ratio_next * PI * 0.85).sin()
+                        + tip_drop * ratio_next * ratio_next;
+                    let pt_curr: Vec3 = tier_origin
+                        .add(dir.scale(reach * ratio_curr))
+                        .add(Vec3::new(0.0, elev_curr, 0.0));
+                    let pt_next: Vec3 = tier_origin
+                        .add(dir.scale(reach * ratio_next))
+                        .add(Vec3::new(0.0, elev_next, 0.0));
+                    let rib_width: f32 = (0.042 * (1.0 - ratio_curr * 0.72)).max(0.010);
+                    let rib_curr_left: Vec3 = pt_curr.sub(right.scale(rib_width));
+                    let rib_curr_right: Vec3 = pt_curr.add(right.scale(rib_width));
+                    let rib_next_left: Vec3 = pt_next.sub(right.scale(rib_width * 0.85));
+                    let rib_next_right: Vec3 = pt_next.add(right.scale(rib_width * 0.85));
+                    Self::push_flat_quad(
+                        &mut vertices,
+                        &mut indices,
+                        &mut tri_materials,
+                        [rib_curr_left, rib_curr_right, rib_next_right, rib_next_left],
+                        3,
+                    );
+                    if step_idx >= 1 {
+                        let ratio_mid: f32 = (ratio_curr + ratio_next) * 0.5;
+                        let elev_mid: f32 = arch_lift * (ratio_mid * PI * 0.85).sin()
+                            + tip_drop * ratio_mid * ratio_mid;
+                        let pt_mid: Vec3 = tier_origin
+                            .add(dir.scale(reach * ratio_mid))
+                            .add(Vec3::new(0.0, elev_mid, 0.0));
+                        let envelope: f32 = (ratio_mid * PI).sin().powf(0.75);
+                        let leaf_len: f32 = (if tier_idx == 0 { 0.72 } else { 0.54 }) * envelope;
+                        let leaf_width: f32 = 0.085 * (0.55 + 0.45 * envelope);
+                        let sweep_fwd: Vec3 = dir.scale(leaf_len * 0.42);
+                        let droop_elev: f32 = -leaf_len * (0.38 + 0.25 * ratio_mid);
+                        for side_sign in [-1.0_f32, 1.0_f32] {
+                            let lat: Vec3 = right.scale(side_sign * leaf_len);
+                            let base_curr: Vec3 = pt_curr.add(right.scale(side_sign * rib_width));
+                            let base_next: Vec3 =
+                                pt_next.add(right.scale(side_sign * rib_width * 0.85));
+                            let mid_bend: Vec3 = pt_mid
+                                .add(lat.scale(0.55))
+                                .add(sweep_fwd.scale(0.55))
+                                .add(Vec3::new(0.0, leaf_width * 0.45 + droop_elev * 0.28, 0.0));
+                            let tip: Vec3 = pt_mid
+                                .add(lat)
+                                .add(sweep_fwd)
+                                .add(Vec3::new(0.0, droop_elev, 0.0));
+                            if side_sign > 0.0 {
+                                Self::push_flat_tri(
+                                    &mut vertices,
+                                    &mut indices,
+                                    &mut tri_materials,
+                                    (base_curr, mid_bend, base_next),
+                                    1,
+                                );
+                                Self::push_flat_tri(
+                                    &mut vertices,
+                                    &mut indices,
+                                    &mut tri_materials,
+                                    (base_next, mid_bend, tip),
+                                    1,
+                                );
+                                Self::push_flat_tri(
+                                    &mut vertices,
+                                    &mut indices,
+                                    &mut tri_materials,
+                                    (base_curr, base_next, mid_bend),
+                                    2,
+                                );
+                                Self::push_flat_tri(
+                                    &mut vertices,
+                                    &mut indices,
+                                    &mut tri_materials,
+                                    (base_next, tip, mid_bend),
+                                    2,
+                                );
+                            } else {
+                                Self::push_flat_tri(
+                                    &mut vertices,
+                                    &mut indices,
+                                    &mut tri_materials,
+                                    (base_curr, base_next, mid_bend),
+                                    1,
+                                );
+                                Self::push_flat_tri(
+                                    &mut vertices,
+                                    &mut indices,
+                                    &mut tri_materials,
+                                    (base_next, tip, mid_bend),
+                                    1,
+                                );
+                                Self::push_flat_tri(
+                                    &mut vertices,
+                                    &mut indices,
+                                    &mut tri_materials,
+                                    (base_curr, mid_bend, base_next),
+                                    2,
+                                );
+                                Self::push_flat_tri(
+                                    &mut vertices,
+                                    &mut indices,
+                                    &mut tri_materials,
+                                    (base_next, mid_bend, tip),
+                                    2,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut mesh: Self = Self::from_parts(name.to_string(), vertices, indices, bark_mat);
+        mesh.set_sub_materials(sub_materials);
+        mesh.set_tri_materials(tri_materials);
+        mesh.set_is_closed(false);
+        mesh
+    }
+
+    /// Builds a clean sculpted distant `LOD1` coastal palm tree preserving the curved trunk and arched pinnate frond silhouette with ~10x fewer triangles for far-background rendering and static BVH acceleration.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Asset name.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Sculpted `LOD1` multi-material coastal palm mesh.
+    #[must_use]
+    pub fn palm_tree_lod1(name: &str) -> Self {
+        let bark_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x6B523E), 0.90);
+        let frond_sun_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x2F8546), 0.62);
+        let frond_shade_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x1E5E31), 0.68);
+        let crown_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x4D7838), 0.74);
+        let sub_materials: Vec<PbrMaterial> = vec![frond_sun_mat, frond_shade_mat, crown_mat];
+        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(280);
+        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(240);
+        let mut tri_materials: Vec<u16> = Vec::with_capacity(240);
+        let trunk_rings: [(f32, f32, f32, f32); 5] = [
+            (0.0, 0.0, 0.0, 0.34),
+            (1.6, 0.14, 0.04, 0.25),
+            (3.6, 0.34, 0.12, 0.21),
+            (5.4, 0.48, 0.18, 0.18),
+            (6.9, 0.50, 0.16, 0.16),
+        ];
+        let sides: usize = 6;
+        for seg_idx in 0..(trunk_rings.len() - 1) {
+            let (elev_lo, east_lo, north_lo, rad_lo): (f32, f32, f32, f32) = trunk_rings[seg_idx];
+            let (elev_hi, east_hi, north_hi, rad_hi): (f32, f32, f32, f32) =
+                trunk_rings[seg_idx + 1];
+            let mat_slot: u16 = if seg_idx + 2 >= trunk_rings.len() {
+                3
+            } else {
+                0
+            };
+            for side_idx in 0..sides {
+                let ang_curr: f32 = (side_idx as f32) * TAU / (sides as f32);
+                let ang_next: f32 = ((side_idx + 1) as f32) * TAU / (sides as f32);
+                let (sin_curr, cos_curr): (f32, f32) = ang_curr.sin_cos();
+                let (sin_next, cos_next): (f32, f32) = ang_next.sin_cos();
+                let pt_bl: Vec3 = Vec3::new(
+                    east_lo + cos_curr * rad_lo,
+                    elev_lo,
+                    north_lo + sin_curr * rad_lo,
+                );
+                let pt_br: Vec3 = Vec3::new(
+                    east_lo + cos_next * rad_lo,
+                    elev_lo,
+                    north_lo + sin_next * rad_lo,
+                );
+                let pt_tl: Vec3 = Vec3::new(
+                    east_hi + cos_curr * rad_hi,
+                    elev_hi,
+                    north_hi + sin_curr * rad_hi,
+                );
+                let pt_tr: Vec3 = Vec3::new(
+                    east_hi + cos_next * rad_hi,
+                    elev_hi,
+                    north_hi + sin_next * rad_hi,
+                );
+                Self::push_flat_quad(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    [pt_bl, pt_br, pt_tr, pt_tl],
+                    mat_slot,
+                );
+            }
+        }
+        let crown: Vec3 = Vec3::new(0.50, 6.85, 0.16);
+        let frond_count: usize = 10;
+        for frond_idx in 0..frond_count {
+            let is_upper: bool = frond_idx >= 6;
+            let yaw: f32 = (frond_idx as f32) * (TAU / (frond_count as f32))
+                + if is_upper { 0.3 } else { 0.0 };
+            let (sin_yaw, cos_yaw): (f32, f32) = yaw.sin_cos();
+            let dir: Vec3 = Vec3::new(cos_yaw, 0.0, sin_yaw);
+            let right: Vec3 = Vec3::new(-sin_yaw, 0.0, cos_yaw);
+            let reach: f32 = if is_upper { 2.0 } else { 2.75 };
+            let lift: f32 = if is_upper { 1.15 } else { 0.65 };
+            let drop_elev: f32 = if is_upper { -0.25 } else { -1.30 };
+            let steps: usize = 3;
+            for step_idx in 0..steps {
+                let ratio_curr: f32 = (step_idx as f32) / (steps as f32);
+                let ratio_next: f32 = ((step_idx + 1) as f32) / (steps as f32);
+                let elev_curr: f32 =
+                    lift * (ratio_curr * PI * 0.85).sin() + drop_elev * ratio_curr * ratio_curr;
+                let elev_next: f32 =
+                    lift * (ratio_next * PI * 0.85).sin() + drop_elev * ratio_next * ratio_next;
+                let width_curr: f32 = 0.58 * (ratio_curr * PI).sin().max(0.18);
+                let width_next: f32 = 0.58 * (ratio_next * PI).sin().max(0.06);
+                let center_curr: Vec3 = crown
+                    .add(dir.scale(reach * ratio_curr))
+                    .add(Vec3::new(0.0, elev_curr, 0.0));
+                let center_next: Vec3 = crown
+                    .add(dir.scale(reach * ratio_next))
+                    .add(Vec3::new(0.0, elev_next, 0.0));
+                let left_curr: Vec3 = center_curr.sub(right.scale(width_curr)).add(Vec3::new(
                     0.0,
-                    lift * 0.15 - 0.12,
+                    -0.14 * width_curr,
                     0.0,
                 ));
-                let p_tip: Vec3 = tier_origin
-                    .add(dir.scale(reach))
-                    .add(Vec3::new(0.0, drop_tip, 0.0));
-                let w_mid: Vec3 = right.scale(if tier_idx == 0 { 0.34 } else { 0.26 });
-                let w_arch: Vec3 = right.scale(if tier_idx == 0 { 0.24 } else { 0.18 });
-                let sag_mid: Vec3 = Vec3::new(0.0, -0.16, 0.0);
-                let sag_arch: Vec3 = Vec3::new(0.0, -0.20, 0.0);
-                let mid_l: Vec3 = p_mid.sub(w_mid).add(sag_mid);
-                let mid_r: Vec3 = p_mid.add(w_mid).add(sag_mid);
-                let arch_l: Vec3 = p_arch.sub(w_arch).add(sag_arch);
-                let arch_r: Vec3 = p_arch.add(w_arch).add(sag_arch);
-                Self::push_flat_tri(
-                    &mut vertices,
-                    &mut indices,
-                    &mut tri_materials,
-                    (tier_origin, p_mid, mid_l),
-                    1,
-                );
-                Self::push_flat_tri(
-                    &mut vertices,
-                    &mut indices,
-                    &mut tri_materials,
-                    (tier_origin, mid_r, p_mid),
-                    1,
-                );
-                Self::push_flat_tri(
-                    &mut vertices,
-                    &mut indices,
-                    &mut tri_materials,
-                    (tier_origin, mid_l, p_mid),
-                    2,
-                );
-                Self::push_flat_tri(
-                    &mut vertices,
-                    &mut indices,
-                    &mut tri_materials,
-                    (tier_origin, p_mid, mid_r),
-                    2,
-                );
+                let right_curr: Vec3 = center_curr.add(right.scale(width_curr)).add(Vec3::new(
+                    0.0,
+                    -0.14 * width_curr,
+                    0.0,
+                ));
+                let left_next: Vec3 = center_next.sub(right.scale(width_next)).add(Vec3::new(
+                    0.0,
+                    -0.14 * width_next,
+                    0.0,
+                ));
+                let right_next: Vec3 = center_next.add(right.scale(width_next)).add(Vec3::new(
+                    0.0,
+                    -0.14 * width_next,
+                    0.0,
+                ));
                 Self::push_flat_quad(
                     &mut vertices,
                     &mut indices,
                     &mut tri_materials,
-                    [mid_l, p_mid, p_arch, arch_l],
+                    [left_curr, center_curr, center_next, left_next],
                     1,
                 );
                 Self::push_flat_quad(
                     &mut vertices,
                     &mut indices,
                     &mut tri_materials,
-                    [p_mid, mid_r, arch_r, p_arch],
+                    [center_curr, right_curr, right_next, center_next],
                     1,
                 );
                 Self::push_flat_quad(
                     &mut vertices,
                     &mut indices,
                     &mut tri_materials,
-                    [arch_l, p_arch, p_mid, mid_l],
+                    [left_curr, left_next, center_next, center_curr],
                     2,
                 );
                 Self::push_flat_quad(
                     &mut vertices,
                     &mut indices,
                     &mut tri_materials,
-                    [p_arch, arch_r, mid_r, p_mid],
-                    2,
-                );
-                Self::push_flat_tri(
-                    &mut vertices,
-                    &mut indices,
-                    &mut tri_materials,
-                    (arch_l, p_arch, p_tip),
-                    1,
-                );
-                Self::push_flat_tri(
-                    &mut vertices,
-                    &mut indices,
-                    &mut tri_materials,
-                    (p_arch, arch_r, p_tip),
-                    1,
-                );
-                Self::push_flat_tri(
-                    &mut vertices,
-                    &mut indices,
-                    &mut tri_materials,
-                    (p_arch, arch_l, p_tip),
-                    2,
-                );
-                Self::push_flat_tri(
-                    &mut vertices,
-                    &mut indices,
-                    &mut tri_materials,
-                    (arch_r, p_arch, p_tip),
+                    [center_curr, center_next, right_next, right_curr],
                     2,
                 );
             }
         }
-        let mut mesh: Self = Self::from_parts(name.to_string(), vertices, indices, bark_mat);
+        let mut mesh: Self = Self::from_parts(format!("{name}_lod1"), vertices, indices, bark_mat);
         mesh.set_sub_materials(sub_materials);
         mesh.set_tri_materials(tri_materials);
         mesh.set_is_closed(false);

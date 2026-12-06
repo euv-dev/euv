@@ -703,7 +703,7 @@ fn procgen_bsp_dungeon_guarantees_100_percent_room_connectivity() {
 
 #[test]
 fn ai_behavior_tree_blackboard_decorators_and_composites() {
-    let mut bb: Blackboard = Blackboard::new();
+    let mut bb: Blackboard = Blackboard::default();
     bb.set_bool("armed", true);
     bb.set_int("ammo", 3);
     bb.set_float("hp", 82.5);
@@ -716,7 +716,7 @@ fn ai_behavior_tree_blackboard_decorators_and_composites() {
     assert_eq!(bb.get_vec2("waypoint"), Some(Vec2::new(3.0, 4.0)));
     assert_eq!(bb.get_vec3("target"), Some(Vec3::new(1.0, 2.0, 3.0)));
     assert_eq!(bb.get_text("role"), Some("scout"));
-    let mut tree: BehaviorTree = BehaviorTree::new();
+    let mut tree: BehaviorTree = BehaviorTree::default();
     let act_fire: usize = tree.add_node(BtNodeKind::Action(1));
     let cool_fire: usize = tree.add_node(BtNodeKind::Decorator {
         kind: BtDecoratorKind::Cooldown(0.5),
@@ -815,7 +815,7 @@ fn ai_behavior_tree_blackboard_decorators_and_composites() {
 
 #[test]
 fn ai_hierarchical_fsm_lca_lifecycle_guards_and_parent_fallback() {
-    let mut fsm: HierarchicalFsm = HierarchicalFsm::new();
+    let mut fsm: HierarchicalFsm = HierarchicalFsm::default();
     fsm.add_state(1, None, Some(2));
     fsm.add_state(2, Some(1), None);
     fsm.add_state(3, Some(1), Some(4));

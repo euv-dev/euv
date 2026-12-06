@@ -93,7 +93,9 @@ pub const URL_WASM_OVERSIZED: &str = "euv-cdn://faults/oversized.wasm";
 /// Application brand title displayed in the shell chrome.
 pub const SHOWCASE_BRAND: &str = "Euv Studio";
 
-pub(crate) const SHOWCASE_BUNDLE_ID: &str = "vip.ltpp.euv.showcase";
+pub(crate) const SHOWCASE_BUNDLE_ID: &str = "dev.euv.showcase";
+pub(crate) const THEME_MODE_DARK: &str = "Dark";
+pub(crate) const THEME_MODE_LIGHT: &str = "Light";
 pub(crate) const STATUS_RESTORED_NATIVE_SHELL: &str = "Restored built-in native dashboard shell";
 pub(crate) const NAV_SEC_START: &str = "START";
 pub(crate) const NAV_SEC_COMPONENTS: &str = "UI COMPONENTS";

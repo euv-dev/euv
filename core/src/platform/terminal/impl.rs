@@ -670,7 +670,7 @@ impl TerminalPlatform {
             TERMINAL_DEFAULT_CELL_WIDTH,
             TERMINAL_DEFAULT_CELL_HEIGHT,
         );
-        let mut renderer: TerminalRenderer = TerminalRenderer::new();
+        let mut renderer: TerminalRenderer = TerminalRenderer::default();
         renderer.set_sync_output_mode(
             resolved == TerminalHostMode::InteractiveTui && probe.allows_ansi(),
         );

@@ -95,7 +95,7 @@ pub fn glyph_bitmap_rows(ch: char) -> [u8; BITMAP_GLYPH_HEIGHT] {
 #[must_use]
 pub fn measure_char_advance(ch: char, style: TextStyle) -> f32 {
     let code: u32 = ch as u32;
-    if matches!(code, 0x200B | 0x200C | 0x200D | 0xFE0E | 0xFE0F) {
+    if ZERO_WIDTH_CODEPOINTS.contains(&code) {
         return 0.0;
     }
     let is_mono: bool = style.get_family() == FontFamily::Monospace;

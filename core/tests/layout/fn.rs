@@ -2084,3 +2084,273 @@ fn overlay_scrollbar_reserves_zero_layout_space_and_preserves_child_clicks() {
         "clicking an interactive child 10px from the scroll edge must trigger child on_click instead of scrollbar grab"
     );
 }
+
+#[test]
+fn length_fit_content_hugs_in_column_and_centers_vertically_in_row() {
+    reset_reactive_runtime();
+    let mut layout_probe: LayoutStyle = LayoutStyle::default();
+    let _: &mut LayoutStyle = layout_probe.set_width(Length::FitContent);
+    assert_eq!(layout_probe.get_width(), Length::FitContent);
+    assert_eq!(
+        Length::FitContent.resolve(400.0, Size::new(800.0, 600.0)),
+        None
+    );
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(480, 320).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
+    let (col_pill, row_node, row_pill): (NodeId, NodeId, NodeId) = app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let root: NodeId = tree.get_root();
+            let col: NodeId =
+                tree.create_view(Style::default().column().width(Length::Px(400.0)).gap(8.0));
+            let pill_style: Style = Style::default()
+                .row()
+                .width(Length::FitContent)
+                .height(Length::Px(24.0))
+                .padding(Edges::symmetric(0.0, 8.0))
+                .justify(JustifyContent::Center)
+                .align(AlignItems::Center);
+            let pill_in_col: NodeId = tree.create_view(pill_style);
+            let txt_col: NodeId =
+                tree.create_text("Tag".to_string(), Style::default().font_size(12.0));
+            tree.append_child(pill_in_col, txt_col);
+            let row: NodeId = tree.create_view(
+                Style::default()
+                    .row()
+                    .width(Length::Px(400.0))
+                    .height(Length::Px(44.0))
+                    .align(AlignItems::Center)
+                    .gap(8.0),
+            );
+            let pill_in_row: NodeId = tree.create_view(pill_style);
+            let txt_row: NodeId =
+                tree.create_text("Unread".to_string(), Style::default().font_size(12.0));
+            tree.append_child(pill_in_row, txt_row);
+            tree.append_child(row, pill_in_row);
+            tree.append_child(col, pill_in_col);
+            tree.append_child(col, row);
+            tree.replace_children(root, vec![col]);
+            (pill_in_col, row, pill_in_row)
+        },
+        (NodeId::default(), NodeId::default(), NodeId::default()),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let (col_pill_bounds, row_bounds, row_pill_bounds): (Rect, Rect, Rect) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                (
+                    tree.node_screen_bounds(col_pill).unwrap_or_default(),
+                    tree.node_screen_bounds(row_node).unwrap_or_default(),
+                    tree.node_screen_bounds(row_pill).unwrap_or_default(),
+                )
+            },
+            (Rect::default(), Rect::default(), Rect::default()),
+        );
+    assert!(
+        col_pill_bounds.get_width() > 16.0 && col_pill_bounds.get_width() < 120.0,
+        "FitContent pill inside Stretch column must hug content: w={}",
+        col_pill_bounds.get_width()
+    );
+    let row_mid_vert: f32 = row_bounds.get_y() + row_bounds.get_height() * 0.5;
+    let pill_mid_vert: f32 = row_pill_bounds.get_y() + row_pill_bounds.get_height() * 0.5;
+    assert!(
+        (row_mid_vert - pill_mid_vert).abs() <= 0.5,
+        "FitContent pill inside AlignItems::Center row must center vertically: row_cy={row_mid_vert}, pill_cy={pill_mid_vert}"
+    );
+}
+
+#[test]
+fn context_schedule_timeout_fires_deterministically_and_honors_cancel() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(320, 200).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
+    let fired_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let cancelled_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let fired_clone: Rc<Cell<u32>> = Rc::clone(&fired_count);
+    let cancelled_clone: Rc<Cell<u32>> = Rc::clone(&cancelled_count);
+    let ctx: Context = app.get_context().clone();
+    let _: u64 = ctx.schedule_timeout(120, move || {
+        fired_clone.set(fired_clone.get().saturating_add(1));
+    });
+    let cancel_id: u64 = ctx.schedule_timeout(120, move || {
+        cancelled_clone.set(cancelled_clone.get().saturating_add(1));
+    });
+    ctx.cancel_timeout(cancel_id);
+    assert!(ctx.next_timeout_delay_ms().is_some());
+    for _ in 0..3usize {
+        let _: FrameStats = app.step_game_frame(0.016).unwrap();
+    }
+    assert_eq!(fired_count.get(), 0);
+    for _ in 0..10usize {
+        let _: FrameStats = app.step_game_frame(0.016).unwrap();
+    }
+    assert_eq!(fired_count.get(), 1);
+    assert_eq!(cancelled_count.get(), 0);
+    assert_eq!(ctx.next_timeout_delay_ms(), None);
+}
+
+#[test]
+fn single_line_clip_input_preserves_glyph_spacing_and_pans_long_value() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(320, 120).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
+    let long_value: String = "alpha_beta_gamma_delta_epsilon_zeta_eta_theta_iota".to_string();
+    let input_id: NodeId = app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let root: NodeId = tree.get_root();
+            let mut input_style: Style = Style::default()
+                .width(Length::Px(140.0))
+                .height(Length::Px(36.0))
+                .padding(Edges::symmetric(0.0, 12.0))
+                .font_size(14.0)
+                .overflow(Overflow::Hidden);
+            let _: &mut TextStyle = input_style
+                .get_mut_text()
+                .set_overflow(TextOverflow::Clip)
+                .set_color(COLOR_BLACK);
+            let mut input_state: InputNodeState = InputNodeState::text(long_value.as_str());
+            let _: &mut InputNodeState = input_state.set_placeholder("Search...".to_string());
+            let nid: NodeId = tree.create_input(input_state, input_style);
+            if let Some(node) = tree.get_node_mut(nid) {
+                let _: &mut InteractionState = node.get_mut_interaction().set_focused(true);
+            }
+            tree.replace_children(root, vec![nid]);
+            nid
+        },
+        NodeId::default(),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let mut display_list: DisplayList = DisplayList::default();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(
+                tree,
+                Size::new(320.0, 120.0),
+                2.0,
+                COLOR_WHITE,
+                &mut display_list,
+            );
+        },
+        (),
+    );
+    let content_left: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(input_id)
+                .unwrap()
+                .get_layout_box()
+                .get_content_bounds()
+                .get_x()
+        },
+        0.0,
+    );
+    let drawn_text_rect: Option<Rect> =
+        display_list
+            .get_commands()
+            .iter()
+            .find_map(|cmd: &DrawCommand| {
+                if let DrawCommand::TextRun { rect, text, .. } = cmd
+                    && text.as_str() == long_value.as_str()
+                {
+                    Some(*rect)
+                } else {
+                    None
+                }
+            });
+    let text_rect: Rect = drawn_text_rect.expect("input text command");
+    assert!(
+        text_rect.get_x() < content_left,
+        "focused overflowing single-line input must pan left so caret stays visible: text_x={}, content_left={content_left}",
+        text_rect.get_x()
+    );
+}
+
+#[test]
+fn flex_grow_align_self_stretch_centers_nested_row_and_syncs_window_events() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(480, 200).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
+    let (outer_row, inner_text): (NodeId, NodeId) = app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let root: NodeId = tree.get_root();
+            let row_style: Style = Style::default()
+                .row()
+                .width(Length::Percent(100.0))
+                .height(Length::Px(32.0))
+                .align(AlignItems::Center);
+            let row_node: NodeId = tree.create_view(row_style);
+            let mut stretch_style: Style = Style::default()
+                .row()
+                .flex_grow(1.0)
+                .flex_shrink(1.0)
+                .align(AlignItems::Center);
+            let _: &mut LayoutStyle = stretch_style
+                .get_mut_layout()
+                .set_min_width(Length::Px(0.0))
+                .set_align_self(AlignSelf::Stretch);
+            let left_group: NodeId = tree.create_view(stretch_style);
+            let text_node: NodeId =
+                tree.create_text("Centered".to_string(), Style::default().font_size(12.0));
+            tree.append_child(left_group, text_node);
+            tree.append_child(row_node, left_group);
+            tree.replace_children(root, vec![row_node]);
+            (row_node, text_node)
+        },
+        (NodeId::default(), NodeId::default()),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let (row_bounds, text_bounds): (Rect, Rect) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.node_screen_bounds(outer_row).unwrap_or_default(),
+                tree.node_screen_bounds(inner_text).unwrap_or_default(),
+            )
+        },
+        (Rect::default(), Rect::default()),
+    );
+    let row_center: f32 = row_bounds.get_y() + row_bounds.get_height() * 0.5;
+    let text_center: f32 = text_bounds.get_y() + text_bounds.get_height() * 0.5;
+    assert!(
+        (row_center - text_center).abs() <= 0.5,
+        "FlexGrow + AlignSelf::Stretch row child must center vertically: row={row_center}, text={text_center}"
+    );
+    app.dispatch_window_event(WindowEvent::System(SystemEvent::SafeAreaChanged(
+        SafeAreaInsets::new(44.0, 0.0, 34.0, 0.0),
+    )));
+    app.dispatch_window_event(WindowEvent::System(SystemEvent::ThemeChanged(
+        ThemeMode::Dark,
+    )));
+    app.dispatch_window_event(WindowEvent::System(
+        SystemEvent::KeyboardVisibilityChanged {
+            visible: true,
+            height: 280.0,
+        },
+    ));
+    app.dispatch_window_event(WindowEvent::System(SystemEvent::LocaleChanged(
+        "zh-CN".to_string(),
+    )));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        app.get_context().get_safe_area().get_untracked().get_top(),
+        44.0
+    );
+    assert_eq!(
+        app.get_context().get_theme_mode().get_untracked(),
+        ThemeMode::Dark
+    );
+    assert!(app.get_context().get_keyboard_visible().get_untracked());
+    assert_eq!(
+        app.get_context().get_locale().get_untracked().as_str(),
+        "zh-CN"
+    );
+}

@@ -5,6 +5,7 @@ use super::*;
 unsafe impl Sync for FluidRgbaMutView {}
 
 #[cfg(not(target_arch = "wasm32"))]
+/// Inherent implementation of [`FluidRgbaMutView`].
 impl FluidRgbaMutView {
     /// Writes one RGBA8 pixel at `pixel_index` into the underlying output buffer.
     ///
@@ -27,18 +28,19 @@ impl FluidRgbaMutView {
 
 /// Simulation initialization, interaction, and rasterization helpers for `FluidViewportRuntime`.
 impl FluidViewportRuntime {
-    /// Creates an initialized `FluidViewportRuntime` with vivid settled initial states across Ocean, SPH, and MAC solvers.
+    /// Builds a warmed Ocean + Buoyant Hull + Wake heightfield triple for `ocean_preset`.
     ///
     /// # Arguments
     ///
-    /// - `EuvFluidSolverKind` - Initial active solver mode.
-    /// - `OceanPreset` - Initial ocean sea-state preset.
+    /// - `OceanPreset` - Sea-state preset.
     ///
     /// # Returns
     ///
-    /// - `Self` - Ready-to-render multi-solver fluid runtime.
+    /// - `(OceanSurface3D, BuoyantHull3D, WaveHeightfield2D)` - Warmed ocean simulation triple.
     #[must_use]
-    pub(crate) fn initialize(solver: EuvFluidSolverKind, ocean_preset: OceanPreset) -> Self {
+    fn build_ocean_bundle(
+        ocean_preset: OceanPreset,
+    ) -> (OceanSurface3D, BuoyantHull3D, WaveHeightfield2D) {
         let mut ocean: OceanSurface3D = OceanSurface3D::from_preset(ocean_preset);
         let mut hull: BuoyantHull3D = BuoyantHull3D::box_hull(
             Vec3::new(0.0, 0.35, 0.0),
@@ -53,6 +55,16 @@ impl FluidViewportRuntime {
             hull.step_on_ocean(&ocean, FLUID_VP_STEP_DT);
             wake.step(FLUID_VP_STEP_DT);
         }
+        (ocean, hull, wake)
+    }
+
+    /// Builds a lazily warmed 2D PBF/SPH liquid solver on first `SphLiquid` access.
+    ///
+    /// # Returns
+    ///
+    /// - `SphLiquidSolver3D` - Warmed SPH solver with initial collapsing liquid column.
+    #[must_use]
+    fn build_sph_solver() -> SphLiquidSolver3D {
         let mut sph: SphLiquidSolver3D =
             SphLiquidSolver3D::from_config(SphSolverConfig::default_2d());
         let _: usize = sph.spawn_box_block(
@@ -63,6 +75,16 @@ impl FluidViewportRuntime {
         for _ in 0..12usize {
             sph.step(FLUID_VP_STEP_DT);
         }
+        sph
+    }
+
+    /// Builds a lazily warmed 2D MAC Eulerian dye solver on first `MacDye` access.
+    ///
+    /// # Returns
+    ///
+    /// - `MacFluidGrid2D` - Warmed MAC grid with opposing thermal dye jets.
+    #[must_use]
+    fn build_mac_solver() -> MacFluidGrid2D {
         let mut mac: MacFluidGrid2D = MacFluidGrid2D::from_config(
             FLUID_VP_MAC_NX,
             FLUID_VP_MAC_NY,
@@ -71,29 +93,35 @@ impl FluidViewportRuntime {
         mac.set_solid_circle(
             (FLUID_VP_MAC_NX as f32) * 0.5,
             (FLUID_VP_MAC_NY as f32) * 0.5,
-            5.8,
+            (FLUID_VP_MAC_NY as f32) * 0.11,
             true,
         );
         mac.inject_source(
-            Vec2::new(14.0, (FLUID_VP_MAC_NY as f32) * 0.44),
-            8.5,
-            Vec2::new(36.0, 6.5),
+            Vec2::new(
+                (FLUID_VP_MAC_NX as f32) * 0.145,
+                (FLUID_VP_MAC_NY as f32) * 0.44,
+            ),
+            (FLUID_VP_MAC_NY as f32) * 0.155,
+            Vec2::new(38.0, 6.5),
             4.2,
             24.0,
         );
         mac.inject_source(
             Vec2::new(
-                (FLUID_VP_MAC_NX as f32) - 14.0,
+                (FLUID_VP_MAC_NX as f32) * 0.855,
                 (FLUID_VP_MAC_NY as f32) * 0.56,
             ),
-            8.5,
-            Vec2::new(-36.0, -6.5),
+            (FLUID_VP_MAC_NY as f32) * 0.155,
+            Vec2::new(-38.0, -6.5),
             3.8,
             4.0,
         );
         mac.inject_source(
-            Vec2::new((FLUID_VP_MAC_NX as f32) * 0.34, 10.0),
-            6.5,
+            Vec2::new(
+                (FLUID_VP_MAC_NX as f32) * 0.34,
+                (FLUID_VP_MAC_NY as f32) * 0.185,
+            ),
+            (FLUID_VP_MAC_NY as f32) * 0.12,
             Vec2::new(18.0, 22.0),
             2.6,
             16.0,
@@ -101,9 +129,9 @@ impl FluidViewportRuntime {
         mac.inject_source(
             Vec2::new(
                 (FLUID_VP_MAC_NX as f32) * 0.66,
-                (FLUID_VP_MAC_NY as f32) - 10.0,
+                (FLUID_VP_MAC_NY as f32) * 0.815,
             ),
-            6.5,
+            (FLUID_VP_MAC_NY as f32) * 0.12,
             Vec2::new(-18.0, -22.0),
             2.6,
             2.0,
@@ -111,8 +139,54 @@ impl FluidViewportRuntime {
         for _ in 0..14usize {
             mac.step(FLUID_VP_STEP_DT);
         }
-        let init_pixels: usize = (FLUID_VP_DEFAULT_W as usize) * (FLUID_VP_DEFAULT_H as usize);
-        let mut runtime: Self = Self {
+        mac
+    }
+
+    /// Lazily initializes and returns a mutable reference to the SPH liquid solver.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut SphLiquidSolver3D` - Mutable reference to the resident SPH solver.
+    fn ensure_sph_mut(&mut self) -> &mut SphLiquidSolver3D {
+        let Self { sph, .. } = self;
+        sph.get_or_insert_with(Self::build_sph_solver)
+    }
+
+    /// Lazily initializes and returns a mutable reference to the MAC Eulerian dye solver.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut MacFluidGrid2D` - Mutable reference to the resident MAC solver.
+    fn ensure_mac_mut(&mut self) -> &mut MacFluidGrid2D {
+        let Self { mac, .. } = self;
+        mac.get_or_insert_with(Self::build_mac_solver)
+    }
+
+    /// Creates an initialized `FluidViewportRuntime` warming only the active solver and deferring the initial rasterization until real viewport bounds are known.
+    ///
+    /// # Arguments
+    ///
+    /// - `EuvFluidSolverKind` - Initial active solver mode.
+    /// - `OceanPreset` - Initial ocean sea-state preset.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Ready-to-render multi-solver fluid runtime with lazy secondary solvers.
+    #[must_use]
+    pub(crate) fn initialize(solver: EuvFluidSolverKind, ocean_preset: OceanPreset) -> Self {
+        let (ocean, hull, wake): (OceanSurface3D, BuoyantHull3D, WaveHeightfield2D) =
+            Self::build_ocean_bundle(ocean_preset);
+        let sph: Option<SphLiquidSolver3D> = if solver == EuvFluidSolverKind::SphLiquid {
+            Some(Self::build_sph_solver())
+        } else {
+            None
+        };
+        let mac: Option<MacFluidGrid2D> = if solver == EuvFluidSolverKind::MacDye {
+            Some(Self::build_mac_solver())
+        } else {
+            None
+        };
+        Self {
             solver,
             ocean_preset,
             ocean,
@@ -122,45 +196,57 @@ impl FluidViewportRuntime {
             mac,
             render_width: FLUID_VP_DEFAULT_W,
             render_height: FLUID_VP_DEFAULT_H,
-            sph_scalar_scratch: vec![0.0; init_pixels],
-            rgba_scratch: vec![0; init_pixels * 4],
+            sph_scalar_scratch: Vec::new(),
+            rgba_scratch: Vec::new(),
             cached_image: None,
             telemetry_line: String::new(),
             dragging: false,
             last_pointer: Point::default(),
             last_bounds: Rect::new(0.0, 0.0, 640.0, 360.0),
-        };
-        let _: String = runtime.refresh_frame();
-        runtime
+        }
     }
 
-    /// Dynamically adapts the shared HiDPI framebuffer resolution across all fluid solvers to match `bounds`, `scale_factor`, and fullscreen mode.
+    /// Dynamically adapts the shared HiDPI framebuffer resolution across all fluid solvers to match `bounds`, `scale_factor`, and fullscreen mode, performing the first rasterization once real bounds are known.
     ///
     /// # Arguments
     ///
     /// - `Rect` - Live logical canvas bounds.
     /// - `f32` - Active display physical `scale_factor`.
     /// - `bool` - Whether the viewport is currently presented in fullscreen mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Updated HUD telemetry whenever a first or resized frame was rasterized.
     pub(crate) fn sync_viewport_resolution(
         &mut self,
         bounds: Rect,
         scale_factor: f32,
         fullscreen: bool,
-    ) {
+    ) -> Option<String> {
+        let missing_frame: bool = {
+            let Self { cached_image, .. } = self;
+            cached_image.is_none()
+        };
         if bounds.get_width() < 32.0 || bounds.get_height() < 32.0 {
-            return;
+            if missing_frame {
+                return Some(self.refresh_frame());
+            }
+            return None;
         }
         let (target_w, target_h): (u32, u32) =
             compute_fluid_target_dims(bounds, scale_factor, fullscreen);
-        if self.get_render_width() == target_w && self.get_render_height() == target_h {
-            return;
+        if self.get_render_width() == target_w
+            && self.get_render_height() == target_h
+            && !missing_frame
+        {
+            return None;
         }
         self.set_render_width(target_w);
         self.set_render_height(target_h);
-        let _: String = self.refresh_frame();
+        Some(self.refresh_frame())
     }
 
-    /// Resets the currently active fluid solver and refreshes the cached preview image.
+    /// Resets only the currently active fluid solver and refreshes the cached preview image.
     ///
     /// # Returns
     ///
@@ -168,18 +254,23 @@ impl FluidViewportRuntime {
     pub(crate) fn reset_active_solver(&mut self) -> String {
         let solver: EuvFluidSolverKind = self.get_solver();
         let preset: OceanPreset = self.get_ocean_preset();
-        let fresh: Self = Self::initialize(solver, preset);
         match solver {
             EuvFluidSolverKind::OceanBuoyancy => {
-                self.set_ocean(fresh.get_ocean().clone());
-                self.set_hull(fresh.get_hull().clone());
-                self.set_wake(fresh.get_wake().clone());
+                let (ocean, hull, wake): (OceanSurface3D, BuoyantHull3D, WaveHeightfield2D) =
+                    Self::build_ocean_bundle(preset);
+                self.set_ocean(ocean);
+                self.set_hull(hull);
+                self.set_wake(wake);
             }
             EuvFluidSolverKind::SphLiquid => {
-                self.set_sph(fresh.get_sph().clone());
+                let fresh_sph: SphLiquidSolver3D = Self::build_sph_solver();
+                let Self { sph, .. } = self;
+                *sph = Some(fresh_sph);
             }
             EuvFluidSolverKind::MacDye => {
-                self.set_mac(fresh.get_mac().clone());
+                let fresh_mac: MacFluidGrid2D = Self::build_mac_solver();
+                let Self { mac, .. } = self;
+                *mac = Some(fresh_mac);
             }
         }
         self.refresh_frame()
@@ -215,43 +306,48 @@ impl FluidViewportRuntime {
     pub(crate) fn pulse_active_solver(&mut self) -> String {
         match self.get_solver() {
             EuvFluidSolverKind::OceanBuoyancy => {
-                self.get_mut_wake().inject_splash(0.0, 0.0, 1.4, 0.9);
+                let Self {
+                    ocean, hull, wake, ..
+                } = self;
+                wake.inject_splash(0.0, 0.0, 1.4, 0.9);
                 for _ in 0..5usize {
-                    self.get_mut_ocean().step(FLUID_VP_STEP_DT);
-                    let ocean_snap: OceanSurface3D = self.get_ocean().clone();
-                    self.get_mut_hull()
-                        .step_on_ocean(&ocean_snap, FLUID_VP_STEP_DT);
-                    self.get_mut_wake().step(FLUID_VP_STEP_DT);
+                    ocean.step(FLUID_VP_STEP_DT);
+                    hull.step_on_ocean(ocean, FLUID_VP_STEP_DT);
+                    wake.step(FLUID_VP_STEP_DT);
                 }
             }
             EuvFluidSolverKind::SphLiquid => {
+                let sph_solver: &mut SphLiquidSolver3D = self.ensure_sph_mut();
                 let _: usize =
-                    self.get_mut_sph()
-                        .spawn_sphere_cluster(Vec3::new(0.0, 1.5, 0.0), 0.32, 0.09);
-                for _ in 0..6usize {
-                    self.get_mut_sph().step(FLUID_VP_STEP_DT);
+                    sph_solver.spawn_sphere_cluster(Vec3::new(0.0, 1.5, 0.0), 0.32, 0.09);
+                for _ in 0..4usize {
+                    sph_solver.step(FLUID_VP_STEP_DT);
                 }
             }
             EuvFluidSolverKind::MacDye => {
-                self.get_mut_mac().inject_source(
-                    Vec2::new(10.0, (FLUID_VP_MAC_NY as f32) * 0.45),
-                    5.5,
-                    Vec2::new(26.0, 5.0),
+                let mac_solver: &mut MacFluidGrid2D = self.ensure_mac_mut();
+                mac_solver.inject_source(
+                    Vec2::new(
+                        (FLUID_VP_MAC_NX as f32) * 0.11,
+                        (FLUID_VP_MAC_NY as f32) * 0.45,
+                    ),
+                    (FLUID_VP_MAC_NY as f32) * 0.10,
+                    Vec2::new(28.0, 5.0),
                     4.0,
                     22.0,
                 );
-                self.get_mut_mac().inject_source(
+                mac_solver.inject_source(
                     Vec2::new(
-                        (FLUID_VP_MAC_NX as f32) - 10.0,
+                        (FLUID_VP_MAC_NX as f32) * 0.89,
                         (FLUID_VP_MAC_NY as f32) * 0.55,
                     ),
-                    5.5,
-                    Vec2::new(-26.0, -5.0),
+                    (FLUID_VP_MAC_NY as f32) * 0.10,
+                    Vec2::new(-28.0, -5.0),
                     3.6,
                     12.0,
                 );
-                for _ in 0..5usize {
-                    self.get_mut_mac().step(FLUID_VP_STEP_DT);
+                for _ in 0..4usize {
+                    mac_solver.step(FLUID_VP_STEP_DT);
                 }
             }
         }
@@ -275,25 +371,23 @@ impl FluidViewportRuntime {
             EuvFluidSolverKind::OceanBuoyancy => {
                 let wx: f32 = (u - 0.5) * 8.0;
                 let wz: f32 = (v - 0.5) * 4.5;
-                self.get_mut_wake().inject_splash(wx, wz, 0.9, 0.65);
-                for _ in 0..3usize {
-                    self.get_mut_ocean().step(FLUID_VP_STEP_DT);
-                    let ocean_snap: OceanSurface3D = self.get_ocean().clone();
-                    self.get_mut_hull()
-                        .step_on_ocean(&ocean_snap, FLUID_VP_STEP_DT);
-                    self.get_mut_wake().step(FLUID_VP_STEP_DT);
-                }
+                let Self {
+                    ocean, hull, wake, ..
+                } = self;
+                wake.inject_splash(wx, wz, 0.9, 0.65);
+                ocean.step(FLUID_VP_STEP_DT);
+                hull.step_on_ocean(ocean, FLUID_VP_STEP_DT);
+                wake.step(FLUID_VP_STEP_DT);
             }
             EuvFluidSolverKind::SphLiquid => {
                 let sx: f32 = (u - 0.5) * 2.8;
                 let sy: f32 = ((1.0 - v) * 2.0).clamp(0.15, 1.9);
-                let _: bool = self.get_mut_sph().spawn_particle(
+                let sph_solver: &mut SphLiquidSolver3D = self.ensure_sph_mut();
+                let _: bool = sph_solver.spawn_particle(
                     Vec3::new(sx, sy, 0.0),
                     Vec3::new(du * 12.0, -dv * 12.0, 0.0),
                 );
-                for _ in 0..3usize {
-                    self.get_mut_sph().step(FLUID_VP_STEP_DT);
-                }
+                sph_solver.step(FLUID_VP_STEP_DT);
             }
             EuvFluidSolverKind::MacDye => {
                 let gx: f32 = u * (FLUID_VP_MAC_NX as f32);
@@ -302,11 +396,15 @@ impl FluidViewportRuntime {
                     (du * 95.0).clamp(-35.0, 35.0),
                     (dv * 95.0).clamp(-35.0, 35.0),
                 );
-                self.get_mut_mac()
-                    .inject_source(Vec2::new(gx, gy), 4.2, vel, 3.2, 16.0);
-                for _ in 0..3usize {
-                    self.get_mut_mac().step(FLUID_VP_STEP_DT);
-                }
+                let mac_solver: &mut MacFluidGrid2D = self.ensure_mac_mut();
+                mac_solver.inject_source(
+                    Vec2::new(gx, gy),
+                    (FLUID_VP_MAC_NY as f32) * 0.075,
+                    vel,
+                    3.2,
+                    16.0,
+                );
+                mac_solver.step(FLUID_VP_STEP_DT);
             }
         }
         self.refresh_frame()
@@ -350,22 +448,30 @@ impl FluidViewportRuntime {
                 (image, line)
             }
             EuvFluidSolverKind::SphLiquid => {
+                let _: &mut SphLiquidSolver3D = self.ensure_sph_mut();
                 let mut buf: Vec<u8> = take(self.get_mut_rgba_scratch());
                 if buf.len() < bytes_len {
                     buf.resize(bytes_len, 255);
                 }
                 let mut scalar_buf: Vec<f32> = take(self.get_mut_sph_scalar_scratch());
-                rasterize_sph_basin_hd(
-                    self.get_sph(),
-                    out_w,
-                    out_h,
-                    &mut scalar_buf,
-                    &mut buf[..bytes_len],
-                );
+                let stats: SphSolverStats = {
+                    let Self { sph, .. } = self;
+                    if let Some(sph_ref) = sph.as_ref() {
+                        rasterize_sph_basin_hd(
+                            sph_ref,
+                            out_w,
+                            out_h,
+                            &mut scalar_buf,
+                            &mut buf[..bytes_len],
+                        );
+                        sph_ref.stats()
+                    } else {
+                        SphSolverStats::default()
+                    }
+                };
                 let image: ImageBuffer = ImageBuffer::new(out_w, out_h, buf[..bytes_len].to_vec());
                 self.set_sph_scalar_scratch(scalar_buf);
                 self.set_rgba_scratch(buf);
-                let stats: SphSolverStats = self.get_sph().stats();
                 let line: String = format!(
                     "{out_w}x{out_h} · {} · {} particles · KE {:.2} J",
                     fluid_solver_label(solver),
@@ -375,12 +481,20 @@ impl FluidViewportRuntime {
                 (image, line)
             }
             EuvFluidSolverKind::MacDye => {
+                let _: &mut MacFluidGrid2D = self.ensure_mac_mut();
                 let mut buf: Vec<u8> = take(self.get_mut_rgba_scratch());
                 if buf.len() < bytes_len {
                     buf.resize(bytes_len, 255);
                 }
-                self.get_mac()
-                    .render_dye_rgba8_scaled(out_w, out_h, &mut buf[..bytes_len]);
+                let max_div: f32 = {
+                    let Self { mac, .. } = self;
+                    if let Some(mac_ref) = mac.as_ref() {
+                        mac_ref.render_dye_rgba8_scaled(out_w, out_h, &mut buf[..bytes_len]);
+                        mac_ref.max_divergence()
+                    } else {
+                        0.0
+                    }
+                };
                 let image: ImageBuffer = ImageBuffer::new(out_w, out_h, buf[..bytes_len].to_vec());
                 self.set_rgba_scratch(buf);
                 let line: String = format!(
@@ -388,7 +502,7 @@ impl FluidViewportRuntime {
                     fluid_solver_label(solver),
                     FLUID_VP_MAC_NX,
                     FLUID_VP_MAC_NY,
-                    self.get_mac().max_divergence()
+                    max_div
                 );
                 (image, line)
             }
@@ -543,15 +657,19 @@ impl EuvFluidViewport {
         let paint_fluid = move |bounds: Rect, display_list: &mut DisplayList| {
             let live_scale: f32 = display_list.get_scale_factor().clamp(0.5, 4.0);
             let is_fs: bool = active_fs.get_untracked();
+            let mut synced_status: Option<String> = None;
             let snapshot: Option<(ImageBuffer, String)> = rt_paint.try_borrow_mut().ok().and_then(
                 |mut guard: RefMut<'_, FluidViewportRuntime>| {
                     guard.set_last_bounds(bounds);
-                    guard.sync_viewport_resolution(bounds, live_scale, is_fs);
+                    synced_status = guard.sync_viewport_resolution(bounds, live_scale, is_fs);
                     let img: ImageBuffer = guard.image_clone()?;
                     let hud: String = guard.get_telemetry_line().clone();
                     Some((img, hud))
                 },
             );
+            if let Some(fresh_status) = synced_status {
+                let _: bool = active_status.set_if_changed(fresh_status);
+            }
             if let Some((img, hud)) = snapshot {
                 display_list.push(DrawCommand::Image {
                     rect: bounds,

@@ -276,10 +276,11 @@ fn mount_water_fullscreen_portal(
         )
     };
     let hud_chip_style = move || -> Style {
-        let dark_tok: ThemeTokens =
-            ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
-        let dark_p: ThemePalette = dark_tok.get_palette();
-        let dark_g: ThemeGeometry = dark_tok.get_geometry();
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_palette: ThemePalette = live_tok.get_palette();
+        let live_geometry: ThemeGeometry = live_tok.get_geometry();
+        let chip_surface: SurfaceColors =
+            resolve_toolbar_action_surface(live_palette, false, false);
         let fs_lay: FullscreenSafeLayout =
             resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
         let hp: Edges = fs_lay.get_header_padding();
@@ -287,21 +288,24 @@ fn mount_water_fullscreen_portal(
             Position::Absolute
             Inset(Some(hp.get_top()), None, None, Some(hp.get_left()))
             FlexDirection::Row
-            Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
-            Radius(WATER_FS_PILL_RADIUS)
-            Background(dark_p.get_card().with_alpha(232))
-            Border::new(dark_g.get_border_width(), dark_p.get_border())
+            Height(Length::Px(live_geometry.get_control_sm()))
+            Padding(Edges::symmetric(0.0, SPACE_MD))
+            Radius(live_geometry.get_radius_sm())
+            Background(chip_surface.get_bg())
+            Border::new(live_geometry.get_border_width(), chip_surface.get_border())
+            live_geometry.get_shadow_xs()
             AlignItems::Center
             PointerEvents::None
         }
     };
     let hud_chip_text_style = move || -> Style {
-        let dark_tok: ThemeTokens =
-            ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
+        let live_palette: ThemePalette = use_live_tokens(tokens).get_palette();
+        let chip_surface: SurfaceColors =
+            resolve_toolbar_action_surface(live_palette, false, false);
         style! {
             FontSize(12.5)
             FontWeight::SemiBold
-            TextColor(dark_tok.get_palette().get_foreground())
+            TextColor(chip_surface.get_fg())
             TextOverflow::Clip
         }
     };
@@ -365,6 +369,7 @@ fn mount_water_fullscreen_portal(
         }
     });
     let handle: SceneHandle = ctx.get_scene().clone();
+    let ctx_portal: Context = ctx.clone();
     let prev_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
@@ -378,54 +383,54 @@ fn mount_water_fullscreen_portal(
             EuvOverlayStack::bind_signal(open, WATER_FS_OVERLAY_NAME, Z_INDEX_FULLSCREEN);
         Effect::new(move || {
             let is_open: bool = open.get();
-            if is_open != prev_fs.replace(is_open) {
-                if is_open {
-                    if !fs_acquired.replace(true) {
-                        enter_fullscreen();
-                    }
-                } else if fs_acquired.replace(false) {
+            if is_open == prev_fs.replace(is_open) {
+                return;
+            }
+            if is_open {
+                if !fs_acquired.replace(true) {
+                    enter_fullscreen();
+                }
+                handle.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.cancel_subtree_transitions(portal);
+                        if let Some(item_count) = tree.get_node_mut(inline_viewport) {
+                            let mut computed_style: Style = item_count.get_style();
+                            computed_style.get_mut_layout().set_display(Display::None);
+                            item_count.set_style(computed_style);
+                            tree.mark_dirty(inline_viewport, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                        if let Some(node_entry) = tree.get_node_mut(portal) {
+                            let mut element_style: Style = node_entry.get_style();
+                            element_style.get_mut_layout().set_display(Display::Flex);
+                            element_style
+                                .get_mut_paint()
+                                .set_pointer_events(PointerEvents::Auto);
+                            node_entry.set_style(element_style);
+                        }
+                        animate_fullscreen_portal_enter(tree, portal);
+                        let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        tree.mark_dirty(portal, dirty_layout | DIRTY_PAINT);
+                        notify_frame_needed();
+                    },
+                    (),
+                );
+            } else {
+                if fs_acquired.replace(false) {
                     exit_fullscreen();
                 }
+                handle.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(item_count) = tree.get_node_mut(inline_viewport) {
+                            let mut computed_style: Style = item_count.get_style();
+                            computed_style.get_mut_layout().set_display(Display::Flex);
+                            item_count.set_style(computed_style);
+                            tree.mark_dirty(inline_viewport, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+                animate_fullscreen_portal_exit(&ctx_portal, portal, false);
             }
-            handle.with_write(
-                |tree: &mut SceneTree| {
-                    tree.cancel_subtree_transitions(portal);
-                    if !is_open {
-                        tree.clear_subtree_hover(portal);
-                    }
-                    if let Some(item_count) = tree.get_node_mut(inline_viewport) {
-                        let mut computed_style: Style = item_count.get_style();
-                        computed_style.get_mut_layout().set_display(if is_open {
-                            Display::None
-                        } else {
-                            Display::Flex
-                        });
-                        item_count.set_style(computed_style);
-                        tree.mark_dirty(inline_viewport, DIRTY_LAYOUT | DIRTY_PAINT);
-                    }
-                    if let Some(node_entry) = tree.get_node_mut(portal) {
-                        let mut element_style: Style = node_entry.get_style();
-                        element_style.get_mut_layout().set_display(if is_open {
-                            Display::Flex
-                        } else {
-                            Display::None
-                        });
-                        element_style
-                            .get_mut_paint()
-                            .set_pointer_events(if is_open {
-                                PointerEvents::Auto
-                            } else {
-                                PointerEvents::None
-                            })
-                            .set_opacity(1.0)
-                            .set_transform(Transform2D::default());
-                        node_entry.set_style(element_style);
-                    }
-                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                    tree.mark_dirty(portal, dirty_l | DIRTY_PAINT);
-                },
-                (),
-            );
         })
     });
     ctx.get_scene().with_write(

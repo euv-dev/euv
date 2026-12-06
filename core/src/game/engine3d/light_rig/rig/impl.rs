@@ -1504,19 +1504,6 @@ impl Default for LightRig3D {
     ///
     /// - `Self` - Empty light rig.
     fn default() -> Self {
-        Self::empty()
-    }
-}
-
-/// Composable light builders, direct evaluation, and scene presets for `LightRig3D`.
-impl LightRig3D {
-    /// Creates an empty `LightRig3D` ready to receive lights.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Empty light rig.
-    #[must_use]
-    pub fn empty() -> Self {
         Self {
             directional_lights: Vec::new(),
             point_lights: Vec::new(),
@@ -1527,7 +1514,10 @@ impl LightRig3D {
             ambient_intensity: 0.15,
         }
     }
+}
 
+/// Composable light builders, direct evaluation, and scene presets for `LightRig3D`.
+impl LightRig3D {
     /// Appends a directional Sun/Moon light to this rig.
     ///
     /// # Arguments
@@ -1669,7 +1659,7 @@ impl LightRig3D {
     /// - `Self` - Configured three-point studio `LightRig3D`.
     #[must_use]
     pub fn studio_three_point() -> Self {
-        let mut rig: Self = Self::empty();
+        let mut rig: Self = Self::default();
         rig.set_ambient_color(Vec3::new(0.06, 0.065, 0.075));
         rig.set_ambient_intensity(0.12);
         rig.add_area(RigAreaLight3D::new_rect(
@@ -1706,7 +1696,7 @@ impl LightRig3D {
     /// - `Self` - Configured golden-hour outdoor `LightRig3D`.
     #[must_use]
     pub fn golden_hour_outdoor() -> Self {
-        let mut rig: Self = Self::empty();
+        let mut rig: Self = Self::default();
         rig.set_ambient_color(Vec3::new(0.24, 0.19, 0.22));
         rig.set_ambient_intensity(0.25);
         rig.add_directional(RigDirectionalLight3D::from_kelvin(
@@ -1728,7 +1718,7 @@ impl LightRig3D {
     /// - `Self` - Configured cyberpunk neon street `LightRig3D`.
     #[must_use]
     pub fn cyberpunk_neon_street() -> Self {
-        let mut rig: Self = Self::empty();
+        let mut rig: Self = Self::default();
         rig.set_ambient_color(Vec3::new(0.03, 0.05, 0.09));
         rig.set_ambient_intensity(0.15);
         rig.add_directional(RigDirectionalLight3D::from_kelvin(
@@ -1782,7 +1772,7 @@ impl LightRig3D {
     /// - `Self` - Configured museum gallery `LightRig3D`.
     #[must_use]
     pub fn dramatic_museum_spot() -> Self {
-        let mut rig: Self = Self::empty();
+        let mut rig: Self = Self::default();
         rig.set_ambient_color(Vec3::new(0.02, 0.022, 0.028));
         rig.set_ambient_intensity(0.08);
         rig.add_spot(

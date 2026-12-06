@@ -66,9 +66,9 @@ pub enum MiniAppVendor {
 /// QuickApp distribution targets supported by the pure-Rust QuickApp builder.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum QuickAppVendor {
-    /// QuickApp Alliance (`vip.ltpp.euv.quickapp`, Xiaomi/OPPO/vivo/Honor).
+    /// QuickApp Alliance (`dev.euv.quickapp`, Xiaomi/OPPO/vivo/Honor).
     Alliance,
-    /// Huawei QuickApp (`vip.ltpp.euv.huawei.quickapp`).
+    /// Huawei QuickApp (`dev.euv.huawei.quickapp`).
     Huawei,
 }
 

@@ -17,13 +17,22 @@ pub const FLAG_INTERACTIVE: &str = "--interactive";
 /// Command-line flag capturing raw RGBA screenshots of all showcase routes into the following directory.
 pub const FLAG_CAPTURE_DIR: &str = "--capture-dir";
 /// Devtools-only CLI flag printing the live AI Schema v1 runtime & layout snapshot JSON.
-#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
 pub const FLAG_AI_SCHEMA: &str = "--ai-schema";
 /// Devtools-only CLI flag executing a single AI Schema v1 JSON request against the headless showcase.
-#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
 pub const FLAG_AI_QUERY: &str = "--ai-query";
 /// Devtools-only CLI flag executing a single `euv://automation/...` protocol URI against the headless showcase.
-#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
 pub const FLAG_AI_URI: &str = "--ai-uri";
 /// Environment variable overriding the devtools automation bridge bind address (defaults to `127.0.0.1:4174`).
 pub const ENV_AI_INSPECTOR_ADDR: &str = "EUV_AI_INSPECTOR_ADDR";
@@ -34,10 +43,10 @@ pub const MACOS_EVENT_TRACKING_RUN_LOOP_MODE: &str = "NSEventTrackingRunLoopMode
 #[cfg(target_os = "macos")]
 pub const MACOS_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
 /// Browser `window` property exposing the devtools-only JSON automation protocol entrypoint on Web/WebView.
-#[cfg(all(feature = "devtools", target_arch = "wasm32"))]
+#[cfg(all(any(debug_assertions, feature = "devtools"), target_arch = "wasm32"))]
 pub(crate) const WEB_PROP_EUV_AUTOMATION: &str = "__euv_automation";
 /// Browser `window` property exposing the devtools-only `euv://automation/...` URI dispatcher on Web/WebView.
-#[cfg(all(feature = "devtools", target_arch = "wasm32"))]
+#[cfg(all(any(debug_assertions, feature = "devtools"), target_arch = "wasm32"))]
 pub(crate) const WEB_PROP_EUV_AUTOMATION_URI: &str = "__euv_automation_uri";
 /// DOM KeyboardEvent key name for Enter.
 pub(crate) const WEB_KEY_ENTER: &str = "Enter";

@@ -30,7 +30,7 @@ impl GyroLiquidSceneState {
         solver.capture_snapshot_into(&mut init_snap);
         let snapshots: DoubleBufferedSnapshot<FluidSimSnapshot> =
             DoubleBufferedSnapshot::new(init_snap);
-        let renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::new_renderer();
+        let renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
         let frame_pool: RenderBufferPool = RenderBufferPool::with_capacity(FLUID_SCENE_POOL_SLOTS);
         let mut state: Self = Self {
             solver,

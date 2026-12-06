@@ -1,5 +1,28 @@
 use super::*;
 
+/// Returns a monotonic wall-clock millisecond timestamp portable across Native and WebAssembly targets.
+///
+/// # Returns
+///
+/// - `u64` - Monotonic elapsed wall-clock milliseconds.
+#[must_use]
+pub(crate) fn context_monotonic_wall_ms() -> u64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        CONTEXT_MONOTONIC_ORIGIN
+            .get_or_init(Instant::now)
+            .elapsed()
+            .as_millis() as u64
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        window()
+            .and_then(|win: Window| win.performance())
+            .map(|perf: Performance| perf.now().max(0.0) as u64)
+            .unwrap_or(0)
+    }
+}
+
 /// Runs `operation` with `ctx` bound as the active ambient `Context`, restoring any previous context on exit.
 ///
 /// # Arguments

@@ -4028,7 +4028,7 @@ impl EuvExternalLink {
             );
             style! {
                 FlexDirection::Row
-                AlignSelf::Start
+                Width(Length::FitContent)
                 Height(Length::Px(live_geo.get_control_sm()))
                 Padding(Edges::symmetric(0.0, SPACE_MD))
                 JustifyContent::Center

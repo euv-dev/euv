@@ -21,7 +21,7 @@ fn normalize_web_hash_route_handles_edge_cases_and_dynamic_routes() {
         normalize_web_hash_route("#/unknown/nested?q=1"),
         ROUTE_OVERVIEW
     );
-    let hub: DynamicUpdateHub = DynamicUpdateHub::new();
+    let hub: DynamicUpdateHub = DynamicUpdateHub::default();
     let mut update: DynamicPageUpdate = DynamicPageUpdate::new(
         ROUTE_PROMO_LIVE.to_string(),
         "Promo Live".to_string(),
@@ -420,7 +420,20 @@ fn showcase_navbar_transitions_to_idle_when_static_and_stays_idle_after_benign_e
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app_with_viewport(true, RenderMode::Software, 1280, 800, 2.0).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
-    for route in [ROUTE_OVERVIEW, ROUTE_SETTINGS, ROUTE_FORMS] {
+    let mobile_safe_area: SafeAreaInsets = SafeAreaInsets::new(42.0, 0.0, 24.0, 0.0);
+    app.update_display_refresh_rate_hz(120.0);
+    app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, mobile_safe_area));
+    for route in [
+        ROUTE_OVERVIEW,
+        ROUTE_SETTINGS,
+        ROUTE_FORMS,
+        ROUTE_AI_STUDIO,
+        ROUTE_ENGINE_SANDBOX,
+        ROUTE_CHARTS,
+        ROUTE_RENDER,
+        ROUTE_WINDOW,
+        ROUTE_SYSTEM,
+    ] {
         let _: bool = state.get_route().set_if_changed(route.to_string());
         for _ in 0..24usize {
             let _: FrameStats = app.step_game_frame(0.05).unwrap();
@@ -430,6 +443,12 @@ fn showcase_navbar_transitions_to_idle_when_static_and_stays_idle_after_benign_e
             }
         }
         let _: bool = take_frame_needed();
+        let active_theme: ThemeMode = app.get_window_state().get_system_theme();
+        let active_scale: f32 = app.get_window_state().get_scale_factor();
+        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, mobile_safe_area));
+        app.dispatch_window_event(WindowEvent::ThemeChanged(wid, active_theme));
+        app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, active_scale));
+        app.update_display_refresh_rate_hz(120.0);
         assert!(
             !app.has_active_animations()
                 && !app.has_active_scroll_motion()
@@ -455,20 +474,38 @@ fn showcase_navbar_transitions_to_idle_when_static_and_stays_idle_after_benign_e
         }
         assert!(entered_idle);
         app.dispatch_window_event(WindowEvent::System(SystemEvent::DeviceMotion(
-            DeviceMotionSample::upright(),
+            DeviceMotionSample::default(),
         )));
         app.dispatch_window_event(WindowEvent::Focused(wid, true));
+        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, mobile_safe_area));
+        app.dispatch_window_event(WindowEvent::ThemeChanged(wid, active_theme));
+        app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, active_scale));
         let _: FrameStats = app.step_frame().unwrap();
         let _: bool = take_frame_needed();
         assert!(app.is_idle());
         assert!(app.get_context().get_is_idle().get_untracked());
         assert_eq!(app.get_context().get_live_fps().get_untracked(), 0.0);
         assert_eq!(app.get_context().get_present_fps().get_untracked(), 0.0);
+        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, mobile_safe_area));
+        app.dispatch_window_event(WindowEvent::ThemeChanged(wid, active_theme));
+        app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, active_scale));
+        app.update_display_refresh_rate_hz(120.0);
+        if route != ROUTE_WINDOW {
+            app.update_display_refresh_rate_hz(60.0);
+            app.update_display_refresh_rate_hz(120.0);
+        }
         assert!(
-            !app.has_active_animations()
+            app.is_idle()
+                && !app.has_active_animations()
                 && !app.has_active_scroll_motion()
                 && !app.has_dirty_scene()
-                && !app.get_idle_badge_paint_pending()
+                && !app.get_idle_badge_paint_pending(),
+            "route={route} woke up after idle: idle={} anim={} scroll={} dirty={} pending={}",
+            app.is_idle(),
+            app.has_active_animations(),
+            app.has_active_scroll_motion(),
+            app.has_dirty_scene(),
+            app.get_idle_badge_paint_pending()
         );
         let idle_labels: Vec<String> = app.get_scene().with_read(
             |tree: &SceneTree| {

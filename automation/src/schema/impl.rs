@@ -1080,7 +1080,7 @@ impl AiAppHooks {
     pub(crate) fn read_config(&self, keys: &[String]) -> Option<Value> {
         let Self { config_reader, .. } = self;
         let reader: &AiConfigReader = config_reader.as_ref()?;
-        let mut factor_val = reader.try_borrow_mut().ok()?;
+        let mut factor_val: AiConfigReaderGuard<'_> = reader.try_borrow_mut().ok()?;
         Some(factor_val(keys))
     }
 }
@@ -1645,6 +1645,7 @@ impl AiSchemaProtocol {
     fn format_length(len: Length) -> String {
         match len {
             Length::Auto => LENGTH_AUTO_LABEL.to_string(),
+            Length::FitContent => LENGTH_FIT_CONTENT_LABEL.to_string(),
             Length::Px(item_val) => format!("{item_val:.1}px"),
             Length::Percent(tex_v) => format!("{tex_v:.1}%"),
             Length::Fraction(bary_v) => format!("{bary_v:.2}fr"),

@@ -42,6 +42,7 @@ impl NativeGpuDriver {
             scene_boat_pipeline_handle: probed.scene_boat_pipeline_handle,
             scene_3d_sky_pipeline_handle: probed.scene_3d_sky_pipeline_handle,
             scene_3d_mesh_pipeline_handle: probed.scene_3d_mesh_pipeline_handle,
+            scene_3d_mesh_alpha_pipeline_handle: probed.scene_3d_mesh_alpha_pipeline_handle,
             scene_depth_stencil_handle: probed.scene_depth_stencil_handle,
             scene_color_texture_handle: 0,
             scene_depth_texture_handle: 0,
@@ -361,6 +362,7 @@ impl Drop for NativeGpuDriver {
             scene_boat_pipeline_handle,
             scene_3d_sky_pipeline_handle,
             scene_3d_mesh_pipeline_handle,
+            scene_3d_mesh_alpha_pipeline_handle,
             scene_depth_stencil_handle,
             scene_color_texture_handle,
             scene_depth_texture_handle,
@@ -446,6 +448,7 @@ impl Drop for NativeGpuDriver {
         release_native_gpu_object(*scene_depth_texture_handle);
         release_native_gpu_object(*scene_3d_vertex_buffer_handle);
         release_native_gpu_object(*scene_depth_stencil_handle);
+        release_native_gpu_object(*scene_3d_mesh_alpha_pipeline_handle);
         release_native_gpu_object(*scene_3d_mesh_pipeline_handle);
         release_native_gpu_object(*scene_3d_sky_pipeline_handle);
         release_native_gpu_object(*scene_boat_pipeline_handle);

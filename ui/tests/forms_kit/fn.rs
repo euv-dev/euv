@@ -295,7 +295,7 @@ fn date_range_ordering_presets_and_preview_logic_are_exact() {
         EuvCalendarDate::new(2026, 1, 31).prev_month(),
         EuvCalendarDate::new(2025, 12, 31)
     );
-    let mut range: EuvDateRange = EuvDateRange::empty();
+    let mut range: EuvDateRange = EuvDateRange::default();
     let d_late: EuvCalendarDate = EuvCalendarDate::new(2026, 12, 20);
     let d_early: EuvCalendarDate = EuvCalendarDate::new(2026, 12, 10);
     range = range.apply_click(d_late);
@@ -468,7 +468,7 @@ fn all_forms_kit_components_mount_interact_and_switch_light_dark_themes_cleanly(
     let validator: EuvFormValidator = EuvFormValidator::new();
     let name_err: Signal<Option<String>> =
         validator.register_field("name", name_val, vec![EuvValidationRule::Required]);
-    let date_range_sig: Signal<EuvDateRange> = Signal::new(EuvDateRange::empty());
+    let date_range_sig: Signal<EuvDateRange> = Signal::new(EuvDateRange::default());
     let date_open_sig: Signal<bool> = Signal::new(true);
     let slider_sig: Signal<(f32, f32)> = Signal::new((20.0, 80.0));
     let files_sig: Signal<Vec<EuvUploadFileItem>> = Signal::new(vec![
@@ -746,7 +746,7 @@ fn rich_select_cascader_and_date_range_picker_interactive_handlers_work() {
     let changed_val_c: Rc<RefCell<String>> = Rc::clone(&changed_val);
     let casc_path: Signal<Vec<String>> = Signal::new(Vec::new());
     let casc_open: Signal<bool> = Signal::new(true);
-    let range_sig: Signal<EuvDateRange> = Signal::new(EuvDateRange::empty());
+    let range_sig: Signal<EuvDateRange> = Signal::new(EuvDateRange::default());
     let date_open: Signal<bool> = Signal::new(true);
     let mut app: App = headless_test_app();
     let _: NodeId = app.mount(move || {

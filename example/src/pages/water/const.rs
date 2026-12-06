@@ -16,4 +16,3 @@ pub(crate) const WATER_VISC_SCALE_HONEY: f32 = 5.5;
 pub(crate) const WATER_TENSION_WATER: f32 = 1.0;
 pub(crate) const WATER_TENSION_OIL: f32 = 0.75;
 pub(crate) const WATER_TENSION_HONEY: f32 = 1.15;
-pub(crate) const WATER_FS_PILL_RADIUS: f32 = 999.0;

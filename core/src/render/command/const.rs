@@ -1,5 +1,5 @@
 /// Logical pixel leading clearance separating the empty-input caret from focused placeholder text.
-pub(crate) const PLACEHOLDER_FOCUSED_CARET_CLEARANCE_PX: f32 = 2.5;
+pub(crate) const PLACEHOLDER_FOCUSED_CARET_CLEARANCE_PX: f32 = 3.5;
 
 /// Power-of-two direct-mapped slot count for cross-frame retained `DrawCommand` subtree fragments.
 pub(crate) const PAINT_FRAGMENT_CACHE_SLOTS: usize = 512;

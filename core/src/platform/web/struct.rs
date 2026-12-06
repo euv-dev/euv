@@ -1,8 +1,8 @@
 use super::*;
 
-/// Lazily compiled WebGL2 offscreen hardware scene pipelines for Ocean + Origami Boat and Instanced 3D PBR Open-World rendering.
+/// Lazily compiled WebGL2 Ocean + Origami Boat GPU shader and geometry resources.
 #[derive(Clone)]
-pub(crate) struct WebGl2ScenePipeline {
+pub(crate) struct WebGl2OceanResources {
     /// Compiled fullscreen GPU ocean shader program.
     pub(crate) ocean_program: WebGlProgram,
     /// `u_time_agit_hor_aspect` uniform location.
@@ -19,6 +19,11 @@ pub(crate) struct WebGl2ScenePipeline {
     pub(crate) boat_vbo: WebGlBuffer,
     /// Allocated byte capacity of `boat_vbo`.
     pub(crate) boat_vbo_cap: usize,
+}
+
+/// Lazily compiled WebGL2 Instanced 3D PBR Open-World GPU shader and geometry resources.
+#[derive(Clone)]
+pub(crate) struct WebGl2World3dResources {
     /// Compiled fullscreen 3D atmospheric sky gradient shader program.
     pub(crate) sky3d_program: WebGlProgram,
     /// `u_view_proj` location on `sky3d_program`.
@@ -61,6 +66,11 @@ pub(crate) struct WebGl2ScenePipeline {
     pub(crate) mesh3d_inst_cap: usize,
     /// Cached byte offset bound on instanced attribute slots `3..9` of `mesh3d_vao`.
     pub(crate) mesh3d_inst_base_off: i32,
+}
+
+/// Lazily compiled WebGL2 offscreen hardware scene pipelines for Ocean + Origami Boat, Instanced 3D PBR Open-World, and Quantized PBR rendering.
+#[derive(Clone)]
+pub(crate) struct WebGl2ScenePipeline {
     /// Offscreen scene FBO rendering color + depth before UI compositing.
     pub(crate) scene_fbo: WebGlFramebuffer,
     /// Offscreen RGBA8 color texture attached to `scene_fbo` and bound on UI `TEXTURE3`.
@@ -73,6 +83,14 @@ pub(crate) struct WebGl2ScenePipeline {
     pub(crate) wake_tex: WebGlTexture,
     /// Allocated `(width, height)` of `wake_tex`.
     pub(crate) wake_dims: (u32, u32),
+    /// Lazily compiled Ocean + Origami Boat shader and VAO/VBO resources.
+    pub(crate) ocean: Option<WebGl2OceanResources>,
+    /// True if Ocean shader compilation failed and should not be retried each frame.
+    pub(crate) ocean_init_failed: bool,
+    /// Lazily compiled Instanced 3D PBR Open-World shader and VAO/VBO resources.
+    pub(crate) world3d: Option<WebGl2World3dResources>,
+    /// True if World3d shader compilation failed and should not be retried each frame.
+    pub(crate) world3d_init_failed: bool,
     /// Lazily initialized quantized PBR + GPU skinning + mipmap streaming pipeline (`DirectGpuScenePass::PbrScene`).
     pub(crate) pbr: Option<WebGl2PbrResources>,
 }

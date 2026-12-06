@@ -55,7 +55,7 @@ impl DevBridgeSession {
 }
 
 /// Security state helpers evaluated off-thread by the HTTP worker.
-#[cfg(feature = "devtools")]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
 /// Inherent implementation of [`DevBridgeSecurityState`].
 impl DevBridgeSecurityState {
@@ -167,7 +167,7 @@ impl DevBridgeSecurityState {
 }
 
 /// Coalesced latest-frame observation mailbox implementation.
-#[cfg(feature = "devtools")]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
 /// Inherent implementation of [`DevBridgeObservationSlot`].
 impl DevBridgeObservationSlot {
@@ -230,7 +230,7 @@ impl DevBridgeObservationSlot {
 }
 
 /// Background non-blocking HTTP/JSON worker implementation isolating all network I/O, auth checks, observation reads, and serialization off the UI thread.
-#[cfg(feature = "devtools")]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
 /// Inherent implementation of [`BridgeWorkerState`].
 impl BridgeWorkerState {
@@ -1104,7 +1104,7 @@ impl BridgeWorkerState {
 }
 
 /// Dev-mode live non-blocking async HTTP/JSON AI Schema inspector implementation.
-#[cfg(feature = "devtools")]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
 /// Inherent implementation of [`DevAutomationBridge`].
 impl DevAutomationBridge {
@@ -1693,7 +1693,7 @@ impl DevAutomationBridge {
 }
 
 /// Clean shutdown of the resident background worker thread when `DevAutomationBridge` is dropped.
-#[cfg(feature = "devtools")]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
 /// Implements [`Drop`] for [`DevAutomationBridge`].
 impl Drop for DevAutomationBridge {
@@ -1718,7 +1718,10 @@ impl Drop for DevAutomationBridge {
 }
 
 /// Zero-cost release/WASM no-op implementation of `DevAutomationBridge`.
-#[cfg(any(target_arch = "wasm32", not(feature = "devtools")))]
+#[cfg(any(
+    target_arch = "wasm32",
+    not(any(debug_assertions, feature = "devtools"))
+))]
 /// Inherent implementation of [`DevAutomationBridge`].
 impl DevAutomationBridge {
     /// Returns `true` when `devtools` is enabled on native targets (`false` in default/WASM builds).

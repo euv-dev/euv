@@ -1286,7 +1286,7 @@ impl PlatformBackend for MacOsPlatform {
             rec.metal_driver.is_none()
         };
         if needs_attach && !self.attach_metal_direct_driver(id) {
-            return Ok(GpuPresentReceipt::unsupported());
+            return Ok(GpuPresentReceipt::default());
         }
         let driver_arc: Arc<Mutex<NativeGpuDriver>> = {
             let rec: &MacOsWindowRecord = self
@@ -1295,7 +1295,7 @@ impl PlatformBackend for MacOsPlatform {
                 .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
             let MacOsWindowRecord { metal_driver, .. } = rec;
             let Some(arc) = metal_driver.clone() else {
-                return Ok(GpuPresentReceipt::unsupported());
+                return Ok(GpuPresentReceipt::default());
             };
             arc
         };

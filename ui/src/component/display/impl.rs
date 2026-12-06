@@ -70,7 +70,8 @@ impl EuvBadge {
         row_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
-            .set_align_self(AlignSelf::Start)
+            .set_flex_shrink(0.0)
+            .set_width(Length::FitContent)
             .set_height(Length::Px(24.0))
             .set_justify_content(JustifyContent::Center)
             .set_align_items(AlignItems::Center)
@@ -1247,13 +1248,14 @@ impl EuvTable {
             StopScrollPropagation(true)
             StopEventPropagation(true)
         };
+        let header_surface: SurfaceColors = resolve_toolbar_header_surface(live_p);
         let row_style: Style = style! {
             Width(Length::Percent(100.0))
             Padding(init_fs.get_header_padding())
             JustifyContent::SpaceBetween
             AlignItems::Center
             Gap(SPACE_SM)
-            Background(live_p.get_muted())
+            Background(header_surface.get_bg())
             Overflow::Hidden
             TextSelectMode::None
         };
@@ -1263,7 +1265,7 @@ impl EuvTable {
             MinWidth(Length::Px(0.0))
             FontSize(13.0)
             FontWeight::SemiBold
-            TextColor(live_p.get_foreground())
+            TextColor(header_surface.get_fg())
             TextOverflow::Ellipsis
         };
         let view_style: Style = style! {
@@ -1427,9 +1429,11 @@ impl EuvTable {
                     .set_row_gap(SPACE_SM)
                     .set_column_gap(SPACE_SM)
                     .set_overflow(Overflow::Hidden);
+                let inline_header_surface: SurfaceColors =
+                    resolve_toolbar_header_surface(theme_palette);
                 toolbar_st
                     .get_mut_paint()
-                    .set_background(Some(theme_palette.get_muted()));
+                    .set_background(Some(inline_header_surface.get_bg()));
                 let toolbar_row: NodeId = tree.create_view(toolbar_st);
                 let mut title_st: Style = Style::default();
                 title_st
@@ -1660,10 +1664,12 @@ impl EuvTable {
                                                 element_style
                                                     .get_mut_paint()
                                                     .set_background(Some(live_bg))
-                                                    .set_pointer_events(PointerEvents::Auto)
-                                                    .set_opacity(1.0)
-                                                    .set_transform(Transform2D::default());
+                                                    .set_pointer_events(PointerEvents::Auto);
                                             }
+                                            animate_fullscreen_portal_enter(
+                                                blend_factor,
+                                                fs_portal,
+                                            );
                                             let _: Vec<(UiEventHandler, UiEvent)> =
                                                 blend_factor.update_focus(Some(fs_portal));
                                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
@@ -1694,7 +1700,7 @@ impl EuvTable {
                                 if fs_acquired.replace(false) {
                                     exit_fullscreen();
                                 }
-                                handle_ov.dismiss_portal_immediate(fs_portal);
+                                animate_fullscreen_portal_exit(&ctx_build, fs_portal, true);
                             }
                         })
                     });

@@ -73,10 +73,7 @@ impl ThemeKey {
         } else {
             ThemeMode::Dark
         };
-        Some(Self {
-            scheme: schemes[scheme_idx],
-            mode,
-        })
+        Some(schemes[scheme_idx].theme_key(mode))
     }
 
     /// Resolves a zero-copy `'static` reference into `THEME_TOKENS_LUT` in O(1).
@@ -110,7 +107,7 @@ impl ThemeKey {
     }
 }
 
-/// Default theme tokens resolving from the active compile-time feature scheme in Light mode.
+/// Default theme tokens resolving from `DesignScheme::default()` in Light mode.
 impl Default for ThemeTokens {
     /// Creates default `ThemeTokens`.
     ///
@@ -119,7 +116,7 @@ impl Default for ThemeTokens {
     /// - `Self` - Resolved design tokens.
     #[inline(always)]
     fn default() -> Self {
-        Self::resolve(active_feature_scheme(), ThemeMode::Light)
+        Self::resolve(DesignScheme::default(), ThemeMode::Light)
     }
 }
 

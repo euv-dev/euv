@@ -1106,9 +1106,9 @@ impl EuvGameViewportFrame {
                                 let _: &mut PaintStyle = st
                                     .get_mut_paint()
                                     .set_background(Some(live_p.get_media_surface()))
-                                    .set_pointer_events(PointerEvents::Auto)
-                                    .set_opacity(1.0);
+                                    .set_pointer_events(PointerEvents::Auto);
                             }
+                            animate_fullscreen_portal_enter(tree, fs_portal);
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
                             notify_frame_needed();
@@ -1123,6 +1123,7 @@ impl EuvGameViewportFrame {
                     } else {
                         handle.with_write(
                             |tree: &mut SceneTree| {
+                                tree.cancel_node_transitions(fs_portal);
                                 tree.append_child(inline_host, viewport_node);
                                 if let Some(node) = tree.get_node_mut(fs_portal) {
                                     let st: &mut Style = node.get_mut_style();
@@ -1148,20 +1149,12 @@ impl EuvGameViewportFrame {
                     handle.with_write(
                         |tree: &mut SceneTree| {
                             tree.append_child(inline_host, viewport_node);
-                            if let Some(node) = tree.get_node_mut(fs_portal) {
-                                let st: &mut Style = node.get_mut_style();
-                                let _: &mut LayoutStyle =
-                                    st.get_mut_layout().set_display(Display::None);
-                                let _: &mut PaintStyle =
-                                    st.get_mut_paint().set_pointer_events(PointerEvents::None);
-                            }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
                             tree.mark_dirty(inline_host, dirty_l | DIRTY_PAINT);
-                            notify_frame_needed();
                         },
                         (),
                     );
+                    animate_fullscreen_portal_exit(&ctx_fs, fs_portal, false);
                 }
             })
         });

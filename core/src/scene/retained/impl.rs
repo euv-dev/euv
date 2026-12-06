@@ -20,16 +20,6 @@ impl RetainedScrollLayer {
 
 /// Bounded retained scroll-layer capture, restoration, and target-page pre-warming for `RetainedLayerRegistry`.
 impl RetainedLayerRegistry {
-    /// Creates an empty `RetainedLayerRegistry`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Empty retained layer registry.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Returns a cloned snapshot of the retained layer record for `route_key`, if registered.
     ///
     /// # Arguments

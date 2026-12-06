@@ -1,37 +1,37 @@
 use super::*;
 
-crate::euv_devtools_only_items! {
-    /// Copies UTF-8 `text` into fixed `dest`, truncating safely on a valid UTF-8 character boundary.
-    ///
-    /// # Arguments
-    ///
-    /// - `&str` - Source UTF-8 slice.
-    /// - `&mut [u8]` - Destination fixed-size byte buffer.
-    ///
-    /// # Returns
-    ///
-    /// - `usize` - Number of valid UTF-8 bytes written into `dest`.
-    #[must_use]
-    pub(crate) fn copy_utf8_truncated(text: &str, dest: &mut [u8]) -> usize {
-        let bytes: &[u8] = text.as_bytes();
-        let max_len: usize = bytes.len().min(dest.len());
-        let mut valid_len: usize = max_len;
-        while valid_len > 0 && !text.is_char_boundary(valid_len) {
-            valid_len -= 1;
-        }
-        dest[..valid_len].copy_from_slice(&bytes[..valid_len]);
-        valid_len
+/// Copies UTF-8 `text` into fixed `dest`, truncating safely on a valid UTF-8 character boundary.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 slice.
+/// - `&mut [u8]` - Destination fixed-size byte buffer.
+///
+/// # Returns
+///
+/// - `usize` - Number of valid UTF-8 bytes written into `dest`.
+#[cfg(any(debug_assertions, feature = "devtools"))]
+#[must_use]
+pub(crate) fn copy_utf8_truncated(text: &str, dest: &mut [u8]) -> usize {
+    let bytes: &[u8] = text.as_bytes();
+    let max_len: usize = bytes.len().min(dest.len());
+    let mut valid_len: usize = max_len;
+    while valid_len > 0 && !text.is_char_boundary(valid_len) {
+        valid_len -= 1;
     }
+    dest[..valid_len].copy_from_slice(&bytes[..valid_len]);
+    valid_len
+}
 
-    /// Returns the lazily initialized global runtime context mutex.
-    ///
-    /// # Returns
-    ///
-    /// - `&'static Mutex<InlineRuntimeContextState>` - Global runtime context mutex.
-    #[must_use]
-    fn runtime_context_lock() -> &'static Mutex<InlineRuntimeContextState> {
-        PANIC_RUNTIME_CONTEXT.get_or_init(|| Mutex::new(InlineRuntimeContextState::new_default()))
-    }
+/// Returns the lazily initialized global runtime context mutex.
+///
+/// # Returns
+///
+/// - `&'static Mutex<InlineRuntimeContextState>` - Global runtime context mutex.
+#[cfg(any(debug_assertions, feature = "devtools"))]
+#[must_use]
+fn runtime_context_lock() -> &'static Mutex<InlineRuntimeContextState> {
+    PANIC_RUNTIME_CONTEXT.get_or_init(|| Mutex::new(InlineRuntimeContextState::new_default()))
 }
 
 /// Returns the lazily initialized global panic forensics ring mutex.
@@ -172,15 +172,15 @@ fn extract_hook_message(info: &PanicHookInfo<'_>) -> String {
 /// - `&str` - Normalized event kind (`"ui_event"`, `"route"`, `"overlay"`, `"idle"`, etc.).
 /// - `&str` - Concise event detail summary.
 pub fn record_runtime_breadcrumb(kind: &str, detail: &str) {
-    crate::euv_devtools_or_prod! {
-        devtools => {
-            if let Ok(mut guard) = runtime_context_lock().try_lock() {
-                guard.push_breadcrumb(kind, detail);
-            }
-        },
-        prod => {
-            let _: (&str, &str) = (kind, detail);
-        },
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    {
+        if let Ok(mut guard) = runtime_context_lock().try_lock() {
+            guard.push_breadcrumb(kind, detail);
+        }
+    }
+    #[cfg(not(any(debug_assertions, feature = "devtools")))]
+    {
+        let _: (&str, &str) = (kind, detail);
     }
 }
 
@@ -202,52 +202,52 @@ pub fn update_runtime_context(
     frame_seq: Option<u64>,
     is_idle: Option<bool>,
 ) {
-    crate::euv_devtools_or_prod! {
-        devtools => {
-            if let Ok(mut guard) = runtime_context_lock().try_lock() {
-                if let Some(route_val) = active_route {
-                    guard.route_len = copy_utf8_truncated(route_val, &mut guard.route_buf);
-                    guard.push_breadcrumb(PANIC_BREADCRUMB_KIND_ROUTE, route_val);
-                }
-                if let Some((width_val, height_val, scale_val)) = viewport_scale {
-                    guard.viewport_width = width_val;
-                    guard.viewport_height = height_val;
-                    guard.scale_factor = scale_val;
-                }
-                if let Some(theme_val) = theme {
-                    guard.theme_len = copy_utf8_truncated(theme_val, &mut guard.theme_buf);
-                }
-                if let Some(overlays_val) = active_overlays_csv {
-                    guard.overlays_len = copy_utf8_truncated(overlays_val, &mut guard.overlays_buf);
-                    if !overlays_val.is_empty() {
-                        guard.push_breadcrumb(PANIC_BREADCRUMB_KIND_OVERLAY, overlays_val);
-                    }
-                }
-                if let Some(seq_val) = frame_seq {
-                    guard.frame_seq = seq_val;
-                }
-                if let Some(idle_val) = is_idle {
-                    let prev_idle: bool = guard.is_idle;
-                    guard.is_idle = idle_val;
-                    if prev_idle != idle_val {
-                        let detail: &str = if idle_val {
-                            PANIC_IDLE_ENTERED_DETAIL
-                        } else {
-                            PANIC_IDLE_RESUMED_DETAIL
-                        };
-                        guard.push_breadcrumb(PANIC_BREADCRUMB_KIND_IDLE, detail);
-                    }
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    {
+        if let Ok(mut guard) = runtime_context_lock().try_lock() {
+            if let Some(route_val) = active_route {
+                guard.route_len = copy_utf8_truncated(route_val, &mut guard.route_buf);
+                guard.push_breadcrumb(PANIC_BREADCRUMB_KIND_ROUTE, route_val);
+            }
+            if let Some((width_val, height_val, scale_val)) = viewport_scale {
+                guard.viewport_width = width_val;
+                guard.viewport_height = height_val;
+                guard.scale_factor = scale_val;
+            }
+            if let Some(theme_val) = theme {
+                guard.theme_len = copy_utf8_truncated(theme_val, &mut guard.theme_buf);
+            }
+            if let Some(overlays_val) = active_overlays_csv {
+                guard.overlays_len = copy_utf8_truncated(overlays_val, &mut guard.overlays_buf);
+                if !overlays_val.is_empty() {
+                    guard.push_breadcrumb(PANIC_BREADCRUMB_KIND_OVERLAY, overlays_val);
                 }
             }
-        },
-        prod => {
-            let _: Option<&str> = active_route;
-            let _: Option<(f32, f32, f32)> = viewport_scale;
-            let _: Option<&str> = theme;
-            let _: Option<&str> = active_overlays_csv;
-            let _: Option<u64> = frame_seq;
-            let _: Option<bool> = is_idle;
-        },
+            if let Some(seq_val) = frame_seq {
+                guard.frame_seq = seq_val;
+            }
+            if let Some(idle_val) = is_idle {
+                let prev_idle: bool = guard.is_idle;
+                guard.is_idle = idle_val;
+                if prev_idle != idle_val {
+                    let detail: &str = if idle_val {
+                        PANIC_IDLE_ENTERED_DETAIL
+                    } else {
+                        PANIC_IDLE_RESUMED_DETAIL
+                    };
+                    guard.push_breadcrumb(PANIC_BREADCRUMB_KIND_IDLE, detail);
+                }
+            }
+        }
+    }
+    #[cfg(not(any(debug_assertions, feature = "devtools")))]
+    {
+        let _: Option<&str> = active_route;
+        let _: Option<(f32, f32, f32)> = viewport_scale;
+        let _: Option<&str> = theme;
+        let _: Option<&str> = active_overlays_csv;
+        let _: Option<u64> = frame_seq;
+        let _: Option<bool> = is_idle;
     }
 }
 
@@ -257,33 +257,33 @@ pub fn update_runtime_context(
 ///
 /// - `&WindowEvent` - Incoming window event reference.
 pub(crate) fn record_window_event_breadcrumb(event: &WindowEvent) {
-    crate::euv_devtools_or_prod! {
-        devtools => {
-            let detail: &str = match event {
-                WindowEvent::Resized(..) => PANIC_EVENT_RESIZE,
-                WindowEvent::SafeAreaChanged(..) => PANIC_EVENT_SAFE_AREA,
-                WindowEvent::ThemeChanged(..) => PANIC_EVENT_THEME_CHANGE,
-                WindowEvent::Focused(..) => PANIC_EVENT_FOCUSED,
-                WindowEvent::CloseRequested(_) => PANIC_EVENT_CLOSE_REQUEST,
-                WindowEvent::Lifecycle(_) => PANIC_EVENT_LIFECYCLE,
-                WindowEvent::DeepLink(_) => PANIC_EVENT_DEEP_LINK,
-                WindowEvent::System(_) => PANIC_EVENT_SYSTEM_EVT,
-                WindowEvent::PointerMove(..) => PANIC_EVENT_POINTER_MOVE,
-                WindowEvent::PointerDown(..) => PANIC_EVENT_POINTER_DOWN,
-                WindowEvent::PointerUp(..) => PANIC_EVENT_POINTER_UP,
-                WindowEvent::PointerCancel(..) => PANIC_EVENT_POINTER_CANCEL,
-                WindowEvent::Scroll(..) => PANIC_EVENT_SCROLL,
-                WindowEvent::KeyDown(..) => PANIC_EVENT_KEY_DOWN,
-                WindowEvent::KeyUp(..) => PANIC_EVENT_KEY_UP,
-                WindowEvent::TextInput(..) => PANIC_EVENT_TEXT_INPUT,
-                WindowEvent::Ime(..) => PANIC_EVENT_IME_EVENT,
-                WindowEvent::RedrawRequested(_) => PANIC_EVENT_REDRAW_REQUEST,
-            };
-            record_runtime_breadcrumb(PANIC_BREADCRUMB_KIND_EVENT, detail);
-        },
-        prod => {
-            let _: &WindowEvent = event;
-        },
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    {
+        let detail: &str = match event {
+            WindowEvent::Resized(..) => PANIC_EVENT_RESIZE,
+            WindowEvent::SafeAreaChanged(..) => PANIC_EVENT_SAFE_AREA,
+            WindowEvent::ThemeChanged(..) => PANIC_EVENT_THEME_CHANGE,
+            WindowEvent::Focused(..) => PANIC_EVENT_FOCUSED,
+            WindowEvent::CloseRequested(_) => PANIC_EVENT_CLOSE_REQUEST,
+            WindowEvent::Lifecycle(_) => PANIC_EVENT_LIFECYCLE,
+            WindowEvent::DeepLink(_) => PANIC_EVENT_DEEP_LINK,
+            WindowEvent::System(_) => PANIC_EVENT_SYSTEM_EVT,
+            WindowEvent::PointerMove(..) => PANIC_EVENT_POINTER_MOVE,
+            WindowEvent::PointerDown(..) => PANIC_EVENT_POINTER_DOWN,
+            WindowEvent::PointerUp(..) => PANIC_EVENT_POINTER_UP,
+            WindowEvent::PointerCancel(..) => PANIC_EVENT_POINTER_CANCEL,
+            WindowEvent::Scroll(..) => PANIC_EVENT_SCROLL,
+            WindowEvent::KeyDown(..) => PANIC_EVENT_KEY_DOWN,
+            WindowEvent::KeyUp(..) => PANIC_EVENT_KEY_UP,
+            WindowEvent::TextInput(..) => PANIC_EVENT_TEXT_INPUT,
+            WindowEvent::Ime(..) => PANIC_EVENT_IME_EVENT,
+            WindowEvent::RedrawRequested(_) => PANIC_EVENT_REDRAW_REQUEST,
+        };
+        record_runtime_breadcrumb(PANIC_BREADCRUMB_KIND_EVENT, detail);
+    }
+    #[cfg(not(any(debug_assertions, feature = "devtools")))]
+    {
+        let _: &WindowEvent = event;
     }
 }
 
@@ -294,14 +294,16 @@ pub(crate) fn record_window_event_breadcrumb(event: &WindowEvent) {
 /// - `PanicRuntimeContext` - Current runtime context snapshot.
 #[must_use]
 pub fn snapshot_runtime_context() -> PanicRuntimeContext {
-    crate::euv_devtools_or_prod! {
-        devtools => {
-            match runtime_context_lock().lock() {
-                Ok(guard) => guard.to_owned_context(),
-                Err(poisoned) => poisoned.into_inner().to_owned_context(),
-            }
-        },
-        prod => PanicRuntimeContext::default(),
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    {
+        match runtime_context_lock().lock() {
+            Ok(guard) => guard.to_owned_context(),
+            Err(poisoned) => poisoned.into_inner().to_owned_context(),
+        }
+    }
+    #[cfg(not(any(debug_assertions, feature = "devtools")))]
+    {
+        PanicRuntimeContext::default()
     }
 }
 
@@ -312,20 +314,23 @@ pub fn snapshot_runtime_context() -> PanicRuntimeContext {
 /// - `Vec<RuntimeEventBreadcrumb>` - Recent chronological event breadcrumbs.
 #[must_use]
 pub fn snapshot_runtime_breadcrumbs() -> Vec<RuntimeEventBreadcrumb> {
-    crate::euv_devtools_or_prod! {
-        devtools => {
-            match runtime_context_lock().lock() {
-                Ok(guard) => guard.snapshot_breadcrumbs(),
-                Err(poisoned) => poisoned.into_inner().snapshot_breadcrumbs(),
-            }
-        },
-        prod => Vec::new(),
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    {
+        match runtime_context_lock().lock() {
+            Ok(guard) => guard.snapshot_breadcrumbs(),
+            Err(poisoned) => poisoned.into_inner().snapshot_breadcrumbs(),
+        }
+    }
+    #[cfg(not(any(debug_assertions, feature = "devtools")))]
+    {
+        Vec::new()
     }
 }
 
 /// Clears all stored runtime breadcrumbs and resets context fields to defaults (primarily for deterministic tests).
 pub fn reset_runtime_breadcrumbs() {
-    crate::euv_devtools_only! {
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    {
         match runtime_context_lock().lock() {
             Ok(mut guard) => {
                 *guard = InlineRuntimeContextState::new_default();
@@ -464,7 +469,8 @@ pub fn install_panic_forensics_hook() {
     {
         return;
     }
-    crate::euv_devtools_only! {
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    {
         let _: &Mutex<InlineRuntimeContextState> = runtime_context_lock();
     }
     let _: &Mutex<VecDeque<PanicForensicsRecord>> = panic_ring_lock();

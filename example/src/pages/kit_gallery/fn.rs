@@ -454,7 +454,6 @@ pub fn mount_kit_gallery_page(_state: &ShowcaseState, tokens: ThemeTokens) -> No
         .mount();
     let watermark_card_style: Style = style! {
         Position::Relative
-        MinHeight(Length::Px(132.0))
     };
     let watermark_card: NodeId = view! {
         EuvCard {

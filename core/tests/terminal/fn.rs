@@ -145,7 +145,7 @@ fn terminal_grid_wide_char_overwrite_clears_both_cells_and_edge_truncates() {
 fn terminal_renderer_diff_idle_zero_bytes_and_resize_full_sync() {
     let (mut tree, status, _, _, _, _): (SceneTree, NodeId, NodeId, NodeId, NodeId, Rc<Cell<u32>>) =
         build_sample_terminal_scene();
-    let mut renderer: TerminalRenderer = TerminalRenderer::new();
+    let mut renderer: TerminalRenderer = TerminalRenderer::default();
     let (first_out, first_stats): (String, TerminalDiffStats) =
         renderer.render_tree(&tree, 40, 14, TerminalRenderMode::InteractiveTui);
     assert!(first_stats.get_full_sync());
@@ -181,7 +181,7 @@ fn terminal_renderer_diff_idle_zero_bytes_and_resize_full_sync() {
 fn terminal_renderer_static_plain_text_emits_zero_ansi_and_fallbacks() {
     let (tree, _, _, _, _, _): (SceneTree, NodeId, NodeId, NodeId, NodeId, Rc<Cell<u32>>) =
         build_sample_terminal_scene();
-    let mut renderer: TerminalRenderer = TerminalRenderer::new();
+    let mut renderer: TerminalRenderer = TerminalRenderer::default();
     let (plain, stats): (String, TerminalDiffStats) =
         renderer.render_tree(&tree, 40, 14, TerminalRenderMode::StaticPlainText);
     assert!(!plain.contains('\x1b'));
@@ -206,7 +206,7 @@ fn terminal_renderer_keyboard_focus_scroll_activation_and_exit() {
         NodeId,
         Rc<Cell<u32>>,
     ) = build_sample_terminal_scene();
-    let mut renderer: TerminalRenderer = TerminalRenderer::new();
+    let mut renderer: TerminalRenderer = TerminalRenderer::default();
     let tab_ev: KeyEvent = KeyEvent::new(KeyCode::Tab, Modifiers::default(), false);
     assert_eq!(
         renderer.handle_key(&mut tree, tab_ev),
@@ -320,7 +320,7 @@ impl Write for FailingWriter {
 fn terminal_idle_short_circuit_and_non_text_state_invalidation() {
     let (mut tree, _, _, _, _, _): (SceneTree, NodeId, NodeId, NodeId, NodeId, Rc<Cell<u32>>) =
         build_sample_terminal_scene();
-    let mut renderer: TerminalRenderer = TerminalRenderer::new();
+    let mut renderer: TerminalRenderer = TerminalRenderer::default();
     let (_, first_stats): (String, TerminalDiffStats) =
         renderer.render_tree(&tree, 40, 14, TerminalRenderMode::InteractiveTui);
     assert!(first_stats.get_full_sync());
@@ -358,7 +358,7 @@ fn terminal_idle_short_circuit_and_non_text_state_invalidation() {
 fn terminal_double_buffer_swap_and_write_failure_full_sync_fallback() {
     let (mut tree, status, _, _, _, _): (SceneTree, NodeId, NodeId, NodeId, NodeId, Rc<Cell<u32>>) =
         build_sample_terminal_scene();
-    let mut renderer: TerminalRenderer = TerminalRenderer::new();
+    let mut renderer: TerminalRenderer = TerminalRenderer::default();
     renderer.set_sync_output_mode(true);
     let mut ok_writer: CountingWriter = CountingWriter {
         buf: Vec::new(),
@@ -444,7 +444,7 @@ fn terminal_scroll_view_visible_range_virtualization_and_cli_pipe_mode() {
         tree.append_child(scroll, item);
     }
     tree.append_child(root, scroll);
-    let mut renderer: TerminalRenderer = TerminalRenderer::new();
+    let mut renderer: TerminalRenderer = TerminalRenderer::default();
     let (plain_top, _): (String, TerminalDiffStats) =
         renderer.render_tree(&tree, 32, 8, TerminalRenderMode::StaticPlainText);
     assert!(!renderer.has_previous_frame());

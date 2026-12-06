@@ -214,6 +214,7 @@ pub fn create_showcase_app_with_viewport(
     let enable_bg_workers: bool = !headless && cfg!(not(target_arch = "wasm32"));
     if enable_bg_workers {
         precompile_shaders_async(default_native_gpu_backend());
+        World3D::prewarm_open_world_city_template_async();
     }
     let state: ShowcaseState =
         ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), enable_bg_workers);
@@ -330,7 +331,12 @@ pub fn create_showcase_app_for_platform_with_viewport(
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe_area));
     app.dispatch_window_event(WindowEvent::System(SystemEvent::SafeAreaChanged(safe_area)));
-    let state: ShowcaseState = ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), false);
+    let enable_bg_workers: bool = cfg!(any(target_os = "android", target_os = "ios"));
+    if enable_bg_workers {
+        World3D::prewarm_open_world_city_template_async();
+    }
+    let state: ShowcaseState =
+        ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), enable_bg_workers);
     state.set_default_host_platform_idx(host_platform_matrix_index(app.platform_kind()));
     app.attach_game_host(state.get_game_host().clone());
     app.attach_game_host(state.get_game3d_host().clone());
@@ -1023,30 +1029,56 @@ pub fn euv_web_boot() {
     }
     on_resize.forget();
     let win_ro: Window = win.clone();
-    let on_ro: Closure<dyn FnMut(f64, f64, f64, f64)> =
-        Closure::wrap(Box::new(move |pw: f64, ph: f64, css_w: f64, css_h: f64| {
-            let valid_dims: bool = pw.is_finite() && ph.is_finite();
-            if valid_dims && pw >= 64.0 && ph >= 64.0 {
-                let obs_w: u32 = pw.round().max(1.0) as u32;
-                let obs_h: u32 = ph.round().max(1.0) as u32;
-                WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((obs_w, obs_h)));
+    let on_ro: Closure<dyn FnMut(f64, f64, f64, f64)> = Closure::wrap(Box::new(
+        move |phys_width_raw: f64, phys_height_raw: f64, css_width: f64, css_height: f64| {
+            let mut metrics_changed: bool = false;
+            let valid_dims: bool = phys_width_raw.is_finite() && phys_height_raw.is_finite();
+            if valid_dims && phys_width_raw >= 64.0 && phys_height_raw >= 64.0 {
+                let observed_width: u32 = phys_width_raw.round().max(1.0) as u32;
+                let observed_height: u32 = phys_height_raw.round().max(1.0) as u32;
+                let prev_phys: (u32, u32) = WEB_OBSERVED_PHYS_SIZE.with(Cell::get);
+                if prev_phys != (observed_width, observed_height) {
+                    WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| {
+                        cell.set((observed_width, observed_height))
+                    });
+                    metrics_changed = true;
+                }
             }
-            if css_w.is_finite() && css_h.is_finite() && css_w >= 64.0 && css_h >= 64.0 {
+            if css_width.is_finite()
+                && css_height.is_finite()
+                && css_width >= 64.0
+                && css_height >= 64.0
+            {
                 let dpr_raw: f64 = win_ro.device_pixel_ratio();
                 let dpr: f32 = if dpr_raw.is_finite() && dpr_raw > 0.0 {
                     clamp_viewport_scale(dpr_raw as f32).clamp(WEB_DPR_MIN, WEB_DPR_MAX)
                 } else {
                     1.0
                 };
-                let (left, top, _, _, _): (f64, f64, f64, f64, f32) =
-                    WEB_CACHED_VIEWPORT.with(Cell::get);
-                WEB_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {
-                    cell.set((left, top, css_w, css_h, dpr));
-                });
+                let (left, top, prev_css_width, prev_css_height, prev_dpr): (
+                    f64,
+                    f64,
+                    f64,
+                    f64,
+                    f32,
+                ) = WEB_CACHED_VIEWPORT.with(Cell::get);
+                let css_changed: bool = (prev_css_width - css_width).abs() > 0.25
+                    || (prev_css_height - css_height).abs() > 0.25
+                    || (prev_dpr - dpr).abs() > 0.005;
+                if css_changed {
+                    WEB_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {
+                        cell.set((left, top, css_width, css_height, dpr));
+                    });
+                    metrics_changed = true;
+                }
                 WEB_OBSERVER_HAS_RECT.with(|flag: &Cell<bool>| flag.set(true));
             }
-            web_schedule_viewport_resize(&win_ro);
-        }) as Box<dyn FnMut(f64, f64, f64, f64)>);
+            if metrics_changed {
+                web_schedule_viewport_resize(&win_ro);
+            }
+        },
+    )
+        as Box<dyn FnMut(f64, f64, f64, f64)>);
     let attach_ro_fn: Function =
         Function::new_with_args(WEB_JS_ATTACH_RESIZE_ARGS, WEB_JS_ATTACH_RESIZE_OBSERVER);
     drop(attach_ro_fn.call2(
@@ -1540,7 +1572,9 @@ fn web_stop_raf_pump() {
 /// - `SystemEvent` - Cross-platform system or lifecycle event to normalize and dispatch.
 #[cfg(target_arch = "wasm32")]
 fn web_dispatch_system_event(event: SystemEvent) {
+    let was_paused: bool = !WEB_SHOULD_PUMP.with(Cell::get);
     let mut should_pump: bool = false;
+    let mut has_work: bool = false;
     let mut handled: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
@@ -1548,6 +1582,7 @@ fn web_dispatch_system_event(event: SystemEvent) {
         {
             app.dispatch_system_event(event);
             should_pump = app.should_pump_frames();
+            has_work = app.has_pending_work();
             handled = true;
         }
     });
@@ -1557,7 +1592,12 @@ fn web_dispatch_system_event(event: SystemEvent) {
     WEB_SHOULD_PUMP.with(|flag: &Cell<bool>| flag.set(should_pump));
     if !should_pump {
         web_stop_raf_pump();
-    } else {
+    } else if was_paused
+        || has_work
+        || is_frame_needed()
+        || WEB_NEEDS_FRAME.with(Cell::get)
+        || WEB_VIEWPORT_DIRTY.with(Cell::get)
+    {
         WEB_RAF_LAST_TS.with(|ts_cell: &Cell<f64>| ts_cell.set(0.0));
         web_mark_needs_frame();
         if let Some(win) = window() {
@@ -1822,17 +1862,17 @@ fn web_sync_fullscreen_from_dom(win: &Window, doc: &Document, canvas: &HtmlCanva
 /// - `ThemeMode` - Newly active browser color-scheme preference.
 #[cfg(target_arch = "wasm32")]
 fn web_dispatch_theme_changed(mode: ThemeMode) {
-    let mut dispatched: bool = false;
+    let mut needs_redraw: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
         {
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::ThemeChanged(wid, mode));
-            dispatched = true;
+            needs_redraw = app.has_pending_work() || is_frame_needed();
         }
     });
-    if dispatched {
+    if needs_redraw {
         web_mark_needs_frame();
     }
 }
@@ -2029,7 +2069,6 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document, canvas: &Html
             let visible: bool = kb_delta >= WEB_KEYBOARD_MIN_DELTA_PX;
             let height: f32 = if visible { kb_delta } else { 0.0 };
             web_dispatch_system_event(SystemEvent::KeyboardVisibilityChanged { visible, height });
-            web_mark_needs_frame();
             if web_sync_safe_area() {
                 web_mark_needs_frame();
             }
@@ -3000,7 +3039,7 @@ fn web_report_host_refresh_rate(measured_hz: f32) {
             let prev_fps: f32 = app.get_context().get_live_fps().get_untracked();
             app.report_host_refresh_rate(measured_hz);
             let next_fps: f32 = app.get_context().get_live_fps().get_untracked();
-            if (next_fps - prev_fps).abs() >= 1.0 {
+            if (next_fps - prev_fps).abs() >= 1.0 || app.has_pending_work() || is_frame_needed() {
                 needs_redraw = true;
             }
         }
@@ -3515,7 +3554,7 @@ pub fn euv_web_resize(width: u32, height: u32, dpr: f32) -> u64 {
 /// # Returns
 ///
 /// - `Option<String>` - Serialized `AiSchemaResponse` JSON if `uri` is a valid automation URI.
-#[cfg(any(feature = "devtools", test))]
+#[cfg(any(debug_assertions, feature = "devtools", test))]
 #[must_use]
 pub fn dispatch_automation_uri(app: &mut App, state: &ShowcaseState, uri: &str) -> Option<String> {
     let hooks: AiAppHooks = state.build_ai_hooks();
@@ -3529,31 +3568,31 @@ pub fn dispatch_automation_uri(app: &mut App, state: &ShowcaseState, uri: &str) 
 /// - `&Window` - Active browser or WebView window object.
 #[cfg(target_arch = "wasm32")]
 fn web_attach_dev_automation_bridge(win: &Window) {
-    euv_devtools_or_prod! {
-        devtools => {
-            let on_json: Closure<dyn FnMut(String) -> String> =
-                Closure::wrap(Box::new(|req_json: String| euv_dev_ai_schema(&req_json))
-                    as Box<dyn FnMut(String) -> String>);
-            let _: Result<bool, JsValue> = Reflect::set(
-                win.as_ref(),
-                &JsValue::from_str(WEB_PROP_EUV_AUTOMATION),
-                on_json.as_ref(),
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    {
+        let on_json: Closure<dyn FnMut(String) -> String> =
+            Closure::wrap(Box::new(|req_json: String| euv_dev_ai_schema(&req_json))
+                as Box<dyn FnMut(String) -> String>);
+        let _: Result<bool, JsValue> = Reflect::set(
+            win.as_ref(),
+            &JsValue::from_str(WEB_PROP_EUV_AUTOMATION),
+            on_json.as_ref(),
+        );
+        on_json.forget();
+        let on_uri: Closure<dyn FnMut(String) -> String> =
+            Closure::wrap(
+                Box::new(|uri: String| euv_dev_ai_uri(&uri)) as Box<dyn FnMut(String) -> String>
             );
-            on_json.forget();
-            let on_uri: Closure<dyn FnMut(String) -> String> =
-                Closure::wrap(
-                    Box::new(|uri: String| euv_dev_ai_uri(&uri)) as Box<dyn FnMut(String) -> String>
-                );
-            let _: Result<bool, JsValue> = Reflect::set(
-                win.as_ref(),
-                &JsValue::from_str(WEB_PROP_EUV_AUTOMATION_URI),
-                on_uri.as_ref(),
-            );
-            on_uri.forget();
-        },
-        prod => {
-            let _: &Window = win;
-        },
+        let _: Result<bool, JsValue> = Reflect::set(
+            win.as_ref(),
+            &JsValue::from_str(WEB_PROP_EUV_AUTOMATION_URI),
+            on_uri.as_ref(),
+        );
+        on_uri.forget();
+    }
+    #[cfg(not(any(debug_assertions, feature = "devtools")))]
+    {
+        let _: &Window = win;
     }
 }
 
@@ -3566,7 +3605,7 @@ fn web_attach_dev_automation_bridge(win: &Window) {
 /// # Returns
 ///
 /// - `String` - Serialized `AiSchemaResponse` JSON string.
-#[cfg(all(feature = "devtools", target_arch = "wasm32"))]
+#[cfg(all(any(debug_assertions, feature = "devtools"), target_arch = "wasm32"))]
 #[wasm_bindgen]
 pub fn euv_dev_ai_schema(request_json: &str) -> String {
     let out: String = WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
@@ -3593,7 +3632,7 @@ pub fn euv_dev_ai_schema(request_json: &str) -> String {
 /// # Returns
 ///
 /// - `String` - Serialized `AiSchemaResponse` JSON string (or empty string if unrecognized).
-#[cfg(all(feature = "devtools", target_arch = "wasm32"))]
+#[cfg(all(any(debug_assertions, feature = "devtools"), target_arch = "wasm32"))]
 #[wasm_bindgen]
 pub fn euv_dev_ai_uri(uri: &str) -> String {
     let out: String = WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
@@ -4302,8 +4341,14 @@ pub fn euv_host_resize(logical_w: u32, logical_h: u32, dpr: f32) -> bool {
         } else {
             runtime_ref.get_dpr()
         };
-        let phys_w: u32 = ((width_val as f64) * (scale as f64)).round().max(1.0) as u32;
-        let phys_h: u32 = ((height_val as f64) * (scale as f64)).round().max(1.0) as u32;
+        if width_val == runtime_ref.get_logical_width()
+            && height_val == runtime_ref.get_logical_height()
+            && (scale - runtime_ref.get_dpr()).abs() <= 0.005
+        {
+            return false;
+        }
+        let phys_width: u32 = ((width_val as f64) * (scale as f64)).round().max(1.0) as u32;
+        let phys_height: u32 = ((height_val as f64) * (scale as f64)).round().max(1.0) as u32;
         runtime_ref
             .set_logical_width(width_val)
             .set_logical_height(height_val)
@@ -4312,7 +4357,7 @@ pub fn euv_host_resize(logical_w: u32, logical_h: u32, dpr: f32) -> bool {
             .set_force_full_dirty(true);
         runtime_ref
             .get_mut_app()
-            .set_exact_physical_viewport(phys_w, phys_h, scale);
+            .set_exact_physical_viewport(phys_width, phys_height, scale);
         true
     })
 }
@@ -4343,6 +4388,15 @@ pub fn euv_host_safe_area(top: f32, right: f32, bottom: f32, left: f32) -> bool 
         let wid: WindowId = runtime_ref.get_app().get_window_state().get_id();
         let safe: SafeAreaInsets =
             SafeAreaInsets::new(top.max(0.0), right.max(0.0), bottom.max(0.0), left.max(0.0));
+        if runtime_ref
+            .get_app()
+            .get_context()
+            .get_safe_area()
+            .get_untracked()
+            == safe
+        {
+            return false;
+        }
         runtime_ref
             .get_mut_app()
             .dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe));
@@ -4601,11 +4655,19 @@ pub fn euv_host_theme(is_dark: bool) -> bool {
         } else {
             ThemeMode::Light
         };
-        let _: bool = runtime_ref
+        let system_theme: ThemeMode = runtime_ref
+            .get_app()
+            .get_context()
+            .get_theme_mode()
+            .get_untracked();
+        let mode_changed: bool = runtime_ref
             .get_state()
             .get_theme()
             .get_mode()
             .set_if_changed(theme);
+        if system_theme == theme && !mode_changed {
+            return false;
+        }
         runtime_ref
             .get_mut_app()
             .dispatch_window_event(WindowEvent::ThemeChanged(wid, theme));

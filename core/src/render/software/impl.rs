@@ -2,6 +2,7 @@ use super::*;
 
 /// Persistent work-stealing multi-core band dispatcher delegating to `EngineWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
+/// Inherent implementation of [`BandWorkerPool`].
 impl BandWorkerPool {
     /// Creates a band dispatcher owning only reusable horizontal task scratch buffers on top of `EngineWorkerPool`.
     ///
@@ -4285,7 +4286,7 @@ impl SoftwareRenderer {
     ///
     /// - `(&str, f32)` - Tuple `(line_str, line_off_y)` of single line slice and physical vertical offset.
     /// - `(f32, f32, f32, f32)` - Tuple `(line_h_phys, box_w_phys, letter_sp, space_step)`.
-    /// - `(TextAlign, usize, (u16, bool, bool, bool))` - Tuple `(align, ascii_table_idx, key_meta)`.
+    /// - `(TextAlign, TextOverflow, usize, (u16, bool, bool, bool))` - Tuple `(align, overflow, ascii_table_idx, key_meta)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
     /// - `&mut Vec<(u32, f32, u16, u16)>` - Reusable single-line scratch buffer for `Center`/`Right` alignment.
     /// - `&mut Vec<PositionedGlyph>` - Destination flat glyph slab receiving relative glyphs.
@@ -4293,7 +4294,7 @@ impl SoftwareRenderer {
     fn append_relative_line_glyphs(
         line_info: (&str, f32),
         metrics: (f32, f32, f32, f32),
-        font_meta: (TextAlign, usize, (u16, bool, bool, bool)),
+        font_meta: (TextAlign, TextOverflow, usize, (u16, bool, bool, bool)),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
         line_scratch: &mut Vec<(u32, f32, u16, u16)>,
         out_glyphs: &mut Vec<PositionedGlyph>,
@@ -4301,8 +4302,12 @@ impl SoftwareRenderer {
     ) {
         let (line_str, line_off_y): (&str, f32) = line_info;
         let (line_h_phys, box_w_phys, letter_sp, space_step): (f32, f32, f32, f32) = metrics;
-        let (align, ascii_table_idx, key_meta): (TextAlign, usize, (u16, bool, bool, bool)) =
-            font_meta;
+        let (align, overflow_mode, ascii_table_idx, key_meta): (
+            TextAlign,
+            TextOverflow,
+            usize,
+            (u16, bool, bool, bool),
+        ) = font_meta;
         let (size_tenths, bold, monospace, italic): (u16, bool, bool, bool) = key_meta;
         let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
         let (has_fractional_x, max_glyph_slot): (&mut bool, &mut u32) = state;
@@ -4368,8 +4373,11 @@ impl SoftwareRenderer {
                 }
             }
         }
-        let fit_scale: f32 = if box_w_phys > 1.0 && line_w_phys > box_w_phys + 1.0 {
-            (box_w_phys / line_w_phys).clamp(0.72, 1.0)
+        let fit_scale: f32 = if overflow_mode != TextOverflow::Clip
+            && box_w_phys > 1.0
+            && line_w_phys > box_w_phys + 1.0
+        {
+            (box_w_phys / line_w_phys).clamp(0.94, 1.0)
         } else {
             1.0
         };
@@ -4444,7 +4452,12 @@ impl SoftwareRenderer {
         Self::append_relative_line_glyphs(
             (line_str, 0.0),
             (line_h_phys, box_w_phys, letter_sp, space_step),
-            (style.get_align(), ascii_table_idx, key_meta),
+            (
+                style.get_align(),
+                style.get_overflow(),
+                ascii_table_idx,
+                key_meta,
+            ),
             (glyph_atlas, font_provider),
             line_scratch,
             out_glyphs,
@@ -4491,6 +4504,7 @@ impl SoftwareRenderer {
         let letter_sp: f32 = style.get_letter_spacing() * scale;
         let space_step: f32 = measure_char_advance(' ', style) * scale + letter_sp;
         let align: TextAlign = style.get_align();
+        let overflow_mode: TextOverflow = style.get_overflow();
         let mut has_fractional_x: bool = false;
         let mut max_glyph_slot: u32 = 0;
         for (line_idx, line) in layout.get_lines().iter().enumerate() {
@@ -4498,7 +4512,7 @@ impl SoftwareRenderer {
             Self::append_relative_line_glyphs(
                 (line.get_text().as_str(), line_off_y),
                 (line_h_phys, box_w_phys, letter_sp, space_step),
-                (align, ascii_table_idx, key_meta),
+                (align, overflow_mode, ascii_table_idx, key_meta),
                 (glyph_atlas, font_provider),
                 line_scratch,
                 out_glyphs,
@@ -4646,8 +4660,11 @@ impl SoftwareRenderer {
                 ));
             }
         }
-        let fit_scale: f32 = if box_w_phys > 1.0 && line_w_phys > box_w_phys + 1.0 {
-            (box_w_phys / line_w_phys).clamp(0.72, 1.0)
+        let fit_scale: f32 = if style.get_overflow() != TextOverflow::Clip
+            && box_w_phys > 1.0
+            && line_w_phys > box_w_phys + 1.0
+        {
+            (box_w_phys / line_w_phys).clamp(0.94, 1.0)
         } else {
             1.0
         };
@@ -4800,8 +4817,11 @@ impl SoftwareRenderer {
                     }
                 }
             }
-            let fit_scale: f32 = if box_w_phys > 1.0 && line_w_phys > box_w_phys + 1.0 {
-                (box_w_phys / line_w_phys).clamp(0.72, 1.0)
+            let fit_scale: f32 = if style.get_overflow() != TextOverflow::Clip
+                && box_w_phys > 1.0
+                && line_w_phys > box_w_phys + 1.0
+            {
+                (box_w_phys / line_w_phys).clamp(0.94, 1.0)
             } else {
                 1.0
             };

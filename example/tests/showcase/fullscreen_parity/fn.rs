@@ -221,3 +221,30 @@ fn all_showcase_fullscreen_pages_share_unified_icon_only_buttons_across_themes_a
     }
     reset_fullscreen_state();
 }
+
+#[test]
+fn overview_home_page_exposes_clickable_github_repository_url_opening_browser() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).expect("showcase app");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
+    let _: bool = state.get_route().set_if_changed(ROUTE_OVERVIEW.to_string());
+    let _: FrameStats = app.step_frame().expect("overview frame");
+    let link_pt: Point = find_a11y_center(&app, OVERVIEW_GITHUB_LINK_A11Y);
+    let _: FrameStats = click_at(&mut app, link_pt);
+    assert_eq!(
+        last_opened_external_url().as_deref(),
+        Some(PROJECT_GITHUB_URL)
+    );
+    let btn_pt: Point = find_a11y_center(&app, BTN_OPEN_GITHUB);
+    let _: FrameStats = click_at(&mut app, btn_pt);
+    assert_eq!(
+        last_opened_external_url().as_deref(),
+        Some(PROJECT_GITHUB_URL)
+    );
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+    assert_eq!(report.get_error_count(), 0);
+    reset_reactive_runtime();
+}

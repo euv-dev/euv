@@ -143,7 +143,7 @@ pub fn render_echart_in_viewport(
     } else if effective_series.iter().any(|scale_val: &EuvChartSeries| {
         matches!(scale_val.get_data(), EuvChartSeriesData::GeoMap(_))
     }) {
-        let default_geo: EuvChartGeo = EuvChartGeo::world();
+        let default_geo: EuvChartGeo = EuvChartGeo::default();
         render_geo_system(
             display_list,
             plot_rect,
@@ -2624,7 +2624,7 @@ fn build_effective_x_axes(option: &EuvChartOption, series: &[EuvChartSeries]) ->
                 _ => false,
             });
     if has_only_xy {
-        return vec![EuvChartAxis::value()];
+        return vec![EuvChartAxis::default()];
     }
     if let Some(ds) = option.dataset_opt()
         && let Some(dim0) = ds.get_dimensions().first()
@@ -2655,7 +2655,7 @@ fn build_effective_y_axes(option: &EuvChartOption) -> Vec<EuvChartAxis> {
     if !option.get_y_axes().is_empty() {
         return option.get_y_axes().clone();
     }
-    vec![EuvChartAxis::value()]
+    vec![EuvChartAxis::default()]
 }
 
 /// Returns the maximum category sample count across Cartesian series.

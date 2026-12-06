@@ -4,6 +4,8 @@ pub enum Length {
     /// Automatic size determined by content or parent constraints.
     #[default]
     Auto,
+    /// Intrinsic content-hugging size that does not stretch along a container cross-axis.
+    FitContent,
     /// Device-independent logical pixels.
     Px(f32),
     /// Percentage of the parent container's dimension in `[0.0, 100.0]`.

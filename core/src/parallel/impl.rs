@@ -66,27 +66,6 @@ impl AlignedAtomicUsize {
 
 /// Unified persistent work-stealing thread pool operations for `EngineWorkerPool`.
 impl EngineWorkerPool {
-    /// Creates a new persistent worker pool sized to the host hardware concurrency (`1..=ENGINE_WORKER_MAX_THREADS`).
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Initialized worker pool with warm background threads.
-    #[must_use]
-    pub fn new() -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let total_threads: usize = available_parallelism()
-                .map(usize::from)
-                .unwrap_or(4)
-                .clamp(1, ENGINE_WORKER_MAX_THREADS);
-            Self::with_total_threads(total_threads)
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            Self { worker_count: 0 }
-        }
-    }
-
     /// Creates a persistent worker pool configured for `total_threads` concurrent execution lanes (caller plus background workers).
     ///
     /// # Arguments
@@ -399,12 +378,24 @@ impl Default for EngineWorkerPool {
     ///
     /// - `Self` - Host-sized persistent worker pool.
     fn default() -> Self {
-        Self::new()
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let total_threads: usize = available_parallelism()
+                .map(usize::from)
+                .unwrap_or(4)
+                .clamp(1, ENGINE_WORKER_MAX_THREADS);
+            Self::with_total_threads(total_threads)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self { worker_count: 0 }
+        }
     }
 }
 
 /// Clean background thread shutdown and handle join when an `EngineWorkerPool` drops.
 #[cfg(not(target_arch = "wasm32"))]
+/// Implements [`Drop`] for [`EngineWorkerPool`].
 impl Drop for EngineWorkerPool {
     /// Signals all persistent background worker threads to exit and joins every handle.
     fn drop(&mut self) {

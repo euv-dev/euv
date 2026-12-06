@@ -114,8 +114,10 @@ pub struct GpuWorld3dMeshBuffer {
     /// Monotonic revision incremented only when meshes are built or imported.
     #[get(type(copy))]
     pub(crate) revision: u64,
-    /// Packed non-indexed triangle vertices across all prototype meshes in the scene library.
+    /// Packed non-indexed triangle vertices across all prototype meshes (LOD0 and sculpted LOD1) in the scene library.
     pub(crate) vertices: Vec<GpuWorld3dVertex>,
+    /// Per-mesh sculpted `LOD1` `(vertex_start, vertex_count)` table inside `vertices` (`(0, 0)` when a mesh always renders at `LOD0`).
+    pub(crate) lod1_ranges: Vec<(u32, u32)>,
 }
 
 /// Self-contained hardware GPU 3D PBR open-world scene pass descriptor (`1:1` physical resolution, hardware Z-buffer).
@@ -149,8 +151,10 @@ pub struct GpuWorld3dScenePass {
     pub(crate) mesh_buffer: Arc<GpuWorld3dMeshBuffer>,
     /// Frustum-culled visible per-object instance payloads for this frame.
     pub(crate) instances: Vec<GpuWorld3dInstance>,
-    /// Ordered per-mesh instanced draw ranges referencing `mesh_buffer` and `instances`.
+    /// Ordered opaque per-mesh instanced draw ranges referencing `mesh_buffer` and `instances`.
     pub(crate) draw_batches: Vec<GpuWorld3dMeshRange>,
+    /// Ordered translucent per-mesh instanced draw ranges rendered with alpha blending and read-only depth testing (volumetric clouds, translucent river water, billboard smoke & sparks).
+    pub(crate) alpha_draw_batches: Vec<GpuWorld3dMeshRange>,
 }
 
 /// Per-frame culling, LOD distribution, upload budget, and draw-call telemetry for `GpuPbrScenePass`.

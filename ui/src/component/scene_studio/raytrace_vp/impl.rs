@@ -59,7 +59,9 @@ impl RaytraceViewportRuntime {
             auto_resolution: auto_res,
             cached_image: None,
         };
-        let _: RaytraceStats = runtime.render_initial_passes();
+        if !auto_res {
+            let _: RaytraceStats = runtime.render_initial_passes();
+        }
         runtime
     }
 
@@ -114,41 +116,52 @@ impl RaytraceViewportRuntime {
         self.render_initial_passes()
     }
 
-    /// Dynamically adapts the internal ray-tracing resolution to the live viewport bounds, physical `scale_factor`, and fullscreen state when `auto_resolution` is active.
+    /// Dynamically adapts the internal ray-tracing resolution to the live viewport bounds, physical `scale_factor`, and fullscreen state when `auto_resolution` is active, deferring the initial trace until real bounds are known.
     ///
     /// # Arguments
     ///
     /// - `Rect` - Live logical canvas bounds.
     /// - `f32` - Live display `scale_factor`.
     /// - `bool` - Whether the viewport is in fullscreen mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<RaytraceStats>` - Fresh telemetry whenever an initial or resized trace ran.
     pub(crate) fn sync_viewport_resolution(
         &mut self,
         bounds: Rect,
         scale_factor: f32,
         fullscreen: bool,
-    ) {
+    ) -> Option<RaytraceStats> {
+        let missing_frame: bool = {
+            let Self { cached_image, .. } = self;
+            cached_image.is_none()
+        };
         if !self.get_auto_resolution() || bounds.get_width() < 32.0 || bounds.get_height() < 32.0 {
-            return;
+            if missing_frame {
+                return Some(self.render_initial_passes());
+            }
+            return None;
         }
         let (target_w, target_h): (u32, u32) =
             compute_raytrace_target_dims(bounds, scale_factor, fullscreen);
         let cfg: RaytraceConfig = self.get_session().get_config();
-        if cfg.get_width() == target_w && cfg.get_height() == target_h {
-            return;
+        if cfg.get_width() == target_w && cfg.get_height() == target_h && !missing_frame {
+            return None;
         }
-        let aspect: f32 = (target_w as f32) / (target_h.max(1) as f32);
-        let preset: EuvRaytracePreset = self.get_preset();
-        let yaw: f32 = self.get_orbit_yaw();
-        let pitch: f32 = self.get_orbit_pitch();
-        let dist: f32 = self.get_orbit_distance();
-        self.get_mut_session().resize(target_w, target_h);
-        self.set_scene(build_raytrace_preset_scene(
-            preset, aspect, yaw, pitch, dist,
-        ));
-        let _: RaytraceStats = self.render_initial_passes();
+        if cfg.get_width() != target_w || cfg.get_height() != target_h {
+            let aspect: f32 = (target_w as f32) / (target_h.max(1) as f32);
+            let preset: EuvRaytracePreset = self.get_preset();
+            let yaw: f32 = self.get_orbit_yaw();
+            let pitch: f32 = self.get_orbit_pitch();
+            let dist: f32 = self.get_orbit_distance();
+            self.get_mut_session().resize(target_w, target_h);
+            update_raytrace_preset_camera(self.get_mut_scene(), preset, aspect, yaw, pitch, dist);
+        }
+        Some(self.render_initial_passes())
     }
 
-    /// Applies an incremental pointer-drag orbit delta in logical pixels and renders an immediate interactive preview pass.
+    /// Applies an incremental pointer-drag orbit delta in logical pixels and renders an immediate interactive preview pass without rebuilding the scene BVH.
     ///
     /// # Arguments
     ///
@@ -164,26 +177,40 @@ impl RaytraceViewportRuntime {
             .clamp(RT_VP_ORBIT_MIN_PITCH, RT_VP_ORBIT_MAX_PITCH);
         self.set_orbit_yaw(next_yaw);
         self.set_orbit_pitch(next_pitch);
-        let cfg: RaytraceConfig = self.get_session().get_config();
+        let mut cfg: RaytraceConfig = self.get_session().get_config();
         let aspect: f32 = (cfg.get_width() as f32) / (cfg.get_height().max(1) as f32);
         let preset: EuvRaytracePreset = self.get_preset();
         let dist: f32 = self.get_orbit_distance();
-        self.set_scene(build_raytrace_preset_scene(
-            preset, aspect, next_yaw, next_pitch, dist,
-        ));
+        update_raytrace_preset_camera(
+            self.get_mut_scene(),
+            preset,
+            aspect,
+            next_yaw,
+            next_pitch,
+            dist,
+        );
+        let mut svgf: SvgfConfig = cfg.get_svgf();
+        svgf.set_iterations(RT_VP_INTERACTIVE_SVGF_ITERS);
+        cfg.set_svgf(svgf);
+        self.get_mut_session().set_config(cfg);
         self.get_mut_session().reset();
         self.render_pass()
     }
 
-    /// Completes an interactive orbit drag by refining the settled camera view up to `RT_VP_INITIAL_SAMPLES`.
+    /// Completes an interactive orbit drag by restoring full settled SVGF quality and refining the camera view up to `RT_VP_INITIAL_SAMPLES`.
     ///
     /// # Returns
     ///
     /// - `Option<RaytraceStats>` - Updated telemetry if additional anti-aliased samples were rendered.
     pub(crate) fn finish_orbit_and_refine(&mut self) -> Option<RaytraceStats> {
+        let mut cfg: RaytraceConfig = self.get_session().get_config();
+        let mut svgf: SvgfConfig = cfg.get_svgf();
+        svgf.set_iterations(RT_VP_SETTLED_SVGF_ITERS);
+        cfg.set_svgf(svgf);
+        self.get_mut_session().set_config(cfg);
         let completed: u32 = self.get_session().get_stats().get_completed_passes();
         if completed >= RT_VP_INITIAL_SAMPLES {
-            return None;
+            return Some(self.render_pass());
         }
         let needed: u32 = RT_VP_INITIAL_SAMPLES.saturating_sub(completed);
         Some(self.render_samples_batch(needed))
@@ -223,14 +250,16 @@ impl RaytraceViewportRuntime {
     ///
     /// - `RaytraceStats` - Updated telemetry snapshot.
     pub(crate) fn render_samples_batch(&mut self, samples: u32) -> RaytraceStats {
-        let scene_snapshot: RaytraceScene = self.get_scene().clone();
-        let stats: RaytraceStats = self
-            .get_mut_session()
-            .render_samples(&scene_snapshot, samples.max(1));
-        let cfg: RaytraceConfig = self.get_session().get_config();
-        let pixels: Vec<u8> = self.get_session().rgba8_slice().to_vec();
-        let image: ImageBuffer = ImageBuffer::new(cfg.get_width(), cfg.get_height(), pixels);
-        self.set_cached_image(Some(image));
+        let Self {
+            session,
+            scene,
+            cached_image,
+            ..
+        } = self;
+        let stats: RaytraceStats = session.render_samples(scene, samples.max(1));
+        let cfg: RaytraceConfig = session.get_config();
+        let pixels: Vec<u8> = session.rgba8_slice().to_vec();
+        *cached_image = Some(ImageBuffer::new(cfg.get_width(), cfg.get_height(), pixels));
         stats
     }
 
@@ -415,8 +444,9 @@ impl EuvRaytraceViewport {
             let live_scale: f32 = canvas_dl.get_scale_factor().clamp(0.5, 4.0);
             let is_fs: bool = active_fs.get_untracked();
             let mut snapshot: Option<(ImageBuffer, String)> = None;
+            let mut synced_stats: Option<RaytraceStats> = None;
             if let Ok(mut guard) = rt_paint.try_borrow_mut() {
-                guard.sync_viewport_resolution(bounds, live_scale, is_fs);
+                synced_stats = guard.sync_viewport_resolution(bounds, live_scale, is_fs);
                 if let Some(img) = guard.image_clone() {
                     let cfg: RaytraceConfig = guard.get_session().get_config();
                     let hud_base: String = format_raytrace_hud_line(
@@ -429,6 +459,9 @@ impl EuvRaytraceViewport {
                         format!("{}x{} · {hud_base}", img.get_width(), img.get_height());
                     snapshot = Some((img, hud));
                 }
+            }
+            if let Some(fresh_stats) = synced_stats {
+                let _: bool = active_stats.set_if_changed(fresh_stats);
             }
             if let Some((img, hud)) = snapshot {
                 canvas_dl.push(DrawCommand::Image {

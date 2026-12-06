@@ -644,6 +644,9 @@ fn run_stress_drawer_anim(entry: &mut StressCaseResult) {
                 Gap(SPACE_MD)
                 Background(palette.get_background())
             };
+            let badge_row_style: Style = style! {
+                AlignItems::Center
+            };
             view! {
                 column {
                     style: column_quaternary_style
@@ -652,10 +655,13 @@ fn run_stress_drawer_anim(entry: &mut StressCaseResult) {
                             title: format!("{STRESS_CARD_PREFIX} #{idx}")
                             tokens: tokens
                             subtitle: STRESS_CARD_SUB
-                            EuvBadge {
-                                label: STRESS_BADGE_TXT.to_string()
-                                tone: EuvTone::Primary
-                                tokens: tokens
+                            row {
+                                style: badge_row_style
+                                EuvBadge {
+                                    label: STRESS_BADGE_TXT.to_string()
+                                    tone: EuvTone::Primary
+                                    tokens: tokens
+                                }
                             }
                         }
                     }
@@ -830,6 +836,9 @@ fn run_stress_hidpi_shadow(entry: &mut StressCaseResult) {
                 Gap(SPACE_MD)
                 Background(tokens.get_palette().get_background())
             };
+            let badge_row_style: Style = style! {
+                AlignItems::Center
+            };
             view! {
                 scroll {
                     node_ref: scroll_id
@@ -839,10 +848,13 @@ fn run_stress_hidpi_shadow(entry: &mut StressCaseResult) {
                             title: format!("{STRESS_CARD_PREFIX} #{idx}")
                             tokens: tokens
                             subtitle: STRESS_CARD_SUB
-                            EuvBadge {
-                                label: STRESS_BADGE_TXT.to_string()
-                                tone: EuvTone::Primary
-                                tokens: tokens
+                            row {
+                                style: badge_row_style
+                                EuvBadge {
+                                    label: STRESS_BADGE_TXT.to_string()
+                                    tone: EuvTone::Primary
+                                    tokens: tokens
+                                }
                             }
                             EuvProgress {
                                 value: ((idx % 9) as f32 + 1.0) * 0.1

@@ -537,7 +537,19 @@ fn docs_filesystem_catalog_tree_frontmatter_password_and_right_tree_toc() {
         find_visible_a11y_point(&app, "架构").is_some(),
         "sticky right tree TOC must be visible at 1280px"
     );
-    let essay_pt: Point = find_visible_a11y_point(&app, "随笔").expect("essay dir node");
+    assert!(
+        find_visible_a11y_point(&app, "随笔").is_none(),
+        "project-scoped sidebar on /euv must hide sibling project 随笔"
+    );
+    let dir_pt: Point =
+        find_visible_a11y_point(&app, BTN_DIRECTORY_A11Y).expect("topbar directory button");
+    click_point_headless(&mut app, dir_pt);
+    assert_eq!(
+        state.get_active_route().get_untracked(),
+        DOCS_DIRECTORY_ROUTE
+    );
+    let essay_pt: Point =
+        find_visible_a11y_point(&app, "随笔").expect("essay link on directory page");
     click_point_headless(&mut app, essay_pt);
     assert_eq!(
         state.get_active_route().get_untracked(),
@@ -601,7 +613,7 @@ fn docs_cohesion_non_bold_sticky_toc_scrollspy_sidebar_scroll_autohide_and_logo(
         "---\ntitle: 第一篇\norder: 1\n---\n## Intro\n\nBody.\n",
     );
     for idx in 1..=32_usize {
-        let fname: String = format!("doc-{idx:02}.md");
+        let fname: String = format!("z-last/doc-{idx:02}.md");
         let _: io::Result<()> = fs::write(
             tmp_dir.join(fname),
             format!(
@@ -691,7 +703,7 @@ fn docs_cohesion_non_bold_sticky_toc_scrollspy_sidebar_scroll_autohide_and_logo(
             let top_row: NodeId = state
                 .get_catalog_row_nodes()
                 .borrow()
-                .get("/")
+                .get("/z-last")
                 .copied()
                 .unwrap_or_default();
             let top_b: Rect = tree.node_screen_bounds(top_row).unwrap_or_default();
@@ -956,10 +968,19 @@ fn docs_right_toc_click_matches_active_and_refresh_restores_and_sidebar_centers_
         Vec::new(),
         Vec::new(),
     );
+    let page_intro: DocPage = DocPage::new(
+        "/guide/intro".to_string(),
+        "Intro".to_string(),
+        1,
+        "Intro".to_string(),
+        "Guide".to_string(),
+        Vec::new(),
+        Vec::new(),
+    );
     let site: DocSite = DocSite::new(
         "Euv Docs".to_string(),
         "Docs".to_string(),
-        vec![page_home, page_arch],
+        vec![page_home, page_intro, page_arch],
     );
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let state: DocsViewerState = DocsViewerState::new(
@@ -1008,9 +1029,9 @@ fn docs_right_toc_click_matches_active_and_refresh_restores_and_sidebar_centers_
     let home_row_id: NodeId = state
         .get_catalog_row_nodes()
         .borrow()
-        .get("/")
+        .get("/guide/intro")
         .copied()
-        .expect("home catalog row");
+        .expect("sibling catalog row");
     let home_row_b: Rect = app.get_scene().with_read(
         |tree: &SceneTree| tree.node_screen_bounds(home_row_id).unwrap_or_default(),
         Rect::default(),
@@ -1167,7 +1188,7 @@ fn docs_sidebar_last_item_bottom_gap_matches_compact_spacer() {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let state: DocsViewerState = DocsViewerState::new(
         site,
-        Signal::new("/".to_string()),
+        Signal::new("/page-01".to_string()),
         Signal::new(String::new()),
         tokens,
     );
@@ -1711,4 +1732,334 @@ fn docs_hover_invariance_css_and_toc_scroll_chain_consistency() {
     );
     assert!(!toc_scroll_traps);
     reset_reactive_runtime();
+}
+
+#[test]
+fn docs_home_hides_sidebar_projects_scope_sidebar_and_topbar_directory_page_shows_full_tree() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|delta_val: Duration| delta_val.as_nanos())
+        .unwrap_or(0);
+    let src_dir: PathBuf = env::temp_dir().join(format!("euv-docs-proj-scope-src-{stamp}"));
+    let out_dir: PathBuf = env::temp_dir().join(format!("euv-docs-proj-scope-out-{stamp}"));
+    let _: io::Result<()> = fs::create_dir_all(src_dir.join("alpha"));
+    let _: io::Result<()> = fs::create_dir_all(src_dir.join("beta"));
+    let _: io::Result<()> = fs::write(
+        src_dir.join("README.md"),
+        "---\nhome: true\ntitle: Hub Home\nsite:\n  title: Euv Hub\n---\nWelcome to Hub.\n",
+    );
+    let _: io::Result<()> = fs::write(
+        src_dir.join("alpha/README.md"),
+        "---\ntitle: Alpha Project\norder: 1\n---\n# Alpha Overview\n",
+    );
+    let _: io::Result<()> = fs::write(
+        src_dir.join("alpha/guide.md"),
+        "---\ntitle: Alpha Guide\norder: 2\n---\n# Alpha Guide\n",
+    );
+    let _: io::Result<()> = fs::write(
+        src_dir.join("beta/README.md"),
+        "---\ntitle: Beta Project\norder: 1\n---\n# Beta Overview\n",
+    );
+    let _: io::Result<()> = fs::write(
+        src_dir.join("beta/api.md"),
+        "---\ntitle: Beta API\norder: 2\n---\n# Beta API\n",
+    );
+    let site: DocSite = load_doc_site(&src_dir).expect("load multi-project site");
+    let _: GeneratedSiteReport =
+        build_docs_bundle(&src_dir, &out_dir, &DocsBuildOptions::default())
+            .expect("build static multi-project docs");
+    let home_html: String = fs::read_to_string(out_dir.join("index.html")).expect("home html");
+    let dir_html: String = fs::read_to_string(out_dir.join("directory.html")).expect("dir html");
+    let alpha_html: String =
+        fs::read_to_string(out_dir.join("alpha/guide.html")).expect("alpha guide html");
+    let _: io::Result<()> = fs::remove_dir_all(&src_dir);
+    let _: io::Result<()> = fs::remove_dir_all(&out_dir);
+    assert!(home_html.contains("class=\"shell no-sidebar\""));
+    assert!(!home_html.contains("<aside id=\"euv-sidebar\""));
+    assert!(home_html.contains("aria-label=\"Open full documentation directory\""));
+    assert!(home_html.contains("},1800);"));
+    assert!(dir_html.contains("Alpha Project"));
+    assert!(dir_html.contains("Beta Project"));
+    assert!(dir_html.contains("Alpha Guide"));
+    assert!(dir_html.contains("Beta API"));
+    assert!(alpha_html.contains("<aside id=\"euv-sidebar\""));
+    assert!(alpha_html.contains("Alpha Guide"));
+    assert!(!alpha_html.contains(">Beta API</a>"));
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    assert!(state.is_sidebar_hidden_route("/"));
+    assert!(state.is_sidebar_hidden_route(DOCS_DIRECTORY_ROUTE));
+    assert!(!state.is_sidebar_hidden_route("/alpha/guide"));
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(1440, 900).clone());
+    let mut app: App = App::headless(cfg).expect("headless docs app");
+    let st_mount: DocsViewerState = state.clone();
+    let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+    let _: FrameStats = app.step_frame().expect("home frame");
+    assert!(state.get_catalog_row_nodes().borrow().is_empty());
+    let dir_btn: Point =
+        find_visible_a11y_point(&app, BTN_DIRECTORY_A11Y).expect("topbar directory button");
+    click_point_headless(&mut app, dir_btn);
+    for _ in 0..24usize {
+        let _: FrameStats = app.step_game_frame(0.016).expect("settle directory route");
+    }
+    assert_eq!(
+        state.get_active_route().get_untracked(),
+        DOCS_DIRECTORY_ROUTE
+    );
+    assert!(state.get_catalog_row_nodes().borrow().is_empty());
+    assert!(find_visible_a11y_point(&app, "Alpha Guide").is_some());
+    let beta_api_pt: Point =
+        find_visible_a11y_point(&app, "Beta API").expect("beta api link on directory page");
+    assert!(beta_api_pt.get_x() > 0.0);
+    click_point_headless(&mut app, beta_api_pt);
+    assert_eq!(state.get_active_route().get_untracked(), "/beta/api");
+    let _: FrameStats = app.step_frame().expect("beta frame");
+    assert!(
+        state
+            .get_catalog_row_nodes()
+            .borrow()
+            .contains_key("/beta/api")
+    );
+    assert!(
+        !state
+            .get_catalog_row_nodes()
+            .borrow()
+            .contains_key("/alpha/guide")
+    );
+    let _: bool = state
+        .get_active_route()
+        .set_if_changed("/alpha/guide".to_string());
+    let _: FrameStats = app.step_frame().expect("alpha frame");
+    assert!(
+        state
+            .get_catalog_row_nodes()
+            .borrow()
+            .contains_key("/alpha/guide")
+    );
+    assert!(
+        !state
+            .get_catalog_row_nodes()
+            .borrow()
+            .contains_key("/beta/api")
+    );
+    let (norm_dir, _): (String, Option<String>) =
+        normalize_docs_history_target(state.get_site(), "#/directory", "/");
+    assert_eq!(norm_dir, DOCS_DIRECTORY_ROUTE);
+}
+
+#[test]
+fn docs_catalog_sha_copy_auto_resets_and_topbar_controls_share_outline_surface() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let outline_idle: SurfaceColors = tokens.get_palette().interaction_colors(
+        InteractionRole::OutlineSurface,
+        false,
+        false,
+        false,
+    );
+    let home_page: DocPage =
+        parse_markdown_page("/", "Home", "---\nhome: true\ntitle: Home\n---\nHi\n");
+    let site: DocSite = DocSite::new("Euv".to_string(), "Docs".to_string(), vec![home_page]);
+    let state: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    let _: bool = state
+        .get_catalog_items()
+        .set_if_changed(vec![DocsCatalogArtifact::new(
+            "euv-demo".to_string(),
+            4,
+            2048,
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+            1_735_689_600,
+        )]);
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(1280, 900).clone());
+    let mut app: App = App::headless(cfg).expect("catalog app");
+    let st_mount: DocsViewerState = state.clone();
+    let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+    let _: FrameStats = app.step_frame().expect("frame 0");
+    let topbar_surfaces_ok: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut matched: usize = 0;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if let Some(a11y) = node.a11y_props_ref()
+                    && [
+                        BTN_DIRECTORY_A11Y,
+                        BTN_SEARCH_A11Y,
+                        BTN_SCHEME_A11Y,
+                        BTN_MODE_A11Y,
+                    ]
+                    .contains(&a11y.get_label().as_str())
+                {
+                    let bg_ok: bool = node.style_ref().get_paint().background_color()
+                        == Some(outline_idle.get_bg());
+                    let border_ok: bool = node.style_ref().get_paint().get_border().get_color()
+                        == outline_idle.get_border();
+                    if bg_ok && border_ok {
+                        matched += 1;
+                    }
+                }
+            }
+            matched >= 4
+        },
+        false,
+    );
+    assert!(topbar_surfaces_ok);
+    let sha_toggle_pt: Point = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                let mut stack: Vec<NodeId> = vec![root_id];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if let NodeKind::Text(txt) = node.get_kind()
+                            && txt.as_str() == "SHA-256"
+                            && let Some(bounds) = tree.node_screen_bounds(nid)
+                        {
+                            return Some(Point::new(
+                                bounds.get_x() + bounds.get_width() * 0.5,
+                                bounds.get_y() + bounds.get_height() * 0.5,
+                            ));
+                        }
+                        stack.extend(tree.children_iter(nid));
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("sha collapsible trigger");
+    click_point_headless(&mut app, sha_toggle_pt);
+    let copy_pt: Point =
+        find_visible_a11y_point(&app, DOCS_CATALOG_SHA_COPY).expect("copy sha button");
+    click_point_headless(&mut app, copy_pt);
+    let texts_copied: Vec<String> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<String> = Vec::new();
+            collect_texts_ordered(tree, root_id, &mut out);
+            out
+        },
+        Vec::new(),
+    );
+    assert!(
+        texts_copied
+            .iter()
+            .any(|label: &String| label.as_str() == DOCS_CATALOG_SHA_COPIED)
+    );
+    for _ in 0..120usize {
+        let _: FrameStats = app.step_game_frame(0.016).expect("advance sha reset");
+    }
+    let texts_restored: Vec<String> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<String> = Vec::new();
+            collect_texts_ordered(tree, root_id, &mut out);
+            out
+        },
+        Vec::new(),
+    );
+    assert!(
+        texts_restored
+            .iter()
+            .any(|label: &String| label.as_str() == DOCS_CATALOG_SHA_COPY)
+    );
+    assert!(
+        !texts_restored
+            .iter()
+            .any(|label: &String| label.as_str() == DOCS_CATALOG_SHA_COPIED)
+    );
+}
+
+#[test]
+fn docs_directory_locales_clean_urls_and_initial_route_cover_all_branches() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed: Duration| elapsed.as_nanos())
+        .unwrap_or(0);
+    let src_dir: PathBuf = env::temp_dir().join(format!("euv_docs_clean_dir_src_{stamp}"));
+    let out_dir: PathBuf = env::temp_dir().join(format!("euv_docs_clean_dir_out_{stamp}"));
+    let _: io::Result<()> = fs::create_dir_all(src_dir.join("gamma/sub"));
+    let _: io::Result<()> = fs::write(
+        src_dir.join("README.md"),
+        "---\ntitle: Clean Home\n---\n# Home\n",
+    );
+    let _: io::Result<()> = fs::write(
+        src_dir.join("standalone.md"),
+        "---\ntitle: Standalone Doc\n---\n# Standalone\n",
+    );
+    let _: io::Result<()> = fs::write(
+        src_dir.join("gamma/sub/topic.md"),
+        "---\ntitle: Gamma Topic\n---\n# Gamma Topic\n",
+    );
+    let base_site: DocSite = load_doc_site(&src_dir).expect("load clean url site");
+    let mut build_opts: DocsBuildOptions = DocsBuildOptions::default();
+    let _: &mut DocsBuildOptions = build_opts.set_clean_urls(true);
+    let _: GeneratedSiteReport =
+        build_docs_bundle(&src_dir, &out_dir, &build_opts).expect("build clean url docs");
+    let clean_dir_html: String =
+        fs::read_to_string(out_dir.join("directory/index.html")).expect("clean directory html");
+    let clean_home_html: String =
+        fs::read_to_string(out_dir.join("index.html")).expect("clean home html");
+    let _: io::Result<()> = fs::remove_dir_all(&src_dir);
+    let _: io::Result<()> = fs::remove_dir_all(&out_dir);
+    assert!(clean_dir_html.contains("Gamma Topic"));
+    assert!(clean_dir_html.contains("Standalone Doc"));
+    assert!(clean_home_html.contains("href=\"/directory/\""));
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    for (lang_code, expected_btn, expected_title) in [
+        ("zh-CN", DOCS_DIR_BTN_ZH, DOCS_DIR_TITLE_ZH),
+        ("en-US", DOCS_DIR_BTN_EN, DOCS_DIR_TITLE_EN),
+        ("ja-JP", DOCS_DIR_BTN_JA, DOCS_DIR_TITLE_JA),
+        ("ko-KR", DOCS_DIR_BTN_KO, DOCS_DIR_TITLE_KO),
+    ] {
+        let mut site: DocSite = base_site.clone();
+        site.set_lang(lang_code.to_string());
+        let viewer_state: DocsViewerState = DocsViewerState::new(
+            site,
+            Signal::new(DOCS_DIRECTORY_ROUTE.to_string()),
+            Signal::new(String::new()),
+            tokens,
+        );
+        assert_eq!(viewer_state.directory_button_label(), expected_btn);
+        assert_eq!(viewer_state.directory_page_title(), expected_title);
+        assert!(!viewer_state.directory_page_subtitle().is_empty());
+        assert!(!viewer_state.directory_search_placeholder().is_empty());
+        let meta_labels: [&'static str; 4] = viewer_state.directory_meta_labels();
+        assert!(meta_labels.iter().all(|item: &&str| !item.is_empty()));
+        assert_eq!(
+            viewer_state.breadcrumb_for_route(DOCS_DIRECTORY_ROUTE),
+            expected_title
+        );
+        assert!(viewer_state.project_scoped_catalog_nodes("/").is_empty());
+        assert_eq!(
+            viewer_state.get_active_route().get_untracked(),
+            DOCS_DIRECTORY_ROUTE
+        );
+    }
 }

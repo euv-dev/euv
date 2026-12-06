@@ -39,7 +39,8 @@ fn panic_forensics_captures_forced_backtrace_location_message_and_runtime_breadc
             .any(|frame: &String| frame.contains("panic_forensics"))
     );
     let ctx: &PanicRuntimeContext = record.get_runtime_context();
-    crate::euv_devtools_only! {
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    {
         assert_eq!(ctx.get_active_route(), "/charts");
         assert!((ctx.get_viewport_width() - 1280.0).abs() <= 0.01);
         assert!((ctx.get_viewport_height() - 800.0).abs() <= 0.01);
@@ -61,7 +62,8 @@ fn panic_forensics_captures_forced_backtrace_location_message_and_runtime_breadc
                 .any(|crumb: &RuntimeEventBreadcrumb| crumb.get_detail() == "scroll:delta_y=64")
         );
     }
-    crate::euv_prod_only! {
+    #[cfg(not(any(debug_assertions, feature = "devtools")))]
+    {
         assert!(ctx.get_recent_breadcrumbs().is_empty());
         assert_eq!(ctx.get_frame_seq(), 0);
     }

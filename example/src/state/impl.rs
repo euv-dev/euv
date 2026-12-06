@@ -562,9 +562,9 @@ impl BlenderStudioSignals {
             anim_state: Signal::new(EuvViewport3DAnimState::default()),
             morph_weight: Signal::new(0.25),
             skinning_dqs: Signal::new(false),
-            mat_metallic: Signal::new(0.88),
-            mat_roughness: Signal::new(0.24),
-            mat_clearcoat: Signal::new(0.35),
+            mat_metallic: Signal::new(0.06),
+            mat_roughness: Signal::new(0.20),
+            mat_clearcoat: Signal::new(0.80),
             mat_emissive: Signal::new(0.0),
             mat_tint_idx: Signal::new(0),
             col_hero_visible: Signal::new(true),
@@ -579,16 +579,6 @@ impl BlenderStudioSignals {
 
 /// Construction, lazy signal accessors, async preloaders, and lifecycle helpers for `ShowcaseState`.
 impl ShowcaseState {
-    /// Initializes a minimal-boot `ShowcaseState` using a fresh `DynamicUpdateHub` and synchronous lazy route hydration.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Initialized reactive showcase state.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::new_with_hub(DynamicUpdateHub::new(), false)
-    }
-
     /// Initializes a minimal-boot `ShowcaseState` bound directly to `hub` without allocating discarded hubs or managers.
     ///
     /// # Arguments
@@ -652,7 +642,7 @@ impl ShowcaseState {
         let state: Self = Self {
             route: Signal::new(ROUTE_OVERVIEW.to_string()),
             state_scope,
-            theme: UiThemeState::new(active_feature_scheme(), ThemeMode::Light),
+            theme: UiThemeState::new(DesignScheme::default(), ThemeMode::Light),
             game_host,
             game3d_host,
             water_host,
@@ -1073,7 +1063,7 @@ impl ShowcaseState {
             let _: bool = self
                 .get_theme()
                 .get_scheme()
-                .set_if_changed(active_feature_scheme());
+                .set_if_changed(DesignScheme::default());
             let _: bool = self.get_theme().get_mode().set_if_changed(ThemeMode::Light);
         });
     }
@@ -1451,6 +1441,27 @@ impl ShowcaseState {
             let _: bool = group.get_status_line().set_if_changed(provenance);
             let _: bool = group.get_picked_hit().set_if_changed(None);
             let _: bool = group.get_selected_node().set_if_changed(None);
+        }
+    }
+
+    /// Lazily initializes Tab 2's 256-entity Stress Lab world and `.euvpak` archive and publishes initial telemetry.
+    pub fn ensure_blender_stress_lab_ready(&self) {
+        let _: BlenderViewportHandles = self.ensure_blender_studio_ready();
+        let tele_opt: Option<BlenderStudioTelemetry> = {
+            if let Ok(mut slot) = self.get_blender_runtime_cell().try_borrow_mut() {
+                slot.as_mut().map(|runtime: &mut BlenderStudioRuntime| {
+                    runtime.ensure_stress_lab_ready();
+                    runtime.get_telemetry()
+                })
+            } else {
+                None
+            }
+        };
+        if let Some(telemetry_snap) = tele_opt {
+            let _: bool = self
+                .blender_group()
+                .get_telemetry()
+                .set_if_changed(telemetry_snap);
         }
     }
 
@@ -3791,9 +3802,9 @@ impl ShowcaseState {
                     }
                 }
                 if let Some(m_name) = mode_opt {
-                    let next_mode: ThemeMode = if m_name.eq_ignore_ascii_case("Dark") {
+                    let next_mode: ThemeMode = if m_name.eq_ignore_ascii_case(THEME_MODE_DARK) {
                         ThemeMode::Dark
-                    } else if m_name.eq_ignore_ascii_case("Light") {
+                    } else if m_name.eq_ignore_ascii_case(THEME_MODE_LIGHT) {
                         ThemeMode::Light
                     } else {
                         return Err(format!("Unknown theme mode: {m_name}"));
@@ -3861,17 +3872,20 @@ impl ShowcaseState {
             .on_set_config({
                 let node_style: ShowcaseState = self.clone();
                 move |key: &str, value: &Value| {
-                    let as_bool = |tex_v: &Value| -> Result<bool, String> {
-                        tex_v.as_bool()
+                    let as_bool = move |flag_val: &Value| -> Result<bool, String> {
+                        flag_val
+                            .as_bool()
                             .ok_or_else(|| format!("Config key '{key}' expects a boolean value"))
                     };
-                    let as_usize = |bary_v: &Value| -> Result<usize, String> {
-                        bary_v.as_u64()
+                    let as_usize = move |int_val: &Value| -> Result<usize, String> {
+                        int_val
+                            .as_u64()
                             .map(|item_count: u64| item_count as usize)
                             .ok_or_else(|| format!("Config key '{key}' expects an unsigned integer"))
                     };
-                    let as_f32 = |sample_val: &Value| -> Result<f32, String> {
-                        sample_val.as_f64()
+                    let parse_float = move |sample_val: &Value| -> Result<f32, String> {
+                        sample_val
+                            .as_f64()
                             .map(|node_entry: f64| node_entry as f32)
                             .ok_or_else(|| format!("Config key '{key}' expects a numeric value"))
                     };
@@ -3902,19 +3916,20 @@ impl ShowcaseState {
                             let m_name: &str = value.as_str().ok_or_else(|| {
                                 "Config key 'theme.mode' expects 'Light' or 'Dark'".to_string()
                             })?;
-                            let next_mode: ThemeMode = if m_name.eq_ignore_ascii_case("Dark") {
-                                ThemeMode::Dark
-                            } else if m_name.eq_ignore_ascii_case("Light") {
-                                ThemeMode::Light
-                            } else {
-                                return Err(format!("Unknown theme mode: {m_name}"));
-                            };
+                            let next_mode: ThemeMode =
+                                if m_name.eq_ignore_ascii_case(THEME_MODE_DARK) {
+                                    ThemeMode::Dark
+                                } else if m_name.eq_ignore_ascii_case(THEME_MODE_LIGHT) {
+                                    ThemeMode::Light
+                                } else {
+                                    return Err(format!("Unknown theme mode: {m_name}"));
+                                };
                             let _: bool = node_style.get_theme().get_mode().set_if_changed(next_mode);
                             Ok(Value::String(
                                 if next_mode == ThemeMode::Dark {
-                                    "Dark"
+                                    THEME_MODE_DARK
                                 } else {
-                                    "Light"
+                                    THEME_MODE_LIGHT
                                 }
                                 .to_string(),
                             ))
@@ -4037,7 +4052,7 @@ impl ShowcaseState {
                             Ok(Value::Bool(flag_value_4))
                         }
                         "water.fill_pct" => {
-                            let pct: f32 = as_f32(value)?.clamp(25.0, 80.0);
+                            let pct: f32 = parse_float(value)?.clamp(25.0, 80.0);
                             let _: bool = node_style.get_water_fill_pct().set_if_changed(pct);
                             Ok(Value::from(pct))
                         }
@@ -4062,12 +4077,12 @@ impl ShowcaseState {
                             Ok(Value::from(idx as u64))
                         }
                         "engine3d.res_scale" => {
-                            let scale: f32 = as_f32(value)?.clamp(40.0, 125.0);
+                            let scale: f32 = parse_float(value)?.clamp(40.0, 125.0);
                             let _: bool = node_style.get_engine3d_res_scale().set_if_changed(scale);
                             Ok(Value::from(scale))
                         }
                         "engine3d.time_of_day" => {
-                            let tod: f32 = as_f32(value)?.clamp(6.0, 23.0);
+                            let tod: f32 = parse_float(value)?.clamp(6.0, 23.0);
                             let _: bool = node_style.get_engine3d_time_of_day().set_if_changed(tod);
                             Ok(Value::from(tod))
                         }
@@ -4093,9 +4108,9 @@ impl ShowcaseState {
                     let mode_str: &str = if active_style.get_theme().get_mode().get_untracked()
                         == ThemeMode::Dark
                     {
-                        "Dark"
+                        THEME_MODE_DARK
                     } else {
-                        "Light"
+                        THEME_MODE_LIGHT
                     };
                     let mut parts: Vec<String> = vec![
                         format!("\"route\":{:?}", active_style.get_route().get_untracked()),
@@ -4507,7 +4522,7 @@ impl ShowcaseState {
     }
 }
 
-/// Default `ShowcaseState` delegating to `ShowcaseState::new`.
+/// Default `ShowcaseState` using a fresh `DynamicUpdateHub` and synchronous lazy route hydration.
 impl Default for ShowcaseState {
     /// Creates a default `ShowcaseState`.
     ///
@@ -4515,7 +4530,7 @@ impl Default for ShowcaseState {
     ///
     /// - `Self` - Initialized state.
     fn default() -> Self {
-        Self::new()
+        Self::new_with_hub(DynamicUpdateHub::default(), false)
     }
 }
 
@@ -4873,30 +4888,40 @@ impl DemoPhysicsScene {
             (world_rect.get_width() * 0.5 - cam_x) * zoom + half_w,
             (world_rect.get_height() * 0.5 - cam_y) * zoom + half_h,
         );
-        let ring_segs: usize = 32;
-        let ring_step: f32 = (2.0 * PI) / (ring_segs as f32);
+        let ring_unit_pts: &[(f32, f32); 32] = {
+            static RING_LUT: OnceLock<[(f32, f32); 32]> = OnceLock::new();
+            RING_LUT.get_or_init(|| {
+                let mut table: [(f32, f32); 32] = [(1.0, 0.0); 32];
+                let step_rad: f32 = (2.0 * PI) / 32.0;
+                for (seg_idx, slot) in table.iter_mut().enumerate() {
+                    let (sin_val, cos_val): (f32, f32) = ((seg_idx as f32) * step_rad).sin_cos();
+                    *slot = (cos_val, sin_val);
+                }
+                table
+            })
+        };
         for &(ring_r_world, ring_col) in [
-            (108.0_f32, Color::rgba(99, 102, 241, 34)),
-            (196.0_f32, Color::rgba(56, 189, 248, 28)),
+            (108.0_f32, Color::rgba(99, 102, 241, 44)),
+            (196.0_f32, Color::rgba(56, 189, 248, 36)),
         ]
         .iter()
         {
-            let rr: f32 = ring_r_world * zoom;
-            for seg in 0..ring_segs {
-                if seg % 4 == 3 {
+            let ring_radius: f32 = ring_r_world * zoom;
+            for seg_idx in 0..32usize {
+                if seg_idx % 4 == 3 {
                     continue;
                 }
-                let a0: f32 = (seg as f32) * ring_step;
-                let a1: f32 = ((seg + 1) as f32) * ring_step;
-                let p0: Point = Point::new(
-                    center_pt.get_x() + a0.cos() * rr,
-                    center_pt.get_y() + a0.sin() * rr,
+                let (cos_start, sin_start): (f32, f32) = ring_unit_pts[seg_idx];
+                let (cos_end, sin_end): (f32, f32) = ring_unit_pts[(seg_idx + 1) & 31];
+                let start_pt: Point = Point::new(
+                    center_pt.get_x() + cos_start * ring_radius,
+                    center_pt.get_y() + sin_start * ring_radius,
                 );
-                let p1: Point = Point::new(
-                    center_pt.get_x() + a1.cos() * rr,
-                    center_pt.get_y() + a1.sin() * rr,
+                let end_pt: Point = Point::new(
+                    center_pt.get_x() + cos_end * ring_radius,
+                    center_pt.get_y() + sin_end * ring_radius,
                 );
-                ctx.draw_line(p0, p1, 1.0, ring_col);
+                ctx.draw_line(start_pt, end_pt, 1.15, ring_col);
             }
         }
         let tick_in: f32 = 96.0 * zoom;
@@ -5430,20 +5455,18 @@ impl GameScene for DemoPhysicsScene {
             self.fire_projectile(player_pos, aim_angle);
             self.set_fire_cooldown(0.14);
         }
-        let collisions: Vec<CollisionEvent> = {
-            let Self { world, physics, .. } = self;
-            physics.step(world, dt)
-        };
         {
             let Self {
                 world,
+                physics,
                 to_despawn_scratch,
                 camera,
                 audio,
                 ..
             } = self;
+            let collisions: &[CollisionEvent] = physics.step_in_place(world, dt);
             to_despawn_scratch.clear();
-            for ui_event in collisions.into_iter() {
+            for ui_event in collisions.iter() {
                 let tag_a: Option<EntityTag> = world
                     .get_entity(ui_event.get_entity_a())
                     .map(EntityRecord::get_tag);
@@ -5532,7 +5555,7 @@ impl GameScene for DemoPhysicsScene {
         }
         let _: usize = self.get_mut_world().tick_lifetimes(dt);
         let _: usize = self.get_mut_particles().update(dt);
-        let _: Vec<AudioCommand> = self.get_mut_audio().drain();
+        self.get_mut_audio().clear_queue();
         if let Some(player) = self.get_world().get_entity(player_id) {
             let point_coords: Point = player.get_transform().get_position();
             let box_size: Size = self.get_viewport_size();
@@ -5541,9 +5564,18 @@ impl GameScene for DemoPhysicsScene {
         }
         self.set_ticks(self.get_ticks().saturating_add(1));
         self.set_last_sampled_tick(u64::MAX);
-        let next_snap: World2DSnapshot =
-            World2DSnapshot::capture(self.get_world(), self.get_camera(), false, Vec::new());
-        self.get_mut_snapshots().commit(next_snap);
+        {
+            let Self {
+                world,
+                camera,
+                snapshots,
+                ..
+            } = self;
+            let active_cam: Camera2D = *camera;
+            snapshots.capture_into(|dst_snap: &mut World2DSnapshot| {
+                dst_snap.capture_into(world, active_cam, false, &[]);
+            });
+        }
     }
 
     /// Updates smoothed frame-rate telemetry once per visual frame.
@@ -5622,14 +5654,16 @@ impl GameScene for DemoPhysicsScene {
                 cached_interp.is_none()
             };
         if needs_resample {
-            let sampled: World2DSnapshot = self.get_snapshots().sample(alpha);
             let Self {
+                snapshots,
                 cached_interp,
                 last_sampled_tick,
                 last_sampled_alpha_milli,
                 ..
             } = self;
-            *cached_interp = Some(sampled);
+            let dst_snap: &mut World2DSnapshot =
+                cached_interp.get_or_insert_with(World2DSnapshot::default);
+            snapshots.sample_into(alpha, dst_snap);
             *last_sampled_tick = cur_ticks;
             *last_sampled_alpha_milli = alpha_milli;
         }
@@ -5921,6 +5955,11 @@ impl DemoOpenWorld3DScene {
             }
         };
         if let Some(bundle) = ready_bundle {
+            self.install_world_bundle(bundle);
+            return true;
+        }
+        if World3D::is_open_world_city_template_ready() {
+            let bundle: OpenWorldCityBundle3D = Self::build_city_bundle();
             self.install_world_bundle(bundle);
             return true;
         }
@@ -6380,6 +6419,11 @@ impl GameScene for DemoOpenWorld3DScene {
         if direct_gpu_active {
             #[cfg(not(target_arch = "wasm32"))]
             let render_started: Instant = Instant::now();
+            #[cfg(target_arch = "wasm32")]
+            let render_started_ms: f64 = window()
+                .and_then(|win: Window| win.performance())
+                .map(|perf: Performance| perf.now())
+                .unwrap_or(0.0);
             let mesh_lib_len: usize = self.get_world().get_mesh_library().len();
             let needs_mesh_rebuild: bool = {
                 let Self {
@@ -6435,7 +6479,10 @@ impl GameScene for DemoOpenWorld3DScene {
                 #[cfg(not(target_arch = "wasm32"))]
                 let measured_ms: f32 = (render_started.elapsed().as_nanos() as f32) / 1_000_000.0;
                 #[cfg(target_arch = "wasm32")]
-                let measured_ms: f32 = 0.25;
+                let measured_ms: f32 = window()
+                    .and_then(|win: Window| win.performance())
+                    .map(|perf: Performance| ((perf.now() - render_started_ms).max(0.0)) as f32)
+                    .unwrap_or(0.0);
                 self.set_last_render_ms(measured_ms);
                 let last_stats: &mut RenderStats3D = self.get_mut_renderer().get_mut_last_stats();
                 last_stats.set_render_width(vw);
@@ -6479,6 +6526,11 @@ impl GameScene for DemoOpenWorld3DScene {
             self.set_cached_world_frame(None);
             #[cfg(not(target_arch = "wasm32"))]
             let render_started: Instant = Instant::now();
+            #[cfg(target_arch = "wasm32")]
+            let render_started_ms: f64 = window()
+                .and_then(|win: Window| win.performance())
+                .map(|perf: Performance| perf.now())
+                .unwrap_or(0.0);
             let use_tsr_upscale: bool = quality.get_anti_aliasing() == AntiAliasingMode::Tsr
                 && quality.get_resolution_scale() < 0.99;
             let pooled_lease: Option<PooledFrameLease> = {
@@ -6527,11 +6579,16 @@ impl GameScene for DemoOpenWorld3DScene {
             #[cfg(not(target_arch = "wasm32"))]
             let measured_ms: f32 = (render_started.elapsed().as_nanos() as f32) / 1_000_000.0;
             #[cfg(target_arch = "wasm32")]
-            let measured_ms: f32 = if self.get_smoothed_fps() > 1.0 {
-                1000.0 / self.get_smoothed_fps()
-            } else {
-                16.67
-            };
+            let measured_ms: f32 = window()
+                .and_then(|win: Window| win.performance())
+                .map(|perf: Performance| ((perf.now() - render_started_ms).max(0.0)) as f32)
+                .unwrap_or_else(|| {
+                    if self.get_smoothed_fps() > 1.0 {
+                        1000.0 / self.get_smoothed_fps()
+                    } else {
+                        16.67
+                    }
+                });
             self.set_last_render_ms(measured_ms);
             self.set_cached_world_rev(world_rev);
             self.set_cached_dims((vw, vh));

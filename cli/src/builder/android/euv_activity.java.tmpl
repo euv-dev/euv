@@ -1,4 +1,4 @@
-package vip.ltpp.euv.showcase;
+package dev.euv.showcase;
 
 import android.app.Activity;
 import android.content.ClipboardManager;
@@ -77,6 +77,10 @@ public final class EuvActivity extends Activity {
     private Object backInvokedCallback = null;
     private float targetRefreshHz = 60.0f;
     private int appliedDisplayModeId = 0;
+    private boolean frameRateBoostApplied = false;
+    private int lastDisplayWidthPx = 0;
+    private int lastDisplayHeightPx = 0;
+    private int lastDisplayRotation = -1;
     private boolean immersiveFullscreen = false;
     private volatile boolean firstFramePresented = false;
     private ClipboardManager clipboardManager;
@@ -209,9 +213,22 @@ public final class EuvActivity extends Activity {
         @Override
         public void onDisplayChanged(int displayId) {
             if (activityDestroyed || isDestroyed()) return;
+            Display activeDisplay = resolveActiveDisplay();
+            boolean geometryChanged = false;
+            if (activeDisplay != null) {
+                Display.Mode currentMode = activeDisplay.getMode();
+                int physWidth = currentMode != null ? currentMode.getPhysicalWidth() : 0;
+                int physHeight = currentMode != null ? currentMode.getPhysicalHeight() : 0;
+                int rotation = activeDisplay.getRotation();
+                geometryChanged = (physWidth != lastDisplayWidthPx)
+                    || (physHeight != lastDisplayHeightPx)
+                    || (rotation != lastDisplayRotation);
+                lastDisplayWidthPx = physWidth;
+                lastDisplayHeightPx = physHeight;
+                lastDisplayRotation = rotation;
+            }
             selectHighestRefreshMode(getWindow());
-            if (canvasView != null) {
-                canvasView.updateTargetRefreshRate(targetRefreshHz);
+            if (canvasView != null && geometryChanged) {
                 canvasView.requestSafeAreaRefresh();
             }
         }
@@ -365,6 +382,7 @@ public final class EuvActivity extends Activity {
                     }
                 }
             }
+            float prevTargetHz = targetRefreshHz;
             targetRefreshHz = Math.max(60.0f, bestHz);
             int bestModeId = best.getModeId();
             if (appliedDisplayModeId != bestModeId) {
@@ -374,14 +392,15 @@ public final class EuvActivity extends Activity {
                 win.setAttributes(lp);
                 appliedDisplayModeId = bestModeId;
             }
-            if (Build.VERSION.SDK_INT >= 34) {
+            if (!frameRateBoostApplied && Build.VERSION.SDK_INT >= 34) {
+                frameRateBoostApplied = true;
                 try {
                     Method boost = Window.class.getMethod("setFrameRateBoostOnTouchEnabled", boolean.class);
                     boost.invoke(win, Boolean.TRUE);
                 } catch (Throwable ignored) {
                 }
             }
-            if (canvasView != null) {
+            if (canvasView != null && Math.abs(targetRefreshHz - prevTargetHz) > 0.5f) {
                 canvasView.updateTargetRefreshRate(targetRefreshHz);
             }
         } catch (Throwable t) {
@@ -865,7 +884,14 @@ public final class EuvActivity extends Activity {
         private boolean running = false;
         private boolean choreographerArmed = false;
         private volatile boolean pumpActive = false;
-        private boolean surfaceFrameRateLocked = false;
+        private volatile boolean surfaceFrameRateLocked = false;
+        private volatile boolean viewFrameRateLocked = false;
+        private boolean insetsSyncedToNative = false;
+        private boolean lastSyncedImeVisible = false;
+        private int lastDispatchedDarkMode = -1;
+        private String lastDispatchedLocale = null;
+        private int lastDispatchedLowPower = -1;
+        private float lastAppliedRenderScale = 0.0f;
         private byte[] pendingDeepLinkUtf8 = null;
         private boolean pendingForcePresent = false;
         private long submitRetries = 0;
@@ -884,7 +910,7 @@ public final class EuvActivity extends Activity {
         void wakeFromNative() {
             if (destroyed) return;
             renderHandler.post(() -> {
-                if (!destroyed) {
+                if (!destroyed && handle != 0 && !choreographerArmed && EuvNativeBridge.nativeNeedsFrame(handle) != 0) {
                     scheduleNextFrameOnRenderThread(false);
                 }
             });
@@ -903,6 +929,11 @@ public final class EuvActivity extends Activity {
                 applySurfaceFrameRate(surface);
             } else {
                 releaseSurfaceFrameRate(surface);
+            }
+            if (viewFrameRateLocked != active) {
+                viewFrameRateLocked = active;
+                final float requestedHz = active ? targetFps : 0.0f;
+                post(() -> applyViewRequestedFrameRate(requestedHz));
             }
         }
 
@@ -969,7 +1000,7 @@ public final class EuvActivity extends Activity {
                 return;
             }
             if (EuvNativeBridge.nativeTransitionToIdleIfSettled(handle) != 0) {
-                scheduleNextFrameOnRenderThread(false);
+                scheduleIdleBadgeFrameOnRenderThread();
             } else if (!pumpActive && !choreographerArmed) {
                 if (EuvNativeBridge.nativeNeedsFrame(handle) != 0) {
                     scheduleNextFrameOnRenderThread(false);
@@ -980,6 +1011,15 @@ public final class EuvActivity extends Activity {
                         renderHandler.postDelayed(idleSettleRunnable, nextSettleMs);
                     }
                 }
+            }
+        }
+
+        private void scheduleIdleBadgeFrameOnRenderThread() {
+            renderHandler.removeCallbacks(idleSettleRunnable);
+            if (activityResumed && surfaceReady && !destroyed && running && !choreographerArmed) {
+                choreographerArmed = true;
+                lastNanos = 0;
+                Choreographer.getInstance().postFrameCallback(renderFrameCallback);
             }
         }
 
@@ -1189,17 +1229,27 @@ public final class EuvActivity extends Activity {
             }
             float imeHeight = ime.bottom / d;
             boolean changed;
+            boolean shouldSync;
             synchronized (safeLock) {
                 changed = Math.abs(top - cachedSafeTop) > 0.25f
                     || Math.abs(right - cachedSafeRight) > 0.25f
                     || Math.abs(bottom - cachedSafeBottom) > 0.25f
                     || Math.abs(left - cachedSafeLeft) > 0.25f
                     || Math.abs(imeHeight - cachedImeHeight) > 0.25f;
+                boolean imeVisChanged = (imeVisible != lastSyncedImeVisible);
+                shouldSync = changed || imeHiddenNow || imeVisChanged || !insetsSyncedToNative;
                 cachedSafeTop = top;
                 cachedSafeRight = right;
                 cachedSafeBottom = bottom;
                 cachedSafeLeft = left;
                 cachedImeHeight = imeHeight;
+                lastSyncedImeVisible = imeVisible;
+                if (shouldSync) {
+                    insetsSyncedToNative = true;
+                }
+            }
+            if (!shouldSync) {
+                return;
             }
             final boolean shouldRedraw = changed || imeHiddenNow;
             renderHandler.post(() -> {
@@ -1223,12 +1273,17 @@ public final class EuvActivity extends Activity {
 
         void updateTargetRefreshRate(float hz) {
             float clamped = Math.max(24.0f, hz);
+            if (Math.abs(clamped - targetFps) <= 0.5f) {
+                return;
+            }
             targetFps = clamped;
-            applyViewRequestedFrameRate(clamped);
-            SurfaceHolder holder = getHolder();
-            if (holder != null && holder.getSurface() != null && holder.getSurface().isValid()) {
-                surfaceFrameRateLocked = true;
-                applySurfaceFrameRate(holder.getSurface());
+            if (pumpActive || surfaceFrameRateLocked) {
+                applyViewRequestedFrameRate(clamped);
+                SurfaceHolder holder = getHolder();
+                if (holder != null && holder.getSurface() != null && holder.getSurface().isValid()) {
+                    surfaceFrameRateLocked = true;
+                    applySurfaceFrameRate(holder.getSurface());
+                }
             }
             renderHandler.post(() -> {
                 if (handle != 0) {
@@ -1410,6 +1465,8 @@ public final class EuvActivity extends Activity {
         @Override
         public void surfaceCreated(SurfaceHolder holder) {
             Surface surface = holder.getSurface();
+            surfaceFrameRateLocked = true;
+            viewFrameRateLocked = true;
             applySurfaceFrameRate(surface);
             int w = getWidth();
             int h = getHeight();
@@ -1432,6 +1489,7 @@ public final class EuvActivity extends Activity {
                 initRight = cachedSafeRight;
                 initBottom = cachedSafeBottom;
                 initLeft = cachedSafeLeft;
+                insetsSyncedToNative = true;
             }
             if (handle != 0 && EuvNativeBridge.nativeIsRunning(handle) == 0) {
                 long stale = handle;
@@ -1471,6 +1529,9 @@ public final class EuvActivity extends Activity {
             refreshDensity(getContext());
             surfaceW = width;
             surfaceH = height;
+            lastAppliedRenderScale = renderScale;
+            surfaceFrameRateLocked = true;
+            viewFrameRateLocked = true;
             applySurfaceFrameRate(surface);
             float scale = renderScale;
             renderHandler.post(() -> {
@@ -1490,7 +1551,9 @@ public final class EuvActivity extends Activity {
         public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
             if (destroyed || width <= 0 || height <= 0) return;
             if (surfaceReady && surfaceW == width && surfaceH == height && handle != 0) {
-                applySurfaceFrameRate(holder.getSurface());
+                if (pumpActive) {
+                    applySurfaceFrameRate(holder.getSurface());
+                }
                 post(this::requestSafeAreaRefresh);
                 return;
             }
@@ -1528,7 +1591,13 @@ public final class EuvActivity extends Activity {
             int h = surfaceH > 0 ? surfaceH : getHeight();
             Surface surface = getHolder().getSurface();
             float scale = renderScale;
+            if (surfaceReady && w == surfaceW && h == surfaceH && Math.abs(scale - lastAppliedRenderScale) <= 0.001f) {
+                return;
+            }
             if (w > 0 && h > 0 && surface != null) {
+                surfaceW = w;
+                surfaceH = h;
+                lastAppliedRenderScale = scale;
                 renderHandler.post(() -> {
                     if (handle != 0 && surfaceReady) {
                         EuvNativeBridge.nativeSetSurface(handle, surface, w, h, scale);
@@ -1585,16 +1654,25 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeFocusChanged(handle, focused ? 1 : 0);
-                    scheduleNextFrameOnRenderThread(false);
+                    if (EuvNativeBridge.nativeNeedsFrame(handle) != 0) {
+                        scheduleNextFrameOnRenderThread(false);
+                    }
                 }
             });
         }
 
         void dispatchThemeChanged(boolean isDark) {
+            int darkFlag = isDark ? 1 : 0;
+            if (lastDispatchedDarkMode == darkFlag) {
+                return;
+            }
+            lastDispatchedDarkMode = darkFlag;
             renderHandler.post(() -> {
                 if (handle != 0) {
-                    EuvNativeBridge.nativeThemeChanged(handle, isDark ? 1 : 0);
-                    scheduleNextFrameOnRenderThread(true);
+                    EuvNativeBridge.nativeThemeChanged(handle, darkFlag);
+                    if (EuvNativeBridge.nativeNeedsFrame(handle) != 0) {
+                        scheduleNextFrameOnRenderThread(true);
+                    }
                 }
             });
         }
@@ -1603,27 +1681,42 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeMemoryWarning(handle, level);
-                    scheduleNextFrameOnRenderThread(false);
+                    if (EuvNativeBridge.nativeNeedsFrame(handle) != 0) {
+                        scheduleNextFrameOnRenderThread(false);
+                    }
                 }
             });
         }
 
         void dispatchLowPowerChanged(boolean enabled) {
+            int lowPowerFlag = enabled ? 1 : 0;
+            if (lastDispatchedLowPower == lowPowerFlag) {
+                return;
+            }
+            lastDispatchedLowPower = lowPowerFlag;
             renderHandler.post(() -> {
                 if (handle != 0) {
-                    EuvNativeBridge.nativeLowPowerChanged(handle, enabled ? 1 : 0);
-                    scheduleNextFrameOnRenderThread(false);
+                    EuvNativeBridge.nativeLowPowerChanged(handle, lowPowerFlag);
+                    if (EuvNativeBridge.nativeNeedsFrame(handle) != 0) {
+                        scheduleNextFrameOnRenderThread(false);
+                    }
                 }
             });
         }
 
         void dispatchLocaleChanged(String localeTag) {
+            if (localeTag == null || localeTag.isEmpty() || localeTag.equals(lastDispatchedLocale)) {
+                return;
+            }
+            lastDispatchedLocale = localeTag;
             byte[] utf8 = localeTag.getBytes(StandardCharsets.UTF_8);
             if (utf8.length == 0) return;
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeLocaleChanged(handle, utf8);
-                    scheduleNextFrameOnRenderThread(true);
+                    if (EuvNativeBridge.nativeNeedsFrame(handle) != 0) {
+                        scheduleNextFrameOnRenderThread(true);
+                    }
                 }
             });
         }
@@ -1646,7 +1739,9 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeClipboardChanged(handle);
-                    scheduleNextFrameOnRenderThread(false);
+                    if (EuvNativeBridge.nativeNeedsFrame(handle) != 0) {
+                        scheduleNextFrameOnRenderThread(false);
+                    }
                 }
             });
         }

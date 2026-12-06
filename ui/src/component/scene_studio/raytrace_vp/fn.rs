@@ -96,7 +96,7 @@ pub fn compute_raytrace_target_dims(
         RT_VP_AUTO_MAX_INLINE_H
     };
     let phys_w: f32 = if bw.is_finite() && bw >= 32.0 {
-        bw * dpr * 0.75
+        bw * dpr
     } else {
         RT_VP_DEFAULT_RENDER_W as f32
     };
@@ -133,6 +133,49 @@ pub(crate) fn default_raytrace_orbit(preset: EuvRaytracePreset) -> (Vec3, f32, f
     }
 }
 
+/// Updates the orbit camera of an existing `RaytraceScene` in place without rebuilding meshes, BLAS, or TLAS.
+///
+/// # Arguments
+///
+/// - `&mut RaytraceScene` - Existing scene whose camera will be updated.
+/// - `EuvRaytracePreset` - Active scene preset defining the orbit target and vertical FOV.
+/// - `f32` - Viewport aspect ratio (`width / height`).
+/// - `f32` - Horizontal orbit yaw angle in radians.
+/// - `f32` - Vertical orbit elevation pitch angle in radians.
+/// - `f32` - Distance from the orbit target in meters.
+pub(crate) fn update_raytrace_preset_camera(
+    scene: &mut RaytraceScene,
+    preset: EuvRaytracePreset,
+    aspect: f32,
+    yaw: f32,
+    pitch: f32,
+    distance: f32,
+) {
+    let safe_aspect: f32 = if aspect.is_finite() && aspect > 0.1 {
+        aspect
+    } else {
+        RT_VP_DEFAULT_ASPECT
+    };
+    let (target, _, _, default_dist, fov_deg): (Vec3, f32, f32, f32, f32) =
+        default_raytrace_orbit(preset);
+    let safe_dist: f32 = if distance.is_finite() && distance > 0.5 {
+        distance
+    } else {
+        default_dist
+    };
+    let clamped_pitch: f32 = pitch.clamp(RT_VP_ORBIT_MIN_PITCH, RT_VP_ORBIT_MAX_PITCH);
+    let cos_p: f32 = clamped_pitch.cos();
+    let eye: Vec3 = Vec3::new(
+        target.get_x() + yaw.sin() * cos_p * safe_dist,
+        target.get_y() + clamped_pitch.sin() * safe_dist,
+        target.get_z() + yaw.cos() * cos_p * safe_dist,
+    );
+    let cam: RtCamera =
+        RtCamera::look_at(eye, target, Vec3::new(0.0, 1.0, 0.0), fov_deg, safe_aspect);
+    scene.set_camera(cam);
+    scene.bump_revision();
+}
+
 /// Constructs a `RaytraceScene` for `preset` with an orbit camera positioned at `(yaw, pitch, distance)`.
 ///
 /// # Arguments
@@ -164,24 +207,7 @@ pub fn build_raytrace_preset_scene(
         EuvRaytracePreset::GlassGallery => RaytraceSceneBuilder::glass_gallery(safe_aspect),
         EuvRaytracePreset::LitOutdoor => RaytraceSceneBuilder::lit_outdoor(safe_aspect),
     };
-    let (target, _, _, default_dist, fov_deg): (Vec3, f32, f32, f32, f32) =
-        default_raytrace_orbit(preset);
-    let safe_dist: f32 = if distance.is_finite() && distance > 0.5 {
-        distance
-    } else {
-        default_dist
-    };
-    let clamped_pitch: f32 = pitch.clamp(RT_VP_ORBIT_MIN_PITCH, RT_VP_ORBIT_MAX_PITCH);
-    let cos_p: f32 = clamped_pitch.cos();
-    let eye: Vec3 = Vec3::new(
-        target.get_x() + yaw.sin() * cos_p * safe_dist,
-        target.get_y() + clamped_pitch.sin() * safe_dist,
-        target.get_z() + yaw.cos() * cos_p * safe_dist,
-    );
-    let cam: RtCamera =
-        RtCamera::look_at(eye, target, Vec3::new(0.0, 1.0, 0.0), fov_deg, safe_aspect);
-    scene.set_camera(cam);
-    scene.bump_revision();
+    update_raytrace_preset_camera(&mut scene, preset, safe_aspect, yaw, pitch, distance);
     scene
 }
 
@@ -209,12 +235,19 @@ pub fn format_raytrace_hud_line(
     } else {
         RT_VP_DENOISE_OFF
     };
+    let step_ms: f32 = stats.get_last_step_ms();
+    let fps_est: f32 = if step_ms.is_finite() && step_ms > 0.05 {
+        (1000.0 / step_ms).min(9999.0)
+    } else {
+        0.0
+    };
     format!(
-        "{} · {} · {} · {:.1} spp · {:.2} MRays/s",
+        "{} · {} · {} · {:.1} spp · {:.0} FPS · {:.2} MRays/s",
         raytrace_preset_label(preset),
         raytrace_integrator_label(integrator),
         denoise_lbl,
         stats.get_samples_per_pixel(),
+        fps_est,
         stats.get_mrays_per_sec()
     )
 }

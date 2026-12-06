@@ -93,6 +93,15 @@ a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
 .backdrop.open{display:block}
 .shell{max-width:1440px;margin:0 auto;display:grid;grid-template-columns:256px minmax(0,1fr) 232px;min-height:calc(100vh - 56px)}
 .shell.no-toc{grid-template-columns:256px minmax(0,1fr)}
+.shell.no-sidebar{grid-template-columns:minmax(0,1fr)}
+.shell.no-sidebar.has-toc{grid-template-columns:minmax(0,1fr) 232px}
+.dir-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px;margin-top:20px}
+.dir-card{border:1px solid var(--border);border-radius:var(--radius);background:var(--card);padding:16px}
+.dir-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;font-weight:600;font-size:15px}
+.dir-list{list-style:none;margin:0;padding:0}
+.dir-list li{margin:4px 0}
+.dir-list a{display:block;padding:4px 8px;border-radius:6px;color:var(--muted-fg);font-size:13.5px}
+.dir-list a:hover{background:var(--muted);text-decoration:none}
 .sidebar{position:sticky;top:56px;height:calc(100vh - 56px);overflow:auto;padding:12px 12px 8px;border-right:1px solid var(--border);background:var(--bg)}
 .sec-title{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted-fg);padding:12px 10px 6px}
 .nav-link{display:block;padding:7px 10px;border-radius:7px;font-size:13.5px;color:var(--muted-fg);margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -173,9 +182,22 @@ pub(crate) const HTML_TOPBAR_MARK_OPEN: &str = "\"><span class=\"brand-mark\">";
 pub(crate) const HTML_TOPBAR_MARK_CLOSE: &str = "</span><span class=\"brand-name\">";
 pub(crate) const HTML_TOPBAR_LOGO_IMG: &str = "\"><img class=\"brand-logo\" src=\"https://devhub.vip/pages/docs/img/euv.png\" alt=\"Euv logo\" width=\"28\" height=\"28\"><span class=\"brand-name\">";
 pub(crate) const BRAND_PREFIX_EUV: &str = "euv";
-pub(crate) const HTML_TOPBAR_END: &str = "</span></a><div class=\"top-actions\"><div class=\"search-wrap\"><input id=\"euv-search\" class=\"search-input\" type=\"search\" placeholder=\"Search... (/)\" autocomplete=\"off\" aria-label=\"Search documentation\"><div id=\"euv-search-res\" class=\"search-results\" role=\"listbox\"></div></div><button id=\"euv-theme\" class=\"btn\" type=\"button\" aria-label=\"Toggle theme\">Theme</button><button id=\"euv-menu\" class=\"btn menu-btn\" type=\"button\" aria-expanded=\"false\" aria-controls=\"euv-sidebar\">Menu</button></div></header><div id=\"euv-backdrop\" class=\"backdrop\"></div>";
+pub(crate) const HTML_TOPBAR_DIR_OPEN: &str =
+    "</span></a><div class=\"top-actions\"><a class=\"btn\" href=\"";
+pub(crate) const HTML_TOPBAR_DIR_CLOSE: &str = "\" aria-label=\"Open full documentation directory\">Directory</a><div class=\"search-wrap\"><input id=\"euv-search\" class=\"search-input\" type=\"search\" placeholder=\"Search... (/)\" autocomplete=\"off\" aria-label=\"Search documentation\"><div id=\"euv-search-res\" class=\"search-results\" role=\"listbox\"></div></div><button id=\"euv-theme\" class=\"btn\" type=\"button\" aria-label=\"Toggle theme\">Theme</button><button id=\"euv-menu\" class=\"btn menu-btn\" type=\"button\" aria-expanded=\"false\" aria-controls=\"euv-sidebar\">Menu</button></div></header><div id=\"euv-backdrop\" class=\"backdrop\"></div>";
 pub(crate) const HTML_SHELL_OPEN: &str = "<div class=\"shell\">";
 pub(crate) const HTML_SHELL_NO_TOC_OPEN: &str = "<div class=\"shell no-toc\">";
+pub(crate) const HTML_SHELL_NO_SIDEBAR_OPEN: &str = "<div class=\"shell no-sidebar\">";
+pub(crate) const HTML_SHELL_NO_SIDEBAR_TOC_OPEN: &str = "<div class=\"shell no-sidebar has-toc\">";
+pub(crate) const HTML_MAIN_OPEN: &str = "<main class=\"content\">";
+pub(crate) const HTML_DIR_GRID_OPEN: &str = "<div class=\"dir-grid\">";
+pub(crate) const HTML_DIR_CARD_OPEN: &str =
+    "<section class=\"dir-card\"><div class=\"dir-card-head\">";
+pub(crate) const HTML_DIR_CARD_LIST_OPEN: &str = "</div><ul class=\"dir-list\">";
+pub(crate) const HTML_DIR_CARD_CLOSE: &str = "</ul></section>";
+pub(crate) const HTML_DIR_TITLE: &str = "Full Documentation Directory";
+pub(crate) const HTML_DIR_SUBTITLE: &str =
+    "Browse every project and page in this documentation site.";
 pub(crate) const HTML_SIDEBAR_OPEN: &str =
     "<aside id=\"euv-sidebar\" class=\"sidebar\" aria-label=\"Sidebar navigation\">";
 pub(crate) const HTML_SIDEBAR_CLOSE: &str = "</aside><main class=\"content\">";
@@ -264,7 +286,7 @@ if(sb){sb.querySelectorAll('a').forEach(function(a){a.addEventListener('click',f
 window.addEventListener('hashchange',function(){closeNav();revealChrome();});
 window.addEventListener('popstate',function(){closeNav();revealChrome();});
 window.addEventListener('pageshow',function(){closeNav();revealChrome();});
-document.querySelectorAll('.copy-btn').forEach(function(b){b.onclick=function(){var w=b.closest('.code-wrap'),c=w&&w.querySelector('code');if(!c)return;var lines=c.querySelectorAll('.code-txt');var txt=lines.length?Array.prototype.map.call(lines,function(n){return n.textContent||'';}).join('\n'):(c.textContent||'');var done=function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy';},1200);};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(done,function(){fallbackCopy(txt,done);});}else{fallbackCopy(txt,done);}};});
+document.querySelectorAll('.copy-btn').forEach(function(b){b.onclick=function(){var w=b.closest('.code-wrap'),c=w&&w.querySelector('code');if(!c)return;var lines=c.querySelectorAll('.code-txt');var txt=lines.length?Array.prototype.map.call(lines,function(n){return n.textContent||'';}).join('\n'):(c.textContent||'');var done=function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy';},1800);};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(done,function(){fallbackCopy(txt,done);});}else{fallbackCopy(txt,done);}};});
 function fallbackCopy(t,cb){try{var ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta);cb();}catch(e){}}
 var inp=document.getElementById('euv-search'),res=document.getElementById('euv-search-res'),idx=window.__EUV_DOCS_INDEX__||[],base=window.__EUV_DOCS_BASE__||'',sel=-1;
 function routeHref(r){if(!r||r==='/')return base?base+'/':'/';return base+r+'/';}

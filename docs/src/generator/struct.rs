@@ -57,6 +57,9 @@ pub(crate) struct PageRenderContext<'a> {
     /// Pre-escaped root home href attribute string.
     #[get(pub(crate), type(copy))]
     pub(crate) home_href_escaped: &'a str,
+    /// Pre-escaped full directory href attribute string.
+    #[get(pub(crate), type(copy))]
+    pub(crate) directory_href_escaped: &'a str,
     /// Pre-escaped RFC-3339 build timestamp string.
     #[get(pub(crate), type(copy))]
     pub(crate) generated_at_escaped: &'a str,

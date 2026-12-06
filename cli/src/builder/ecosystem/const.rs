@@ -51,9 +51,9 @@ pub(crate) const HARMONY_EXPR_TV: &str = "HarmonyDeviceType::Tv";
 /// HarmonyOS automotive device enum expression.
 pub(crate) const HARMONY_EXPR_AUTOMOTIVE: &str = "HarmonyDeviceType::Automotive";
 /// Default HarmonyOS bundle identifier.
-pub(crate) const HARMONY_DEFAULT_BUNDLE_NAME: &str = "vip.ltpp.euv.showcase";
+pub(crate) const HARMONY_DEFAULT_BUNDLE_NAME: &str = "dev.euv.showcase";
 /// HarmonyOS Atomic Service bundle identifier.
-pub(crate) const HARMONY_ATOMIC_BUNDLE_NAME: &str = "vip.ltpp.euv.atomic";
+pub(crate) const HARMONY_ATOMIC_BUNDLE_NAME: &str = "dev.euv.atomic";
 /// HarmonyOS Atomic Service bundleType value.
 pub(crate) const HARMONY_ATOMIC_BUNDLE_TYPE: &str = "atomicService";
 /// HarmonyOS Atomic Service main ability name.
@@ -451,9 +451,9 @@ pub(crate) const DIST_QUICKAPP_SUBDIR: &str = "dist/quickapp";
 /// Default distribution subdirectory for Wearable outputs.
 pub(crate) const DIST_WEARABLE_SUBDIR: &str = "dist/wearable";
 /// QuickApp Alliance package identifier.
-pub(crate) const QUICKAPP_ALLIANCE_PKG_ID: &str = "vip.ltpp.euv.quickapp";
+pub(crate) const QUICKAPP_ALLIANCE_PKG_ID: &str = "dev.euv.quickapp";
 /// Huawei QuickApp package identifier.
-pub(crate) const QUICKAPP_HUAWEI_PKG_ID: &str = "vip.ltpp.euv.huawei.quickapp";
+pub(crate) const QUICKAPP_HUAWEI_PKG_ID: &str = "dev.euv.huawei.quickapp";
 /// QuickApp minimum platform version integer.
 pub(crate) const QUICKAPP_MIN_PLATFORM_VERSION: u32 = 1100;
 /// High-definition 512px icon dimension used for HarmonyOS/OHOS application bundles.
@@ -722,7 +722,7 @@ pub(crate) const FILE_BLUEOS_CONFIG_JSON: &str = "blueos.config.json";
 /// OPPO Watch `oppo-watch.config.json` filename.
 pub(crate) const FILE_OPPO_CONFIG_JSON: &str = "oppo-watch.config.json";
 /// OPPO Watch Java package relative directory.
-pub(crate) const REL_OPPO_JAVA_DIR: &str = "src/main/java/vip/ltpp/euv/oppowatch";
+pub(crate) const REL_OPPO_JAVA_DIR: &str = "src/main/java/dev/euv/oppowatch";
 /// OPPO Watch activity filename.
 pub(crate) const FILE_OPPO_ACTIVITY_JAVA: &str = "EuvOppoWatchActivity.java";
 /// OPPO Watch xxhdpi mipmap icon relative path.

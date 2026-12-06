@@ -699,7 +699,7 @@ fn populate_lamborghini_chassis(builder: &mut VehicleMeshBuilder, include_wheels
     ];
     builder.push_curved_body_shell(
         &body_controls,
-        2,
+        4,
         (front_wheel, rear_wheel),
         (VEHICLE_SLOT_BODY, VEHICLE_SLOT_UNDERBODY, VEHICLE_SLOT_TRIM),
         true,
@@ -742,10 +742,22 @@ fn populate_lamborghini_chassis(builder: &mut VehicleMeshBuilder, include_wheels
             (VEHICLE_SLOT_GLASS, VEHICLE_SLOT_BODY),
         ),
     ];
-    builder.push_curved_canopy(&canopy_controls, 2, VEHICLE_SLOT_UNDERBODY);
+    builder.push_curved_canopy(&canopy_controls, 4, VEHICLE_SLOT_UNDERBODY);
     append_lamborghini_aero_and_intakes(builder);
     append_lamborghini_lights_v12_and_rear(builder);
     builder.push_aerodynamic_mirrors((0.86, 0.80, -0.44), (VEHICLE_SLOT_BODY, VEHICLE_SLOT_TRIM));
+    builder.push_exterior_detail_package(
+        (0.73, 0.74, -0.94),
+        (0.55, 1.13, -0.26),
+        (0.92, 0.72, 0.08),
+        (0.54, 2.41),
+        (
+            VEHICLE_SLOT_TRIM,
+            LAMBO_SLOT_TITANIUM,
+            VEHICLE_SLOT_BODY,
+            false,
+        ),
+    );
     for side in [-1.0_f32, 1.0_f32] {
         builder.push_curved_fender_arch(
             front_wheel,
@@ -1251,7 +1263,7 @@ fn populate_mustang_s650_chassis(builder: &mut VehicleMeshBuilder, include_wheel
     ];
     builder.push_curved_body_shell(
         &body_controls,
-        2,
+        4,
         (front_wheel, rear_wheel),
         (
             VEHICLE_SLOT_BODY,
@@ -1298,10 +1310,22 @@ fn populate_mustang_s650_chassis(builder: &mut VehicleMeshBuilder, include_wheel
             (VEHICLE_SLOT_GLASS, VEHICLE_SLOT_BODY),
         ),
     ];
-    builder.push_curved_canopy(&canopy_controls, 2, VEHICLE_SLOT_UNDERBODY);
+    builder.push_curved_canopy(&canopy_controls, 4, VEHICLE_SLOT_UNDERBODY);
     append_mustang_s650_front_and_hood(builder);
     append_mustang_s650_rear_and_exhaust(builder);
     builder.push_aerodynamic_mirrors((0.84, 0.94, -0.32), (VEHICLE_SLOT_BODY, VEHICLE_SLOT_TRIM));
+    builder.push_exterior_detail_package(
+        (0.75, 0.94, -0.66),
+        (0.58, 1.35, -0.02),
+        (0.89, 0.84, 0.16),
+        (0.58, 2.36),
+        (
+            MUSTANG_SLOT_GLOSS_BLACK,
+            MUSTANG_SLOT_DARK_CHROME,
+            VEHICLE_SLOT_BODY,
+            false,
+        ),
+    );
     for side in [-1.0_f32, 1.0_f32] {
         builder.push_curved_fender_arch(
             front_wheel,
@@ -1474,44 +1498,120 @@ fn append_npc_common_trim_and_wheels(
     ];
     builder.push_curved_tube(
         &grille_spine,
-        &[(0.034, 0.088), (0.040, 0.095), (0.034, 0.088)],
+        &[(0.036, 0.092), (0.042, 0.098), (0.036, 0.092)],
         Vec3::new(0.0, 1.0, 0.0),
-        5,
+        6,
+        VEHICLE_SLOT_UNDERBODY,
+        true,
+    );
+    for slat_idx in 0..3usize {
+        let slat_elev: f32 = light_y - 0.18 + (slat_idx as f32) * 0.048;
+        let slat_spine: [Vec3; 3] = [
+            Vec3::new(-hw_front * 0.52, slat_elev, front_z + 0.018),
+            Vec3::new(0.0, slat_elev + 0.008, front_z - 0.022),
+            Vec3::new(hw_front * 0.52, slat_elev, front_z + 0.018),
+        ];
+        builder.push_curved_tube(
+            &slat_spine,
+            &[(0.012, 0.010), (0.014, 0.011), (0.012, 0.010)],
+            Vec3::new(0.0, 1.0, 0.0),
+            6,
+            NPC_SLOT_CHROME,
+            true,
+        );
+    }
+    let chin_lip: [Vec3; 3] = [
+        Vec3::new(-hw_front * 0.86, 0.20, front_z + 0.12),
+        Vec3::new(0.0, 0.19, front_z - 0.02),
+        Vec3::new(hw_front * 0.86, 0.20, front_z + 0.12),
+    ];
+    builder.push_curved_tube(
+        &chin_lip,
+        &[(0.034, 0.022), (0.040, 0.024), (0.034, 0.022)],
+        Vec3::new(0.0, 1.0, 0.0),
+        6,
+        VEHICLE_SLOT_TRIM,
+        true,
+    );
+    let tail_housing: [Vec3; 5] = [
+        Vec3::new(-hw_rear * 0.89, light_y + 0.06, rear_z - 0.05),
+        Vec3::new(-hw_rear * 0.44, light_y + 0.07, rear_z + 0.005),
+        Vec3::new(0.0, light_y + 0.07, rear_z + 0.012),
+        Vec3::new(hw_rear * 0.44, light_y + 0.07, rear_z + 0.005),
+        Vec3::new(hw_rear * 0.89, light_y + 0.06, rear_z - 0.05),
+    ];
+    builder.push_curved_tube(
+        &tail_housing,
+        &[
+            (0.034, 0.054),
+            (0.032, 0.046),
+            (0.028, 0.038),
+            (0.032, 0.046),
+            (0.034, 0.054),
+        ],
+        Vec3::new(0.0, 1.0, 0.0),
+        6,
         VEHICLE_SLOT_TRIM,
         true,
     );
     let tailbar_spine: [Vec3; 5] = [
-        Vec3::new(-hw_rear * 0.88, light_y + 0.06, rear_z - 0.04),
-        Vec3::new(-hw_rear * 0.44, light_y + 0.07, rear_z + 0.015),
-        Vec3::new(0.0, light_y + 0.07, rear_z + 0.025),
-        Vec3::new(hw_rear * 0.44, light_y + 0.07, rear_z + 0.015),
-        Vec3::new(hw_rear * 0.88, light_y + 0.06, rear_z - 0.04),
+        Vec3::new(-hw_rear * 0.88, light_y + 0.06, rear_z - 0.035),
+        Vec3::new(-hw_rear * 0.44, light_y + 0.07, rear_z + 0.020),
+        Vec3::new(0.0, light_y + 0.07, rear_z + 0.028),
+        Vec3::new(hw_rear * 0.44, light_y + 0.07, rear_z + 0.020),
+        Vec3::new(hw_rear * 0.88, light_y + 0.06, rear_z - 0.035),
     ];
     builder.push_curved_tube(
         &tailbar_spine,
         &[
-            (0.026, 0.040),
-            (0.024, 0.032),
-            (0.020, 0.024),
-            (0.024, 0.032),
-            (0.026, 0.040),
+            (0.022, 0.034),
+            (0.020, 0.028),
+            (0.018, 0.022),
+            (0.020, 0.028),
+            (0.022, 0.034),
         ],
         Vec3::new(0.0, 1.0, 0.0),
-        5,
+        6,
         VEHICLE_SLOT_TAILLIGHT,
         true,
     );
+    let rear_diffuser: [Vec3; 3] = [
+        Vec3::new(-hw_rear * 0.78, 0.26, rear_z - 0.04),
+        Vec3::new(0.0, 0.25, rear_z + 0.02),
+        Vec3::new(hw_rear * 0.78, 0.26, rear_z - 0.04),
+    ];
+    builder.push_curved_tube(
+        &rear_diffuser,
+        &[(0.045, 0.048), (0.050, 0.052), (0.045, 0.048)],
+        Vec3::new(0.0, 1.0, 0.0),
+        6,
+        VEHICLE_SLOT_TRIM,
+        true,
+    );
     for side in [-1.0_f32, 1.0_f32] {
+        let bezel_spine: [Vec3; 3] = [
+            Vec3::new(side * hw_front * 0.56, light_y, front_z + 0.02),
+            Vec3::new(side * hw_front * 0.77, light_y + 0.02, front_z + 0.08),
+            Vec3::new(side * hw_front * 0.91, light_y + 0.04, front_z + 0.17),
+        ];
+        builder.push_curved_tube(
+            &bezel_spine,
+            &[(0.038, 0.048), (0.042, 0.052), (0.030, 0.038)],
+            Vec3::new(0.0, 1.0, 0.0),
+            6,
+            VEHICLE_SLOT_TRIM,
+            true,
+        );
         let head_spine: [Vec3; 3] = [
-            Vec3::new(side * hw_front * 0.58, light_y, front_z + 0.01),
-            Vec3::new(side * hw_front * 0.78, light_y + 0.02, front_z + 0.07),
-            Vec3::new(side * hw_front * 0.91, light_y + 0.04, front_z + 0.16),
+            Vec3::new(side * hw_front * 0.58, light_y + 0.008, front_z + 0.005),
+            Vec3::new(side * hw_front * 0.78, light_y + 0.028, front_z + 0.065),
+            Vec3::new(side * hw_front * 0.90, light_y + 0.046, front_z + 0.155),
         ];
         builder.push_curved_tube(
             &head_spine,
-            &[(0.028, 0.036), (0.030, 0.038), (0.022, 0.028)],
+            &[(0.022, 0.028), (0.024, 0.030), (0.018, 0.022)],
             Vec3::new(0.0, 1.0, 0.0),
-            5,
+            6,
             VEHICLE_SLOT_HEADLIGHT,
             true,
         );
@@ -1527,13 +1627,19 @@ fn append_npc_common_trim_and_wheels(
             VEHICLE_NPC_ARCH_SEGS,
             (arch_slot, VEHICLE_SLOT_UNDERBODY),
         );
+        let front_hub: Vec3 = Vec3::new(
+            side * front_wheel.get_center_x(),
+            front_wheel.get_tire_radius(),
+            front_wheel.get_center_z(),
+        );
+        let rear_hub: Vec3 = Vec3::new(
+            side * rear_wheel.get_center_x(),
+            rear_wheel.get_tire_radius(),
+            rear_wheel.get_center_z(),
+        );
         if include_wheels {
             builder.push_sculpted_wheel(
-                Vec3::new(
-                    side * front_wheel.get_center_x(),
-                    front_wheel.get_tire_radius(),
-                    front_wheel.get_center_z(),
-                ),
+                front_hub,
                 (
                     front_wheel.get_tire_radius(),
                     front_wheel.get_rim_radius(),
@@ -1549,11 +1655,7 @@ fn append_npc_common_trim_and_wheels(
                 WheelSpokePattern::ModernMultiSpoke,
             );
             builder.push_sculpted_wheel(
-                Vec3::new(
-                    side * rear_wheel.get_center_x(),
-                    rear_wheel.get_tire_radius(),
-                    rear_wheel.get_center_z(),
-                ),
+                rear_hub,
                 (
                     rear_wheel.get_tire_radius(),
                     rear_wheel.get_rim_radius(),
@@ -1567,6 +1669,17 @@ fn append_npc_common_trim_and_wheels(
                     VEHICLE_SLOT_TRIM,
                 ),
                 WheelSpokePattern::ModernMultiSpoke,
+            );
+        } else {
+            builder.push_static_brake_caliper(
+                front_hub,
+                (front_wheel.get_rim_radius(), front_wheel.get_tire_width()),
+                VEHICLE_SLOT_TRIM,
+            );
+            builder.push_static_brake_caliper(
+                rear_hub,
+                (rear_wheel.get_rim_radius(), rear_wheel.get_tire_width()),
+                VEHICLE_SLOT_TRIM,
             );
         }
     }
@@ -1632,10 +1745,10 @@ fn populate_npc_sedan(builder: &mut VehicleMeshBuilder, include_wheels: bool) {
     ];
     builder.push_curved_body_shell(
         &body_controls,
-        1,
+        3,
         (front_wheel, rear_wheel),
         (VEHICLE_SLOT_BODY, VEHICLE_SLOT_UNDERBODY, VEHICLE_SLOT_BODY),
-        false,
+        true,
     );
     let canopy_controls: [CanopyStation; 5] = [
         CanopyStation::from_profile(
@@ -1669,7 +1782,7 @@ fn populate_npc_sedan(builder: &mut VehicleMeshBuilder, include_wheels: bool) {
             (VEHICLE_SLOT_GLASS, VEHICLE_SLOT_BODY),
         ),
     ];
-    builder.push_curved_canopy(&canopy_controls, 1, VEHICLE_SLOT_UNDERBODY);
+    builder.push_curved_canopy(&canopy_controls, 3, VEHICLE_SLOT_UNDERBODY);
     append_npc_common_trim_and_wheels(
         builder,
         (front_wheel, rear_wheel),
@@ -1677,6 +1790,22 @@ fn populate_npc_sedan(builder: &mut VehicleMeshBuilder, include_wheels: bool) {
         (0.84, 0.82, 0.93),
         (VEHICLE_SLOT_BODY, include_wheels),
     );
+    builder.push_exterior_detail_package(
+        (0.75, 0.93, -0.72),
+        (0.59, 1.40, -0.10),
+        (0.88, 0.83, 0.14),
+        (0.56, 2.33),
+        (VEHICLE_SLOT_TRIM, NPC_SLOT_CHROME, VEHICLE_SLOT_BODY, true),
+    );
+    for exhaust_offset in [-0.48_f32, 0.48_f32] {
+        builder.push_exhaust_pipe_tip(
+            Vec3::new(exhaust_offset, 0.25, 2.34),
+            0.10,
+            (0.040, 0.036),
+            10,
+            (NPC_SLOT_CHROME, VEHICLE_SLOT_UNDERBODY),
+        );
+    }
 }
 
 /// Populates a `VehicleMeshBuilder` with the smooth curved modern grand-tourer NPC sport coupe chassis, optionally baking static wheels.
@@ -1736,10 +1865,10 @@ fn populate_npc_coupe(builder: &mut VehicleMeshBuilder, include_wheels: bool) {
     ];
     builder.push_curved_body_shell(
         &body_controls,
-        1,
+        3,
         (front_wheel, rear_wheel),
         (VEHICLE_SLOT_BODY, VEHICLE_SLOT_UNDERBODY, VEHICLE_SLOT_TRIM),
-        false,
+        true,
     );
     let canopy_controls: [CanopyStation; 5] = [
         CanopyStation::from_profile(
@@ -1773,7 +1902,7 @@ fn populate_npc_coupe(builder: &mut VehicleMeshBuilder, include_wheels: bool) {
             (VEHICLE_SLOT_GLASS, VEHICLE_SLOT_BODY),
         ),
     ];
-    builder.push_curved_canopy(&canopy_controls, 1, VEHICLE_SLOT_UNDERBODY);
+    builder.push_curved_canopy(&canopy_controls, 3, VEHICLE_SLOT_UNDERBODY);
     append_npc_common_trim_and_wheels(
         builder,
         (front_wheel, rear_wheel),
@@ -1781,9 +1910,16 @@ fn populate_npc_coupe(builder: &mut VehicleMeshBuilder, include_wheels: bool) {
         (0.84, 0.83, 0.88),
         (VEHICLE_SLOT_BODY, include_wheels),
     );
-    for ex_x in [-0.46_f32, 0.46_f32] {
+    builder.push_exterior_detail_package(
+        (0.74, 0.88, -0.68),
+        (0.56, 1.26, -0.04),
+        (0.87, 0.78, 0.14),
+        (0.52, 2.25),
+        (VEHICLE_SLOT_TRIM, NPC_SLOT_CHROME, VEHICLE_SLOT_BODY, true),
+    );
+    for exhaust_offset in [-0.46_f32, 0.46_f32] {
         builder.push_exhaust_pipe_tip(
-            Vec3::new(ex_x, 0.28, 2.26),
+            Vec3::new(exhaust_offset, 0.28, 2.26),
             0.12,
             (0.048, 0.048),
             8,
@@ -1848,10 +1984,10 @@ fn populate_npc_suv(builder: &mut VehicleMeshBuilder, include_wheels: bool) {
     ];
     builder.push_curved_body_shell(
         &body_controls,
-        1,
+        3,
         (front_wheel, rear_wheel),
         (VEHICLE_SLOT_BODY, VEHICLE_SLOT_UNDERBODY, VEHICLE_SLOT_BODY),
-        false,
+        true,
     );
     let canopy_controls: [CanopyStation; 5] = [
         CanopyStation::from_profile(
@@ -1885,7 +2021,7 @@ fn populate_npc_suv(builder: &mut VehicleMeshBuilder, include_wheels: bool) {
             (VEHICLE_SLOT_GLASS, VEHICLE_SLOT_BODY),
         ),
     ];
-    builder.push_curved_canopy(&canopy_controls, 1, VEHICLE_SLOT_UNDERBODY);
+    builder.push_curved_canopy(&canopy_controls, 3, VEHICLE_SLOT_UNDERBODY);
     for side in [-1.0_f32, 1.0_f32] {
         let rail_spine: [Vec3; 3] = [
             Vec3::new(side * 0.62, 1.69, -0.06),
@@ -1921,6 +2057,22 @@ fn populate_npc_suv(builder: &mut VehicleMeshBuilder, include_wheels: bool) {
         (0.90, 0.88, 1.11),
         (VEHICLE_SLOT_TRIM, include_wheels),
     );
+    builder.push_exterior_detail_package(
+        (0.81, 1.09, -0.76),
+        (0.67, 1.68, -0.10),
+        (0.94, 0.98, 0.16),
+        (0.68, 2.42),
+        (VEHICLE_SLOT_TRIM, NPC_SLOT_CHROME, VEHICLE_SLOT_BODY, true),
+    );
+    for exhaust_offset in [-0.54_f32, 0.54_f32] {
+        builder.push_exhaust_pipe_tip(
+            Vec3::new(exhaust_offset, 0.32, 2.42),
+            0.10,
+            (0.044, 0.040),
+            10,
+            (NPC_SLOT_CHROME, VEHICLE_SLOT_UNDERBODY),
+        );
+    }
 }
 
 /// Builds a smooth curved modern four-door executive NPC sedan mesh (`~4.68m x 1.84m x 1.44m`, wheelbase `2.76m`).

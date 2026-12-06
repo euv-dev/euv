@@ -2887,7 +2887,7 @@ pub fn parse_markdown_echart_option(source: &str) -> EuvChartOption {
             labels.push(format!("{MD_ECHART_FALLBACK_ITEM} {}", idx + 1));
         }
     }
-    let mut opt: EuvChartOption = EuvChartOption::new();
+    let mut opt: EuvChartOption = EuvChartOption::default();
     if !title_text.is_empty() {
         opt = opt.title(EuvChartTitle::new(title_text));
     }
@@ -2921,7 +2921,7 @@ pub fn parse_markdown_echart_option(source: &str) -> EuvChartOption {
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .tooltip(EuvChartTooltip::axis(EuvChartAxisPointerType::Line))
         .x_axis(EuvChartAxis::category(labels))
-        .y_axis(EuvChartAxis::value());
+        .y_axis(EuvChartAxis::default());
     let is_line: bool = chart_type == MD_ECHART_TYPE_LINE || chart_type == MD_ECHART_TYPE_AREA;
     let is_area: bool = chart_type == MD_ECHART_TYPE_AREA;
     for (s_name, vals) in series_list {

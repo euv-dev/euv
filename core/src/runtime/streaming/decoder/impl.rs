@@ -110,7 +110,7 @@ impl AssetStreamCoordinator {
     ) -> Self {
         let telemetry: Arc<StreamingTelemetryCounters> =
             Arc::new(StreamingTelemetryCounters::default());
-        let queue: Arc<PriorityStreamQueue> = Arc::new(PriorityStreamQueue::new());
+        let queue: Arc<PriorityStreamQueue> = Arc::new(PriorityStreamQueue::default());
         #[cfg(not(target_arch = "wasm32"))]
         let worker_ctx: Arc<StreamWorkerContext> = Arc::new(StreamWorkerContext {
             queue: Arc::clone(&queue),
@@ -447,7 +447,7 @@ impl AssetStreamCoordinator {
             } = self;
             let _: bool = residency.touch(key_hash);
             telemetry.add_coalesced_hit();
-            return StreamRequestHandle::new(key_hash, priority, CancelToken::new());
+            return StreamRequestHandle::new(key_hash, priority, CancelToken::default());
         }
         self.ensure_workers_started();
         let Self {
@@ -463,7 +463,7 @@ impl AssetStreamCoordinator {
             target_tier,
             texture_slot,
             generation: 0,
-            cancel_token: CancelToken::new(),
+            cancel_token: CancelToken::default(),
             is_srgb,
         };
         let (handle, is_new): (StreamRequestHandle, bool) =
