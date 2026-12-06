@@ -93,7 +93,15 @@ class EuvGitHooksTests(unittest.TestCase):
         )
         self.git("add", ".")
         tree = self.git("write-tree")
-        commit = self.git("commit-tree", tree, input_text="chore: baseline fixture\n")
+        commit = self.git(
+            "-c",
+            "user.name=Fixture Bot",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit-tree",
+            tree,
+            input_text="chore: baseline fixture\n",
+        )
         self.git("update-ref", "HEAD", commit)
 
     def _install_stub(self, name: str) -> None:
@@ -442,6 +450,26 @@ class EuvGitHooksTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertTrue((custom_target / "cli-fast" / "euv").is_file())
         self.assertFalse((self.repo / "target").exists())
+
+    def test_fixture_bootstrap_succeeds_without_global_git_identity(self) -> None:
+        empty_home = self.root / "no-gitconfig-home"
+        empty_home.mkdir()
+        ci_env = dict(self.env)
+        ci_env["HOME"] = str(empty_home)
+        ci_env["GIT_CONFIG_NOSYSTEM"] = "1"
+        res = subprocess.run(
+            [
+                "python3",
+                str(REPO_ROOT / "scripts/test/test-githooks.py"),
+                "EuvGitHooksTests.test_pre_commit_covers_every_publish_needs_job_in_rust_workflow",
+            ],
+            cwd=REPO_ROOT,
+            env=ci_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
 
 if __name__ == "__main__":
