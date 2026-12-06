@@ -386,6 +386,64 @@ impl WaterSignals {
 
 /// Lazy scene creation and zero-boot-cost handle accessors for `LazyWaterScene`.
 impl LazyWaterScene {
+    /// Hydrates `GyroLiquidGameScene` off Frame 0 inside `DeferredGameScene`, binding any registered hardware motion signal and synchronizing initial `/water` controls and telemetry.
+    ///
+    /// # Arguments
+    ///
+    /// - `GyroLiquidConfig` - Liquid solver configuration built off Frame 0.
+    /// - `Rc<RefCell<Option<GyroLiquidGameScene>>>` - Shared lazy scene handle cell.
+    /// - `Rc<Cell<Option<WaterSignals>>>` - Shared lazy `/water` signals cell.
+    /// - `Rc<Cell<Option<Signal<DeviceMotionSample>>>>` - Optional hardware motion signal registered by `mount_water_page`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Hydrated liquid scene wrapper ready for simulation and rendering.
+    #[must_use]
+    pub(crate) fn create_hydrated(
+        config: GyroLiquidConfig,
+        scene_cell: Rc<RefCell<Option<GyroLiquidGameScene>>>,
+        signals_cell: Rc<Cell<Option<WaterSignals>>>,
+        motion_sig_cell: Rc<Cell<Option<Signal<DeviceMotionSample>>>>,
+    ) -> Self {
+        let scene: GyroLiquidGameScene = {
+            if let Some(existing) = scene_cell.borrow().as_ref() {
+                existing.clone()
+            } else {
+                let created: GyroLiquidGameScene = GyroLiquidGameScene::with_config(config);
+                *scene_cell.borrow_mut() = Some(created.clone());
+                created
+            }
+        };
+        if let Some(motion_sig) = motion_sig_cell.get() {
+            scene.bind_device_motion(motion_sig);
+        }
+        if let Some(sig) = signals_cell.get() {
+            let pct: f32 = sig
+                .get_fill_pct()
+                .get_untracked()
+                .clamp(WATER_FILL_MIN_PCT, WATER_FILL_MAX_PCT);
+            let target_ratio: f32 = (pct / 100.0).clamp(FLUID_MIN_FILL_RATIO, FLUID_MAX_FILL_RATIO);
+            if (scene.stats().get_fill_ratio() - target_ratio).abs() > 0.005 {
+                scene.set_fill_ratio(target_ratio);
+            }
+            let visc_idx: usize = sig.get_viscosity_idx().get_untracked();
+            let (visc, tension): (f32, f32) = match visc_idx {
+                1 => (WATER_VISC_SCALE_OIL, WATER_TENSION_OIL),
+                2 => (WATER_VISC_SCALE_HONEY, WATER_TENSION_HONEY),
+                _ => (WATER_VISC_SCALE_WATER, WATER_TENSION_WATER),
+            };
+            scene.set_viscosity(visc);
+            scene.set_surface_tension(tension);
+            let buoyant_on: bool = sig.get_buoyant_enabled().get_untracked();
+            let cur_buoyant: bool = scene.stats().get_buoyant_body_count() > 0;
+            if cur_buoyant != buoyant_on {
+                scene.set_buoyant_bodies_enabled(buoyant_on);
+            }
+            let _: bool = sig.get_stats().set_if_changed(scene.stats());
+        }
+        Self::create_deferred(scene_cell, signals_cell)
+    }
+
     /// Creates a zero-allocation lazy placeholder bound to shared `scene_cell` and `signals_cell`.
     ///
     /// # Arguments
@@ -593,35 +651,160 @@ impl ShowcaseState {
     pub fn new_with_hub(hub: DynamicUpdateHub, bg_workers: bool) -> Self {
         let (state_scope, _): (Scope, ()) = Scope::run(|_: Scope| {});
         let game_fullscreen_open_cell: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
-        let arena: DemoPhysicsScene =
-            DemoPhysicsScene::create_lazy_arena_with_fullscreen(game_fullscreen_open_cell.clone());
-        let game_host: GameEngineHost = GameEngineHost::new(arena, 1.0 / 60.0);
-        game_host.set_paused(true);
+        let fs_cell_2d: Rc<Cell<Option<Signal<bool>>>> = Rc::clone(&game_fullscreen_open_cell);
+        let deferred_game2d: DeferredGameScene<DemoPhysicsScene, ()> = DeferredGameScene::new(
+            DeferredSceneConfig::new(HUD_2D_LOADING_TITLE).with_background_loading(false),
+            || {},
+            move |(): ()| -> DemoPhysicsScene {
+                let mut arena: DemoPhysicsScene = DemoPhysicsScene::create_arena();
+                arena.set_fullscreen_open_cell(fs_cell_2d);
+                arena
+            },
+        );
+        let game_host: GameEngineHost = GameEngineHost::new(deferred_game2d, 1.0 / 60.0)
+            .with_resume_defer_frames(DEFAULT_DEFERRED_RESUME_FRAMES);
+        game_host.freeze();
         let engine3d_signals: Rc<Cell<Option<Engine3dSignals>>> = Rc::new(Cell::new(None));
         let bg_workers_enabled: Rc<Cell<bool>> = Rc::new(Cell::new(bg_workers));
-        let scene3d: DemoOpenWorld3DScene = DemoOpenWorld3DScene::create_lazy_city_deferred(
-            engine3d_signals.clone(),
-            state_scope,
-            bg_workers_enabled.clone(),
-        );
-        let game3d_host: GameEngineHost = GameEngineHost::new(scene3d, 1.0 / 60.0);
-        game3d_host.set_paused(true);
+        let signals_3d_install: Rc<Cell<Option<Engine3dSignals>>> = Rc::clone(&engine3d_signals);
+        let signals_3d_state: Rc<Cell<Option<Engine3dSignals>>> = Rc::clone(&engine3d_signals);
+        let deferred_game3d: DeferredGameScene<DemoOpenWorld3DScene, OpenWorldCityBundle3D> =
+            DeferredGameScene::new(
+                DeferredSceneConfig::new(HUD_3D_LOADING_TITLE),
+                DemoOpenWorld3DScene::build_city_bundle,
+                move |bundle: OpenWorldCityBundle3D| -> DemoOpenWorld3DScene {
+                    DemoOpenWorld3DScene::from_hydrated_bundle(
+                        signals_3d_install,
+                        state_scope,
+                        bundle,
+                    )
+                },
+            )
+            .with_fast_ready_check(World3D::is_open_world_city_template_ready)
+            .with_bg_enabled_flag(Rc::clone(&bg_workers_enabled))
+            .with_on_state_change(move |phase: DeferredSceneState| {
+                let group: Engine3dSignals =
+                    Engine3dSignals::get_or_init(signals_3d_state.as_ref(), state_scope);
+                let next_status: &str = match phase {
+                    DeferredSceneState::Ready => DEFAULT_ENGINE3D_STATUS,
+                    DeferredSceneState::Deferred | DeferredSceneState::Loading => {
+                        STATUS_ENGINE3D_LOADING
+                    }
+                };
+                let _: bool = group
+                    .get_engine3d_import_status()
+                    .set_if_changed(next_status.to_string());
+            });
+        let game3d_host: GameEngineHost = GameEngineHost::new(deferred_game3d, 1.0 / 60.0)
+            .with_resume_defer_frames(DEFAULT_DEFERRED_RESUME_FRAMES);
+        game3d_host.freeze();
         let water_scene_cell: Rc<RefCell<Option<GyroLiquidGameScene>>> =
             Rc::new(RefCell::new(None));
         let water_signals: Rc<Cell<Option<WaterSignals>>> = Rc::new(Cell::new(None));
-        let lazy_water: LazyWaterScene =
-            LazyWaterScene::create_deferred(water_scene_cell.clone(), water_signals.clone());
-        let water_host: GameEngineHost = GameEngineHost::new(lazy_water, 1.0 / 60.0);
-        water_host.set_paused(true);
+        let water_motion_sig: Rc<Cell<Option<Signal<DeviceMotionSample>>>> =
+            Rc::new(Cell::new(None));
+        let water_cell_install: Rc<RefCell<Option<GyroLiquidGameScene>>> =
+            Rc::clone(&water_scene_cell);
+        let water_sigs_install: Rc<Cell<Option<WaterSignals>>> = Rc::clone(&water_signals);
+        let water_motion_install: Rc<Cell<Option<Signal<DeviceMotionSample>>>> =
+            Rc::clone(&water_motion_sig);
+        let deferred_water: DeferredGameScene<LazyWaterScene, GyroLiquidConfig> =
+            DeferredGameScene::new(
+                DeferredSceneConfig::new(HUD_WATER_LOADING_TITLE).with_background_loading(false),
+                LazyWaterScene::max_quality_config,
+                move |cfg: GyroLiquidConfig| -> LazyWaterScene {
+                    LazyWaterScene::create_hydrated(
+                        cfg,
+                        water_cell_install,
+                        water_sigs_install,
+                        water_motion_install,
+                    )
+                },
+            );
+        let water_host: GameEngineHost = GameEngineHost::new(deferred_water, 1.0 / 60.0)
+            .with_resume_defer_frames(DEFAULT_DEFERRED_RESUME_FRAMES);
+        water_host.freeze();
         let blender_runtime_cell: Rc<RefCell<Option<BlenderStudioRuntime>>> =
             Rc::new(RefCell::new(None));
+        let blender_handles: BlenderViewportHandles = BlenderViewportHandles {
+            studio_world: Rc::new(RefCell::new(World3D::default())),
+            stress_world: Rc::new(RefCell::new(World3D::default())),
+            upload_belt: Rc::new(RefCell::new(GpuUploadBelt::default())),
+            last_pbr_stats: Rc::new(Cell::new(GpuPbrCullStats::default())),
+        };
+        let blender_obj_metrics_sig: Rc<Cell<Option<Signal<BlenderObjectMetrics>>>> =
+            Rc::new(Cell::new(None));
         let blender_signals: Rc<Cell<Option<BlenderStudioSignals>>> = Rc::new(Cell::new(None));
-        let lazy_blender: LazyBlenderStudioScene = LazyBlenderStudioScene::create_deferred(
-            blender_runtime_cell.clone(),
-            blender_signals.clone(),
-        );
-        let blender_host: GameEngineHost = GameEngineHost::new(lazy_blender, 1.0 / 60.0);
-        blender_host.set_paused(true);
+        let blender_rt_install: Rc<RefCell<Option<BlenderStudioRuntime>>> =
+            Rc::clone(&blender_runtime_cell);
+        let blender_handles_install: BlenderViewportHandles = blender_handles.clone();
+        let blender_sigs_install: Rc<Cell<Option<BlenderStudioSignals>>> =
+            Rc::clone(&blender_signals);
+        let blender_metrics_install: Rc<Cell<Option<Signal<BlenderObjectMetrics>>>> =
+            Rc::clone(&blender_obj_metrics_sig);
+        let deferred_blender: DeferredGameScene<
+            LazyBlenderStudioScene,
+            (World3D, Vec<usize>, String, String),
+        > = DeferredGameScene::new(
+            DeferredSceneConfig::new(HUD_BLENDER_LOADING_TITLE),
+            || -> (World3D, Vec<usize>, String, String) {
+                build_studio_preset_world_detailed(BlenderStudioPreset::CeramicMug)
+            },
+            move |prepared: (World3D, Vec<usize>, String, String)| -> LazyBlenderStudioScene {
+                let mut init_sync: Option<(
+                    EuvViewport3DSceneSummary,
+                    String,
+                    BlenderStudioTelemetry,
+                    BlenderObjectMetrics,
+                )> = None;
+                if let Ok(mut slot) = blender_rt_install.try_borrow_mut()
+                    && slot.is_none()
+                {
+                    let mut created: BlenderStudioRuntime =
+                        BlenderStudioRuntime::from_prepared_into_handles(
+                            &blender_handles_install,
+                            prepared,
+                        );
+                    let metrics_snap: BlenderObjectMetrics = created.current_object_metrics();
+                    if let Some(metrics_sig) = blender_metrics_install.get() {
+                        created.attach_object_metrics_signal(metrics_sig);
+                    }
+                    let summary: EuvViewport3DSceneSummary =
+                        if let Ok(world_guard) = created.get_studio_world().try_borrow() {
+                            EuvViewport3DSceneSummary::from_world(&world_guard)
+                        } else {
+                            EuvViewport3DSceneSummary::default()
+                        };
+                    let prov: String = created.get_provenance_summary().clone();
+                    let tele: BlenderStudioTelemetry = created.get_telemetry();
+                    init_sync = Some((summary, prov, tele, metrics_snap));
+                    *slot = Some(created);
+                }
+                if let Some((summary, prov, tele, metrics_snap)) = init_sync {
+                    if let Some(metrics_sig) = blender_metrics_install.get() {
+                        let _: bool = metrics_sig.set_if_changed(metrics_snap);
+                    }
+                    if let Some(group) = blender_sigs_install.get() {
+                        let _: bool = group.get_scene_summary().set(summary);
+                        let _: bool = group.get_status_line().set_if_changed(prov);
+                        let _: bool = group.get_telemetry().set_if_changed(tele);
+                        apply_studio_camera_preset(
+                            group.get_camera(),
+                            group.get_active_camera(),
+                            blender_handles_install.get_studio_world(),
+                            BlenderStudioCameraPreset::HeroThreeQuarter,
+                        );
+                    }
+                    notify_frame_needed();
+                }
+                LazyBlenderStudioScene::create_deferred(blender_rt_install, blender_sigs_install)
+            },
+        )
+        .with_bg_enabled_flag(Rc::clone(&bg_workers_enabled))
+        .with_loading_renderer(|_: &mut GameRenderContext<'_>, _: DeferredSceneState| {});
+        let blender_host: GameEngineHost = GameEngineHost::new(deferred_blender, 1.0 / 60.0)
+            .with_resume_defer_frames(DEFAULT_DEFERRED_RESUME_FRAMES);
+        blender_host.freeze();
         let router: EuvRouter = EuvRouter::new(ROUTE_OVERVIEW)
             .with_default_retention(PageRetention::Freeze)
             .with_dynamic_hub(hub.clone());
@@ -648,7 +831,10 @@ impl ShowcaseState {
             water_host,
             blender_host,
             blender_runtime_cell,
+            blender_handles,
+            blender_obj_metrics_sig,
             water_scene_cell,
+            water_motion_sig,
             dynamic_hub: hub,
             wasm_registry,
             wasm_manager,
@@ -1370,48 +1556,39 @@ impl ShowcaseState {
     /// - `BlenderViewportHandles` - Shared studio world, stress world, upload belt, and PBR stats tap.
     #[must_use]
     pub fn ensure_blender_studio_ready(&self) -> BlenderViewportHandles {
-        let mut init_sync: Option<(EuvViewport3DSceneSummary, String, BlenderStudioTelemetry)> =
-            None;
-        let handles: BlenderViewportHandles = {
-            if let Ok(mut slot) = self.get_blender_runtime_cell().try_borrow_mut() {
-                if slot.is_none() {
-                    let created: BlenderStudioRuntime = BlenderStudioRuntime::create();
-                    let summary: EuvViewport3DSceneSummary =
-                        if let Ok(world_guard) = created.get_studio_world().try_borrow() {
-                            EuvViewport3DSceneSummary::from_world(&world_guard)
-                        } else {
-                            EuvViewport3DSceneSummary::default()
-                        };
-                    let prov: String = created.get_provenance_summary().clone();
-                    let tele: BlenderStudioTelemetry = created.get_telemetry();
-                    init_sync = Some((summary, prov, tele));
-                    *slot = Some(created);
-                }
-                if let Some(rt) = slot.as_ref() {
-                    BlenderViewportHandles {
-                        studio_world: Rc::clone(rt.get_studio_world()),
-                        stress_world: Rc::clone(rt.get_stress_world()),
-                        upload_belt: Rc::clone(rt.get_upload_belt()),
-                        last_pbr_stats: Rc::clone(rt.get_last_pbr_stats()),
-                    }
-                } else {
-                    BlenderViewportHandles {
-                        studio_world: Rc::new(RefCell::new(World3D::default())),
-                        stress_world: Rc::new(RefCell::new(World3D::default())),
-                        upload_belt: Rc::new(RefCell::new(GpuUploadBelt::default())),
-                        last_pbr_stats: Rc::new(Cell::new(GpuPbrCullStats::default())),
-                    }
-                }
-            } else {
-                BlenderViewportHandles {
-                    studio_world: Rc::new(RefCell::new(World3D::default())),
-                    stress_world: Rc::new(RefCell::new(World3D::default())),
-                    upload_belt: Rc::new(RefCell::new(GpuUploadBelt::default())),
-                    last_pbr_stats: Rc::new(Cell::new(GpuPbrCullStats::default())),
-                }
+        let mut init_sync: Option<(
+            EuvViewport3DSceneSummary,
+            String,
+            BlenderStudioTelemetry,
+            BlenderObjectMetrics,
+        )> = None;
+        let handles: BlenderViewportHandles = self.get_blender_handles().clone();
+        if let Ok(mut slot) = self.get_blender_runtime_cell().try_borrow_mut()
+            && slot.is_none()
+        {
+            let prepared: (World3D, Vec<usize>, String, String) =
+                build_studio_preset_world_detailed(BlenderStudioPreset::CeramicMug);
+            let mut created: BlenderStudioRuntime =
+                BlenderStudioRuntime::from_prepared_into_handles(&handles, prepared);
+            let metrics_snap: BlenderObjectMetrics = created.current_object_metrics();
+            if let Some(metrics_sig) = self.get_blender_obj_metrics_sig().get() {
+                created.attach_object_metrics_signal(metrics_sig);
             }
-        };
-        if let Some((summary, prov, tele)) = init_sync {
+            let summary: EuvViewport3DSceneSummary =
+                if let Ok(world_guard) = created.get_studio_world().try_borrow() {
+                    EuvViewport3DSceneSummary::from_world(&world_guard)
+                } else {
+                    EuvViewport3DSceneSummary::default()
+                };
+            let prov: String = created.get_provenance_summary().clone();
+            let tele: BlenderStudioTelemetry = created.get_telemetry();
+            init_sync = Some((summary, prov, tele, metrics_snap));
+            *slot = Some(created);
+        }
+        if let Some((summary, prov, tele, metrics_snap)) = init_sync {
+            if let Some(metrics_sig) = self.get_blender_obj_metrics_sig().get() {
+                let _: bool = metrics_sig.set_if_changed(metrics_snap);
+            }
             let group: BlenderStudioSignals = self.blender_group();
             let _: bool = group.get_scene_summary().set(summary);
             let _: bool = group.get_status_line().set_if_changed(prov);
@@ -2532,20 +2709,6 @@ impl ShowcaseState {
     #[must_use]
     pub fn get_engine3d_drive_state(&self) -> Signal<u8> {
         self.engine3d_group().get_engine3d_drive_state()
-    }
-
-    /// Resumes `host` from a paused state while clearing any stale input edges latched while offscreen or frozen.
-    ///
-    /// # Arguments
-    ///
-    /// - `&GameEngineHost` - Target game engine host to resume cleanly.
-    pub(crate) fn resume_game_host(host: &GameEngineHost) {
-        if host.is_paused() {
-            if let Ok(mut input) = host.get_input().try_borrow_mut() {
-                *input = InputState::default();
-            }
-            host.set_paused(false);
-        }
     }
 
     /// Returns the lazily initialized `/game` 2D fullscreen portal visibility toggle signal.
@@ -4341,20 +4504,20 @@ impl ShowcaseState {
         }
         let game2d_running: bool = !self.get_game_host().is_paused();
         self.get_bg_snap_game2d_running().set(game2d_running);
-        self.get_game_host().set_paused(true);
+        self.get_game_host().freeze();
         let game3d_running: bool = !self.get_game3d_host().is_paused();
         self.get_bg_snap_game3d_running().set(game3d_running);
-        self.get_game3d_host().set_paused(true);
+        self.get_game3d_host().freeze();
         if let Some(e3d) = self.get_engine3d_signals().get() {
             let _: bool = e3d.get_engine3d_touch_boost().set_if_changed(false);
             let _: bool = e3d.get_engine3d_touch_drift().set_if_changed(false);
         }
         let water_running: bool = !self.get_water_host().is_paused();
         self.get_bg_snap_water_running().set(water_running);
-        self.get_water_host().set_paused(true);
+        self.get_water_host().freeze();
         let blender_running: bool = !self.get_blender_host().is_paused();
         self.get_bg_snap_blender_running().set(blender_running);
-        self.get_blender_host().set_paused(true);
+        self.get_blender_host().freeze();
         if self.get_media_loaded().get() {
             let gif_playing: bool = self.get_media_gif().get_untracked().get_playing();
             self.get_bg_snap_gif_playing().set(gif_playing);
@@ -4444,16 +4607,16 @@ impl ShowcaseState {
         }
         let active_route: String = self.get_route().get_untracked();
         if self.get_bg_snap_game2d_running().replace(false) && active_route == ROUTE_GAME {
-            Self::resume_game_host(self.get_game_host());
+            self.get_game_host().resume_clean();
         }
         if self.get_bg_snap_game3d_running().replace(false) && active_route == ROUTE_GAME_3D {
-            Self::resume_game_host(self.get_game3d_host());
+            self.get_game3d_host().resume_clean();
         }
         if self.get_bg_snap_water_running().replace(false) && active_route == ROUTE_WATER {
-            Self::resume_game_host(self.get_water_host());
+            self.get_water_host().resume_clean();
         }
         if self.get_bg_snap_blender_running().replace(false) && active_route == ROUTE_BLENDER {
-            Self::resume_game_host(self.get_blender_host());
+            self.get_blender_host().resume_clean();
         }
         if self.get_bg_snap_gif_playing().replace(false) {
             let _: bool = {
@@ -5797,38 +5960,34 @@ impl GameScene for DemoPhysicsScene {
 
 /// Construction, async city loading, and runtime-config helpers for `DemoOpenWorld3DScene`.
 impl DemoOpenWorld3DScene {
-    /// Creates an empty zero-allocation 3D city placeholder sharing lazy signal and background-worker cells.
+    /// Constructs a ready `DemoOpenWorld3DScene` directly from a pre-built `OpenWorldCityBundle3D` in O(1) for `DeferredGameScene` installation.
     ///
     /// # Arguments
     ///
     /// - `Rc<Cell<Option<Engine3dSignals>>>` - Shared lazy `/game3d` control signal cell.
     /// - `Scope` - Root ownership scope retaining lazily materialized `/game3d` signals across route evictions.
-    /// - `Rc<Cell<bool>>` - Shared toggle enabling background OS-thread city construction.
+    /// - `OpenWorldCityBundle3D` - Pre-built Vice Boulevard open-world city bundle.
     ///
     /// # Returns
     ///
-    /// - `Self` - Uninitialized lazy 3D scene placeholder.
+    /// - `Self` - Hydrated live 3D open-world scene.
     #[must_use]
-    pub(crate) fn create_lazy_city_deferred(
+    pub(crate) fn from_hydrated_bundle(
         signals_cell: Rc<Cell<Option<Engine3dSignals>>>,
         state_scope: Scope,
-        bg_workers_enabled: Rc<Cell<bool>>,
+        bundle: OpenWorldCityBundle3D,
     ) -> Self {
-        Self {
+        let mut scene: Self = Self {
             world: World3D::default(),
             renderer: Renderer3D::default(),
             actions: ActionMap::default(),
             signals_cell,
             state_scope,
-            bg_workers_enabled,
-            bg_city_task: None,
-            entry_defer_frames: 1,
             last_import_seq: 0,
             smoothed_fps: 0.0,
             fps_window_secs: 0.0,
             fps_window_frames: 0,
             fps_wake_discarded: false,
-            initialized: false,
             snapshots: DoubleBufferedSnapshot::new(World3DSnapshot::default()),
             frame_pool: RenderBufferPool::with_capacity(3),
             gpu_target: GpuCompositeTarget::default(),
@@ -5852,7 +6011,9 @@ impl DemoOpenWorld3DScene {
             gpu_mesh_lib_len: 0,
             last_hud_speed_kmh: 0,
             last_hud_drive_state: 0,
-        }
+        };
+        scene.install_world_bundle(bundle);
+        scene
     }
 
     /// Resolves the shared lazy `/game3d` control signals on first active tick or render.
@@ -5874,7 +6035,7 @@ impl DemoOpenWorld3DScene {
     ///
     /// - `OpenWorldCityBundle3D` - Ready-to-install 3D open-world bundle.
     #[must_use]
-    fn build_city_bundle() -> OpenWorldCityBundle3D {
+    pub(crate) fn build_city_bundle() -> OpenWorldCityBundle3D {
         let (world, gpu_mesh_buffer, gpu_mesh_ranges): (
             World3D,
             Arc<GpuWorld3dMeshBuffer>,
@@ -5924,68 +6085,10 @@ impl DemoOpenWorld3DScene {
         self.set_gpu_mesh_lib_len(mesh_lib_len);
         self.set_gpu_mesh_buffer(Some(gpu_mesh_buffer));
         self.set_gpu_mesh_ranges(gpu_mesh_ranges);
-        self.set_entry_defer_frames(0);
-        self.set_initialized(true);
         let _: bool = self
             .active_signals()
             .get_engine3d_import_status()
             .set_if_changed(DEFAULT_ENGINE3D_STATUS.to_string());
-    }
-
-    /// Lazily initializes the Vice Boulevard 3D open-world city off the route-transition frame, using a background worker thread on native hosts or 1-frame deferred cached hydration on single-threaded/WASM hosts.
-    ///
-    /// # Returns
-    ///
-    /// - `bool` - `true` when the 3D city is ready for simulation and rendering.
-    fn ensure_initialized(&mut self) -> bool {
-        if self.get_initialized() {
-            return true;
-        }
-        let ready_bundle: Option<OpenWorldCityBundle3D> = {
-            let Self { bg_city_task, .. } = self;
-            if let Some(task) = bg_city_task.as_ref() {
-                if let Some(bundle) = task.try_take() {
-                    *bg_city_task = None;
-                    Some(bundle)
-                } else {
-                    return false;
-                }
-            } else {
-                None
-            }
-        };
-        if let Some(bundle) = ready_bundle {
-            self.install_world_bundle(bundle);
-            return true;
-        }
-        if World3D::is_open_world_city_template_ready() {
-            let bundle: OpenWorldCityBundle3D = Self::build_city_bundle();
-            self.install_world_bundle(bundle);
-            return true;
-        }
-        if self.get_bg_workers_enabled().get() {
-            let task: BackgroundTask<OpenWorldCityBundle3D> =
-                BackgroundTask::spawn(Self::build_city_bundle);
-            let _: bool = self
-                .active_signals()
-                .get_engine3d_import_status()
-                .set_if_changed(STATUS_ENGINE3D_LOADING.to_string());
-            self.set_bg_city_task(Some(task));
-            return false;
-        }
-        let defer_left: u8 = self.get_entry_defer_frames();
-        if defer_left > 0 {
-            self.set_entry_defer_frames(defer_left - 1);
-            let _: bool = self
-                .active_signals()
-                .get_engine3d_import_status()
-                .set_if_changed(STATUS_ENGINE3D_LOADING.to_string());
-            self.get_mut_gpu_target().mark_world_dirty();
-            return false;
-        }
-        let bundle: OpenWorldCityBundle3D = Self::build_city_bundle();
-        self.install_world_bundle(bundle);
-        true
     }
 
     /// Creates the live Vice Boulevard 3D open-world scene bound to explicit reactive runtime settings signals.
@@ -6031,14 +6134,11 @@ impl DemoOpenWorld3DScene {
             engine3d_drive_state: Signal::new(0),
         };
         let (state_scope, _): (Scope, ()) = Scope::run(|_: Scope| {});
-        let mut scene: Self = Self::create_lazy_city_deferred(
+        Self::from_hydrated_bundle(
             Rc::new(Cell::new(Some(group))),
             state_scope,
-            Rc::new(Cell::new(false)),
-        );
-        scene.set_entry_defer_frames(0);
-        let _: bool = scene.ensure_initialized();
-        scene
+            Self::build_city_bundle(),
+        )
     }
 }
 
@@ -6052,9 +6152,6 @@ impl GameScene for DemoOpenWorld3DScene {
     /// - `f32` - Fixed simulation timestep in seconds.
     /// - `&InputState` - Real-time polled keyboard/pointer state.
     fn fixed_update(&mut self, dt: f32, input: &InputState) {
-        if !self.ensure_initialized() {
-            return;
-        }
         let prev_world_rev: u64 = self.get_world().get_world_revision();
         let signals: Engine3dSignals = self.active_signals();
         let req_seq: u64 = signals.get_engine3d_import_queue().get_untracked();
@@ -6334,26 +6431,6 @@ impl GameScene for DemoOpenWorld3DScene {
     /// - `&mut GameRenderContext<'_>` - Immediate-mode viewport draw context.
     fn render(&mut self, alpha: f32, ctx: &mut GameRenderContext<'_>) {
         let size: Size = ctx.viewport_size();
-        if !self.ensure_initialized() {
-            ctx.clear(Color::hex(0x090D16));
-            ctx.fill_rounded_rect(
-                Rect::new(
-                    10.0,
-                    10.0,
-                    (size.get_width() - 20.0).clamp(200.0, 560.0),
-                    28.0,
-                ),
-                Color::rgba(15, 23, 42, 220),
-                6.0,
-            );
-            ctx.draw_text(
-                Point::new(18.0, 16.0),
-                HUD_3D_LOADING_TITLE.to_string(),
-                11.5,
-                Color::hex(0x38BDF8),
-            );
-            return;
-        }
         let signals: Engine3dSignals = self.active_signals();
         let mut quality: RenderQualityConfig = signals.get_engine3d_quality().get_untracked();
         let direct_gpu_active: bool = ctx.is_direct_gpu_active();

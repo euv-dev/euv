@@ -2729,6 +2729,27 @@ impl MeshLodChain {
         Self { levels: vec![mesh] }
     }
 
+    /// Builds a 2-tier sculpted LOD chain (`LOD0` full -> `LOD1` dominant-triangle decimation) without introducing an opaque bounding-box proxy.
+    ///
+    /// # Arguments
+    ///
+    /// - `Mesh3D` - Full-resolution `LOD0` mesh.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Two-tier LOD chain preserving silhouette while halving distant raster and BVH triangle cost.
+    #[must_use]
+    pub fn with_mid_lod(mesh: Mesh3D) -> Self {
+        if mesh.get_indices().len() > 64 {
+            let lod1: Mesh3D = mesh.build_mid_lod(MESH_LOD1_SUFFIX);
+            Self {
+                levels: vec![mesh, lod1],
+            }
+        } else {
+            Self { levels: vec![mesh] }
+        }
+    }
+
     /// Selects the appropriate `Mesh3D` detail level for `distance` and `lod_bias`.
     ///
     /// # Arguments
@@ -2778,9 +2799,15 @@ impl MeshLodChain {
         let safe_dist: f32 = distance.max(0.5);
         let projected_px: f32 =
             (bounds_radius.max(0.2) * focal_px) / (safe_dist * lod_bias.max(0.25));
-        if levels.len() > 2 && projected_px < 3.5 {
-            (&levels[2], 2)
-        } else if levels.len() > 1 && projected_px < 9.0 {
+        if levels.len() > 2 {
+            if projected_px < 5.0 {
+                (&levels[2], 2)
+            } else if projected_px < 32.0 {
+                (&levels[1], 1)
+            } else {
+                (&levels[0], 0)
+            }
+        } else if levels.len() > 1 && projected_px < 48.0 {
             (&levels[1], 1)
         } else {
             (&levels[0], 0)

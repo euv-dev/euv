@@ -114,19 +114,48 @@ impl BlenderStudioRuntime {
     /// - `Self` - Ready single-object studio runtime with lazy Tab 2 stress lab.
     #[must_use]
     pub fn create() -> Self {
+        let handles: BlenderViewportHandles = BlenderViewportHandles {
+            studio_world: Rc::new(RefCell::new(World3D::default())),
+            stress_world: Rc::new(RefCell::new(World3D::default())),
+            upload_belt: Rc::new(RefCell::new(GpuUploadBelt::default())),
+            last_pbr_stats: Rc::new(Cell::new(GpuPbrCullStats::default())),
+        };
+        let prepared: (World3D, Vec<usize>, String, String) =
+            build_studio_preset_world_detailed(BlenderStudioPreset::CeramicMug);
+        Self::from_prepared_into_handles(&handles, prepared)
+    }
+
+    /// Commits a pre-built Ceramic Mug studio stage tuple into shared pre-mounted `BlenderViewportHandles` in O(1) without rebuilding viewport widgets.
+    ///
+    /// # Arguments
+    ///
+    /// - `&BlenderViewportHandles` - Pre-mounted shared world, upload belt, and PBR stats handles.
+    /// - `(World3D, Vec<usize>, String, String)` - Pre-built `(studio_world, hero_indices, provenance, sdna_summary)` bundle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Ready studio runtime bound directly to `handles`.
+    #[must_use]
+    pub(crate) fn from_prepared_into_handles(
+        handles: &BlenderViewportHandles,
+        prepared: (World3D, Vec<usize>, String, String),
+    ) -> Self {
         let (studio_world, hero_indices, provenance, sdna_summary): (
             World3D,
             Vec<usize>,
             String,
             String,
-        ) = build_studio_preset_world_detailed(BlenderStudioPreset::CeramicMug);
+        ) = prepared;
         let init_metrics: BlenderObjectMetrics =
             compute_studio_object_metrics(&studio_world, 0, hero_indices.len(), 0.0);
+        if let Ok(mut guard) = handles.get_studio_world().try_borrow_mut() {
+            *guard = studio_world;
+        }
         Self {
-            studio_world: Rc::new(RefCell::new(studio_world)),
-            stress_world: Rc::new(RefCell::new(World3D::default())),
-            upload_belt: Rc::new(RefCell::new(GpuUploadBelt::default())),
-            last_pbr_stats: Rc::new(Cell::new(GpuPbrCullStats::default())),
+            studio_world: Rc::clone(handles.get_studio_world()),
+            stress_world: Rc::clone(handles.get_stress_world()),
+            upload_belt: Rc::clone(handles.get_upload_belt()),
+            last_pbr_stats: Rc::clone(handles.get_last_pbr_stats()),
             hero_object_indices: hero_indices,
             turntable_rad: 0.0,
             object_metrics: init_metrics,

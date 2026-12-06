@@ -560,6 +560,8 @@ pub(crate) const MD_BYTE_EQ: u8 = b'=';
 pub(crate) const MD_BYTE_LT: u8 = b'<';
 pub(crate) const MD_BYTE_CARET: u8 = b'^';
 pub(crate) const MD_BYTE_LBRACKET: u8 = b'[';
+/// ASCII closing square bracket byte (`]`) terminating Markdown link labels.
+pub(crate) const MD_BYTE_RBRACKET: u8 = b']';
 pub(crate) const MD_BYTE_AMP: u8 = b'&';
 pub(crate) const CODE_BYTE_RPAREN: u8 = b')';
 pub(crate) const CODE_BYTE_GT: u8 = b'>';

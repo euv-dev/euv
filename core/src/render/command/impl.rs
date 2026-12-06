@@ -3267,15 +3267,24 @@ impl PaintPass {
                     } else {
                         String::new()
                     };
+                    let clearance_logical: f32 =
+                        if shifted_content.get_width() > INPUT_LEADING_CARET_CLEARANCE_PX * 2.0 {
+                            (INPUT_LEADING_CARET_CLEARANCE_PX * scale).round() * inv_scale
+                        } else {
+                            0.0
+                        };
+                    let text_origin_x: f32 = shifted_content.get_x() + clearance_logical;
+                    let text_avail_w: f32 =
+                        (shifted_content.get_width() - clearance_logical).max(0.0);
                     let single_line_pan_offset: f32 = if !input_state.get_multiline()
                         && is_focused
                         && !is_empty_value
-                        && shifted_content.get_width() > 8.0
+                        && text_avail_w > 8.0
                     {
                         let caret_width: f32 = DeterministicTextMeasurer
                             .measure_size(caret_text.as_str(), text_style, None)
                             .get_width();
-                        let visible_limit: f32 = (shifted_content.get_width() - 6.0).max(1.0);
+                        let visible_limit: f32 = (text_avail_w - 6.0).max(1.0);
                         if caret_width > visible_limit {
                             ((caret_width - visible_limit) * scale).round() * inv_scale
                         } else {
@@ -3284,8 +3293,13 @@ impl PaintPass {
                     } else {
                         0.0
                     };
-                    let text_rect: Rect = if input_state.get_multiline() {
-                        shifted_content
+                    let run_rect: Rect = if input_state.get_multiline() {
+                        Rect::new(
+                            text_origin_x,
+                            shifted_content.get_y(),
+                            text_avail_w,
+                            shifted_content.get_height(),
+                        )
                     } else {
                         text_style.set_overflow(TextOverflow::Clip);
                         let v_off_phys: f32 =
@@ -3293,26 +3307,24 @@ impl PaintPass {
                                 .round();
                         let text_y: f32 = (cy0 + total_off_y + v_off_phys) * inv_scale;
                         Rect::new(
-                            shifted_content.get_x() - single_line_pan_offset,
+                            text_origin_x - single_line_pan_offset,
                             text_y,
-                            shifted_content.get_width(),
+                            text_avail_w,
                             line_h,
                         )
                     };
-                    let run_rect: Rect =
-                        if is_empty_value && is_focused && !rendered_text.is_empty() {
-                            let clearance_phys: f32 =
-                                (PLACEHOLDER_FOCUSED_CARET_CLEARANCE_PX * scale).round();
-                            let clearance_logical: f32 = clearance_phys * inv_scale;
-                            Rect::new(
-                                text_rect.get_x() + clearance_logical,
-                                text_rect.get_y(),
-                                (text_rect.get_width() - clearance_logical).max(0.0),
-                                text_rect.get_height(),
-                            )
-                        } else {
-                            text_rect
-                        };
+                    let caret_at_line_start: bool = caret_text.is_empty()
+                        || (input_state.get_multiline() && caret_text.ends_with('\n'));
+                    let caret_text_rect: Rect = if caret_at_line_start {
+                        Rect::new(
+                            shifted_content.get_x(),
+                            run_rect.get_y(),
+                            text_avail_w,
+                            run_rect.get_height(),
+                        )
+                    } else {
+                        run_rect
+                    };
                     display_list.push(DrawCommand::PushClip(shifted_content));
                     if is_focused
                         && !is_empty_value
@@ -3324,7 +3336,7 @@ impl PaintPass {
                         let sel_rects: Vec<Rect> = compute_text_selection_rects(
                             rendered_text.as_str(),
                             text_style,
-                            text_rect,
+                            run_rect,
                             sel_range,
                         );
                         for sel_rect in sel_rects.into_iter() {
@@ -3354,7 +3366,7 @@ impl PaintPass {
                         let caret_h: f32 = (text_style.get_font_size() * 1.15)
                             .min(shifted_content.get_height().max(12.0));
                         display_list.push(DrawCommand::TextCaret {
-                            text_rect,
+                            text_rect: caret_text_rect,
                             content_rect: shifted_content,
                             text: caret_text,
                             style: text_style,

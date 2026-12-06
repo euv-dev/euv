@@ -857,7 +857,6 @@ fn mermaid_internal_dividers_and_headers_never_overlap_outer_borders() {
         }
         assert!(checked_divider);
     }
-
     let er_source: &str =
         "erDiagram\n    USER {\n        uuid user_id PK\n        string email\n    }\n";
     let er_bounds: Rect = Rect::new(0.0, 0.0, 560.0, 360.0);
@@ -889,7 +888,6 @@ fn mermaid_internal_dividers_and_headers_never_overlap_outer_borders() {
         }
         assert!(checked_divider);
     }
-
     let seq_source: &str = "sequenceDiagram\n    participant Client\n    participant Server\n    alt Ok\n        Client->>Server: Ping\n    else Retry\n        Server-->>Client: Backoff\n    end\n";
     let seq_bounds: Rect = Rect::new(0.0, 0.0, 640.0, 420.0);
     let seq_cmds: Vec<DrawCommand> =
@@ -921,7 +919,6 @@ fn mermaid_internal_dividers_and_headers_never_overlap_outer_borders() {
         }
     }
     assert!(seq_dash_checked);
-
     let flow_source: &str = "flowchart LR\n    Worker[[Background Job]]\n";
     let flow_bounds: Rect = Rect::new(0.0, 0.0, 480.0, 260.0);
     let flow_cmds: Vec<DrawCommand> =

@@ -228,36 +228,36 @@ pub fn build_carved_city_ground_mesh(
     center_xz: (f32, f32),
     material: PbrMaterial,
 ) -> Mesh3D {
-    let mut east_samples: Vec<f32> = Vec::with_capacity(64);
+    let mut east_samples: Vec<f32> = Vec::with_capacity(48);
     let mut east_cur: f32 = east_bounds.0;
     while east_cur < east_bounds.1 - 0.1 {
         east_samples.push(east_cur);
-        let step: f32 = if (-118.0..=-66.0).contains(&east_cur) {
-            1.65
-        } else if (136.0..=164.0).contains(&east_cur) {
-            2.2
-        } else if (-136.0..-118.0).contains(&east_cur)
-            || (-66.0..=-48.0).contains(&east_cur)
-            || (124.0..136.0).contains(&east_cur)
+        let step: f32 = if (-110.0..=-74.0).contains(&east_cur) {
+            2.4
+        } else if (138.0..=160.0).contains(&east_cur) {
+            4.0
+        } else if (-128.0..-110.0).contains(&east_cur)
+            || (-74.0..=-56.0).contains(&east_cur)
+            || (124.0..138.0).contains(&east_cur)
         {
-            6.0
+            9.0
         } else {
-            24.0
+            36.0
         };
         east_cur = (east_cur + step).min(east_bounds.1);
     }
     east_samples.push(east_bounds.1);
-    let mut north_samples: Vec<f32> = Vec::with_capacity(128);
+    let mut north_samples: Vec<f32> = Vec::with_capacity(64);
     let mut north_cur: f32 = north_bounds.0;
     while north_cur < north_bounds.1 - 0.1 {
         north_samples.push(north_cur);
         let abs_north: f32 = north_cur.abs();
-        let step: f32 = if (248.0..=284.0).contains(&abs_north) {
-            2.1
-        } else if abs_north < 248.0 {
-            7.5
+        let step: f32 = if (252.0..=280.0).contains(&abs_north) {
+            4.0
+        } else if abs_north < 252.0 {
+            18.0
         } else {
-            16.0
+            24.0
         };
         north_cur = (north_cur + step).min(north_bounds.1);
     }
@@ -5088,31 +5088,31 @@ fn register_city_eco_mesh_kit(world: &mut World3D) -> CityEcoMeshKit3D {
         traffic_lens: world.register_mesh(MeshLodChain::single_level(build_traffic_lens_mesh())),
         gantry_leg: world.register_mesh(MeshLodChain::single_level(build_gantry_leg_mesh())),
         gantry_sign: world.register_mesh(MeshLodChain::single_level(build_gantry_sign_mesh())),
-        sign_stop: world.register_mesh(MeshLodChain::single_level(build_roadside_sign_mesh(
+        sign_stop: world.register_mesh(MeshLodChain::with_mid_lod(build_roadside_sign_mesh(
             RoadsideSignKind3D::StopOctagon,
         ))),
-        sign_crosswalk: world.register_mesh(MeshLodChain::single_level(build_roadside_sign_mesh(
+        sign_crosswalk: world.register_mesh(MeshLodChain::with_mid_lod(build_roadside_sign_mesh(
             RoadsideSignKind3D::CrosswalkDiamond,
         ))),
-        sign_speed: world.register_mesh(MeshLodChain::single_level(build_roadside_sign_mesh(
+        sign_speed: world.register_mesh(MeshLodChain::with_mid_lod(build_roadside_sign_mesh(
             RoadsideSignKind3D::SpeedLimit,
         ))),
-        sign_wayfinding: world.register_mesh(MeshLodChain::single_level(build_roadside_sign_mesh(
+        sign_wayfinding: world.register_mesh(MeshLodChain::with_mid_lod(build_roadside_sign_mesh(
             RoadsideSignKind3D::DirectionalBlade,
         ))),
         trash_bin: world.register_mesh(build_trash_bin_lod()),
         park_bench: world.register_mesh(build_park_bench_lod()),
-        bollard: world.register_mesh(MeshLodChain::single_level(build_bollard_mesh())),
-        fire_hydrant: world.register_mesh(MeshLodChain::single_level(build_fire_hydrant_mesh())),
-        bus_shelter: world.register_mesh(MeshLodChain::single_level(build_bus_shelter_mesh())),
+        bollard: world.register_mesh(MeshLodChain::with_mid_lod(build_bollard_mesh())),
+        fire_hydrant: world.register_mesh(MeshLodChain::with_mid_lod(build_fire_hydrant_mesh())),
+        bus_shelter: world.register_mesh(MeshLodChain::with_mid_lod(build_bus_shelter_mesh())),
         promenade_lamp: world
-            .register_mesh(MeshLodChain::single_level(build_promenade_lamp_mesh())),
+            .register_mesh(MeshLodChain::with_mid_lod(build_promenade_lamp_mesh())),
         bridge_parapet: world
-            .register_mesh(MeshLodChain::single_level(build_bridge_parapet_mesh())),
-        bridge_deck: world.register_mesh(MeshLodChain::single_level(build_road_bridge_deck_mesh())),
-        footbridge: world.register_mesh(MeshLodChain::single_level(build_footbridge_mesh())),
+            .register_mesh(MeshLodChain::with_mid_lod(build_bridge_parapet_mesh())),
+        bridge_deck: world.register_mesh(MeshLodChain::with_mid_lod(build_road_bridge_deck_mesh())),
+        footbridge: world.register_mesh(MeshLodChain::with_mid_lod(build_footbridge_mesh())),
         river_embankment: world
-            .register_mesh(MeshLodChain::single_level(build_river_embankment_mesh())),
+            .register_mesh(MeshLodChain::with_mid_lod(build_river_embankment_mesh())),
         midrise_brick: world.register_mesh(MeshLodChain::from_mesh(build_midrise_brick_mesh())),
         terrace_stone: world.register_mesh(MeshLodChain::from_mesh(build_terrace_stone_mesh())),
         coastal_hill: world.register_mesh(MeshLodChain::from_mesh(build_coastal_hill_mesh())),
@@ -5122,11 +5122,11 @@ fn register_city_eco_mesh_kit(world: &mut World3D) -> CityEcoMeshKit3D {
         tree_cherry: world.register_mesh(build_tree_cherry_lod()),
         tree_pine: world.register_mesh(build_tree_pine_lod()),
         shrub: world.register_mesh(build_shrub_lod()),
-        boxwood_hedge: world.register_mesh(MeshLodChain::single_level(build_boxwood_hedge_mesh())),
-        flowerbed: world.register_mesh(MeshLodChain::single_level(build_flowerbed_mesh())),
-        river_reeds: world.register_mesh(MeshLodChain::single_level(build_river_reeds_mesh())),
-        river_boulder: world.register_mesh(MeshLodChain::single_level(build_river_boulder_mesh())),
-        grass_clump: world.register_mesh(MeshLodChain::single_level(build_grass_clump_mesh())),
+        boxwood_hedge: world.register_mesh(MeshLodChain::with_mid_lod(build_boxwood_hedge_mesh())),
+        flowerbed: world.register_mesh(MeshLodChain::with_mid_lod(build_flowerbed_mesh())),
+        river_reeds: world.register_mesh(MeshLodChain::with_mid_lod(build_river_reeds_mesh())),
+        river_boulder: world.register_mesh(MeshLodChain::with_mid_lod(build_river_boulder_mesh())),
+        grass_clump: world.register_mesh(MeshLodChain::with_mid_lod(build_grass_clump_mesh())),
         cloud_large: world
             .register_mesh(MeshLodChain::single_level(build_cumulus_cloud_mesh(true))),
         cloud_puff: world
@@ -5263,15 +5263,15 @@ fn traffic_lens_material(lens_kind: TrafficLightPhase3D, active: bool) -> PbrMat
     }
 }
 
-/// Applies the active illumination phase materials to a `TrafficSignalUnit3D`'s three dynamic lenses inside `world`.
+/// Applies active red/amber/green lens materials for a single `TrafficSignalUnit3D` directly into `objs`.
 ///
 /// # Arguments
 ///
-/// - `&mut World3D` - Scene world owning the lens objects.
+/// - `&mut [SceneObject3D]` - Mutable scene object slice owning the lens objects.
 /// - `&mut TrafficSignalUnit3D` - Signal unit whose lenses are updated.
 /// - `TrafficLightPhase3D` - Target illumination phase.
 fn apply_traffic_signal_phase(
-    world: &mut World3D,
+    objs: &mut [SceneObject3D],
     unit: &mut TrafficSignalUnit3D,
     phase: TrafficLightPhase3D,
 ) {
@@ -5285,7 +5285,6 @@ fn apply_traffic_signal_phase(
         TrafficLightPhase3D::Green,
         phase == TrafficLightPhase3D::Green,
     );
-    let objs: &mut Vec<SceneObject3D> = world.get_mut_objects();
     if let Some(obj) = objs.get_mut(unit.get_red_obj_idx()) {
         obj.set_material(red_mat);
     }
@@ -5606,7 +5605,11 @@ fn populate_traffic_signals_and_furniture(
             TrafficLightPhase3D::from_cycle_time(0.0, offset_secs);
         let mut unit: TrafficSignalUnit3D =
             TrafficSignalUnit3D::new(red_idx, amber_idx, green_idx, offset_secs, init_phase);
-        apply_traffic_signal_phase(world, &mut unit, init_phase);
+        apply_traffic_signal_phase(
+            world.get_mut_objects().as_mut_slice(),
+            &mut unit,
+            init_phase,
+        );
         eco_state.get_mut_traffic_signals().push(unit);
         signal_count += 1;
     }
@@ -6800,8 +6803,19 @@ fn register_interactive_city_props(world: &mut World3D, eco_state: &mut CityEcos
             attached_mut.set_solid_collider(false);
         }
     }
+    let mut tree_anchors: Vec<(Vec3, bool)> = Vec::with_capacity(96);
+    for obj in world.get_objects().iter() {
+        let obj_name: &str = obj.get_name().as_str();
+        let is_cherry: bool = obj_name.starts_with(ECO_PREFIX_TREE_CHERRY);
+        let is_tree: bool =
+            is_cherry || obj_name.starts_with("eco_tree_") || obj_name.starts_with("palm_");
+        if is_tree {
+            tree_anchors.push((obj.get_transform().get_position(), is_cherry));
+        }
+    }
     world.set_bvh_dirty(true);
     eco_state.set_interactive_props(pending_props);
+    eco_state.set_tree_canopy_anchors(tree_anchors);
 }
 
 /// Emits stylized impact debris, electric sparks, water geyser bursts, or crushed petals/leaves for an interactive prop.
@@ -6922,58 +6936,56 @@ fn emit_interactive_prop_particles(
     }
 }
 
-/// Steps rigid knockable street props (trash bins, fire hydrants, streetlamps, bollards, benches, signs) and crushable urban flora (flowers, shrubs, reeds, grass) against live vehicles.
+/// Steps rigid knockable street props (trash bins, fire hydrants, streetlamps, bollards, benches, signs) and crushable urban flora with zero heap allocations.
 ///
 /// # Arguments
 ///
-/// - `&mut World3D` - Active 3D city world containing vehicles, lights, and Niagara emitters.
-/// - `&mut CityEcosystemState3D` - Ecosystem state owning `interactive_props`.
-/// - `f32` - Simulation delta time in seconds.
+/// - `&mut CityEcosystemState3D` - Mutable city ecosystem state holding interactive props and tree anchors.
+/// - `&mut [SceneObject3D]` - Mutable scene object slice.
+/// - `&[MeshLodChain]` - Registered mesh library slice for local AABB updates.
+/// - `&mut [PointLight3D]` - Mutable scene point lights dimmed when lamps are knocked over.
+/// - `&mut NiagaraSystem3D` - Active 3D particle emitter for impact bursts, geysers, and falling leaves.
+/// - `(&[(Vec3, Vec3, bool)], u64, f32)` - Active vehicle `(position, velocity, is_player)` slice, simulation tick, and delta seconds.
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when at least one interactive prop transform or effect changed.
+/// - `(bool, f32, f32)` - `(any_prop_changed, player_speed_drag, player_shake_impulse)`.
 fn step_interactive_props(
-    world: &mut World3D,
     eco_state: &mut CityEcosystemState3D,
-    delta_secs: f32,
-) -> bool {
+    objs_slice: &mut [SceneObject3D],
+    meshes_slice: &[MeshLodChain],
+    point_lights: &mut [PointLight3D],
+    niagara: &mut NiagaraSystem3D,
+    step_ctx: (&[(Vec3, Vec3, bool)], u64, f32),
+) -> (bool, f32, f32) {
+    let (vehicles, sim_tick, delta_secs): (&[(Vec3, Vec3, bool)], u64, f32) = step_ctx;
     if eco_state.get_interactive_props().is_empty() || delta_secs <= 1.0e-6 {
-        return false;
+        return (false, 1.0, 0.0);
     }
-    let mut vehicles: Vec<(Vec3, Vec3, bool)> = Vec::with_capacity(16);
-    if let Some(player_idx) = world.vehicle_index()
-        && let Some(player_obj) = world.get_objects().get(player_idx)
-    {
-        vehicles.push((
-            player_obj.get_transform().get_position(),
-            world.player_velocity(),
-            true,
-        ));
-    }
-    let traffic_count: usize = world.traffic_vehicle_count();
-    for slot_idx in 0..traffic_count {
-        if let Some((npc_pos, npc_vel)) = world.traffic_vehicle_kinematics(slot_idx) {
-            vehicles.push((npc_pos, npc_vel, false));
-        }
-    }
-    let sim_tick: u64 = world.get_sim_tick();
     let mut player_shake_impulse: f32 = 0.0;
     let mut player_speed_drag: f32 = 1.0;
     let mut any_prop_changed: bool = false;
-    let World3D {
-        objects,
-        mesh_library,
-        point_lights,
-        niagara,
-        ..
-    } = world;
-    let objs_slice: &mut [SceneObject3D] = objects.as_mut_slice();
-    let meshes_slice: &[MeshLodChain] = mesh_library.as_slice();
     let vehicle_radius: f32 = 1.65;
+    let mut veh_min_x: f32 = f32::INFINITY;
+    let mut veh_max_x: f32 = f32::NEG_INFINITY;
+    let mut veh_min_z: f32 = f32::INFINITY;
+    let mut veh_max_z: f32 = f32::NEG_INFINITY;
+    for &(veh_pos, _, _) in vehicles.iter() {
+        veh_min_x = veh_min_x.min(veh_pos.get_x());
+        veh_max_x = veh_max_x.max(veh_pos.get_x());
+        veh_min_z = veh_min_z.min(veh_pos.get_z());
+        veh_max_z = veh_max_z.max(veh_pos.get_z());
+    }
+    let broad_pad: f32 = vehicle_radius + 1.5;
+    let broad_min_x: f32 = veh_min_x - broad_pad;
+    let broad_max_x: f32 = veh_max_x + broad_pad;
+    let broad_min_z: f32 = veh_min_z - broad_pad;
+    let broad_max_z: f32 = veh_max_z + broad_pad;
     for prop in eco_state.get_mut_interactive_props().iter_mut() {
-        let next_cd: f32 = (prop.get_burst_cooldown_secs() - delta_secs).max(0.0);
-        prop.set_burst_cooldown_secs(next_cd);
+        let cur_cd: f32 = prop.get_burst_cooldown_secs();
+        if cur_cd > 0.0 {
+            prop.set_burst_cooldown_secs((cur_cd - delta_secs).max(0.0));
+        }
         if prop.get_geyser_timer_secs() > 0.0 {
             let next_geyser: f32 = (prop.get_geyser_timer_secs() - delta_secs).max(0.0);
             prop.set_geyser_timer_secs(next_geyser);
@@ -6989,19 +7001,29 @@ fn step_interactive_props(
             }
         }
         let prop_pos: Vec3 = prop.get_position();
+        let in_veh_broad: bool = !vehicles.is_empty()
+            && prop_pos.get_x() >= broad_min_x
+            && prop_pos.get_x() <= broad_max_x
+            && prop_pos.get_z() >= broad_min_z
+            && prop_pos.get_z() <= broad_max_z;
+        if !in_veh_broad && !prop.get_knocked() && prop.get_crush_amount() <= 0.0 {
+            continue;
+        }
         let trigger_radius: f32 = prop.get_hit_radius() + vehicle_radius;
         let trigger_radius_sq: f32 = trigger_radius * trigger_radius;
         let mut hit_by_vehicle: Option<(Vec3, Vec3, bool)> = None;
-        for &(veh_pos, veh_vel, is_player) in vehicles.iter() {
-            let delta_east: f32 = prop_pos.get_x() - veh_pos.get_x();
-            let delta_north: f32 = prop_pos.get_z() - veh_pos.get_z();
-            let dist_sq: f32 = delta_east * delta_east + delta_north * delta_north;
-            if dist_sq <= trigger_radius_sq {
-                let speed_sq: f32 =
-                    veh_vel.get_x() * veh_vel.get_x() + veh_vel.get_z() * veh_vel.get_z();
-                if speed_sq > 0.20 || !prop.get_knocked() {
-                    hit_by_vehicle = Some((veh_pos, veh_vel, is_player));
-                    break;
+        if in_veh_broad {
+            for &(veh_pos, veh_vel, is_player) in vehicles.iter() {
+                let delta_east: f32 = prop_pos.get_x() - veh_pos.get_x();
+                let delta_north: f32 = prop_pos.get_z() - veh_pos.get_z();
+                let dist_sq: f32 = delta_east * delta_east + delta_north * delta_north;
+                if dist_sq <= trigger_radius_sq {
+                    let speed_sq: f32 =
+                        veh_vel.get_x() * veh_vel.get_x() + veh_vel.get_z() * veh_vel.get_z();
+                    if speed_sq > 0.20 || !prop.get_knocked() {
+                        hit_by_vehicle = Some((veh_pos, veh_vel, is_player));
+                        break;
+                    }
                 }
             }
         }
@@ -7196,17 +7218,10 @@ fn step_interactive_props(
         && player_vel.length_sq() > 4.0
         && niagara.get_active_count() < 248
     {
-        for tree_obj in objs_slice.iter() {
-            let tree_name: &str = tree_obj.get_name().as_str();
-            let is_cherry: bool = tree_name.starts_with(ECO_PREFIX_TREE_CHERRY);
-            let is_tree: bool =
-                is_cherry || tree_name.starts_with("eco_tree_") || tree_name.starts_with("palm_");
-            if !is_tree {
-                continue;
-            }
-            let tree_pos: Vec3 = tree_obj.get_transform().get_position();
-            let dist_sq: f32 = (tree_pos.get_x() - player_pos.get_x()).powi(2)
-                + (tree_pos.get_z() - player_pos.get_z()).powi(2);
+        for &(tree_pos, is_cherry) in eco_state.get_tree_canopy_anchors().iter() {
+            let delta_east: f32 = tree_pos.get_x() - player_pos.get_x();
+            let delta_north: f32 = tree_pos.get_z() - player_pos.get_z();
+            let dist_sq: f32 = delta_east * delta_east + delta_north * delta_north;
             if dist_sq < 11.5 {
                 let mut leaf_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
                 leaf_cfg.set_origin(tree_pos.add(Vec3::new(0.0, 4.4, 0.0)));
@@ -7236,10 +7251,7 @@ fn step_interactive_props(
             }
         }
     }
-    if player_shake_impulse > 0.0 || player_speed_drag < 1.0 {
-        world.apply_player_prop_impact_feedback(player_speed_drag, player_shake_impulse);
-    }
-    any_prop_changed
+    (any_prop_changed, player_speed_drag, player_shake_impulse)
 }
 
 /// Updates an existing `SceneObject3D`'s transform and cached world AABB in place with zero heap allocation.
@@ -7279,149 +7291,197 @@ pub fn step_city_ecosystem(world: &mut World3D, dt_secs: f32, time_secs: f32) {
         return;
     }
     let dt: f32 = dt_secs.clamp(0.0, 0.1);
-    let mut eco_state: CityEcosystemState3D = take(world.get_mut_city_ecosystem());
+    let is_wet_weather: bool = world.is_wet_asphalt();
+    let player_idx_opt: Option<usize> = world.vehicle_index();
+    let sim_tick: u64 = world.get_sim_tick();
+    let mut vehicles_buf: [(Vec3, Vec3, bool); 16] = [(Vec3::zero(), Vec3::zero(), false); 16];
+    let mut vehicles_len: usize = 0;
+    if let Some(player_idx) = player_idx_opt
+        && let Some(player_obj) = world.get_objects().get(player_idx)
+    {
+        vehicles_buf[vehicles_len] = (
+            player_obj.get_transform().get_position(),
+            world.player_velocity(),
+            true,
+        );
+        vehicles_len += 1;
+    }
+    let traffic_count: usize = world.traffic_vehicle_count();
+    for slot_idx in 0..traffic_count {
+        if vehicles_len >= vehicles_buf.len() {
+            break;
+        }
+        if let Some((npc_pos, npc_vel)) = world.traffic_vehicle_kinematics(slot_idx) {
+            vehicles_buf[vehicles_len] = (npc_pos, npc_vel, false);
+            vehicles_len += 1;
+        }
+    }
     let mut any_visual_updated: bool = false;
-    for unit in eco_state.get_mut_traffic_signals().iter_mut() {
-        let next_phase: TrafficLightPhase3D =
-            TrafficLightPhase3D::from_cycle_time(time_secs, unit.get_phase_offset_secs());
-        if next_phase != unit.get_active_phase() {
-            apply_traffic_signal_phase(world, unit, next_phase);
+    let (prop_changed, player_speed_drag, player_shake_impulse): (bool, f32, f32) = {
+        let World3D {
+            city_ecosystem,
+            objects,
+            mesh_library,
+            point_lights,
+            niagara,
+            ..
+        } = world;
+        let objs_slice: &mut [SceneObject3D] = objects.as_mut_slice();
+        let meshes_slice: &[MeshLodChain] = mesh_library.as_slice();
+        for unit in city_ecosystem.get_mut_traffic_signals().iter_mut() {
+            let next_phase: TrafficLightPhase3D =
+                TrafficLightPhase3D::from_cycle_time(time_secs, unit.get_phase_offset_secs());
+            if next_phase != unit.get_active_phase() {
+                apply_traffic_signal_phase(objs_slice, unit, next_phase);
+                any_visual_updated = true;
+            }
+        }
+        let orbit_x: f32 = -78.0 + (time_secs * 0.14).sin() * 34.0;
+        let orbit_y: f32 = 31.5 + (time_secs * 0.27).sin() * 6.5;
+        let orbit_z: f32 = (time_secs * 0.09).cos() * 112.0;
+        city_ecosystem
+            .get_mut_bird_flock()
+            .set_goal(Some(Vec3::new(orbit_x, orbit_y, orbit_z)));
+        if dt > 1.0e-5 {
+            city_ecosystem.get_mut_bird_flock().step(dt);
+        }
+        for agent in city_ecosystem
+            .get_mut_bird_flock()
+            .get_mut_agents()
+            .iter_mut()
+        {
+            let mut pos: Vec3 = agent.get_position();
+            let mut vel: Vec3 = agent.get_velocity();
+            if pos.get_x() < -126.0 {
+                pos.set_x(-126.0);
+                vel.set_x(vel.get_x().abs().max(4.0));
+            } else if pos.get_x() > -28.0 {
+                pos.set_x(-28.0);
+                vel.set_x(-vel.get_x().abs().max(4.0));
+            }
+            if pos.get_y() < 22.0 {
+                pos.set_y(22.0);
+                vel.set_y(vel.get_y().abs().max(1.5));
+            } else if pos.get_y() > 46.0 {
+                pos.set_y(46.0);
+                vel.set_y(-vel.get_y().abs().max(1.5));
+            }
+            if pos.get_z() < -226.0 {
+                pos.set_z(-226.0);
+                vel.set_z(vel.get_z().abs().max(4.0));
+            } else if pos.get_z() > 226.0 {
+                pos.set_z(226.0);
+                vel.set_z(-vel.get_z().abs().max(4.0));
+            }
+            agent.set_position(pos);
+            agent.set_velocity(vel);
+        }
+        for cloud in city_ecosystem.get_mut_clouds().iter_mut() {
+            let mut pos: Vec3 = cloud
+                .get_position()
+                .add(cloud.get_drift_velocity().scale(dt));
+            if pos.get_x() > 368.0 {
+                pos.set_x(-124.0);
+            } else if pos.get_x() < -126.0 {
+                pos.set_x(364.0);
+            }
+            if pos.get_z() > 274.0 {
+                pos.set_z(-274.0);
+            } else if pos.get_z() < -274.0 {
+                pos.set_z(274.0);
+            }
+            cloud.set_position(pos);
+            let bob_y: f32 = (time_secs * 0.35 + cloud.get_bob_phase()).sin() * 0.65;
+            let tr: Transform3D = Transform3D::new(
+                Vec3::new(pos.get_x(), pos.get_y() + bob_y, pos.get_z()),
+                cloud.get_yaw_rad(),
+                cloud.get_base_scale(),
+            );
+            apply_dynamic_transform_in_place(
+                objs_slice,
+                meshes_slice,
+                cloud.get_object_index(),
+                tr,
+            );
             any_visual_updated = true;
         }
-    }
-    let orbit_x: f32 = -78.0 + (time_secs * 0.14).sin() * 34.0;
-    let orbit_y: f32 = 31.5 + (time_secs * 0.27).sin() * 6.5;
-    let orbit_z: f32 = (time_secs * 0.09).cos() * 112.0;
-    eco_state
-        .get_mut_bird_flock()
-        .set_goal(Some(Vec3::new(orbit_x, orbit_y, orbit_z)));
-    if dt > 1.0e-5 {
-        eco_state.get_mut_bird_flock().step(dt);
-    }
-    for agent in eco_state.get_mut_bird_flock().get_mut_agents().iter_mut() {
-        let mut pos: Vec3 = agent.get_position();
-        let mut vel: Vec3 = agent.get_velocity();
-        if pos.get_x() < -126.0 {
-            pos.set_x(-126.0);
-            vel.set_x(vel.get_x().abs().max(4.0));
-        } else if pos.get_x() > -28.0 {
-            pos.set_x(-28.0);
-            vel.set_x(-vel.get_x().abs().max(4.0));
+        let agents_slice: &[BoidsAgent3D] = city_ecosystem.get_bird_flock().get_agents().as_slice();
+        for bird in city_ecosystem.get_birds().iter() {
+            let Some(agent) = agents_slice.get(bird.get_boid_index()) else {
+                continue;
+            };
+            let pos: Vec3 = agent.get_position();
+            let vel: Vec3 = agent.get_velocity();
+            let horiz_speed: f32 = vel.get_x().hypot(vel.get_z()).max(0.01);
+            let yaw_rad: f32 = (-vel.get_x()).atan2(-vel.get_z());
+            let pitch_rad: f32 = (vel.get_y() / horiz_speed).atan().clamp(-0.42, 0.42);
+            let bank_rad: f32 = ((vel.get_x() * 0.035).sin() * 0.24).clamp(-0.32, 0.32);
+            let body_rot: Quat = Quat::from_euler_yxz(yaw_rad, pitch_rad, bank_rad);
+            let scale_v: Vec3 = Vec3::splat(bird.get_scale());
+            let body_tr: Transform3D = Transform3D::from_trs(pos, body_rot, scale_v);
+            apply_dynamic_transform_in_place(
+                objs_slice,
+                meshes_slice,
+                bird.get_body_obj_idx(),
+                body_tr,
+            );
+            let flap_angle: f32 =
+                (time_secs * bird.get_flap_hz() * TAU + bird.get_flap_phase()).sin() * 0.62 + 0.08;
+            let left_rot: Quat =
+                body_rot.mul_quat(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), -flap_angle));
+            let right_rot: Quat =
+                body_rot.mul_quat(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), flap_angle));
+            apply_dynamic_transform_in_place(
+                objs_slice,
+                meshes_slice,
+                bird.get_left_wing_obj_idx(),
+                Transform3D::from_trs(pos, left_rot, scale_v),
+            );
+            apply_dynamic_transform_in_place(
+                objs_slice,
+                meshes_slice,
+                bird.get_right_wing_obj_idx(),
+                Transform3D::from_trs(pos, right_rot, scale_v),
+            );
+            any_visual_updated = true;
         }
-        if pos.get_y() < 22.0 {
-            pos.set_y(22.0);
-            vel.set_y(vel.get_y().abs().max(1.5));
-        } else if pos.get_y() > 46.0 {
-            pos.set_y(46.0);
-            vel.set_y(-vel.get_y().abs().max(1.5));
+        for sway in city_ecosystem.get_wind_sway_props().iter() {
+            let wind_ang: f32 =
+                (time_secs * 1.9 + sway.get_sway_phase()).sin() * sway.get_sway_amplitude();
+            let rot: Quat =
+                Quat::from_euler_yxz(sway.get_base_yaw_rad(), wind_ang * 0.65, wind_ang);
+            let tr: Transform3D =
+                Transform3D::from_trs(sway.get_base_position(), rot, sway.get_base_scale());
+            apply_dynamic_transform_in_place(objs_slice, meshes_slice, sway.get_object_index(), tr);
+            any_visual_updated = true;
         }
-        if pos.get_z() < -226.0 {
-            pos.set_z(-226.0);
-            vel.set_z(vel.get_z().abs().max(4.0));
-        } else if pos.get_z() > 226.0 {
-            pos.set_z(226.0);
-            vel.set_z(-vel.get_z().abs().max(4.0));
+        let base_glint: f32 = if is_wet_weather { 0.035 } else { 0.05 };
+        let glint_wave: f32 = base_glint + 0.045 * (time_secs * 1.65).sin();
+        for (idx, &river_idx) in city_ecosystem.get_river_water_objects().iter().enumerate() {
+            if let Some(obj) = objs_slice.get_mut(river_idx) {
+                let phase_glint: f32 = (glint_wave
+                    + 0.025 * ((time_secs * 1.2 + (idx as f32) * 0.7).cos()))
+                .clamp(0.03, 0.14);
+                let mut mat: PbrMaterial = obj.get_material();
+                mat.set_roughness(phase_glint);
+                obj.set_material(mat);
+            }
         }
-        agent.set_position(pos);
-        agent.set_velocity(vel);
-    }
-    let is_wet_weather: bool = world.is_wet_asphalt();
-    let World3D {
-        objects,
-        mesh_library,
-        ..
-    } = world;
-    let objs_slice: &mut [SceneObject3D] = objects.as_mut_slice();
-    let meshes_slice: &[MeshLodChain] = mesh_library.as_slice();
-    for cloud in eco_state.get_mut_clouds().iter_mut() {
-        let mut pos: Vec3 = cloud
-            .get_position()
-            .add(cloud.get_drift_velocity().scale(dt));
-        if pos.get_x() > 368.0 {
-            pos.set_x(-124.0);
-        } else if pos.get_x() < -126.0 {
-            pos.set_x(364.0);
-        }
-        if pos.get_z() > 274.0 {
-            pos.set_z(-274.0);
-        } else if pos.get_z() < -274.0 {
-            pos.set_z(274.0);
-        }
-        cloud.set_position(pos);
-        let bob_y: f32 = (time_secs * 0.35 + cloud.get_bob_phase()).sin() * 0.65;
-        let tr: Transform3D = Transform3D::new(
-            Vec3::new(pos.get_x(), pos.get_y() + bob_y, pos.get_z()),
-            cloud.get_yaw_rad(),
-            cloud.get_base_scale(),
-        );
-        apply_dynamic_transform_in_place(objs_slice, meshes_slice, cloud.get_object_index(), tr);
-        any_visual_updated = true;
-    }
-    let agents_slice: &[BoidsAgent3D] = eco_state.get_bird_flock().get_agents().as_slice();
-    for bird in eco_state.get_birds().iter() {
-        let Some(agent) = agents_slice.get(bird.get_boid_index()) else {
-            continue;
-        };
-        let pos: Vec3 = agent.get_position();
-        let vel: Vec3 = agent.get_velocity();
-        let horiz_speed: f32 = vel.get_x().hypot(vel.get_z()).max(0.01);
-        let yaw_rad: f32 = (-vel.get_x()).atan2(-vel.get_z());
-        let pitch_rad: f32 = (vel.get_y() / horiz_speed).atan().clamp(-0.42, 0.42);
-        let bank_rad: f32 = ((vel.get_x() * 0.035).sin() * 0.24).clamp(-0.32, 0.32);
-        let body_rot: Quat = Quat::from_euler_yxz(yaw_rad, pitch_rad, bank_rad);
-        let scale_v: Vec3 = Vec3::splat(bird.get_scale());
-        let body_tr: Transform3D = Transform3D::from_trs(pos, body_rot, scale_v);
-        apply_dynamic_transform_in_place(
+        step_interactive_props(
+            city_ecosystem,
             objs_slice,
             meshes_slice,
-            bird.get_body_obj_idx(),
-            body_tr,
-        );
-        let flap_angle: f32 =
-            (time_secs * bird.get_flap_hz() * TAU + bird.get_flap_phase()).sin() * 0.62 + 0.08;
-        let left_rot: Quat =
-            body_rot.mul_quat(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), -flap_angle));
-        let right_rot: Quat =
-            body_rot.mul_quat(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), flap_angle));
-        apply_dynamic_transform_in_place(
-            objs_slice,
-            meshes_slice,
-            bird.get_left_wing_obj_idx(),
-            Transform3D::from_trs(pos, left_rot, scale_v),
-        );
-        apply_dynamic_transform_in_place(
-            objs_slice,
-            meshes_slice,
-            bird.get_right_wing_obj_idx(),
-            Transform3D::from_trs(pos, right_rot, scale_v),
-        );
+            point_lights.as_mut_slice(),
+            niagara,
+            (&vehicles_buf[..vehicles_len], sim_tick, dt),
+        )
+    };
+    if prop_changed {
         any_visual_updated = true;
     }
-    for sway in eco_state.get_wind_sway_props().iter() {
-        let wind_ang: f32 =
-            (time_secs * 1.9 + sway.get_sway_phase()).sin() * sway.get_sway_amplitude();
-        let rot: Quat = Quat::from_euler_yxz(sway.get_base_yaw_rad(), wind_ang * 0.65, wind_ang);
-        let tr: Transform3D =
-            Transform3D::from_trs(sway.get_base_position(), rot, sway.get_base_scale());
-        apply_dynamic_transform_in_place(objs_slice, meshes_slice, sway.get_object_index(), tr);
-        any_visual_updated = true;
+    if player_shake_impulse > 0.0 || player_speed_drag < 1.0 {
+        world.apply_player_prop_impact_feedback(player_speed_drag, player_shake_impulse);
     }
-    let base_glint: f32 = if is_wet_weather { 0.035 } else { 0.05 };
-    let glint_wave: f32 = base_glint + 0.045 * (time_secs * 1.65).sin();
-    for (idx, &river_idx) in eco_state.get_river_water_objects().iter().enumerate() {
-        if let Some(obj) = objs_slice.get_mut(river_idx) {
-            let phase_glint: f32 = (glint_wave
-                + 0.025 * ((time_secs * 1.2 + (idx as f32) * 0.7).cos()))
-            .clamp(0.03, 0.14);
-            let mut mat: PbrMaterial = obj.get_material();
-            mat.set_roughness(phase_glint);
-            obj.set_material(mat);
-        }
-    }
-    if step_interactive_props(world, &mut eco_state, dt) {
-        any_visual_updated = true;
-    }
-    world.set_city_ecosystem(eco_state);
     if any_visual_updated {
         world.bump_world_revision();
     }

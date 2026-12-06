@@ -592,7 +592,7 @@ fn draw_er_crows_foot_marker(
     let has_zero: bool = card.contains('o');
     let bar_count: usize = card
         .bytes()
-        .filter(|byte_val: &u8| *byte_val == b'|')
+        .filter(|byte_val: &u8| *byte_val == STRUCT_ER_BYTE_BAR)
         .count();
     let spine_end: Point = if has_zero {
         Point::new(

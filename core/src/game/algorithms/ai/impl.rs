@@ -1080,16 +1080,23 @@ impl BoidsFlockSolver {
         if count == 0 {
             return;
         }
-        let cfg: BoidsConfig = self.get_config();
+        let Self {
+            config,
+            agents,
+            obstacles,
+            goal_target,
+            has_goal,
+            rng,
+            scratch,
+        } = self;
+        let cfg: BoidsConfig = *config;
         let perc_r: f32 = cfg.get_perception_radius().max(1e-3);
         let sep_r: f32 = cfg.get_separation_radius().max(1e-3);
         let sep_r_sq: f32 = sep_r * sep_r;
-        let has_goal: bool = self.get_has_goal();
-        let goal_target: Vec3 = self.get_goal_target();
-        let mut rng: DeterministicRng = self.get_rng();
-        let mut scratch: BoidsScratch = take(self.get_mut_scratch());
+        let has_goal_val: bool = *has_goal;
+        let goal_target_val: Vec3 = *goal_target;
         scratch.spatial_grid.clear();
-        for (idx, agent) in self.get_agents().iter().enumerate() {
+        for (idx, agent) in agents.iter().enumerate() {
             scratch
                 .spatial_grid
                 .insert_point(idx as u64, agent.get_position());
@@ -1098,10 +1105,10 @@ impl BoidsFlockSolver {
         scratch.accelerations.resize(count, Vec3::zero());
         scratch.next_angles.clear();
         scratch.next_angles.resize(count, 0.0);
-        let agents: &[BoidsAgent3D] = self.get_agents();
-        let obstacles: &[BoidsObstacle3D] = self.get_obstacles();
+        let agents_slice: &[BoidsAgent3D] = agents.as_slice();
+        let obstacles_slice: &[BoidsObstacle3D] = obstacles.as_slice();
         for idx in 0..count {
-            let agent: BoidsAgent3D = agents[idx];
+            let agent: BoidsAgent3D = agents_slice[idx];
             let pos: Vec3 = agent.get_position();
             let vel: Vec3 = agent.get_velocity();
             let max_s: f32 = agent.get_max_speed();
@@ -1119,7 +1126,7 @@ impl BoidsFlockSolver {
                 if other_idx == idx || other_idx >= count {
                     continue;
                 }
-                let other: BoidsAgent3D = agents[other_idx];
+                let other: BoidsAgent3D = agents_slice[other_idx];
                 let diff: Vec3 = pos.sub(other.get_position());
                 let d_sq: f32 = diff.length_sq();
                 perc_cnt += 1;
@@ -1157,7 +1164,7 @@ impl BoidsFlockSolver {
             }
             if cfg.get_obstacle_weight() > 0.0 {
                 let mut obs_force: Vec3 = Vec3::zero();
-                for obs in obstacles {
+                for obs in obstacles_slice {
                     let avoid_r: f32 = obs.get_radius() + sep_r;
                     let away: Vec3 = pos.sub(obs.get_center());
                     let dist: f32 = away.length();
@@ -1178,7 +1185,7 @@ impl BoidsFlockSolver {
                     vel,
                     agent.get_wander_angle(),
                     BoidsWanderParams::new(2.0, 1.0, 0.35),
-                    &mut rng,
+                    rng,
                     max_s,
                     max_f,
                 )
@@ -1187,14 +1194,14 @@ impl BoidsFlockSolver {
             };
             total_force = total_force.add(wander_force.scale(cfg.get_wander_weight()));
             scratch.next_angles[idx] = next_ang;
-            if has_goal && cfg.get_goal_weight() > 0.0 {
+            if has_goal_val && cfg.get_goal_weight() > 0.0 {
                 let goal_steer: Vec3 =
-                    Self::steer_arrive(pos, vel, goal_target, perc_r, max_s, max_f);
+                    Self::steer_arrive(pos, vel, goal_target_val, perc_r, max_s, max_f);
                 total_force = total_force.add(goal_steer.scale(cfg.get_goal_weight()));
             }
             scratch.accelerations[idx] = ai_vec3_clamp_len(total_force, max_f * 2.0);
         }
-        for (idx, agent) in self.get_mut_agents().iter_mut().enumerate() {
+        for (idx, agent) in agents.iter_mut().enumerate() {
             let max_s: f32 = agent.get_max_speed();
             let next_vel: Vec3 = ai_vec3_clamp_len(
                 agent
@@ -1207,8 +1214,6 @@ impl BoidsFlockSolver {
             agent.set_position(next_pos);
             agent.set_wander_angle(scratch.next_angles[idx]);
         }
-        self.set_rng(rng);
-        self.set_scratch(scratch);
     }
 }
 

@@ -1626,17 +1626,40 @@ fn focused_empty_input_caret_precedes_placeholder_without_overlap_across_dpis() 
         .iter()
         .any(|cmd: &DrawCommand| matches!(cmd, DrawCommand::TextCaret { .. }));
     assert!(!unfocused_caret);
-    let unfocused_run_x: f32 = dl_unfocused
+    let unfocused_run_rect: Rect = dl_unfocused
         .get_commands()
         .iter()
         .find_map(|cmd: &DrawCommand| match cmd {
-            DrawCommand::TextRun { rect, text, .. } if text == "Search docs..." => {
-                Some(rect.get_x())
-            }
+            DrawCommand::TextRun { rect, text, .. } if text == "Search docs..." => Some(*rect),
             _ => None,
         })
         .expect("unfocused placeholder run");
-    assert!((unfocused_run_x - content_rect.get_x()).abs() < 0.01);
+    let expected_text_x_1x: f32 = content_rect.get_x() + INPUT_LEADING_CARET_CLEARANCE_PX.round();
+    assert!(
+        (unfocused_run_rect.get_x() - expected_text_x_1x).abs() < 0.01,
+        "unfocused placeholder must reserve leading caret slot: actual={} expected={expected_text_x_1x}",
+        unfocused_run_rect.get_x()
+    );
+    let scales: [f32; 3] = [1.0, 2.0, 3.0];
+    let mut unfocused_rects: Vec<Rect> = Vec::with_capacity(scales.len());
+    for scale in scales.into_iter() {
+        let mut dl_u: DisplayList = DisplayList::default();
+        scene.with_read(
+            |tree: &SceneTree| {
+                PaintPass::build(tree, box_size, scale, COLOR_WHITE, &mut dl_u);
+            },
+            (),
+        );
+        let rect_u: Rect = dl_u
+            .get_commands()
+            .iter()
+            .find_map(|cmd: &DrawCommand| match cmd {
+                DrawCommand::TextRun { rect, text, .. } if text == "Search docs..." => Some(*rect),
+                _ => None,
+            })
+            .expect("unfocused placeholder run per scale");
+        unfocused_rects.push(rect_u);
+    }
     let _: Vec<(UiEventHandler, UiEvent)> = scene.with_write(
         |tree: &mut SceneTree| {
             tree.set_caret_visible(true);
@@ -1644,8 +1667,7 @@ fn focused_empty_input_caret_precedes_placeholder_without_overlap_across_dpis() 
         },
         Vec::new(),
     );
-    let scales: [f32; 3] = [1.0, 2.0, 3.0];
-    for scale in scales.into_iter() {
+    for (scale_idx, scale) in scales.into_iter().enumerate() {
         let mut display_list: DisplayList = DisplayList::default();
         scene.with_read(
             |tree: &SceneTree| {
@@ -1671,6 +1693,14 @@ fn focused_empty_input_caret_precedes_placeholder_without_overlap_across_dpis() 
         let (caret_text_rect, caret_text): (Rect, String) =
             caret_cmd.expect("focused empty input must emit TextCaret");
         let run_rect: Rect = run_rect_opt.expect("focused empty input must emit placeholder");
+        let unfocused_rect: Rect = unfocused_rects[scale_idx];
+        assert!(
+            (run_rect.get_x() - unfocused_rect.get_x()).abs() < 0.001
+                && (run_rect.get_y() - unfocused_rect.get_y()).abs() < 0.001
+                && (run_rect.get_width() - unfocused_rect.get_width()).abs() < 0.001
+                && (run_rect.get_height() - unfocused_rect.get_height()).abs() < 0.001,
+            "focusing input must not move placeholder at scale={scale}: unfocused={unfocused_rect:?} focused={run_rect:?}"
+        );
         assert!(caret_text.is_empty());
         assert!((caret_text_rect.get_x() - content_rect.get_x()).abs() < 0.01);
         assert!(
@@ -1774,19 +1804,428 @@ fn focused_empty_input_caret_precedes_placeholder_without_overlap_across_dpis() 
     );
     let mut val_run_x: Option<f32> = None;
     let mut val_caret_text: Option<String> = None;
+    let mut val_caret_rect_x: Option<f32> = None;
     for cmd in dl_non_empty.get_commands().iter() {
         match cmd {
             DrawCommand::TextRun { rect, text, .. } if text == "Hi" => {
                 val_run_x = Some(rect.get_x());
             }
-            DrawCommand::TextCaret { text, .. } => {
+            DrawCommand::TextCaret {
+                text_rect, text, ..
+            } => {
                 val_caret_text = Some(text.clone());
+                val_caret_rect_x = Some(text_rect.get_x());
             }
             _ => {}
         }
     }
-    assert!((val_run_x.expect("value run") - content_rect.get_x()).abs() < 0.01);
+    let expected_text_x_2x: f32 =
+        content_rect.get_x() + (INPUT_LEADING_CARET_CLEARANCE_PX * 2.0).round() * 0.5;
+    assert!(
+        (val_run_x.expect("value run") - expected_text_x_2x).abs() < 0.01,
+        "typed value must align with placeholder origin at 2x"
+    );
+    assert!(
+        (val_caret_rect_x.expect("value caret rect") - expected_text_x_2x).abs() < 0.01,
+        "non-empty caret anchor must match text origin"
+    );
     assert_eq!(val_caret_text.as_deref(), Some("Hi"));
+    scene.with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(input_id)
+                && let NodeKind::Input(node_style) = node.get_mut_kind()
+            {
+                node_style.set_caret(0);
+            }
+        },
+        (),
+    );
+    let mut dl_caret_zero: DisplayList = DisplayList::default();
+    scene.with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(tree, box_size, 2.0, COLOR_WHITE, &mut dl_caret_zero);
+        },
+        (),
+    );
+    let mut zero_run_x: Option<f32> = None;
+    let mut zero_caret_x: Option<f32> = None;
+    let mut zero_caret_text: Option<String> = None;
+    for cmd in dl_caret_zero.get_commands().iter() {
+        match cmd {
+            DrawCommand::TextRun { rect, text, .. } if text == "Hi" => {
+                zero_run_x = Some(rect.get_x());
+            }
+            DrawCommand::TextCaret {
+                text_rect, text, ..
+            } => {
+                zero_caret_x = Some(text_rect.get_x());
+                zero_caret_text = Some(text.clone());
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        (zero_run_x.expect("caret-zero value run") - expected_text_x_2x).abs() < 0.01,
+        "moving caret to index 0 must not shift value text"
+    );
+    assert!(
+        (zero_caret_x.expect("caret-zero x") - content_rect.get_x()).abs() < 0.01,
+        "caret at index 0 must sit in leading caret slot before glyph"
+    );
+    assert_eq!(zero_caret_text.as_deref(), Some(""));
+}
+
+#[test]
+fn multiline_and_narrow_input_placeholder_stays_stationary_on_focus() {
+    reset_reactive_runtime();
+    let scene: SceneHandle = SceneHandle::new_tree();
+    let mut multi_state: InputNodeState = InputNodeState::default();
+    let _: &mut InputNodeState = multi_state
+        .set_placeholder("Write a note...".to_string())
+        .set_multiline(true);
+    let mut narrow_state: InputNodeState = InputNodeState::default();
+    let _: &mut InputNodeState = narrow_state.set_placeholder("X".to_string());
+    let (multi_id, narrow_id): (NodeId, NodeId) = scene.with_write(
+        |tree: &mut SceneTree| {
+            let root: NodeId = tree.get_root();
+            let mid: NodeId = tree.create_node(
+                NodeKind::Input(multi_state),
+                Style::default()
+                    .width(Length::Px(220.0))
+                    .height(Length::Px(88.0))
+                    .padding(Edges::symmetric(8.0, 12.0))
+                    .background(COLOR_WHITE)
+                    .color(COLOR_BLACK)
+                    .font_size(14.0),
+            );
+            let nid: NodeId = tree.create_node(
+                NodeKind::Input(narrow_state),
+                Style::default()
+                    .width(Length::Px(6.0))
+                    .height(Length::Px(24.0))
+                    .background(COLOR_WHITE)
+                    .color(COLOR_BLACK)
+                    .font_size(12.0),
+            );
+            tree.append_child(root, mid);
+            tree.append_child(root, nid);
+            (mid, nid)
+        },
+        (NodeId::default(), NodeId::default()),
+    );
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let box_size: Size = Size::new(320.0, 200.0);
+    let _: LayoutStats = scene.with_write(
+        |tree: &mut SceneTree| engine.compute(tree, box_size),
+        LayoutStats::default(),
+    );
+    let (multi_content, narrow_content): (Rect, Rect) = scene.with_read(
+        |tree: &SceneTree| {
+            (
+                tree.get_node(multi_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_content_bounds(),
+                tree.get_node(narrow_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_content_bounds(),
+            )
+        },
+        (Rect::default(), Rect::default()),
+    );
+    let mut dl_unfocused: DisplayList = DisplayList::default();
+    scene.with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(tree, box_size, 2.0, COLOR_WHITE, &mut dl_unfocused);
+        },
+        (),
+    );
+    let multi_unfocused: Rect = dl_unfocused
+        .get_commands()
+        .iter()
+        .find_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::TextRun { rect, text, .. } if text == "Write a note..." => Some(*rect),
+            _ => None,
+        })
+        .expect("multiline unfocused placeholder");
+    let narrow_unfocused: Rect = dl_unfocused
+        .get_commands()
+        .iter()
+        .find_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::TextRun { rect, text, .. } if text == "X" => Some(*rect),
+            _ => None,
+        })
+        .expect("narrow unfocused placeholder");
+    assert!(
+        (narrow_unfocused.get_x() - narrow_content.get_x()).abs() < 0.01,
+        "ultra-narrow input must skip leading clearance to avoid starving text width"
+    );
+    let _: Vec<(UiEventHandler, UiEvent)> = scene.with_write(
+        |tree: &mut SceneTree| {
+            tree.set_caret_visible(true);
+            tree.update_focus(Some(multi_id))
+        },
+        Vec::new(),
+    );
+    let mut dl_focused: DisplayList = DisplayList::default();
+    scene.with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(tree, box_size, 2.0, COLOR_WHITE, &mut dl_focused);
+        },
+        (),
+    );
+    let multi_focused: Rect = dl_focused
+        .get_commands()
+        .iter()
+        .find_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::TextRun { rect, text, .. } if text == "Write a note..." => Some(*rect),
+            _ => None,
+        })
+        .expect("multiline focused placeholder");
+    assert!(
+        (multi_focused.get_x() - multi_unfocused.get_x()).abs() < 0.001
+            && (multi_focused.get_y() - multi_unfocused.get_y()).abs() < 0.001
+            && (multi_focused.get_width() - multi_unfocused.get_width()).abs() < 0.001,
+        "focusing multiline input must not shift placeholder: unfocused={multi_unfocused:?} focused={multi_focused:?}"
+    );
+    scene.with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(multi_id)
+                && let NodeKind::Input(state) = node.get_mut_kind()
+            {
+                let _: &mut InputNodeState = state.set_value("Line 1\n".to_string());
+                let _: &mut InputNodeState = state.set_caret(7);
+            }
+        },
+        (),
+    );
+    let mut dl_newline: DisplayList = DisplayList::default();
+    scene.with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(tree, box_size, 2.0, COLOR_WHITE, &mut dl_newline);
+        },
+        (),
+    );
+    let newline_caret_rect: Rect = dl_newline
+        .get_commands()
+        .iter()
+        .find_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::TextCaret {
+                text_rect, text, ..
+            } if text == "Line 1\n" => Some(*text_rect),
+            _ => None,
+        })
+        .expect("multiline trailing-newline caret");
+    assert!(
+        (newline_caret_rect.get_x() - multi_content.get_x()).abs() < 0.01,
+        "multiline caret at start of new line must anchor in leading caret slot"
+    );
+    assert!(
+        (newline_caret_rect.get_width() - multi_focused.get_width()).abs() < 0.01,
+        "multiline caret wrap width must match text run width"
+    );
+    let mut sw: SoftwareRenderer =
+        SoftwareRenderer::with_config(640, 400, RenderConfig::software());
+    let _: (usize, usize) = sw.render(&dl_newline, DamageRegion::full());
+    let mut atlas: GlyphAtlas = GlyphAtlas::default();
+    let gpu_batch: DirectGpuFrameBatch =
+        compile_display_list_direct_gpu_batch(&dl_newline, Some(&mut atlas), None, 0);
+    assert!(!gpu_batch.get_primitives().is_empty());
+    let mut hw: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Headless,
+        640,
+        400,
+        RenderConfig::default(),
+        false,
+    );
+    let _: (usize, usize) = hw.render(&dl_newline, DamageRegion::full()).unwrap();
+    scene.with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(multi_id)
+                && let NodeKind::Input(state) = node.get_mut_kind()
+            {
+                let _: &mut InputNodeState = state.set_value("Line 1\nAB".to_string());
+                let _: &mut InputNodeState = state.set_caret(9);
+            }
+        },
+        (),
+    );
+    let mut dl_midline: DisplayList = DisplayList::default();
+    scene.with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(tree, box_size, 2.0, COLOR_WHITE, &mut dl_midline);
+        },
+        (),
+    );
+    let midline_caret_rect: Rect = dl_midline
+        .get_commands()
+        .iter()
+        .find_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::TextCaret {
+                text_rect, text, ..
+            } if text == "Line 1\nAB" => Some(*text_rect),
+            _ => None,
+        })
+        .expect("multiline mid-line caret");
+    assert!(
+        (midline_caret_rect.get_x() - multi_focused.get_x()).abs() < 0.01,
+        "multiline mid-line caret must align with text origin"
+    );
+}
+
+#[test]
+fn input_pointer_hit_test_respects_leading_caret_clearance() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(320, 220).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let (input_id, multi_id, narrow_id): (NodeId, NodeId, NodeId) = app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let root: NodeId = tree.get_root();
+            let col: NodeId = tree.create_view(Style::default().column().gap(8.0));
+            let mut st: InputNodeState = InputNodeState::text("Hello");
+            let _: &mut InputNodeState = st.set_placeholder("Type...".to_string());
+            let nid: NodeId = tree.create_input(
+                st,
+                Style::default()
+                    .width(Length::Px(220.0))
+                    .height(Length::Px(38.0))
+                    .padding(Edges::symmetric(8.0, 12.0))
+                    .font_size(14.0),
+            );
+            let mut mst: InputNodeState = InputNodeState::text("First\nSecond");
+            let _: &mut InputNodeState = mst.set_multiline(true);
+            let mid: NodeId = tree.create_input(
+                mst,
+                Style::default()
+                    .width(Length::Px(220.0))
+                    .height(Length::Px(72.0))
+                    .padding(Edges::symmetric(8.0, 12.0))
+                    .font_size(14.0),
+            );
+            let nst: InputNodeState = InputNodeState::text("A");
+            let tid: NodeId = tree.create_input(
+                nst,
+                Style::default()
+                    .width(Length::Px(6.0))
+                    .height(Length::Px(24.0))
+                    .font_size(12.0),
+            );
+            tree.append_child(col, nid);
+            tree.append_child(col, mid);
+            tree.append_child(col, tid);
+            tree.replace_children(root, vec![col]);
+            (nid, mid, tid)
+        },
+        (NodeId::default(), NodeId::default(), NodeId::default()),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let (content_rect, multi_rect, narrow_rect): (Rect, Rect, Rect) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.get_node(input_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_content_bounds(),
+                tree.get_node(multi_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_content_bounds(),
+                tree.get_node(narrow_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_content_bounds(),
+            )
+        },
+        (Rect::default(), Rect::default(), Rect::default()),
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    let no_mods: Modifiers = Modifiers::default();
+    let mid_y: f32 = content_rect.get_y() + content_rect.get_height() * 0.5;
+    let lead_click: Point = Point::new(content_rect.get_x() + 1.0, mid_y);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            lead_click,
+            PointerButton::Primary,
+            1.0,
+            no_mods,
+        ),
+    ));
+    let caret_start: usize = app.get_scene().with_read(
+        |tree: &SceneTree| match tree.get_node(input_id).map(SceneNode::get_kind) {
+            Some(NodeKind::Input(st)) => st.caret_char_index(),
+            _ => usize::MAX,
+        },
+        usize::MAX,
+    );
+    assert_eq!(caret_start, 0);
+    let end_click: Point = Point::new(content_rect.right() - 4.0, mid_y);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            end_click,
+            PointerButton::Primary,
+            1.0,
+            no_mods,
+        ),
+    ));
+    let caret_end: usize = app.get_scene().with_read(
+        |tree: &SceneTree| match tree.get_node(input_id).map(SceneNode::get_kind) {
+            Some(NodeKind::Input(st)) => st.caret_char_index(),
+            _ => 0,
+        },
+        0,
+    );
+    assert_eq!(caret_end, 5);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(multi_rect.get_x() + 1.0, multi_rect.get_y() + 4.0),
+            PointerButton::Primary,
+            1.0,
+            no_mods,
+        ),
+    ));
+    let multi_caret: usize = app.get_scene().with_read(
+        |tree: &SceneTree| match tree.get_node(multi_id).map(SceneNode::get_kind) {
+            Some(NodeKind::Input(st)) => st.caret_char_index(),
+            _ => usize::MAX,
+        },
+        usize::MAX,
+    );
+    assert_eq!(multi_caret, 0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(
+                narrow_rect.get_x() + 1.0,
+                narrow_rect.get_y() + narrow_rect.get_height() * 0.5,
+            ),
+            PointerButton::Primary,
+            1.0,
+            no_mods,
+        ),
+    ));
+    let narrow_caret: usize = app.get_scene().with_read(
+        |tree: &SceneTree| match tree.get_node(narrow_id).map(SceneNode::get_kind) {
+            Some(NodeKind::Input(st)) => st.caret_char_index(),
+            _ => usize::MAX,
+        },
+        usize::MAX,
+    );
+    assert!(narrow_caret <= 1);
 }
 
 #[test]

@@ -11,7 +11,10 @@ use super::*;
 /// - `io::Result<()>` - `Ok(())` when safe, or `ErrorKind::InvalidInput`.
 pub fn validate_blender_asset_id(asset_id: &str) -> io::Result<()> {
     let all_allowed: bool = asset_id.bytes().all(|byte: u8| {
-        byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte == b'.'
+        byte.is_ascii_alphanumeric()
+            || byte == BLENDER_ID_BYTE_DASH
+            || byte == BLENDER_ID_BYTE_UNDERSCORE
+            || byte == BLENDER_ID_BYTE_DOT
     });
     if asset_id.is_empty()
         || asset_id == "."

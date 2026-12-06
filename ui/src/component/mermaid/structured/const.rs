@@ -26,3 +26,5 @@ pub(crate) const STRUCT_STEREO_FONT: f32 = 10.0;
 pub(crate) const STRUCT_MEMBER_FONT: f32 = 11.0;
 /// Font size used for class and ER relationship pill labels.
 pub(crate) const STRUCT_REL_FONT: f32 = 10.5;
+/// ASCII vertical bar byte marking single-cardinality ticks in ER diagrams.
+pub(crate) const STRUCT_ER_BYTE_BAR: u8 = b'|';

@@ -8,28 +8,9 @@ use super::*;
 #[must_use]
 pub(crate) const fn build_ascii_advance_lut() -> [f32; 128] {
     let mut table: [f32; 128] = [PROPORTIONAL_ADVANCE_RATIO; 128];
-    let groups: [(&[u8], f32); 17] = [
-        (b"ijl|", 0.26),
-        (b"I ", 0.27),
-        (b"'.,:;!", 0.29),
-        (b"/\\", 0.30),
-        (b"ft", 0.36),
-        (b"r()[]{}", 0.38),
-        (b"1*-\"", 0.46),
-        (b"`?sxJzvky", 0.53),
-        (b"acLeF", 0.56),
-        (b"gpqbd", 0.60),
-        (b"023456789#$+<=>^~TPS", 0.63),
-        (b"RYBKZAVX", 0.66),
-        (b"&CDUHNG", 0.73),
-        (b"OQw", 0.77),
-        (b"mM", 0.86),
-        (b"@%", 0.92),
-        (b"W", 0.96),
-    ];
     let mut g_idx: usize = 0;
-    while g_idx < groups.len() {
-        let (bytes, ratio): (&[u8], f32) = groups[g_idx];
+    while g_idx < ASCII_ADVANCE_GROUPS.len() {
+        let (bytes, ratio): (&[u8], f32) = ASCII_ADVANCE_GROUPS[g_idx];
         let mut idx: usize = 0;
         while idx < bytes.len() {
             table[bytes[idx] as usize] = ratio;

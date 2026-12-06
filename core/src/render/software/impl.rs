@@ -3678,7 +3678,7 @@ impl SoftwareRenderer {
                         continue;
                     }
                     let (max_w, width_key): (Option<f32>, u32) = if *multiline {
-                        let width_val: f32 = content_rect.get_width().max(1.0);
+                        let width_val: f32 = text_rect.get_width().max(1.0);
                         (
                             Some(width_val),
                             ((width_val * 10.0).round() as u32).min(u32::MAX - 1),

@@ -2,8 +2,20 @@
 set -euo pipefail
 
 export PYTHONDONTWRITEBYTECODE=1
-export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+for extra_bin in "$HOME/.cargo/bin" "$HOME/.local/bin"; do
+    case ":$PATH:" in
+        *":$extra_bin:"*) ;;
+        *) export PATH="$PATH:$extra_bin" ;;
+    esac
+done
 REPO_ROOT="$(git rev-parse --show-toplevel)"
+
+STAGED_CODE=$(git -C "$REPO_ROOT" diff --cached --name-only --diff-filter=ACMR -- \
+    ':(exclude)target/*' | grep -E '\.(rs|toml|lock)$|^\.github/workflows/.*\.ya?ml$|^\.githooks/|^scripts/(test|bench)/' || true)
+
+if [[ -z "$STAGED_CODE" ]]; then
+    exit 0
+fi
 
 python3 - "$REPO_ROOT" <<'PY'
 import os
@@ -28,7 +40,7 @@ def git_nul(*args: str) -> set[str]:
 
 
 staged = git_nul("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z")
-if not staged:
+if not any(path.endswith((".rs", ".toml")) for path in staged):
     sys.exit(0)
 
 pre_dirty = git_nul("diff", "--name-only", "-z")
@@ -36,16 +48,16 @@ pre_dirty = git_nul("diff", "--name-only", "-z")
 env = dict(os.environ)
 extra_bins = [str(Path.home() / ".cargo" / "bin"), str(Path.home() / ".local" / "bin")]
 path_parts = [p for p in env.get("PATH", "").split(os.pathsep) if p]
-for bin_dir in reversed(extra_bins):
+for bin_dir in extra_bins:
     if bin_dir not in path_parts:
-        path_parts.insert(0, bin_dir)
+        path_parts.append(bin_dir)
 env["PATH"] = os.pathsep.join(path_parts)
 
 crate_bin = shutil.which("crate", path=env["PATH"])
 if crate_bin is None:
     print(
         "pre-commit (.githooks/euv): 'crate' not found on PATH. "
-        "Install with: cargo install crate-cli --version 10.10.0 --locked",
+        "Install with: cargo install crate-cli --version 11.2.0 --locked",
         file=sys.stderr,
     )
     sys.exit(1)
@@ -88,11 +100,19 @@ PY
 
 if [[ "${GLOBAL_PRE_COMMIT_ACTIVE:-0}" != "1" ]]; then
     SCRIPTS_DIR="$HOME/.agents/skills/rust-standards/scripts"
-    DEP_CHECK="$HOME/.git-hooks/dep_order_check.py"
+    DEP_CHECK=""
+    for candidate in \
+        "$HOME/.git-hooks/dep_order_check.py" \
+        "$HOME/.agents/skills/rust-standards/references/hooks/dep_order_check.py"; do
+        if [[ -f "$candidate" ]]; then
+            DEP_CHECK="$candidate"
+            break
+        fi
+    done
     STAGED_RS_TOML=$(git -C "$REPO_ROOT" diff --cached --name-only --diff-filter=ACMR -- \
         ':(exclude)target/*' ':(exclude)*.lock' | grep -E '\.(rs|toml)$' || true)
     if [[ -n "$STAGED_RS_TOML" && -d "$SCRIPTS_DIR" ]]; then
-        if printf '%s\n' "$STAGED_RS_TOML" | grep -q '\.toml$' && [[ -f "$DEP_CHECK" ]]; then
+        if printf '%s\n' "$STAGED_RS_TOML" | grep -q '\.toml$' && [[ -n "$DEP_CHECK" ]]; then
             python3 "$DEP_CHECK" "$REPO_ROOT" "$SCRIPTS_DIR"
         fi
         if [[ -f "$SCRIPTS_DIR/staged_file_gate.py" ]]; then
@@ -101,54 +121,80 @@ if [[ "${GLOBAL_PRE_COMMIT_ACTIVE:-0}" != "1" ]]; then
     fi
 fi
 
-STAGED_CODE=$(git -C "$REPO_ROOT" diff --cached --name-only --diff-filter=ACMR -- \
-    ':(exclude)target/*' | grep -E '\.(rs|toml|lock)$|^\.github/workflows/rust\.yml$' || true)
+cd "$REPO_ROOT"
+TMP_HOOK_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_HOOK_DIR"' EXIT
 
-if [[ -n "$STAGED_CODE" ]]; then
-    cd "$REPO_ROOT"
+# 1. CI `check` job: strict format verification
+echo "pre-commit (.githooks/euv): [CI check] verifying formatting ..."
+crate fmt --check
+cargo run -p euv-cli -- fmt --check
+cargo fmt --all -- --check
 
-    # 1. CI `check` job: strict format verification
-    echo "pre-commit (.githooks/euv): [CI check] verifying formatting ..."
-    crate fmt --check
-    cargo run -p euv-cli -- fmt --check
-    cargo fmt --all -- --check
-
-    if [[ "${EUV_SKIP_TESTS:-0}" != "1" ]]; then
-        # 2. CI `clippy` job: strict lint check with warnings denied
-        echo "pre-commit (.githooks/euv): [CI clippy] running clippy (-D warnings) ..."
-        cargo clippy -p euv-ui --no-default-features --all-targets -- -D warnings
-        cargo clippy --all-features --workspace --all-targets -- -D warnings
-        cargo clippy --manifest-path performance/Cargo.toml --all-targets --no-default-features -- -D warnings
-
-        # 3. CI `tests` job: full workspace test suite
-        echo "pre-commit (.githooks/euv): [CI tests] running workspace tests ..."
-        cargo test --all-features --workspace
-
-        # 4. CI `build` job: 7-platform target checks (-D warnings) + headless smoke & CLI verification
-        echo "pre-commit (.githooks/euv): [CI build] checking 7 platform targets (-D warnings) ..."
-        CI_TARGETS=(
-            aarch64-apple-darwin
-            aarch64-apple-ios
-            aarch64-apple-ios-sim
-            aarch64-linux-android
-            wasm32-unknown-unknown
-            x86_64-pc-windows-msvc
-            x86_64-unknown-linux-gnu
-        )
-        INSTALLED_TARGETS="$(rustup target list --installed)"
-        for target in "${CI_TARGETS[@]}"; do
-            if ! printf '%s\n' "$INSTALLED_TARGETS" | grep -qx "$target"; then
-                echo "pre-commit (.githooks/euv): missing Rust target '${target}'. Install with: rustup target add ${target}" >&2
-                exit 1
-            fi
-            echo "  -> checking target ${target} ..."
-            RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv -p euv-ui --target "$target"
-        done
-
-        echo "pre-commit (.githooks/euv): [CI build] running headless smoke & CLI checks ..."
-        cargo run -p euv-example -- --headless --software
-        cargo run -p euv-docs -- --headless
-        cargo run -p euv-cli -- doctor
-        cargo run -p euv-cli -- build --target all --plan
-    fi
+# 2. Git hook unit test suite (guard against recursive re-entry and inherited GIT_* env leaks)
+if [[ "${EUV_GITHOOKS_SELF_TEST_ACTIVE:-0}" != "1" && -f "$REPO_ROOT/scripts/test/test-githooks.py" ]]; then
+    echo "pre-commit (.githooks/euv): [hooks] running scripts/test/test-githooks.py ..."
+    env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY \
+        -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX \
+        EUV_GITHOOKS_SELF_TEST_ACTIVE=1 python3 "$REPO_ROOT/scripts/test/test-githooks.py"
 fi
+
+# 3. CI `clippy` job: strict lint check with warnings denied
+echo "pre-commit (.githooks/euv): [CI clippy] running clippy (-D warnings) ..."
+cargo clippy -p euv-ui --no-default-features --all-targets -- -D warnings
+cargo clippy --all-features --workspace --all-targets -- -D warnings
+cargo clippy --manifest-path performance/Cargo.toml --all-targets --no-default-features -- -D warnings
+
+# 4. CI `tests` job: full workspace unit & E2E test suite
+echo "pre-commit (.githooks/euv): [CI tests] running workspace tests ..."
+cargo test --all-features --workspace
+
+# 5. CI `coverage` job: full + incremental line and branch coverage ratchet
+echo "pre-commit (.githooks/euv): [CI coverage] running scripts/test/coverage-gate.sh ..."
+EUV_COVERAGE_JSON="$TMP_HOOK_DIR/euv-cov.json" \
+    EUV_COVERAGE_REPORT_JSON="$TMP_HOOK_DIR/euv-cov-report.json" \
+    bash "$REPO_ROOT/scripts/test/coverage-gate.sh"
+
+# 6. CI `build` job: 7-platform target checks (-D warnings), headless smoke, CLI verification, and stress benchmarks
+echo "pre-commit (.githooks/euv): [CI build] checking 7 platform targets (-D warnings) ..."
+CI_TARGETS=(
+    aarch64-apple-darwin
+    aarch64-apple-ios
+    aarch64-apple-ios-sim
+    aarch64-linux-android
+    wasm32-unknown-unknown
+    x86_64-pc-windows-msvc
+    x86_64-unknown-linux-gnu
+)
+INSTALLED_TARGETS="$(rustup target list --installed)"
+for target in "${CI_TARGETS[@]}"; do
+    if ! printf '%s\n' "$INSTALLED_TARGETS" | grep -qx "$target"; then
+        echo "pre-commit (.githooks/euv): missing Rust target '${target}'. Install with: rustup target add ${target}" >&2
+        exit 1
+    fi
+done
+cargo build --profile cli-fast -p euv-cli
+TARGET_DIR="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
+EUV_CLI_BIN="$TARGET_DIR/cli-fast/euv"
+"$EUV_CLI_BIN" check \
+    --target macos,ios,ios-sim,android,web,windows,linux \
+    -p euv-core -p euv -p euv-ui \
+    --deny-warnings
+
+echo "pre-commit (.githooks/euv): [CI build] running headless smoke, CLI checks, and stress benchmarks ..."
+cargo run -p euv-example -- --headless --software
+cargo run -p euv-docs -- --headless
+"$EUV_CLI_BIN" doctor
+"$EUV_CLI_BIN" build --target all --plan
+bash "$REPO_ROOT/scripts/bench/stress-bench.sh"
+STRESS_JSON="$TMP_HOOK_DIR/stress-report.json"
+cargo run --release -p euv-performance -- --json > "$STRESS_JSON"
+python3 - "$STRESS_JSON" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+if not payload:
+    raise SystemExit("stress-report.json payload is empty")
+PY

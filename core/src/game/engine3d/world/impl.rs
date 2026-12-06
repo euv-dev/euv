@@ -2129,8 +2129,48 @@ impl World3D {
             let Some(lod0) = levels.first() else {
                 continue;
             };
-            let mesh: &Mesh3D = if !dynamic_filter
-                && lod0.get_indices().len() > 384
+            let model_m: Mat4 = obj.get_transform().to_mat4();
+            let mat: PbrMaterial = obj.get_material();
+            if dynamic_filter && lod0.get_indices().len() > 96 {
+                let bounds: AxisAlignedBox3D = lod0.get_bounds();
+                let bmin: Vec3 = bounds.get_min();
+                let bmax: Vec3 = bounds.get_max();
+                let corners: [Vec3; 8] = [
+                    model_m.mul_point3(Vec3::new(bmin.get_x(), bmin.get_y(), bmin.get_z())),
+                    model_m.mul_point3(Vec3::new(bmax.get_x(), bmin.get_y(), bmin.get_z())),
+                    model_m.mul_point3(Vec3::new(bmax.get_x(), bmax.get_y(), bmin.get_z())),
+                    model_m.mul_point3(Vec3::new(bmin.get_x(), bmax.get_y(), bmin.get_z())),
+                    model_m.mul_point3(Vec3::new(bmin.get_x(), bmin.get_y(), bmax.get_z())),
+                    model_m.mul_point3(Vec3::new(bmax.get_x(), bmin.get_y(), bmax.get_z())),
+                    model_m.mul_point3(Vec3::new(bmax.get_x(), bmax.get_y(), bmax.get_z())),
+                    model_m.mul_point3(Vec3::new(bmin.get_x(), bmax.get_y(), bmax.get_z())),
+                ];
+                let box_tris: [[usize; 3]; 12] = [
+                    [0, 2, 1],
+                    [0, 3, 2],
+                    [4, 5, 6],
+                    [4, 6, 7],
+                    [0, 1, 5],
+                    [0, 5, 4],
+                    [2, 3, 7],
+                    [2, 7, 6],
+                    [0, 4, 7],
+                    [0, 7, 3],
+                    [1, 2, 6],
+                    [1, 6, 5],
+                ];
+                for tri in box_tris.iter() {
+                    out_tris.push(BvhTriangle::from_points_with_slot(
+                        corners[tri[0]],
+                        corners[tri[1]],
+                        corners[tri[2]],
+                        mat,
+                        0,
+                    ));
+                }
+                continue;
+            }
+            let mesh: &Mesh3D = if lod0.get_indices().len() > 256
                 && let Some(lod1) = levels.get(1)
                 && lod1.get_indices().len() > 16
                 && lod1.get_indices().len() < lod0.get_indices().len()
@@ -2140,8 +2180,6 @@ impl World3D {
                 lod0
             };
             let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
-            let model_m: Mat4 = obj.get_transform().to_mat4();
-            let mat: PbrMaterial = obj.get_material();
             for (tri_idx, tri) in mesh.get_indices().iter().enumerate() {
                 let (i0, i1, i2): (usize, usize, usize) =
                     (tri[0] as usize, tri[1] as usize, tri[2] as usize);
@@ -2352,8 +2390,18 @@ impl World3D {
             let Some(chain) = mesh_library.get(mesh_id) else {
                 continue;
             };
-            let Some(mesh) = chain.get_levels().first() else {
+            let levels: &[Mesh3D] = chain.get_levels().as_slice();
+            let Some(lod0) = levels.first() else {
                 continue;
+            };
+            let mesh: &Mesh3D = if lod0.get_indices().len() > 256
+                && let Some(lod1) = levels.get(1)
+                && lod1.get_indices().len() > 16
+                && lod1.get_indices().len() < lod0.get_indices().len()
+            {
+                lod1
+            } else {
+                lod0
             };
             if mesh_local_bvhs[mesh_id].is_none() {
                 let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
@@ -3781,27 +3829,27 @@ impl World3D {
         let aventador_mat: PbrMaterial =
             Self::hero_vehicle_material(HeroVehicleStyle::AventadorV12);
         let shelby_mat: PbrMaterial = Self::hero_vehicle_material(HeroVehicleStyle::ShelbyCobra);
-        let aventador_mesh: usize = world.register_mesh(MeshLodChain::single_level(
+        let aventador_mesh: usize = world.register_mesh(MeshLodChain::with_mid_lod(
             build_lamborghini_chassis_mesh(CITY_MESH_AVENTADOR, aventador_mat),
         ));
-        let shelby_mesh: usize = world.register_mesh(MeshLodChain::single_level(
+        let shelby_mesh: usize = world.register_mesh(MeshLodChain::with_mid_lod(
             build_mustang_s650_chassis_mesh(CITY_MESH_SHELBY, shelby_mat),
         ));
         let npc_default_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x38BDF8), 0.84, 0.13, 0.76);
         let npc_sedan_mesh: usize =
-            world.register_mesh(MeshLodChain::single_level(build_npc_chassis_mesh(
+            world.register_mesh(MeshLodChain::with_mid_lod(build_npc_chassis_mesh(
                 SculptedVehicleKind::NpcSedan,
                 CITY_MESH_NPC_SEDAN,
                 npc_default_mat,
             )));
         let npc_coupe_mesh: usize =
-            world.register_mesh(MeshLodChain::single_level(build_npc_chassis_mesh(
+            world.register_mesh(MeshLodChain::with_mid_lod(build_npc_chassis_mesh(
                 SculptedVehicleKind::NpcCoupe,
                 CITY_MESH_NPC_COUPE,
                 npc_default_mat,
             )));
         let npc_suv_mesh: usize =
-            world.register_mesh(MeshLodChain::single_level(build_npc_chassis_mesh(
+            world.register_mesh(MeshLodChain::with_mid_lod(build_npc_chassis_mesh(
                 SculptedVehicleKind::NpcSuv,
                 CITY_MESH_NPC_SUV,
                 npc_default_mat,
@@ -3809,20 +3857,20 @@ impl World3D {
         let lambo_wheel_proto: Mesh3D = build_lamborghini_wheel_mesh(WHEEL_MESH_LAMBORGHINI);
         let lambo_wheel_mat: PbrMaterial = lambo_wheel_proto.get_material();
         let lambo_wheel_mesh: usize =
-            world.register_mesh(MeshLodChain::single_level(lambo_wheel_proto));
+            world.register_mesh(MeshLodChain::with_mid_lod(lambo_wheel_proto));
         let mustang_wheel_proto: Mesh3D = build_mustang_s650_wheel_mesh(WHEEL_MESH_MUSTANG);
         let mustang_wheel_mat: PbrMaterial = mustang_wheel_proto.get_material();
         let mustang_wheel_mesh: usize =
-            world.register_mesh(MeshLodChain::single_level(mustang_wheel_proto));
+            world.register_mesh(MeshLodChain::with_mid_lod(mustang_wheel_proto));
         let npc_sedan_wheel_proto: Mesh3D =
             build_npc_wheel_mesh(SculptedVehicleKind::NpcSedan, WHEEL_MESH_NPC_SEDAN);
         let npc_wheel_mat: PbrMaterial = npc_sedan_wheel_proto.get_material();
         let npc_sedan_wheel_mesh: usize =
-            world.register_mesh(MeshLodChain::single_level(npc_sedan_wheel_proto));
-        let npc_coupe_wheel_mesh: usize = world.register_mesh(MeshLodChain::single_level(
+            world.register_mesh(MeshLodChain::with_mid_lod(npc_sedan_wheel_proto));
+        let npc_coupe_wheel_mesh: usize = world.register_mesh(MeshLodChain::with_mid_lod(
             build_npc_wheel_mesh(SculptedVehicleKind::NpcCoupe, WHEEL_MESH_NPC_COUPE),
         ));
-        let npc_suv_wheel_mesh: usize = world.register_mesh(MeshLodChain::single_level(
+        let npc_suv_wheel_mesh: usize = world.register_mesh(MeshLodChain::with_mid_lod(
             build_npc_wheel_mesh(SculptedVehicleKind::NpcSuv, WHEEL_MESH_NPC_SUV),
         ));
         {
@@ -5917,6 +5965,28 @@ impl World3D {
         candidate: OrientedBox3D,
         ignore_idx: Option<usize>,
     ) -> Option<MeshCollisionHit3D> {
+        self.mesh_oriented_box_collision_filtered(candidate, ignore_idx, false)
+    }
+
+    /// Evaluates O(1) spatial-grid-accelerated `OrientedBox3D` collision against either all solid colliders or strictly static obstacles.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `OrientedBox3D` - Candidate oriented bounding box in world space.
+    /// - `Option<usize>` - Optional scene object index to exclude.
+    /// - `bool` - When `true`, skips all dynamic (`is_dynamic == true`) objects.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<MeshCollisionHit3D>` - Deepest real-mesh triangle or closed-volume collision contact, or `None` when clear.
+    #[must_use]
+    fn mesh_oriented_box_collision_filtered(
+        &self,
+        candidate: OrientedBox3D,
+        ignore_idx: Option<usize>,
+        static_only: bool,
+    ) -> Option<MeshCollisionHit3D> {
         let query_bounds: AxisAlignedBox3D = candidate.to_world_bounds();
         let mut deepest: Option<MeshCollisionHit3D> = None;
         let objects: &[SceneObject3D] = self.get_objects().as_slice();
@@ -5961,6 +6031,11 @@ impl World3D {
                             if ignore_idx == Some(idx) {
                                 continue;
                             }
+                            if static_only
+                                && objects.get(idx).is_some_and(SceneObject3D::get_is_dynamic)
+                            {
+                                continue;
+                            }
                             let mut seen: bool = false;
                             let mut visit_idx: usize = 0;
                             while visit_idx < vis_len {
@@ -5999,6 +6074,9 @@ impl World3D {
                     if ignore_idx == Some(idx) {
                         continue;
                     }
+                    if static_only && objects.get(idx).is_some_and(SceneObject3D::get_is_dynamic) {
+                        continue;
+                    }
                     Self::test_object_obb_collision(
                         objects,
                         mesh_lib,
@@ -6013,6 +6091,9 @@ impl World3D {
         }
         for idx in 0..objects.len() {
             if ignore_idx == Some(idx) {
+                continue;
+            }
+            if static_only && objects[idx].get_is_dynamic() {
                 continue;
             }
             Self::test_object_obb_collision(
@@ -6565,101 +6646,7 @@ impl World3D {
         candidate: OrientedBox3D,
         ignore_idx: Option<usize>,
     ) -> Option<MeshCollisionHit3D> {
-        let query_bounds: AxisAlignedBox3D = candidate.to_world_bounds();
-        let mut deepest: Option<MeshCollisionHit3D> = None;
-        let objects: &[SceneObject3D] = self.get_objects().as_slice();
-        let mesh_lib: &[MeshLodChain] = self.get_mesh_library().as_slice();
-        for (idx, obj) in objects.iter().enumerate() {
-            let is_solid: bool = obj.get_solid_collider() || obj.get_ray_trace_caster();
-            if ignore_idx == Some(idx) || obj.get_is_dynamic() || !is_solid {
-                continue;
-            }
-            let obj_bounds: AxisAlignedBox3D = obj.get_world_bounds();
-            if !Self::boxes_overlap(query_bounds, obj_bounds) {
-                continue;
-            }
-            let Some(mesh) = mesh_lib
-                .get(obj.get_mesh_id())
-                .and_then(|chain_item: &MeshLodChain| chain_item.get_levels().first())
-            else {
-                continue;
-            };
-            let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
-            let indices: &[[u32; 3]] = mesh.get_indices().as_slice();
-            let model_mat: Mat4 = obj.get_transform().to_mat4();
-            let meshlets: &[Meshlet3D] = mesh.get_meshlets().as_slice();
-            let mut hit_this_obj: bool = false;
-            if meshlets.is_empty() {
-                for tri in indices.iter() {
-                    let (i0, i1, i2): (usize, usize, usize) =
-                        (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                    if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
-                        let w0: Vec3 = model_mat.mul_point3(verts[i0].get_position());
-                        let w1: Vec3 = model_mat.mul_point3(verts[i1].get_position());
-                        let w2: Vec3 = model_mat.mul_point3(verts[i2].get_position());
-                        if let Some((normal, pen, contact)) =
-                            candidate.intersect_triangle_world(w0, w1, w2)
-                        {
-                            hit_this_obj = true;
-                            let replace: bool = deepest
-                                .map(|prev: MeshCollisionHit3D| pen > prev.get_penetration())
-                                .unwrap_or(true);
-                            if replace {
-                                deepest = Some(MeshCollisionHit3D::new(idx, normal, pen, contact));
-                            }
-                        }
-                    }
-                }
-            } else {
-                for ml in meshlets.iter() {
-                    let ml_bounds: AxisAlignedBox3D = model_mat.transform_bounds(ml.get_bounds());
-                    if !Self::boxes_overlap(query_bounds, ml_bounds) {
-                        continue;
-                    }
-                    let start: usize = ml.get_first_tri() as usize;
-                    let end: usize = start
-                        .saturating_add(ml.get_tri_count() as usize)
-                        .min(indices.len());
-                    for tri in indices[start..end].iter() {
-                        let (i0, i1, i2): (usize, usize, usize) =
-                            (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                        if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
-                            let w0: Vec3 = model_mat.mul_point3(verts[i0].get_position());
-                            let w1: Vec3 = model_mat.mul_point3(verts[i1].get_position());
-                            let w2: Vec3 = model_mat.mul_point3(verts[i2].get_position());
-                            if let Some((normal, pen, contact)) =
-                                candidate.intersect_triangle_world(w0, w1, w2)
-                            {
-                                hit_this_obj = true;
-                                let replace: bool = deepest
-                                    .map(|prev: MeshCollisionHit3D| pen > prev.get_penetration())
-                                    .unwrap_or(true);
-                                if replace {
-                                    deepest =
-                                        Some(MeshCollisionHit3D::new(idx, normal, pen, contact));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if !hit_this_obj
-                && mesh.get_is_closed()
-                && Self::point_in_bounds(candidate.get_center(), obj_bounds)
-                && let Some(inside_hit) =
-                    Self::point_inside_closed_mesh_mtv(idx, candidate, verts, indices, model_mat)
-            {
-                let replace: bool = deepest
-                    .map(|prev: MeshCollisionHit3D| {
-                        inside_hit.get_penetration() > prev.get_penetration()
-                    })
-                    .unwrap_or(true);
-                if replace {
-                    deepest = Some(inside_hit);
-                }
-            }
-        }
-        deepest
+        self.mesh_oriented_box_collision_filtered(candidate, ignore_idx, true)
     }
 
     /// Iteratively pushes a penetrating vehicle horizontally out of static world obstacles along the minimum-translation-vector normal.

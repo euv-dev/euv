@@ -89,10 +89,11 @@ jobs:
         with:
           toolchain: stable
       - name: Run tests
-        run: cargo test --all-features --workspace -- --nocapture
+        run: |
+          python3 scripts/test/test-githooks.py
+          cargo test --all-features --workspace -- --nocapture
 
   coverage:
-    name: Unit test line & branch coverage gate
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -171,7 +172,6 @@ jobs:
           if-no-files-found: error
 
   package-android:
-    name: Package Android APK release asset
     needs: setup
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ubuntu-latest
@@ -256,7 +256,7 @@ jobs:
           if-no-files-found: error
 
   package-native:
-    name: Package ${{ matrix.platform }} release asset
+    name: package-${{ matrix.platform }}
     needs: setup
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ${{ matrix.os }}
@@ -310,7 +310,6 @@ jobs:
           if-no-files-found: error
 
   package-web-wasm:
-    name: Package Web WASM release asset
     needs: setup
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ubuntu-latest
@@ -346,7 +345,6 @@ jobs:
           if-no-files-found: error
 
   package-ios-sim:
-    name: Package iOS and iPadOS Simulator release asset
     needs: setup
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: macos-latest

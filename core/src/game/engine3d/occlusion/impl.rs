@@ -274,12 +274,42 @@ impl HiZPyramid {
                     let row0: usize = sy0 * src_w;
                     let row1: usize = sy1 * src_w;
                     let dst_row: usize = dst_y * dst_w;
-                    for dst_x in 0..dst_w {
+                    let mut dst_x: usize = 0;
+                    #[cfg(target_arch = "aarch64")]
+                    {
+                        let vec_end: usize = (src_w / 2).min(dst_w) & !3usize;
+                        if vec_end > 0 {
+                            // SAFETY: `dst_x + 4 <= vec_end <= dst_w` and `(dst_x * 2) + 8 <= src_w`, with `sy0, sy1 < src_h`, so all 8-float deinterleaved source loads and 4-float destination stores stay strictly in bounds.
+                            unsafe {
+                                let p0: *const f32 = src_level.as_ptr().add(row0);
+                                let p1: *const f32 = src_level.as_ptr().add(row1);
+                                let dp: *mut f32 = dst_level.as_mut_ptr().add(dst_row);
+                                while dst_x < vec_end {
+                                    let sx: usize = dst_x * 2;
+                                    let top_pair: core::arch::aarch64::float32x4x2_t =
+                                        core::arch::aarch64::vld2q_f32(p0.add(sx));
+                                    let bot_pair: core::arch::aarch64::float32x4x2_t =
+                                        core::arch::aarch64::vld2q_f32(p1.add(sx));
+                                    let min_t: core::arch::aarch64::float32x4_t =
+                                        core::arch::aarch64::vminq_f32(top_pair.0, top_pair.1);
+                                    let min_b: core::arch::aarch64::float32x4_t =
+                                        core::arch::aarch64::vminq_f32(bot_pair.0, bot_pair.1);
+                                    core::arch::aarch64::vst1q_f32(
+                                        dp.add(dst_x),
+                                        core::arch::aarch64::vminq_f32(min_t, min_b),
+                                    );
+                                    dst_x += 4;
+                                }
+                            }
+                        }
+                    }
+                    while dst_x < dst_w {
                         let sx0: usize = (dst_x * 2).min(src_w.saturating_sub(1));
                         let sx1: usize = (sx0 + 1).min(src_w.saturating_sub(1));
                         let min_top: f32 = src_level[row0 + sx0].min(src_level[row0 + sx1]);
                         let min_bot: f32 = src_level[row1 + sx0].min(src_level[row1 + sx1]);
                         dst_level[dst_row + dst_x] = min_top.min(min_bot);
+                        dst_x += 1;
                     }
                 }
             }

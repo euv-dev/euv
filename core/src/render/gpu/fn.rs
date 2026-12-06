@@ -5528,7 +5528,7 @@ pub fn compile_display_list_direct_gpu_batch(
                     text,
                     *style,
                     if *multiline {
-                        Some(content_rect.get_width().max(1.0))
+                        Some(text_rect.get_width().max(1.0))
                     } else {
                         None
                     },

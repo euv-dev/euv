@@ -1674,7 +1674,7 @@ impl HardwareRenderer {
                         text,
                         *style,
                         if *multiline {
-                            Some(content_rect.get_width().max(1.0))
+                            Some(text_rect.get_width().max(1.0))
                         } else {
                             None
                         },

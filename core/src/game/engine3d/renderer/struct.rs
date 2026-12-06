@@ -662,6 +662,10 @@ pub(crate) struct GeomChunkScratch {
     pub(crate) meshlets_culled: usize,
     /// Per-chunk unique mesh IDs for instanced batch telemetry.
     pub(crate) mesh_ids: Vec<usize>,
+    /// Per-chunk local screen-tile triangle counts populated during the parallel geometry front-end.
+    pub(crate) tile_counts: Vec<u32>,
+    /// Per-chunk disjoint scatter write cursors into `tile_tri_indices_scratch` for lock-free parallel binning.
+    pub(crate) tile_cursors: Vec<u32>,
 }
 
 /// Shared read-only scene, frustum, Hi-Z, Nanite DAG, and lighting state passed to per-object geometry front-end projection.

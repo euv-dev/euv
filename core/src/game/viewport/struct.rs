@@ -37,4 +37,14 @@ pub struct GameEngineHost {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) paused: Rc<Cell<bool>>,
+    /// Configured number of simulation frames deferred on route resume so cached viewports blit hitch-free.
+    #[debug(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) resume_defer_policy: Rc<Cell<u8>>,
+    /// Remaining simulation deferral frames armed on the latest unpause transition.
+    #[debug(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) pending_resume_defer: Rc<Cell<u8>>,
 }

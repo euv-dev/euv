@@ -12,6 +12,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 log_info "2/6 Running full workspace unit & E2E tests..."
+python3 scripts/test/test-githooks.py
 cargo test --workspace --all-features
 cargo test --workspace --exclude euv-cli --no-default-features
 RUSTFLAGS="-D warnings" cargo test -p euv-automation --release

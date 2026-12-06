@@ -579,8 +579,14 @@ pub struct ShowcaseState {
     pub(crate) blender_host: GameEngineHost,
     /// Lazily materialized `BlenderStudioRuntime` handle shared between `blender_host` and `/blender` UI controls.
     pub(crate) blender_runtime_cell: Rc<RefCell<Option<BlenderStudioRuntime>>>,
+    /// Lightweight pre-wired `/blender` viewport handles populated off Frame 0 by `DeferredGameScene`.
+    pub(crate) blender_handles: BlenderViewportHandles,
+    /// Lazily mounted `/blender` single-object geometry metrics signal attached upon deferred hydration.
+    pub(crate) blender_obj_metrics_sig: Rc<Cell<Option<Signal<BlenderObjectMetrics>>>>,
     /// Lazily materialized `GyroLiquidGameScene` handle shared between `water_host` and `/water` UI controls.
     pub(crate) water_scene_cell: Rc<RefCell<Option<GyroLiquidGameScene>>>,
+    /// Latest `/water` hardware motion signal registered by `mount_water_page` for deferred scene binding.
+    pub(crate) water_motion_sig: Rc<Cell<Option<Signal<DeviceMotionSample>>>>,
     /// Shared hub managing live component-level and page-level dynamic OTA updates.
     pub(crate) dynamic_hub: DynamicUpdateHub,
     /// Cross-platform in-memory WASM CDN registry serving real `.wasm` binaries and fault scenarios.
@@ -831,14 +837,6 @@ pub struct DemoOpenWorld3DScene {
     /// Root ownership scope retaining lazily materialized `/game3d` signals across route evictions.
     #[get(type(copy))]
     pub(crate) state_scope: Scope,
-    /// Shared flag enabling off-main-thread `World3D::create_open_world_city()` initialization on interactive native apps.
-    pub(crate) bg_workers_enabled: Rc<Cell<bool>>,
-    /// Active background task constructing the Vice Boulevard 3D city meshes, BVH, GPU mesh buffer, and initial snapshot off the UI thread.
-    #[get(skip)]
-    pub(crate) bg_city_task: Option<BackgroundTask<OpenWorldCityBundle3D>>,
-    /// Remaining route-entry deferral frames (`1 -> 0`) on single-threaded hosts so the initial `/game3d` route transition paints with zero main-thread hitch before hydrating `World3D`.
-    #[get(type(copy))]
-    pub(crate) entry_defer_frames: u8,
     /// Last processed import counter.
     #[get(type(copy))]
     pub(crate) last_import_seq: u64,
@@ -854,9 +852,6 @@ pub struct DemoOpenWorld3DScene {
     /// Whether the initial wake-from-idle tick has been discarded before opening the 3D HUD FPS window.
     #[get(type(copy))]
     pub(crate) fps_wake_discarded: bool,
-    /// Whether the 3D city meshes, materials, and BVH acceleration structure have been lazily built.
-    #[get(type(copy))]
-    pub(crate) initialized: bool,
     /// Double-buffered immutable 3D world snapshots for high-refresh alpha interpolation and camera-cut snapping.
     pub(crate) snapshots: DoubleBufferedSnapshot<World3DSnapshot>,
     /// Bounded reusable RGBA8 frame pool avoiding steady-state per-frame heap allocations on CPU fallback.

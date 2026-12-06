@@ -4607,6 +4607,52 @@ fn game3d_entry_route_switch_zero_hitch_and_cached_reentry() {
 }
 
 #[test]
+fn all_game_routes_entry_zero_hitch_and_hydrate_via_deferred_scene() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 900, 1.0));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let cov_scale: f64 = if env::var_os("LLVM_PROFILE_FILE").is_some() {
+        10.0
+    } else {
+        1.0
+    };
+    let game_routes: [&str; 4] = [ROUTE_GAME, ROUTE_GAME_3D, ROUTE_WATER, ROUTE_BLENDER];
+    for &route in game_routes.iter() {
+        let enter_start: Instant = Instant::now();
+        let _: bool = state.get_route().set(route.to_string());
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        let enter_ms: f64 = enter_start.elapsed().as_secs_f64() * 1_000.0;
+        assert!(
+            enter_ms < 80.0 * cov_scale,
+            "initial {route} route-switch frame must stay hitch-free (took {enter_ms:.2} ms)"
+        );
+        for _ in 0..4usize {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let _: bool = state.get_route().set(ROUTE_OVERVIEW.to_string());
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        let reentry_start: Instant = Instant::now();
+        let _: bool = state.get_route().set(route.to_string());
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        let reentry_ms: f64 = reentry_start.elapsed().as_secs_f64() * 1_000.0;
+        assert!(
+            reentry_ms < 60.0 * cov_scale,
+            "cached {route} route re-entry must stay hitch-free (took {reentry_ms:.2} ms)"
+        );
+    }
+    assert!(state.has_water_scene_initialized());
+    assert!(state.has_blender_studio_initialized());
+    assert_eq!(
+        state.get_engine3d_import_status().get_untracked().as_str(),
+        DEFAULT_ENGINE3D_STATUS
+    );
+    reset_reactive_runtime();
+}
+
+#[test]
 fn render_page_has_zero_graphic_over_text_overlaps_and_strict_blur_zorder_below_chrome() {
     reset_reactive_runtime();
     set_reduced_motion(false);

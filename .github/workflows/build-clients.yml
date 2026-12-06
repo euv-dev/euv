@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   build-native:
-    name: Build ${{ matrix.platform }} native client
+    name: build-${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -61,7 +61,6 @@ jobs:
           if-no-files-found: error
 
   build-web-wasm:
-    name: Build Web WASM client
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -93,7 +92,6 @@ jobs:
           if-no-files-found: error
 
   build-ios-sim:
-    name: Build iOS and iPadOS Simulator client
     runs-on: macos-latest
     timeout-minutes: 45
     steps:

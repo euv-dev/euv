@@ -51,6 +51,7 @@ impl Default for CityEcosystemState3D {
             birds: Vec::new(),
             wind_sway_props: Vec::new(),
             interactive_props: Vec::new(),
+            tree_canopy_anchors: Vec::new(),
             river_water_objects: Vec::new(),
             summary: CityEcosystemSummary3D::default(),
         }

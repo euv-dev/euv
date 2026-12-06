@@ -2221,7 +2221,7 @@ fn create_blender_sync_scope(
 ///
 /// - `NodeId` - Mounted `/blender` showcase page handle.
 pub fn mount_blender_studio_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let handles: BlenderViewportHandles = state.ensure_blender_studio_ready();
+    let handles: BlenderViewportHandles = state.get_blender_handles().clone();
     let signals: BlenderStudioSignals = state.blender_group();
     let (init_metrics, sdna_summary): (BlenderObjectMetrics, String) = {
         if let Ok(slot) = state.get_blender_runtime_cell().try_borrow()
@@ -2239,6 +2239,9 @@ pub fn mount_blender_studio_page(state: &ShowcaseState, tokens: ThemeTokens) -> 
         }
     };
     let obj_metrics_sig: Signal<BlenderObjectMetrics> = Signal::new(init_metrics);
+    state
+        .get_blender_obj_metrics_sig()
+        .set(Some(obj_metrics_sig));
     if let Ok(mut slot) = state.get_blender_runtime_cell().try_borrow_mut()
         && let Some(rt) = slot.as_mut()
     {

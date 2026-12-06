@@ -1,5 +1,5 @@
-/// Logical pixel leading clearance separating the empty-input caret from focused placeholder text.
-pub(crate) const PLACEHOLDER_FOCUSED_CARET_CLEARANCE_PX: f32 = 3.5;
+/// Logical pixel leading clearance reserving the left caret slot inside `NodeKind::Input` content bounds so placeholder and typed text stay stationary across focus changes without overlapping the start-of-input caret.
+pub const INPUT_LEADING_CARET_CLEARANCE_PX: f32 = 3.5;
 
 /// Power-of-two direct-mapped slot count for cross-frame retained `DrawCommand` subtree fragments.
 pub(crate) const PAINT_FRAGMENT_CACHE_SLOTS: usize = 512;

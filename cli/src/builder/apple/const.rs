@@ -213,3 +213,5 @@ pub(crate) const ERR_APPLE_NO_SIMULATOR: &str = "no available iOS/iPadOS Simulat
 pub(crate) const APPLE_WATCHOS_ICON_SIZE: u32 = 1024;
 /// Standard UUID string byte length (`8-4-4-4-12`).
 pub(crate) const APPLE_UUID_LEN: usize = 36;
+/// ASCII hyphen separator byte expected at canonical UUID dash offsets.
+pub(crate) const APPLE_UUID_BYTE_DASH: u8 = b'-';

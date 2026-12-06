@@ -2356,15 +2356,28 @@ impl App {
         );
         let mut text_style: TextStyle = node.get_style().get_text();
         let line_h: f32 = (text_style.get_font_size() * text_style.get_line_height()).max(1.0);
+        let clearance: f32 = if screen_content.get_width() > INPUT_LEADING_CARET_CLEARANCE_PX * 2.0
+        {
+            INPUT_LEADING_CARET_CLEARANCE_PX
+        } else {
+            0.0
+        };
+        let text_origin_x: f32 = screen_content.get_x() + clearance;
+        let text_avail_w: f32 = (screen_content.get_width() - clearance).max(0.0);
         let text_rect: Rect = if state.get_multiline() {
-            screen_content
+            Rect::new(
+                text_origin_x,
+                screen_content.get_y(),
+                text_avail_w,
+                screen_content.get_height(),
+            )
         } else {
             text_style.set_overflow(TextOverflow::Clip);
             let v_off: f32 = ((screen_content.get_height() - line_h) * 0.5).max(0.0);
             Rect::new(
-                screen_content.get_x(),
+                text_origin_x,
                 screen_content.get_y() + v_off,
-                screen_content.get_width(),
+                text_avail_w,
                 line_h,
             )
         };

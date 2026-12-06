@@ -6282,3 +6282,263 @@ fn game_engine3d_spatial_grid_lod1_and_template_prewarm_preserve_closeup_lod0_an
         "distant background trees/props beyond threshold must route to sculpted LOD1 batches"
     );
 }
+
+#[test]
+fn deferred_game_scene_zero_hitch_first_frame_and_sync_hydration() {
+    struct CountingTestScene {
+        tag: u32,
+        fixed_steps: Rc<Cell<u32>>,
+        updates: Rc<Cell<u32>>,
+        renders: Rc<Cell<u32>>,
+    }
+    impl GameScene for CountingTestScene {
+        fn fixed_update(&mut self, _dt: f32, _input: &InputState) {
+            self.fixed_steps.set(self.fixed_steps.get() + 1);
+        }
+        fn update(&mut self, _dt: f32, _input: &InputState) {
+            self.updates.set(self.updates.get() + 1);
+        }
+        fn render(&mut self, _alpha: f32, ctx: &mut GameRenderContext<'_>) {
+            self.renders.set(self.renders.get() + 1);
+            ctx.clear(Color::hex(0x102030));
+        }
+    }
+    let built_count: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let built_ref: Arc<AtomicUsize> = Arc::clone(&built_count);
+    let fixed_steps: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let updates: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let renders: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let fs_ref: Rc<Cell<u32>> = Rc::clone(&fixed_steps);
+    let up_ref: Rc<Cell<u32>> = Rc::clone(&updates);
+    let rn_ref: Rc<Cell<u32>> = Rc::clone(&renders);
+    let observed_states: Rc<RefCell<Vec<DeferredSceneState>>> = Rc::new(RefCell::new(Vec::new()));
+    let states_ref: Rc<RefCell<Vec<DeferredSceneState>>> = Rc::clone(&observed_states);
+    let cfg: DeferredSceneConfig = DeferredSceneConfig::new("Loading test arena...")
+        .with_entry_defer_frames(1)
+        .with_background_loading(false);
+    let mut deferred: DeferredGameScene<CountingTestScene, u32> = DeferredGameScene::new(
+        cfg,
+        move || -> u32 {
+            let _: usize = built_ref.fetch_add(1, Ordering::SeqCst);
+            42
+        },
+        move |payload: u32| -> CountingTestScene {
+            CountingTestScene {
+                tag: payload,
+                fixed_steps: fs_ref,
+                updates: up_ref,
+                renders: rn_ref,
+            }
+        },
+    )
+    .with_on_state_change(move |st: DeferredSceneState| {
+        states_ref.borrow_mut().push(st);
+    });
+    assert_eq!(deferred.state(), DeferredSceneState::Deferred);
+    assert!(!deferred.is_ready());
+    assert!(deferred.inner().is_none());
+    assert_eq!(built_count.load(Ordering::SeqCst), 0);
+    let input: InputState = InputState::new();
+    deferred.fixed_update(1.0 / 60.0, &input);
+    deferred.update(1.0 / 60.0, &input);
+    assert_eq!(built_count.load(Ordering::SeqCst), 0);
+    assert_eq!(fixed_steps.get(), 0);
+    assert_eq!(updates.get(), 0);
+    let mut frame0_dl: DisplayList = DisplayList::default();
+    let mut frame0_ctx: GameRenderContext<'_> =
+        GameRenderContext::new(Rect::new(0.0, 0.0, 640.0, 360.0), &mut frame0_dl);
+    deferred.render(0.0, &mut frame0_ctx);
+    assert_eq!(built_count.load(Ordering::SeqCst), 0);
+    assert_eq!(renders.get(), 0);
+    assert!(
+        !frame0_dl.get_commands().is_empty(),
+        "frame 0 deferred placeholder must emit visible backdrop and loading banner commands"
+    );
+    deferred.fixed_update(1.0 / 60.0, &input);
+    assert!(deferred.is_ready());
+    assert_eq!(deferred.state(), DeferredSceneState::Ready);
+    assert_eq!(built_count.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        deferred.inner().map(|s: &CountingTestScene| s.tag),
+        Some(42)
+    );
+    assert_eq!(fixed_steps.get(), 1);
+    deferred.update(1.0 / 60.0, &input);
+    assert_eq!(updates.get(), 1);
+    let mut frame1_dl: DisplayList = DisplayList::default();
+    let mut frame1_ctx: GameRenderContext<'_> =
+        GameRenderContext::new(Rect::new(0.0, 0.0, 640.0, 360.0), &mut frame1_dl);
+    deferred.render(0.5, &mut frame1_ctx);
+    assert_eq!(renders.get(), 1);
+    assert!(
+        observed_states
+            .borrow()
+            .contains(&DeferredSceneState::Deferred)
+    );
+    assert_eq!(
+        observed_states.borrow().last().copied(),
+        Some(DeferredSceneState::Ready)
+    );
+}
+
+#[test]
+fn deferred_game_scene_background_worker_fast_cache_and_custom_placeholder() {
+    struct PayloadScene {
+        value: usize,
+    }
+    impl GameScene for PayloadScene {
+        fn fixed_update(&mut self, _dt: f32, _input: &InputState) {
+            self.value = self.value.saturating_add(1);
+        }
+        fn render(&mut self, _alpha: f32, ctx: &mut GameRenderContext<'_>) {
+            ctx.clear(Color::hex(0x0F172A));
+        }
+    }
+    let bg_builds: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let bg_builds_ref: Arc<AtomicUsize> = Arc::clone(&bg_builds);
+    let custom_draws: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let custom_draws_ref: Rc<Cell<u32>> = Rc::clone(&custom_draws);
+    let bg_flag: Rc<Cell<bool>> = Rc::new(Cell::new(true));
+    let mut bg_scene: DeferredGameScene<PayloadScene, usize> = DeferredGameScene::new(
+        DeferredSceneConfig::new("Loading async scene...")
+            .with_entry_defer_frames(1)
+            .with_background_loading(true),
+        move || -> usize {
+            let _: usize = bg_builds_ref.fetch_add(1, Ordering::SeqCst);
+            77
+        },
+        |val: usize| -> PayloadScene { PayloadScene { value: val } },
+    )
+    .with_bg_enabled_flag(Rc::clone(&bg_flag))
+    .with_loading_renderer(
+        move |ctx: &mut GameRenderContext<'_>, _st: DeferredSceneState| {
+            custom_draws_ref.set(custom_draws_ref.get() + 1);
+            ctx.clear(Color::hex(0x111827));
+        },
+    );
+    let input: InputState = InputState::new();
+    let mut dl: DisplayList = DisplayList::default();
+    {
+        let mut rctx: GameRenderContext<'_> =
+            GameRenderContext::new(Rect::new(0.0, 0.0, 320.0, 180.0), &mut dl);
+        bg_scene.render(0.0, &mut rctx);
+    }
+    assert_eq!(custom_draws.get(), 1);
+    for _ in 0..200usize {
+        if bg_scene.is_ready() {
+            break;
+        }
+        bg_scene.fixed_update(1.0 / 60.0, &input);
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(bg_scene.is_ready());
+    assert_eq!(bg_builds.load(Ordering::SeqCst), 1);
+    assert!(
+        bg_scene
+            .inner()
+            .is_some_and(|s: &PayloadScene| s.value >= 77)
+    );
+    assert!(bg_scene.inner_mut().is_some());
+    let fast_builds: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let fast_builds_ref: Arc<AtomicUsize> = Arc::clone(&fast_builds);
+    let mut fast_scene: DeferredGameScene<PayloadScene, usize> = DeferredGameScene::new(
+        DeferredSceneConfig::new("Loading cached scene...")
+            .with_entry_defer_frames(1)
+            .with_background_loading(true),
+        move || -> usize {
+            let _: usize = fast_builds_ref.fetch_add(1, Ordering::SeqCst);
+            99
+        },
+        |val: usize| -> PayloadScene { PayloadScene { value: val } },
+    )
+    .with_fast_ready_check(|| -> bool { true });
+    let mut dl_fast: DisplayList = DisplayList::default();
+    {
+        let mut rctx: GameRenderContext<'_> =
+            GameRenderContext::new(Rect::new(0.0, 0.0, 320.0, 180.0), &mut dl_fast);
+        fast_scene.render(0.0, &mut rctx);
+    }
+    assert!(
+        !fast_scene.is_ready(),
+        "fast-cached scene must still honor frame 0 deferral to keep route transitions hitch-free"
+    );
+    fast_scene.fixed_update(1.0 / 60.0, &input);
+    assert!(fast_scene.is_ready());
+    assert_eq!(fast_builds.load(Ordering::SeqCst), 1);
+    let mut force_scene: DeferredGameScene<PayloadScene, PayloadScene> =
+        DeferredGameScene::from_scene_builder(
+            DeferredSceneConfig::default().with_entry_defer_frames(2),
+            || -> PayloadScene { PayloadScene { value: 5 } },
+        );
+    assert!(force_scene.hydrate_now());
+    assert!(force_scene.is_ready());
+    assert!(force_scene.hydrate_now());
+    assert_eq!(force_scene.inner().map(|s: &PayloadScene| s.value), Some(5));
+}
+
+#[test]
+fn game_engine_host_freeze_and_resume_clean_zero_hitch_reentry() {
+    struct StepCounterScene {
+        steps: Rc<Cell<u32>>,
+        saw_key_w: Rc<Cell<bool>>,
+    }
+    impl GameScene for StepCounterScene {
+        fn fixed_update(&mut self, _dt: f32, input: &InputState) {
+            self.steps.set(self.steps.get() + 1);
+            if input.is_key_down(KeyCode::Character('w')) {
+                self.saw_key_w.set(true);
+            }
+        }
+        fn render(&mut self, _alpha: f32, ctx: &mut GameRenderContext<'_>) {
+            ctx.clear(Color::hex(0x000000));
+        }
+    }
+    let steps: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let saw_w: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let host: GameEngineHost = GameEngineHost::new(
+        StepCounterScene {
+            steps: Rc::clone(&steps),
+            saw_key_w: Rc::clone(&saw_w),
+        },
+        1.0 / 60.0,
+    )
+    .with_resume_defer_frames(DEFAULT_DEFERRED_RESUME_FRAMES);
+    assert_eq!(host.step(1.0 / 60.0), 1);
+    assert_eq!(steps.get(), 1);
+    host.press_key(KeyCode::Character('w'));
+    host.freeze();
+    assert!(host.is_paused());
+    assert_eq!(host.step(1.0 / 60.0), 0);
+    assert_eq!(host.step_ns(16_666_667), 0);
+    assert_eq!(host.step_decoupled_ns(16_666_667).get_fixed_steps_run(), 0);
+    assert_eq!(steps.get(), 1);
+    host.resume_clean();
+    assert!(!host.is_paused());
+    assert_eq!(host.pending_resume_defer_frames(), 1);
+    assert_eq!(
+        host.step(1.0 / 60.0),
+        0,
+        "first frame after resume_clean must defer simulation so cached frame blits hitch-free"
+    );
+    assert_eq!(host.pending_resume_defer_frames(), 0);
+    assert_eq!(steps.get(), 1);
+    assert_eq!(host.step(1.0 / 60.0), 1);
+    assert_eq!(steps.get(), 2);
+    assert!(
+        !saw_w.get(),
+        "resume_clean must clear stale key states latched prior to route freeze"
+    );
+    let immediate_steps: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let immediate_host: GameEngineHost = GameEngineHost::new(
+        StepCounterScene {
+            steps: Rc::clone(&immediate_steps),
+            saw_key_w: Rc::new(Cell::new(false)),
+        },
+        1.0 / 60.0,
+    );
+    immediate_host.freeze();
+    immediate_host.resume_clean();
+    assert_eq!(immediate_host.pending_resume_defer_frames(), 0);
+    assert_eq!(immediate_host.step(1.0 / 60.0), 1);
+    assert_eq!(immediate_steps.get(), 1);
+}

@@ -231,6 +231,8 @@ pub struct CityEcosystemState3D {
     pub(crate) wind_sway_props: Vec<WindSwayProp3D>,
     /// Knockable street furniture and crushable urban flora reacting dynamically to vehicle collisions.
     pub(crate) interactive_props: Vec<InteractiveProp3D>,
+    /// Pre-indexed `(position, is_cherry_blossom)` tree canopy anchors for O(trees) leaf-flutter emission with zero object-list scanning.
+    pub(crate) tree_canopy_anchors: Vec<(Vec3, bool)>,
     /// Dynamic shimmering river surface ribbon object indices.
     pub(crate) river_water_objects: Vec<usize>,
     /// Populated object count summary for deterministic verification and telemetry.

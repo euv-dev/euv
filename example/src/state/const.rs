@@ -263,3 +263,9 @@ pub(crate) const SOFTWARE_3D_MAX_PIXELS: u64 = 921_600;
 pub(crate) const SOFTWARE_3D_MAX_DRAW_DISTANCE: f32 = 240.0;
 /// Maximum reflection bounce depth applied locally during CPU software 3D fallback.
 pub(crate) const SOFTWARE_3D_MAX_REFLECTION_BOUNCES: u8 = 1;
+/// Loading banner title shown on Frame 0 while deferring `/game` 2D arcade arena hydration.
+pub(crate) const HUD_2D_LOADING_TITLE: &str = "Loading 2D Arcade Arena...";
+/// Loading banner title shown on Frame 0 while deferring `/water` liquid studio hydration.
+pub(crate) const HUD_WATER_LOADING_TITLE: &str = "Loading SI PBF Liquid Studio...";
+/// Loading banner title shown on Frame 0 while deferring `/blender` PBR studio hydration.
+pub(crate) const HUD_BLENDER_LOADING_TITLE: &str = "Loading Blender PBR Studio...";
