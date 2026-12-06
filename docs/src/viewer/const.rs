@@ -14,6 +14,10 @@ pub const DOCS_FLAG_GENERATE: &str = "--generate";
 pub const DOCS_FLAG_INTERACTIVE: &str = "--interactive";
 /// Virtual route sentinel dispatched by the mobile bottom-nav Catalog button to toggle the catalog drawer.
 pub const DOCS_BNAV_CATALOG_ROUTE: &str = "/__euv_docs_catalog__";
+/// Dedicated route displaying the complete multi-project documentation directory without a sidebar.
+pub const DOCS_DIRECTORY_ROUTE: &str = "/directory";
+/// Accessibility label for the topbar full-directory navigation button.
+pub const BTN_DIRECTORY_A11Y: &str = "Open full documentation directory";
 /// Localized bottom navigation Home tab label (English).
 pub const DOCS_BNAV_HOME_EN: &str = "Home";
 /// Localized bottom navigation Home tab label (Chinese).
@@ -62,6 +66,42 @@ pub(crate) const DOCS_SEARCH_BTN_ZH: &str = "搜索";
 pub(crate) const DOCS_SEARCH_BTN_JA: &str = "検索";
 pub(crate) const DOCS_SEARCH_BTN_KO: &str = "검색";
 pub(crate) const DOCS_SEARCH_SHORTCUT_HINT: &str = "⌘K";
+pub(crate) const DOCS_DIR_BTN_EN: &str = "Directory";
+pub(crate) const DOCS_DIR_BTN_ZH: &str = "目录";
+pub(crate) const DOCS_DIR_BTN_JA: &str = "目次";
+pub(crate) const DOCS_DIR_BTN_KO: &str = "목차";
+pub(crate) const DOCS_DIR_TITLE_EN: &str = "Full Documentation Directory";
+pub(crate) const DOCS_DIR_TITLE_ZH: &str = "完整文档目录";
+pub(crate) const DOCS_DIR_TITLE_JA: &str = "全ドキュメント目次";
+pub(crate) const DOCS_DIR_TITLE_KO: &str = "전체 문서 목차";
+pub(crate) const DOCS_DIR_SUBTITLE_EN: &str =
+    "Browse every project and document section across this documentation hub.";
+pub(crate) const DOCS_DIR_SUBTITLE_ZH: &str =
+    "浏览本站所有项目与完整文档目录结构，点击任意条目直达对应页面。";
+pub(crate) const DOCS_DIR_SUBTITLE_JA: &str =
+    "このドキュメントハブ内のすべてのプロジェクトとページ目次を一覧表示します。";
+pub(crate) const DOCS_DIR_SUBTITLE_KO: &str =
+    "이 문서 허브의 모든 프로젝트와 전체 페이지 목차를 한눈에 탐색하세요.";
+pub(crate) const DOCS_DIR_SEARCH_EN: &str = "Filter projects or pages...";
+pub(crate) const DOCS_DIR_SEARCH_ZH: &str = "筛选项目或文档标题...";
+pub(crate) const DOCS_DIR_SEARCH_JA: &str = "プロジェクトやページを絞り込む...";
+pub(crate) const DOCS_DIR_SEARCH_KO: &str = "프로젝트 또는 페이지 필터...";
+pub(crate) const DOCS_DIR_PROJECTS_EN: &str = "Projects";
+pub(crate) const DOCS_DIR_PROJECTS_ZH: &str = "个项目";
+pub(crate) const DOCS_DIR_PROJECTS_JA: &str = "プロジェクト";
+pub(crate) const DOCS_DIR_PROJECTS_KO: &str = "프로젝트";
+pub(crate) const DOCS_DIR_PAGES_EN: &str = "Pages";
+pub(crate) const DOCS_DIR_PAGES_ZH: &str = "篇文档";
+pub(crate) const DOCS_DIR_PAGES_JA: &str = "ページ";
+pub(crate) const DOCS_DIR_PAGES_KO: &str = "페이지";
+pub(crate) const DOCS_DIR_STANDALONE_EN: &str = "General Pages";
+pub(crate) const DOCS_DIR_STANDALONE_ZH: &str = "通用页面";
+pub(crate) const DOCS_DIR_STANDALONE_JA: &str = "一般ページ";
+pub(crate) const DOCS_DIR_STANDALONE_KO: &str = "일반 페이지";
+pub(crate) const DOCS_DIR_EMPTY_EN: &str = "No matching projects or pages.";
+pub(crate) const DOCS_DIR_EMPTY_ZH: &str = "未找到匹配的项目或文档。";
+pub(crate) const DOCS_DIR_EMPTY_JA: &str = "一致するプロジェクトやページはありません。";
+pub(crate) const DOCS_DIR_EMPTY_KO: &str = "일치하는 프로젝트나 페이지가 없습니다.";
 pub(crate) const DOCS_LOCK_TITLE_EN: &str = "Protected Document";
 pub(crate) const DOCS_LOCK_TITLE_ZH: &str = "受保护的文档";
 pub(crate) const DOCS_LOCK_DESC_EN: &str =

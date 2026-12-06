@@ -12,12 +12,12 @@ impl Length {
     ///
     /// # Returns
     ///
-    /// - `Option<f32>` - Resolved pixel size, or `None` for `Auto` and `Fraction`.
+    /// - `Option<f32>` - Resolved pixel size, or `None` for `Auto`, `FitContent`, and `Fraction`.
     #[must_use]
     #[inline(always)]
     pub fn resolve(&self, parent_extent: f32, viewport: Size) -> Option<f32> {
         match *self {
-            Self::Auto | Self::Fraction(_) => None,
+            Self::Auto | Self::FitContent | Self::Fraction(_) => None,
             Self::Px(px) => Some(px),
             Self::Percent(pct) => Some(parent_extent * (pct * 0.01)),
             Self::ViewportWidth(vw) => Some(viewport.get_width() * (vw * 0.01)),

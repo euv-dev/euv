@@ -55,7 +55,7 @@ Set `EuvSelectProps.invalid` to `true` to mark the Select root with `data-invali
 
 ## Align Item With Trigger
 
-`align_item_with_trigger` controls whether the selected option is centered over the trigger when the panel opens. It defaults to `true` with `theme-shadcn` and `false` with other themes. Set it to `false` to keep the panel edge-aligned below the trigger; if the aligned panel would cross the viewport gutter, it falls back to the edge-aligned position.
+`align_item_with_trigger` controls whether the selected option is centered over the trigger when the panel opens. It defaults to `true` with `DesignScheme::Shadcn` and `false` with other themes. Set it to `false` to keep the panel edge-aligned below the trigger; if the aligned panel would cross the viewport gutter, it falls back to the edge-aligned position.
 
 ## Scrollable Options
 

@@ -247,7 +247,7 @@ fn page_level_dynamic_update_swaps_active_page_and_injects_new_runtime_routes() 
 #[test]
 fn atomic_bundle_validates_checksums_versions_and_rejects_partial_commits() {
     reset_reactive_runtime();
-    let hub: DynamicUpdateHub = DynamicUpdateHub::new();
+    let hub: DynamicUpdateHub = DynamicUpdateHub::default();
     let mut comp_v1: DynamicComponentUpdate = DynamicComponentUpdate::new(
         "header_cta".to_string(),
         1,
@@ -1630,7 +1630,7 @@ fn hub_apply_prepared_release_handles_wasm_and_disk_cache_cold_start_with_previo
 
     let cand1: PreparedReleaseCandidate =
         prepare_verified_release_from_blobs(&client_cfg, &m1_json, &blobs_v1).unwrap();
-    let hub: DynamicUpdateHub = DynamicUpdateHub::new();
+    let hub: DynamicUpdateHub = DynamicUpdateHub::default();
     let applied_v1: usize = hub.apply_prepared_release(&cand1).unwrap();
     assert_eq!(applied_v1, 2);
     assert_eq!(hub.component_version("promo_banner"), 1);
@@ -1643,7 +1643,7 @@ fn hub_apply_prepared_release_handles_wasm_and_disk_cache_cold_start_with_previo
     persist_active_manifest(&cache_dir, &m1).unwrap();
     persist_active_manifest(&cache_dir, &m2).unwrap();
 
-    let cold_hub: DynamicUpdateHub = DynamicUpdateHub::new();
+    let cold_hub: DynamicUpdateHub = DynamicUpdateHub::default();
     let restored_v2: PreparedReleaseCandidate = cold_hub
         .restore_cached_hot_updates(&client_cfg)
         .unwrap()
@@ -1663,7 +1663,7 @@ fn hub_apply_prepared_release_handles_wasm_and_disk_cache_cold_start_with_previo
         b"{corrupt",
     )
     .unwrap();
-    let fallback_hub: DynamicUpdateHub = DynamicUpdateHub::new();
+    let fallback_hub: DynamicUpdateHub = DynamicUpdateHub::default();
     let restored_v1: PreparedReleaseCandidate = fallback_hub
         .restore_cached_hot_updates(&client_cfg)
         .unwrap()

@@ -720,7 +720,7 @@ impl PlatformBackend for IosPlatform {
             .map(IosWindowRecord::get_metal_layer)
             .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
         if layer_ptr == 0 {
-            return Ok(GpuPresentReceipt::unsupported());
+            return Ok(GpuPresentReceipt::default());
         }
         ios_sync_metal_layer_metrics(
             layer_ptr,
@@ -735,7 +735,7 @@ impl PlatformBackend for IosPlatform {
             } else {
                 let mut drv: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
                 if drv.get_device_handle() == 0 || drv.get_pipeline_handle() == 0 {
-                    return Ok(GpuPresentReceipt::unsupported());
+                    return Ok(GpuPresentReceipt::default());
                 }
                 drv.attach_metal_layer(layer_ptr);
                 let created: Arc<Mutex<NativeGpuDriver>> = Arc::new(Mutex::new(drv));

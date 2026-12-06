@@ -822,6 +822,8 @@ impl Default for PlayerVehiclePhysics3D {
             camera_shake: 0.0,
             wheel_spin_rad: 0.0,
             front_steer_rad: 0.0,
+            water_fold_t: 0.0,
+            on_water: false,
         }
     }
 }
@@ -1627,6 +1629,7 @@ impl Default for World3D {
             gpu_pass_scratch: World3dGpuPassScratch::default(),
             pbr_pass_scratch: World3dPbrPassScratch::default(),
             city_ecosystem: CityEcosystemState3D::default(),
+            static_collider_grid: Arc::new(StaticColliderGrid3D::default()),
         }
     }
 }
@@ -2122,12 +2125,61 @@ impl World3D {
             let Some(chain) = mesh_library.get(obj.get_mesh_id()) else {
                 continue;
             };
-            let Some(mesh) = chain.get_levels().first() else {
+            let levels: &[Mesh3D] = chain.get_levels().as_slice();
+            let Some(lod0) = levels.first() else {
                 continue;
             };
-            let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
             let model_m: Mat4 = obj.get_transform().to_mat4();
             let mat: PbrMaterial = obj.get_material();
+            if dynamic_filter && lod0.get_indices().len() > 96 {
+                let bounds: AxisAlignedBox3D = lod0.get_bounds();
+                let bmin: Vec3 = bounds.get_min();
+                let bmax: Vec3 = bounds.get_max();
+                let corners: [Vec3; 8] = [
+                    model_m.mul_point3(Vec3::new(bmin.get_x(), bmin.get_y(), bmin.get_z())),
+                    model_m.mul_point3(Vec3::new(bmax.get_x(), bmin.get_y(), bmin.get_z())),
+                    model_m.mul_point3(Vec3::new(bmax.get_x(), bmax.get_y(), bmin.get_z())),
+                    model_m.mul_point3(Vec3::new(bmin.get_x(), bmax.get_y(), bmin.get_z())),
+                    model_m.mul_point3(Vec3::new(bmin.get_x(), bmin.get_y(), bmax.get_z())),
+                    model_m.mul_point3(Vec3::new(bmax.get_x(), bmin.get_y(), bmax.get_z())),
+                    model_m.mul_point3(Vec3::new(bmax.get_x(), bmax.get_y(), bmax.get_z())),
+                    model_m.mul_point3(Vec3::new(bmin.get_x(), bmax.get_y(), bmax.get_z())),
+                ];
+                let box_tris: [[usize; 3]; 12] = [
+                    [0, 2, 1],
+                    [0, 3, 2],
+                    [4, 5, 6],
+                    [4, 6, 7],
+                    [0, 1, 5],
+                    [0, 5, 4],
+                    [2, 3, 7],
+                    [2, 7, 6],
+                    [0, 4, 7],
+                    [0, 7, 3],
+                    [1, 2, 6],
+                    [1, 6, 5],
+                ];
+                for tri in box_tris.iter() {
+                    out_tris.push(BvhTriangle::from_points_with_slot(
+                        corners[tri[0]],
+                        corners[tri[1]],
+                        corners[tri[2]],
+                        mat,
+                        0,
+                    ));
+                }
+                continue;
+            }
+            let mesh: &Mesh3D = if lod0.get_indices().len() > 256
+                && let Some(lod1) = levels.get(1)
+                && lod1.get_indices().len() > 16
+                && lod1.get_indices().len() < lod0.get_indices().len()
+            {
+                lod1
+            } else {
+                lod0
+            };
+            let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
             for (tri_idx, tri) in mesh.get_indices().iter().enumerate() {
                 let (i0, i1, i2): (usize, usize, usize) =
                     (tri[0] as usize, tri[1] as usize, tri[2] as usize);
@@ -2160,6 +2212,7 @@ impl World3D {
                 &mut static_tris,
             );
             self.set_bvh(Bvh3D::build(static_tris));
+            self.rebuild_static_collider_grid();
             self.set_bvh_dirty(false);
             let next_static: u64 = self.get_static_bvh_rebuilds().saturating_add(1);
             self.set_static_bvh_rebuilds(next_static);
@@ -2205,6 +2258,113 @@ impl World3D {
         self.sync_dynamic_ray_instances();
     }
 
+    /// Rebuilds the flat CSR 2D spatial grid over static solid colliders and dynamic collider indices for O(1) narrow-phase collision queries.
+    fn rebuild_static_collider_grid(&mut self) {
+        let objects: &[SceneObject3D] = self.get_objects().as_slice();
+        let cell_size: f32 = 16.0;
+        let inv_cell: f32 = 1.0 / cell_size;
+        let mut min_cx: i32 = i32::MAX;
+        let mut max_cx: i32 = i32::MIN;
+        let mut min_cz: i32 = i32::MAX;
+        let mut max_cz: i32 = i32::MIN;
+        let mut static_entries: Vec<(u32, i32, i32, i32, i32)> = Vec::new();
+        let mut dynamic_objects: Vec<u32> = Vec::new();
+        for (idx, obj) in objects.iter().enumerate() {
+            if !(obj.get_solid_collider() || obj.get_ray_trace_caster()) {
+                continue;
+            }
+            if obj.get_is_dynamic() {
+                dynamic_objects.push(idx as u32);
+                continue;
+            }
+            let bounds: AxisAlignedBox3D = obj.get_world_bounds();
+            let col_min: i32 = (bounds.get_min().get_x() * inv_cell).floor() as i32;
+            let col_max: i32 = (bounds.get_max().get_x() * inv_cell).floor() as i32;
+            let row_min: i32 = (bounds.get_min().get_z() * inv_cell).floor() as i32;
+            let row_max: i32 = (bounds.get_max().get_z() * inv_cell).floor() as i32;
+            if (col_max - col_min) > 64 || (row_max - row_min) > 64 {
+                dynamic_objects.push(idx as u32);
+                continue;
+            }
+            min_cx = min_cx.min(col_min);
+            max_cx = max_cx.max(col_max);
+            min_cz = min_cz.min(row_min);
+            max_cz = max_cz.max(row_max);
+            static_entries.push((idx as u32, col_min, col_max, row_min, row_max));
+        }
+        let grid: StaticColliderGrid3D = if static_entries.is_empty() {
+            StaticColliderGrid3D {
+                cell_size,
+                min_cell_col: 0,
+                min_cell_row: 0,
+                cols: 0,
+                rows: 0,
+                cell_offsets: Vec::new(),
+                cell_objects: Vec::new(),
+                dynamic_objects,
+                object_count: objects.len(),
+            }
+        } else {
+            let cols: usize = ((max_cx - min_cx) as usize).saturating_add(1);
+            let rows: usize = ((max_cz - min_cz) as usize).saturating_add(1);
+            let total_cells: usize = cols.saturating_mul(rows);
+            let mut counts: Vec<u32> = vec![0; total_cells];
+            for &(_, col_min, col_max, row_min, row_max) in static_entries.iter() {
+                let mut cell_row: i32 = row_min;
+                while cell_row <= row_max {
+                    let row_off: usize = ((cell_row - min_cz) as usize).saturating_mul(cols);
+                    let mut cell_col: i32 = col_min;
+                    while cell_col <= col_max {
+                        let cell_idx: usize = row_off.saturating_add((cell_col - min_cx) as usize);
+                        counts[cell_idx] = counts[cell_idx].saturating_add(1);
+                        cell_col += 1;
+                    }
+                    cell_row += 1;
+                }
+            }
+            let mut cell_offsets: Vec<u32> = Vec::with_capacity(total_cells.saturating_add(1));
+            let mut sum: u32 = 0;
+            for &cell_count in counts.iter() {
+                cell_offsets.push(sum);
+                sum = sum.saturating_add(cell_count);
+            }
+            cell_offsets.push(sum);
+            let mut cursors: Vec<u32> = cell_offsets[..total_cells].to_vec();
+            let mut cell_objects: Vec<u32> = vec![0; sum as usize];
+            for &(obj_idx, col_min, col_max, row_min, row_max) in static_entries.iter() {
+                let mut cell_row: i32 = row_min;
+                while cell_row <= row_max {
+                    let row_off: usize = ((cell_row - min_cz) as usize).saturating_mul(cols);
+                    let mut cell_col: i32 = col_min;
+                    while cell_col <= col_max {
+                        let cell_idx: usize = row_off.saturating_add((cell_col - min_cx) as usize);
+                        let dst: usize = cursors[cell_idx] as usize;
+                        cursors[cell_idx] = cursors[cell_idx].saturating_add(1);
+                        cell_objects[dst] = obj_idx;
+                        cell_col += 1;
+                    }
+                    cell_row += 1;
+                }
+            }
+            StaticColliderGrid3D {
+                cell_size,
+                min_cell_col: min_cx,
+                min_cell_row: min_cz,
+                cols,
+                rows,
+                cell_offsets,
+                cell_objects,
+                dynamic_objects,
+                object_count: objects.len(),
+            }
+        };
+        let Self {
+            static_collider_grid,
+            ..
+        } = self;
+        *static_collider_grid = Arc::new(grid);
+    }
+
     /// Lazily constructs local-space BVH4/BVH8 trees for dynamic meshes and updates `dynamic_instances` from current object transforms with zero BVH rebuilds.
     ///
     /// # Arguments
@@ -2230,8 +2390,18 @@ impl World3D {
             let Some(chain) = mesh_library.get(mesh_id) else {
                 continue;
             };
-            let Some(mesh) = chain.get_levels().first() else {
+            let levels: &[Mesh3D] = chain.get_levels().as_slice();
+            let Some(lod0) = levels.first() else {
                 continue;
+            };
+            let mesh: &Mesh3D = if lod0.get_indices().len() > 256
+                && let Some(lod1) = levels.get(1)
+                && lod1.get_indices().len() > 16
+                && lod1.get_indices().len() < lod0.get_indices().len()
+            {
+                lod1
+            } else {
+                lod0
             };
             if mesh_local_bvhs[mesh_id].is_none() {
                 let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
@@ -3153,8 +3323,11 @@ impl World3D {
             }
         }
         self.set_hero_vehicle_style_raw(style);
-        let (spin_now, steer_now): (f32, f32) =
-            (self.player_wheel_spin_rad(), self.player_front_steer_rad());
+        let (spin_now, steer_now, fold_now): (f32, f32, f32) = (
+            self.player_wheel_spin_rad(),
+            self.player_front_steer_rad(),
+            self.player_water_fold_progress(),
+        );
         let layout: VehicleWheelLayout3D = Self::hero_wheel_layout(style);
         let _: bool = self.sync_vehicle_wheel_transforms(
             player_wheels,
@@ -3164,7 +3337,7 @@ impl World3D {
                 live_car_tr.get_scale().get_x().max(0.5),
             ),
             layout,
-            (spin_now, steer_now),
+            (spin_now, steer_now, fold_now),
             true,
         );
         self.set_dynamic_topology_dirty(true);
@@ -3253,6 +3426,40 @@ impl World3D {
         Self::with_open_world_city_template(|tpl: &OpenWorldCityTemplate3D| tpl.world.clone())
     }
 
+    /// Returns `true` when the process-wide Vice Boulevard open-world city template has already finished initializing in memory.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `create_open_world_city_with_gpu_cache` can install in O(1) with zero cold build stall.
+    #[must_use]
+    pub fn is_open_world_city_template_ready() -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            OPEN_WORLD_CITY_TEMPLATE.get().is_some()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            OPEN_WORLD_CITY_TEMPLATE_WASM.with(|slot: &RefCell<Option<OpenWorldCityTemplate3D>>| {
+                slot.try_borrow()
+                    .is_ok_and(|guard: Ref<'_, Option<OpenWorldCityTemplate3D>>| guard.is_some())
+            })
+        }
+    }
+
+    /// Pre-warms the process-wide Vice Boulevard open-world city template on a detached background OS thread so entering `/game3d` installs instantaneously with zero route-transition stutter.
+    pub fn prewarm_open_world_city_template_async() {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if OPEN_WORLD_CITY_TEMPLATE.get().is_some() {
+                return;
+            }
+            let _: JoinHandle<()> = spawn(|| {
+                let _: &OpenWorldCityTemplate3D =
+                    OPEN_WORLD_CITY_TEMPLATE.get_or_init(Self::build_open_world_city_template);
+            });
+        }
+    }
+
     /// Clones the cached Vice Boulevard open-world city together with its pre-baked static GPU vertex buffer in O(1) `Arc::clone`, avoiding main-thread vertex packing stutters on `/game3d` entry.
     ///
     /// # Returns
@@ -3294,13 +3501,14 @@ impl World3D {
         let ground_cz: f32 = (CITY_GROUND_Z_MIN + CITY_GROUND_Z_MAX) * 0.5;
         let asphalt_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0E131C), 0.08, 0.24, 0.62)
             .with_surface_detail(SurfaceDetailMode::RoadSurface);
-        let road_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::ground_plane(
-            CITY_GROUND_MESH_NAME,
-            ground_w,
-            ground_d,
-            24,
-            asphalt_mat,
-        )));
+        let road_mesh: usize =
+            world.register_mesh(MeshLodChain::from_mesh(build_carved_city_ground_mesh(
+                CITY_GROUND_MESH_NAME,
+                (CITY_GROUND_X_MIN, CITY_GROUND_X_MAX),
+                (CITY_GROUND_Z_MIN, CITY_GROUND_Z_MAX),
+                (ground_cx, ground_cz),
+                asphalt_mat,
+            )));
         let road_ground_idx: usize = world.spawn_object(
             CITY_GROUND_OBJ_NAME,
             road_mesh,
@@ -3538,9 +3746,12 @@ impl World3D {
                 wall_serial += 1;
             }
         }
-        let palm_mesh: usize = world.register_mesh(MeshLodChain::single_level(Mesh3D::palm_tree(
-            CITY_PALM_MESH_NAME,
-        )));
+        let mut palm_chain: MeshLodChain =
+            MeshLodChain::single_level(Mesh3D::palm_tree(CITY_PALM_MESH_NAME));
+        palm_chain
+            .get_mut_levels()
+            .push(Mesh3D::palm_tree_lod1(CITY_PALM_MESH_NAME));
+        let palm_mesh: usize = world.register_mesh(palm_chain);
         let palm_bark_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x4E392B), 0.88);
         let palm_z_positions: [f32; 6] = [-102.0, -74.0, -46.0, -18.0, 10.0, 38.0];
         for (palm_row, &palm_z) in palm_z_positions.iter().enumerate() {
@@ -3618,27 +3829,27 @@ impl World3D {
         let aventador_mat: PbrMaterial =
             Self::hero_vehicle_material(HeroVehicleStyle::AventadorV12);
         let shelby_mat: PbrMaterial = Self::hero_vehicle_material(HeroVehicleStyle::ShelbyCobra);
-        let aventador_mesh: usize = world.register_mesh(MeshLodChain::single_level(
+        let aventador_mesh: usize = world.register_mesh(MeshLodChain::with_mid_lod(
             build_lamborghini_chassis_mesh(CITY_MESH_AVENTADOR, aventador_mat),
         ));
-        let shelby_mesh: usize = world.register_mesh(MeshLodChain::single_level(
+        let shelby_mesh: usize = world.register_mesh(MeshLodChain::with_mid_lod(
             build_mustang_s650_chassis_mesh(CITY_MESH_SHELBY, shelby_mat),
         ));
         let npc_default_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x38BDF8), 0.84, 0.13, 0.76);
         let npc_sedan_mesh: usize =
-            world.register_mesh(MeshLodChain::single_level(build_npc_chassis_mesh(
+            world.register_mesh(MeshLodChain::with_mid_lod(build_npc_chassis_mesh(
                 SculptedVehicleKind::NpcSedan,
                 CITY_MESH_NPC_SEDAN,
                 npc_default_mat,
             )));
         let npc_coupe_mesh: usize =
-            world.register_mesh(MeshLodChain::single_level(build_npc_chassis_mesh(
+            world.register_mesh(MeshLodChain::with_mid_lod(build_npc_chassis_mesh(
                 SculptedVehicleKind::NpcCoupe,
                 CITY_MESH_NPC_COUPE,
                 npc_default_mat,
             )));
         let npc_suv_mesh: usize =
-            world.register_mesh(MeshLodChain::single_level(build_npc_chassis_mesh(
+            world.register_mesh(MeshLodChain::with_mid_lod(build_npc_chassis_mesh(
                 SculptedVehicleKind::NpcSuv,
                 CITY_MESH_NPC_SUV,
                 npc_default_mat,
@@ -3646,20 +3857,20 @@ impl World3D {
         let lambo_wheel_proto: Mesh3D = build_lamborghini_wheel_mesh(WHEEL_MESH_LAMBORGHINI);
         let lambo_wheel_mat: PbrMaterial = lambo_wheel_proto.get_material();
         let lambo_wheel_mesh: usize =
-            world.register_mesh(MeshLodChain::single_level(lambo_wheel_proto));
+            world.register_mesh(MeshLodChain::with_mid_lod(lambo_wheel_proto));
         let mustang_wheel_proto: Mesh3D = build_mustang_s650_wheel_mesh(WHEEL_MESH_MUSTANG);
         let mustang_wheel_mat: PbrMaterial = mustang_wheel_proto.get_material();
         let mustang_wheel_mesh: usize =
-            world.register_mesh(MeshLodChain::single_level(mustang_wheel_proto));
+            world.register_mesh(MeshLodChain::with_mid_lod(mustang_wheel_proto));
         let npc_sedan_wheel_proto: Mesh3D =
             build_npc_wheel_mesh(SculptedVehicleKind::NpcSedan, WHEEL_MESH_NPC_SEDAN);
         let npc_wheel_mat: PbrMaterial = npc_sedan_wheel_proto.get_material();
         let npc_sedan_wheel_mesh: usize =
-            world.register_mesh(MeshLodChain::single_level(npc_sedan_wheel_proto));
-        let npc_coupe_wheel_mesh: usize = world.register_mesh(MeshLodChain::single_level(
+            world.register_mesh(MeshLodChain::with_mid_lod(npc_sedan_wheel_proto));
+        let npc_coupe_wheel_mesh: usize = world.register_mesh(MeshLodChain::with_mid_lod(
             build_npc_wheel_mesh(SculptedVehicleKind::NpcCoupe, WHEEL_MESH_NPC_COUPE),
         ));
-        let npc_suv_wheel_mesh: usize = world.register_mesh(MeshLodChain::single_level(
+        let npc_suv_wheel_mesh: usize = world.register_mesh(MeshLodChain::with_mid_lod(
             build_npc_wheel_mesh(SculptedVehicleKind::NpcSuv, WHEEL_MESH_NPC_SUV),
         ));
         {
@@ -3705,7 +3916,7 @@ impl World3D {
             p_wheels,
             (Vec3::zero(), 0.0, 1.1),
             Self::hero_wheel_layout(HeroVehicleStyle::AventadorV12),
-            (0.0, 0.0),
+            (0.0, 0.0, 0.0),
             true,
         );
         let _: usize = world.add_point_light(PointLight3D::new(
@@ -3819,7 +4030,7 @@ impl World3D {
                 npc_wheels,
                 (t_pos, face_yaw, 1.04),
                 npc_wheel_layout(npc_kind),
-                (0.0, 0.0),
+                (0.0, 0.0, 0.0),
                 true,
             );
             let mut npc_entry: NpcVehicle3D =
@@ -3913,7 +4124,7 @@ impl World3D {
                 npc_wheels,
                 (o_pos, o_yaw, 1.04),
                 npc_wheel_layout(npc_kind),
-                (0.0, 0.0),
+                (0.0, 0.0, 0.0),
                 true,
             );
             let mut npc_entry: NpcVehicle3D =
@@ -4147,14 +4358,130 @@ impl World3D {
         }
     }
 
-    /// Synchronizes all 4 dynamic wheel `SceneObject3D` transforms for a vehicle, keeping every standalone real-meter tire planted cleanly on the ground (`y = car_y + hub_y * car_scale`) at exact yaw-rotated chassis corners with zero wobble via `Quat::from_euler_yxz(car_yaw + steer, wheel_spin_rad, 0.0)`.
+    /// Samples the drivable ground elevation at `(world_east, world_north)`, applying carved river bathymetry only when the city river ecosystem is active.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `f32` - World east coordinate in meters.
+    /// - `f32` - World north coordinate in meters.
+    /// - `f32` - Current vehicle elevation in meters.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Ground elevation in meters (`0.0` in flat worlds without a carved river).
+    #[must_use]
+    fn sample_ground_elevation(&self, world_east: f32, world_north: f32, current_elev: f32) -> f32 {
+        if self
+            .get_city_ecosystem()
+            .get_river_water_objects()
+            .is_empty()
+        {
+            0.0
+        } else {
+            city_vehicle_ground_height(world_east, world_north, current_elev)
+        }
+    }
+
+    /// Evaluates 4-wheel terrain contact height, slope pitch, and slope roll for a vehicle at `(pos_east, pos_north, current_elev)` oriented by `yaw_rad`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `(f32, f32, f32)` - `(world_east, world_north, current_elev)` in meters.
+    /// - `f32` - Vehicle heading yaw in radians.
+    /// - `VehicleWheelLayout3D` - Four-corner wheel center layout.
+    /// - `f32` - Uniform vehicle scale factor.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32, f32)` - `(mean_ground_elev, terrain_pitch_rad, terrain_roll_rad)`.
+    #[must_use]
+    fn sample_vehicle_terrain_pose(
+        &self,
+        pos: (f32, f32, f32),
+        yaw_rad: f32,
+        layout: VehicleWheelLayout3D,
+        scale: f32,
+    ) -> (f32, f32, f32) {
+        if self
+            .get_city_ecosystem()
+            .get_river_water_objects()
+            .is_empty()
+        {
+            return (0.0, 0.0, 0.0);
+        }
+        let (pos_east, pos_north, cur_elev): (f32, f32, f32) = pos;
+        let right_east: f32 = yaw_rad.cos();
+        let right_north: f32 = -yaw_rad.sin();
+        let back_east: f32 = yaw_rad.sin();
+        let back_north: f32 = yaw_rad.cos();
+        let front_left_pos: Vec3 = layout.get_front_left();
+        let front_right_pos: Vec3 = layout.get_front_right();
+        let rear_left_pos: Vec3 = layout.get_rear_left();
+        let rear_right_pos: Vec3 = layout.get_rear_right();
+        let front_left_elev: f32 = city_vehicle_ground_height(
+            pos_east
+                + (right_east * front_left_pos.get_x() + back_east * front_left_pos.get_z())
+                    * scale,
+            pos_north
+                + (right_north * front_left_pos.get_x() + back_north * front_left_pos.get_z())
+                    * scale,
+            cur_elev,
+        );
+        let front_right_elev: f32 = city_vehicle_ground_height(
+            pos_east
+                + (right_east * front_right_pos.get_x() + back_east * front_right_pos.get_z())
+                    * scale,
+            pos_north
+                + (right_north * front_right_pos.get_x() + back_north * front_right_pos.get_z())
+                    * scale,
+            cur_elev,
+        );
+        let rear_left_elev: f32 = city_vehicle_ground_height(
+            pos_east
+                + (right_east * rear_left_pos.get_x() + back_east * rear_left_pos.get_z()) * scale,
+            pos_north
+                + (right_north * rear_left_pos.get_x() + back_north * rear_left_pos.get_z())
+                    * scale,
+            cur_elev,
+        );
+        let rear_right_elev: f32 = city_vehicle_ground_height(
+            pos_east
+                + (right_east * rear_right_pos.get_x() + back_east * rear_right_pos.get_z())
+                    * scale,
+            pos_north
+                + (right_north * rear_right_pos.get_x() + back_north * rear_right_pos.get_z())
+                    * scale,
+            cur_elev,
+        );
+        let ground_elev: f32 =
+            (front_left_elev + front_right_elev + rear_left_elev + rear_right_elev) * 0.25;
+        let wheelbase: f32 =
+            ((rear_left_pos.get_z() - front_left_pos.get_z()).abs() * scale).max(1.8);
+        let track_width: f32 =
+            ((front_right_pos.get_x() - front_left_pos.get_x()).abs() * scale).max(1.2);
+        let front_elev: f32 = (front_left_elev + front_right_elev) * 0.5;
+        let rear_elev: f32 = (rear_left_elev + rear_right_elev) * 0.5;
+        let left_elev: f32 = (front_left_elev + rear_left_elev) * 0.5;
+        let right_elev: f32 = (front_right_elev + rear_right_elev) * 0.5;
+        let terrain_pitch: f32 = ((front_elev - rear_elev) / wheelbase)
+            .atan()
+            .clamp(-0.48, 0.48);
+        let terrain_roll: f32 = ((right_elev - left_elev) / track_width)
+            .atan()
+            .clamp(-0.42, 0.42);
+        (ground_elev, terrain_pitch, terrain_roll)
+    }
+
+    /// Synchronizes all 4 dynamic wheel `SceneObject3D` transforms for a vehicle, keeping every standalone real-meter tire planted cleanly on the ground at exact yaw-rotated chassis corners with zero wobble via `Quat::from_euler_yxz(car_yaw + steer, wheel_spin_rad, 0.0)`.
     ///
     /// # Arguments
     ///
     /// - `[Option<usize>; 4]` - Wheel object indices `[FL, FR, RL, RR]`.
     /// - `(Vec3, f32, f32)` - Vehicle `(position, yaw_rad, uniform_scale)`.
     /// - `VehicleWheelLayout3D` - Unscaled local sculpted wheel hub layout.
-    /// - `(f32, f32)` - Wheel `(rolling_spin_rad, front_steer_rad)` angles in radians.
+    /// - `(f32, f32, f32)` - Wheel `(rolling_spin_rad, front_steer_rad, water_fold_progress)` kinematics.
     /// - `bool` - Whether to bump `teleport_epoch` for discontinuous snap updates.
     ///
     /// # Returns
@@ -4165,13 +4492,26 @@ impl World3D {
         wheel_slots: [Option<usize>; 4],
         car_pose: (Vec3, f32, f32),
         layout: VehicleWheelLayout3D,
-        wheel_angles: (f32, f32),
+        wheel_kinematics: (f32, f32, f32),
         bump_teleport: bool,
     ) -> bool {
         let (car_pos, car_yaw, car_scale): (Vec3, f32, f32) = car_pose;
-        let (wheel_spin_rad, front_steer_rad): (f32, f32) = wheel_angles;
-        let right: Vec3 = Vec3::new(car_yaw.cos(), 0.0, -car_yaw.sin());
-        let rear: Vec3 = Vec3::new(car_yaw.sin(), 0.0, car_yaw.cos());
+        let (wheel_spin_rad, front_steer_rad, water_fold_progress): (f32, f32, f32) =
+            wheel_kinematics;
+        let fold_clamped: f32 = water_fold_progress.clamp(0.0, 1.0);
+        let fold_eased: f32 = fold_clamped * fold_clamped * (3.0 - 2.0 * fold_clamped);
+        let (ground_elev, terrain_pitch, terrain_roll): (f32, f32, f32) = self
+            .sample_vehicle_terrain_pose(
+                (car_pos.get_x(), car_pos.get_z(), car_pos.get_y()),
+                car_yaw,
+                layout,
+                car_scale,
+            );
+        let support_elev: f32 = ground_elev + (car_pos.get_y() - ground_elev) * fold_eased;
+        let pitch_eff: f32 = terrain_pitch * (1.0 - fold_eased);
+        let roll_eff: f32 = terrain_roll * (1.0 - fold_eased);
+        let base_rot: Quat = Quat::from_euler_yxz(car_yaw, pitch_eff, roll_eff);
+        let anchor_pos: Vec3 = Vec3::new(car_pos.get_x(), support_elev, car_pos.get_z());
         let corners: [Vec3; 4] = [
             layout.get_front_left(),
             layout.get_front_right(),
@@ -4179,18 +4519,38 @@ impl World3D {
             layout.get_rear_right(),
         ];
         let mut updated_any: bool = false;
-        for (w_idx, obj_opt) in wheel_slots.into_iter().enumerate() {
+        for (wheel_idx, obj_opt) in wheel_slots.into_iter().enumerate() {
             let Some(obj_idx) = obj_opt else {
                 continue;
             };
-            let is_front: bool = w_idx < 2;
-            let corner: Vec3 = corners[w_idx];
-            let world_pos: Vec3 = Vec3::new(car_pos.get_x(), car_pos.get_y(), car_pos.get_z())
-                .add(right.scale(corner.get_x() * car_scale))
-                .add(rear.scale(corner.get_z() * car_scale))
-                .add(Vec3::new(0.0, corner.get_y() * car_scale, 0.0));
-            let wheel_yaw: f32 = car_yaw + if is_front { front_steer_rad } else { 0.0 };
-            let wheel_rot: Quat = Quat::from_euler_yxz(wheel_yaw, wheel_spin_rad, 0.0);
+            let is_front: bool = wheel_idx < 2;
+            let side_sign: f32 = if wheel_idx % 2 == 0 { -1.0 } else { 1.0 };
+            let raw_corner: Vec3 = corners[wheel_idx];
+            let tucked_corner: Vec3 = Vec3::new(
+                raw_corner.get_x() - side_sign * 0.14 * fold_eased,
+                raw_corner.get_y() - 0.09 * fold_eased,
+                raw_corner.get_z(),
+            );
+            let world_pos: Vec3 =
+                anchor_pos.add(base_rot.rotate_vec3(tucked_corner.scale(car_scale)));
+            let steer_angle: f32 = if is_front {
+                front_steer_rad * (1.0 - fold_eased * 0.65)
+            } else {
+                0.0
+            };
+            let local_wheel_rot: Quat = if fold_eased <= 1.0e-4 {
+                Quat::from_euler_yxz(steer_angle, wheel_spin_rad, 0.0)
+            } else {
+                let steer_quat: Quat = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), steer_angle);
+                let fold_quat: Quat = Quat::from_axis_angle(
+                    Vec3::new(0.0, 0.0, 1.0),
+                    -side_sign * FRAC_PI_2 * fold_eased,
+                );
+                let spin_quat: Quat =
+                    Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), wheel_spin_rad);
+                steer_quat.mul_quat(fold_quat).mul_quat(spin_quat)
+            };
+            let wheel_rot: Quat = base_rot.mul_quat(local_wheel_rot);
             let wheel_tr: Transform3D =
                 Transform3D::from_trs(world_pos, wheel_rot, Vec3::splat(car_scale));
             let mesh_id_opt: Option<usize> = self
@@ -4234,6 +4594,91 @@ impl World3D {
     pub fn player_front_steer_rad(&self) -> f32 {
         let Self { player_physics, .. } = self;
         player_physics.get_front_steer_rad()
+    }
+
+    /// Returns the player vehicle's amphibious horizontal wheel fold progress in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - `0.0` on dry land, `1.0` when all four wheels are folded 90 degrees horizontally on water.
+    #[must_use]
+    pub fn player_water_fold_progress(&self) -> f32 {
+        let Self { player_physics, .. } = self;
+        player_physics.get_water_fold_t()
+    }
+
+    /// Returns whether the player vehicle is currently floating in amphibious hydroplane mode over river or ocean water.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when buoyantly supported by river or ocean water.
+    #[must_use]
+    pub fn player_on_water(&self) -> bool {
+        let Self { player_physics, .. } = self;
+        player_physics.get_on_water()
+    }
+
+    /// Returns the total number of registered knockable street props and crushable flora patches in the city ecosystem.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Total interactive prop count.
+    #[must_use]
+    pub fn interactive_prop_count(&self) -> usize {
+        self.get_city_ecosystem().get_interactive_props().len()
+    }
+
+    /// Returns the count of interactive props currently knocked over or actively crushed under vehicles.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Count of disturbed interactive props.
+    #[must_use]
+    pub fn disturbed_interactive_prop_count(&self) -> usize {
+        self.get_city_ecosystem()
+            .get_interactive_props()
+            .iter()
+            .filter(|prop: &&InteractiveProp3D| {
+                prop.get_knocked() || prop.get_crush_amount() > 0.15
+            })
+            .count()
+    }
+
+    /// Returns the live world-space `(position, velocity)` of traffic vehicle `slot_idx` when valid.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `usize` - Index inside `traffic_vehicles`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(Vec3, Vec3)>` - Vehicle position and linear velocity in meters per second.
+    #[must_use]
+    pub(crate) fn traffic_vehicle_kinematics(&self, slot_idx: usize) -> Option<(Vec3, Vec3)> {
+        let Self {
+            traffic_vehicles, ..
+        } = self;
+        let npc: &NpcVehicle3D = traffic_vehicles.get(slot_idx)?;
+        let obj: &SceneObject3D = self.get_objects().get(npc.get_object_index())?;
+        Some((obj.get_transform().get_position(), npc.get_vel()))
+    }
+
+    /// Applies subtle tactile momentum drag and camera shake feedback when the player vehicle knocks over a street prop.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world.
+    /// - `f32` - Velocity retention multiplier in `(0.0, 1.0]`.
+    /// - `f32` - Minimum camera shake amplitude in `[0.0, 1.0]`.
+    pub(crate) fn apply_player_prop_impact_feedback(&mut self, speed_scale: f32, shake_amp: f32) {
+        let Self { player_physics, .. } = self;
+        let scaled_vel: Vec3 = player_physics.get_vel().scale(speed_scale.clamp(0.85, 1.0));
+        player_physics.set_vel(scaled_vel);
+        let next_shake: f32 = player_physics
+            .get_camera_shake()
+            .max(shake_amp.clamp(0.0, 0.5));
+        player_physics.set_camera_shake(next_shake);
     }
 
     /// Returns the four dynamic wheel `SceneObject3D` indices `[FL, FR, RL, RR]` mounted on the player vehicle.
@@ -4439,7 +4884,7 @@ impl World3D {
             player_wheels,
             (Vec3::zero(), 0.0, 1.1),
             layout,
-            (0.0, 0.0),
+            (0.0, 0.0, 0.0),
             true,
         );
         self.get_mut_niagara().clear();
@@ -5372,6 +5817,137 @@ impl World3D {
         }
     }
 
+    /// Evaluates narrow-phase mesh/OBB collision against one candidate object index `idx`, updating `deepest` in place.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[SceneObject3D]` - World object slice.
+    /// - `&[MeshLodChain]` - Registered mesh library slice.
+    /// - `usize` - Candidate obstacle object index.
+    /// - `(OrientedBox3D, AxisAlignedBox3D)` - Query OBB and its world AABB.
+    /// - `&mut Option<MeshCollisionHit3D>` - Accumulator for the deepest penetration contact.
+    fn test_object_obb_collision(
+        objects: &[SceneObject3D],
+        mesh_lib: &[MeshLodChain],
+        idx: usize,
+        query: (OrientedBox3D, AxisAlignedBox3D),
+        deepest: &mut Option<MeshCollisionHit3D>,
+    ) {
+        let (candidate, query_bounds): (OrientedBox3D, AxisAlignedBox3D) = query;
+        let Some(obj) = objects.get(idx) else {
+            return;
+        };
+        if !(obj.get_solid_collider() || obj.get_ray_trace_caster()) {
+            return;
+        }
+        let obj_bounds: AxisAlignedBox3D = obj.get_world_bounds();
+        if !Self::boxes_overlap(query_bounds, obj_bounds) {
+            return;
+        }
+        let Some(chain) = mesh_lib.get(obj.get_mesh_id()) else {
+            return;
+        };
+        let levels: &[Mesh3D] = chain.get_levels().as_slice();
+        let Some(lod0) = levels.first() else {
+            return;
+        };
+        let mesh: &Mesh3D = if !obj.get_is_dynamic()
+            && lod0.get_indices().len() > 384
+            && let Some(lod1) = levels.get(1)
+            && lod1.get_indices().len() > 16
+            && lod1.get_indices().len() < lod0.get_indices().len()
+        {
+            lod1
+        } else {
+            lod0
+        };
+        let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
+        let indices: &[[u32; 3]] = mesh.get_indices().as_slice();
+        let obj_tr: Transform3D = obj.get_transform();
+        let model_mat: Mat4 = obj_tr.to_mat4();
+        let meshlets: &[Meshlet3D] = mesh.get_meshlets().as_slice();
+        let mut hit_this_obj: bool = false;
+        if meshlets.is_empty() {
+            for tri in indices.iter() {
+                let (idx_first, idx_second, idx_third): (usize, usize, usize) =
+                    (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                if idx_first < verts.len() && idx_second < verts.len() && idx_third < verts.len() {
+                    let world_first: Vec3 = model_mat.mul_point3(verts[idx_first].get_position());
+                    let world_second: Vec3 = model_mat.mul_point3(verts[idx_second].get_position());
+                    let world_third: Vec3 = model_mat.mul_point3(verts[idx_third].get_position());
+                    if let Some((normal, pen, contact)) =
+                        candidate.intersect_triangle_world(world_first, world_second, world_third)
+                    {
+                        hit_this_obj = true;
+                        let replace: bool = deepest
+                            .map(|delta_val: MeshCollisionHit3D| pen > delta_val.get_penetration())
+                            .unwrap_or(true);
+                        if replace {
+                            *deepest = Some(MeshCollisionHit3D::new(idx, normal, pen, contact));
+                        }
+                    }
+                }
+            }
+        } else {
+            for meshlet in meshlets.iter() {
+                let meshlet_bounds: AxisAlignedBox3D =
+                    model_mat.transform_bounds(meshlet.get_bounds());
+                if !Self::boxes_overlap(query_bounds, meshlet_bounds) {
+                    continue;
+                }
+                let start: usize = meshlet.get_first_tri() as usize;
+                let end: usize = start
+                    .saturating_add(meshlet.get_tri_count() as usize)
+                    .min(indices.len());
+                for tri in indices[start..end].iter() {
+                    let (idx_first, idx_second, idx_third): (usize, usize, usize) =
+                        (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                    if idx_first < verts.len()
+                        && idx_second < verts.len()
+                        && idx_third < verts.len()
+                    {
+                        let world_first: Vec3 =
+                            model_mat.mul_point3(verts[idx_first].get_position());
+                        let world_second: Vec3 =
+                            model_mat.mul_point3(verts[idx_second].get_position());
+                        let world_third: Vec3 =
+                            model_mat.mul_point3(verts[idx_third].get_position());
+                        if let Some((normal, pen, contact)) = candidate.intersect_triangle_world(
+                            world_first,
+                            world_second,
+                            world_third,
+                        ) {
+                            hit_this_obj = true;
+                            let replace: bool = deepest
+                                .map(|distance_val: MeshCollisionHit3D| {
+                                    pen > distance_val.get_penetration()
+                                })
+                                .unwrap_or(true);
+                            if replace {
+                                *deepest = Some(MeshCollisionHit3D::new(idx, normal, pen, contact));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !hit_this_obj
+            && mesh.get_is_closed()
+            && Self::point_in_bounds(candidate.get_center(), obj_bounds)
+            && let Some(inside_hit) =
+                Self::point_inside_closed_mesh_mtv(idx, candidate, verts, indices, model_mat)
+        {
+            let replace: bool = deepest
+                .map(|prev_hit: MeshCollisionHit3D| {
+                    inside_hit.get_penetration() > prev_hit.get_penetration()
+                })
+                .unwrap_or(true);
+            if replace {
+                *deepest = Some(inside_hit);
+            }
+        }
+    }
+
     /// Tests a world-space `OrientedBox3D` against every solid (`solid_collider || ray_trace_caster`) model's real mesh triangles and closed solid interiors (excluding `ignore_idx`), returning the deepest penetration hit.
     ///
     /// # Arguments
@@ -5389,104 +5965,144 @@ impl World3D {
         candidate: OrientedBox3D,
         ignore_idx: Option<usize>,
     ) -> Option<MeshCollisionHit3D> {
+        self.mesh_oriented_box_collision_filtered(candidate, ignore_idx, false)
+    }
+
+    /// Evaluates O(1) spatial-grid-accelerated `OrientedBox3D` collision against either all solid colliders or strictly static obstacles.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `OrientedBox3D` - Candidate oriented bounding box in world space.
+    /// - `Option<usize>` - Optional scene object index to exclude.
+    /// - `bool` - When `true`, skips all dynamic (`is_dynamic == true`) objects.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<MeshCollisionHit3D>` - Deepest real-mesh triangle or closed-volume collision contact, or `None` when clear.
+    #[must_use]
+    fn mesh_oriented_box_collision_filtered(
+        &self,
+        candidate: OrientedBox3D,
+        ignore_idx: Option<usize>,
+        static_only: bool,
+    ) -> Option<MeshCollisionHit3D> {
         let query_bounds: AxisAlignedBox3D = candidate.to_world_bounds();
         let mut deepest: Option<MeshCollisionHit3D> = None;
         let objects: &[SceneObject3D] = self.get_objects().as_slice();
         let mesh_lib: &[MeshLodChain] = self.get_mesh_library().as_slice();
-        for (idx, obj) in objects.iter().enumerate() {
-            if ignore_idx == Some(idx) || !(obj.get_solid_collider() || obj.get_ray_trace_caster())
-            {
-                continue;
-            }
-            let obj_bounds: AxisAlignedBox3D = obj.get_world_bounds();
-            if !Self::boxes_overlap(query_bounds, obj_bounds) {
-                continue;
-            }
-            let Some(mesh) = mesh_lib
-                .get(obj.get_mesh_id())
-                .and_then(|char_item: &MeshLodChain| char_item.get_levels().first())
-            else {
-                continue;
-            };
-            let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
-            let indices: &[[u32; 3]] = mesh.get_indices().as_slice();
-            let obj_tr: Transform3D = obj.get_transform();
-            let model_mat: Mat4 = obj_tr.to_mat4();
-            let meshlets: &[Meshlet3D] = mesh.get_meshlets().as_slice();
-            let mut hit_this_obj: bool = false;
-            if meshlets.is_empty() {
-                for tri in indices.iter() {
-                    let (i0, i1, i2): (usize, usize, usize) =
-                        (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                    if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
-                        let w0: Vec3 = model_mat.mul_point3(verts[i0].get_position());
-                        let w1: Vec3 = model_mat.mul_point3(verts[i1].get_position());
-                        let w2: Vec3 = model_mat.mul_point3(verts[i2].get_position());
-                        if let Some((normal, pen, contact)) =
-                            candidate.intersect_triangle_world(w0, w1, w2)
-                        {
-                            hit_this_obj = true;
-                            let replace: bool = deepest
-                                .map(|delta_val: MeshCollisionHit3D| {
-                                    pen > delta_val.get_penetration()
-                                })
-                                .unwrap_or(true);
-                            if replace {
-                                deepest = Some(MeshCollisionHit3D::new(idx, normal, pen, contact));
+        let Self {
+            static_collider_grid,
+            ..
+        } = self;
+        let grid: &StaticColliderGrid3D = static_collider_grid.as_ref();
+        if !self.get_bvh_dirty()
+            && grid.object_count == objects.len()
+            && grid.cols > 0
+            && grid.rows > 0
+        {
+            let inv_cell: f32 = 1.0 / grid.cell_size;
+            let raw_col_min: i32 = (query_bounds.get_min().get_x() * inv_cell).floor() as i32;
+            let raw_col_max: i32 = (query_bounds.get_max().get_x() * inv_cell).floor() as i32;
+            let raw_row_min: i32 = (query_bounds.get_min().get_z() * inv_cell).floor() as i32;
+            let raw_row_max: i32 = (query_bounds.get_max().get_z() * inv_cell).floor() as i32;
+            let max_col: i32 = grid.min_cell_col + (grid.cols as i32) - 1;
+            let max_row: i32 = grid.min_cell_row + (grid.rows as i32) - 1;
+            let col_start: i32 = raw_col_min.max(grid.min_cell_col);
+            let col_end: i32 = raw_col_max.min(max_col);
+            let row_start: i32 = raw_row_min.max(grid.min_cell_row);
+            let row_end: i32 = raw_row_max.min(max_row);
+            let mut visited: [u32; 64] = [u32::MAX; 64];
+            let mut vis_len: usize = 0;
+            let mut overflowed: bool = false;
+            if col_start <= col_end && row_start <= row_end {
+                let mut cell_row: i32 = row_start;
+                while cell_row <= row_end && !overflowed {
+                    let row_off: usize =
+                        ((cell_row - grid.min_cell_row) as usize).saturating_mul(grid.cols);
+                    let mut cell_col: i32 = col_start;
+                    while cell_col <= col_end && !overflowed {
+                        let cell_idx: usize =
+                            row_off.saturating_add((cell_col - grid.min_cell_col) as usize);
+                        let start: usize = grid.cell_offsets[cell_idx] as usize;
+                        let end: usize = grid.cell_offsets[cell_idx + 1] as usize;
+                        for &obj_id_raw in &grid.cell_objects[start..end] {
+                            let idx: usize = obj_id_raw as usize;
+                            if ignore_idx == Some(idx) {
+                                continue;
                             }
+                            if static_only
+                                && objects.get(idx).is_some_and(SceneObject3D::get_is_dynamic)
+                            {
+                                continue;
+                            }
+                            let mut seen: bool = false;
+                            let mut visit_idx: usize = 0;
+                            while visit_idx < vis_len {
+                                if visited[visit_idx] == obj_id_raw {
+                                    seen = true;
+                                    break;
+                                }
+                                visit_idx += 1;
+                            }
+                            if seen {
+                                continue;
+                            }
+                            if vis_len < visited.len() {
+                                visited[vis_len] = obj_id_raw;
+                                vis_len += 1;
+                            } else {
+                                overflowed = true;
+                                break;
+                            }
+                            Self::test_object_obb_collision(
+                                objects,
+                                mesh_lib,
+                                idx,
+                                (candidate, query_bounds),
+                                &mut deepest,
+                            );
                         }
+                        cell_col += 1;
                     }
+                    cell_row += 1;
                 }
-            } else {
-                for ml in meshlets.iter() {
-                    let ml_bounds: AxisAlignedBox3D = model_mat.transform_bounds(ml.get_bounds());
-                    if !Self::boxes_overlap(query_bounds, ml_bounds) {
+            }
+            if !overflowed {
+                for &dyn_id_raw in grid.dynamic_objects.iter() {
+                    let idx: usize = dyn_id_raw as usize;
+                    if ignore_idx == Some(idx) {
                         continue;
                     }
-                    let start: usize = ml.get_first_tri() as usize;
-                    let end: usize = start
-                        .saturating_add(ml.get_tri_count() as usize)
-                        .min(indices.len());
-                    for tri in indices[start..end].iter() {
-                        let (i0, i1, i2): (usize, usize, usize) =
-                            (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                        if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
-                            let w0: Vec3 = model_mat.mul_point3(verts[i0].get_position());
-                            let w1: Vec3 = model_mat.mul_point3(verts[i1].get_position());
-                            let w2: Vec3 = model_mat.mul_point3(verts[i2].get_position());
-                            if let Some((normal, pen, contact)) =
-                                candidate.intersect_triangle_world(w0, w1, w2)
-                            {
-                                hit_this_obj = true;
-                                let replace: bool = deepest
-                                    .map(|distance_val: MeshCollisionHit3D| {
-                                        pen > distance_val.get_penetration()
-                                    })
-                                    .unwrap_or(true);
-                                if replace {
-                                    deepest =
-                                        Some(MeshCollisionHit3D::new(idx, normal, pen, contact));
-                                }
-                            }
-                        }
+                    if static_only && objects.get(idx).is_some_and(SceneObject3D::get_is_dynamic) {
+                        continue;
                     }
+                    Self::test_object_obb_collision(
+                        objects,
+                        mesh_lib,
+                        idx,
+                        (candidate, query_bounds),
+                        &mut deepest,
+                    );
                 }
+                return deepest;
             }
-            if !hit_this_obj
-                && mesh.get_is_closed()
-                && Self::point_in_bounds(candidate.get_center(), obj_bounds)
-                && let Some(inside_hit) =
-                    Self::point_inside_closed_mesh_mtv(idx, candidate, verts, indices, model_mat)
-            {
-                let replace: bool = deepest
-                    .map(|prev_hit: MeshCollisionHit3D| {
-                        inside_hit.get_penetration() > prev_hit.get_penetration()
-                    })
-                    .unwrap_or(true);
-                if replace {
-                    deepest = Some(inside_hit);
-                }
+            deepest = None;
+        }
+        for idx in 0..objects.len() {
+            if ignore_idx == Some(idx) {
+                continue;
             }
+            if static_only && objects[idx].get_is_dynamic() {
+                continue;
+            }
+            Self::test_object_obb_collision(
+                objects,
+                mesh_lib,
+                idx,
+                (candidate, query_bounds),
+                &mut deepest,
+            );
         }
         deepest
     }
@@ -6030,101 +6646,7 @@ impl World3D {
         candidate: OrientedBox3D,
         ignore_idx: Option<usize>,
     ) -> Option<MeshCollisionHit3D> {
-        let query_bounds: AxisAlignedBox3D = candidate.to_world_bounds();
-        let mut deepest: Option<MeshCollisionHit3D> = None;
-        let objects: &[SceneObject3D] = self.get_objects().as_slice();
-        let mesh_lib: &[MeshLodChain] = self.get_mesh_library().as_slice();
-        for (idx, obj) in objects.iter().enumerate() {
-            let is_solid: bool = obj.get_solid_collider() || obj.get_ray_trace_caster();
-            if ignore_idx == Some(idx) || obj.get_is_dynamic() || !is_solid {
-                continue;
-            }
-            let obj_bounds: AxisAlignedBox3D = obj.get_world_bounds();
-            if !Self::boxes_overlap(query_bounds, obj_bounds) {
-                continue;
-            }
-            let Some(mesh) = mesh_lib
-                .get(obj.get_mesh_id())
-                .and_then(|chain_item: &MeshLodChain| chain_item.get_levels().first())
-            else {
-                continue;
-            };
-            let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
-            let indices: &[[u32; 3]] = mesh.get_indices().as_slice();
-            let model_mat: Mat4 = obj.get_transform().to_mat4();
-            let meshlets: &[Meshlet3D] = mesh.get_meshlets().as_slice();
-            let mut hit_this_obj: bool = false;
-            if meshlets.is_empty() {
-                for tri in indices.iter() {
-                    let (i0, i1, i2): (usize, usize, usize) =
-                        (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                    if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
-                        let w0: Vec3 = model_mat.mul_point3(verts[i0].get_position());
-                        let w1: Vec3 = model_mat.mul_point3(verts[i1].get_position());
-                        let w2: Vec3 = model_mat.mul_point3(verts[i2].get_position());
-                        if let Some((normal, pen, contact)) =
-                            candidate.intersect_triangle_world(w0, w1, w2)
-                        {
-                            hit_this_obj = true;
-                            let replace: bool = deepest
-                                .map(|prev: MeshCollisionHit3D| pen > prev.get_penetration())
-                                .unwrap_or(true);
-                            if replace {
-                                deepest = Some(MeshCollisionHit3D::new(idx, normal, pen, contact));
-                            }
-                        }
-                    }
-                }
-            } else {
-                for ml in meshlets.iter() {
-                    let ml_bounds: AxisAlignedBox3D = model_mat.transform_bounds(ml.get_bounds());
-                    if !Self::boxes_overlap(query_bounds, ml_bounds) {
-                        continue;
-                    }
-                    let start: usize = ml.get_first_tri() as usize;
-                    let end: usize = start
-                        .saturating_add(ml.get_tri_count() as usize)
-                        .min(indices.len());
-                    for tri in indices[start..end].iter() {
-                        let (i0, i1, i2): (usize, usize, usize) =
-                            (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                        if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
-                            let w0: Vec3 = model_mat.mul_point3(verts[i0].get_position());
-                            let w1: Vec3 = model_mat.mul_point3(verts[i1].get_position());
-                            let w2: Vec3 = model_mat.mul_point3(verts[i2].get_position());
-                            if let Some((normal, pen, contact)) =
-                                candidate.intersect_triangle_world(w0, w1, w2)
-                            {
-                                hit_this_obj = true;
-                                let replace: bool = deepest
-                                    .map(|prev: MeshCollisionHit3D| pen > prev.get_penetration())
-                                    .unwrap_or(true);
-                                if replace {
-                                    deepest =
-                                        Some(MeshCollisionHit3D::new(idx, normal, pen, contact));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if !hit_this_obj
-                && mesh.get_is_closed()
-                && Self::point_in_bounds(candidate.get_center(), obj_bounds)
-                && let Some(inside_hit) =
-                    Self::point_inside_closed_mesh_mtv(idx, candidate, verts, indices, model_mat)
-            {
-                let replace: bool = deepest
-                    .map(|prev: MeshCollisionHit3D| {
-                        inside_hit.get_penetration() > prev.get_penetration()
-                    })
-                    .unwrap_or(true);
-                if replace {
-                    deepest = Some(inside_hit);
-                }
-            }
-        }
-        deepest
+        self.mesh_oriented_box_collision_filtered(candidate, ignore_idx, true)
     }
 
     /// Iteratively pushes a penetrating vehicle horizontally out of static world obstacles along the minimum-translation-vector normal.
@@ -6617,7 +7139,7 @@ impl World3D {
         self.get_mut_niagara().emit_burst(burst, &cfg);
     }
 
-    /// Emits dual rear-wheel tire smoke puffs via `World3D::niagara` while powersliding.
+    /// Emits natural multi-puff billowing rear-wheel tire smoke clouds via `World3D::niagara` while powersliding (rendered as soft volumetric FBM billboards, zero ground triangles).
     ///
     /// # Arguments
     ///
@@ -6632,31 +7154,93 @@ impl World3D {
         car_right: Vec3,
         slip_abs: f32,
     ) {
-        if self.get_niagara().get_active_count() >= 48 {
+        if self.get_niagara().get_active_count() >= 220 {
             return;
         }
-        let intensity: f32 = ((slip_abs - 0.10) / 0.50).clamp(0.25, 1.0);
+        let intensity: f32 = ((slip_abs - 0.10) / 0.45).clamp(0.28, 1.0);
         let rear_center: Vec3 = car_origin
-            .sub(car_fwd.scale(1.85))
-            .add(Vec3::new(0.0, 0.22, 0.0));
-        for side in [-0.88_f32, 0.88_f32] {
+            .sub(car_fwd.scale(1.82))
+            .add(Vec3::new(0.0, 0.24, 0.0));
+        for side in [-0.90_f32, 0.90_f32] {
             let wheel_pos: Vec3 = rear_center.add(car_right.scale(side));
             let mut smoke_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
             smoke_cfg.set_origin(wheel_pos);
-            smoke_cfg.set_base_velocity(car_fwd.scale(-2.4).add(Vec3::new(
-                0.0,
-                0.85 + intensity * 0.5,
-                0.0,
-            )));
-            smoke_cfg.set_velocity_spread(1.25);
-            smoke_cfg.set_start_color(Color::rgba(226, 232, 240, 175));
-            smoke_cfg.set_end_color(Color::rgba(148, 163, 184, 30));
-            smoke_cfg.set_start_size_m(0.22 + intensity * 0.12);
-            smoke_cfg.set_end_size_m(0.52 + intensity * 0.18);
-            smoke_cfg.set_min_lifetime(0.35);
-            smoke_cfg.set_max_lifetime(0.75);
-            smoke_cfg.set_emissive_boost(0.35);
-            self.get_mut_niagara().emit_burst(1, &smoke_cfg);
+            smoke_cfg.set_base_velocity(
+                car_fwd
+                    .scale(-1.9 - intensity * 0.8)
+                    .add(car_right.scale(side * 0.65))
+                    .add(Vec3::new(0.0, 1.05 + intensity * 0.72, 0.0)),
+            );
+            smoke_cfg.set_velocity_spread(1.35);
+            smoke_cfg.set_start_color(Color::rgba(236, 240, 246, (125.0 + intensity * 55.0) as u8));
+            smoke_cfg.set_end_color(Color::rgba(184, 194, 208, 0));
+            smoke_cfg.set_start_size_m(0.32 + intensity * 0.16);
+            smoke_cfg.set_end_size_m(1.35 + intensity * 0.55);
+            smoke_cfg.set_min_lifetime(0.75);
+            smoke_cfg.set_max_lifetime(1.45);
+            smoke_cfg.set_drag(2.35);
+            smoke_cfg.set_turbulence(2.15);
+            smoke_cfg.set_emissive_boost(0.22);
+            self.get_mut_niagara().emit_burst(2, &smoke_cfg);
+        }
+    }
+
+    /// Emits natural foaming water-splash mist and spray clouds from the vehicle's wheels when driving through the carved river channel.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Player vehicle world position.
+    /// - `Vec3` - Unit forward heading vector.
+    /// - `Vec3` - Unit right lateral vector.
+    /// - `f32` - Vehicle horizontal speed in meters per second.
+    /// - `f32` - Local water surface elevation in meters.
+    fn emit_river_water_splash(
+        &mut self,
+        car_origin: Vec3,
+        car_fwd: Vec3,
+        car_right: Vec3,
+        speed_mps: f32,
+        water_surface_elev: f32,
+    ) {
+        if self.get_niagara().get_active_count() >= 240 || speed_mps < 1.2 {
+            return;
+        }
+        let intensity: f32 = ((speed_mps - 1.0) / 18.0).clamp(0.22, 1.0);
+        for axle_offset in [-1.55_f32, 1.55_f32] {
+            for side in [-0.96_f32, 0.96_f32] {
+                let wheel_pt: Vec3 = car_origin
+                    .add(car_fwd.scale(axle_offset))
+                    .add(car_right.scale(side));
+                let splash_pos: Vec3 = Vec3::new(
+                    wheel_pt.get_x(),
+                    water_surface_elev + 0.12,
+                    wheel_pt.get_z(),
+                );
+                let mut splash_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
+                splash_cfg.set_origin(splash_pos);
+                splash_cfg.set_base_velocity(
+                    car_right
+                        .scale(side * (2.2 + intensity * 2.8))
+                        .sub(car_fwd.scale(0.9 + intensity * 1.4))
+                        .add(Vec3::new(0.0, 2.2 + intensity * 2.4, 0.0)),
+                );
+                splash_cfg.set_velocity_spread(1.45);
+                splash_cfg.set_start_color(Color::rgba(
+                    232,
+                    246,
+                    255,
+                    (140.0 + intensity * 65.0) as u8,
+                ));
+                splash_cfg.set_end_color(Color::rgba(196, 224, 240, 0));
+                splash_cfg.set_start_size_m(0.24 + intensity * 0.16);
+                splash_cfg.set_end_size_m(0.95 + intensity * 0.45);
+                splash_cfg.set_min_lifetime(0.45);
+                splash_cfg.set_max_lifetime(0.92);
+                splash_cfg.set_drag(1.85);
+                splash_cfg.set_turbulence(1.9);
+                splash_cfg.set_emissive_boost(0.28);
+                self.get_mut_niagara().emit_burst(1, &splash_cfg);
+            }
         }
     }
 
@@ -7234,9 +7818,12 @@ impl World3D {
             traffic_vehicles, ..
         } = self;
         for (other_idx, other_obj) in objects.iter().enumerate() {
-            let other_solid: bool =
-                other_obj.get_solid_collider() || other_obj.get_ray_trace_caster();
-            if other_idx == npc_idx || !other_obj.get_is_dynamic() || !other_solid {
+            let is_player: bool = player_opt == Some(other_idx);
+            let is_traffic_npc: bool = !is_player
+                && traffic_vehicles
+                    .iter()
+                    .any(|npc_car: &NpcVehicle3D| npc_car.get_object_index() == other_idx);
+            if other_idx == npc_idx || (!is_player && !is_traffic_npc) {
                 continue;
             }
             let other_tr: Transform3D = other_obj.get_transform();
@@ -7255,7 +7842,6 @@ impl World3D {
             if lat_abs > 3.6 {
                 continue;
             }
-            let is_player: bool = player_opt == Some(other_idx);
             let other_vel: Vec3 = if is_player {
                 player_vel
             } else {
@@ -7686,10 +8272,55 @@ impl World3D {
                     let Self { player_physics, .. } = self;
                     *player_physics
                 };
+                let cur_ground_elev: f32 = self.sample_ground_elevation(
+                    cur_tr.get_position().get_x(),
+                    cur_tr.get_position().get_z(),
+                    cur_tr.get_position().get_y(),
+                );
+                let has_carved_river: bool = !self
+                    .get_city_ecosystem()
+                    .get_river_water_objects()
+                    .is_empty();
+                let water_pose_opt: Option<(f32, f32, f32)> = if has_carved_river {
+                    sample_water_surface_at(
+                        cur_tr.get_position().get_x(),
+                        cur_tr.get_position().get_z(),
+                        cur_tr.get_position().get_y(),
+                        self.get_world_time_secs(),
+                    )
+                } else {
+                    None
+                };
+                let (on_water_now, active_water_elev, water_wave_pitch, water_wave_roll): (
+                    bool,
+                    f32,
+                    f32,
+                    f32,
+                ) = if let Some((water_elev, wave_pitch, wave_roll)) = water_pose_opt
+                    && (water_elev + 0.06) > cur_ground_elev - 0.02
+                {
+                    (true, water_elev + 0.06, wave_pitch, wave_roll)
+                } else {
+                    (false, cur_ground_elev, 0.0, 0.0)
+                };
+                let was_on_water: bool = phys.get_on_water();
+                let water_fold_target: f32 = if on_water_now { 1.0 } else { 0.0 };
+                let water_fold_rate: f32 = 5.8 * sub_dt;
+                let water_fold_next: f32 = if water_fold_target > phys.get_water_fold_t() {
+                    (phys.get_water_fold_t() + water_fold_rate).min(1.0)
+                } else {
+                    (phys.get_water_fold_t() - water_fold_rate).max(0.0)
+                };
+                let support_ground_elev: f32 = if on_water_now {
+                    cur_ground_elev.max(active_water_elev)
+                } else {
+                    cur_ground_elev
+                };
+                let water_drag_ratio: f32 = if on_water_now { 0.65 } else { 0.0 };
                 let mut flat_tr: Transform3D = Transform3D::new(
                     Vec3::new(
                         cur_tr.get_position().get_x(),
-                        0.0,
+                        support_ground_elev,
                         cur_tr.get_position().get_z(),
                     ),
                     cur_tr.get_yaw_rad(),
@@ -7805,6 +8436,17 @@ impl World3D {
                     -drag
                 };
                 v_fwd += long_accel * sub_dt;
+                if water_drag_ratio > 0.01 {
+                    let hydro_cruise_cap: f32 = if boost_active { 34.0 } else { 24.0 };
+                    let water_cap: f32 = hydro_cruise_cap.max(VEHICLE_WATER_TOP_SPEED_MPS);
+                    if v_fwd.abs() > water_cap {
+                        v_fwd *=
+                            (-VEHICLE_WATER_DRAG_RATE * 1.15 * water_drag_ratio * sub_dt).exp();
+                    } else {
+                        v_fwd *=
+                            (-VEHICLE_WATER_DRAG_RATE * 0.16 * water_drag_ratio * sub_dt).exp();
+                    }
+                }
                 if eff_throttle.abs() <= 0.05 && v_fwd.abs() < 0.08 && v_lat.abs() < 0.08 {
                     v_fwd = 0.0;
                     v_lat = 0.0;
@@ -7846,7 +8488,9 @@ impl World3D {
                     backfire_timer = VEHICLE_BACKFIRE_DURATION_SECS;
                 }
                 let slip_before: f32 = v_lat.atan2(v_fwd.abs().max(1.0));
-                let lat_grip: f32 = if drift_active {
+                let lat_grip: f32 = if on_water_now {
+                    3.6
+                } else if drift_active {
                     let extra_scrub: f32 = ((slip_before.abs() - 0.66).max(0.0)) * 5.2;
                     VEHICLE_DRIFT_LAT_GRIP + extra_scrub
                 } else {
@@ -7854,12 +8498,15 @@ impl World3D {
                 };
                 v_lat *= (-lat_grip * sub_dt).exp();
                 let mut yaw_rate: f32 = phys.get_yaw_rate();
-                let steer_sign: f32 =
-                    if v_fwd < -0.35 || (v_fwd.abs() <= 0.35 && eff_throttle < -0.05) {
-                        -1.0
-                    } else {
-                        1.0
-                    };
+                let is_touch_steering: bool =
+                    v_stick.get_x().abs() > 0.05 && kb_steer.abs() <= 0.05;
+                let reversing_motion: bool =
+                    v_fwd < -0.35 || (v_fwd.abs() <= 0.35 && eff_throttle < -0.05);
+                let steer_sign: f32 = if reversing_motion && !is_touch_steering {
+                    -1.0
+                } else {
+                    1.0
+                };
                 let active_speed: f32 = (v_fwd * v_fwd + v_lat * v_lat).sqrt();
                 let base_auth: f32 = (0.90 + 0.10 * (active_speed / 8.0).min(1.0)).min(1.0);
                 let high_speed_calm: f32 = if drift_active {
@@ -7944,7 +8591,15 @@ impl World3D {
                 } else {
                     0.0
                 };
-                let target_pitch: f32 = if boost_active {
+                let target_pitch: f32 = if on_water_now {
+                    let plane_ratio: f32 = (post_vfwd / 24.0).clamp(-0.35, 1.0);
+                    plane_ratio * 0.045
+                        + if boost_active {
+                            0.025 * boost_spool
+                        } else {
+                            0.0
+                        }
+                } else if boost_active {
                     0.020 + 0.022 * boost_spool
                 } else if long_accel > 8.0 {
                     0.018
@@ -7981,8 +8636,15 @@ impl World3D {
                 let wheel_rad_world: f32 = Self::hero_wheel_layout(self.get_hero_vehicle_style())
                     .get_wheel_radius_m()
                     * flat_tr.get_scale().get_x().max(0.5);
-                let mut wheel_spin_rad: f32 =
-                    phys.get_wheel_spin_rad() - (post_vfwd / wheel_rad_world.max(0.1)) * sub_dt;
+                let hydro_impeller_boost: f32 = if on_water_now {
+                    let thrust_spin: f32 = eff_throttle.abs() * 14.0 + steer.abs() * 4.5 + 3.2;
+                    thrust_spin * sub_dt
+                } else {
+                    0.0
+                };
+                let mut wheel_spin_rad: f32 = phys.get_wheel_spin_rad()
+                    - (post_vfwd / wheel_rad_world.max(0.1)) * sub_dt
+                    - hydro_impeller_boost;
                 if wheel_spin_rad.abs() > 10_000.0 * PI {
                     wheel_spin_rad = wheel_spin_rad.rem_euclid(2.0 * PI);
                 }
@@ -7991,7 +8653,12 @@ impl World3D {
                 } else {
                     0.0
                 };
-                let target_front_steer: f32 = (-steer * VEHICLE_MAX_FRONT_STEER_RAD
+                let visual_wheel_steer: f32 = if reversing_motion && is_touch_steering {
+                    -steer
+                } else {
+                    steer
+                };
+                let target_front_steer: f32 = (-visual_wheel_steer * VEHICLE_MAX_FRONT_STEER_RAD
                     + drift_counter_steer)
                     .clamp(-VEHICLE_MAX_FRONT_STEER_RAD, VEHICLE_MAX_FRONT_STEER_RAD);
                 let steer_blend: f32 = 1.0 - (-VEHICLE_FRONT_STEER_RESP_RATE * sub_dt).exp();
@@ -8019,21 +8686,88 @@ impl World3D {
                 phys.set_camera_shake(cam_shake);
                 phys.set_wheel_spin_rad(wheel_spin_rad);
                 phys.set_front_steer_rad(front_steer_rad);
+                phys.set_water_fold_t(water_fold_next);
+                phys.set_on_water(on_water_now);
                 {
                     let Self { player_physics, .. } = self;
                     *player_physics = phys;
                 }
-                let lift_y: f32 = (body_roll.abs() * 0.55 + body_pitch.abs() * 0.95).min(0.06);
+                let hero_layout_pose: VehicleWheelLayout3D =
+                    Self::hero_wheel_layout(self.get_hero_vehicle_style());
+                let (raw_ground_elev, raw_terrain_pitch, raw_terrain_roll): (f32, f32, f32) = self
+                    .sample_vehicle_terrain_pose(
+                        (
+                            flat_tr.get_position().get_x(),
+                            flat_tr.get_position().get_z(),
+                            support_ground_elev,
+                        ),
+                        final_yaw,
+                        hero_layout_pose,
+                        flat_tr.get_scale().get_x().max(0.5),
+                    );
+                let post_water_opt: Option<(f32, f32, f32)> = if has_carved_river {
+                    sample_water_surface_at(
+                        flat_tr.get_position().get_x(),
+                        flat_tr.get_position().get_z(),
+                        support_ground_elev,
+                        self.get_world_time_secs(),
+                    )
+                } else {
+                    None
+                };
+                let (final_ground_elev, terrain_pitch, terrain_roll): (f32, f32, f32) = if let Some(
+                    (post_water_elev, post_wave_pitch, post_wave_roll),
+                ) =
+                    post_water_opt
+                    && (post_water_elev + 0.06) > raw_ground_elev - 0.02
+                {
+                    let buoyant_elev: f32 = raw_ground_elev.max(post_water_elev + 0.06);
+                    let local_wave_pitch: f32 =
+                        post_wave_pitch * final_yaw.cos() + post_wave_roll * final_yaw.sin();
+                    let local_wave_roll: f32 =
+                        post_wave_roll * final_yaw.cos() - post_wave_pitch * final_yaw.sin();
+                    let fold_weight: f32 = water_fold_next.clamp(0.0, 1.0);
+                    (
+                        buoyant_elev,
+                        raw_terrain_pitch * (1.0 - fold_weight)
+                            + (local_wave_pitch + water_wave_pitch * 0.25) * fold_weight,
+                        raw_terrain_roll * (1.0 - fold_weight)
+                            + (local_wave_roll + water_wave_roll * 0.25) * fold_weight,
+                    )
+                } else {
+                    (raw_ground_elev, raw_terrain_pitch, raw_terrain_roll)
+                };
+                if !was_on_water && on_water_now {
+                    self.emit_river_water_splash(
+                        Vec3::new(
+                            flat_tr.get_position().get_x(),
+                            final_ground_elev,
+                            flat_tr.get_position().get_z(),
+                        ),
+                        final_fwd,
+                        final_right,
+                        vel.length().max(9.5),
+                        RIVER_WATER_SURFACE_ELEV,
+                    );
+                }
+                flat_tr.set_position(Vec3::new(
+                    flat_tr.get_position().get_x(),
+                    final_ground_elev,
+                    flat_tr.get_position().get_z(),
+                ));
+                let lift_elev: f32 = (body_roll.abs() * 0.55 + body_pitch.abs() * 0.95).min(0.06);
+                let total_pitch: f32 = (body_pitch + terrain_pitch).clamp(-0.56, 0.56);
+                let total_roll: f32 = (body_roll + terrain_roll).clamp(-0.50, 0.50);
                 let mut visual_tr: Transform3D = Transform3D {
                     position: Vec3::new(
                         flat_tr.get_position().get_x(),
-                        lift_y,
+                        final_ground_elev + lift_elev,
                         flat_tr.get_position().get_z(),
                     ),
-                    rotation: Quat::from_euler_yxz(final_yaw, body_pitch, body_roll),
+                    rotation: Quat::from_euler_yxz(final_yaw, total_pitch, total_roll),
                     scale: flat_tr.get_scale(),
                 };
-                if (body_roll != 0.0 || body_pitch != 0.0)
+                if (total_roll != 0.0 || total_pitch != 0.0)
                     && self
                         .mesh_oriented_box_static_collision(
                             visual_tr.to_oriented_box(mesh_bounds),
@@ -8075,10 +8809,15 @@ impl World3D {
                     continue;
                 };
                 let local_bounds: AxisAlignedBox3D = self.local_bounds_for_mesh(mesh_id);
+                let npc_cur_ground_elev: f32 = self.sample_ground_elevation(
+                    cur_tr.get_position().get_x(),
+                    cur_tr.get_position().get_z(),
+                    cur_tr.get_position().get_y(),
+                );
                 let mut tr: Transform3D = Transform3D::new(
                     Vec3::new(
                         cur_tr.get_position().get_x(),
-                        0.0,
+                        npc_cur_ground_elev,
                         cur_tr.get_position().get_z(),
                     ),
                     cur_tr.get_yaw_rad(),
@@ -8407,7 +9146,30 @@ impl World3D {
                     } = self;
                     traffic_vehicles[slot_idx] = npc;
                 }
-                if npc_moved {
+                let (npc_ground_elev, npc_terrain_pitch, npc_terrain_roll): (f32, f32, f32) = self
+                    .sample_vehicle_terrain_pose(
+                        (
+                            tr.get_position().get_x(),
+                            tr.get_position().get_z(),
+                            npc_cur_ground_elev,
+                        ),
+                        npc_yaw_post,
+                        npc_layout,
+                        npc_scale_val,
+                    );
+                tr.set_position(Vec3::new(
+                    tr.get_position().get_x(),
+                    npc_ground_elev,
+                    tr.get_position().get_z(),
+                ));
+                if npc_terrain_pitch.abs() > 1.0e-4 || npc_terrain_roll.abs() > 1.0e-4 {
+                    tr.set_rotation(Quat::from_euler_yxz(
+                        npc_yaw_post,
+                        npc_terrain_pitch,
+                        npc_terrain_roll,
+                    ));
+                }
+                if npc_moved || (npc_ground_elev - cur_tr.get_position().get_y()).abs() > 1.0e-4 {
                     let world_b: AxisAlignedBox3D = tr.transform_bounds(local_bounds);
                     if let Some(obj) = self.get_mut_objects().get_mut(npc_idx) {
                         obj.set_transform(tr);
@@ -8423,7 +9185,7 @@ impl World3D {
                     npc_wheels,
                     (tr.get_position(), npc_yaw_post, npc_scale_val),
                     npc_layout,
-                    (npc_wheel_spin, npc_front_steer),
+                    (npc_wheel_spin, npc_front_steer, 0.0),
                     false,
                 ) && (npc_moved || npc_vfwd_post.abs() > 0.05 || yaw_rate.abs() > 0.02)
                 {
@@ -8520,6 +9282,10 @@ impl World3D {
                         tail_light.set_color(Vec3::new(1.0, 0.06, 0.18));
                         tail_light.set_intensity(3.85 * tod_tail_scale);
                         tail_light.set_radius(9.6);
+                    } else if phys.get_on_water() {
+                        tail_light.set_color(Vec3::new(0.10, 0.86, 1.0));
+                        tail_light.set_intensity(2.95 * tod_tail_scale);
+                        tail_light.set_radius(10.4);
                     } else {
                         tail_light.set_color(Vec3::new(1.0, 0.09, 0.27));
                         tail_light.set_intensity(1.85 * tod_tail_scale);
@@ -8527,7 +9293,9 @@ impl World3D {
                     }
                 }
                 if phys.get_drift_active()
+                    && !phys.get_on_water()
                     && phys.get_drift_slip_angle().abs() > 0.12
+                    && car_pos.get_y() >= RIVER_WATER_SURFACE_ELEV - 0.08
                     && (sim_tick & 1) == 0
                 {
                     self.emit_drift_smoke(
@@ -8535,6 +9303,18 @@ impl World3D {
                         car_fwd,
                         car_right,
                         phys.get_drift_slip_angle().abs(),
+                    );
+                }
+                if phys.get_on_water()
+                    && (phys.get_vel().length() > 0.8 || throttle.abs() > 0.1)
+                    && (sim_tick & 1) == 0
+                {
+                    self.emit_river_water_splash(
+                        car_pos,
+                        car_fwd,
+                        car_right,
+                        phys.get_vel().length().max(4.5),
+                        RIVER_WATER_SURFACE_ELEV,
                     );
                 }
             }
@@ -8545,9 +9325,15 @@ impl World3D {
                 player_wheels,
                 (car_pos, yaw, final_car_tr.get_scale().get_x().max(0.5)),
                 player_wheel_layout,
-                (phys.get_wheel_spin_rad(), phys.get_front_steer_rad()),
+                (
+                    phys.get_wheel_spin_rad(),
+                    phys.get_front_steer_rad(),
+                    phys.get_water_fold_t(),
+                ),
                 false,
-            ) && (player_moved_any || phys.get_front_steer_rad().abs() > 0.005)
+            ) && (player_moved_any
+                || phys.get_front_steer_rad().abs() > 0.005
+                || phys.get_on_water())
             {
                 any_dynamic_moved = true;
             }
@@ -8604,23 +9390,25 @@ impl World3D {
             let is_city_cam: bool = cam_mode_enum.is_city_camera();
             let is_interior_cam: bool =
                 matches!(cam_mode_enum, CameraMode3D::Hood | CameraMode3D::Cockpit);
+            let car_elev: f32 = car_pos.get_y();
+            let water_cam_floor: f32 = RIVER_WATER_SURFACE_ELEV + 1.15;
             let (mut desired_eye, look_target, desired_fov): (Vec3, Vec3, f32) = match cam_mode_enum
             {
                 CameraMode3D::Hood => {
                     let eye: Vec3 = Vec3::new(
                         car_pos.get_x() - yaw.sin() * 1.55,
-                        1.28,
+                        car_elev + 1.28,
                         car_pos.get_z() - yaw.cos() * 1.55,
                     );
                     let tgt: Vec3 = Vec3::new(
                         car_pos.get_x() - yaw.sin() * 24.0,
-                        1.15,
+                        car_elev + 1.15,
                         car_pos.get_z() - yaw.cos() * 24.0,
                     );
                     (eye, tgt, CAMERA_BASE_FOV_DEG + fov_boost * 1.15)
                 }
                 CameraMode3D::Cockpit => {
-                    let eye_h: f32 =
+                    let eye_height: f32 =
                         if self.get_hero_vehicle_style() == HeroVehicleStyle::ShelbyCobra {
                             1.28
                         } else {
@@ -8628,12 +9416,12 @@ impl World3D {
                         };
                     let eye: Vec3 = Vec3::new(
                         car_pos.get_x() - yaw.sin() * 0.25 - car_right.get_x() * 0.36,
-                        eye_h,
+                        car_elev + eye_height,
                         car_pos.get_z() - yaw.cos() * 0.25 - car_right.get_z() * 0.36,
                     );
                     let tgt: Vec3 = Vec3::new(
                         car_pos.get_x() - yaw.sin() * 28.0 - car_right.get_x() * 0.20,
-                        eye_h - 0.12,
+                        car_elev + eye_height - 0.12,
                         car_pos.get_z() - yaw.cos() * 28.0 - car_right.get_z() * 0.20,
                     );
                     (eye, tgt, CAMERA_BASE_FOV_DEG + 4.0 + fov_boost * 1.2)
@@ -8643,24 +9431,24 @@ impl World3D {
                     self.set_camera_orbit_rad(orbit);
                     let eye: Vec3 = Vec3::new(
                         car_pos.get_x() + orbit.sin() * 8.6,
-                        2.75 + (orbit * 1.3).sin() * 0.55,
+                        (car_elev + 2.75 + (orbit * 1.3).sin() * 0.55).max(water_cam_floor),
                         car_pos.get_z() + orbit.cos() * 8.6,
                     );
                     (
                         eye,
-                        Vec3::new(car_pos.get_x(), 1.15, car_pos.get_z()),
+                        Vec3::new(car_pos.get_x(), car_elev + 1.15, car_pos.get_z()),
                         CAMERA_BASE_FOV_DEG + fov_boost * 0.5,
                     )
                 }
                 CameraMode3D::Aerial => {
                     let eye: Vec3 = Vec3::new(
                         car_pos.get_x() + yaw.sin() * 16.5,
-                        22.0,
+                        car_elev + 22.0,
                         car_pos.get_z() + yaw.cos() * 16.5,
                     );
                     (
                         eye,
-                        Vec3::new(car_pos.get_x(), 1.2, car_pos.get_z()),
+                        Vec3::new(car_pos.get_x(), car_elev + 1.2, car_pos.get_z()),
                         CAMERA_BASE_FOV_DEG + fov_boost * 0.35,
                     )
                 }
@@ -8680,12 +9468,12 @@ impl World3D {
                     self.set_camera_orbit_rad(orbit);
                     let eye: Vec3 = Vec3::new(
                         car_pos.get_x() + orbit.sin() * 7.8,
-                        3.6 + (orbit * 1.5).sin() * 1.4,
+                        (car_elev + 3.6 + (orbit * 1.5).sin() * 1.4).max(water_cam_floor),
                         car_pos.get_z() + orbit.cos() * 13.5,
                     );
                     (
                         eye,
-                        Vec3::new(car_pos.get_x(), 1.8, car_pos.get_z() - 3.0),
+                        Vec3::new(car_pos.get_x(), car_elev + 1.8, car_pos.get_z() - 3.0),
                         CAMERA_BASE_FOV_DEG + fov_boost * 0.4,
                     )
                 }
@@ -8722,12 +9510,13 @@ impl World3D {
                     let chase_dist: f32 = 9.4 + chase_pullback + reverse_blend * 2.4;
                     let eye: Vec3 = Vec3::new(
                         car_pos.get_x() + yaw.sin() * chase_dist,
-                        4.05 + chase_pullback * 0.12 + reverse_blend * 0.55,
+                        (car_elev + 4.05 + chase_pullback * 0.12 + reverse_blend * 0.55)
+                            .max(water_cam_floor),
                         car_pos.get_z() + yaw.cos() * chase_dist,
                     );
                     let tgt: Vec3 = Vec3::new(
                         car_pos.get_x() - yaw.sin() * 16.0,
-                        2.25 - reverse_blend * 0.65,
+                        car_elev + 2.25 - reverse_blend * 0.65,
                         car_pos.get_z() - yaw.cos() * 16.0,
                     );
                     (eye, tgt, CAMERA_BASE_FOV_DEG + fov_boost)
@@ -8843,7 +9632,11 @@ impl World3D {
             self.get_mut_niagara().emit_burst(4, &rain_cfg);
         }
         if self.get_niagara().get_active_count() > 0 {
-            let _: usize = self.get_mut_niagara().update(dt, 0.0);
+            let niagara_floor_elev: f32 = car_opt
+                .and_then(|car_idx: usize| self.get_objects().get(car_idx))
+                .map(|obj: &SceneObject3D| obj.get_transform().get_position().get_y().min(0.0))
+                .unwrap_or(0.0);
+            let _: usize = self.get_mut_niagara().update(dt, niagara_floor_elev);
         }
         if !self.get_animation_mixer().get_layers().is_empty() {
             let anim_updates: usize = self.tick_animations(dt);
@@ -10364,7 +11157,7 @@ impl World3D {
             .max(1)
     }
 
-    /// Appends a smooth-shaded unit octahedron particle primitive (`8` triangles, `24` vertices) to `vertices`, returning its `(vertex_start, vertex_count)` range.
+    /// Appends a unit camera-facing billboard quad (`2` triangles = `6` vertices, local XY in `[-1, +1]^2`) to `vertices` for alpha-blended volumetric Niagara smoke, water spray, and glowing spark rendering.
     ///
     /// # Arguments
     ///
@@ -10372,32 +11165,88 @@ impl World3D {
     ///
     /// # Returns
     ///
-    /// - `(u32, u32)` - Starting vertex index and vertex count (`24`) for hardware-instanced Niagara particles.
-    fn append_unit_particle_octahedron(vertices: &mut Vec<GpuWorld3dVertex>) -> (u32, u32) {
+    /// - `(u32, u32)` - Starting vertex index and vertex count (`6`) for hardware-instanced Niagara billboard particles.
+    fn append_unit_particle_quad(vertices: &mut Vec<GpuWorld3dVertex>) -> (u32, u32) {
         let start_idx: u32 = vertices.len() as u32;
-        let top: [f32; 3] = [0.0, 1.0, 0.0];
-        let bot: [f32; 3] = [0.0, -1.0, 0.0];
-        let pos_x: [f32; 3] = [1.0, 0.0, 0.0];
-        let neg_x: [f32; 3] = [-1.0, 0.0, 0.0];
-        let pos_z: [f32; 3] = [0.0, 0.0, 1.0];
-        let neg_z: [f32; 3] = [0.0, 0.0, -1.0];
-        let faces: [[[f32; 3]; 3]; 8] = [
-            [top, pos_z, pos_x],
-            [top, pos_x, neg_z],
-            [top, neg_z, neg_x],
-            [top, neg_x, pos_z],
-            [bot, pos_x, pos_z],
-            [bot, neg_z, pos_x],
-            [bot, neg_x, neg_z],
-            [bot, pos_z, neg_x],
+        let corners: [[f32; 2]; 6] = [
+            [-1.0, -1.0],
+            [1.0, -1.0],
+            [1.0, 1.0],
+            [-1.0, -1.0],
+            [1.0, 1.0],
+            [-1.0, 1.0],
         ];
-        vertices.reserve(24);
-        for tri in faces.iter() {
-            for corner in tri.iter() {
+        vertices.reserve(6);
+        for &[corner_horiz, corner_vert] in corners.iter() {
+            vertices.push(GpuWorld3dVertex::new(
+                [corner_horiz, corner_vert, 0.0, 1.0],
+                [corner_horiz, corner_vert, 1.0, 0.0],
+                [1.0, 1.0, 1.0, 0.0],
+            ));
+        }
+        let vert_count: u32 = (vertices.len() as u32).saturating_sub(start_idx);
+        (start_idx, vert_count)
+    }
+
+    /// Packs one `Mesh3D` into non-indexed `GpuWorld3dVertex` triangles and returns its `(vertex_start, vertex_count)` range.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Mesh3D` - Source indexed 3D mesh.
+    /// - `&mut Vec<GpuWorld3dVertex>` - Destination GPU vertex buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `(u32, u32)` - `(vertex_start, vertex_count)` slice inside `vertices`.
+    fn append_mesh_to_gpu_vertices(
+        mesh: &Mesh3D,
+        vertices: &mut Vec<GpuWorld3dVertex>,
+    ) -> (u32, u32) {
+        let start_idx: u32 = vertices.len() as u32;
+        let mesh_verts: &[Vertex3D] = mesh.get_vertices().as_slice();
+        let tri_mats: &[u16] = mesh.get_tri_materials().as_slice();
+        let sub_mats: &[PbrMaterial] = mesh.get_sub_materials().as_slice();
+        vertices.reserve(mesh.get_indices().len() * 3);
+        for (tri_idx, &[idx_first, idx_second, idx_third]) in mesh.get_indices().iter().enumerate()
+        {
+            let (Some(vert_first), Some(vert_second), Some(vert_third)) = (
+                mesh_verts.get(idx_first as usize),
+                mesh_verts.get(idx_second as usize),
+                mesh_verts.get(idx_third as usize),
+            ) else {
+                continue;
+            };
+            let mat_slot: usize = tri_mats.get(tri_idx).copied().unwrap_or(0) as usize;
+            let color_submat: [f32; 4] = if mat_slot > 0
+                && let Some(sub_mat) = sub_mats.get(mat_slot - 1)
+            {
+                let base_color: Vec3 = sub_mat.get_base_color();
+                let emissive_color: Vec3 = sub_mat.get_emissive();
+                if emissive_color.length_sq() > 0.01 {
+                    [
+                        base_color.get_x() + emissive_color.get_x() * 1.4,
+                        base_color.get_y() + emissive_color.get_y() * 1.4,
+                        base_color.get_z() + emissive_color.get_z() * 1.4,
+                        2.0,
+                    ]
+                } else {
+                    [
+                        base_color.get_x(),
+                        base_color.get_y(),
+                        base_color.get_z(),
+                        1.0,
+                    ]
+                }
+            } else {
+                [1.0, 1.0, 1.0, 0.0]
+            };
+            for vert in [vert_first, vert_second, vert_third] {
+                let pos: Vec3 = vert.get_position();
+                let nrm: Vec3 = vert.get_normal();
                 vertices.push(GpuWorld3dVertex::new(
-                    [corner[0], corner[1], corner[2], 1.0],
-                    [corner[0], corner[1], corner[2], 0.0],
-                    [1.0, 1.0, 1.0, 0.0],
+                    [pos.get_x(), pos.get_y(), pos.get_z(), 1.0],
+                    [nrm.get_x(), nrm.get_y(), nrm.get_z(), 0.0],
+                    color_submat,
                 ));
             }
         }
@@ -10405,7 +11254,7 @@ impl World3D {
         (start_idx, vert_count)
     }
 
-    /// Flattens every registered `LOD0` prototype mesh in `mesh_library` plus one shared unit Niagara particle primitive into one resident GPU vertex buffer and per-mesh `(vertex_start, vertex_count)` table.
+    /// Flattens every registered `LOD0` prototype mesh in `mesh_library`, one shared unit Niagara particle primitive, and distant `LOD1` levels into one resident GPU vertex buffer and per-mesh `(vertex_start, vertex_count)` table.
     ///
     /// # Arguments
     ///
@@ -10421,59 +11270,38 @@ impl World3D {
         revision: u64,
     ) -> (Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) {
         let mut vertices: Vec<GpuWorld3dVertex> = Vec::new();
-        let mut ranges: Vec<(u32, u32)> = Vec::with_capacity(self.get_mesh_library().len() + 1);
+        let mesh_len: usize = self.get_mesh_library().len();
+        let mut ranges: Vec<(u32, u32)> = Vec::with_capacity(mesh_len + 1);
+        let mut lod1_ranges: Vec<(u32, u32)> = Vec::with_capacity(mesh_len);
         for chain in self.get_mesh_library() {
-            let start_idx: u32 = vertices.len() as u32;
-            if let Some(mesh) = chain.get_levels().first() {
-                let mesh_verts: &[Vertex3D] = mesh.get_vertices().as_slice();
-                let tri_mats: &[u16] = mesh.get_tri_materials().as_slice();
-                let sub_mats: &[PbrMaterial] = mesh.get_sub_materials().as_slice();
-                vertices.reserve(mesh.get_indices().len() * 3);
-                for (tri_idx, &[i0, i1, i2]) in mesh.get_indices().iter().enumerate() {
-                    let (Some(v0), Some(v1), Some(v2)) = (
-                        mesh_verts.get(i0 as usize),
-                        mesh_verts.get(i1 as usize),
-                        mesh_verts.get(i2 as usize),
-                    ) else {
-                        continue;
-                    };
-                    let mat_slot: usize = tri_mats.get(tri_idx).copied().unwrap_or(0) as usize;
-                    let color_submat: [f32; 4] = if mat_slot > 0
-                        && let Some(sub_mat) = sub_mats.get(mat_slot - 1)
-                    {
-                        let base_c: Vec3 = sub_mat.get_base_color();
-                        let em_c: Vec3 = sub_mat.get_emissive();
-                        if em_c.length_sq() > 0.01 {
-                            [
-                                base_c.get_x() + em_c.get_x() * 1.4,
-                                base_c.get_y() + em_c.get_y() * 1.4,
-                                base_c.get_z() + em_c.get_z() * 1.4,
-                                2.0,
-                            ]
-                        } else {
-                            [base_c.get_x(), base_c.get_y(), base_c.get_z(), 1.0]
-                        }
-                    } else {
-                        [1.0, 1.0, 1.0, 0.0]
-                    };
-                    for vert in [v0, v1, v2] {
-                        let pos: Vec3 = vert.get_position();
-                        let nrm: Vec3 = vert.get_normal();
-                        vertices.push(GpuWorld3dVertex::new(
-                            [pos.get_x(), pos.get_y(), pos.get_z(), 1.0],
-                            [nrm.get_x(), nrm.get_y(), nrm.get_z(), 0.0],
-                            color_submat,
-                        ));
-                    }
-                }
-            }
-            let vert_count: u32 = (vertices.len() as u32).saturating_sub(start_idx);
-            ranges.push((start_idx, vert_count));
+            let range: (u32, u32) = if let Some(mesh) = chain.get_levels().first() {
+                Self::append_mesh_to_gpu_vertices(mesh, &mut vertices)
+            } else {
+                (vertices.len() as u32, 0)
+            };
+            ranges.push(range);
         }
-        let particle_range: (u32, u32) = Self::append_unit_particle_octahedron(&mut vertices);
+        let particle_range: (u32, u32) = Self::append_unit_particle_quad(&mut vertices);
         ranges.push(particle_range);
+        for chain in self.get_mesh_library() {
+            let levels: &[Mesh3D] = chain.get_levels().as_slice();
+            let lod1_range: (u32, u32) = if let (Some(lod0), Some(lod1)) =
+                (levels.first(), levels.get(1))
+                && lod1.get_indices().len() > 16
+                && lod1.get_indices().len() < lod0.get_indices().len()
+            {
+                Self::append_mesh_to_gpu_vertices(lod1, &mut vertices)
+            } else {
+                (0, 0)
+            };
+            lod1_ranges.push(lod1_range);
+        }
         (
-            Arc::new(GpuWorld3dMeshBuffer { revision, vertices }),
+            Arc::new(GpuWorld3dMeshBuffer {
+                revision,
+                vertices,
+                lod1_ranges,
+            }),
             ranges,
         )
     }
@@ -10569,12 +11397,21 @@ impl World3D {
             scratch.dynamic_pose_transforms[obj_idx] = blended_tr;
         }
         let mesh_len: usize = mesh_ranges.len();
+        let lod1_ranges: &[(u32, u32)] = mesh_buffer.get_lod1_ranges().as_slice();
         if scratch.mesh_counts.len() < mesh_len {
             scratch.mesh_counts.resize(mesh_len, 0);
             scratch.mesh_cursors.resize(mesh_len, 0);
+            scratch.lod1_mesh_counts.resize(mesh_len, 0);
+            scratch.lod1_mesh_cursors.resize(mesh_len, 0);
+            scratch.alpha_mesh_counts.resize(mesh_len, 0);
+            scratch.alpha_mesh_cursors.resize(mesh_len, 0);
         }
         scratch.mesh_counts[..mesh_len].fill(0);
+        scratch.lod1_mesh_counts[..mesh_len].fill(0);
+        scratch.alpha_mesh_counts[..mesh_len].fill(0);
         scratch.visible_scratch.clear();
+        scratch.lod1_visible_scratch.clear();
+        scratch.alpha_visible_scratch.clear();
         let principled_mats: &[PrincipledMaterial3D] = self.get_principled_materials().as_slice();
         let mesh_lib: &[MeshLodChain] = self.get_mesh_library().as_slice();
         for (obj_idx, obj) in self.get_objects().iter().enumerate() {
@@ -10628,8 +11465,9 @@ impl World3D {
                     mat.get_emissive(),
                 )
             };
+            let surface_detail: SurfaceDetailMode = mat.get_surface_detail();
             let mut model_elems: [f32; 16] = tr.to_mat4().get_elements();
-            model_elems[15] = match mat.get_surface_detail() {
+            model_elems[15] = match surface_detail {
                 SurfaceDetailMode::None => 0.0,
                 SurfaceDetailMode::RoadSurface => 1.0,
                 SurfaceDetailMode::ArchitecturalFacade => 2.0,
@@ -10640,28 +11478,57 @@ impl World3D {
                 SurfaceDetailMode::VolumetricCloud => 7.0,
                 SurfaceDetailMode::RiverWater => 8.0,
             };
-            scratch.mesh_counts[mesh_id] = scratch.mesh_counts[mesh_id].saturating_add(1);
-            scratch.visible_scratch.push((
-                mesh_id as u32,
-                GpuWorld3dInstance::new(
-                    model_elems,
-                    [
-                        albedo.get_x(),
-                        albedo.get_y(),
-                        albedo.get_z(),
-                        metallic.clamp(0.0, 1.0),
-                    ],
-                    [
-                        emissive.get_x(),
-                        emissive.get_y(),
-                        emissive.get_z(),
-                        roughness.clamp(0.05, 1.0),
-                    ],
-                ),
-            ));
+            let inst_rec: GpuWorld3dInstance = GpuWorld3dInstance::new(
+                model_elems,
+                [
+                    albedo.get_x(),
+                    albedo.get_y(),
+                    albedo.get_z(),
+                    metallic.clamp(0.0, 1.0),
+                ],
+                [
+                    emissive.get_x(),
+                    emissive.get_y(),
+                    emissive.get_z(),
+                    roughness.clamp(0.05, 1.0),
+                ],
+            );
+            if matches!(
+                surface_detail,
+                SurfaceDetailMode::VolumetricCloud | SurfaceDetailMode::RiverWater
+            ) {
+                scratch.alpha_mesh_counts[mesh_id] =
+                    scratch.alpha_mesh_counts[mesh_id].saturating_add(1);
+                scratch
+                    .alpha_visible_scratch
+                    .push((mesh_id as u32, inst_rec));
+            } else {
+                let lod1_vert_count: u32 = lod1_ranges
+                    .get(mesh_id)
+                    .map(|&(_, vert_count): &(u32, u32)| vert_count)
+                    .unwrap_or(0);
+                let lod1_thresh: f32 = (radius * 26.0).max(82.0);
+                let use_lod1: bool = lod1_vert_count > 0 && dist_sq > lod1_thresh * lod1_thresh;
+                if use_lod1 {
+                    scratch.lod1_mesh_counts[mesh_id] =
+                        scratch.lod1_mesh_counts[mesh_id].saturating_add(1);
+                    scratch
+                        .lod1_visible_scratch
+                        .push((mesh_id as u32, inst_rec));
+                } else {
+                    scratch.mesh_counts[mesh_id] = scratch.mesh_counts[mesh_id].saturating_add(1);
+                    scratch.visible_scratch.push((mesh_id as u32, inst_rec));
+                }
+            }
         }
-        let total_instances: usize = scratch.visible_scratch.len();
+        let opaque_instances: usize = scratch
+            .visible_scratch
+            .len()
+            .saturating_add(scratch.lod1_visible_scratch.len());
+        let alpha_mesh_instances: usize = scratch.alpha_visible_scratch.len();
+        let total_mesh_instances: usize = opaque_instances.saturating_add(alpha_mesh_instances);
         out.draw_batches.clear();
+        out.alpha_draw_batches.clear();
         let mut cursor: u32 = 0;
         for (mesh_id, &(vertex_start, vertex_count)) in mesh_ranges.iter().enumerate() {
             let count: u32 = scratch.mesh_counts[mesh_id];
@@ -10677,12 +11544,54 @@ impl World3D {
             ));
             cursor = cursor.saturating_add(count);
         }
+        for (mesh_id, &(vertex_start, vertex_count)) in lod1_ranges.iter().enumerate() {
+            let count: u32 = scratch.lod1_mesh_counts[mesh_id];
+            scratch.lod1_mesh_cursors[mesh_id] = cursor;
+            if count == 0 || vertex_count == 0 {
+                continue;
+            }
+            out.draw_batches.push(GpuWorld3dMeshRange::new(
+                vertex_start,
+                vertex_count,
+                cursor,
+                count,
+            ));
+            cursor = cursor.saturating_add(count);
+        }
+        for (mesh_id, &(vertex_start, vertex_count)) in mesh_ranges.iter().enumerate() {
+            let count: u32 = scratch.alpha_mesh_counts[mesh_id];
+            scratch.alpha_mesh_cursors[mesh_id] = cursor;
+            if count == 0 {
+                continue;
+            }
+            out.alpha_draw_batches.push(GpuWorld3dMeshRange::new(
+                vertex_start,
+                vertex_count,
+                cursor,
+                count,
+            ));
+            cursor = cursor.saturating_add(count);
+        }
         out.instances
-            .resize(total_instances, GpuWorld3dInstance::default());
-        for &(mesh_id_u32, inst) in scratch.visible_scratch.iter() {
-            let mesh_id: usize = mesh_id_u32 as usize;
+            .resize(total_mesh_instances, GpuWorld3dInstance::default());
+        for &(mesh_id_raw, inst) in scratch.visible_scratch.iter() {
+            let mesh_id: usize = mesh_id_raw as usize;
             let dst_idx: usize = scratch.mesh_cursors[mesh_id] as usize;
             scratch.mesh_cursors[mesh_id] = scratch.mesh_cursors[mesh_id].saturating_add(1);
+            out.instances[dst_idx] = inst;
+        }
+        for &(mesh_id_raw, inst) in scratch.lod1_visible_scratch.iter() {
+            let mesh_id: usize = mesh_id_raw as usize;
+            let dst_idx: usize = scratch.lod1_mesh_cursors[mesh_id] as usize;
+            scratch.lod1_mesh_cursors[mesh_id] =
+                scratch.lod1_mesh_cursors[mesh_id].saturating_add(1);
+            out.instances[dst_idx] = inst;
+        }
+        for &(mesh_id_raw, inst) in scratch.alpha_visible_scratch.iter() {
+            let mesh_id: usize = mesh_id_raw as usize;
+            let dst_idx: usize = scratch.alpha_mesh_cursors[mesh_id] as usize;
+            scratch.alpha_mesh_cursors[mesh_id] =
+                scratch.alpha_mesh_cursors[mesh_id].saturating_add(1);
             out.instances[dst_idx] = inst;
         }
         let particle_mesh_idx: usize = mesh_lib.len();
@@ -10700,7 +11609,7 @@ impl World3D {
                 &mut out.instances,
             );
             if particle_inst_count > 0 {
-                out.draw_batches.push(GpuWorld3dMeshRange::new(
+                out.alpha_draw_batches.push(GpuWorld3dMeshRange::new(
                     particle_vert_start,
                     particle_vert_count,
                     particle_inst_start,

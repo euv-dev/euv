@@ -31,13 +31,13 @@ pub(crate) const APPLE_IOS_BUNDLE_NAME: &str = "EuvShowcase.app";
 /// Default iOS/iPadOS executable binary name inside the bundle.
 pub(crate) const APPLE_IOS_EXEC_NAME: &str = "EuvShowcase";
 /// Default iOS/iPadOS bundle identifier.
-pub(crate) const APPLE_IOS_BUNDLE_ID: &str = "vip.ltpp.euv.showcase";
+pub(crate) const APPLE_IOS_BUNDLE_ID: &str = "dev.euv.showcase";
 /// Default watchOS `.app` bundle directory name.
 pub(crate) const APPLE_WATCHOS_BUNDLE_NAME: &str = "EuvWatch.app";
 /// Default watchOS executable binary name inside the bundle.
 pub(crate) const APPLE_WATCHOS_EXEC_NAME: &str = "EuvWatch";
 /// Default watchOS bundle identifier.
-pub(crate) const APPLE_WATCHOS_BUNDLE_ID: &str = "vip.ltpp.euv.showcase.watchkitapp";
+pub(crate) const APPLE_WATCHOS_BUNDLE_ID: &str = "dev.euv.showcase.watchkitapp";
 /// Default output subdirectory under `dist/` for iOS/iPadOS builds.
 pub(crate) const APPLE_OUT_SUBDIR_IOS: &str = "ios";
 /// Default output subdirectory under `dist/` for watchOS builds.
@@ -213,3 +213,5 @@ pub(crate) const ERR_APPLE_NO_SIMULATOR: &str = "no available iOS/iPadOS Simulat
 pub(crate) const APPLE_WATCHOS_ICON_SIZE: u32 = 1024;
 /// Standard UUID string byte length (`8-4-4-4-12`).
 pub(crate) const APPLE_UUID_LEN: usize = 36;
+/// ASCII hyphen separator byte expected at canonical UUID dash offsets.
+pub(crate) const APPLE_UUID_BYTE_DASH: u8 = b'-';

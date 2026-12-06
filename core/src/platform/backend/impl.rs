@@ -225,19 +225,6 @@ impl GpuFrameSubmission {
     }
 }
 
-/// Constructors for `GpuPresentReceipt`.
-impl GpuPresentReceipt {
-    /// Returns an unsupported no-op receipt indicating the platform falls back to framebuffer presentation.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Receipt with `presented = false` and `device_lost = false`.
-    #[must_use]
-    pub fn unsupported() -> Self {
-        Self::default()
-    }
-}
-
 /// Zero-allocation frame payload reset helpers for `GpuPbrScenePass`.
 impl GpuPbrScenePass {
     /// Clears per-frame instance, batch, material, skinning, morph, local light, and mip-upload buffers while retaining heap capacity.

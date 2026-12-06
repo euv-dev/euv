@@ -626,12 +626,12 @@ impl EuvKanbanBoard {
                     FlexDirection::Row
                     Width(Length::Percent(100.0))
                     JustifyContent::SpaceBetween
-                    AlignItems::Stretch
+                    AlignItems::Center
                     Gap(SPACE_SM)
                 };
                 let col_lead_style: Style = style! {
                     FlexDirection::Row
-                    AlignItems::Stretch
+                    AlignItems::Center
                     Gap(SPACE_SM)
                     FlexGrow(1.0)
                     MinWidth(Length::Px(0.0))

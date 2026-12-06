@@ -2,58 +2,58 @@
 pub(crate) const FLUID_VP_DEFAULT_ASPECT: f32 = 16.0 / 9.0;
 /// Default minimum inline viewport height in logical pixels.
 pub(crate) const FLUID_VP_DEFAULT_MIN_HEIGHT: f32 = 340.0;
-/// Default crisp HiDPI framebuffer width in pixels on native targets across all fluid solvers.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const FLUID_VP_DEFAULT_W: u32 = 576;
-/// Default crisp HiDPI framebuffer height in pixels on native targets across all fluid solvers.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const FLUID_VP_DEFAULT_H: u32 = 324;
-/// Minimum dynamic auto-fitted framebuffer width in pixels on native targets.
-#[cfg(not(target_arch = "wasm32"))]
+/// Default crisp HiDPI framebuffer width in pixels on release targets across Native and WASM.
+#[cfg(not(debug_assertions))]
+pub(crate) const FLUID_VP_DEFAULT_W: u32 = 1280;
+/// Default crisp HiDPI framebuffer height in pixels on release targets across Native and WASM.
+#[cfg(not(debug_assertions))]
+pub(crate) const FLUID_VP_DEFAULT_H: u32 = 720;
+/// Minimum dynamic auto-fitted framebuffer width in pixels on release targets across Native and WASM.
+#[cfg(not(debug_assertions))]
+pub(crate) const FLUID_VP_MIN_W: u32 = 640;
+/// Minimum dynamic auto-fitted framebuffer height in pixels on release targets across Native and WASM.
+#[cfg(not(debug_assertions))]
+pub(crate) const FLUID_VP_MIN_H: u32 = 360;
+/// Maximum dynamic auto-fitted inline framebuffer width in pixels on release targets (Full HD lossless).
+#[cfg(not(debug_assertions))]
+pub(crate) const FLUID_VP_MAX_INLINE_W: u32 = 1920;
+/// Maximum dynamic auto-fitted inline framebuffer height in pixels on release targets (Full HD lossless).
+#[cfg(not(debug_assertions))]
+pub(crate) const FLUID_VP_MAX_INLINE_H: u32 = 1080;
+/// Maximum dynamic auto-fitted fullscreen framebuffer width in pixels on release targets (QHD lossless).
+#[cfg(not(debug_assertions))]
+pub(crate) const FLUID_VP_MAX_FS_W: u32 = 2560;
+/// Maximum dynamic auto-fitted fullscreen framebuffer height in pixels on release targets (QHD lossless).
+#[cfg(not(debug_assertions))]
+pub(crate) const FLUID_VP_MAX_FS_H: u32 = 1440;
+/// Default crisp HiDPI framebuffer width in pixels on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
+pub(crate) const FLUID_VP_DEFAULT_W: u32 = 960;
+/// Default crisp HiDPI framebuffer height in pixels on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
+pub(crate) const FLUID_VP_DEFAULT_H: u32 = 540;
+/// Minimum dynamic auto-fitted framebuffer width in pixels on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
 pub(crate) const FLUID_VP_MIN_W: u32 = 512;
-/// Minimum dynamic auto-fitted framebuffer height in pixels on native targets.
-#[cfg(not(target_arch = "wasm32"))]
+/// Minimum dynamic auto-fitted framebuffer height in pixels on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
 pub(crate) const FLUID_VP_MIN_H: u32 = 288;
-/// Maximum dynamic auto-fitted inline framebuffer width in pixels on native targets.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const FLUID_VP_MAX_INLINE_W: u32 = 640;
-/// Maximum dynamic auto-fitted inline framebuffer height in pixels on native targets.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const FLUID_VP_MAX_INLINE_H: u32 = 360;
-/// Maximum dynamic auto-fitted fullscreen framebuffer width in pixels on native targets.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const FLUID_VP_MAX_FS_W: u32 = 768;
-/// Maximum dynamic auto-fitted fullscreen framebuffer height in pixels on native targets.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const FLUID_VP_MAX_FS_H: u32 = 432;
-/// Default crisp HiDPI framebuffer width in pixels on WASM targets across all fluid solvers.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const FLUID_VP_DEFAULT_W: u32 = 512;
-/// Default crisp HiDPI framebuffer height in pixels on WASM targets across all fluid solvers.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const FLUID_VP_DEFAULT_H: u32 = 288;
-/// Minimum dynamic auto-fitted framebuffer width in pixels on WASM targets.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const FLUID_VP_MIN_W: u32 = 480;
-/// Minimum dynamic auto-fitted framebuffer height in pixels on WASM targets.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const FLUID_VP_MIN_H: u32 = 270;
-/// Maximum dynamic auto-fitted inline framebuffer width in pixels on WASM targets.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const FLUID_VP_MAX_INLINE_W: u32 = 544;
-/// Maximum dynamic auto-fitted inline framebuffer height in pixels on WASM targets.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const FLUID_VP_MAX_INLINE_H: u32 = 306;
-/// Maximum dynamic auto-fitted fullscreen framebuffer width in pixels on WASM targets.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const FLUID_VP_MAX_FS_W: u32 = 576;
-/// Maximum dynamic auto-fitted fullscreen framebuffer height in pixels on WASM targets.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const FLUID_VP_MAX_FS_H: u32 = 324;
+/// Maximum dynamic auto-fitted inline framebuffer width in pixels on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
+pub(crate) const FLUID_VP_MAX_INLINE_W: u32 = 1280;
+/// Maximum dynamic auto-fitted inline framebuffer height in pixels on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
+pub(crate) const FLUID_VP_MAX_INLINE_H: u32 = 720;
+/// Maximum dynamic auto-fitted fullscreen framebuffer width in pixels on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
+pub(crate) const FLUID_VP_MAX_FS_W: u32 = 1920;
+/// Maximum dynamic auto-fitted fullscreen framebuffer height in pixels on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
+pub(crate) const FLUID_VP_MAX_FS_H: u32 = 1080;
 /// Grid width in cells for the 2D MAC Navier-Stokes dye/smoke solver (`16:9` ratio).
-pub(crate) const FLUID_VP_MAC_NX: usize = 96;
+pub(crate) const FLUID_VP_MAC_NX: usize = 128;
 /// Grid height in cells for the 2D MAC Navier-Stokes dye/smoke solver (`16:9` ratio).
-pub(crate) const FLUID_VP_MAC_NY: usize = 54;
+pub(crate) const FLUID_VP_MAC_NY: usize = 72;
 /// Fixed simulation timestep in seconds per interactive step.
 pub(crate) const FLUID_VP_STEP_DT: f32 = 1.0 / 60.0;
 /// Default accessible stage title for `EuvFluidViewport`.

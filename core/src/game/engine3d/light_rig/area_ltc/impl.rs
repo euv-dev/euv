@@ -17,16 +17,6 @@ impl Default for LtcAreaLightEvaluator {
 
 /// Analytical GGX specular and Lambertian diffuse Linearly Transformed Cosines evaluation for `LtcAreaLightEvaluator`.
 impl LtcAreaLightEvaluator {
-    /// Creates a new `LtcAreaLightEvaluator` with default energy conservation enabled.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Default LTC evaluator.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Bilinearly samples the precomputed GGX LTC inverse matrix and Split-Sum Fresnel amplitudes at `(roughness, n_dot_v)`.
     ///
     /// # Arguments

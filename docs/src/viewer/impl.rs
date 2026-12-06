@@ -22,9 +22,12 @@ impl DocsViewerState {
         tokens: ThemeTokens,
     ) -> Self {
         let initial_raw: String = active_route.get_untracked();
-        let initial_path: String = site
-            .resolve_readable_route(&initial_raw)
-            .unwrap_or(initial_raw);
+        let initial_path: String = if initial_raw == DOCS_DIRECTORY_ROUTE {
+            initial_raw
+        } else {
+            site.resolve_readable_route(&initial_raw)
+                .unwrap_or(initial_raw)
+        };
         let _: bool = active_route.set_if_changed(initial_path.clone());
         let initial_toc_slug: String = site
             .find_by_route(&initial_path)
@@ -108,6 +111,9 @@ impl DocsViewerState {
     /// - `String` - Formatted `"Section / Page Title"` breadcrumb string.
     #[must_use]
     pub fn breadcrumb_for_route(&self, route: &str) -> String {
+        if route == DOCS_DIRECTORY_ROUTE {
+            return self.directory_page_title().to_string();
+        }
         if let Some(page) = self
             .get_site()
             .find_by_route(route)
@@ -219,6 +225,235 @@ impl DocsViewerState {
         } else {
             DOCS_SEARCH_BTN_EN
         }
+    }
+
+    /// Returns the localized top-navbar directory entry button label.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Localized compact directory button label.
+    #[must_use]
+    pub fn directory_button_label(&self) -> &'static str {
+        let lang_lower: String = self.get_site().resolved_lang().to_ascii_lowercase();
+        if lang_lower.starts_with(DOCS_LANG_PREFIX_ZH) {
+            DOCS_DIR_BTN_ZH
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_JA) {
+            DOCS_DIR_BTN_JA
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_KO) {
+            DOCS_DIR_BTN_KO
+        } else {
+            DOCS_DIR_BTN_EN
+        }
+    }
+
+    /// Returns the localized heading title for the dedicated full-directory page.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Localized directory page title.
+    #[must_use]
+    pub fn directory_page_title(&self) -> &'static str {
+        let lang_lower: String = self.get_site().resolved_lang().to_ascii_lowercase();
+        if lang_lower.starts_with(DOCS_LANG_PREFIX_ZH) {
+            DOCS_DIR_TITLE_ZH
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_JA) {
+            DOCS_DIR_TITLE_JA
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_KO) {
+            DOCS_DIR_TITLE_KO
+        } else {
+            DOCS_DIR_TITLE_EN
+        }
+    }
+
+    /// Returns the localized subtitle for the dedicated full-directory page.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Localized directory page subtitle.
+    #[must_use]
+    pub fn directory_page_subtitle(&self) -> &'static str {
+        let lang_lower: String = self.get_site().resolved_lang().to_ascii_lowercase();
+        if lang_lower.starts_with(DOCS_LANG_PREFIX_ZH) {
+            DOCS_DIR_SUBTITLE_ZH
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_JA) {
+            DOCS_DIR_SUBTITLE_JA
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_KO) {
+            DOCS_DIR_SUBTITLE_KO
+        } else {
+            DOCS_DIR_SUBTITLE_EN
+        }
+    }
+
+    /// Returns the localized filter placeholder for the dedicated full-directory page.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Localized directory search placeholder.
+    #[must_use]
+    pub fn directory_search_placeholder(&self) -> &'static str {
+        let lang_lower: String = self.get_site().resolved_lang().to_ascii_lowercase();
+        if lang_lower.starts_with(DOCS_LANG_PREFIX_ZH) {
+            DOCS_DIR_SEARCH_ZH
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_JA) {
+            DOCS_DIR_SEARCH_JA
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_KO) {
+            DOCS_DIR_SEARCH_KO
+        } else {
+            DOCS_DIR_SEARCH_EN
+        }
+    }
+
+    /// Returns localized `(projects_label, pages_label, standalone_label, empty_label)` strings for the full-directory page.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `[&'static str; 4]` - Localized directory metadata labels.
+    #[must_use]
+    pub fn directory_meta_labels(&self) -> [&'static str; 4] {
+        let lang_lower: String = self.get_site().resolved_lang().to_ascii_lowercase();
+        if lang_lower.starts_with(DOCS_LANG_PREFIX_ZH) {
+            [
+                DOCS_DIR_PROJECTS_ZH,
+                DOCS_DIR_PAGES_ZH,
+                DOCS_DIR_STANDALONE_ZH,
+                DOCS_DIR_EMPTY_ZH,
+            ]
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_JA) {
+            [
+                DOCS_DIR_PROJECTS_JA,
+                DOCS_DIR_PAGES_JA,
+                DOCS_DIR_STANDALONE_JA,
+                DOCS_DIR_EMPTY_JA,
+            ]
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_KO) {
+            [
+                DOCS_DIR_PROJECTS_KO,
+                DOCS_DIR_PAGES_KO,
+                DOCS_DIR_STANDALONE_KO,
+                DOCS_DIR_EMPTY_KO,
+            ]
+        } else {
+            [
+                DOCS_DIR_PROJECTS_EN,
+                DOCS_DIR_PAGES_EN,
+                DOCS_DIR_STANDALONE_EN,
+                DOCS_DIR_EMPTY_EN,
+            ]
+        }
+    }
+
+    /// Returns whether the left sidebar must be hidden on `route` (the landing home page and the full directory page).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    /// - `&str` - Active canonical route path.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the left sidebar should stay hidden on `route`.
+    #[must_use]
+    pub fn is_sidebar_hidden_route(&self, route: &str) -> bool {
+        if route == DOCS_DIRECTORY_ROUTE {
+            return true;
+        }
+        let home_path: String = self.home_route();
+        if route == home_path {
+            return true;
+        }
+        self.get_site()
+            .find_by_route(route)
+            .is_some_and(|page: &DocPage| page.get_is_home())
+    }
+
+    /// Resolves the top-level project directory key owning `route`, or `None` for root-level standalone pages.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    /// - `&str` - Active canonical route path.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Top-level project directory key when `route` belongs to a project directory.
+    #[must_use]
+    pub fn active_project_key(&self, route: &str) -> Option<String> {
+        if self.is_sidebar_hidden_route(route) {
+            return None;
+        }
+        let first_segment: Option<&str> = route
+            .trim_start_matches('/')
+            .split('/')
+            .next()
+            .filter(|seg: &&str| !seg.is_empty());
+        for node in self.get_catalog_tree().iter() {
+            if !node.get_is_dir() {
+                continue;
+            }
+            let seg_matched: bool =
+                first_segment.is_some_and(|seg: &str| seg == node.get_key().as_str());
+            if node.contains_route(route) || seg_matched {
+                return Some(node.get_key().clone());
+            }
+        }
+        None
+    }
+
+    /// Returns the sidebar catalog entries scoped strictly to the active project on `route`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    /// - `&str` - Active canonical route path.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<DocCatalogNode>` - Empty on home/directory routes, single matching project tree inside a project, or standalone root pages.
+    #[must_use]
+    pub fn project_scoped_catalog_nodes(&self, route: &str) -> Vec<DocCatalogNode> {
+        if self.is_sidebar_hidden_route(route) {
+            return Vec::new();
+        }
+        if let Some(project_key) = self.active_project_key(route) {
+            return self
+                .get_catalog_tree()
+                .iter()
+                .filter(|node: &&DocCatalogNode| {
+                    node.get_is_dir() && node.get_key().as_str() == project_key.as_str()
+                })
+                .cloned()
+                .collect();
+        }
+        let home_path: String = self.home_route();
+        let standalone_nodes: Vec<DocCatalogNode> = self
+            .get_catalog_tree()
+            .iter()
+            .filter(|node: &&DocCatalogNode| {
+                !node.get_is_dir() && node.try_get_route().as_deref() != Some(home_path.as_str())
+            })
+            .cloned()
+            .collect();
+        standalone_nodes
     }
 
     /// Groups search-filtered sidebar pages into collapsible `EuvDocSectionGroup` entries.

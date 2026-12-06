@@ -108,6 +108,11 @@ pub struct EuvAppShell {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) layout_mode: Option<Signal<EuvShellLayoutMode>>,
+    /// Optional reactive toggle controlling visibility of the permanent Desktop left sidebar and its divider (`true` by default when omitted).
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) sidebar_visible: Option<Signal<bool>>,
 }
 
 /// Hysteresis tracker driving Twitter/X-style top and bottom chrome auto-hide during vertical scrolling.

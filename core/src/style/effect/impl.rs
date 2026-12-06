@@ -117,17 +117,6 @@ impl PaintEffectEntry {
 
 /// Slot-recycled sparse effect storage operations for `EffectTable`.
 impl EffectTable {
-    /// Creates an empty `EffectTable` with zero initial heap allocations.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Empty effect table.
-    #[must_use]
-    #[inline(always)]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Returns the number of live rare-effect entries currently stored.
     ///
     /// # Arguments

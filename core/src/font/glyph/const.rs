@@ -42,6 +42,27 @@ pub(crate) const NON_ASCII_ADVANCE_RATIO: f32 = 0.64;
 /// Sentinel squared distance used when initializing the 1D Euclidean distance transform.
 pub(crate) const GLYPH_EDT_INF: f32 = 1.0e12;
 
+/// Proportional width ratio groups for printable ASCII bytes used to populate `ASCII_ADVANCE_LUT`.
+pub(crate) const ASCII_ADVANCE_GROUPS: [(&[u8], f32); 17] = [
+    (b"ijl|", 0.26),
+    (b"I ", 0.27),
+    (b"'.,:;!", 0.29),
+    (b"/\\", 0.30),
+    (b"ft", 0.36),
+    (b"r()[]{}", 0.38),
+    (b"1*-\"", 0.46),
+    (b"`?sxJzvky", 0.53),
+    (b"acLeF", 0.56),
+    (b"gpqbd", 0.60),
+    (b"023456789#$+<=>^~TPS", 0.63),
+    (b"RYBKZAVX", 0.66),
+    (b"&CDUHNG", 0.73),
+    (b"OQw", 0.77),
+    (b"mM", 0.86),
+    (b"@%", 0.92),
+    (b"W", 0.96),
+];
+
 /// Compile-time proportional advance ratio lookup table for ASCII bytes `0..128`.
 pub(crate) const ASCII_ADVANCE_LUT: [f32; 128] = build_ascii_advance_lut();
 
@@ -56,6 +77,9 @@ pub(crate) const ASCII_FIRST_PRINTABLE: u32 = 0x20;
 
 /// Last printable ASCII code point present in the built-in font table.
 pub(crate) const ASCII_LAST_PRINTABLE: u32 = 0x7E;
+
+/// Unicode code points with zero horizontal advance width (ZWSP, ZWNJ, ZWJ, VS15, VS16).
+pub(crate) const ZERO_WIDTH_CODEPOINTS: [u32; 5] = [0x200B, 0x200C, 0x200D, 0xFE0E, 0xFE0F];
 
 /// Fallback glyph bitmap rendered for code points outside printable ASCII.
 pub(crate) const FALLBACK_GLYPH_ROWS: [u8; BITMAP_GLYPH_HEIGHT] = [

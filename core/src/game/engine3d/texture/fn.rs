@@ -9,15 +9,10 @@ use super::*;
 /// # Returns
 ///
 /// - `f32` - Linear-light scalar in `[0.0, 1.0]`.
-#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 #[must_use]
 pub fn srgb_u8_to_linear(channel: u8) -> f32 {
-    let norm: f32 = f32::from(channel) / 255.0;
-    if norm <= 0.040_45 {
-        norm / 12.92
-    } else {
-        ((norm + 0.055) / 1.055).powf(2.4)
-    }
+    SRGB_U8_TO_LINEAR_LUT[channel as usize]
 }
 
 /// Converts a linear-light scalar `[0.0..1.0]` into an 8-bit sRGB channel `[0..255]`.

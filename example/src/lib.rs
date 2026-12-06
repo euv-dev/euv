@@ -14,7 +14,7 @@ mod tests;
 
 pub use {app::*, pages::*, state::*};
 
-#[cfg(feature = "devtools")]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 use euv_automation::AI_SCHEMA_PROTOCOL_VERSION;
 #[cfg(target_arch = "wasm32")]
 use euv_automation::install_wasm_ai_protocol_bridge;
@@ -26,10 +26,10 @@ use euv_automation::{
 use euv_automation::{AiAppHooks, AiSchemaProtocol, Value};
 use std::{
     cell::{Cell, RefCell},
-    f32::consts::PI,
+    f32::consts::{FRAC_PI_6, PI},
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 #[cfg(target_arch = "wasm32")]
 use std::{

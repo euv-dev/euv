@@ -3,13 +3,15 @@ pub(crate) const SANDBOX_TITLE: &str = "3D Raytrace, Fluid & Algorithms Studio";
 /// Page subtitle for `/engine-sandbox`.
 pub(crate) const SANDBOX_SUBTITLE: &str = "Declarative EuvSceneStudio integrating live progressive PBR Path Tracing + SVGF, multi-model Ocean/SPH/MAC Fluid simulation, 3D Modeling, Physical Sky/LTC Lighting, and Game Algorithms.";
 /// Eyebrow label for `/engine-sandbox`.
-pub(crate) const SANDBOX_EYEBROW: &str = "V0.57.0 3D ENGINE KITS";
+pub(crate) const SANDBOX_EYEBROW: &str = "V0.58.0 3D ENGINE KITS";
 /// Version badge text for `/engine-sandbox`.
 pub(crate) const SANDBOX_BADGE: &str = "5 Core Kits";
 /// Toolbar badge text for ray tracing mode.
 pub(crate) const SANDBOX_TB_BADGE_RT: &str = "PBR Path Tracing + SVGF";
 /// Toolbar badge text for fluid kit.
 pub(crate) const SANDBOX_TB_BADGE_FLUID: &str = "Ocean · SPH · MAC";
+/// Default fluid kernel status label before the first simulation step reports telemetry.
+pub(crate) const SANDBOX_DEFAULT_FLUID_STATUS: &str = "Ocean + Wake · SPH · MAC";
 /// Inspector panel title.
 pub(crate) const SANDBOX_INSPECTOR_TITLE: &str = "Live Engine Inspector";
 /// Telemetry panel title.

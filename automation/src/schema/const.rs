@@ -199,6 +199,7 @@ pub(crate) const ALIGN_CENTER: &str = "Center";
 pub(crate) const ALIGN_END: &str = "End";
 pub(crate) const ALIGN_AUTO: &str = "Auto";
 pub(crate) const LENGTH_AUTO_LABEL: &str = "Auto";
+pub(crate) const LENGTH_FIT_CONTENT_LABEL: &str = "FitContent";
 pub(crate) const FONT_FAMILY_SANS: &str = "Sans";
 pub(crate) const FONT_FAMILY_MONOSPACE: &str = "Monospace";
 pub(crate) const FONT_FAMILY_SERIF: &str = "Serif";
@@ -339,3 +340,21 @@ pub(crate) const URI_BOOL_FALSE: &str = "false";
 pub(crate) const URI_BOOL_ZERO: &str = "0";
 pub(crate) const URI_BOOL_TRUE: &str = "true";
 pub(crate) const URI_BOOL_ONE: &str = "1";
+/// ASCII `+` byte decoded as space in URI query components.
+pub(crate) const URI_BYTE_PLUS: u8 = b'+';
+/// ASCII space byte emitted when decoding `+` in URI query components.
+pub(crate) const URI_BYTE_SPACE: u8 = b' ';
+/// ASCII `%` byte introducing a two-hex-digit percent escape sequence.
+pub(crate) const URI_BYTE_PERCENT: u8 = b'%';
+/// ASCII `'0'` byte lower bound for decimal hex digits.
+pub(crate) const ASCII_BYTE_ZERO: u8 = b'0';
+/// ASCII `'9'` byte upper bound for decimal hex digits.
+pub(crate) const ASCII_BYTE_NINE: u8 = b'9';
+/// ASCII `'a'` byte lower bound for lowercase hex digits.
+pub(crate) const ASCII_BYTE_LOWER_A: u8 = b'a';
+/// ASCII `'f'` byte upper bound for lowercase hex digits.
+pub(crate) const ASCII_BYTE_LOWER_F: u8 = b'f';
+/// ASCII `'A'` byte lower bound for uppercase hex digits.
+pub(crate) const ASCII_BYTE_UPPER_A: u8 = b'A';
+/// ASCII `'F'` byte upper bound for uppercase hex digits.
+pub(crate) const ASCII_BYTE_UPPER_F: u8 = b'F';

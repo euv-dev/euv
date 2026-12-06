@@ -1045,128 +1045,226 @@ pub(crate) fn mac_sample_solid_smooth_2d(
     (val, gx, gy)
 }
 
-/// Shades a contiguous high-resolution RGBA8 row band `[rows.0..rows.1)` from `grid` via bicubic Catmull-Rom dye/heat and vorticity curl highlights.
+/// Returns the lazily initialized 4096-entry gamma `0.88` lookup table for MAC fluid RGBA8 encoding.
+///
+/// # Returns
+///
+/// - `&'static [u8; 4096]` - Gamma lookup table mapping `[0.0, 1.0]` to `0..=255`.
+#[must_use]
+pub(crate) fn mac_gamma_lut() -> &'static [u8; 4096] {
+    MAC_GAMMA_LUT.get_or_init(|| {
+        let mut table: [u8; 4096] = [0; 4096];
+        for (idx, slot) in table.iter_mut().enumerate() {
+            let norm_val: f32 = (idx as f32) / 4095.0;
+            *slot = (norm_val.powf(0.88) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+        }
+        table
+    })
+}
+
+/// Evaluates a fast monotonic approximation of `exp(-exponent)` for non-negative `exponent >= 0.0`.
+///
+/// # Arguments
+///
+/// - `f32` - Non-negative decay exponent.
+///
+/// # Returns
+///
+/// - `f32` - Decayed factor in `[0.0, 1.0]`.
+#[must_use]
+pub(crate) fn mac_fast_exp_neg(exponent: f32) -> f32 {
+    if exponent <= 0.0 {
+        return 1.0;
+    }
+    if exponent >= 14.0 {
+        return 0.0;
+    }
+    let step_base: f32 = 1.0 + exponent * 0.0625;
+    let pow_two: f32 = step_base * step_base;
+    let pow_four: f32 = pow_two * pow_two;
+    let pow_eight: f32 = pow_four * pow_four;
+    let pow_sixteen: f32 = pow_eight * pow_eight;
+    1.0 / pow_sixteen
+}
+
+/// Precomputes cell-centered vorticity curl magnitude and flow speed arrays on the coarse `nx x ny` MAC grid.
 ///
 /// # Arguments
 ///
 /// - `&MacFluidGrid2D` - Source incompressible 2D MAC fluid grid.
-/// - `(usize, usize)` - Output framebuffer dimensions `(out_w, out_h)`.
-/// - `(usize, usize)` - Contiguous `(y_start, y_end)` row band.
-/// - `&mut [u8]` - Disjoint destination RGBA8 slice sized `(y_end - y_start) * out_w * 4`.
+///
+/// # Returns
+///
+/// - `(Vec<f32>, Vec<f32>)` - Pair `(curl_grid, speed_grid)` each of length `nx * ny`.
+#[must_use]
+pub(crate) fn mac_precompute_curl_speed_2d(grid: &MacFluidGrid2D) -> (Vec<f32>, Vec<f32>) {
+    let grid_cols: usize = grid.get_nx();
+    let grid_rows: usize = grid.get_ny();
+    let total: usize = grid_cols.saturating_mul(grid_rows);
+    let mut curl_grid: Vec<f32> = vec![0.0; total];
+    let mut speed_grid: Vec<f32> = vec![0.0; total];
+    let vel_horiz: &[f32] = grid.get_u();
+    let vel_vert: &[f32] = grid.get_v();
+    let horiz_stride: usize = grid_cols + 1;
+    for row_idx in 0..grid_rows {
+        let row: usize = row_idx * grid_cols;
+        let horiz_row: usize = row_idx * horiz_stride;
+        let row_next: usize = (row_idx + 1).min(grid_rows.saturating_sub(1));
+        let row_prev: usize = row_idx.saturating_sub(1);
+        for col_idx in 0..grid_cols {
+            let col_next: usize = (col_idx + 1).min(grid_cols.saturating_sub(1));
+            let col_prev: usize = col_idx.saturating_sub(1);
+            let vel_horiz_mid: f32 =
+                0.5 * (vel_horiz[horiz_row + col_idx] + vel_horiz[horiz_row + col_idx + 1]);
+            let vel_vert_mid: f32 =
+                0.5 * (vel_vert[row + col_idx] + vel_vert[(row_idx + 1) * grid_cols + col_idx]);
+            let vel_vert_right: f32 =
+                0.5 * (vel_vert[row + col_next] + vel_vert[(row_idx + 1) * grid_cols + col_next]);
+            let vel_vert_left: f32 =
+                0.5 * (vel_vert[row + col_prev] + vel_vert[(row_idx + 1) * grid_cols + col_prev]);
+            let vel_horiz_up: f32 = 0.5
+                * (vel_horiz[row_next * horiz_stride + col_idx]
+                    + vel_horiz[row_next * horiz_stride + col_idx + 1]);
+            let vel_horiz_down: f32 = 0.5
+                * (vel_horiz[row_prev * horiz_stride + col_idx]
+                    + vel_horiz[row_prev * horiz_stride + col_idx + 1]);
+            let idx: usize = row + col_idx;
+            curl_grid[idx] =
+                ((vel_vert_right - vel_vert_left) - (vel_horiz_up - vel_horiz_down)).abs();
+            speed_grid[idx] = (vel_horiz_mid * vel_horiz_mid + vel_vert_mid * vel_vert_mid).sqrt();
+        }
+    }
+    (curl_grid, speed_grid)
+}
+
+/// Shades a contiguous high-resolution RGBA8 row band `[rows.0..rows.1)` from `grid` via bicubic Catmull-Rom dye/heat and precomputed vorticity curl highlights.
+///
+/// # Arguments
+///
+/// - `&MacFluidGrid2D` - Source incompressible 2D MAC fluid grid.
+/// - `(&[f32], &[f32])` - Precomputed `(curl_grid, speed_grid)` cell fields.
+/// - `(usize, usize)` - Output framebuffer dimensions `(out_width, out_height)`.
+/// - `(usize, usize)` - Contiguous `(row_start, row_end)` row band.
+/// - `&mut [u8]` - Disjoint destination RGBA8 slice sized `(row_end - row_start) * out_width * 4`.
 pub(crate) fn mac_shade_scaled_row_band(
     grid: &MacFluidGrid2D,
+    flow_fields: (&[f32], &[f32]),
     out_dims: (usize, usize),
     rows: (usize, usize),
     out_rgba: &mut [u8],
 ) {
-    let (out_w, out_h): (usize, usize) = out_dims;
-    let (y_start, y_end): (usize, usize) = rows;
-    let nx: usize = grid.get_nx();
-    let ny: usize = grid.get_ny();
+    let (curl_grid, speed_grid): (&[f32], &[f32]) = flow_fields;
+    let (out_width, out_height): (usize, usize) = out_dims;
+    let (row_start, row_end): (usize, usize) = rows;
+    let grid_cols: usize = grid.get_nx();
+    let grid_rows: usize = grid.get_ny();
     let dye: &[f32] = grid.get_dye();
     let temp: &[f32] = grid.get_temperature();
     let solid: &[u8] = grid.get_solid();
-    let u_vel: &[f32] = grid.get_u();
-    let v_vel: &[f32] = grid.get_v();
     let ambient: f32 = grid.get_config().get_ambient_temperature();
-    let dims: MacDims2D = MacDims2D::new(nx, ny, grid.get_config().get_cell_size_m());
-    let inv_w: f32 = 1.0 / (out_w.max(1) as f32);
-    let inv_h: f32 = 1.0 / (out_h.max(1) as f32);
-    let nx_f: f32 = nx as f32;
-    let ny_f: f32 = ny as f32;
-    let grid_step_px: f32 = ((out_w as f32) / 10.0).max(32.0);
-    for py in y_start..y_end {
-        let local_row: usize = (py - y_start) * out_w;
-        let v_norm: f32 = ((py as f32) + 0.5) * inv_h;
-        let gy: f32 = v_norm * ny_f;
-        let fy: f32 = gy - 0.5;
+    let lut: &'static [u8; 4096] = mac_gamma_lut();
+    let inv_width: f32 = 1.0 / (out_width.max(1) as f32);
+    let inv_height: f32 = 1.0 / (out_height.max(1) as f32);
+    let cols_flt: f32 = grid_cols as f32;
+    let rows_flt: f32 = grid_rows as f32;
+    let grid_step_px: f32 = ((out_width as f32) / 10.0).max(32.0);
+    for pix_row in row_start..row_end {
+        let local_row: usize = (pix_row - row_start) * out_width;
+        let vert_norm: f32 = ((pix_row as f32) + 0.5) * inv_height;
+        let grid_row_pos: f32 = vert_norm * rows_flt;
+        let sample_row: f32 = grid_row_pos - 0.5;
         let gy_grid_dist: f32 =
-            ((py as f32) % grid_step_px).min(grid_step_px - ((py as f32) % grid_step_px));
-        let h_line: f32 = (1.0 - gy_grid_dist).clamp(0.0, 1.0);
-        for px in 0..out_w {
-            let u_norm: f32 = ((px as f32) + 0.5) * inv_w;
-            let gx: f32 = u_norm * nx_f;
-            let fx: f32 = gx - 0.5;
-            let d_raw: f32 = mac_sample_bicubic_2d(dye, nx, ny, fx, fy).max(0.0);
-            let t_raw: f32 = mac_sample_bicubic_2d(temp, nx, ny, fx, fy) - ambient;
-            let vel_c: Vec2 = mac_sample_vel_2d(dims, u_vel, v_vel, gx, gy);
-            let vel_px: Vec2 = mac_sample_vel_2d(dims, u_vel, v_vel, gx + 0.5, gy);
-            let vel_mx: Vec2 = mac_sample_vel_2d(dims, u_vel, v_vel, gx - 0.5, gy);
-            let vel_py: Vec2 = mac_sample_vel_2d(dims, u_vel, v_vel, gx, gy + 0.5);
-            let vel_my: Vec2 = mac_sample_vel_2d(dims, u_vel, v_vel, gx, gy - 0.5);
-            let curl: f32 =
-                ((vel_px.get_y() - vel_mx.get_y()) - (vel_py.get_x() - vel_my.get_x())).abs();
-            let speed: f32 = (vel_c.get_x() * vel_c.get_x() + vel_c.get_y() * vel_c.get_y()).sqrt();
-            let d_curve: f32 = (1.0 - (-d_raw * 1.15).exp()).clamp(0.0, 1.0);
-            let h_curve: f32 = (t_raw * 0.14).clamp(0.0, 1.0);
-            let curl_glow: f32 = (curl * 0.045).clamp(0.0, 1.0) * (0.25 + 0.75 * d_curve);
-            let speed_sheen: f32 = (speed * 0.025).clamp(0.0, 0.55) * (0.18 + 0.82 * d_curve);
-            let gx_grid_dist: f32 =
-                ((px as f32) % grid_step_px).min(grid_step_px - ((px as f32) % grid_step_px));
-            let grid_line: f32 = h_line.max((1.0 - gx_grid_dist).clamp(0.0, 1.0)) * 0.018;
-            let rad_sq: f32 = (u_norm - 0.5) * (u_norm - 0.5) + (v_norm - 0.5) * (v_norm - 0.5);
-            let radial_glow: f32 = (-rad_sq * 2.2).exp();
-            let bg_r: f32 = 0.022 + 0.036 * u_norm + 0.028 * radial_glow + grid_line * 0.55;
-            let bg_g: f32 = 0.038 + 0.044 * (1.0 - v_norm) + 0.048 * radial_glow + grid_line * 0.78;
-            let bg_b: f32 = 0.082 + 0.078 * (1.0 - u_norm * 0.5) + 0.095 * radial_glow + grid_line;
-            let cool_r: f32 = 0.05 * d_curve;
-            let cool_g: f32 = 0.68 * d_curve;
-            let cool_b: f32 = 0.96 * d_curve;
-            let warm_w: f32 = h_curve * (0.35 + 0.65 * d_curve);
-            let mut r: f32 = bg_r * (1.0 - d_curve * 0.82)
-                + cool_r * (1.0 - warm_w * 0.65)
-                + warm_w * 0.98
+            ((pix_row as f32) % grid_step_px).min(grid_step_px - ((pix_row as f32) % grid_step_px));
+        let horiz_grid_line: f32 = (1.0 - gy_grid_dist).clamp(0.0, 1.0);
+        let vert_offset: f32 = vert_norm - 0.5;
+        let vert_offset_sq: f32 = vert_offset * vert_offset;
+        for pix_col in 0..out_width {
+            let horiz_norm: f32 = ((pix_col as f32) + 0.5) * inv_width;
+            let grid_col_pos: f32 = horiz_norm * cols_flt;
+            let sample_col: f32 = grid_col_pos - 0.5;
+            let dye_raw: f32 =
+                mac_sample_bicubic_2d(dye, grid_cols, grid_rows, sample_col, sample_row).max(0.0);
+            let temp_raw: f32 =
+                mac_sample_bicubic_2d(temp, grid_cols, grid_rows, sample_col, sample_row) - ambient;
+            let (curl, _, _): (f32, f32, f32) =
+                mac_sample_2d_with_bounds(curl_grid, grid_cols, grid_rows, sample_col, sample_row);
+            let (speed, _, _): (f32, f32, f32) =
+                mac_sample_2d_with_bounds(speed_grid, grid_cols, grid_rows, sample_col, sample_row);
+            let dye_curve: f32 = (1.0 - mac_fast_exp_neg(dye_raw * 1.15)).clamp(0.0, 1.0);
+            let heat_curve: f32 = (temp_raw * 0.14).clamp(0.0, 1.0);
+            let curl_glow: f32 = (curl * 0.045).clamp(0.0, 1.0) * (0.25 + 0.75 * dye_curve);
+            let speed_sheen: f32 = (speed * 0.025).clamp(0.0, 0.55) * (0.18 + 0.82 * dye_curve);
+            let gx_grid_dist: f32 = ((pix_col as f32) % grid_step_px)
+                .min(grid_step_px - ((pix_col as f32) % grid_step_px));
+            let grid_line: f32 = horiz_grid_line.max((1.0 - gx_grid_dist).clamp(0.0, 1.0)) * 0.018;
+            let rad_sq: f32 = (horiz_norm - 0.5) * (horiz_norm - 0.5) + vert_offset_sq;
+            let radial_glow: f32 = mac_fast_exp_neg(rad_sq * 2.2);
+            let bg_red: f32 = 0.022 + 0.036 * horiz_norm + 0.028 * radial_glow + grid_line * 0.55;
+            let bg_green: f32 =
+                0.038 + 0.044 * (1.0 - vert_norm) + 0.048 * radial_glow + grid_line * 0.78;
+            let bg_blue: f32 =
+                0.082 + 0.078 * (1.0 - horiz_norm * 0.5) + 0.095 * radial_glow + grid_line;
+            let cool_red: f32 = 0.05 * dye_curve;
+            let cool_green: f32 = 0.68 * dye_curve;
+            let cool_blue: f32 = 0.96 * dye_curve;
+            let warm_weight: f32 = heat_curve * (0.35 + 0.65 * dye_curve);
+            let mut red_val: f32 = bg_red * (1.0 - dye_curve * 0.82)
+                + cool_red * (1.0 - warm_weight * 0.65)
+                + warm_weight * 0.98
                 + curl_glow * 0.52
                 + speed_sheen * 0.24;
-            let mut g: f32 = bg_g * (1.0 - d_curve * 0.82)
-                + cool_g * (1.0 - warm_w * 0.42)
-                + warm_w * 0.46
+            let mut green_val: f32 = bg_green * (1.0 - dye_curve * 0.82)
+                + cool_green * (1.0 - warm_weight * 0.42)
+                + warm_weight * 0.46
                 + curl_glow * 0.20
                 + speed_sheen * 0.36;
-            let mut b: f32 = bg_b * (1.0 - d_curve * 0.82)
-                + cool_b * (1.0 - warm_w * 0.78)
-                + warm_w * 0.14
+            let mut blue_val: f32 = bg_blue * (1.0 - dye_curve * 0.82)
+                + cool_blue * (1.0 - warm_weight * 0.78)
+                + warm_weight * 0.14
                 + curl_glow * 0.82
                 + speed_sheen * 0.48;
-            let core_hot: f32 = (d_curve * h_curve).powi(2);
-            r += core_hot * 0.42;
-            g += core_hot * 0.38;
-            b += core_hot * 0.24;
-            let (solid_val, s_gx, s_gy): (f32, f32, f32) =
-                mac_sample_solid_smooth_2d(solid, nx, ny, fx, fy);
+            let core_hot: f32 = (dye_curve * heat_curve) * (dye_curve * heat_curve);
+            red_val += core_hot * 0.42;
+            green_val += core_hot * 0.38;
+            blue_val += core_hot * 0.24;
+            let (solid_val, solid_gx, solid_gy): (f32, f32, f32) =
+                mac_sample_solid_smooth_2d(solid, grid_cols, grid_rows, sample_col, sample_row);
             if solid_val > 0.02 {
                 let halo: f32 = ((solid_val - 0.02) / 0.32).clamp(0.0, 1.0);
-                let obs_t: f32 = ((solid_val - 0.32) / 0.28).clamp(0.0, 1.0);
-                let obs_cov: f32 = obs_t * obs_t * (3.0 - 2.0 * obs_t);
+                let obs_ratio: f32 = ((solid_val - 0.32) / 0.28).clamp(0.0, 1.0);
+                let obs_cov: f32 = obs_ratio * obs_ratio * (3.0 - 2.0 * obs_ratio);
                 let shadow_mul: f32 = 1.0 - halo * 0.38 * (1.0 - obs_cov);
-                r *= shadow_mul;
-                g *= shadow_mul;
-                b *= shadow_mul;
+                red_val *= shadow_mul;
+                green_val *= shadow_mul;
+                blue_val *= shadow_mul;
                 if obs_cov > 1e-4 {
-                    let g_len: f32 = (s_gx * s_gx + s_gy * s_gy).sqrt();
-                    let (nx_s, ny_s): (f32, f32) = if g_len > 1e-4 {
-                        (-s_gx / g_len, -s_gy / g_len)
+                    let grad_len: f32 = (solid_gx * solid_gx + solid_gy * solid_gy).sqrt();
+                    let (norm_horiz, norm_vert): (f32, f32) = if grad_len > 1e-4 {
+                        (-solid_gx / grad_len, -solid_gy / grad_len)
                     } else {
                         (0.0, -1.0)
                     };
-                    let bevel: f32 = (nx_s * -0.58 + ny_s * -0.76).clamp(-1.0, 1.0);
+                    let bevel: f32 = (norm_horiz * -0.58 + norm_vert * -0.76).clamp(-1.0, 1.0);
                     let rim: f32 = (1.0 - (obs_cov - 0.5).abs() * 2.0).clamp(0.0, 1.0);
                     let shade: f32 = (0.24 + 0.14 * bevel + 0.22 * rim).clamp(0.08, 0.75);
-                    let obs_r: f32 = shade * 0.88;
-                    let obs_g: f32 = shade * 0.96;
-                    let obs_b: f32 = shade * 1.12;
-                    r = r * (1.0 - obs_cov) + obs_r * obs_cov;
-                    g = g * (1.0 - obs_cov) + obs_g * obs_cov;
-                    b = b * (1.0 - obs_cov) + obs_b * obs_cov;
+                    let obs_red: f32 = shade * 0.88;
+                    let obs_green: f32 = shade * 0.96;
+                    let obs_blue: f32 = shade * 1.12;
+                    red_val = red_val * (1.0 - obs_cov) + obs_red * obs_cov;
+                    green_val = green_val * (1.0 - obs_cov) + obs_green * obs_cov;
+                    blue_val = blue_val * (1.0 - obs_cov) + obs_blue * obs_cov;
                 }
             }
-            let r_tm: f32 = (r / (1.0 + r * 0.45)).clamp(0.0, 1.0).powf(0.88);
-            let g_tm: f32 = (g / (1.0 + g * 0.45)).clamp(0.0, 1.0).powf(0.88);
-            let b_tm: f32 = (b / (1.0 + b * 0.45)).clamp(0.0, 1.0).powf(0.88);
-            let base: usize = (local_row + px) * 4;
-            out_rgba[base] = (r_tm * 255.0).round() as u8;
-            out_rgba[base + 1] = (g_tm * 255.0).round() as u8;
-            out_rgba[base + 2] = (b_tm * 255.0).round() as u8;
+            let red_idx: usize =
+                ((red_val / (1.0 + red_val * 0.45)).clamp(0.0, 1.0) * 4095.0 + 0.5) as usize;
+            let green_idx: usize =
+                ((green_val / (1.0 + green_val * 0.45)).clamp(0.0, 1.0) * 4095.0 + 0.5) as usize;
+            let blue_idx: usize =
+                ((blue_val / (1.0 + blue_val * 0.45)).clamp(0.0, 1.0) * 4095.0 + 0.5) as usize;
+            let base: usize = (local_row + pix_col) * 4;
+            out_rgba[base] = lut[red_idx.min(4095)];
+            out_rgba[base + 1] = lut[green_idx.min(4095)];
+            out_rgba[base + 2] = lut[blue_idx.min(4095)];
             out_rgba[base + 3] = 255;
         }
     }

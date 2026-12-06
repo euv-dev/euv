@@ -7,6 +7,18 @@ pub const FULLSCREEN_BTN_ENTER_LABEL: &str = "Fullscreen";
 /// Canonical accessible label for exiting fullscreen mode.
 pub const FULLSCREEN_BTN_EXIT_LABEL: &str = "Exit Fullscreen";
 
+/// Unified auto-reset delay in milliseconds before a clicked Copy button reverts from checkmark back to Copy.
+pub const COPY_FEEDBACK_RESET_MS: u64 = 1_800;
+
+/// Starting scale multiplier for fullscreen portal enter transitions (`0.96 -> 1.0`, monotonic zero overshoot).
+pub const FULLSCREEN_PORTAL_ENTER_SCALE: f32 = 0.96;
+
+/// Target scale multiplier for fullscreen portal exit transitions (`1.0 -> 0.96`, monotonic zero overshoot).
+pub const FULLSCREEN_PORTAL_EXIT_SCALE: f32 = 0.96;
+
+/// Transition duration in seconds for unified fullscreen enter and exit animations (`180ms`, `MOTION_FAST_SECS`).
+pub const FULLSCREEN_PORTAL_TRANSITION_SECS: f32 = 0.18;
+
 /// Normalized square icon coordinate grid dimension matching `EuvEChart` toolbox icons.
 pub(crate) const FULLSCREEN_BTN_GRID_UNITS: f32 = 24.0;
 

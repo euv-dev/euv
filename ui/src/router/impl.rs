@@ -61,7 +61,7 @@ impl EuvRouter {
             alive_count: Signal::new(0),
             lifecycle_entries: Signal::new(Vec::new()),
             inner: Rc::new(RefCell::new(inner)),
-            retained_layers: Rc::new(RefCell::new(RetainedLayerRegistry::new())),
+            retained_layers: Rc::new(RefCell::new(RetainedLayerRegistry::default())),
         }
     }
 

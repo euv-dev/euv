@@ -139,7 +139,7 @@ impl DeterministicTextMeasurer {
         let mut char_count: usize = 0;
         for ch in raw_line.chars() {
             let code: u32 = ch as u32;
-            let ch_w: f32 = if matches!(code, 0x200B | 0x200C | 0x200D | 0xFE0E | 0xFE0F) {
+            let char_width: f32 = if ZERO_WIDTH_CODEPOINTS.contains(&code) {
                 0.0
             } else if code < 128 {
                 Self::ascii_advance(
@@ -155,7 +155,7 @@ impl DeterministicTextMeasurer {
             } else {
                 non_ascii_w
             };
-            width += ch_w;
+            width += char_width;
             char_count += 1;
         }
         (width, char_count)
@@ -217,7 +217,7 @@ impl DeterministicTextMeasurer {
             let mut acc: f32 = 0.0;
             for ch in raw_line.chars() {
                 let code: u32 = ch as u32;
-                let ch_w: f32 = if matches!(code, 0x200B | 0x200C | 0x200D | 0xFE0E | 0xFE0F) {
+                let char_width: f32 = if ZERO_WIDTH_CODEPOINTS.contains(&code) {
                     0.0
                 } else if code < 128 {
                     Self::ascii_advance(
@@ -233,10 +233,10 @@ impl DeterministicTextMeasurer {
                 } else {
                     non_ascii_w
                 };
-                if acc + ch_w > target_w {
+                if acc + char_width > target_w {
                     break;
                 }
-                acc += ch_w;
+                acc += char_width;
             }
             return acc + ellipsis_w;
         }
@@ -491,9 +491,9 @@ impl DeterministicTextMeasurer {
         } else {
             for (byte_idx, ch) in raw_line.char_indices() {
                 let code: u32 = ch as u32;
-                let zero_w: bool = matches!(code, 0x200B | 0x200C | 0x200D | 0xFE0E | 0xFE0F);
-                let wide: bool = !zero_w && is_wide_unicode(ch);
-                let ch_w: f32 = if zero_w {
+                let is_zero_width: bool = ZERO_WIDTH_CODEPOINTS.contains(&code);
+                let wide: bool = !is_zero_width && is_wide_unicode(ch);
+                let char_width: f32 = if is_zero_width {
                     0.0
                 } else if code < 128 {
                     Self::ascii_advance(
@@ -525,11 +525,11 @@ impl DeterministicTextMeasurer {
                         word_w = 0.0;
                     }
                     if cur_state.0 {
-                        if cur_state.4 + ch_w <= limit {
+                        if cur_state.4 + char_width <= limit {
                             Self::append_wrapped_segment(
                                 raw_line,
                                 &mut cur_state,
-                                (byte_idx, ch_end, ch_w),
+                                (byte_idx, ch_end, char_width),
                                 true,
                             );
                         } else {
@@ -556,20 +556,23 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    if cur_state.0 && cur_state.4 + ch_w > limit {
+                    if cur_state.0 && cur_state.4 + char_width > limit {
                         Self::flush_wrapped_line(raw_line, space_w, &mut cur_state, lines, false);
                     }
                     Self::append_wrapped_segment(
                         raw_line,
                         &mut cur_state,
-                        (byte_idx, ch_end, ch_w),
+                        (byte_idx, ch_end, char_width),
                         false,
                     );
                 } else {
-                    if cur_state.0 && cur_state.4 + word_w + ch_w > limit && word_w + ch_w > limit {
+                    if cur_state.0
+                        && cur_state.4 + word_w + char_width > limit
+                        && word_w + char_width > limit
+                    {
                         Self::flush_wrapped_line(raw_line, space_w, &mut cur_state, lines, true);
                     }
-                    if word_has_chars && !cur_state.0 && word_w + ch_w > limit {
+                    if word_has_chars && !cur_state.0 && word_w + char_width > limit {
                         lines.push(TextLine::new(
                             raw_line[word_start..word_end].to_string(),
                             word_w,
@@ -582,7 +585,7 @@ impl DeterministicTextMeasurer {
                         word_has_chars = true;
                     }
                     word_end = ch_end;
-                    word_w += ch_w;
+                    word_w += char_width;
                 }
             }
         }
@@ -684,9 +687,9 @@ impl DeterministicTextMeasurer {
         } else {
             for ch in raw_line.chars() {
                 let code: u32 = ch as u32;
-                let zero_w: bool = matches!(code, 0x200B | 0x200C | 0x200D | 0xFE0E | 0xFE0F);
-                let wide: bool = !zero_w && is_wide_unicode(ch);
-                let ch_w: f32 = if zero_w {
+                let is_zero_width: bool = ZERO_WIDTH_CODEPOINTS.contains(&code);
+                let wide: bool = !is_zero_width && is_wide_unicode(ch);
+                let char_width: f32 = if is_zero_width {
                     0.0
                 } else if code < 128 {
                     Self::ascii_advance(
@@ -719,8 +722,8 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    if cur_state.0 && cur_state.1 + ch_w <= limit {
-                        cur_state.1 += ch_w;
+                    if cur_state.0 && cur_state.1 + char_width <= limit {
+                        cur_state.1 += char_width;
                         cur_state.2 += 1;
                     }
                 } else if wide {
@@ -740,7 +743,7 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    if cur_state.0 && cur_state.1 + ch_w > limit {
+                    if cur_state.0 && cur_state.1 + char_width > limit {
                         Self::flush_wrapped_size(
                             space_w,
                             &mut cur_state,
@@ -750,10 +753,13 @@ impl DeterministicTextMeasurer {
                         );
                     }
                     cur_state.0 = true;
-                    cur_state.1 += ch_w;
+                    cur_state.1 += char_width;
                     cur_state.2 = 0;
                 } else {
-                    if cur_state.0 && cur_state.1 + word_w + ch_w > limit && word_w + ch_w > limit {
+                    if cur_state.0
+                        && cur_state.1 + word_w + char_width > limit
+                        && word_w + char_width > limit
+                    {
                         Self::flush_wrapped_size(
                             space_w,
                             &mut cur_state,
@@ -762,7 +768,7 @@ impl DeterministicTextMeasurer {
                             true,
                         );
                     }
-                    if word_has_chars && !cur_state.0 && word_w + ch_w > limit {
+                    if word_has_chars && !cur_state.0 && word_w + char_width > limit {
                         if word_w > *max_line_w {
                             *max_line_w = word_w;
                         }
@@ -770,7 +776,7 @@ impl DeterministicTextMeasurer {
                         word_w = 0.0;
                     }
                     word_has_chars = true;
-                    word_w += ch_w;
+                    word_w += char_width;
                 }
             }
         }
@@ -835,7 +841,7 @@ impl DeterministicTextMeasurer {
                 let mut cut_bytes: usize = 0;
                 for (byte_idx, ch) in raw_line.char_indices() {
                     let code: u32 = ch as u32;
-                    let ch_w: f32 = if matches!(code, 0x200B | 0x200C | 0x200D | 0xFE0E | 0xFE0F) {
+                    let char_width: f32 = if ZERO_WIDTH_CODEPOINTS.contains(&code) {
                         0.0
                     } else if code < 128 {
                         Self::ascii_advance(
@@ -851,10 +857,10 @@ impl DeterministicTextMeasurer {
                     } else {
                         non_ascii_w
                     };
-                    if acc + ch_w > target_w {
+                    if acc + char_width > target_w {
                         break;
                     }
-                    acc += ch_w;
+                    acc += char_width;
                     cut_bytes = byte_idx + ch.len_utf8();
                 }
                 let mut truncated: String = String::with_capacity(cut_bytes + 3);

@@ -50,13 +50,13 @@ pub(crate) const WHEEL_STANDALONE_SLOT_ROTOR: u16 = 4;
 /// Standalone wheel sub-material slot for high-contrast hub cap and asymmetric rotational marker.
 pub(crate) const WHEEL_STANDALONE_SLOT_ACCENT: u16 = 5;
 /// Angular segment count for hero supercar toroidal wheels.
-pub(crate) const VEHICLE_HERO_WHEEL_SEGS: usize = 16;
+pub(crate) const VEHICLE_HERO_WHEEL_SEGS: usize = 28;
 /// Angular segment count for NPC toroidal wheels.
-pub(crate) const VEHICLE_NPC_WHEEL_SEGS: usize = 12;
+pub(crate) const VEHICLE_NPC_WHEEL_SEGS: usize = 20;
 /// Angular segment count for curved fender flare arches on hero supercars.
-pub(crate) const VEHICLE_HERO_ARCH_SEGS: usize = 8;
+pub(crate) const VEHICLE_HERO_ARCH_SEGS: usize = 18;
 /// Angular segment count for curved fender flare arches on NPC vehicles.
-pub(crate) const VEHICLE_NPC_ARCH_SEGS: usize = 5;
+pub(crate) const VEHICLE_NPC_ARCH_SEGS: usize = 14;
 /// Minimum cross-product squared length accepted as a non-degenerate triangle.
 pub(crate) const VEHICLE_DEGENERATE_EPS_SQ: f32 = 1.0e-12;
 /// Default asset name for the sculpted Lamborghini supercar mesh.

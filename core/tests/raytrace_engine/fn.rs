@@ -42,7 +42,7 @@ fn blas_and_tlas_match_brute_force_across_transforms_and_dynamic_refit() {
         }
     }
     let blas_list: Vec<Blas3D> = vec![blas_box.clone(), blas_ground.clone()];
-    let mut tlas: Tlas3D = Tlas3D::new();
+    let mut tlas: Tlas3D = Tlas3D::default();
     let xf_a: Mat4 = Mat4::from_trs_euler(
         Vec3::new(-1.8, 0.9, -0.5),
         0.65,
@@ -247,7 +247,7 @@ fn whitted_fresnel_snell_beer_lambert_energy_conservation_and_tir() {
     let t_sum: Vec3 = tinted.beer_lambert_transmittance(2.0);
     assert!((t_d1.get_x() * t_d2.get_x() - t_sum.get_x()).abs() < 1e-5);
     assert!(t_sum.get_y() > t_sum.get_x());
-    let mut clear_scene: RaytraceScene = RaytraceScene::new();
+    let mut clear_scene: RaytraceScene = RaytraceScene::default();
     let clear_id: u32 = clear_scene.add_material(RtMaterial::glass(1.5));
     let _: usize = clear_scene.add_primitive(RtPrimitive::new(
         RtPrimitiveShape::Sphere {
@@ -257,7 +257,7 @@ fn whitted_fresnel_snell_beer_lambert_energy_conservation_and_tir() {
         clear_id,
     ));
     clear_scene.set_environment(RtEnvironment::Solid(Vec3::splat(1.0)));
-    let mut tinted_scene: RaytraceScene = RaytraceScene::new();
+    let mut tinted_scene: RaytraceScene = RaytraceScene::default();
     let tinted_id: u32 = tinted_scene.add_material(tinted);
     let _: usize = tinted_scene.add_primitive(RtPrimitive::new(
         RtPrimitiveShape::Sphere {
@@ -287,7 +287,7 @@ fn whitted_fresnel_snell_beer_lambert_energy_conservation_and_tir() {
 
 #[test]
 fn path_tracer_white_furnace_and_cornell_box_converge_without_nan_or_energy_gain() {
-    let mut furnace_diffuse: RaytraceScene = RaytraceScene::new();
+    let mut furnace_diffuse: RaytraceScene = RaytraceScene::default();
     let white_diff: u32 = furnace_diffuse.add_material(RtMaterial::lambert(Vec3::splat(1.0)));
     let _: usize = furnace_diffuse.add_primitive(RtPrimitive::new(
         RtPrimitiveShape::Sphere {
@@ -297,7 +297,7 @@ fn path_tracer_white_furnace_and_cornell_box_converge_without_nan_or_energy_gain
         white_diff,
     ));
     furnace_diffuse.set_environment(RtEnvironment::Solid(Vec3::splat(1.0)));
-    let mut furnace_metal: RaytraceScene = RaytraceScene::new();
+    let mut furnace_metal: RaytraceScene = RaytraceScene::default();
     let white_metal: u32 = furnace_metal.add_material(RtMaterial::metal(Vec3::splat(1.0), 0.35));
     let _: usize = furnace_metal.add_primitive(RtPrimitive::new(
         RtPrimitiveShape::Sphere {
@@ -354,7 +354,7 @@ fn path_tracer_white_furnace_and_cornell_box_converge_without_nan_or_energy_gain
 
 #[test]
 fn rtao_corner_occlusion_is_strictly_darker_than_open_sky_floor() {
-    let mut scene: RaytraceScene = RaytraceScene::new();
+    let mut scene: RaytraceScene = RaytraceScene::default();
     let matte: u32 = scene.add_material(RtMaterial::lambert(Vec3::splat(0.8)));
     let _: usize = scene.add_primitive(RtPrimitive::new(
         RtPrimitiveShape::Plane {

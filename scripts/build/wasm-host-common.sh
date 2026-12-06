@@ -83,10 +83,11 @@ build_shared_wasm_host() {
 
   if [ "${release_mode}" -eq 1 ]; then
     local wasm_schema
-    wasm_schema="$(strings "${WASM_HOST_BIN}" | grep -c "euv.ai.schema.v1" || true)"
-    log_info "Host WASM built ($(du -h "${WASM_HOST_BIN}" | cut -f1)), release ai-schema=${wasm_schema}"
+    local devtools_marker_pattern='euv\.ai\.schema\.v1|euv\.ai\.schema\.v2|euv-verify-protocol|euv-display-snapshot|euv-event-trace|euv-runtime-telemetry|__euvAiProtocol|euv_ai_protocol_dispatch'
+    wasm_schema="$(strings "${WASM_HOST_BIN}" | grep -Ec "${devtools_marker_pattern}" || true)"
+    log_info "Host WASM built ($(du -h "${WASM_HOST_BIN}" | cut -f1)), release devtools=${wasm_schema}"
     if [ "${wasm_schema}" -ne 0 ]; then
-      log_error "Release WASM leaked dev AI schema strings (${wasm_schema})"
+      log_error "Release WASM leaked dev AI schema/devtools markers (${wasm_schema})"
       return 1
     fi
   else

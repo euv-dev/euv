@@ -113,7 +113,7 @@ impl Default for SceneTree {
             meta: vec![NodeMeta::new(1, NODE_FLAG_ALIVE, DIRTY_ALL)],
             topology: vec![NodeTopology::default()],
             compact_paints: vec![root_compact],
-            effect_table: EffectTable::new(),
+            effect_table: EffectTable::default(),
             free_list: Vec::new(),
             live_count: 1,
             live_lifecycle_count: 0,
@@ -5789,7 +5789,7 @@ impl Context {
             gesture,
             swipe_drag_offset,
             system_back,
-            dynamic_hub: DynamicUpdateHub::new(),
+            dynamic_hub: DynamicUpdateHub::default(),
             fps_limit,
             live_fps,
             present_fps,
@@ -5810,6 +5810,8 @@ impl Context {
             shared: Rc::new(ContextShared {
                 fullscreen_depth: Cell::new(0),
                 clock_ms: Cell::new(0),
+                next_timer_id: Cell::new(0),
+                pending_timers: RefCell::new(Vec::new()),
                 owned_signals,
                 runtime_epoch: current_runtime_epoch(),
             }),
@@ -6010,6 +6012,120 @@ impl Context {
         shared
             .clock_ms
             .set(shared.clock_ms.get().saturating_add(delta_ms));
+    }
+
+    /// Schedules a one-shot callback to run after `delay_ms` milliseconds across Native, Mobile, WebAssembly, and Headless runtimes with zero busy-spinning.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `u64` - Delay in milliseconds (clamped to `>= 1`).
+    /// - `CallbackFn` - One-shot closure invoked outside any scene or timer borrow once due.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Unique timeout identifier accepted by `cancel_timeout`.
+    pub fn schedule_timeout<CallbackFn>(&self, delay_ms: u64, callback: CallbackFn) -> u64
+    where
+        CallbackFn: FnOnce() + 'static,
+    {
+        let Self { shared, .. } = self;
+        let clamped_delay: u64 = delay_ms.max(1);
+        let timer_id: u64 = shared.next_timer_id.get().wrapping_add(1).max(1);
+        shared.next_timer_id.set(timer_id);
+        let due_wall_ms: u64 = context_monotonic_wall_ms().saturating_add(clamped_delay);
+        let due_clock_ms: u64 = shared.clock_ms.get().saturating_add(clamped_delay);
+        if let Ok(mut timers) = shared.pending_timers.try_borrow_mut() {
+            timers.push(ContextTimeoutEntry {
+                id: timer_id,
+                due_wall_ms,
+                due_clock_ms,
+                callback: Box::new(callback),
+            });
+        }
+        notify_frame_needed();
+        timer_id
+    }
+
+    /// Cancels a previously scheduled one-shot timeout if it has not yet fired.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `u64` - Timeout identifier returned by `schedule_timeout` (`0` is a no-op).
+    pub fn cancel_timeout(&self, timer_id: u64) {
+        if timer_id == 0 {
+            return;
+        }
+        let Self { shared, .. } = self;
+        if let Ok(mut timers) = shared.pending_timers.try_borrow_mut() {
+            timers.retain(|entry: &ContextTimeoutEntry| entry.id != timer_id);
+        }
+    }
+
+    /// Returns the remaining delay in milliseconds until the earliest pending timeout expires, or `None` when no timeouts are queued.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u64>` - Milliseconds until the next timeout wakes (`>= 1`, or `0` if already due), else `None`.
+    #[must_use]
+    pub fn next_timeout_delay_ms(&self) -> Option<u64> {
+        let Self { shared, .. } = self;
+        let timers: Ref<'_, Vec<ContextTimeoutEntry>> = shared.pending_timers.try_borrow().ok()?;
+        if timers.is_empty() {
+            return None;
+        }
+        let wall_now: u64 = context_monotonic_wall_ms();
+        let clock_now: u64 = shared.clock_ms.get();
+        let mut min_rem: u64 = u64::MAX;
+        for entry in timers.iter() {
+            let wall_rem: u64 = entry.due_wall_ms.saturating_sub(wall_now);
+            let clock_rem: u64 = entry.due_clock_ms.saturating_sub(clock_now);
+            min_rem = min_rem.min(wall_rem.min(clock_rem));
+        }
+        Some(min_rem)
+    }
+
+    /// Drains and invokes all pending timeouts whose wall-clock or logical-clock deadline has elapsed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of due timeout callbacks invoked.
+    pub fn drain_due_timeouts(&self) -> usize {
+        let Self { shared, .. } = self;
+        let wall_now: u64 = context_monotonic_wall_ms();
+        let clock_now: u64 = shared.clock_ms.get();
+        let mut due_callbacks: Vec<ContextTimeoutCallback> = Vec::new();
+        if let Ok(mut timers) = shared.pending_timers.try_borrow_mut() {
+            if timers.is_empty() {
+                return 0;
+            }
+            let mut remaining: Vec<ContextTimeoutEntry> = Vec::with_capacity(timers.len());
+            for entry in timers.drain(..) {
+                if wall_now >= entry.due_wall_ms || clock_now >= entry.due_clock_ms {
+                    due_callbacks.push(entry.callback);
+                } else {
+                    remaining.push(entry);
+                }
+            }
+            *timers = remaining;
+        }
+        let fired_count: usize = due_callbacks.len();
+        for callback in due_callbacks.into_iter() {
+            callback();
+        }
+        if fired_count > 0 {
+            notify_frame_needed();
+        }
+        fired_count
     }
 
     /// Requests graceful OS-level application termination across all platforms.

@@ -50,9 +50,76 @@ impl Default for CityEcosystemState3D {
             bird_flock: BoidsFlockSolver::new(boids_cfg, CITY_ECO_BOIDS_SEED),
             birds: Vec::new(),
             wind_sway_props: Vec::new(),
+            interactive_props: Vec::new(),
+            tree_canopy_anchors: Vec::new(),
             river_water_objects: Vec::new(),
             summary: CityEcosystemSummary3D::default(),
         }
+    }
+}
+
+/// Construction and classification helpers for `InteractiveProp3D`.
+impl InteractiveProp3D {
+    /// Creates an upright, undisturbed interactive city prop anchored at `transform`.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Primary scene object index.
+    /// - `InteractivePropKind3D` - Knockable or crushable behavior category.
+    /// - `Transform3D` - Initial anchored world transform.
+    /// - `f32` - Horizontal collision trigger radius in meters.
+    /// - `f32` - Vertical center offset when resting on the ground.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized interactive prop ready for live physics simulation.
+    #[must_use]
+    pub(crate) fn new_upright(
+        object_index: usize,
+        prop_kind: InteractivePropKind3D,
+        transform: Transform3D,
+        hit_radius: f32,
+        rest_height_offset: f32,
+    ) -> Self {
+        let base_position: Vec3 = transform.get_position();
+        let base_yaw_rad: f32 = transform.get_yaw_rad();
+        Self {
+            object_index,
+            attached_obj_index: None,
+            attached_light_index: None,
+            attached_local_offset: Vec3::zero(),
+            attached_base_scale: Vec3::splat(1.0),
+            prop_kind,
+            base_position,
+            position: base_position,
+            base_yaw_rad,
+            base_scale: transform.get_scale(),
+            rotation: transform.get_rotation(),
+            velocity: Vec3::zero(),
+            angular_velocity: Vec3::zero(),
+            hit_radius,
+            rest_height_offset,
+            knocked: false,
+            settled: false,
+            geyser_timer_secs: 0.0,
+            crush_amount: 0.0,
+            crush_dir_east: 0.0,
+            crush_dir_north: -1.0,
+            burst_cooldown_secs: 0.0,
+        }
+    }
+
+    /// Returns `true` when this prop is crushable vegetation rather than a rigid knockable object.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for flowerbeds, shrubs, reeds, and grass clumps.
+    #[must_use]
+    pub fn is_crushable_flora(&self) -> bool {
+        matches!(
+            self.get_prop_kind(),
+            InteractivePropKind3D::Flowerbed | InteractivePropKind3D::FoliageClump
+        )
     }
 }
 

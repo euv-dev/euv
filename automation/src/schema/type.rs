@@ -14,3 +14,6 @@ pub type AiConfigHandler = Rc<RefCell<dyn FnMut(&str, &Value) -> Result<Value, S
 
 /// Callback reading host-application runtime configuration entries for requested keys (empty = all).
 pub type AiConfigReader = Rc<RefCell<dyn FnMut(&[String]) -> Value>>;
+
+/// Mutable borrow guard over an `AiConfigReader` closure.
+pub(crate) type AiConfigReaderGuard<'a> = RefMut<'a, dyn FnMut(&[String]) -> Value>;

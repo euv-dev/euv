@@ -40,7 +40,10 @@ use std::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{env::temp_dir, fs, path::PathBuf, time::Instant};
-#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
 use std::{
     ffi::{CStr, CString, NulError, c_char},
     io::{self, ErrorKind, Read, Write},
@@ -56,7 +59,7 @@ use std::{
 
 #[cfg(target_arch = "wasm32")]
 use euv::web_sys::{Performance, Window, window};
-#[cfg(all(target_arch = "wasm32", feature = "devtools"))]
+#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
 use euv::{
     js_sys::{Object, Reflect},
     wasm_bindgen::{JsValue, closure::Closure},

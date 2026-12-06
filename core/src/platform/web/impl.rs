@@ -1340,7 +1340,7 @@ impl PlatformBackend for WebPlatform {
         }
         let batches: &[GpuBatch] = submission.get_batches().as_slice();
         if !web_batches_support_gl2_direct(batches) {
-            return Ok(GpuPresentReceipt::unsupported());
+            return Ok(GpuPresentReceipt::default());
         }
         match self.present_gl2_direct_batches(
             id,
@@ -1357,7 +1357,7 @@ impl PlatformBackend for WebPlatform {
                 0,
                 false,
             )),
-            Err(_) => Ok(GpuPresentReceipt::unsupported()),
+            Err(_) => Ok(GpuPresentReceipt::default()),
         }
     }
 

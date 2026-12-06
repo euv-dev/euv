@@ -1084,3 +1084,177 @@ fn interactive_clicks_drive_datagrid_kanban_notifications_and_inspector() {
     let _: FrameStats = app.step_frame().unwrap();
     assert!(grp_open.get_untracked());
 }
+
+#[test]
+fn datagrid_clear_outline_vector_check_badge_centering_and_split_pane_auto_height() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let palette: ThemePalette = tokens.get_palette();
+    let outline_surf: SurfaceColors =
+        palette.interaction_colors(InteractionRole::OutlineSurface, false, false, false);
+    let sel_sig: Signal<Vec<usize>> = Signal::new(vec![0]);
+    let notif_sig: Signal<Vec<EuvNotificationEntry>> =
+        Signal::new(vec![EuvNotificationEntry::new(
+            "n1".to_string(),
+            "Deploy".to_string(),
+            "Artifact published".to_string(),
+        )]);
+    let split_ratio: Signal<f32> = Signal::new(0.5);
+    let split_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let split_ref: Rc<Cell<NodeId>> = Rc::clone(&split_cell);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win
+        .set_size(1000, 1200)
+        .set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let grid: NodeId = EuvDataGrid::new(
+            vec![EuvDataGridColumn::new(
+                "name".to_string(),
+                "Name".to_string(),
+            )],
+            vec![vec!["RowAlpha".to_string()]],
+            tokens,
+        )
+        .selected_rows(sel_sig)
+        .render();
+        let notifs: NodeId = EuvNotificationCenter::new(notif_sig, tokens).render();
+        let split: NodeId = EuvSplitPane::new(
+            split_ratio,
+            view! { text { "Short Left" } },
+            view! { text { "Short Right" } },
+            tokens,
+        )
+        .render();
+        split_ref.set(split);
+        EuvStack::vertical(tokens)
+            .child(grid)
+            .child(notifs)
+            .child(split)
+            .render()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let (clear_ok, mark_ok, check_canvas_ok, badge_centered_ok, unread_centered_ok, split_height): (
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+        f32,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut clear_btn_ok: bool = false;
+            let mut mark_btn_ok: bool = false;
+            let mut has_check_canvas: bool = false;
+            let mut sel_badge_ok: bool = false;
+            let mut unread_badge_ok: bool = false;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if let Some(a11y) = node.a11y_props_ref()
+                    && a11y.get_role() == A11yRole::Checkbox
+                    && a11y.get_label().as_str() == DATAGRID_SELECT_ROW_A11Y
+                {
+                    for box_id in tree.children_iter(nid) {
+                        let box_bounds: Rect = tree.node_screen_bounds(box_id).unwrap_or_default();
+                        for icon_id in tree.children_iter(box_id) {
+                            if tree.get_node(icon_id).is_some_and(|child_node: &SceneNode| {
+                                matches!(child_node.get_kind(), NodeKind::Canvas(_))
+                            }) {
+                                let icon_bounds: Rect =
+                                    tree.node_screen_bounds(icon_id).unwrap_or_default();
+                                let delta_horiz: f32 = (box_bounds.get_x() + box_bounds.get_width() * 0.5)
+                                    - (icon_bounds.get_x() + icon_bounds.get_width() * 0.5);
+                                let delta_vert: f32 = (box_bounds.get_y() + box_bounds.get_height() * 0.5)
+                                    - (icon_bounds.get_y() + icon_bounds.get_height() * 0.5);
+                                if delta_horiz.abs() <= 0.5 && delta_vert.abs() <= 0.5 {
+                                    has_check_canvas = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if let NodeKind::Text(txt) = node.get_kind() {
+                    let parent_opt: Option<NodeId> = node.parent_id();
+                    if txt.as_str() == "Clear"
+                        && let Some(btn_id) = parent_opt
+                        && let Some(btn_node) = tree.get_node(btn_id)
+                    {
+                        let paint: &PaintStyle = btn_node.style_ref().paint_ref();
+                        clear_btn_ok = paint.background_color() == Some(outline_surf.get_bg())
+                            && paint.get_border().get_width() > 0.0;
+                    }
+                    if txt.as_str() == "Mark all read"
+                        && let Some(btn_id) = parent_opt
+                        && let Some(btn_node) = tree.get_node(btn_id)
+                    {
+                        let paint: &PaintStyle = btn_node.style_ref().paint_ref();
+                        mark_btn_ok = paint.background_color() == Some(outline_surf.get_bg())
+                            && paint.get_border().get_width() > 0.0;
+                    }
+                    if txt.as_str() == "1 selected"
+                        && let Some(badge_id) = parent_opt
+                        && let Some(row_id) = tree.get_node(badge_id).and_then(SceneNode::parent_id)
+                        && let Some(bb) = tree.node_screen_bounds(badge_id)
+                        && let Some(rb) = tree.node_screen_bounds(row_id)
+                    {
+                        let bcy: f32 = bb.get_y() + bb.get_height() * 0.5;
+                        let rcy: f32 = rb.get_y() + rb.get_height() * 0.5;
+                        sel_badge_ok = (bcy - rcy).abs() <= 0.75;
+                    }
+                    if txt.as_str() == "1 unread"
+                        && let Some(badge_id) = parent_opt
+                        && let Some(row_id) = tree.get_node(badge_id).and_then(SceneNode::parent_id)
+                        && let Some(bb) = tree.node_screen_bounds(badge_id)
+                        && let Some(rb) = tree.node_screen_bounds(row_id)
+                    {
+                        let bcy: f32 = bb.get_y() + bb.get_height() * 0.5;
+                        let rcy: f32 = rb.get_y() + rb.get_height() * 0.5;
+                        unread_badge_ok = (bcy - rcy).abs() <= 0.75;
+                    }
+                }
+            }
+            let measured_split_height: f32 = tree
+                .node_screen_bounds(split_cell.get())
+                .map(|rect_bounds: Rect| rect_bounds.get_height())
+                .unwrap_or(999.0);
+            (
+                clear_btn_ok,
+                mark_btn_ok,
+                has_check_canvas,
+                sel_badge_ok,
+                unread_badge_ok,
+                measured_split_height,
+            )
+        },
+        (false, false, false, false, false, 999.0),
+    );
+    assert!(
+        clear_ok,
+        "DataGrid Clear control must render as a bordered Outline button"
+    );
+    assert!(
+        mark_ok,
+        "NotificationCenter Mark all read must render as a bordered Outline button"
+    );
+    assert!(
+        check_canvas_ok,
+        "DataGrid selected checkbox must render a centered vector Canvas checkmark"
+    );
+    assert!(
+        badge_centered_ok,
+        "DataGrid selected badge must center vertically with sibling toolbar controls"
+    );
+    assert!(
+        unread_centered_ok,
+        "NotificationCenter unread badge must center vertically with Mark all read"
+    );
+    assert!(
+        split_height > 20.0 && split_height < 140.0,
+        "Horizontal EuvSplitPane must size compactly to short content height: got {split_height:.1}px"
+    );
+}

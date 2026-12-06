@@ -14,9 +14,11 @@ use std::{
 
 #[cfg(target_os = "macos")]
 use euv::{MIN_REFRESH_RATE_HZ, PlatformKind};
-#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+#[cfg(any(debug_assertions, feature = "devtools"))]
+#[cfg(not(target_arch = "wasm32"))]
 use euv_automation::{AiAppHooks, AiSchemaProtocol};
-#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+#[cfg(any(debug_assertions, feature = "devtools"))]
+#[cfg(not(target_arch = "wasm32"))]
 use euv_example::{FLAG_AI_QUERY, FLAG_AI_SCHEMA, FLAG_AI_URI, dispatch_automation_uri};
 #[cfg(not(target_arch = "wasm32"))]
 use euv_example::{FLAG_CAPTURE_DIR, capture_showcase_screenshots};
@@ -413,7 +415,8 @@ fn main() {
         }
         return;
     }
-    #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    #[cfg(not(target_arch = "wasm32"))]
     if args.iter().any(|arg: &String| arg == FLAG_AI_SCHEMA) {
         if let Ok((mut app, state)) = create_showcase_app(true, RenderMode::Software) {
             drop(app.step_frame());
@@ -425,7 +428,8 @@ fn main() {
         }
         return;
     }
-    #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(pos) = args.iter().position(|arg: &String| arg == FLAG_AI_QUERY)
         && let Some(query_json) = args.get(pos + 1)
     {
@@ -439,7 +443,8 @@ fn main() {
         }
         return;
     }
-    #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(pos) = args.iter().position(|arg: &String| arg == FLAG_AI_URI)
         && let Some(uri) = args.get(pos + 1)
     {

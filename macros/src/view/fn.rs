@@ -1492,7 +1492,7 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
         node_expr = quote! {
             ::euv::finish_node_patch(
                 #node_expr,
-                ::euv::NodeInitPatch::empty() #(#patch_calls)*,
+                ::euv::NodeInitPatch::default() #(#patch_calls)*,
             )
         };
     }

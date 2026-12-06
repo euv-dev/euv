@@ -3,6 +3,7 @@ mod audio;
 mod audio_output;
 mod camera;
 mod clock;
+mod deferred;
 mod ecs;
 mod engine3d;
 mod fluid;
@@ -17,9 +18,9 @@ mod tilemap;
 mod viewport;
 
 pub use {
-    algorithms::*, audio::*, audio_output::*, camera::*, clock::*, ecs::*, engine3d::*, fluid::*,
-    fluid_kit::*, input::*, pacing::*, particles::*, physics::*, snapshot::*, surface::*,
-    tilemap::*, viewport::*,
+    algorithms::*, audio::*, audio_output::*, camera::*, clock::*, deferred::*, ecs::*,
+    engine3d::*, fluid::*, fluid_kit::*, input::*, pacing::*, particles::*, physics::*,
+    snapshot::*, surface::*, tilemap::*, viewport::*,
 };
 
 use super::*;

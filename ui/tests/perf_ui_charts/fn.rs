@@ -1,10 +1,10 @@
 use super::*;
 
 fn build_sample_hover_line_option() -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new("Throughput Telemetry"))
         .tooltip(EuvChartTooltip::axis(EuvChartAxisPointerType::Cross))
-        .toolbox(EuvChartToolbox::full())
+        .toolbox(EuvChartToolbox::default())
         .x_axis(EuvChartAxis::category(vec![
             "Mon".to_string(),
             "Tue".to_string(),
@@ -12,7 +12,7 @@ fn build_sample_hover_line_option() -> EuvChartOption {
             "Thu".to_string(),
             "Fri".to_string(),
         ]))
-        .y_axis(EuvChartAxis::value())
+        .y_axis(EuvChartAxis::default())
         .add_series(EuvChartSeries::new(
             "Frames",
             EuvChartSeriesData::Line(
@@ -161,9 +161,9 @@ fn echart_lazy_option_loader_defers_offscreen_cards_until_visible() {
         let mut ctx: Context = current_context();
         for card_idx in 0..6usize {
             let counter: Rc<Cell<usize>> = Rc::clone(&loaded_mount);
-            let shell: EuvChartOption = EuvChartOption::new()
+            let shell: EuvChartOption = EuvChartOption::default()
                 .title(EuvChartTitle::new(format!("Lazy Card {card_idx}")))
-                .toolbox(EuvChartToolbox::full().magic_type(false));
+                .toolbox(EuvChartToolbox::default().magic_type(false));
             let loader: Rc<dyn Fn() -> EuvChartOption> = Rc::new(move || {
                 counter.set(counter.get().saturating_add(1));
                 build_sample_hover_line_option()

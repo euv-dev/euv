@@ -1,6 +1,31 @@
 #[cfg(not(target_arch = "wasm32"))]
 use super::*;
 
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    /// Elevates the calling Darwin thread's quality-of-service class for real-time 3D rendering.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - A 32-bit unsigned integer (`u32`).
+    /// - `i32` - A 32-bit signed integer (`i32`).
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - A 32-bit signed integer.
+    fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
+}
+
+/// Elevates the calling 3D render worker thread to interactive QoS on macOS so XNU prioritizes P-cores over background tasks.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn elevate_engine3d_worker_qos() {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: `pthread_set_qos_class_self_np` operates strictly on the calling thread with standard `QOS_CLASS_USER_INTERACTIVE` (`0x21`).
+        let _: i32 = unsafe { pthread_set_qos_class_self_np(MACOS_QOS_CLASS_USER_INTERACTIVE, 0) };
+    }
+}
+
 /// Returns the process-wide persistent 3D worker pool, lazily spawning warm worker threads once.
 ///
 /// # Returns
@@ -20,7 +45,7 @@ pub(crate) fn global_engine3d_pool() -> &'static Engine3dWorkerPool {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn run_engine3d_job_loop(job: &Engine3dJob) {
     loop {
-        let chunk_idx: usize = job.next_chunk.value.fetch_add(1, Ordering::AcqRel);
+        let chunk_idx: usize = job.next_chunk.value.fetch_add(1, Ordering::Relaxed);
         if chunk_idx >= job.total_chunks {
             break;
         }

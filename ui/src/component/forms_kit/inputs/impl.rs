@@ -568,7 +568,7 @@ impl EuvSearchBar {
         let root_base_style: Style = style! {
             Width(Length::Percent(100.0))
             Height(Length::Px(init_geometry.get_control_md()))
-            Padding(Edges::symmetric(0.0, SPACE_SM))
+            Padding(Edges::symmetric(0.0, SPACE_MD))
             AlignItems::Center
             Gap(SPACE_SM)
             Background(card_surface.get_bg())

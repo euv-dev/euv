@@ -1050,22 +1050,9 @@ impl Default for RaytraceScene {
     ///
     /// - `Self` - Empty scene ready for geometry and lights.
     fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Geometry management, unified ray queries, environment shading, and `World3D` conversion for `RaytraceScene`.
-impl RaytraceScene {
-    /// Creates an empty ray-tracing scene with a default neutral diffuse material registered at index `0`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Empty `RaytraceScene`.
-    #[must_use]
-    pub fn new() -> Self {
         Self {
             blas_list: Vec::new(),
-            tlas: Tlas3D::new(),
+            tlas: Tlas3D::default(),
             primitives: Vec::new(),
             sdf_tracers: Vec::new(),
             materials: vec![RtMaterial::default()],
@@ -1075,7 +1062,10 @@ impl RaytraceScene {
             revision: 1,
         }
     }
+}
 
+/// Geometry management, unified ray queries, environment shading, and `World3D` conversion for `RaytraceScene`.
+impl RaytraceScene {
     /// Increments the scene revision counter so temporal accumulators invalidate stale frames.
     ///
     /// # Arguments
@@ -1445,7 +1435,7 @@ impl RaytraceScene {
     /// - `Self` - Populated `RaytraceScene` with built BLAS/TLAS acceleration structures.
     #[must_use]
     pub fn from_world3d(world: &World3D, aspect: f32) -> Self {
-        let mut scene: Self = Self::new();
+        let mut scene: Self = Self::default();
         let mesh_chains: &[MeshLodChain] = world.get_mesh_library().as_slice();
         let mut mesh_to_blas: Vec<Option<u32>> = Vec::with_capacity(mesh_chains.len());
         for chain in mesh_chains {
@@ -1555,24 +1545,14 @@ impl Default for RaytraceSceneBuilder {
     ///
     /// - `Self` - Empty builder.
     fn default() -> Self {
-        Self::new()
+        Self {
+            scene: RaytraceScene::default(),
+        }
     }
 }
 
 /// Fluent scene assembly helpers and curated presets (Cornell Box, Glass Gallery, Lit Outdoor) for `RaytraceSceneBuilder`.
 impl RaytraceSceneBuilder {
-    /// Creates a new fluent `RaytraceSceneBuilder`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Builder wrapping an empty `RaytraceScene`.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            scene: RaytraceScene::new(),
-        }
-    }
-
     /// Configures the camera on the scene under construction.
     ///
     /// # Arguments
@@ -1648,7 +1628,7 @@ impl RaytraceSceneBuilder {
     /// - `RaytraceScene` - Ready-to-trace Cornell Box scene.
     #[must_use]
     pub fn cornell_box(aspect: f32) -> RaytraceScene {
-        let mut scene: RaytraceScene = RaytraceScene::new();
+        let mut scene: RaytraceScene = RaytraceScene::default();
         let white_mat: u32 = scene.add_material(RtMaterial::lambert(Vec3::new(0.76, 0.75, 0.72)));
         let red_mat: u32 = scene.add_material(RtMaterial::lambert(Vec3::new(0.68, 0.12, 0.10)));
         let green_mat: u32 = scene.add_material(RtMaterial::lambert(Vec3::new(0.14, 0.52, 0.18)));
@@ -1756,7 +1736,7 @@ impl RaytraceSceneBuilder {
     /// - `RaytraceScene` - Ready-to-trace glass gallery scene.
     #[must_use]
     pub fn glass_gallery(aspect: f32) -> RaytraceScene {
-        let mut scene: RaytraceScene = RaytraceScene::new();
+        let mut scene: RaytraceScene = RaytraceScene::default();
         let floor_mat: u32 = scene.add_material(RtMaterial::clearcoat(
             Vec3::new(0.18, 0.20, 0.24),
             0.35,
@@ -1877,7 +1857,7 @@ impl RaytraceSceneBuilder {
     /// - `RaytraceScene` - Ready-to-trace outdoor scene.
     #[must_use]
     pub fn lit_outdoor(aspect: f32) -> RaytraceScene {
-        let mut scene: RaytraceScene = RaytraceScene::new();
+        let mut scene: RaytraceScene = RaytraceScene::default();
         let ground_mat: u32 =
             scene.add_material(RtMaterial::oren_nayar(Vec3::new(0.42, 0.46, 0.38), 0.5));
         let stone_mat: u32 = scene.add_material(RtMaterial::lambert(Vec3::new(0.78, 0.74, 0.68)));

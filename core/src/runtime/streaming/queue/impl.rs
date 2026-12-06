@@ -2,18 +2,6 @@ use super::*;
 
 /// Atomic cancellation operations for `CancelToken`.
 impl CancelToken {
-    /// Creates an active (non-cancelled) `CancelToken`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Fresh active cancellation token.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            state: Arc::new(AtomicU8::new(0)),
-        }
-    }
-
     /// Signals cancellation so queued or in-flight work can abort cooperatively.
     pub fn cancel(&self) {
         let Self { state, .. } = self;
@@ -40,19 +28,6 @@ impl Default for PriorityStreamQueue {
     ///
     /// - `Self` - Initialized empty 4-lane queue.
     fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Coalescing, reprioritization, work-stealing pop, and atomic cancellation routines for `PriorityStreamQueue`.
-impl PriorityStreamQueue {
-    /// Creates a new empty 4-lane `PriorityStreamQueue`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Ready priority streaming queue.
-    #[must_use]
-    pub fn new() -> Self {
         Self {
             inner: Mutex::new(PriorityQueueInner::default()),
             non_empty_mask: AtomicU8::new(0),
@@ -63,7 +38,10 @@ impl PriorityStreamQueue {
             wake_signal: Condvar::new(),
         }
     }
+}
 
+/// Coalescing, reprioritization, work-stealing pop, and atomic cancellation routines for `PriorityStreamQueue`.
+impl PriorityStreamQueue {
     /// Recomputes the 4-bit lock-free lane occupancy mask and queued count from `inner`.
     ///
     /// # Arguments
@@ -116,7 +94,7 @@ impl PriorityStreamQueue {
         } = self;
         let Ok(mut guard) = inner.lock() else {
             return (
-                StreamRequestHandle::new(key_hash, priority, CancelToken::new()),
+                StreamRequestHandle::new(key_hash, priority, CancelToken::default()),
                 false,
             );
         };
@@ -165,7 +143,7 @@ impl PriorityStreamQueue {
             );
         }
         let gen_id: u64 = next_generation.fetch_add(1, Ordering::Relaxed);
-        let token: CancelToken = CancelToken::new();
+        let token: CancelToken = CancelToken::default();
         let entry: ActiveStreamEntry = ActiveStreamEntry {
             priority,
             generation: gen_id,

@@ -445,6 +445,34 @@ pub struct World3D {
     pub(crate) pbr_pass_scratch: World3dPbrPassScratch,
     /// Persistent living city ecosystem state driving live traffic lights, drifting cumulus clouds, `BoidsFlockSolver` flocking birds, river shimmer, and wind sway.
     pub(crate) city_ecosystem: CityEcosystemState3D,
+    /// Shared copy-on-write 2D spatial grid indexing static solid colliders for O(1) narrow-phase collision queries (`O(1)` `Arc::clone` on world clone).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) static_collider_grid: Arc<StaticColliderGrid3D>,
+}
+
+/// Flat CSR 2D spatial hash grid accelerating `World3D::mesh_oriented_box_collision` over static solid colliders with zero per-query heap allocations.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StaticColliderGrid3D {
+    /// Horizontal cell size in meters (`16.0m`).
+    pub(crate) cell_size: f32,
+    /// Minimum grid cell column along world X.
+    pub(crate) min_cell_col: i32,
+    /// Minimum grid cell row along world Z.
+    pub(crate) min_cell_row: i32,
+    /// Number of grid columns along world X.
+    pub(crate) cols: usize,
+    /// Number of grid rows along world Z.
+    pub(crate) rows: usize,
+    /// CSR prefix-sum offsets into `cell_objects` (`len == cols * rows + 1`).
+    pub(crate) cell_offsets: Vec<u32>,
+    /// Flat static collider object indices grouped per 2D cell.
+    pub(crate) cell_objects: Vec<u32>,
+    /// Flat list of dynamic collider object indices tested independently of static cells.
+    pub(crate) dynamic_objects: Vec<u32>,
+    /// Snapshot of `World3D::objects.len()` when this grid was built.
+    pub(crate) object_count: usize,
 }
 
 /// Persistent flat scratch buffers reused by `World3D::build_gpu_scene_pass_into` for zero-allocation O(N) instanced batch building.
@@ -456,12 +484,24 @@ pub(crate) struct World3dGpuPassScratch {
     pub(crate) dynamic_pose_transforms: Vec<Transform3D>,
     /// Monotonic epoch counter incremented per pass (`0` triggers full reset on wrap).
     pub(crate) current_epoch: u32,
-    /// Per-mesh visible instance counts indexed by `mesh_id`.
+    /// Per-mesh opaque `LOD0` visible instance counts indexed by `mesh_id`.
     pub(crate) mesh_counts: Vec<u32>,
-    /// Per-mesh scatter write cursors indexed by `mesh_id`.
+    /// Per-mesh opaque `LOD0` scatter write cursors indexed by `mesh_id`.
     pub(crate) mesh_cursors: Vec<u32>,
-    /// Flat single-allocation gather buffer holding visible `(mesh_id, instance)` pairs before O(N) counting-sort scatter.
+    /// Flat single-allocation gather buffer holding visible opaque `LOD0` `(mesh_id, instance)` pairs before O(N) counting-sort scatter.
     pub(crate) visible_scratch: Vec<(u32, GpuWorld3dInstance)>,
+    /// Per-mesh opaque sculpted `LOD1` visible instance counts indexed by `mesh_id` (far-background distant instances).
+    pub(crate) lod1_mesh_counts: Vec<u32>,
+    /// Per-mesh opaque sculpted `LOD1` scatter write cursors indexed by `mesh_id`.
+    pub(crate) lod1_mesh_cursors: Vec<u32>,
+    /// Flat single-allocation gather buffer holding visible opaque `LOD1` `(mesh_id, instance)` pairs.
+    pub(crate) lod1_visible_scratch: Vec<(u32, GpuWorld3dInstance)>,
+    /// Per-mesh translucent visible instance counts indexed by `mesh_id`.
+    pub(crate) alpha_mesh_counts: Vec<u32>,
+    /// Per-mesh translucent scatter write cursors indexed by `mesh_id`.
+    pub(crate) alpha_mesh_cursors: Vec<u32>,
+    /// Flat single-allocation gather buffer holding visible translucent `(mesh_id, instance)` pairs (volumetric clouds, translucent river water).
+    pub(crate) alpha_visible_scratch: Vec<(u32, GpuWorld3dInstance)>,
 }
 
 /// Per-LOD quantized index range and quantization bounds cached inside `World3dPbrPassScratch`.
@@ -554,6 +594,12 @@ pub(crate) struct PlayerVehiclePhysics3D {
     /// Smoothly damped front-wheel physical steering yaw offset in `[-0.48, +0.48]` radians.
     #[get(type(copy))]
     pub(crate) front_steer_rad: f32,
+    /// Smoothly animated GTA-style amphibious horizontal wheel fold progress in `[0.0, 1.0]` (`0.0` road tires, `1.0` 90-degree folded hydro-turbines).
+    #[get(type(copy))]
+    pub(crate) water_fold_t: f32,
+    /// Whether the player vehicle is currently floating buoyantly on river or ocean water.
+    #[get(type(copy))]
+    pub(crate) on_water: bool,
 }
 
 /// Full dynamic rigid-body state for an autonomous NPC vehicle capable of boulevard cruising, off-road plaza free-roaming, and momentum-transfer impacts.

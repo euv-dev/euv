@@ -1,7 +1,7 @@
 /// Page title for `/kit-gallery`.
 pub(crate) const KIT_TITLE: &str = "Enterprise UI Kit Gallery";
 /// Page subtitle for `/kit-gallery`.
-pub(crate) const KIT_SUBTITLE: &str = "Zero-boilerplate declarative page assembled 100% from euv-ui v0.57.0 forms_kit, layout_kit, and data_kit primitives across all 34 themes.";
+pub(crate) const KIT_SUBTITLE: &str = "Zero-boilerplate declarative page assembled 100% from euv-ui v0.58.0 forms_kit, layout_kit, and data_kit primitives across all 34 themes.";
 /// Eyebrow badge text for `/kit-gallery`.
 pub(crate) const KIT_EYEBROW: &str = "ENTERPRISE COMPONENT KITS";
 /// Version/theme badge text for `/kit-gallery`.
@@ -121,7 +121,7 @@ pub(crate) const KIT_MASONRY_3_TITLE: &str = "Direct OS Rendering";
 pub(crate) const KIT_MASONRY_3_SUB: &str =
     "Metal, Vulkan, DirectX 12, WebGPU, Software, and Terminal.";
 /// Result headline text.
-pub(crate) const KIT_RESULT_TITLE: &str = "v0.57.0 Assembly Verified";
+pub(crate) const KIT_RESULT_TITLE: &str = "v0.58.0 Assembly Verified";
 /// Result subtitle text.
 pub(crate) const KIT_RESULT_SUB: &str =
     "All 8 Wave-1 kits and scene studio components passed clippy and WCAG contrast audits.";
@@ -192,3 +192,27 @@ pub(crate) const KIT_MOD_RAYTRACE: &str = "raytrace";
 pub(crate) const KIT_BACKEND_METAL: &str = "metal";
 /// Transfer item key for forms kit.
 pub(crate) const KIT_XFER_FORMS: &str = "forms";
+/// Mention candidate identifier for Alice Chen.
+pub(crate) const KIT_MENTION_ALICE_ID: &str = "alice";
+/// Mention candidate display name for Alice Chen.
+pub(crate) const KIT_MENTION_ALICE_NAME: &str = "Alice Chen";
+/// Mention candidate role for Alice Chen.
+pub(crate) const KIT_MENTION_ALICE_ROLE: &str = "Graphics Lead";
+/// Mention candidate avatar initials for Alice Chen.
+pub(crate) const KIT_MENTION_ALICE_AVATAR: &str = "AC";
+/// Mention candidate identifier for Bob Lin.
+pub(crate) const KIT_MENTION_BOB_ID: &str = "bob";
+/// Mention candidate display name for Bob Lin.
+pub(crate) const KIT_MENTION_BOB_NAME: &str = "Bob Lin";
+/// Mention candidate role for Bob Lin.
+pub(crate) const KIT_MENTION_BOB_ROLE: &str = "UI Architecture";
+/// Mention candidate avatar initials for Bob Lin.
+pub(crate) const KIT_MENTION_BOB_AVATAR: &str = "BL";
+/// Mention candidate identifier for Euv CI bot.
+pub(crate) const KIT_MENTION_BOT_ID: &str = "euv-bot";
+/// Mention candidate display name for Euv CI bot.
+pub(crate) const KIT_MENTION_BOT_NAME: &str = "Euv CI";
+/// Mention candidate role for Euv CI bot.
+pub(crate) const KIT_MENTION_BOT_ROLE: &str = "Release Auditor";
+/// Mention candidate avatar initials for Euv CI bot.
+pub(crate) const KIT_MENTION_BOT_AVATAR: &str = "CI";

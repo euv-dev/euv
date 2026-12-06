@@ -8,19 +8,6 @@ impl Default for LiquidOpticalRenderer {
     ///
     /// - `Self` - Default optical liquid renderer.
     fn default() -> Self {
-        Self::new_renderer()
-    }
-}
-
-/// Interactive PBF wake extraction, 3D origami paper boat projection, multi-threaded perspective ocean shading, and quarter-res HDR bloom compositing for `LiquidOpticalRenderer`.
-impl LiquidOpticalRenderer {
-    /// Constructs a new `LiquidOpticalRenderer` with pre-allocated default scratch storage.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Ready optical liquid renderer.
-    #[must_use]
-    pub fn new_renderer() -> Self {
         let init_w: usize = 96;
         let init_h: usize = 72;
         let len: usize = init_w * init_h;
@@ -50,7 +37,10 @@ impl LiquidOpticalRenderer {
             cam_sway_angle: 0.0,
         }
     }
+}
 
+/// Interactive PBF wake extraction, 3D origami paper boat projection, multi-threaded perspective ocean shading, and quarter-res HDR bloom compositing for `LiquidOpticalRenderer`.
+impl LiquidOpticalRenderer {
     /// Resolves lossless 1:1 physical optical render dimensions `(render_w, render_h)` without dropping DPR or clamping desktop/4K/5K/ultrawide sizes.
     ///
     /// # Arguments

@@ -73,7 +73,7 @@ impl Default for EuvChartPolar {
     fn default() -> Self {
         Self {
             angle_axis: EuvChartAxis::category(Vec::new()),
-            radius_axis: EuvChartAxis::value(),
+            radius_axis: EuvChartAxis::default(),
             radius_ratio: 0.72,
             center_x_ratio: 0.5,
             center_y_ratio: 0.5,
@@ -826,16 +826,6 @@ impl EuvChartAxis {
         axis
     }
 
-    /// Creates a continuous linear `Value` axis.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Value axis configuration.
-    #[must_use]
-    pub fn value() -> Self {
-        Self::default()
-    }
-
     /// Creates a continuous `Time` axis formatting numeric timestamps.
     ///
     /// # Returns
@@ -1269,16 +1259,6 @@ impl EuvChartGeoRegion {
 
 /// Fluent builders for `EuvChartGeo`.
 impl EuvChartGeo {
-    /// Creates a built-in stylized world map coordinate system.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - World geo coordinate system.
-    #[must_use]
-    pub fn world() -> Self {
-        Self::default()
-    }
-
     /// Creates a custom geo coordinate system from caller-supplied regions.
     ///
     /// # Arguments
@@ -1373,16 +1353,6 @@ impl EuvChartDataZoom {
         let mut dz: Self = Self::default();
         dz.set_kind(EuvChartDataZoomKind::Inside);
         dz
-    }
-
-    /// Creates a bottom interactive `Slider` range scrubber.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Slider data-zoom controller.
-    #[must_use]
-    pub fn slider() -> Self {
-        Self::default()
     }
 
     /// Sets the initial percentage window `(start_pct, end_pct)`.
@@ -1542,16 +1512,6 @@ impl EuvChartVisualMap {
 
 /// Fluent builders for `EuvChartToolbox`.
 impl EuvChartToolbox {
-    /// Creates a toolbox with all standard actions enabled.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Full toolbox configuration.
-    #[must_use]
-    pub fn full() -> Self {
-        Self::default()
-    }
-
     /// Toggles MagicType switcher availability.
     ///
     /// # Arguments
@@ -4167,16 +4127,6 @@ impl EuvChartSeries {
 
 /// Fluent declarative builders and safe option accessors for `EuvChartOption`.
 impl EuvChartOption {
-    /// Creates an empty declarative chart option ready for fluent chaining.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Empty chart option.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Sets the chart title block fluently.
     ///
     /// # Arguments

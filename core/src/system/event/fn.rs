@@ -123,7 +123,7 @@ pub(crate) fn reset_system_event_hub() {
         }
     });
     let _: Result<(), _> = LATEST_DEVICE_MOTION.try_with(|cell: &Cell<DeviceMotionSample>| {
-        cell.set(DeviceMotionSample::upright());
+        cell.set(DeviceMotionSample::default());
     });
 }
 

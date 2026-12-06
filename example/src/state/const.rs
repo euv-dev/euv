@@ -93,7 +93,9 @@ pub const URL_WASM_OVERSIZED: &str = "euv-cdn://faults/oversized.wasm";
 /// Application brand title displayed in the shell chrome.
 pub const SHOWCASE_BRAND: &str = "Euv Studio";
 
-pub(crate) const SHOWCASE_BUNDLE_ID: &str = "vip.ltpp.euv.showcase";
+pub(crate) const SHOWCASE_BUNDLE_ID: &str = "dev.euv.showcase";
+pub(crate) const THEME_MODE_DARK: &str = "Dark";
+pub(crate) const THEME_MODE_LIGHT: &str = "Light";
 pub(crate) const STATUS_RESTORED_NATIVE_SHELL: &str = "Restored built-in native dashboard shell";
 pub(crate) const NAV_SEC_START: &str = "START";
 pub(crate) const NAV_SEC_COMPONENTS: &str = "UI COMPONENTS";
@@ -261,3 +263,9 @@ pub(crate) const SOFTWARE_3D_MAX_PIXELS: u64 = 921_600;
 pub(crate) const SOFTWARE_3D_MAX_DRAW_DISTANCE: f32 = 240.0;
 /// Maximum reflection bounce depth applied locally during CPU software 3D fallback.
 pub(crate) const SOFTWARE_3D_MAX_REFLECTION_BOUNCES: u8 = 1;
+/// Loading banner title shown on Frame 0 while deferring `/game` 2D arcade arena hydration.
+pub(crate) const HUD_2D_LOADING_TITLE: &str = "Loading 2D Arcade Arena...";
+/// Loading banner title shown on Frame 0 while deferring `/water` liquid studio hydration.
+pub(crate) const HUD_WATER_LOADING_TITLE: &str = "Loading SI PBF Liquid Studio...";
+/// Loading banner title shown on Frame 0 while deferring `/blender` PBR studio hydration.
+pub(crate) const HUD_BLENDER_LOADING_TITLE: &str = "Loading Blender PBR Studio...";

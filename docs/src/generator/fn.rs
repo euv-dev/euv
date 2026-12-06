@@ -75,6 +75,8 @@ pub fn generate_static_docs_with_options(
     let site_title_escaped: String = escape_html(site.get_title());
     let home_href: String = href_for_route(base, ROOT_ROUTE_STR);
     let home_href_escaped: String = escape_html(&home_href);
+    let dir_href: String = href_for_route(base, DOCS_DIRECTORY_ROUTE);
+    let directory_href_escaped: String = escape_html(&dir_href);
     let generated_at_escaped: String = escape_html(&generated_at);
     let base_json: String = to_string(base).unwrap_or_else(|_| EMPTY_JSON_STRING.to_string());
     for (idx, page) in ordered_pages.iter().enumerate() {
@@ -89,6 +91,7 @@ pub fn generate_static_docs_with_options(
             sidebar_entries: sidebar_entries.as_slice(),
             site_title_escaped: &site_title_escaped,
             home_href_escaped: &home_href_escaped,
+            directory_href_escaped: &directory_href_escaped,
             generated_at_escaped: &generated_at_escaped,
             base_json: &base_json,
             prev_page,
@@ -110,6 +113,32 @@ pub fn generate_static_docs_with_options(
             fs::write(&clean_file, &html)?;
         }
     }
+    let dir_ctx: PageRenderContext<'_> = PageRenderContext {
+        site,
+        sidebar_entries: sidebar_entries.as_slice(),
+        site_title_escaped: &site_title_escaped,
+        home_href_escaped: &home_href_escaped,
+        directory_href_escaped: &directory_href_escaped,
+        generated_at_escaped: &generated_at_escaped,
+        base_json: &base_json,
+        prev_page: None,
+        next_page: None,
+        search_json_compact: &search_json_compact,
+        options,
+    };
+    let dir_html: String = render_directory_page_html(&dir_ctx);
+    let dir_file: PathBuf = html_path_for_route(out_dir, DOCS_DIRECTORY_ROUTE);
+    if let Some(parent) = dir_file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&dir_file, &dir_html)?;
+    if options.get_clean_urls() {
+        let dir_clean_file: PathBuf = clean_html_path_for_route(out_dir, DOCS_DIRECTORY_ROUTE);
+        if let Some(parent) = dir_clean_file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&dir_clean_file, &dir_html)?;
+    }
     if let Some(first_page) = ordered_pages.first().copied()
         && !out_dir.join(INDEX_HTML_NAME).exists()
     {
@@ -118,6 +147,7 @@ pub fn generate_static_docs_with_options(
             sidebar_entries: sidebar_entries.as_slice(),
             site_title_escaped: &site_title_escaped,
             home_href_escaped: &home_href_escaped,
+            directory_href_escaped: &directory_href_escaped,
             generated_at_escaped: &generated_at_escaped,
             base_json: &base_json,
             prev_page: None,
@@ -170,6 +200,8 @@ pub fn render_page_html(site: &DocSite, page: &DocPage, generated_at: &str) -> S
     let site_title_escaped: String = escape_html(site.get_title());
     let home_href: String = href_for_route(base, ROOT_ROUTE_STR);
     let home_href_escaped: String = escape_html(&home_href);
+    let dir_href: String = href_for_route(base, DOCS_DIRECTORY_ROUTE);
+    let directory_href_escaped: String = escape_html(&dir_href);
     let generated_at_escaped: String = escape_html(generated_at);
     let base_json: String = to_string(base).unwrap_or_else(|_| EMPTY_JSON_STRING.to_string());
     let ctx: PageRenderContext<'_> = PageRenderContext {
@@ -177,6 +209,7 @@ pub fn render_page_html(site: &DocSite, page: &DocPage, generated_at: &str) -> S
         sidebar_entries: sidebar_entries.as_slice(),
         site_title_escaped: &site_title_escaped,
         home_href_escaped: &home_href_escaped,
+        directory_href_escaped: &directory_href_escaped,
         generated_at_escaped: &generated_at_escaped,
         base_json: &base_json,
         prev_page: None,
@@ -286,15 +319,33 @@ fn render_page_html_with_context(page: &DocPage, ctx: &PageRenderContext<'_>) ->
         out.push_str(HTML_TOPBAR_MARK_CLOSE);
     }
     out.push_str(ctx.get_site_title_escaped());
-    out.push_str(HTML_TOPBAR_END);
-    if has_toc {
-        out.push_str(HTML_SHELL_OPEN);
+    out.push_str(HTML_TOPBAR_DIR_OPEN);
+    out.push_str(ctx.get_directory_href_escaped());
+    out.push_str(HTML_TOPBAR_DIR_CLOSE);
+    let hide_sidebar: bool = page.get_is_home() || page.get_route() == ROOT_ROUTE_STR;
+    let scoped_entries: Vec<&SidebarNavEntry<'_>> = if hide_sidebar {
+        Vec::new()
     } else {
-        out.push_str(HTML_SHELL_NO_TOC_OPEN);
+        filter_sidebar_entries_for_page(ctx.get_sidebar_entries(), page, site)
+    };
+    let show_sidebar: bool = !hide_sidebar && !scoped_entries.is_empty();
+    if !show_sidebar {
+        if has_toc {
+            out.push_str(HTML_SHELL_NO_SIDEBAR_TOC_OPEN);
+        } else {
+            out.push_str(HTML_SHELL_NO_SIDEBAR_OPEN);
+        }
+        out.push_str(HTML_MAIN_OPEN);
+    } else {
+        if has_toc {
+            out.push_str(HTML_SHELL_OPEN);
+        } else {
+            out.push_str(HTML_SHELL_NO_TOC_OPEN);
+        }
+        out.push_str(HTML_SIDEBAR_OPEN);
+        render_sidebar_nav_scoped(&scoped_entries, page.get_route(), &mut out);
+        out.push_str(HTML_SIDEBAR_CLOSE);
     }
-    out.push_str(HTML_SIDEBAR_OPEN);
-    render_sidebar_nav(ctx.get_sidebar_entries(), page.get_route(), &mut out);
-    out.push_str(HTML_SIDEBAR_CLOSE);
     out.push_str(HTML_BADGE_OPEN);
     push_escaped_html(&mut out, page.get_section());
     out.push_str(HTML_BADGE_CLOSE);
@@ -347,19 +398,73 @@ fn render_page_html_with_context(page: &DocPage, ctx: &PageRenderContext<'_>) ->
     out
 }
 
-/// Renders the grouped section-ordered sidebar links from pre-escaped entries into `out`.
+/// Filters static sidebar entries strictly to the active top-level project when inside a multi-project directory.
 ///
 /// # Arguments
 ///
-/// - `&[SidebarNavEntry<'_>]` - Pre-sorted and pre-escaped sidebar navigation entries.
+/// - `&'a [SidebarNavEntry<'a>]` - All pre-escaped site sidebar entries.
+/// - `&DocPage` - Active page being rendered.
+/// - `&DocSite` - Parent documentation site.
+///
+/// # Returns
+///
+/// - `Vec<&'a SidebarNavEntry<'a>>` - Scoped sidebar entries for the active project or standalone root pages.
+fn filter_sidebar_entries_for_page<'a>(
+    sidebar_entries: &'a [SidebarNavEntry<'a>],
+    page: &DocPage,
+    site: &DocSite,
+) -> Vec<&'a SidebarNavEntry<'a>> {
+    let catalog: Vec<DocCatalogNode> = site.catalog_tree();
+    let active_route: &str = page.get_route();
+    let first_seg: Option<&str> = active_route
+        .trim_start_matches('/')
+        .split('/')
+        .next()
+        .filter(|seg: &&str| !seg.is_empty());
+    let project_key: Option<&str> = catalog.iter().find_map(|node: &DocCatalogNode| {
+        if !node.get_is_dir() {
+            return None;
+        }
+        let seg_matched: bool = first_seg.is_some_and(|seg: &str| seg == node.get_key().as_str());
+        if node.contains_route(active_route) || seg_matched {
+            Some(node.get_key().as_str())
+        } else {
+            None
+        }
+    });
+    if let Some(proj) = project_key {
+        let prefix: String = format!("/{proj}/");
+        let exact: String = format!("/{proj}");
+        return sidebar_entries
+            .iter()
+            .filter(|entry: &&SidebarNavEntry<'a>| {
+                let route: &str = entry.get_route();
+                route == exact.as_str() || route.starts_with(prefix.as_str())
+            })
+            .collect();
+    }
+    sidebar_entries
+        .iter()
+        .filter(|entry: &&SidebarNavEntry<'a>| {
+            let route: &str = entry.get_route();
+            route != ROOT_ROUTE_STR && !route.trim_start_matches('/').contains('/')
+        })
+        .collect()
+}
+
+/// Renders scoped sidebar links into `out`.
+///
+/// # Arguments
+///
+/// - `&[&SidebarNavEntry<'_>]` - Scoped sidebar entries for the active project.
 /// - `&str` - Canonical route of the currently active page.
 /// - `&mut String` - HTML output buffer.
-fn render_sidebar_nav(
-    sidebar_entries: &[SidebarNavEntry<'_>],
+fn render_sidebar_nav_scoped(
+    sidebar_entries: &[&SidebarNavEntry<'_>],
     active_route: &str,
     out: &mut String,
 ) {
-    for entry in sidebar_entries.iter() {
+    for &entry in sidebar_entries.iter() {
         if let Some(sec_html) = entry.try_get_section_header_html() {
             out.push_str(sec_html);
         }
@@ -370,6 +475,118 @@ fn render_sidebar_nav(
         }
         out.push_str(entry.get_link_tail_html());
     }
+}
+
+/// Appends static HTML directory list items for one catalog subtree into `out`.
+///
+/// # Arguments
+///
+/// - `&DocCatalogNode` - Catalog tree node to emit.
+/// - `&str` - Normalized base URL prefix without trailing slash.
+/// - `&mut String` - Destination HTML output buffer.
+fn render_directory_node_items_html(node: &DocCatalogNode, base: &str, out: &mut String) {
+    let target_opt: Option<&str> =
+        if !node.get_is_dir() || (node.get_has_own_content() && !node.get_index_disabled()) {
+            node.try_get_route()
+                .as_deref()
+                .or_else(|| node.try_get_first_child_route().as_deref())
+        } else {
+            node.try_get_first_child_route()
+                .as_deref()
+                .or_else(|| node.try_get_route().as_deref())
+        };
+    if let Some(target) = target_opt {
+        let href: String = href_for_route(base, target);
+        out.push_str(HTML_LI_OPEN);
+        out.push_str(HTML_A_HREF_OPEN);
+        push_escaped_html(out, &href);
+        out.push_str(HTML_LINK_MID);
+        push_escaped_html(out, node.get_title());
+        out.push_str(HTML_LINK_CLOSE);
+        out.push_str(HTML_LI_CLOSE);
+    }
+    for child in node.get_children().iter() {
+        render_directory_node_items_html(child, base, out);
+    }
+}
+
+/// Renders the standalone static HTML full-directory page (`directory.html`) without a left sidebar.
+///
+/// # Arguments
+///
+/// - `&PageRenderContext<'_>` - Shared site and build options context.
+///
+/// # Returns
+///
+/// - `String` - Complete static HTML document for `/directory`.
+fn render_directory_page_html(ctx: &PageRenderContext<'_>) -> String {
+    let site: &DocSite = ctx.get_site();
+    let options: &DocsBuildOptions = ctx.get_options();
+    let base: &str = options.get_base_url().trim_end_matches('/');
+    let brand_char: char = brand_monogram(site.get_title());
+    let mut out: String = String::with_capacity(16384 + ctx.get_search_json_compact().len());
+    out.push_str(HTML_DOCTYPE);
+    out.push_str(HTML_DIR_TITLE);
+    out.push_str(HTML_TITLE_SEP);
+    out.push_str(ctx.get_site_title_escaped());
+    out.push_str(HTML_STYLES_AND_HEAD_END);
+    out.push_str(HTML_TOPBAR_START);
+    out.push_str(ctx.get_home_href_escaped());
+    if starts_with_ascii_ignore_case(site.get_title().trim(), BRAND_PREFIX_EUV) {
+        out.push_str(HTML_TOPBAR_LOGO_IMG);
+    } else {
+        out.push_str(HTML_TOPBAR_MARK_OPEN);
+        out.push(brand_char);
+        out.push_str(HTML_TOPBAR_MARK_CLOSE);
+    }
+    out.push_str(ctx.get_site_title_escaped());
+    out.push_str(HTML_TOPBAR_DIR_OPEN);
+    out.push_str(ctx.get_directory_href_escaped());
+    out.push_str(HTML_TOPBAR_DIR_CLOSE);
+    out.push_str(HTML_SHELL_NO_SIDEBAR_OPEN);
+    out.push_str(HTML_MAIN_OPEN);
+    out.push_str(HTML_BADGE_OPEN);
+    out.push_str(ctx.get_site_title_escaped());
+    out.push_str(HTML_BADGE_CLOSE);
+    out.push_str(HTML_DIR_TITLE);
+    out.push_str(HTML_H1_CLOSE);
+    out.push_str(HTML_LEAD_OPEN);
+    out.push_str(HTML_DIR_SUBTITLE);
+    out.push_str(HTML_P_CLOSE);
+    out.push_str(HTML_DIR_GRID_OPEN);
+    for node in site.catalog_tree().iter() {
+        if node.try_get_route().as_deref() == Some(ROOT_ROUTE_STR) && !node.get_is_dir() {
+            continue;
+        }
+        out.push_str(HTML_DIR_CARD_OPEN);
+        push_escaped_html(&mut out, node.get_title());
+        out.push_str(HTML_DIR_CARD_LIST_OPEN);
+        if node.get_children().is_empty() {
+            render_directory_node_items_html(node, base, &mut out);
+        } else {
+            for child in node.get_children().iter() {
+                render_directory_node_items_html(child, base, &mut out);
+            }
+        }
+        out.push_str(HTML_DIR_CARD_CLOSE);
+    }
+    out.push_str(HTML_DIV_CLOSE);
+    out.push_str(HTML_FOOTER_PREFIX);
+    out.push_str(ctx.get_generated_at_escaped());
+    out.push_str(HTML_FOOTER_SUFFIX);
+    out.push_str(HTML_SHELL_CLOSE);
+    out.push_str(HTML_SCRIPT_PREFIX);
+    out.push_str(ctx.get_search_json_compact());
+    out.push_str(HTML_SCRIPT_BASE_PREFIX);
+    out.push_str(ctx.get_base_json());
+    out.push_str(HTML_SCRIPT_BODY);
+    if let Some(hmr_url) = options.try_get_hmr_endpoint() {
+        out.push_str(HTML_HMR_PREFIX);
+        push_escaped_html(&mut out, hmr_url);
+        out.push_str(HTML_HMR_SUFFIX);
+    }
+    out.push_str(HTML_BODY_END);
+    out
 }
 
 /// Renders previous and next pagination cards when either neighbor exists.

@@ -592,7 +592,7 @@ fn draw_er_crows_foot_marker(
     let has_zero: bool = card.contains('o');
     let bar_count: usize = card
         .bytes()
-        .filter(|byte_val: &u8| *byte_val == b'|')
+        .filter(|byte_val: &u8| *byte_val == STRUCT_ER_BYTE_BAR)
         .count();
     let spine_end: Point = if has_zero {
         Point::new(
@@ -873,21 +873,27 @@ pub(crate) fn build_class_commands(
         let box_r: Rect = layout.get_box_rects()[idx];
         let has_stereo: bool = !item.get_stereotype().is_empty();
         let hdr_h: f32 = if has_stereo { 46.0 } else { 32.0 };
+        let border_inset: f32 = 1.5;
         local_dl.push(DrawCommand::FillRoundedRect {
             rect: box_r,
             color: palette.get_card(),
             radius: CornerRadius::all(8.0),
-            border: Border::new(1.5, eva.get_keyword()),
+            border: Border::new(border_inset, eva.get_keyword()),
         });
         local_dl.push(DrawCommand::FillRoundedRect {
-            rect: Rect::new(box_r.get_x(), box_r.get_y(), box_r.get_width(), hdr_h),
+            rect: Rect::new(
+                box_r.get_x() + border_inset,
+                box_r.get_y() + border_inset,
+                (box_r.get_width() - border_inset * 2.0).max(0.0),
+                (hdr_h - border_inset).max(0.0),
+            ),
             color: eva.get_keyword().with_alpha(32),
-            radius: CornerRadius::new(8.0, 8.0, 0.0, 0.0),
+            radius: CornerRadius::new(8.0 - border_inset, 8.0 - border_inset, 0.0, 0.0),
             border: Border::default(),
         });
         local_dl.push(DrawCommand::Line {
-            from: Point::new(box_r.get_x(), box_r.get_y() + hdr_h),
-            to: Point::new(box_r.right(), box_r.get_y() + hdr_h),
+            from: Point::new(box_r.get_x() + border_inset, box_r.get_y() + hdr_h),
+            to: Point::new(box_r.right() - border_inset, box_r.get_y() + hdr_h),
             color: eva.get_border(),
             width: 1.0,
         });
@@ -1136,22 +1142,28 @@ pub(crate) fn build_er_commands(
     }
     for (idx, ent) in er.get_entities().iter().enumerate() {
         let box_r: Rect = layout.get_box_rects()[idx];
+        let border_inset: f32 = 1.5;
         local_dl.push(DrawCommand::FillRoundedRect {
             rect: box_r,
             color: palette.get_card(),
             radius: CornerRadius::all(8.0),
-            border: Border::new(1.5, eva.get_operator()),
+            border: Border::new(border_inset, eva.get_operator()),
         });
-        let hdr_r: Rect = Rect::new(box_r.get_x(), box_r.get_y(), box_r.get_width(), 32.0);
+        let header_rect: Rect = Rect::new(
+            box_r.get_x() + border_inset,
+            box_r.get_y() + border_inset,
+            (box_r.get_width() - border_inset * 2.0).max(0.0),
+            32.0 - border_inset,
+        );
         local_dl.push(DrawCommand::FillRoundedRect {
-            rect: hdr_r,
+            rect: header_rect,
             color: eva.get_operator().with_alpha(32),
-            radius: CornerRadius::new(8.0, 8.0, 0.0, 0.0),
+            radius: CornerRadius::new(8.0 - border_inset, 8.0 - border_inset, 0.0, 0.0),
             border: Border::default(),
         });
         local_dl.push(DrawCommand::Line {
-            from: Point::new(box_r.get_x(), box_r.get_y() + 32.0),
-            to: Point::new(box_r.right(), box_r.get_y() + 32.0),
+            from: Point::new(box_r.get_x() + border_inset, box_r.get_y() + 32.0),
+            to: Point::new(box_r.right() - border_inset, box_r.get_y() + 32.0),
             color: eva.get_border(),
             width: 1.0,
         });

@@ -46,6 +46,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             scene_boat_pipeline_handle: 0,
             scene_3d_sky_pipeline_handle: 0,
             scene_3d_mesh_pipeline_handle: 0,
+            scene_3d_mesh_alpha_pipeline_handle: 0,
             scene_depth_stencil_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
@@ -76,6 +77,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
                 scene_boat_pipeline_handle: 0,
                 scene_3d_sky_pipeline_handle: 0,
                 scene_3d_mesh_pipeline_handle: 0,
+                scene_3d_mesh_alpha_pipeline_handle: 0,
                 scene_depth_stencil_handle: 0,
                 dummy_r8_tex: 0,
                 dummy_rgba8_tex: 0,
@@ -105,6 +107,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             scene_boat_pipeline_handle: 0,
             scene_3d_sky_pipeline_handle: 0,
             scene_3d_mesh_pipeline_handle: 0,
+            scene_3d_mesh_alpha_pipeline_handle: 0,
             scene_depth_stencil_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
@@ -133,6 +136,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             scene_boat_pipeline_handle: 0,
             scene_3d_sky_pipeline_handle: 0,
             scene_3d_mesh_pipeline_handle: 0,
+            scene_3d_mesh_alpha_pipeline_handle: 0,
             scene_depth_stencil_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
@@ -155,6 +159,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             scene_boat_pipeline_handle: 0,
             scene_3d_sky_pipeline_handle: 0,
             scene_3d_mesh_pipeline_handle: 0,
+            scene_3d_mesh_alpha_pipeline_handle: 0,
             scene_depth_stencil_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
@@ -178,6 +183,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             scene_boat_pipeline_handle: 0,
             scene_3d_sky_pipeline_handle: 0,
             scene_3d_mesh_pipeline_handle: 0,
+            scene_3d_mesh_alpha_pipeline_handle: 0,
             scene_depth_stencil_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
@@ -1349,7 +1355,7 @@ fn metal_create_read_only_depth_stencil_state(device: *mut c_void) -> usize {
     mtl_send_void_usize(
         desc,
         mtl_sel_cstr(MTL_SEL_SET_DEPTH_COMPARE_FN),
-        MTL_COMPARE_FUNC_LESS,
+        MTL_COMPARE_FUNC_LESS_EQUAL,
     );
     mtl_send_void_bool(desc, mtl_sel_cstr(MTL_SEL_SET_DEPTH_WRITE_ENABLED), false);
     let state: *mut c_void =
@@ -1795,6 +1801,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                     scene_boat_pipeline: 0,
                     scene_3d_sky_pipeline: 0,
                     scene_3d_mesh_pipeline: 0,
+                    scene_3d_mesh_alpha_pipeline: 0,
                     scene_depth_stencil: 0,
                     scene_pbr_pipelines: [0; 5],
                     binary_archive_enabled: false,
@@ -1958,6 +1965,16 @@ pub(crate) fn init_apple_metal_shared_cache(
                         false,
                         MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
                     );
+                let (scene_3d_mesh_alpha_pipeline, _): (usize, bool) =
+                    metal_build_render_pipeline_with_depth(
+                        device,
+                        scene_lib,
+                        MTL_FN_SCENE_3D_MESH_VERT,
+                        MTL_FN_SCENE_3D_MESH_FRAG,
+                        archive,
+                        true,
+                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+                    );
                 if !scene_lib.is_null() {
                     mtl_send_void0(scene_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
                 }
@@ -2069,6 +2086,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                     scene_boat_pipeline,
                     scene_3d_sky_pipeline,
                     scene_3d_mesh_pipeline,
+                    scene_3d_mesh_alpha_pipeline,
                     scene_depth_stencil,
                     scene_pbr_pipelines,
                     binary_archive_enabled: archive_enabled,
@@ -2114,6 +2132,7 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
         scene_boat_pipeline_handle: mtl_retain_handle(cached.scene_boat_pipeline),
         scene_3d_sky_pipeline_handle: mtl_retain_handle(cached.scene_3d_sky_pipeline),
         scene_3d_mesh_pipeline_handle: mtl_retain_handle(cached.scene_3d_mesh_pipeline),
+        scene_3d_mesh_alpha_pipeline_handle: mtl_retain_handle(cached.scene_3d_mesh_alpha_pipeline),
         scene_depth_stencil_handle: mtl_retain_handle(cached.scene_depth_stencil),
         dummy_r8_tex: mtl_retain_handle(cached.dummy_r8_tex),
         dummy_rgba8_tex: mtl_retain_handle(cached.dummy_rgba8_tex),
@@ -2390,12 +2409,13 @@ fn metal_submit_ring_frame(
     let pipeline: *mut c_void = driver.get_pipeline_handle() as *mut c_void;
     let blur_down_pso: *mut c_void = driver.get_blur_pipeline_handle() as *mut c_void;
     let blur_up_pso: *mut c_void = driver.get_blur_up_pipeline_handle() as *mut c_void;
-    let scene_pipelines: [*mut c_void; 5] = [
+    let scene_pipelines: [*mut c_void; 6] = [
         driver.get_scene_ocean_pipeline_handle() as *mut c_void,
         driver.get_scene_boat_pipeline_handle() as *mut c_void,
         driver.get_scene_3d_sky_pipeline_handle() as *mut c_void,
         driver.get_scene_3d_mesh_pipeline_handle() as *mut c_void,
         driver.get_scene_depth_stencil_handle() as *mut c_void,
+        driver.get_scene_3d_mesh_alpha_pipeline_handle() as *mut c_void,
     ];
     let layer_ptr: *mut c_void = layer_handle as *mut c_void;
     let tex_r8: *mut c_void = driver.get_glyph_r8_texture_handle() as *mut c_void;
@@ -3096,7 +3116,7 @@ fn metal_encode_fullscreen_blur_pass(
 /// # Arguments
 ///
 /// - `[*mut c_void; 3]` - Active Metal handles `[cmd_buf, pass_cls, device]`.
-/// - `[*mut c_void; 5]` - Pipeline handles `[ocean_pso, boat_pso, sky_pso, mesh_pso, depth_stencil]`.
+/// - `[*mut c_void; 6]` - Pipeline handles `[ocean_pso, boat_pso, sky_pso, mesh_pso, depth_stencil, depth_ro_state]`.
 /// - `(&mut usize, &mut usize, &mut usize, &mut (u32, u32))` - Offscreen color, depth, wake textures, and dimensions.
 /// - `(&mut [usize; 6], &mut u64)` - Legacy `World3d`/boat vertex and instance buffers plus mesh revision.
 /// - `(&mut MetalPbrSceneResources, usize, *mut c_void)` - Resident `PbrScene` pipelines/buffers/mip pool, ring slot index, and fallback 1x1 RGBA8 texture.
@@ -3108,7 +3128,7 @@ fn metal_encode_fullscreen_blur_pass(
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 fn metal_encode_gpu_scene_pass(
     mtl_handles: [*mut c_void; 3],
-    pipelines: [*mut c_void; 5],
+    pipelines: [*mut c_void; 6],
     textures: (&mut usize, &mut usize, &mut usize, &mut (u32, u32)),
     buffers: (&mut [usize; 6], &mut u64),
     pbr_ctx: (&mut MetalPbrSceneResources, usize, *mut c_void),
@@ -3393,6 +3413,7 @@ fn metal_encode_gpu_scene_pass(
             let sky_pso: *mut c_void = pipelines[2];
             let mesh_pso: *mut c_void = pipelines[3];
             let depth_state: *mut c_void = pipelines[4];
+            let depth_ro_state: *mut c_void = pbr_ctx.0.pipelines[4] as *mut c_void;
             let mut uniform: [f32; 36] = [0.0; 36];
             uniform[0..16].copy_from_slice(&world.get_view_proj());
             uniform[16..20].copy_from_slice(&world.get_camera_pos());
@@ -3400,45 +3421,10 @@ fn metal_encode_gpu_scene_pass(
             uniform[24..28].copy_from_slice(&world.get_sun_color_ambient());
             uniform[28..32].copy_from_slice(&world.get_sky_horizon_tod());
             uniform[32..36].copy_from_slice(&world.get_sky_zenith_aspect());
-            if !sky_pso.is_null() {
-                mtl_send_void_ptr1(encoder, sel.set_pipeline_state as *mut c_void, sky_pso);
-                unsafe {
-                    let send_fbytes: unsafe extern "C" fn(
-                        *mut c_void,
-                        *mut c_void,
-                        *const c_void,
-                        usize,
-                        usize,
-                    ) = transmute(objc_msgSend as *const c_void);
-                    let send_draw: unsafe extern "C" fn(
-                        *mut c_void,
-                        *mut c_void,
-                        usize,
-                        usize,
-                        usize,
-                        usize,
-                        usize,
-                    ) = transmute(objc_msgSend as *const c_void);
-                    send_fbytes(
-                        encoder,
-                        sel.set_fragment_bytes as *mut c_void,
-                        uniform.as_ptr().cast::<c_void>(),
-                        size_of::<[f32; 36]>(),
-                        0,
-                    );
-                    send_draw(
-                        encoder,
-                        sel.draw_primitives_instanced as *mut c_void,
-                        MTL_PRIMITIVE_TYPE_TRIANGLE,
-                        0,
-                        3,
-                        1,
-                        0,
-                    );
-                }
-            }
             let mesh_verts: &[GpuWorld3dVertex] = world.get_mesh_buffer().get_vertices().as_slice();
             let mesh_insts: &[GpuWorld3dInstance] = world.get_instances().as_slice();
+            let mut bound_vbuf: *mut c_void = null_mut();
+            let mut bound_ibuf: *mut c_void = null_mut();
             if !mesh_pso.is_null() && !mesh_verts.is_empty() && !mesh_insts.is_empty() {
                 let mesh_rev: u64 = world.get_mesh_buffer().get_revision();
                 let vbuf: *mut c_void = if *v3d_buf_h == 0 || *v3d_rev != mesh_rev {
@@ -3461,6 +3447,8 @@ fn metal_encode_gpu_scene_pass(
                 let ibuf: *mut c_void =
                     metal_ensure_and_upload_shared_buffer(device, i3d_buf_h, i3d_cap, inst_bytes);
                 if !vbuf.is_null() && !ibuf.is_null() {
+                    bound_vbuf = vbuf;
+                    bound_ibuf = ibuf;
                     mtl_send_void_ptr1(encoder, sel.set_pipeline_state as *mut c_void, mesh_pso);
                     if !depth_state.is_null() {
                         mtl_send_void_ptr1(
@@ -3530,6 +3518,144 @@ fn metal_encode_gpu_scene_pass(
                                 batch.get_instance_start() as usize,
                             );
                         }
+                    }
+                }
+            }
+            if !sky_pso.is_null() {
+                mtl_send_void_ptr1(encoder, sel.set_pipeline_state as *mut c_void, sky_pso);
+                if !depth_ro_state.is_null() {
+                    mtl_send_void_ptr1(
+                        encoder,
+                        sel.set_depth_stencil_state as *mut c_void,
+                        depth_ro_state,
+                    );
+                }
+                unsafe {
+                    let send_fbytes: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        *const c_void,
+                        usize,
+                        usize,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    let send_draw: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        usize,
+                        usize,
+                        usize,
+                        usize,
+                        usize,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    send_fbytes(
+                        encoder,
+                        sel.set_fragment_bytes as *mut c_void,
+                        uniform.as_ptr().cast::<c_void>(),
+                        size_of::<[f32; 36]>(),
+                        0,
+                    );
+                    send_draw(
+                        encoder,
+                        sel.draw_primitives_instanced as *mut c_void,
+                        MTL_PRIMITIVE_TYPE_TRIANGLE,
+                        0,
+                        3,
+                        1,
+                        0,
+                    );
+                }
+            }
+            let alpha_batches: &[GpuWorld3dMeshRange] = world.get_alpha_draw_batches().as_slice();
+            let mesh_alpha_pso: *mut c_void = pipelines[5];
+            if !alpha_batches.is_empty()
+                && !mesh_alpha_pso.is_null()
+                && !bound_vbuf.is_null()
+                && !bound_ibuf.is_null()
+            {
+                mtl_send_void_ptr1(
+                    encoder,
+                    sel.set_pipeline_state as *mut c_void,
+                    mesh_alpha_pso,
+                );
+                if !depth_ro_state.is_null() {
+                    mtl_send_void_ptr1(
+                        encoder,
+                        sel.set_depth_stencil_state as *mut c_void,
+                        depth_ro_state,
+                    );
+                }
+                unsafe {
+                    let send_vbytes: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        *const c_void,
+                        usize,
+                        usize,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    let send_fbytes: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        *const c_void,
+                        usize,
+                        usize,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    let send_vbuf: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        *mut c_void,
+                        usize,
+                        usize,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    let send_draw: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        usize,
+                        usize,
+                        usize,
+                        usize,
+                        usize,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    send_vbytes(
+                        encoder,
+                        sel.set_vertex_bytes as *mut c_void,
+                        uniform.as_ptr().cast::<c_void>(),
+                        size_of::<[f32; 36]>(),
+                        0,
+                    );
+                    send_fbytes(
+                        encoder,
+                        sel.set_fragment_bytes as *mut c_void,
+                        uniform.as_ptr().cast::<c_void>(),
+                        size_of::<[f32; 36]>(),
+                        0,
+                    );
+                    send_vbuf(
+                        encoder,
+                        sel.set_vertex_buffer as *mut c_void,
+                        bound_vbuf,
+                        0,
+                        1,
+                    );
+                    send_vbuf(
+                        encoder,
+                        sel.set_vertex_buffer as *mut c_void,
+                        bound_ibuf,
+                        0,
+                        2,
+                    );
+                    for batch in alpha_batches.iter() {
+                        if batch.get_vertex_count() == 0 || batch.get_instance_count() == 0 {
+                            continue;
+                        }
+                        send_draw(
+                            encoder,
+                            sel.draw_primitives_instanced as *mut c_void,
+                            MTL_PRIMITIVE_TYPE_TRIANGLE,
+                            batch.get_vertex_start() as usize,
+                            batch.get_vertex_count() as usize,
+                            batch.get_instance_count() as usize,
+                            batch.get_instance_start() as usize,
+                        );
                     }
                 }
             }
@@ -5308,8 +5434,11 @@ pub fn compile_display_list_direct_gpu_batch(
                             line_glyphs.push((Some(key), gw, gh, adv));
                             line_w_px += adv;
                         }
-                        let fit_scale: f32 = if rect_w_px > 1.0 && line_w_px > rect_w_px + 1.0 {
-                            (rect_w_px / line_w_px).clamp(0.72, 1.0)
+                        let fit_scale: f32 = if style.get_overflow() != TextOverflow::Clip
+                            && rect_w_px > 1.0
+                            && line_w_px > rect_w_px + 1.0
+                        {
+                            (rect_w_px / line_w_px).clamp(0.94, 1.0)
                         } else {
                             1.0
                         };
@@ -5399,7 +5528,7 @@ pub fn compile_display_list_direct_gpu_batch(
                     text,
                     *style,
                     if *multiline {
-                        Some(content_rect.get_width().max(1.0))
+                        Some(text_rect.get_width().max(1.0))
                     } else {
                         None
                     },

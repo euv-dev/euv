@@ -1,9 +1,14 @@
 use super::*;
 
 pub(crate) const EMPTY_ICON_GLYPH: &str = "[ ]";
-pub(crate) const TREE_EXPAND_PREFIX: &str = "v ";
-pub(crate) const TREE_COLLAPSED_PREFIX: &str = "> ";
-pub(crate) const TREE_LEAF_PREFIX: &str = "- ";
+/// Fixed uniform VS Code Explorer row height in logical pixels for `EuvTree`.
+pub(crate) const TREE_ROW_HEIGHT: f32 = 28.0;
+/// Square bounding side length in logical pixels for native vector tree disclosure chevrons.
+pub(crate) const TREE_CHEVRON_SIZE: f32 = 16.0;
+/// Horizontal indentation step per depth level in logical pixels for `EuvTree`.
+pub(crate) const TREE_INDENT_STEP: f32 = 16.0;
+/// Combined chevron box width plus inline gap so leaf labels align cleanly with branch labels.
+pub(crate) const TREE_CHEVRON_SLOT_WIDTH: f32 = TREE_CHEVRON_SIZE + SPACE_XS;
 
 /// Precomputed `(cos, sin, alpha)` table for the 8 radial spokes rendered by `EuvSpinner`.
 pub(crate) const SPINNER_SPOKES: [(f32, f32, f32); 8] = [

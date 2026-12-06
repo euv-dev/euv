@@ -41,7 +41,7 @@ fn device_motion_sample_orientation_transforms_and_system_event_signal_pipeline(
     );
     assert!(upright_270.get_gravity_x().abs() < 1.0e-3);
     assert!((upright_270.get_gravity_y() - STANDARD_GRAVITY_MPS2).abs() < 1.0e-3);
-    let mut norm: SystemEventNormalizer = SystemEventNormalizer::new();
+    let mut norm: SystemEventNormalizer = SystemEventNormalizer::default();
     let noisy: DeviceMotionSample = DeviceMotionSample::from_vectors(
         [f32::NAN, 999.0, f32::INFINITY],
         [-500.0, 2.0, 0.0],
@@ -531,7 +531,7 @@ fn fluid_ocean_eliminates_border_flicker_horizon_aliasing_and_rectangular_sun_gl
     }
     let mut snap: FluidSimSnapshot = FluidSimSnapshot::default();
     solver.capture_snapshot_into(&mut snap);
-    let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::new_renderer();
+    let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
     let mut gpu_pass: GpuOceanScenePass = GpuOceanScenePass::default();
     renderer.build_gpu_ocean_pass_into(&snap, 1280, 720, &mut gpu_pass);
     let wake_w: usize = gpu_pass.get_wake_width() as usize;
@@ -616,7 +616,7 @@ fn fluid_origami_boat_watertight_geometry_and_per_pixel_depth_occlusion() {
     assert_eq!(BUOY_TRI_COUNT, 36);
     let mut solver: LiquidFluidSolver = LiquidFluidSolver::default();
     let mut snap: FluidSimSnapshot = FluidSimSnapshot::default();
-    let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::new_renderer();
+    let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
     let mut gpu_pass: GpuOceanScenePass = GpuOceanScenePass::default();
     let near_m: f32 = BOAT_DEPTH_NEAR_M;
     let far_m: f32 = BOAT_DEPTH_FAR_M;

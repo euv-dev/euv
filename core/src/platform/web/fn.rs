@@ -1875,7 +1875,7 @@ fn web_ensure_gl2_blur_targets(
     true
 }
 
-/// Lazily compiles the WebGL2 hardware Ocean + Origami Boat and Instanced Depth-Buffered 3D PBR pipelines.
+/// Lazily initializes the shared WebGL2 offscreen scene framebuffer and wake texture without eagerly compiling unused pass shaders.
 ///
 /// # Arguments
 ///
@@ -1883,91 +1883,8 @@ fn web_ensure_gl2_blur_targets(
 ///
 /// # Returns
 ///
-/// - `Option<WebGl2ScenePipeline>` - Compiled hardware scene pipeline bundle.
+/// - `Option<WebGl2ScenePipeline>` - Initialized offscreen scene pipeline shell with per-pass lazy shader compilation.
 fn web_init_gl2_scene_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2ScenePipeline> {
-    let ocean_program: WebGlProgram =
-        web_compile_gl2_program(gl, WEB_GL2_SCENE_FULLSCREEN_VERT, WEB_GL2_SCENE_OCEAN_FRAG)?;
-    gl.use_program(Some(&ocean_program));
-    if let Some(loc) = gl.get_uniform_location(&ocean_program, WEB_GL2_SCENE_UNIFORM_WAKE_TEX) {
-        gl.uniform1i(Some(&loc), 0);
-    }
-    let ocean_time_loc: Option<WebGlUniformLocation> =
-        gl.get_uniform_location(&ocean_program, WEB_GL2_SCENE_UNIFORM_OCEAN_TIME);
-    let ocean_roll_loc: Option<WebGlUniformLocation> =
-        gl.get_uniform_location(&ocean_program, WEB_GL2_SCENE_UNIFORM_OCEAN_ROLL);
-    let ocean_sun_loc: Option<WebGlUniformLocation> =
-        gl.get_uniform_location(&ocean_program, WEB_GL2_SCENE_UNIFORM_OCEAN_SUN);
-    let boat_program: WebGlProgram =
-        web_compile_gl2_program(gl, WEB_GL2_SCENE_BOAT_VERT, WEB_GL2_SCENE_BOAT_FRAG)?;
-    let boat_vao: WebGlVertexArrayObject = gl.create_vertex_array()?;
-    let boat_vbo: WebGlBuffer = gl.create_buffer()?;
-    gl.bind_vertex_array(Some(&boat_vao));
-    gl.bind_buffer(WebGl2RenderingContext::ARRAY_BUFFER, Some(&boat_vbo));
-    gl.enable_vertex_attrib_array(0);
-    gl.vertex_attrib_pointer_with_i32(0, 4, WebGl2RenderingContext::FLOAT, false, 32, 0);
-    gl.enable_vertex_attrib_array(1);
-    gl.vertex_attrib_pointer_with_i32(1, 4, WebGl2RenderingContext::FLOAT, false, 32, 16);
-    gl.bind_vertex_array(None);
-    let sky3d_program: WebGlProgram =
-        web_compile_gl2_program(gl, WEB_GL2_SCENE_FULLSCREEN_VERT, WEB_GL2_SCENE_3D_SKY_FRAG)?;
-    let sky3d_vp_loc: Option<WebGlUniformLocation> =
-        gl.get_uniform_location(&sky3d_program, WEB_GL2_SCENE_UNIFORM_VIEW_PROJ);
-    let sky3d_cam_loc: Option<WebGlUniformLocation> =
-        gl.get_uniform_location(&sky3d_program, WEB_GL2_SCENE_UNIFORM_CAM_POS);
-    let sky3d_sun_dir_loc: Option<WebGlUniformLocation> =
-        gl.get_uniform_location(&sky3d_program, WEB_GL2_SCENE_UNIFORM_SUN_FOG);
-    let sky3d_sun_loc: Option<WebGlUniformLocation> =
-        gl.get_uniform_location(&sky3d_program, WEB_GL2_SCENE_UNIFORM_SUN_COL);
-    let sky3d_hor_loc: Option<WebGlUniformLocation> =
-        gl.get_uniform_location(&sky3d_program, WEB_GL2_SCENE_UNIFORM_SKY_HOR);
-    let sky3d_zen_loc: Option<WebGlUniformLocation> =
-        gl.get_uniform_location(&sky3d_program, WEB_GL2_SCENE_UNIFORM_SKY_ZEN);
-    let mesh3d_program: WebGlProgram =
-        web_compile_gl2_program(gl, WEB_GL2_SCENE_3D_MESH_VERT, WEB_GL2_SCENE_3D_MESH_FRAG)?;
-    let mesh3d_vp_loc: Option<WebGlUniformLocation> =
-        gl.get_uniform_location(&mesh3d_program, WEB_GL2_SCENE_UNIFORM_VIEW_PROJ);
-    let mesh3d_cam_loc: Option<WebGlUniformLocation> =
-        gl.get_uniform_location(&mesh3d_program, WEB_GL2_SCENE_UNIFORM_CAM_POS);
-    let mesh3d_sun_fog_loc: Option<WebGlUniformLocation> =
-        gl.get_uniform_location(&mesh3d_program, WEB_GL2_SCENE_UNIFORM_SUN_FOG);
-    let mesh3d_sun_col_loc: Option<WebGlUniformLocation> =
-        gl.get_uniform_location(&mesh3d_program, WEB_GL2_SCENE_UNIFORM_SUN_COL);
-    let mesh3d_hor_loc: Option<WebGlUniformLocation> =
-        gl.get_uniform_location(&mesh3d_program, WEB_GL2_SCENE_UNIFORM_SKY_HOR);
-    let mesh3d_zen_loc: Option<WebGlUniformLocation> =
-        gl.get_uniform_location(&mesh3d_program, WEB_GL2_SCENE_UNIFORM_SKY_ZEN);
-    let mesh3d_vao: WebGlVertexArrayObject = gl.create_vertex_array()?;
-    let mesh3d_vert_vbo: WebGlBuffer = gl.create_buffer()?;
-    let mesh3d_inst_vbo: WebGlBuffer = gl.create_buffer()?;
-    gl.bind_vertex_array(Some(&mesh3d_vao));
-    gl.bind_buffer(WebGl2RenderingContext::ARRAY_BUFFER, Some(&mesh3d_vert_vbo));
-    for attr_idx in 0u32..3u32 {
-        gl.enable_vertex_attrib_array(attr_idx);
-        gl.vertex_attrib_pointer_with_i32(
-            attr_idx,
-            4,
-            WebGl2RenderingContext::FLOAT,
-            false,
-            48,
-            (attr_idx * 16) as i32,
-        );
-        gl.vertex_attrib_divisor(attr_idx, 0);
-    }
-    gl.bind_buffer(WebGl2RenderingContext::ARRAY_BUFFER, Some(&mesh3d_inst_vbo));
-    for slot in 0u32..6u32 {
-        let loc: u32 = 3 + slot;
-        gl.enable_vertex_attrib_array(loc);
-        gl.vertex_attrib_pointer_with_i32(
-            loc,
-            4,
-            WebGl2RenderingContext::FLOAT,
-            false,
-            96,
-            (slot * 16) as i32,
-        );
-        gl.vertex_attrib_divisor(loc, 1);
-    }
-    gl.bind_vertex_array(None);
     let (scene_fbo, scene_color_tex): (WebGlFramebuffer, WebGlTexture) =
         web_create_gl2_fbo_target(gl, 64, 64)?;
     let scene_depth_rbo: WebGlRenderbuffer = gl.create_renderbuffer()?;
@@ -2009,6 +1926,80 @@ fn web_init_gl2_scene_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2Scen
         WebGl2RenderingContext::CLAMP_TO_EDGE as i32,
     );
     Some(WebGl2ScenePipeline {
+        scene_fbo,
+        scene_color_tex,
+        scene_depth_rbo,
+        scene_dims: (64, 64),
+        wake_tex,
+        wake_dims: (0, 0),
+        ocean: None,
+        ocean_init_failed: false,
+        world3d: None,
+        world3d_init_failed: false,
+        pbr: None,
+    })
+}
+
+/// Lazily compiles and caches the WebGL2 Ocean + Origami Boat shader programs and VAO/VBO state on first `OceanFluid` pass.
+///
+/// # Arguments
+///
+/// - `&WebGl2RenderingContext` - Active WebGL2 rendering context.
+/// - `&mut WebGl2ScenePipeline` - Scene pipeline container owning lazy pass slots.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `scene.ocean` is compiled and ready for rendering.
+fn web_ensure_gl2_ocean_resources(
+    gl_ctx: &WebGl2RenderingContext,
+    scene_pipe: &mut WebGl2ScenePipeline,
+) -> bool {
+    if scene_pipe.ocean.is_some() {
+        return true;
+    }
+    if scene_pipe.ocean_init_failed {
+        return false;
+    }
+    let Some(ocean_program) = web_compile_gl2_program(
+        gl_ctx,
+        WEB_GL2_SCENE_FULLSCREEN_VERT,
+        WEB_GL2_SCENE_OCEAN_FRAG,
+    ) else {
+        scene_pipe.ocean_init_failed = true;
+        return false;
+    };
+    gl_ctx.use_program(Some(&ocean_program));
+    if let Some(wake_loc) =
+        gl_ctx.get_uniform_location(&ocean_program, WEB_GL2_SCENE_UNIFORM_WAKE_TEX)
+    {
+        gl_ctx.uniform1i(Some(&wake_loc), 0);
+    }
+    let ocean_time_loc: Option<WebGlUniformLocation> =
+        gl_ctx.get_uniform_location(&ocean_program, WEB_GL2_SCENE_UNIFORM_OCEAN_TIME);
+    let ocean_roll_loc: Option<WebGlUniformLocation> =
+        gl_ctx.get_uniform_location(&ocean_program, WEB_GL2_SCENE_UNIFORM_OCEAN_ROLL);
+    let ocean_sun_loc: Option<WebGlUniformLocation> =
+        gl_ctx.get_uniform_location(&ocean_program, WEB_GL2_SCENE_UNIFORM_OCEAN_SUN);
+    let Some(boat_program) =
+        web_compile_gl2_program(gl_ctx, WEB_GL2_SCENE_BOAT_VERT, WEB_GL2_SCENE_BOAT_FRAG)
+    else {
+        scene_pipe.ocean_init_failed = true;
+        return false;
+    };
+    let (Some(boat_vao), Some(boat_vbo)): (Option<WebGlVertexArrayObject>, Option<WebGlBuffer>) =
+        (gl_ctx.create_vertex_array(), gl_ctx.create_buffer())
+    else {
+        scene_pipe.ocean_init_failed = true;
+        return false;
+    };
+    gl_ctx.bind_vertex_array(Some(&boat_vao));
+    gl_ctx.bind_buffer(WebGl2RenderingContext::ARRAY_BUFFER, Some(&boat_vbo));
+    gl_ctx.enable_vertex_attrib_array(0);
+    gl_ctx.vertex_attrib_pointer_with_i32(0, 4, WebGl2RenderingContext::FLOAT, false, 32, 0);
+    gl_ctx.enable_vertex_attrib_array(1);
+    gl_ctx.vertex_attrib_pointer_with_i32(1, 4, WebGl2RenderingContext::FLOAT, false, 32, 16);
+    gl_ctx.bind_vertex_array(None);
+    scene_pipe.ocean = Some(WebGl2OceanResources {
         ocean_program,
         ocean_time_loc,
         ocean_roll_loc,
@@ -2017,6 +2008,112 @@ fn web_init_gl2_scene_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2Scen
         boat_vao,
         boat_vbo,
         boat_vbo_cap: 0,
+    });
+    true
+}
+
+/// Lazily compiles and caches the WebGL2 Instanced 3D Open-World sky and mesh shader programs on first `World3d` pass.
+///
+/// # Arguments
+///
+/// - `&WebGl2RenderingContext` - Active WebGL2 rendering context.
+/// - `&mut WebGl2ScenePipeline` - Scene pipeline container owning lazy pass slots.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `scene.world3d` is compiled and ready for rendering.
+fn web_ensure_gl2_world3d_resources(
+    gl_ctx: &WebGl2RenderingContext,
+    scene_pipe: &mut WebGl2ScenePipeline,
+) -> bool {
+    if scene_pipe.world3d.is_some() {
+        return true;
+    }
+    if scene_pipe.world3d_init_failed {
+        return false;
+    }
+    let Some(sky3d_program) = web_compile_gl2_program(
+        gl_ctx,
+        WEB_GL2_SCENE_FULLSCREEN_VERT,
+        WEB_GL2_SCENE_3D_SKY_FRAG,
+    ) else {
+        scene_pipe.world3d_init_failed = true;
+        return false;
+    };
+    let sky3d_vp_loc: Option<WebGlUniformLocation> =
+        gl_ctx.get_uniform_location(&sky3d_program, WEB_GL2_SCENE_UNIFORM_VIEW_PROJ);
+    let sky3d_cam_loc: Option<WebGlUniformLocation> =
+        gl_ctx.get_uniform_location(&sky3d_program, WEB_GL2_SCENE_UNIFORM_CAM_POS);
+    let sky3d_sun_dir_loc: Option<WebGlUniformLocation> =
+        gl_ctx.get_uniform_location(&sky3d_program, WEB_GL2_SCENE_UNIFORM_SUN_FOG);
+    let sky3d_sun_loc: Option<WebGlUniformLocation> =
+        gl_ctx.get_uniform_location(&sky3d_program, WEB_GL2_SCENE_UNIFORM_SUN_COL);
+    let sky3d_hor_loc: Option<WebGlUniformLocation> =
+        gl_ctx.get_uniform_location(&sky3d_program, WEB_GL2_SCENE_UNIFORM_SKY_HOR);
+    let sky3d_zen_loc: Option<WebGlUniformLocation> =
+        gl_ctx.get_uniform_location(&sky3d_program, WEB_GL2_SCENE_UNIFORM_SKY_ZEN);
+    let Some(mesh3d_program) = web_compile_gl2_program(
+        gl_ctx,
+        WEB_GL2_SCENE_3D_MESH_VERT,
+        WEB_GL2_SCENE_3D_MESH_FRAG,
+    ) else {
+        scene_pipe.world3d_init_failed = true;
+        return false;
+    };
+    let mesh3d_vp_loc: Option<WebGlUniformLocation> =
+        gl_ctx.get_uniform_location(&mesh3d_program, WEB_GL2_SCENE_UNIFORM_VIEW_PROJ);
+    let mesh3d_cam_loc: Option<WebGlUniformLocation> =
+        gl_ctx.get_uniform_location(&mesh3d_program, WEB_GL2_SCENE_UNIFORM_CAM_POS);
+    let mesh3d_sun_fog_loc: Option<WebGlUniformLocation> =
+        gl_ctx.get_uniform_location(&mesh3d_program, WEB_GL2_SCENE_UNIFORM_SUN_FOG);
+    let mesh3d_sun_col_loc: Option<WebGlUniformLocation> =
+        gl_ctx.get_uniform_location(&mesh3d_program, WEB_GL2_SCENE_UNIFORM_SUN_COL);
+    let mesh3d_hor_loc: Option<WebGlUniformLocation> =
+        gl_ctx.get_uniform_location(&mesh3d_program, WEB_GL2_SCENE_UNIFORM_SKY_HOR);
+    let mesh3d_zen_loc: Option<WebGlUniformLocation> =
+        gl_ctx.get_uniform_location(&mesh3d_program, WEB_GL2_SCENE_UNIFORM_SKY_ZEN);
+    let (Some(mesh3d_vao), Some(mesh3d_vert_vbo), Some(mesh3d_inst_vbo)): (
+        Option<WebGlVertexArrayObject>,
+        Option<WebGlBuffer>,
+        Option<WebGlBuffer>,
+    ) = (
+        gl_ctx.create_vertex_array(),
+        gl_ctx.create_buffer(),
+        gl_ctx.create_buffer(),
+    ) else {
+        scene_pipe.world3d_init_failed = true;
+        return false;
+    };
+    gl_ctx.bind_vertex_array(Some(&mesh3d_vao));
+    gl_ctx.bind_buffer(WebGl2RenderingContext::ARRAY_BUFFER, Some(&mesh3d_vert_vbo));
+    for attr_idx in 0u32..3u32 {
+        gl_ctx.enable_vertex_attrib_array(attr_idx);
+        gl_ctx.vertex_attrib_pointer_with_i32(
+            attr_idx,
+            4,
+            WebGl2RenderingContext::FLOAT,
+            false,
+            48,
+            (attr_idx * 16) as i32,
+        );
+        gl_ctx.vertex_attrib_divisor(attr_idx, 0);
+    }
+    gl_ctx.bind_buffer(WebGl2RenderingContext::ARRAY_BUFFER, Some(&mesh3d_inst_vbo));
+    for slot_idx in 0u32..6u32 {
+        let attr_loc: u32 = 3 + slot_idx;
+        gl_ctx.enable_vertex_attrib_array(attr_loc);
+        gl_ctx.vertex_attrib_pointer_with_i32(
+            attr_loc,
+            4,
+            WebGl2RenderingContext::FLOAT,
+            false,
+            96,
+            (slot_idx * 16) as i32,
+        );
+        gl_ctx.vertex_attrib_divisor(attr_loc, 1);
+    }
+    gl_ctx.bind_vertex_array(None);
+    scene_pipe.world3d = Some(WebGl2World3dResources {
         sky3d_program,
         sky3d_vp_loc,
         sky3d_cam_loc,
@@ -2038,14 +2135,8 @@ fn web_init_gl2_scene_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2Scen
         mesh3d_inst_vbo,
         mesh3d_inst_cap: 0,
         mesh3d_inst_base_off: 0,
-        scene_fbo,
-        scene_color_tex,
-        scene_depth_rbo,
-        scene_dims: (64, 64),
-        wake_tex,
-        wake_dims: (0, 0),
-        pbr: None,
-    })
+    });
+    true
 }
 
 /// Begins compiling and linking a WebGL2 shader program without forcing a synchronous link stall when `KHR_parallel_shader_compile` is supported.
@@ -2772,270 +2863,341 @@ fn web_execute_gl2_scene_pass(
     gl.viewport(0, 0, req_w as i32, req_h as i32);
     match pass {
         DirectGpuScenePass::OceanFluid(ocean) => {
-            let wake_w: u32 = ocean.get_wake_width().max(1);
-            let wake_h: u32 = ocean.get_wake_height().max(1);
-            let wake_bytes: &[u8] = ocean.get_wake_rgba8().as_slice();
-            let req_wake: usize = (wake_w as usize)
-                .saturating_mul(wake_h as usize)
-                .saturating_mul(4);
-            if wake_bytes.len() >= req_wake
-                && (scene.wake_dims != (wake_w, wake_h) || ocean.get_has_active_wake())
-            {
-                gl.active_texture(WebGl2RenderingContext::TEXTURE0);
-                gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(&scene.wake_tex));
-                web_configure_gl2_unpack_state(gl);
-                gl.pixel_storei(WebGl2RenderingContext::UNPACK_ROW_LENGTH, 0);
-                gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_PIXELS, 0);
-                gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_ROWS, 0);
-                // SAFETY: `wake_bytes` remains valid in WASM linear memory for synchronous upload.
-                let view: Uint8Array = unsafe { Uint8Array::view(wake_bytes) };
-                if scene.wake_dims != (wake_w, wake_h) {
-                    let _: Result<(), JsValue> = gl
-                        .tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_array_buffer_view(
-                            WebGl2RenderingContext::TEXTURE_2D,
-                            0,
-                            WebGl2RenderingContext::RGBA8 as i32,
-                            wake_w as i32,
-                            wake_h as i32,
-                            0,
-                            WebGl2RenderingContext::RGBA,
-                            WebGl2RenderingContext::UNSIGNED_BYTE,
-                            Some(view.as_ref()),
-                        );
-                    scene.wake_dims = (wake_w, wake_h);
-                } else {
-                    let _: Result<(), JsValue> = gl
-                        .tex_sub_image_2d_with_i32_and_i32_and_u32_and_type_and_opt_array_buffer_view(
-                            WebGl2RenderingContext::TEXTURE_2D,
-                            0,
-                            0,
-                            0,
-                            wake_w as i32,
-                            wake_h as i32,
-                            WebGl2RenderingContext::RGBA,
-                            WebGl2RenderingContext::UNSIGNED_BYTE,
-                            Some(view.as_ref()),
-                        );
-                }
-            }
-            gl.disable(WebGl2RenderingContext::DEPTH_TEST);
-            gl.disable(WebGl2RenderingContext::BLEND);
-            gl.use_program(Some(&scene.ocean_program));
-            gl.active_texture(WebGl2RenderingContext::TEXTURE0);
-            gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(&scene.wake_tex));
-            let boat_uv: [f32; 2] = ocean.get_boat_uv();
-            let sun: [f32; 3] = ocean.get_sun_dir();
-            if let Some(loc) = scene.ocean_time_loc.as_ref() {
-                gl.uniform4f(
-                    Some(loc),
-                    ocean.get_sim_time(),
-                    ocean.get_agitation(),
-                    ocean.get_horizon_v(),
-                    ocean.get_aspect(),
-                );
-            }
-            if let Some(loc) = scene.ocean_roll_loc.as_ref() {
-                gl.uniform4f(
-                    Some(loc),
-                    ocean.get_roll_cos(),
-                    ocean.get_roll_sin(),
-                    boat_uv[0],
-                    boat_uv[1],
-                );
-            }
-            if let Some(loc) = scene.ocean_sun_loc.as_ref() {
-                gl.uniform4f(
-                    Some(loc),
-                    sun[0],
-                    sun[1],
-                    sun[2],
-                    if ocean.get_has_active_wake() {
-                        1.0
+            if web_ensure_gl2_ocean_resources(gl, scene) {
+                let wake_width: u32 = ocean.get_wake_width().max(1);
+                let wake_height: u32 = ocean.get_wake_height().max(1);
+                let wake_bytes: &[u8] = ocean.get_wake_rgba8().as_slice();
+                let req_wake: usize = (wake_width as usize)
+                    .saturating_mul(wake_height as usize)
+                    .saturating_mul(4);
+                if wake_bytes.len() >= req_wake
+                    && (scene.wake_dims != (wake_width, wake_height) || ocean.get_has_active_wake())
+                {
+                    gl.active_texture(WebGl2RenderingContext::TEXTURE0);
+                    gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(&scene.wake_tex));
+                    web_configure_gl2_unpack_state(gl);
+                    gl.pixel_storei(WebGl2RenderingContext::UNPACK_ROW_LENGTH, 0);
+                    gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_PIXELS, 0);
+                    gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_ROWS, 0);
+                    // SAFETY: `wake_bytes` remains valid in WASM linear memory for synchronous upload.
+                    let view: Uint8Array = unsafe { Uint8Array::view(wake_bytes) };
+                    if scene.wake_dims != (wake_width, wake_height) {
+                        let _: Result<(), JsValue> = gl
+                            .tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_array_buffer_view(
+                                WebGl2RenderingContext::TEXTURE_2D,
+                                0,
+                                WebGl2RenderingContext::RGBA8 as i32,
+                                wake_width as i32,
+                                wake_height as i32,
+                                0,
+                                WebGl2RenderingContext::RGBA,
+                                WebGl2RenderingContext::UNSIGNED_BYTE,
+                                Some(view.as_ref()),
+                            );
+                        scene.wake_dims = (wake_width, wake_height);
                     } else {
-                        0.0
-                    },
-                );
-            }
-            gl.bind_vertex_array(None);
-            gl.draw_arrays(WebGl2RenderingContext::TRIANGLES, 0, 3);
-            let boat_verts: &[GpuOceanBoatVertex] = ocean.get_boat_vertices().as_slice();
-            if !boat_verts.is_empty() {
-                let byte_len: usize = size_of_val(boat_verts);
-                // SAFETY: `GpuOceanBoatVertex` is `#[repr(C)]` 32 bytes with no padding.
-                let raw: &[u8] =
-                    unsafe { from_raw_parts(boat_verts.as_ptr().cast::<u8>(), byte_len) };
-                // SAFETY: `raw` remains valid during synchronous `bufferSubData`.
-                let view: Uint8Array = unsafe { Uint8Array::view(raw) };
-                gl.disable(WebGl2RenderingContext::BLEND);
-                gl.depth_mask(true);
-                gl.clear_depth(1.0);
-                gl.clear(WebGl2RenderingContext::DEPTH_BUFFER_BIT);
-                gl.enable(WebGl2RenderingContext::DEPTH_TEST);
-                gl.depth_func(WebGl2RenderingContext::LESS);
-                gl.use_program(Some(&scene.boat_program));
-                gl.bind_vertex_array(Some(&scene.boat_vao));
-                gl.bind_buffer(WebGl2RenderingContext::ARRAY_BUFFER, Some(&scene.boat_vbo));
-                if byte_len > scene.boat_vbo_cap {
-                    let cap: usize = byte_len.max(1024).next_power_of_two();
-                    gl.buffer_data_with_i32(
-                        WebGl2RenderingContext::ARRAY_BUFFER,
-                        cap as i32,
-                        WebGl2RenderingContext::STREAM_DRAW,
-                    );
-                    scene.boat_vbo_cap = cap;
+                        let _: Result<(), JsValue> = gl
+                            .tex_sub_image_2d_with_i32_and_i32_and_u32_and_type_and_opt_array_buffer_view(
+                                WebGl2RenderingContext::TEXTURE_2D,
+                                0,
+                                0,
+                                0,
+                                wake_width as i32,
+                                wake_height as i32,
+                                WebGl2RenderingContext::RGBA,
+                                WebGl2RenderingContext::UNSIGNED_BYTE,
+                                Some(view.as_ref()),
+                            );
+                    }
                 }
-                gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                    WebGl2RenderingContext::ARRAY_BUFFER,
-                    0,
-                    view.as_ref(),
-                );
-                gl.draw_arrays(
-                    WebGl2RenderingContext::TRIANGLES,
-                    0,
-                    boat_verts.len() as i32,
-                );
-                gl.bind_vertex_array(None);
-                gl.disable(WebGl2RenderingContext::DEPTH_TEST);
-                gl.depth_mask(false);
+                if let Some(ocean_res) = scene.ocean.as_mut() {
+                    gl.disable(WebGl2RenderingContext::DEPTH_TEST);
+                    gl.disable(WebGl2RenderingContext::BLEND);
+                    gl.use_program(Some(&ocean_res.ocean_program));
+                    gl.active_texture(WebGl2RenderingContext::TEXTURE0);
+                    gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(&scene.wake_tex));
+                    let boat_uv: [f32; 2] = ocean.get_boat_uv();
+                    let sun: [f32; 3] = ocean.get_sun_dir();
+                    if let Some(loc) = ocean_res.ocean_time_loc.as_ref() {
+                        gl.uniform4f(
+                            Some(loc),
+                            ocean.get_sim_time(),
+                            ocean.get_agitation(),
+                            ocean.get_horizon_v(),
+                            ocean.get_aspect(),
+                        );
+                    }
+                    if let Some(loc) = ocean_res.ocean_roll_loc.as_ref() {
+                        gl.uniform4f(
+                            Some(loc),
+                            ocean.get_roll_cos(),
+                            ocean.get_roll_sin(),
+                            boat_uv[0],
+                            boat_uv[1],
+                        );
+                    }
+                    if let Some(loc) = ocean_res.ocean_sun_loc.as_ref() {
+                        gl.uniform4f(
+                            Some(loc),
+                            sun[0],
+                            sun[1],
+                            sun[2],
+                            if ocean.get_has_active_wake() {
+                                1.0
+                            } else {
+                                0.0
+                            },
+                        );
+                    }
+                    gl.bind_vertex_array(None);
+                    gl.draw_arrays(WebGl2RenderingContext::TRIANGLES, 0, 3);
+                    let boat_verts: &[GpuOceanBoatVertex] = ocean.get_boat_vertices().as_slice();
+                    if !boat_verts.is_empty() {
+                        let byte_len: usize = size_of_val(boat_verts);
+                        // SAFETY: `GpuOceanBoatVertex` is `#[repr(C)]` 32 bytes with no padding.
+                        let raw: &[u8] =
+                            unsafe { from_raw_parts(boat_verts.as_ptr().cast::<u8>(), byte_len) };
+                        // SAFETY: `raw` remains valid during synchronous `bufferSubData`.
+                        let view: Uint8Array = unsafe { Uint8Array::view(raw) };
+                        gl.disable(WebGl2RenderingContext::BLEND);
+                        gl.depth_mask(true);
+                        gl.clear_depth(1.0);
+                        gl.clear(WebGl2RenderingContext::DEPTH_BUFFER_BIT);
+                        gl.enable(WebGl2RenderingContext::DEPTH_TEST);
+                        gl.depth_func(WebGl2RenderingContext::LESS);
+                        gl.use_program(Some(&ocean_res.boat_program));
+                        gl.bind_vertex_array(Some(&ocean_res.boat_vao));
+                        gl.bind_buffer(
+                            WebGl2RenderingContext::ARRAY_BUFFER,
+                            Some(&ocean_res.boat_vbo),
+                        );
+                        if byte_len > ocean_res.boat_vbo_cap {
+                            ocean_res.boat_vbo_cap = byte_len.max(1024).next_power_of_two();
+                        }
+                        gl.buffer_data_with_i32(
+                            WebGl2RenderingContext::ARRAY_BUFFER,
+                            ocean_res.boat_vbo_cap as i32,
+                            WebGl2RenderingContext::STREAM_DRAW,
+                        );
+                        gl.buffer_sub_data_with_i32_and_array_buffer_view(
+                            WebGl2RenderingContext::ARRAY_BUFFER,
+                            0,
+                            view.as_ref(),
+                        );
+                        gl.draw_arrays(
+                            WebGl2RenderingContext::TRIANGLES,
+                            0,
+                            boat_verts.len() as i32,
+                        );
+                        gl.bind_vertex_array(None);
+                        gl.disable(WebGl2RenderingContext::DEPTH_TEST);
+                        gl.depth_mask(false);
+                    }
+                }
             }
         }
         DirectGpuScenePass::World3d(world) => {
-            let cam: [f32; 4] = world.get_camera_pos();
-            let sun_fog: [f32; 4] = world.get_sun_dir_fog();
-            let sun_col: [f32; 4] = world.get_sun_color_ambient();
-            let sky_hor: [f32; 4] = world.get_sky_horizon_tod();
-            let sky_zen: [f32; 4] = world.get_sky_zenith_aspect();
-            gl.disable(WebGl2RenderingContext::BLEND);
-            gl.depth_mask(true);
-            gl.clear_depth(1.0);
-            gl.clear_color(0.04, 0.05, 0.09, 1.0);
-            gl.clear(
-                WebGl2RenderingContext::COLOR_BUFFER_BIT | WebGl2RenderingContext::DEPTH_BUFFER_BIT,
-            );
-            gl.disable(WebGl2RenderingContext::DEPTH_TEST);
-            gl.depth_mask(false);
-            gl.use_program(Some(&scene.sky3d_program));
-            let sky_vp: [f32; 16] = world.get_view_proj();
-            gl.uniform_matrix4fv_with_f32_array(scene.sky3d_vp_loc.as_ref(), false, &sky_vp);
-            if let Some(loc) = scene.sky3d_cam_loc.as_ref() {
-                gl.uniform4f(Some(loc), cam[0], cam[1], cam[2], cam[3]);
-            }
-            if let Some(loc) = scene.sky3d_sun_dir_loc.as_ref() {
-                gl.uniform4f(Some(loc), sun_fog[0], sun_fog[1], sun_fog[2], sun_fog[3]);
-            }
-            if let Some(loc) = scene.sky3d_sun_loc.as_ref() {
-                gl.uniform4f(Some(loc), sun_col[0], sun_col[1], sun_col[2], sun_col[3]);
-            }
-            if let Some(loc) = scene.sky3d_hor_loc.as_ref() {
-                gl.uniform4f(Some(loc), sky_hor[0], sky_hor[1], sky_hor[2], sky_hor[3]);
-            }
-            if let Some(loc) = scene.sky3d_zen_loc.as_ref() {
-                gl.uniform4f(Some(loc), sky_zen[0], sky_zen[1], sky_zen[2], sky_zen[3]);
-            }
-            gl.bind_vertex_array(None);
-            gl.draw_arrays(WebGl2RenderingContext::TRIANGLES, 0, 3);
-            let verts: &[GpuWorld3dVertex] = world.get_mesh_buffer().get_vertices().as_slice();
-            let insts: &[GpuWorld3dInstance] = world.get_instances().as_slice();
-            if !verts.is_empty() && !insts.is_empty() {
-                let mesh_rev: u64 = world.get_mesh_buffer().get_revision();
-                gl.bind_vertex_array(Some(&scene.mesh3d_vao));
-                if scene.mesh3d_vert_rev != mesh_rev || scene.mesh3d_vert_cap == 0 {
-                    let vbytes: usize = size_of_val(verts);
-                    // SAFETY: `GpuWorld3dVertex` is `#[repr(C)]` 48 bytes with no padding.
-                    let raw_v: &[u8] =
-                        unsafe { from_raw_parts(verts.as_ptr().cast::<u8>(), vbytes) };
-                    // SAFETY: `raw_v` stays valid during synchronous `bufferData`.
-                    let vview: Uint8Array = unsafe { Uint8Array::view(raw_v) };
+            if web_ensure_gl2_world3d_resources(gl, scene)
+                && let Some(world_res) = scene.world3d.as_mut()
+            {
+                let cam: [f32; 4] = world.get_camera_pos();
+                let sun_fog: [f32; 4] = world.get_sun_dir_fog();
+                let sun_col: [f32; 4] = world.get_sun_color_ambient();
+                let sky_hor: [f32; 4] = world.get_sky_horizon_tod();
+                let sky_zen: [f32; 4] = world.get_sky_zenith_aspect();
+                gl.disable(WebGl2RenderingContext::BLEND);
+                gl.depth_mask(true);
+                gl.clear_depth(1.0);
+                gl.clear_color(0.04, 0.05, 0.09, 1.0);
+                gl.clear(
+                    WebGl2RenderingContext::COLOR_BUFFER_BIT
+                        | WebGl2RenderingContext::DEPTH_BUFFER_BIT,
+                );
+                let verts: &[GpuWorld3dVertex] = world.get_mesh_buffer().get_vertices().as_slice();
+                let insts: &[GpuWorld3dInstance] = world.get_instances().as_slice();
+                let has_meshes: bool = !verts.is_empty() && !insts.is_empty();
+                if has_meshes {
+                    let mesh_rev: u64 = world.get_mesh_buffer().get_revision();
+                    gl.bind_vertex_array(Some(&world_res.mesh3d_vao));
+                    if world_res.mesh3d_vert_rev != mesh_rev || world_res.mesh3d_vert_cap == 0 {
+                        let vbytes: usize = size_of_val(verts);
+                        // SAFETY: `GpuWorld3dVertex` is `#[repr(C)]` 48 bytes with no padding.
+                        let raw_verts: &[u8] =
+                            unsafe { from_raw_parts(verts.as_ptr().cast::<u8>(), vbytes) };
+                        // SAFETY: `raw_verts` stays valid during synchronous `bufferData`.
+                        let vview: Uint8Array = unsafe { Uint8Array::view(raw_verts) };
+                        gl.bind_buffer(
+                            WebGl2RenderingContext::ARRAY_BUFFER,
+                            Some(&world_res.mesh3d_vert_vbo),
+                        );
+                        if vbytes > world_res.mesh3d_vert_cap {
+                            let cap: usize = vbytes.max(4096).next_power_of_two();
+                            gl.buffer_data_with_i32(
+                                WebGl2RenderingContext::ARRAY_BUFFER,
+                                cap as i32,
+                                WebGl2RenderingContext::STATIC_DRAW,
+                            );
+                            world_res.mesh3d_vert_cap = cap;
+                        }
+                        gl.buffer_sub_data_with_i32_and_array_buffer_view(
+                            WebGl2RenderingContext::ARRAY_BUFFER,
+                            0,
+                            vview.as_ref(),
+                        );
+                        world_res.mesh3d_vert_rev = mesh_rev;
+                    }
+                    let ibytes: usize = size_of_val(insts);
+                    // SAFETY: `GpuWorld3dInstance` is `#[repr(C)]` 96 bytes with no padding.
+                    let raw_insts: &[u8] =
+                        unsafe { from_raw_parts(insts.as_ptr().cast::<u8>(), ibytes) };
+                    // SAFETY: `raw_insts` stays valid during synchronous `bufferSubData`.
+                    let iview: Uint8Array = unsafe { Uint8Array::view(raw_insts) };
                     gl.bind_buffer(
                         WebGl2RenderingContext::ARRAY_BUFFER,
-                        Some(&scene.mesh3d_vert_vbo),
+                        Some(&world_res.mesh3d_inst_vbo),
                     );
-                    if vbytes > scene.mesh3d_vert_cap {
-                        let cap: usize = vbytes.max(4096).next_power_of_two();
-                        gl.buffer_data_with_i32(
-                            WebGl2RenderingContext::ARRAY_BUFFER,
-                            cap as i32,
-                            WebGl2RenderingContext::STATIC_DRAW,
-                        );
-                        scene.mesh3d_vert_cap = cap;
+                    if ibytes > world_res.mesh3d_inst_cap {
+                        world_res.mesh3d_inst_cap = ibytes.max(4096).next_power_of_two();
                     }
+                    gl.buffer_data_with_i32(
+                        WebGl2RenderingContext::ARRAY_BUFFER,
+                        world_res.mesh3d_inst_cap as i32,
+                        WebGl2RenderingContext::STREAM_DRAW,
+                    );
                     gl.buffer_sub_data_with_i32_and_array_buffer_view(
                         WebGl2RenderingContext::ARRAY_BUFFER,
                         0,
-                        vview.as_ref(),
+                        iview.as_ref(),
                     );
-                    scene.mesh3d_vert_rev = mesh_rev;
-                }
-                let ibytes: usize = size_of_val(insts);
-                // SAFETY: `GpuWorld3dInstance` is `#[repr(C)]` 96 bytes with no padding.
-                let raw_i: &[u8] = unsafe { from_raw_parts(insts.as_ptr().cast::<u8>(), ibytes) };
-                // SAFETY: `raw_i` stays valid during synchronous `bufferSubData`.
-                let iview: Uint8Array = unsafe { Uint8Array::view(raw_i) };
-                gl.bind_buffer(
-                    WebGl2RenderingContext::ARRAY_BUFFER,
-                    Some(&scene.mesh3d_inst_vbo),
-                );
-                if ibytes > scene.mesh3d_inst_cap {
-                    let cap: usize = ibytes.max(4096).next_power_of_two();
-                    gl.buffer_data_with_i32(
-                        WebGl2RenderingContext::ARRAY_BUFFER,
-                        cap as i32,
-                        WebGl2RenderingContext::STREAM_DRAW,
+                    gl.enable(WebGl2RenderingContext::DEPTH_TEST);
+                    gl.depth_func(WebGl2RenderingContext::LESS);
+                    gl.depth_mask(true);
+                    gl.use_program(Some(&world_res.mesh3d_program));
+                    let view_proj: [f32; 16] = world.get_view_proj();
+                    gl.uniform_matrix4fv_with_f32_array(
+                        world_res.mesh3d_vp_loc.as_ref(),
+                        false,
+                        &view_proj,
                     );
-                    scene.mesh3d_inst_cap = cap;
+                    if let Some(loc) = world_res.mesh3d_cam_loc.as_ref() {
+                        gl.uniform4f(Some(loc), cam[0], cam[1], cam[2], cam[3]);
+                    }
+                    if let Some(loc) = world_res.mesh3d_sun_fog_loc.as_ref() {
+                        gl.uniform4f(Some(loc), sun_fog[0], sun_fog[1], sun_fog[2], sun_fog[3]);
+                    }
+                    if let Some(loc) = world_res.mesh3d_sun_col_loc.as_ref() {
+                        gl.uniform4f(Some(loc), sun_col[0], sun_col[1], sun_col[2], sun_col[3]);
+                    }
+                    if let Some(loc) = world_res.mesh3d_hor_loc.as_ref() {
+                        gl.uniform4f(Some(loc), sky_hor[0], sky_hor[1], sky_hor[2], sky_hor[3]);
+                    }
+                    if let Some(loc) = world_res.mesh3d_zen_loc.as_ref() {
+                        gl.uniform4f(Some(loc), sky_zen[0], sky_zen[1], sky_zen[2], sky_zen[3]);
+                    }
+                    for batch in world.get_draw_batches().iter() {
+                        if batch.get_vertex_count() == 0 || batch.get_instance_count() == 0 {
+                            continue;
+                        }
+                        let base_byte_off: i32 =
+                            (batch.get_instance_start() as i32).saturating_mul(96);
+                        if world_res.mesh3d_inst_base_off != base_byte_off {
+                            for slot_idx in 0u32..6u32 {
+                                gl.vertex_attrib_pointer_with_i32(
+                                    3 + slot_idx,
+                                    4,
+                                    WebGl2RenderingContext::FLOAT,
+                                    false,
+                                    96,
+                                    base_byte_off + (slot_idx as i32) * 16,
+                                );
+                            }
+                            world_res.mesh3d_inst_base_off = base_byte_off;
+                        }
+                        gl.draw_arrays_instanced(
+                            WebGl2RenderingContext::TRIANGLES,
+                            batch.get_vertex_start() as i32,
+                            batch.get_vertex_count() as i32,
+                            batch.get_instance_count() as i32,
+                        );
+                    }
                 }
-                gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                    WebGl2RenderingContext::ARRAY_BUFFER,
-                    0,
-                    iview.as_ref(),
-                );
                 gl.enable(WebGl2RenderingContext::DEPTH_TEST);
-                gl.depth_func(WebGl2RenderingContext::LESS);
-                gl.depth_mask(true);
-                gl.use_program(Some(&scene.mesh3d_program));
-                let vp: [f32; 16] = world.get_view_proj();
-                gl.uniform_matrix4fv_with_f32_array(scene.mesh3d_vp_loc.as_ref(), false, &vp);
-                if let Some(loc) = scene.mesh3d_cam_loc.as_ref() {
+                gl.depth_func(WebGl2RenderingContext::LEQUAL);
+                gl.depth_mask(false);
+                gl.use_program(Some(&world_res.sky3d_program));
+                let sky_vp: [f32; 16] = world.get_view_proj();
+                gl.uniform_matrix4fv_with_f32_array(
+                    world_res.sky3d_vp_loc.as_ref(),
+                    false,
+                    &sky_vp,
+                );
+                if let Some(loc) = world_res.sky3d_cam_loc.as_ref() {
                     gl.uniform4f(Some(loc), cam[0], cam[1], cam[2], cam[3]);
                 }
-                if let Some(loc) = scene.mesh3d_sun_fog_loc.as_ref() {
+                if let Some(loc) = world_res.sky3d_sun_dir_loc.as_ref() {
                     gl.uniform4f(Some(loc), sun_fog[0], sun_fog[1], sun_fog[2], sun_fog[3]);
                 }
-                if let Some(loc) = scene.mesh3d_sun_col_loc.as_ref() {
+                if let Some(loc) = world_res.sky3d_sun_loc.as_ref() {
                     gl.uniform4f(Some(loc), sun_col[0], sun_col[1], sun_col[2], sun_col[3]);
                 }
-                if let Some(loc) = scene.mesh3d_hor_loc.as_ref() {
+                if let Some(loc) = world_res.sky3d_hor_loc.as_ref() {
                     gl.uniform4f(Some(loc), sky_hor[0], sky_hor[1], sky_hor[2], sky_hor[3]);
                 }
-                if let Some(loc) = scene.mesh3d_zen_loc.as_ref() {
+                if let Some(loc) = world_res.sky3d_zen_loc.as_ref() {
                     gl.uniform4f(Some(loc), sky_zen[0], sky_zen[1], sky_zen[2], sky_zen[3]);
                 }
-                for batch in world.get_draw_batches().iter() {
-                    if batch.get_vertex_count() == 0 || batch.get_instance_count() == 0 {
-                        continue;
-                    }
-                    let base_byte_off: i32 = (batch.get_instance_start() as i32).saturating_mul(96);
-                    if scene.mesh3d_inst_base_off != base_byte_off {
-                        for slot in 0u32..6u32 {
-                            gl.vertex_attrib_pointer_with_i32(
-                                3 + slot,
-                                4,
-                                WebGl2RenderingContext::FLOAT,
-                                false,
-                                96,
-                                base_byte_off + (slot as i32) * 16,
+                gl.bind_vertex_array(None);
+                gl.draw_arrays(WebGl2RenderingContext::TRIANGLES, 0, 3);
+                if has_meshes {
+                    let alpha_batches: &[GpuWorld3dMeshRange] =
+                        world.get_alpha_draw_batches().as_slice();
+                    if !alpha_batches.is_empty() {
+                        gl.bind_vertex_array(Some(&world_res.mesh3d_vao));
+                        gl.bind_buffer(
+                            WebGl2RenderingContext::ARRAY_BUFFER,
+                            Some(&world_res.mesh3d_inst_vbo),
+                        );
+                        gl.use_program(Some(&world_res.mesh3d_program));
+                        gl.enable(WebGl2RenderingContext::BLEND);
+                        gl.blend_func_separate(
+                            WebGl2RenderingContext::SRC_ALPHA,
+                            WebGl2RenderingContext::ONE_MINUS_SRC_ALPHA,
+                            WebGl2RenderingContext::ONE,
+                            WebGl2RenderingContext::ONE_MINUS_SRC_ALPHA,
+                        );
+                        gl.depth_func(WebGl2RenderingContext::LESS);
+                        gl.depth_mask(false);
+                        for batch in alpha_batches.iter() {
+                            if batch.get_vertex_count() == 0 || batch.get_instance_count() == 0 {
+                                continue;
+                            }
+                            let base_byte_off: i32 =
+                                (batch.get_instance_start() as i32).saturating_mul(96);
+                            if world_res.mesh3d_inst_base_off != base_byte_off {
+                                for slot_idx in 0u32..6u32 {
+                                    gl.vertex_attrib_pointer_with_i32(
+                                        3 + slot_idx,
+                                        4,
+                                        WebGl2RenderingContext::FLOAT,
+                                        false,
+                                        96,
+                                        base_byte_off + (slot_idx as i32) * 16,
+                                    );
+                                }
+                                world_res.mesh3d_inst_base_off = base_byte_off;
+                            }
+                            gl.draw_arrays_instanced(
+                                WebGl2RenderingContext::TRIANGLES,
+                                batch.get_vertex_start() as i32,
+                                batch.get_vertex_count() as i32,
+                                batch.get_instance_count() as i32,
                             );
                         }
-                        scene.mesh3d_inst_base_off = base_byte_off;
+                        gl.disable(WebGl2RenderingContext::BLEND);
                     }
-                    gl.draw_arrays_instanced(
-                        WebGl2RenderingContext::TRIANGLES,
-                        batch.get_vertex_start() as i32,
-                        batch.get_vertex_count() as i32,
-                        batch.get_instance_count() as i32,
-                    );
+                    gl.bind_vertex_array(None);
                 }
-                gl.bind_vertex_array(None);
+                gl.depth_mask(true);
                 gl.disable(WebGl2RenderingContext::DEPTH_TEST);
             }
         }
@@ -3210,14 +3372,13 @@ fn web_execute_gl2_scene_pass(
                     let inst_view: Uint8Array = unsafe { Uint8Array::view(raw_inst) };
                     gl.bind_buffer(WebGl2RenderingContext::ARRAY_BUFFER, Some(&res.inst_vbo));
                     if inst_bytes > res.inst_cap {
-                        let cap: usize = inst_bytes.max(4096).next_power_of_two();
-                        gl.buffer_data_with_i32(
-                            WebGl2RenderingContext::ARRAY_BUFFER,
-                            cap as i32,
-                            WebGl2RenderingContext::STREAM_DRAW,
-                        );
-                        res.inst_cap = cap;
+                        res.inst_cap = inst_bytes.max(4096).next_power_of_two();
                     }
+                    gl.buffer_data_with_i32(
+                        WebGl2RenderingContext::ARRAY_BUFFER,
+                        res.inst_cap as i32,
+                        WebGl2RenderingContext::STREAM_DRAW,
+                    );
                     gl.buffer_sub_data_with_i32_and_array_buffer_view(
                         WebGl2RenderingContext::ARRAY_BUFFER,
                         0,
@@ -3848,14 +4009,13 @@ fn web_draw_gl2_instanced_on_surface(
         // SAFETY: `raw_bytes` stays valid and immovable in WASM linear memory for the synchronous buffer upload.
         let view: Uint8Array = unsafe { Uint8Array::view(raw_bytes) };
         if byte_len > pipe.instance_vbo_cap_bytes {
-            let next_cap: usize = byte_len.next_power_of_two();
-            gl.buffer_data_with_i32(
-                WebGl2RenderingContext::ARRAY_BUFFER,
-                next_cap as i32,
-                WebGl2RenderingContext::STREAM_DRAW,
-            );
-            pipe.instance_vbo_cap_bytes = next_cap;
+            pipe.instance_vbo_cap_bytes = byte_len.max(4096).next_power_of_two();
         }
+        gl.buffer_data_with_i32(
+            WebGl2RenderingContext::ARRAY_BUFFER,
+            pipe.instance_vbo_cap_bytes as i32,
+            WebGl2RenderingContext::STREAM_DRAW,
+        );
         gl.buffer_sub_data_with_i32_and_array_buffer_view(
             WebGl2RenderingContext::ARRAY_BUFFER,
             0,

@@ -73,7 +73,7 @@ fn evaluate_modeling_kit_live() -> Vec<EuvDescriptionItem> {
 /// - `Vec<EuvDescriptionItem>` - Structured live lighting & atmosphere readouts.
 #[must_use]
 fn evaluate_lighting_kit_live() -> Vec<EuvDescriptionItem> {
-    let ltc: LtcAreaLightEvaluator = LtcAreaLightEvaluator::new();
+    let ltc: LtcAreaLightEvaluator = LtcAreaLightEvaluator::default();
     let rect_light: RigAreaLight3D = RigAreaLight3D::new_rect(
         Vec3::new(0.0, 3.0, 0.0),
         Vec3::new(0.0, -1.0, 0.0),
@@ -250,6 +250,39 @@ fn evaluate_algorithms_kit_live() -> Vec<EuvDescriptionItem> {
     ]
 }
 
+/// Returns lazily cached live outputs from `euv-core`'s `modeling` kit so revisiting `/engine-sandbox` incurs zero repeated geometry work.
+///
+/// # Returns
+///
+/// - `Vec<EuvDescriptionItem>` - Cached live geometry metrics from `modeling`.
+#[must_use]
+fn cached_modeling_kit_items() -> Vec<EuvDescriptionItem> {
+    static CACHE: OnceLock<Vec<EuvDescriptionItem>> = OnceLock::new();
+    CACHE.get_or_init(evaluate_modeling_kit_live).clone()
+}
+
+/// Returns lazily cached live outputs from `euv-core`'s `light_rig` kit so revisiting `/engine-sandbox` incurs zero repeated lighting work.
+///
+/// # Returns
+///
+/// - `Vec<EuvDescriptionItem>` - Cached live lighting & atmosphere readouts.
+#[must_use]
+fn cached_lighting_kit_items() -> Vec<EuvDescriptionItem> {
+    static CACHE: OnceLock<Vec<EuvDescriptionItem>> = OnceLock::new();
+    CACHE.get_or_init(evaluate_lighting_kit_live).clone()
+}
+
+/// Returns lazily cached live outputs from `euv-core`'s `algorithms` kit so revisiting `/engine-sandbox` incurs zero repeated solver work.
+///
+/// # Returns
+///
+/// - `Vec<EuvDescriptionItem>` - Cached live algorithm verification readouts.
+#[must_use]
+fn cached_algorithms_kit_items() -> Vec<EuvDescriptionItem> {
+    static CACHE: OnceLock<Vec<EuvDescriptionItem>> = OnceLock::new();
+    CACHE.get_or_init(evaluate_algorithms_kit_live).clone()
+}
+
 /// Mounts the `/engine-sandbox` live 3D Modeling, Raytracing, Fluid, Lighting & Game Algorithms Studio composed purely from `euv-ui` components.
 ///
 /// # Arguments
@@ -326,40 +359,22 @@ pub fn mount_engine_sandbox_page(_state: &ShowcaseState, tokens: ThemeTokens) ->
         .subtitle(SANDBOX_SEC_FLUID_SUB)
         .child(fluid_viewport)
         .mount();
-    let modeling_items: Vec<EuvDescriptionItem> = evaluate_modeling_kit_live();
-    let lighting_items: Vec<EuvDescriptionItem> = evaluate_lighting_kit_live();
-    let algo_items: Vec<EuvDescriptionItem> = evaluate_algorithms_kit_live();
     let init_rt: RaytraceStats = rt_stats_sig.get_untracked();
-    let init_fluid: String = fluid_status_sig.get_untracked();
-    let raytrace_items: Vec<EuvDescriptionItem> = vec![
-        EuvDescriptionItem::new(
-            "Progressive Rays Traced".to_string(),
-            format!(
-                "{} rays ({} passes)",
-                init_rt.get_total_rays(),
-                init_rt.get_completed_passes()
-            ),
-        ),
-        EuvDescriptionItem::new(
-            "SVGF Spatial Denoiser".to_string(),
-            format!("{:.2} ms A-Trous pass", init_rt.get_denoise_ms()),
-        ),
-        EuvDescriptionItem::new(
-            "BVH + MIS Path Tracing".to_string(),
-            "TLAS/BLAS SAH + GGX VNDF + AgX Filmic".to_string(),
-        ),
-    ];
-    let fluid_items: Vec<EuvDescriptionItem> = vec![
-        EuvDescriptionItem::new("Active Fluid Kernel".to_string(), init_fluid.clone()),
-        EuvDescriptionItem::new(
-            "Ocean Optical Profile".to_string(),
-            "JONSWAP/Gerstner + Beer-Lambert + Fresnel + SSS".to_string(),
-        ),
-        EuvDescriptionItem::new(
-            "Solvers Included".to_string(),
-            "OceanSurface3D · BuoyantHull3D · SphLiquidSolver3D · MacFluidGrid2D".to_string(),
-        ),
-    ];
+    let init_fluid_raw: String = fluid_status_sig.get_untracked();
+    let init_rt_label: String = if init_rt.get_total_rays() > 0 {
+        format!(
+            "{:.1} spp · {} rays",
+            init_rt.get_samples_per_pixel(),
+            init_rt.get_total_rays()
+        )
+    } else {
+        "HiDPI PathTrace · SVGF Ready".to_string()
+    };
+    let init_fluid_label: String = if init_fluid_raw.is_empty() {
+        SANDBOX_DEFAULT_FLUID_STATUS.to_string()
+    } else {
+        init_fluid_raw
+    };
     let active_tab_sig: Signal<usize> = Signal::new(0);
     let tab_labels: Vec<String> = vec![
         SANDBOX_TAB_MODELING.to_string(),
@@ -377,11 +392,50 @@ pub fn mount_engine_sandbox_page(_state: &ShowcaseState, tokens: ThemeTokens) ->
     };
     let build_tab_body = move || -> Vec<NodeId> {
         let items: Vec<EuvDescriptionItem> = match active_tab_sig.get() {
-            1 => raytrace_items.clone(),
-            2 => fluid_items.clone(),
-            3 => lighting_items.clone(),
-            4 => algo_items.clone(),
-            _ => modeling_items.clone(),
+            1 => {
+                let live_rt: RaytraceStats = rt_stats_sig.get();
+                vec![
+                    EuvDescriptionItem::new(
+                        "Progressive Rays Traced".to_string(),
+                        format!(
+                            "{} rays ({} passes)",
+                            live_rt.get_total_rays(),
+                            live_rt.get_completed_passes()
+                        ),
+                    ),
+                    EuvDescriptionItem::new(
+                        "SVGF Spatial Denoiser".to_string(),
+                        format!("{:.2} ms A-Trous pass", live_rt.get_denoise_ms()),
+                    ),
+                    EuvDescriptionItem::new(
+                        "BVH + MIS Path Tracing".to_string(),
+                        "TLAS/BLAS SAH + GGX VNDF + AgX Filmic".to_string(),
+                    ),
+                ]
+            }
+            2 => {
+                let live_fluid: String = fluid_status_sig.get();
+                let fluid_kernel_desc: String = if live_fluid.is_empty() {
+                    SANDBOX_DEFAULT_FLUID_STATUS.to_string()
+                } else {
+                    live_fluid
+                };
+                vec![
+                    EuvDescriptionItem::new("Active Fluid Kernel".to_string(), fluid_kernel_desc),
+                    EuvDescriptionItem::new(
+                        "Ocean Optical Profile".to_string(),
+                        "JONSWAP/Gerstner + Beer-Lambert + Fresnel + SSS".to_string(),
+                    ),
+                    EuvDescriptionItem::new(
+                        "Solvers Included".to_string(),
+                        "OceanSurface3D · BuoyantHull3D · SphLiquidSolver3D · MacFluidGrid2D"
+                            .to_string(),
+                    ),
+                ]
+            }
+            3 => cached_lighting_kit_items(),
+            4 => cached_algorithms_kit_items(),
+            _ => cached_modeling_kit_items(),
         };
         vec![
             EuvDescriptions::new(items, tokens)
@@ -455,15 +509,8 @@ pub fn mount_engine_sandbox_page(_state: &ShowcaseState, tokens: ThemeTokens) ->
             ocean_preset_idx,
         ));
     let studio_telemetry: Vec<EuvDescriptionItem> = vec![
-        EuvDescriptionItem::new(
-            SANDBOX_TEL_RT_KEY.to_string(),
-            format!(
-                "{:.1} spp · {} rays",
-                init_rt.get_samples_per_pixel(),
-                init_rt.get_total_rays()
-            ),
-        ),
-        EuvDescriptionItem::new(SANDBOX_TEL_FLUID_KEY.to_string(), init_fluid),
+        EuvDescriptionItem::new(SANDBOX_TEL_RT_KEY.to_string(), init_rt_label),
+        EuvDescriptionItem::new(SANDBOX_TEL_FLUID_KEY.to_string(), init_fluid_label),
         EuvDescriptionItem::new(
             SANDBOX_TEL_CONTROLS_KEY.to_string(),
             SANDBOX_TEL_CONTROLS_VAL.to_string(),

@@ -17,7 +17,8 @@ use euv::{
     GPU_MATERIAL_NO_TEXTURE, GPU_PRIMITIVE_INSTANCE_BYTES, GlyphKey, GpuBackdropBlurPass, GpuBatch,
     GpuMaterialData3D, GpuOceanBoatVertex, GpuPackedLocalLight, GpuPbrDrawBatch,
     GpuPbrInstance3D, GpuPbrMeshBuffer, GpuPrimitiveInstance, GpuTextureMipUpload,
-    GpuWorld3dInstance, GpuWorld3dVertex, GraphicsBackend, ImeEvent, IncrementalGpuGlyphAtlas,
+    GpuWorld3dInstance, GpuWorld3dMeshRange, GpuWorld3dVertex, GraphicsBackend, ImeEvent,
+    IncrementalGpuGlyphAtlas,
     IncrementalGpuImageAtlas, KeyCode, KeyEvent, MIN_REFRESH_RATE_HZ, MemoryPressure,
     MobileFailoverAction, MobileFailoverController, MobilePresentPath, MobileSurfaceFault,
     MobileUploadStrategy, Modifiers, NativeSystemFont, NetworkStatus, PBR_MAX_LOCAL_LIGHTS,
@@ -285,12 +286,15 @@ struct EglScenePipeline {
     mesh3d_vert_rev: u64,
     mesh3d_inst_vbo: u32,
     mesh3d_inst_cap: usize,
+    mesh3d_inst_base_off: usize,
     mesh3d_vp_loc: i32,
     mesh3d_cam_loc: i32,
     mesh3d_sun_fog_loc: i32,
     mesh3d_sun_col_loc: i32,
     mesh3d_hor_loc: i32,
     mesh3d_zen_loc: i32,
+    ocean_init_failed: bool,
+    world3d_init_failed: bool,
     pbr: Option<EglPbrResources>,
     pbr_init_failed: bool,
 }
@@ -490,6 +494,7 @@ const GL_COLOR_BUFFER_BIT: u32 = 0x4000;
 const GL_DEPTH_BUFFER_BIT: u32 = 0x0100;
 const GL_DEPTH_TEST: u32 = 0x0B71;
 const GL_LESS: u32 = 0x0201;
+const GL_LEQUAL: u32 = 0x0203;
 const GL_FRAMEBUFFER: u32 = 0x8D40;
 const GL_RENDERBUFFER: u32 = 0x8D41;
 const GL_READ_FRAMEBUFFER: u32 = 0x8CA8;
@@ -709,18 +714,29 @@ impl EglPresenter {
     }
 
     fn link_program(vs_src: &std::ffi::CStr, fs_src: &std::ffi::CStr) -> Option<u32> {
+        Self::link_program_with_hint(vs_src, fs_src, false)
+    }
+
+    fn link_program_with_hint(
+        vs_src: &std::ffi::CStr,
+        fs_src: &std::ffi::CStr,
+        binary_retrievable: bool,
+    ) -> Option<u32> {
         unsafe {
-            let vs: u32 = Self::compile_shader(GL_VERTEX_SHADER, vs_src)?;
-            let Some(fs) = Self::compile_shader(GL_FRAGMENT_SHADER, fs_src) else {
-                glDeleteShader(vs);
+            let vertex_shader: u32 = Self::compile_shader(GL_VERTEX_SHADER, vs_src)?;
+            let Some(fragment_shader) = Self::compile_shader(GL_FRAGMENT_SHADER, fs_src) else {
+                glDeleteShader(vertex_shader);
                 return None;
             };
             let program: u32 = glCreateProgram();
-            glAttachShader(program, vs);
-            glAttachShader(program, fs);
+            if binary_retrievable {
+                glProgramParameteri(program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, 1);
+            }
+            glAttachShader(program, vertex_shader);
+            glAttachShader(program, fragment_shader);
             glLinkProgram(program);
-            glDeleteShader(vs);
-            glDeleteShader(fs);
+            glDeleteShader(vertex_shader);
+            glDeleteShader(fragment_shader);
             let mut linked: i32 = 0;
             glGetProgramiv(program, GL_LINK_STATUS, &mut linked);
             if linked == 0 {
@@ -776,62 +792,6 @@ impl EglPresenter {
 
     fn init_scene_pipeline() -> Option<EglScenePipeline> {
         unsafe {
-            let full_vs: CString = CString::new(ANDROID_GLSL_ES3_SCENE_FULLSCREEN_VERT).ok()?;
-            let ocean_fs: CString = CString::new(ANDROID_GLSL_ES3_SCENE_OCEAN_FRAG).ok()?;
-            let boat_vs: CString = CString::new(ANDROID_GLSL_ES3_SCENE_BOAT_VERT).ok()?;
-            let boat_fs: CString = CString::new(ANDROID_GLSL_ES3_SCENE_BOAT_FRAG).ok()?;
-            let sky_fs: CString = CString::new(ANDROID_GLSL_ES3_SCENE_3D_SKY_FRAG).ok()?;
-            let mesh_vs: CString = CString::new(ANDROID_GLSL_ES3_SCENE_3D_MESH_VERT).ok()?;
-            let mesh_fs: CString = CString::new(ANDROID_GLSL_ES3_SCENE_3D_MESH_FRAG).ok()?;
-            let ocean_program: u32 = Self::link_program(&full_vs, &ocean_fs)?;
-            let Some(boat_program) = Self::link_program(&boat_vs, &boat_fs) else {
-                glDeleteProgram(ocean_program);
-                return None;
-            };
-            let Some(sky3d_program) = Self::link_program(&full_vs, &sky_fs) else {
-                glDeleteProgram(ocean_program);
-                glDeleteProgram(boat_program);
-                return None;
-            };
-            let Some(mesh3d_program) = Self::link_program(&mesh_vs, &mesh_fs) else {
-                glDeleteProgram(ocean_program);
-                glDeleteProgram(boat_program);
-                glDeleteProgram(sky3d_program);
-                return None;
-            };
-            glUseProgram(ocean_program);
-            let wake_loc: i32 = glGetUniformLocation(ocean_program, c"u_wake_tex".as_ptr());
-            if wake_loc >= 0 {
-                glUniform1i(wake_loc, 0);
-            }
-            let ocean_time_loc: i32 =
-                glGetUniformLocation(ocean_program, c"u_time_agit_hor_aspect".as_ptr());
-            let ocean_roll_loc: i32 =
-                glGetUniformLocation(ocean_program, c"u_roll_boat_uv".as_ptr());
-            let ocean_sun_loc: i32 =
-                glGetUniformLocation(ocean_program, c"u_sun_dir_wake".as_ptr());
-            let sky3d_vp_loc: i32 = glGetUniformLocation(sky3d_program, c"u_view_proj".as_ptr());
-            let sky3d_cam_loc: i32 = glGetUniformLocation(sky3d_program, c"u_camera_pos".as_ptr());
-            let sky3d_sun_dir_loc: i32 =
-                glGetUniformLocation(sky3d_program, c"u_sun_dir_fog".as_ptr());
-            let sky3d_sun_loc: i32 =
-                glGetUniformLocation(sky3d_program, c"u_sun_color_ambient".as_ptr());
-            let sky3d_hor_loc: i32 =
-                glGetUniformLocation(sky3d_program, c"u_sky_horizon_tod".as_ptr());
-            let sky3d_zen_loc: i32 =
-                glGetUniformLocation(sky3d_program, c"u_sky_zenith_aspect".as_ptr());
-            let mesh3d_vp_loc: i32 =
-                glGetUniformLocation(mesh3d_program, c"u_view_proj".as_ptr());
-            let mesh3d_cam_loc: i32 =
-                glGetUniformLocation(mesh3d_program, c"u_camera_pos".as_ptr());
-            let mesh3d_sun_fog_loc: i32 =
-                glGetUniformLocation(mesh3d_program, c"u_sun_dir_fog".as_ptr());
-            let mesh3d_sun_col_loc: i32 =
-                glGetUniformLocation(mesh3d_program, c"u_sun_color_ambient".as_ptr());
-            let mesh3d_hor_loc: i32 =
-                glGetUniformLocation(mesh3d_program, c"u_sky_horizon_tod".as_ptr());
-            let mesh3d_zen_loc: i32 =
-                glGetUniformLocation(mesh3d_program, c"u_sky_zenith_aspect".as_ptr());
             let mut scene_fbo: u32 = 0;
             glGenFramebuffers(1, &mut scene_fbo);
             let scene_color_tex: u32 = Self::init_dummy_texture(GL_RGBA8, GL_RGBA);
@@ -855,6 +815,86 @@ impl EglPresenter {
                 scene_depth_rbo,
             );
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            Some(EglScenePipeline {
+                scene_fbo,
+                scene_color_tex,
+                scene_depth_rbo,
+                scene_dims: (0, 0),
+                wake_tex,
+                wake_dims: (0, 0),
+                ocean_program: 0,
+                ocean_time_loc: -1,
+                ocean_roll_loc: -1,
+                ocean_sun_loc: -1,
+                boat_program: 0,
+                boat_vao: 0,
+                boat_vbo: 0,
+                boat_vbo_cap: 0,
+                sky3d_program: 0,
+                sky3d_vp_loc: -1,
+                sky3d_cam_loc: -1,
+                sky3d_sun_dir_loc: -1,
+                sky3d_sun_loc: -1,
+                sky3d_hor_loc: -1,
+                sky3d_zen_loc: -1,
+                mesh3d_program: 0,
+                mesh3d_vao: 0,
+                mesh3d_vert_vbo: 0,
+                mesh3d_vert_cap: 0,
+                mesh3d_vert_rev: 0,
+                mesh3d_inst_vbo: 0,
+                mesh3d_inst_cap: 0,
+                mesh3d_inst_base_off: usize::MAX,
+                mesh3d_vp_loc: -1,
+                mesh3d_cam_loc: -1,
+                mesh3d_sun_fog_loc: -1,
+                mesh3d_sun_col_loc: -1,
+                mesh3d_hor_loc: -1,
+                mesh3d_zen_loc: -1,
+                ocean_init_failed: false,
+                world3d_init_failed: false,
+                pbr: None,
+                pbr_init_failed: false,
+            })
+        }
+    }
+
+    fn ensure_ocean_resources(scene: &mut EglScenePipeline) -> bool {
+        if scene.ocean_program != 0 && scene.boat_program != 0 {
+            return true;
+        }
+        if scene.ocean_init_failed {
+            return false;
+        }
+        unsafe {
+            let Some(ocean_program) = Self::link_program_cached(
+                ANDROID_GLSL_ES3_SCENE_FULLSCREEN_VERT,
+                ANDROID_GLSL_ES3_SCENE_OCEAN_FRAG,
+            ) else {
+                scene.ocean_init_failed = true;
+                return false;
+            };
+            let Some(boat_program) = Self::link_program_cached(
+                ANDROID_GLSL_ES3_SCENE_BOAT_VERT,
+                ANDROID_GLSL_ES3_SCENE_BOAT_FRAG,
+            ) else {
+                glDeleteProgram(ocean_program);
+                scene.ocean_init_failed = true;
+                return false;
+            };
+            glUseProgram(ocean_program);
+            let wake_loc: i32 = glGetUniformLocation(ocean_program, c"u_wake_tex".as_ptr());
+            if wake_loc >= 0 {
+                glUniform1i(wake_loc, 0);
+            }
+            scene.ocean_program = ocean_program;
+            scene.ocean_time_loc =
+                glGetUniformLocation(ocean_program, c"u_time_agit_hor_aspect".as_ptr());
+            scene.ocean_roll_loc =
+                glGetUniformLocation(ocean_program, c"u_roll_boat_uv".as_ptr());
+            scene.ocean_sun_loc =
+                glGetUniformLocation(ocean_program, c"u_sun_dir_wake".as_ptr());
+            scene.boat_program = boat_program;
             let mut boat_vao: u32 = 0;
             let mut boat_vbo: u32 = 0;
             glGenVertexArrays(1, &mut boat_vao);
@@ -865,6 +905,59 @@ impl EglPresenter {
             glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 32, std::ptr::null());
             glEnableVertexAttribArray(1);
             glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 32, 16 as *const c_void);
+            glBindVertexArray(0);
+            scene.boat_vao = boat_vao;
+            scene.boat_vbo = boat_vbo;
+            scene.boat_vbo_cap = 0;
+            true
+        }
+    }
+
+    fn ensure_world3d_resources(scene: &mut EglScenePipeline) -> bool {
+        if scene.sky3d_program != 0 && scene.mesh3d_program != 0 {
+            return true;
+        }
+        if scene.world3d_init_failed {
+            return false;
+        }
+        unsafe {
+            let Some(sky3d_program) = Self::link_program_cached(
+                ANDROID_GLSL_ES3_SCENE_FULLSCREEN_VERT,
+                ANDROID_GLSL_ES3_SCENE_3D_SKY_FRAG,
+            ) else {
+                scene.world3d_init_failed = true;
+                return false;
+            };
+            let Some(mesh3d_program) = Self::link_program_cached(
+                ANDROID_GLSL_ES3_SCENE_3D_MESH_VERT,
+                ANDROID_GLSL_ES3_SCENE_3D_MESH_FRAG,
+            ) else {
+                glDeleteProgram(sky3d_program);
+                scene.world3d_init_failed = true;
+                return false;
+            };
+            scene.sky3d_program = sky3d_program;
+            scene.sky3d_vp_loc = glGetUniformLocation(sky3d_program, c"u_view_proj".as_ptr());
+            scene.sky3d_cam_loc = glGetUniformLocation(sky3d_program, c"u_camera_pos".as_ptr());
+            scene.sky3d_sun_dir_loc =
+                glGetUniformLocation(sky3d_program, c"u_sun_dir_fog".as_ptr());
+            scene.sky3d_sun_loc =
+                glGetUniformLocation(sky3d_program, c"u_sun_color_ambient".as_ptr());
+            scene.sky3d_hor_loc =
+                glGetUniformLocation(sky3d_program, c"u_sky_horizon_tod".as_ptr());
+            scene.sky3d_zen_loc =
+                glGetUniformLocation(sky3d_program, c"u_sky_zenith_aspect".as_ptr());
+            scene.mesh3d_program = mesh3d_program;
+            scene.mesh3d_vp_loc = glGetUniformLocation(mesh3d_program, c"u_view_proj".as_ptr());
+            scene.mesh3d_cam_loc = glGetUniformLocation(mesh3d_program, c"u_camera_pos".as_ptr());
+            scene.mesh3d_sun_fog_loc =
+                glGetUniformLocation(mesh3d_program, c"u_sun_dir_fog".as_ptr());
+            scene.mesh3d_sun_col_loc =
+                glGetUniformLocation(mesh3d_program, c"u_sun_color_ambient".as_ptr());
+            scene.mesh3d_hor_loc =
+                glGetUniformLocation(mesh3d_program, c"u_sky_horizon_tod".as_ptr());
+            scene.mesh3d_zen_loc =
+                glGetUniformLocation(mesh3d_program, c"u_sky_zenith_aspect".as_ptr());
             let mut mesh3d_vao: u32 = 0;
             let mut mesh3d_vert_vbo: u32 = 0;
             let mut mesh3d_inst_vbo: u32 = 0;
@@ -873,70 +966,40 @@ impl EglPresenter {
             glGenBuffers(1, &mut mesh3d_inst_vbo);
             glBindVertexArray(mesh3d_vao);
             glBindBuffer(GL_ARRAY_BUFFER, mesh3d_vert_vbo);
-            for slot in 0u32..3u32 {
-                glEnableVertexAttribArray(slot);
+            for slot_idx in 0u32..3u32 {
+                glEnableVertexAttribArray(slot_idx);
                 glVertexAttribPointer(
-                    slot,
+                    slot_idx,
                     4,
                     GL_FLOAT,
                     GL_FALSE,
                     48,
-                    ((slot as usize) * 16) as *const c_void,
+                    ((slot_idx as usize) * 16) as *const c_void,
                 );
-                glVertexAttribDivisor(slot, 0);
+                glVertexAttribDivisor(slot_idx, 0);
             }
             glBindBuffer(GL_ARRAY_BUFFER, mesh3d_inst_vbo);
-            for slot in 0u32..6u32 {
-                glEnableVertexAttribArray(3 + slot);
+            for slot_idx in 0u32..6u32 {
+                glEnableVertexAttribArray(3 + slot_idx);
                 glVertexAttribPointer(
-                    3 + slot,
+                    3 + slot_idx,
                     4,
                     GL_FLOAT,
                     GL_FALSE,
                     96,
-                    ((slot as usize) * 16) as *const c_void,
+                    ((slot_idx as usize) * 16) as *const c_void,
                 );
-                glVertexAttribDivisor(3 + slot, 1);
+                glVertexAttribDivisor(3 + slot_idx, 1);
             }
             glBindVertexArray(0);
-            Some(EglScenePipeline {
-                scene_fbo,
-                scene_color_tex,
-                scene_depth_rbo,
-                scene_dims: (0, 0),
-                wake_tex,
-                wake_dims: (0, 0),
-                ocean_program,
-                ocean_time_loc,
-                ocean_roll_loc,
-                ocean_sun_loc,
-                boat_program,
-                boat_vao,
-                boat_vbo,
-                boat_vbo_cap: 0,
-                sky3d_program,
-                sky3d_vp_loc,
-                sky3d_cam_loc,
-                sky3d_sun_dir_loc,
-                sky3d_sun_loc,
-                sky3d_hor_loc,
-                sky3d_zen_loc,
-                mesh3d_program,
-                mesh3d_vao,
-                mesh3d_vert_vbo,
-                mesh3d_vert_cap: 0,
-                mesh3d_vert_rev: 0,
-                mesh3d_inst_vbo,
-                mesh3d_inst_cap: 0,
-                mesh3d_vp_loc,
-                mesh3d_cam_loc,
-                mesh3d_sun_fog_loc,
-                mesh3d_sun_col_loc,
-                mesh3d_hor_loc,
-                mesh3d_zen_loc,
-                pbr: None,
-                pbr_init_failed: false,
-            })
+            scene.mesh3d_vao = mesh3d_vao;
+            scene.mesh3d_vert_vbo = mesh3d_vert_vbo;
+            scene.mesh3d_vert_cap = 0;
+            scene.mesh3d_vert_rev = 0;
+            scene.mesh3d_inst_vbo = mesh3d_inst_vbo;
+            scene.mesh3d_inst_cap = 0;
+            scene.mesh3d_inst_base_off = usize::MAX;
+            true
         }
     }
 
@@ -968,7 +1031,7 @@ impl EglPresenter {
             .map(std::path::PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
         let cache_path: std::path::PathBuf =
-            cache_dir.join(format!("euv_android_gles3_pbr_{hash:016x}.glbin"));
+            cache_dir.join(format!("euv_android_gles3_prog_{hash:016x}.glbin"));
         unsafe {
             if let Ok(blob) = std::fs::read(&cache_path)
                 && blob.len() > 4
@@ -993,8 +1056,7 @@ impl EglPresenter {
             }
             let vs_c: CString = CString::new(vert_src).ok()?;
             let fs_c: CString = CString::new(frag_src).ok()?;
-            let prog: u32 = Self::link_program(&vs_c, &fs_c)?;
-            glProgramParameteri(prog, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, 1);
+            let prog: u32 = Self::link_program_with_hint(&vs_c, &fs_c, true)?;
             let mut bin_len: i32 = 0;
             glGetProgramiv(prog, GL_PROGRAM_BINARY_LENGTH, &mut bin_len);
             if bin_len > 0 && bin_len <= 16 * 1024 * 1024 {
@@ -1389,292 +1451,359 @@ impl EglPresenter {
             glViewport(0, 0, req_w as i32, req_h as i32);
             match pass {
                 DirectGpuScenePass::OceanFluid(ocean) => {
-                    let wake_w: u32 = ocean.get_wake_width().max(1);
-                    let wake_h: u32 = ocean.get_wake_height().max(1);
-                    let wake_bytes: &[u8] = ocean.get_wake_rgba8().as_slice();
-                    let req_wake: usize = (wake_w as usize)
-                        .saturating_mul(wake_h as usize)
-                        .saturating_mul(4);
-                    if wake_bytes.len() >= req_wake
-                        && (scene.wake_dims != (wake_w, wake_h) || ocean.get_has_active_wake())
-                    {
-                        glActiveTexture(GL_TEXTURE0);
-                        if scene.wake_dims != (wake_w, wake_h) {
-                            Self::recreate_immutable_texture(
-                                &mut scene.wake_tex,
-                                GL_RGBA8,
-                                wake_w,
-                                wake_h,
+                    if Self::ensure_ocean_resources(scene) {
+                        let wake_w: u32 = ocean.get_wake_width().max(1);
+                        let wake_h: u32 = ocean.get_wake_height().max(1);
+                        let wake_bytes: &[u8] = ocean.get_wake_rgba8().as_slice();
+                        let req_wake: usize = (wake_w as usize)
+                            .saturating_mul(wake_h as usize)
+                            .saturating_mul(4);
+                        if wake_bytes.len() >= req_wake
+                            && (scene.wake_dims != (wake_w, wake_h) || ocean.get_has_active_wake())
+                        {
+                            glActiveTexture(GL_TEXTURE0);
+                            if scene.wake_dims != (wake_w, wake_h) {
+                                Self::recreate_immutable_texture(
+                                    &mut scene.wake_tex,
+                                    GL_RGBA8,
+                                    wake_w,
+                                    wake_h,
+                                );
+                                scene.wake_dims = (wake_w, wake_h);
+                            } else {
+                                glBindTexture(GL_TEXTURE_2D, scene.wake_tex);
+                            }
+                            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+                            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                            glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+                            glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+                            glTexSubImage2D(
+                                GL_TEXTURE_2D,
+                                0,
+                                0,
+                                0,
+                                wake_w as i32,
+                                wake_h as i32,
+                                GL_RGBA,
+                                GL_UNSIGNED_BYTE,
+                                wake_bytes.as_ptr().cast::<c_void>(),
                             );
-                            scene.wake_dims = (wake_w, wake_h);
-                        } else {
-                            glBindTexture(GL_TEXTURE_2D, scene.wake_tex);
                         }
-                        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-                        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-                        glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
-                        glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
-                        glTexSubImage2D(
-                            GL_TEXTURE_2D,
-                            0,
-                            0,
-                            0,
-                            wake_w as i32,
-                            wake_h as i32,
-                            GL_RGBA,
-                            GL_UNSIGNED_BYTE,
-                            wake_bytes.as_ptr().cast::<c_void>(),
-                        );
-                    }
-                    glDisable(GL_DEPTH_TEST);
-                    glDepthMask(GL_FALSE);
-                    glDisable(GL_BLEND);
-                    glUseProgram(scene.ocean_program);
-                    glActiveTexture(GL_TEXTURE0);
-                    glBindTexture(GL_TEXTURE_2D, scene.wake_tex);
-                    let boat_uv: [f32; 2] = ocean.get_boat_uv();
-                    let sun: [f32; 3] = ocean.get_sun_dir();
-                    if scene.ocean_time_loc >= 0 {
-                        glUniform4f(
-                            scene.ocean_time_loc,
-                            ocean.get_sim_time(),
-                            ocean.get_agitation(),
-                            ocean.get_horizon_v(),
-                            ocean.get_aspect(),
-                        );
-                    }
-                    if scene.ocean_roll_loc >= 0 {
-                        glUniform4f(
-                            scene.ocean_roll_loc,
-                            ocean.get_roll_cos(),
-                            ocean.get_roll_sin(),
-                            boat_uv[0],
-                            boat_uv[1],
-                        );
-                    }
-                    if scene.ocean_sun_loc >= 0 {
-                        glUniform4f(
-                            scene.ocean_sun_loc,
-                            sun[0],
-                            sun[1],
-                            sun[2],
-                            if ocean.get_has_active_wake() { 1.0 } else { 0.0 },
-                        );
-                    }
-                    glBindVertexArray(self.vao);
-                    glDrawArrays(GL_TRIANGLES, 0, 3);
-                    let boat_verts: &[GpuOceanBoatVertex] = ocean.get_boat_vertices().as_slice();
-                    if !boat_verts.is_empty() {
-                        let byte_len: usize = boat_verts
-                            .len()
-                            .saturating_mul(std::mem::size_of::<GpuOceanBoatVertex>());
+                        glDisable(GL_DEPTH_TEST);
+                        glDepthMask(GL_FALSE);
                         glDisable(GL_BLEND);
-                        glDepthMask(GL_TRUE);
-                        glClearDepthf(1.0);
-                        glClear(GL_DEPTH_BUFFER_BIT);
-                        glEnable(GL_DEPTH_TEST);
-                        glDepthFunc(GL_LESS);
-                        glUseProgram(scene.boat_program);
-                        glBindVertexArray(scene.boat_vao);
-                        glBindBuffer(GL_ARRAY_BUFFER, scene.boat_vbo);
-                        if byte_len > scene.boat_vbo_cap {
-                            let cap: usize = byte_len.max(1024).next_power_of_two();
+                        glUseProgram(scene.ocean_program);
+                        glActiveTexture(GL_TEXTURE0);
+                        glBindTexture(GL_TEXTURE_2D, scene.wake_tex);
+                        let boat_uv: [f32; 2] = ocean.get_boat_uv();
+                        let sun: [f32; 3] = ocean.get_sun_dir();
+                        if scene.ocean_time_loc >= 0 {
+                            glUniform4f(
+                                scene.ocean_time_loc,
+                                ocean.get_sim_time(),
+                                ocean.get_agitation(),
+                                ocean.get_horizon_v(),
+                                ocean.get_aspect(),
+                            );
+                        }
+                        if scene.ocean_roll_loc >= 0 {
+                            glUniform4f(
+                                scene.ocean_roll_loc,
+                                ocean.get_roll_cos(),
+                                ocean.get_roll_sin(),
+                                boat_uv[0],
+                                boat_uv[1],
+                            );
+                        }
+                        if scene.ocean_sun_loc >= 0 {
+                            glUniform4f(
+                                scene.ocean_sun_loc,
+                                sun[0],
+                                sun[1],
+                                sun[2],
+                                if ocean.get_has_active_wake() { 1.0 } else { 0.0 },
+                            );
+                        }
+                        glBindVertexArray(self.vao);
+                        glDrawArrays(GL_TRIANGLES, 0, 3);
+                        let boat_verts: &[GpuOceanBoatVertex] = ocean.get_boat_vertices().as_slice();
+                        if !boat_verts.is_empty() {
+                            let byte_len: usize = boat_verts
+                                .len()
+                                .saturating_mul(std::mem::size_of::<GpuOceanBoatVertex>());
+                            glDisable(GL_BLEND);
+                            glDepthMask(GL_TRUE);
+                            glClearDepthf(1.0);
+                            glClear(GL_DEPTH_BUFFER_BIT);
+                            glEnable(GL_DEPTH_TEST);
+                            glDepthFunc(GL_LESS);
+                            glUseProgram(scene.boat_program);
+                            glBindVertexArray(scene.boat_vao);
+                            glBindBuffer(GL_ARRAY_BUFFER, scene.boat_vbo);
+                            if byte_len > scene.boat_vbo_cap {
+                                scene.boat_vbo_cap = byte_len.max(1024).next_power_of_two();
+                            }
                             glBufferData(
                                 GL_ARRAY_BUFFER,
-                                cap as isize,
+                                scene.boat_vbo_cap as isize,
                                 std::ptr::null(),
                                 GL_STREAM_DRAW,
                             );
-                            scene.boat_vbo_cap = cap;
-                        }
-                        glBufferSubData(
-                            GL_ARRAY_BUFFER,
-                            0,
-                            byte_len as isize,
-                            boat_verts.as_ptr().cast::<c_void>(),
-                        );
-                        glDrawArrays(GL_TRIANGLES, 0, boat_verts.len() as i32);
-                        glBindVertexArray(0);
-                        glDisable(GL_DEPTH_TEST);
-                        glDepthMask(GL_FALSE);
-                    }
-                }
-                DirectGpuScenePass::World3d(world) => {
-                    let cam: [f32; 4] = world.get_camera_pos();
-                    let sun_fog: [f32; 4] = world.get_sun_dir_fog();
-                    let sun_col: [f32; 4] = world.get_sun_color_ambient();
-                    let sky_hor: [f32; 4] = world.get_sky_horizon_tod();
-                    let sky_zen: [f32; 4] = world.get_sky_zenith_aspect();
-                    glDisable(GL_BLEND);
-                    glDepthMask(GL_TRUE);
-                    glClearDepthf(1.0);
-                    glClearColor(0.04, 0.05, 0.09, 1.0);
-                    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-                    glDisable(GL_DEPTH_TEST);
-                    glDepthMask(GL_FALSE);
-                    glUseProgram(scene.sky3d_program);
-                    let sky_vp: [f32; 16] = world.get_view_proj();
-                    if scene.sky3d_vp_loc >= 0 {
-                        glUniformMatrix4fv(scene.sky3d_vp_loc, 1, GL_FALSE, sky_vp.as_ptr());
-                    }
-                    if scene.sky3d_cam_loc >= 0 {
-                        glUniform4f(scene.sky3d_cam_loc, cam[0], cam[1], cam[2], cam[3]);
-                    }
-                    if scene.sky3d_sun_dir_loc >= 0 {
-                        glUniform4f(
-                            scene.sky3d_sun_dir_loc,
-                            sun_fog[0],
-                            sun_fog[1],
-                            sun_fog[2],
-                            sun_fog[3],
-                        );
-                    }
-                    if scene.sky3d_sun_loc >= 0 {
-                        glUniform4f(
-                            scene.sky3d_sun_loc,
-                            sun_col[0],
-                            sun_col[1],
-                            sun_col[2],
-                            sun_col[3],
-                        );
-                    }
-                    if scene.sky3d_hor_loc >= 0 {
-                        glUniform4f(
-                            scene.sky3d_hor_loc,
-                            sky_hor[0],
-                            sky_hor[1],
-                            sky_hor[2],
-                            sky_hor[3],
-                        );
-                    }
-                    if scene.sky3d_zen_loc >= 0 {
-                        glUniform4f(
-                            scene.sky3d_zen_loc,
-                            sky_zen[0],
-                            sky_zen[1],
-                            sky_zen[2],
-                            sky_zen[3],
-                        );
-                    }
-                    glBindVertexArray(self.vao);
-                    glDrawArrays(GL_TRIANGLES, 0, 3);
-                    let verts: &[GpuWorld3dVertex] = world.get_mesh_buffer().get_vertices().as_slice();
-                    let insts: &[GpuWorld3dInstance] = world.get_instances().as_slice();
-                    if !verts.is_empty() && !insts.is_empty() {
-                        let mesh_rev: u64 = world.get_mesh_buffer().get_revision();
-                        glBindVertexArray(scene.mesh3d_vao);
-                        if scene.mesh3d_vert_rev != mesh_rev || scene.mesh3d_vert_cap == 0 {
-                            let vbytes: usize = verts
-                                .len()
-                                .saturating_mul(std::mem::size_of::<GpuWorld3dVertex>());
-                            glBindBuffer(GL_ARRAY_BUFFER, scene.mesh3d_vert_vbo);
-                            if vbytes > scene.mesh3d_vert_cap {
-                                let cap: usize = vbytes.max(4096).next_power_of_two();
-                                glBufferData(
-                                    GL_ARRAY_BUFFER,
-                                    cap as isize,
-                                    std::ptr::null(),
-                                    GL_STATIC_DRAW,
-                                );
-                                scene.mesh3d_vert_cap = cap;
-                            }
                             glBufferSubData(
                                 GL_ARRAY_BUFFER,
                                 0,
-                                vbytes as isize,
-                                verts.as_ptr().cast::<c_void>(),
+                                byte_len as isize,
+                                boat_verts.as_ptr().cast::<c_void>(),
                             );
-                            scene.mesh3d_vert_rev = mesh_rev;
+                            glDrawArrays(GL_TRIANGLES, 0, boat_verts.len() as i32);
+                            glBindVertexArray(0);
+                            glDisable(GL_DEPTH_TEST);
+                            glDepthMask(GL_FALSE);
                         }
-                        let ibytes: usize = insts
-                            .len()
-                            .saturating_mul(std::mem::size_of::<GpuWorld3dInstance>());
-                        glBindBuffer(GL_ARRAY_BUFFER, scene.mesh3d_inst_vbo);
-                        if ibytes > scene.mesh3d_inst_cap {
-                            let cap: usize = ibytes.max(4096).next_power_of_two();
+                    }
+                }
+                DirectGpuScenePass::World3d(world) => {
+                    if Self::ensure_world3d_resources(scene) {
+                        let cam: [f32; 4] = world.get_camera_pos();
+                        let sun_fog: [f32; 4] = world.get_sun_dir_fog();
+                        let sun_col: [f32; 4] = world.get_sun_color_ambient();
+                        let sky_hor: [f32; 4] = world.get_sky_horizon_tod();
+                        let sky_zen: [f32; 4] = world.get_sky_zenith_aspect();
+                        let view_proj: [f32; 16] = world.get_view_proj();
+                        glDisable(GL_BLEND);
+                        glDepthMask(GL_TRUE);
+                        glClearDepthf(1.0);
+                        glClearColor(0.04, 0.05, 0.09, 1.0);
+                        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                        let verts: &[GpuWorld3dVertex] =
+                            world.get_mesh_buffer().get_vertices().as_slice();
+                        let insts: &[GpuWorld3dInstance] = world.get_instances().as_slice();
+                        let has_meshes: bool = !verts.is_empty() && !insts.is_empty();
+                        if has_meshes {
+                            let mesh_rev: u64 = world.get_mesh_buffer().get_revision();
+                            glBindVertexArray(scene.mesh3d_vao);
+                            if scene.mesh3d_vert_rev != mesh_rev || scene.mesh3d_vert_cap == 0 {
+                                let vbytes: usize = verts
+                                    .len()
+                                    .saturating_mul(std::mem::size_of::<GpuWorld3dVertex>());
+                                glBindBuffer(GL_ARRAY_BUFFER, scene.mesh3d_vert_vbo);
+                                if vbytes > scene.mesh3d_vert_cap {
+                                    let cap: usize = vbytes.max(4096).next_power_of_two();
+                                    glBufferData(
+                                        GL_ARRAY_BUFFER,
+                                        cap as isize,
+                                        std::ptr::null(),
+                                        GL_STATIC_DRAW,
+                                    );
+                                    scene.mesh3d_vert_cap = cap;
+                                }
+                                glBufferSubData(
+                                    GL_ARRAY_BUFFER,
+                                    0,
+                                    vbytes as isize,
+                                    verts.as_ptr().cast::<c_void>(),
+                                );
+                                scene.mesh3d_vert_rev = mesh_rev;
+                            }
+                            let ibytes: usize = insts
+                                .len()
+                                .saturating_mul(std::mem::size_of::<GpuWorld3dInstance>());
+                            glBindBuffer(GL_ARRAY_BUFFER, scene.mesh3d_inst_vbo);
+                            if ibytes > scene.mesh3d_inst_cap {
+                                scene.mesh3d_inst_cap = ibytes.max(4096).next_power_of_two();
+                            }
                             glBufferData(
                                 GL_ARRAY_BUFFER,
-                                cap as isize,
+                                scene.mesh3d_inst_cap as isize,
                                 std::ptr::null(),
                                 GL_STREAM_DRAW,
                             );
-                            scene.mesh3d_inst_cap = cap;
+                            glBufferSubData(
+                                GL_ARRAY_BUFFER,
+                                0,
+                                ibytes as isize,
+                                insts.as_ptr().cast::<c_void>(),
+                            );
+                            glEnable(GL_DEPTH_TEST);
+                            glDepthFunc(GL_LESS);
+                            glDepthMask(GL_TRUE);
+                            glUseProgram(scene.mesh3d_program);
+                            if scene.mesh3d_vp_loc >= 0 {
+                                glUniformMatrix4fv(
+                                    scene.mesh3d_vp_loc,
+                                    1,
+                                    GL_FALSE,
+                                    view_proj.as_ptr(),
+                                );
+                            }
+                            if scene.mesh3d_cam_loc >= 0 {
+                                glUniform4f(scene.mesh3d_cam_loc, cam[0], cam[1], cam[2], cam[3]);
+                            }
+                            if scene.mesh3d_sun_fog_loc >= 0 {
+                                glUniform4f(
+                                    scene.mesh3d_sun_fog_loc,
+                                    sun_fog[0],
+                                    sun_fog[1],
+                                    sun_fog[2],
+                                    sun_fog[3],
+                                );
+                            }
+                            if scene.mesh3d_sun_col_loc >= 0 {
+                                glUniform4f(
+                                    scene.mesh3d_sun_col_loc,
+                                    sun_col[0],
+                                    sun_col[1],
+                                    sun_col[2],
+                                    sun_col[3],
+                                );
+                            }
+                            if scene.mesh3d_hor_loc >= 0 {
+                                glUniform4f(
+                                    scene.mesh3d_hor_loc,
+                                    sky_hor[0],
+                                    sky_hor[1],
+                                    sky_hor[2],
+                                    sky_hor[3],
+                                );
+                            }
+                            if scene.mesh3d_zen_loc >= 0 {
+                                glUniform4f(
+                                    scene.mesh3d_zen_loc,
+                                    sky_zen[0],
+                                    sky_zen[1],
+                                    sky_zen[2],
+                                    sky_zen[3],
+                                );
+                            }
+                            for batch in world.get_draw_batches().iter() {
+                                if batch.get_vertex_count() == 0 || batch.get_instance_count() == 0
+                                {
+                                    continue;
+                                }
+                                let base_byte_off: usize =
+                                    (batch.get_instance_start() as usize).saturating_mul(96);
+                                if scene.mesh3d_inst_base_off != base_byte_off {
+                                    for slot_idx in 0u32..6u32 {
+                                        glVertexAttribPointer(
+                                            3 + slot_idx,
+                                            4,
+                                            GL_FLOAT,
+                                            GL_FALSE,
+                                            96,
+                                            (base_byte_off + (slot_idx as usize) * 16)
+                                                as *const c_void,
+                                        );
+                                    }
+                                    scene.mesh3d_inst_base_off = base_byte_off;
+                                }
+                                glDrawArraysInstanced(
+                                    GL_TRIANGLES,
+                                    batch.get_vertex_start() as i32,
+                                    batch.get_vertex_count() as i32,
+                                    batch.get_instance_count() as i32,
+                                );
+                            }
                         }
-                        glBufferSubData(
-                            GL_ARRAY_BUFFER,
-                            0,
-                            ibytes as isize,
-                            insts.as_ptr().cast::<c_void>(),
-                        );
                         glEnable(GL_DEPTH_TEST);
-                        glDepthFunc(GL_LESS);
-                        glDepthMask(GL_TRUE);
-                        glUseProgram(scene.mesh3d_program);
-                        let vp: [f32; 16] = world.get_view_proj();
-                        if scene.mesh3d_vp_loc >= 0 {
-                            glUniformMatrix4fv(scene.mesh3d_vp_loc, 1, GL_FALSE, vp.as_ptr());
+                        glDepthFunc(GL_LEQUAL);
+                        glDepthMask(GL_FALSE);
+                        glUseProgram(scene.sky3d_program);
+                        if scene.sky3d_vp_loc >= 0 {
+                            glUniformMatrix4fv(
+                                scene.sky3d_vp_loc,
+                                1,
+                                GL_FALSE,
+                                view_proj.as_ptr(),
+                            );
                         }
-                        if scene.mesh3d_cam_loc >= 0 {
-                            glUniform4f(scene.mesh3d_cam_loc, cam[0], cam[1], cam[2], cam[3]);
+                        if scene.sky3d_cam_loc >= 0 {
+                            glUniform4f(scene.sky3d_cam_loc, cam[0], cam[1], cam[2], cam[3]);
                         }
-                        if scene.mesh3d_sun_fog_loc >= 0 {
+                        if scene.sky3d_sun_dir_loc >= 0 {
                             glUniform4f(
-                                scene.mesh3d_sun_fog_loc,
+                                scene.sky3d_sun_dir_loc,
                                 sun_fog[0],
                                 sun_fog[1],
                                 sun_fog[2],
                                 sun_fog[3],
                             );
                         }
-                        if scene.mesh3d_sun_col_loc >= 0 {
+                        if scene.sky3d_sun_loc >= 0 {
                             glUniform4f(
-                                scene.mesh3d_sun_col_loc,
+                                scene.sky3d_sun_loc,
                                 sun_col[0],
                                 sun_col[1],
                                 sun_col[2],
                                 sun_col[3],
                             );
                         }
-                        if scene.mesh3d_hor_loc >= 0 {
+                        if scene.sky3d_hor_loc >= 0 {
                             glUniform4f(
-                                scene.mesh3d_hor_loc,
+                                scene.sky3d_hor_loc,
                                 sky_hor[0],
                                 sky_hor[1],
                                 sky_hor[2],
                                 sky_hor[3],
                             );
                         }
-                        if scene.mesh3d_zen_loc >= 0 {
+                        if scene.sky3d_zen_loc >= 0 {
                             glUniform4f(
-                                scene.mesh3d_zen_loc,
+                                scene.sky3d_zen_loc,
                                 sky_zen[0],
                                 sky_zen[1],
                                 sky_zen[2],
                                 sky_zen[3],
                             );
                         }
-                        for batch in world.get_draw_batches().iter() {
-                            if batch.get_vertex_count() == 0 || batch.get_instance_count() == 0 {
-                                continue;
-                            }
-                            let base_byte_off: usize =
-                                (batch.get_instance_start() as usize).saturating_mul(96);
-                            for slot in 0u32..6u32 {
-                                glVertexAttribPointer(
-                                    3 + slot,
-                                    4,
-                                    GL_FLOAT,
-                                    GL_FALSE,
-                                    96,
-                                    (base_byte_off + (slot as usize) * 16) as *const c_void,
+                        glBindVertexArray(self.vao);
+                        glDrawArrays(GL_TRIANGLES, 0, 3);
+                        if has_meshes {
+                            let alpha_batches: &[GpuWorld3dMeshRange] =
+                                world.get_alpha_draw_batches().as_slice();
+                            if !alpha_batches.is_empty() {
+                                glBindVertexArray(scene.mesh3d_vao);
+                                glBindBuffer(GL_ARRAY_BUFFER, scene.mesh3d_inst_vbo);
+                                glUseProgram(scene.mesh3d_program);
+                                glEnable(GL_BLEND);
+                                glBlendFuncSeparate(
+                                    GL_SRC_ALPHA,
+                                    GL_ONE_MINUS_SRC_ALPHA,
+                                    GL_ONE,
+                                    GL_ONE_MINUS_SRC_ALPHA,
                                 );
+                                glDepthFunc(GL_LESS);
+                                glDepthMask(GL_FALSE);
+                                for batch in alpha_batches.iter() {
+                                    if batch.get_vertex_count() == 0
+                                        || batch.get_instance_count() == 0
+                                    {
+                                        continue;
+                                    }
+                                    let base_byte_off: usize =
+                                        (batch.get_instance_start() as usize).saturating_mul(96);
+                                    if scene.mesh3d_inst_base_off != base_byte_off {
+                                        for slot_idx in 0u32..6u32 {
+                                            glVertexAttribPointer(
+                                                3 + slot_idx,
+                                                4,
+                                                GL_FLOAT,
+                                                GL_FALSE,
+                                                96,
+                                                (base_byte_off + (slot_idx as usize) * 16)
+                                                    as *const c_void,
+                                            );
+                                        }
+                                        scene.mesh3d_inst_base_off = base_byte_off;
+                                    }
+                                    glDrawArraysInstanced(
+                                        GL_TRIANGLES,
+                                        batch.get_vertex_start() as i32,
+                                        batch.get_vertex_count() as i32,
+                                        batch.get_instance_count() as i32,
+                                    );
+                                }
+                                glDisable(GL_BLEND);
                             }
-                            glDrawArraysInstanced(
-                                GL_TRIANGLES,
-                                batch.get_vertex_start() as i32,
-                                batch.get_vertex_count() as i32,
-                                batch.get_instance_count() as i32,
-                            );
                         }
                         glBindVertexArray(0);
                         glDisable(GL_DEPTH_TEST);
@@ -1867,15 +1996,14 @@ impl EglPresenter {
                                 .saturating_mul(std::mem::size_of::<GpuPbrInstance3D>());
                             glBindBuffer(GL_ARRAY_BUFFER, res.inst_vbo);
                             if inst_bytes > res.inst_cap {
-                                let cap: usize = inst_bytes.max(4096).next_power_of_two();
-                                glBufferData(
-                                    GL_ARRAY_BUFFER,
-                                    cap as isize,
-                                    std::ptr::null(),
-                                    GL_STREAM_DRAW,
-                                );
-                                res.inst_cap = cap;
+                                res.inst_cap = inst_bytes.max(4096).next_power_of_two();
                             }
+                            glBufferData(
+                                GL_ARRAY_BUFFER,
+                                res.inst_cap as isize,
+                                std::ptr::null(),
+                                GL_STREAM_DRAW,
+                            );
                             glBufferSubData(
                                 GL_ARRAY_BUFFER,
                                 0,
@@ -2365,9 +2493,9 @@ impl EglPresenter {
                 return None;
             }
             let _ = eglSwapInterval(display, 0);
-            let vs_src = c"#version 300 es\nprecision highp float;\nprecision highp int;\nvoid main() {\n    vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n    gl_Position = vec4(pos, 0.0, 1.0);\n}\n";
-            let fs_src = c"#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nuniform highp sampler2D u_tex;\nuniform highp vec2 u_view;\nout highp vec4 frag_color;\nvoid main() {\n    ivec2 tex_size = textureSize(u_tex, 0);\n    highp vec2 view = max(u_view, vec2(1.0));\n    ivec2 view_size = ivec2(view + vec2(0.5));\n    if (tex_size == view_size) {\n        ivec2 texel = ivec2(int(gl_FragCoord.x), tex_size.y - 1 - int(gl_FragCoord.y));\n        frag_color = texelFetch(u_tex, clamp(texel, ivec2(0), tex_size - ivec2(1)), 0);\n    } else {\n        highp vec2 uv = vec2(gl_FragCoord.x, view.y - gl_FragCoord.y) / view;\n        frag_color = texture(u_tex, uv);\n    }\n}\n";
-            let Some(program) = Self::link_program(vs_src, fs_src) else {
+            let vs_src_str: &str = "#version 300 es\nprecision highp float;\nprecision highp int;\nvoid main() {\n    vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n    gl_Position = vec4(pos, 0.0, 1.0);\n}\n";
+            let fs_src_str: &str = "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nuniform highp sampler2D u_tex;\nuniform highp vec2 u_view;\nout highp vec4 frag_color;\nvoid main() {\n    ivec2 tex_size = textureSize(u_tex, 0);\n    highp vec2 view = max(u_view, vec2(1.0));\n    ivec2 view_size = ivec2(view + vec2(0.5));\n    if (tex_size == view_size) {\n        ivec2 texel = ivec2(int(gl_FragCoord.x), tex_size.y - 1 - int(gl_FragCoord.y));\n        frag_color = texelFetch(u_tex, clamp(texel, ivec2(0), tex_size - ivec2(1)), 0);\n    } else {\n        highp vec2 uv = vec2(gl_FragCoord.x, view.y - gl_FragCoord.y) / view;\n        frag_color = texture(u_tex, uv);\n    }\n}\n";
+            let Some(program) = Self::link_program_cached(vs_src_str, fs_src_str) else {
                 eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
                 eglDestroySurface(display, surface);
                 eglDestroyContext(display, context);
@@ -2399,11 +2527,10 @@ impl EglPresenter {
             let mut glyph_rgba8_tex: u32 = 0;
             let mut image_tex: u32 = 0;
             let mut external_tex: u32 = 0;
-            if let (Ok(d_vs), Ok(d_fs)) = (
-                CString::new(GLSL_ES3_UI_VERTEX_SHADER),
-                CString::new(GLSL_ES3_UI_FRAGMENT_SHADER),
-            ) && let Some(dp) = Self::link_program(&d_vs, &d_fs)
-            {
+            if let Some(dp) = Self::link_program_cached(
+                GLSL_ES3_UI_VERTEX_SHADER,
+                GLSL_ES3_UI_FRAGMENT_SHADER,
+            ) {
                 direct_program = dp;
                 glUseProgram(direct_program);
                 direct_viewport_loc = glGetUniformLocation(direct_program, c"u_viewport".as_ptr());
@@ -2456,11 +2583,10 @@ impl EglPresenter {
             let mut blur_offset_loc: i32 = -1;
             let mut blur_mode_loc: i32 = -1;
             let mut blur_clip_uv_loc: i32 = -1;
-            if let (Ok(b_vs), Ok(b_fs)) = (
-                CString::new(GLSL_ES3_BACKDROP_BLUR_VERTEX_SHADER),
-                CString::new(GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER),
-            ) && let Some(bp) = Self::link_program(&b_vs, &b_fs)
-            {
+            if let Some(bp) = Self::link_program_cached(
+                GLSL_ES3_BACKDROP_BLUR_VERTEX_SHADER,
+                GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER,
+            ) {
                 blur_program = bp;
                 glUseProgram(blur_program);
                 let bt_loc: i32 = glGetUniformLocation(blur_program, c"u_blur_tex".as_ptr());
@@ -2726,10 +2852,14 @@ impl EglPresenter {
             if byte_len > 0 {
                 glBindBuffer(GL_ARRAY_BUFFER, self.instance_vbo);
                 if byte_len > self.instance_vbo_cap {
-                    let alloc: usize = byte_len.max(4096).next_power_of_two();
-                    glBufferData(GL_ARRAY_BUFFER, alloc as isize, std::ptr::null(), GL_STREAM_DRAW);
-                    self.instance_vbo_cap = alloc;
+                    self.instance_vbo_cap = byte_len.max(4096).next_power_of_two();
                 }
+                glBufferData(
+                    GL_ARRAY_BUFFER,
+                    self.instance_vbo_cap as isize,
+                    std::ptr::null(),
+                    GL_STREAM_DRAW,
+                );
                 glBufferSubData(
                     GL_ARRAY_BUFFER,
                     0,
@@ -3306,7 +3436,7 @@ fn copy_rgba_rect_to_native_window(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeCreate(
+pub extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeCreate(
     env: JniEnv,
     cls: JClass,
     phys_width: i32,
@@ -3432,7 +3562,7 @@ pub extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeCreate(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeDestroy(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDestroy(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -3447,7 +3577,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeDestro
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeIsRunning(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeIsRunning(
     _env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -3460,7 +3590,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeIsRunn
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeUpdateRefreshRate(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeUpdateRefreshRate(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -3478,13 +3608,10 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeUpdate
     };
     h.target_refresh_hz = hz;
     h.app.update_display_refresh_rate_hz(hz);
-    if !h.native_window.is_null() {
-        let _: bool = euv::android_set_native_window_frame_rate(h.native_window as usize, hz);
-    }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeSetSurface(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeSetSurface(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -3613,7 +3740,7 @@ fn present_android_software_fallback(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeNeedsFrame(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeNeedsFrame(
     _env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -3638,7 +3765,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeNeedsF
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeIdleSettleDelayMs(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeIdleSettleDelayMs(
     _env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -3654,7 +3781,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeIdleSe
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTransitionToIdleIfSettled(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTransitionToIdleIfSettled(
     _env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -3671,7 +3798,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTransi
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSurfaceWithTimestamp(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeStepSurfaceWithTimestamp(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -3865,7 +3992,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSu
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSurface(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeStepSurface(
     env: JniEnv,
     cls: JObject,
     ptr: i64,
@@ -3873,7 +4000,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSu
     force_present: i32,
 ) -> i32 {
     unsafe {
-        Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSurfaceWithTimestamp(
+        Java_dev_euv_showcase_EuvNativeBridge_nativeStepSurfaceWithTimestamp(
             env,
             cls,
             ptr,
@@ -3885,7 +4012,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSu
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeRotaryScroll(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeRotaryScroll(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -3904,7 +4031,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeRotary
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeAmbientModeChanged(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeAmbientModeChanged(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -3926,7 +4053,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeAmbien
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetLastStepUs(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeGetLastStepUs(
     _env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -3939,7 +4066,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetLas
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetLastBlitUs(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeGetLastBlitUs(
     _env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -3952,7 +4079,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetLas
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetCpuMirrorActive(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeGetCpuMirrorActive(
     _env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -3965,7 +4092,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetCpu
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetActivePresentPath(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeGetActivePresentPath(
     _env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -3978,7 +4105,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetAct
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetUploadStrategy(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeGetUploadStrategy(
     _env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -3991,7 +4118,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetUpl
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetLastUploadBytes(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeGetLastUploadBytes(
     _env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4004,7 +4131,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetLas
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetSubmitFailures(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeGetSubmitFailures(
     _env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4017,7 +4144,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetSub
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetPresentFailures(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeGetPresentFailures(
     _env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4030,7 +4157,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetPre
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetLastPresentTimestampNs(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeGetLastPresentTimestampNs(
     _env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4046,7 +4173,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetLas
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeResize(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeResize(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4066,7 +4193,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeResize
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeSetSafeArea(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeSetSafeArea(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4087,7 +4214,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeSetSaf
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTouchDown(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTouchDown(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4107,7 +4234,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTouchD
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTouchMove(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTouchMove(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4127,7 +4254,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTouchM
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTouchUp(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTouchUp(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4147,7 +4274,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTouchU
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTouchCancel(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTouchCancel(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4168,7 +4295,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTouchC
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeFlushTouchBatch(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeFlushTouchBatch(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4239,7 +4366,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeFlushT
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTouchSyncMask(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTouchSyncMask(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4261,7 +4388,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTouchS
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeImeDisabled(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeImeDisabled(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4276,7 +4403,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeImeDis
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeSystemBack(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeSystemBack(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4310,7 +4437,7 @@ fn read_jni_utf8(env: JniEnv, utf8_bytes: JByteArray) -> Option<String> {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeSystemLifecycle(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeSystemLifecycle(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4334,7 +4461,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeSystem
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeFocusChanged(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeFocusChanged(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4350,7 +4477,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeFocusC
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeKeyboardChanged(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeKeyboardChanged(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4370,7 +4497,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeKeyboa
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeThemeChanged(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeThemeChanged(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4390,7 +4517,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeThemeC
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeMemoryWarning(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeMemoryWarning(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4411,7 +4538,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeMemory
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeLowPowerChanged(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeLowPowerChanged(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4427,7 +4554,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeLowPow
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeNetworkChanged(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeNetworkChanged(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4450,7 +4577,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeNetwor
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeLocaleChanged(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeLocaleChanged(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4470,7 +4597,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeLocale
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeDeepLink(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDeepLink(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4489,7 +4616,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeDeepLi
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeClipboardChanged(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeClipboardChanged(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4503,7 +4630,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeClipbo
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeDeviceMotion(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDeviceMotion(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4539,7 +4666,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeDevice
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTextInput(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTextInput(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4570,7 +4697,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTextIn
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeKeyDown(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeKeyDown(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4595,7 +4722,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeKeyDow
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeCopyFramebufferDirect(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeCopyFramebufferDirect(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4627,7 +4754,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeCopyFr
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepFrameDirect(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeStepFrameDirect(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4673,7 +4800,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepFr
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepFrame(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeStepFrame(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4720,7 +4847,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepFr
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetWidth(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeGetWidth(
     _env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4733,7 +4860,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetWid
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetHeight(
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeGetHeight(
     _env: JniEnv,
     _cls: JObject,
     ptr: i64,

@@ -848,6 +848,7 @@ impl EuvViewport3D {
 
 /// Declarative `#[component]` rendering implementation for `EuvViewport3D`.
 #[component]
+/// Inherent implementation of [`EuvViewport3D`].
 impl EuvViewport3D {
     /// Renders `EuvViewport3D` with native hardware `DirectGpuScenePass::PbrScene` (automatic CPU fallback), raycast picking, direct pointer/keyboard controls, edge-to-edge fullscreen portal, and optional Studio inspector rail.
     ///
@@ -1041,7 +1042,7 @@ impl EuvViewport3D {
                                 EuvButton {
                                     label: VIEWPORT3D_BTN_INSPECT.to_string()
                                     tokens: tokens
-                                    secondary()
+                                    outline()
                                     small()
                                     on_click: on_expand_inspector
                                 }
@@ -1194,10 +1195,9 @@ impl EuvViewport3D {
                                     let _: &mut PaintStyle = st
                                         .get_mut_paint()
                                         .set_background(Some(live_p.get_media_surface()))
-                                        .set_pointer_events(PointerEvents::Auto)
-                                        .set_opacity(1.0)
-                                        .set_transform(Transform2D::default());
+                                        .set_pointer_events(PointerEvents::Auto);
                                 }
+                                animate_fullscreen_portal_enter(tree, fs_portal);
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                 tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
                                 notify_frame_needed();
@@ -1223,7 +1223,7 @@ impl EuvViewport3D {
                     if fs_acquired.replace(false) {
                         exit_fullscreen();
                     }
-                    handle.dismiss_portal_immediate(fs_portal);
+                    animate_fullscreen_portal_exit(&ctx_build, fs_portal, true);
                 }
             })
         });

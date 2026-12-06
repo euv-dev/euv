@@ -2,16 +2,6 @@ use super::*;
 
 /// Bitmask helpers for `DirtyFlags`.
 impl DirtyFlags {
-    /// Returns a clean flag set (`DIRTY_NONE`).
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Empty dirty flags.
-    #[must_use]
-    pub const fn none() -> Self {
-        Self { bits: DIRTY_NONE }
-    }
-
     /// Returns a fully dirty flag set (`DIRTY_ALL`).
     ///
     /// # Returns

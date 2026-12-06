@@ -82,7 +82,7 @@ Packing hundreds or thousands of textures and meshes into a single `.euvpak` con
 use euv::*;
 use std::sync::Arc;
 
-let mut writer: EuvPakWriter = EuvPakWriter::new();
+let mut writer: EuvPakWriter = EuvPakWriter::default();
 let _tail_hash: u64 = writer.add_mip_tail("textures/albedo_0001.miptail", &mip_tail_bytes);
 let tex_hash: u64 = writer.add_entry(
     "textures/albedo_0001.ktx2",

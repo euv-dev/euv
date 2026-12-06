@@ -1320,6 +1320,7 @@ fn resolve_topbar_icon_btn_style(
 /// - `&ShowcaseState` - Shared reactive showcase state.
 /// - `Signal<bool>` - Controlled scheme dropdown visibility signal.
 /// - `ThemeTokens` - Active design tokens at mount time.
+/// - `bool` - Whether to include the settings navigation button.
 ///
 /// # Returns
 ///

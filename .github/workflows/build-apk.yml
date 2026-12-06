@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   android-native-apk:
-    name: Build Release Android APK (arm64-v8a)
+    name: build-android-apk
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:

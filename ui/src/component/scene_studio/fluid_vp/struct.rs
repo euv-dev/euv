@@ -15,10 +15,16 @@ pub(crate) struct FluidViewportRuntime {
     pub(crate) hull: BuoyantHull3D,
     /// Interactive damped Verlet 2D wake/splash heightfield.
     pub(crate) wake: WaveHeightfield2D,
-    /// 2D Position-Based Fluids SPH liquid particle solver.
-    pub(crate) sph: SphLiquidSolver3D,
-    /// 2D staggered MAC grid Eulerian dye and thermal smoke solver.
-    pub(crate) mac: MacFluidGrid2D,
+    /// Lazily initialized 2D Position-Based Fluids SPH liquid particle solver.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) sph: Option<SphLiquidSolver3D>,
+    /// Lazily initialized 2D staggered MAC grid Eulerian dye and thermal smoke solver.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) mac: Option<MacFluidGrid2D>,
     /// Active HiDPI output framebuffer width in pixels shared across all 3 solvers.
     #[get(type(copy))]
     pub(crate) render_width: u32,
@@ -101,4 +107,68 @@ pub struct EuvFluidViewport {
 pub(crate) struct FluidRgbaMutView {
     /// Base raw pointer to destination RGBA8 bytes.
     pub(crate) ptr: *mut u8,
+}
+
+/// Per-frame precomputed directional Gerstner wave terms enabling exact scanline trigonometric recurrence.
+#[derive(Clone, Copy, Data, Debug, Default)]
+pub(crate) struct PreparedOceanWave {
+    /// Wavevector east component `k * dir_east`.
+    #[get(type(copy))]
+    pub(crate) wave_east: f32,
+    /// Wavevector north component `k * dir_north`.
+    #[get(type(copy))]
+    pub(crate) wave_north: f32,
+    /// Time-shifted initial phase `phase_offset - omega * sim_time`.
+    #[get(type(copy))]
+    pub(crate) phase_time: f32,
+    /// Vertical displacement amplitude in meters.
+    #[get(type(copy))]
+    pub(crate) amp: f32,
+    /// Precomputed `k * amp * dir_east` for east slope derivative.
+    #[get(type(copy))]
+    pub(crate) slope_east: f32,
+    /// Precomputed `k * amp * dir_north` for north slope derivative.
+    #[get(type(copy))]
+    pub(crate) slope_north: f32,
+    /// Precomputed `steepness * dir_east * dir_east` for east Jacobian derivative.
+    #[get(type(copy))]
+    pub(crate) steep_dxdx: f32,
+    /// Precomputed `steepness * dir_east * dir_north` for cross Jacobian derivatives.
+    #[get(type(copy))]
+    pub(crate) steep_dxdz: f32,
+    /// Precomputed `steepness * dir_north * dir_north` for north Jacobian derivative.
+    #[get(type(copy))]
+    pub(crate) steep_dzdz: f32,
+    /// Normalized caustics focusing weight `(k * amp).clamp(0.01, 1.0)`.
+    #[get(type(copy))]
+    pub(crate) caustic_weight: f32,
+    /// Constant per-pixel horizontal phase increment sine.
+    #[get(type(copy))]
+    pub(crate) sin_step: f32,
+    /// Constant per-pixel horizontal phase increment cosine.
+    #[get(type(copy))]
+    pub(crate) cos_step: f32,
+}
+
+/// Precomputed screen-space bounding span for a single 2D SPH metaball particle used in parallel row-band splatting.
+#[derive(Clone, Copy, Data, Debug, Default)]
+pub(crate) struct SphScreenParticle {
+    /// World-space particle horizontal coordinate in meters.
+    #[get(type(copy))]
+    pub(crate) world_east: f32,
+    /// World-space particle vertical coordinate in meters.
+    #[get(type(copy))]
+    pub(crate) world_elev: f32,
+    /// Inclusive minimum pixel column affected by this particle.
+    #[get(type(copy))]
+    pub(crate) col_min: usize,
+    /// Inclusive maximum pixel column affected by this particle.
+    #[get(type(copy))]
+    pub(crate) col_max: usize,
+    /// Inclusive minimum pixel row affected by this particle.
+    #[get(type(copy))]
+    pub(crate) row_min: usize,
+    /// Inclusive maximum pixel row affected by this particle.
+    #[get(type(copy))]
+    pub(crate) row_max: usize,
 }

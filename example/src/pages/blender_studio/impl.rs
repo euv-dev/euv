@@ -1,5 +1,58 @@
 use super::*;
 
+/// Conversion helpers for `BlenderStudioPreset`.
+impl BlenderStudioPreset {
+    /// Converts a zero-based UI index (`0..=2`) into the matching `BlenderStudioPreset`.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Segmented selector index (`0=CeramicMug, 1=StudioLamp, 2=CeramicVase`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Resolved single-object studio preset.
+    #[must_use]
+    pub const fn from_index(index: usize) -> Self {
+        match index {
+            1 => Self::StudioLamp,
+            2 => Self::CeramicVase,
+            _ => Self::CeramicMug,
+        }
+    }
+
+    /// Returns the human-readable display label for this single-object preset.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Preset display title.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::CeramicMug => BLENDER_PRESET_MUG,
+            Self::StudioLamp => BLENDER_PRESET_LAMP,
+            Self::CeramicVase => BLENDER_PRESET_VASE,
+        }
+    }
+}
+
+/// Camera framing tuples for `BlenderStudioCameraPreset`.
+impl BlenderStudioCameraPreset {
+    /// Returns `(target, yaw_rad, pitch_rad, distance)` orbit framing centered on the sculpted studio object.
+    ///
+    /// # Returns
+    ///
+    /// - `(Vec3, f32, f32, f32)` - Target look-at point, orbit yaw, orbit pitch, and orbit radius.
+    #[must_use]
+    pub fn orbit_tuple(self) -> (Vec3, f32, f32, f32) {
+        match self {
+            Self::HeroThreeQuarter => (Vec3::new(0.0, 0.88, 0.0), 0.56, -0.30, 3.6),
+            Self::CloseUp => (Vec3::new(0.14, 0.92, 0.0), 0.40, -0.18, 2.2),
+            Self::SideProfile => (Vec3::new(0.0, 0.88, 0.0), 0.0, -0.12, 3.5),
+            Self::TopDown => (Vec3::new(0.0, 0.72, 0.0), 0.45, -1.08, 3.8),
+        }
+    }
+}
+
 /// Conversion helpers for `BlenderVramBudgetMode`.
 impl BlenderVramBudgetMode {
     /// Converts a zero-based UI index (`0..=2`) into the matching `BlenderVramBudgetMode`.
@@ -52,55 +105,102 @@ impl BlenderVramBudgetMode {
     }
 }
 
-/// Constructor for page-scoped `JianlaiStudioUiSignals`.
-impl JianlaiStudioUiSignals {
-    /// Allocates reactive signals controlling Jianlai actions, render modes, shader debug passes, IK, Verlet cloth, bones overlay, Freestyle outlines, and live rig telemetry.
+/// Core single-object modeling studio, turntable animation, `.euvpak` streaming scheduler, and telemetry logic for `BlenderStudioRuntime`.
+impl BlenderStudioRuntime {
+    /// Materializes Tab 1's single-object Ceramic Mug stage immediately while deferring Tab 2's 256-mesh Stress Lab and 1,024-texture `.euvpak` archive until Tab 2 or streaming actions are requested.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Ready single-object studio runtime with lazy Tab 2 stress lab.
+    #[must_use]
+    pub fn create() -> Self {
+        let handles: BlenderViewportHandles = BlenderViewportHandles {
+            studio_world: Rc::new(RefCell::new(World3D::default())),
+            stress_world: Rc::new(RefCell::new(World3D::default())),
+            upload_belt: Rc::new(RefCell::new(GpuUploadBelt::default())),
+            last_pbr_stats: Rc::new(Cell::new(GpuPbrCullStats::default())),
+        };
+        let prepared: (World3D, Vec<usize>, String, String) =
+            build_studio_preset_world_detailed(BlenderStudioPreset::CeramicMug);
+        Self::from_prepared_into_handles(&handles, prepared)
+    }
+
+    /// Commits a pre-built Ceramic Mug studio stage tuple into shared pre-mounted `BlenderViewportHandles` in O(1) without rebuilding viewport widgets.
     ///
     /// # Arguments
     ///
-    /// - `JianlaiRigMetrics` - Initial rig metrics snapshot.
+    /// - `&BlenderViewportHandles` - Pre-mounted shared world, upload belt, and PBR stats handles.
+    /// - `(World3D, Vec<usize>, String, String)` - Pre-built `(studio_world, hero_indices, provenance, sdna_summary)` bundle.
     ///
     /// # Returns
     ///
-    /// - `Self` - Initialized signal group.
+    /// - `Self` - Ready studio runtime bound directly to `handles`.
     #[must_use]
-    pub(crate) fn create(initial_metrics: JianlaiRigMetrics) -> Self {
+    pub(crate) fn from_prepared_into_handles(
+        handles: &BlenderViewportHandles,
+        prepared: (World3D, Vec<usize>, String, String),
+    ) -> Self {
+        let (studio_world, hero_indices, provenance, sdna_summary): (
+            World3D,
+            Vec<usize>,
+            String,
+            String,
+        ) = prepared;
+        let init_metrics: BlenderObjectMetrics =
+            compute_studio_object_metrics(&studio_world, 0, hero_indices.len(), 0.0);
+        if let Ok(mut guard) = handles.get_studio_world().try_borrow_mut() {
+            *guard = studio_world;
+        }
         Self {
-            action_idx: Signal::new(0),
-            render_mode_idx: Signal::new(0),
-            debug_channel_idx: Signal::new(0),
-            ik_enabled: Signal::new(true),
-            cloth_enabled: Signal::new(true),
-            show_bones: Signal::new(false),
-            freestyle_enabled: Signal::new(true),
-            rig_metrics: Signal::new(initial_metrics),
+            studio_world: Rc::clone(handles.get_studio_world()),
+            stress_world: Rc::clone(handles.get_stress_world()),
+            upload_belt: Rc::clone(handles.get_upload_belt()),
+            last_pbr_stats: Rc::clone(handles.get_last_pbr_stats()),
+            hero_object_indices: hero_indices,
+            turntable_rad: 0.0,
+            object_metrics: init_metrics,
+            object_metrics_sig: None,
+            blend_sdna_summary: sdna_summary,
+            pak_archive: None,
+            pak_texture_hashes: Vec::new(),
+            pak_mesh_hashes: Vec::new(),
+            pak_byte_len: 0,
+            coordinator: None,
+            texture_tiers: Vec::new(),
+            resident_meshes: 0,
+            local_evictions: 0,
+            burst_cursor: 0,
+            burst_active: false,
+            burst_runs: 0,
+            fly_phase_rad: 0.0,
+            frame_ms_ring: [0.0; 32],
+            frame_ms_cursor: 0,
+            frame_ms_count: 0,
+            active_preset: 0,
+            active_vram_mode: 1,
+            provenance_summary: provenance,
+            telemetry: BlenderStudioTelemetry::default(),
+            stress_lab_initialized: false,
         }
     }
-}
 
-/// Core Jianlai Ink-Wash 3D studio scene loading, rigging/VFX controls, `.euvpak` massive-asset builder, streaming burst scheduler, and telemetry logic for `BlenderStudioRuntime`.
-impl BlenderStudioRuntime {
-    /// Materializes the complete `/blender` runtime lazily: builds the sculpted Jianlai Ink-Wash Donghua hero/cliff/pavilion stage AND builds the 1,024-texture + 256-sword `.euvpak` stress archive.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Ready Jianlai studio and celestial sword-vortex stress lab runtime.
-    #[must_use]
-    pub fn create() -> Self {
-        let (studio_world, controller_opt, provenance, sdna_summary): (
-            World3D,
-            Option<JianlaiSceneController>,
-            String,
-            String,
-        ) = build_studio_preset_world_with_controller(BlenderStudioPreset::RiggedMech);
+    /// Lazily materializes Tab 2's 256-entity sculpted Stress Lab world, 1,024-texture `.euvpak` archive, and streaming coordinator on first Tab 2 visit or streaming action.
+    pub fn ensure_stress_lab_ready(&mut self) {
+        if self.get_stress_lab_initialized() {
+            return;
+        }
         let stress_world: World3D = build_stress_lab_world();
+        if let Ok(mut world_guard) = self.get_stress_world().try_borrow_mut() {
+            *world_guard = stress_world;
+        }
         let (pak_archive, tex_hashes, mesh_hashes, pak_byte_len): (
             Option<Arc<EuvPakArchive>>,
             Vec<u64>,
             Vec<u64>,
             usize,
         ) = build_massive_stress_euvpak();
-        let budget_mode: BlenderVramBudgetMode = BlenderVramBudgetMode::Standard256Mb;
+        let budget_mode: BlenderVramBudgetMode =
+            BlenderVramBudgetMode::from_index(self.get_active_vram_mode());
         let stream_budget: AssetStreamBudget = budget_mode.to_stream_budget();
         let mut coordinator: AssetStreamCoordinator =
             AssetStreamCoordinator::new(stream_budget, pak_archive.clone());
@@ -118,314 +218,103 @@ impl BlenderStudioRuntime {
         for tier_slot in texture_tiers.iter_mut().take(32) {
             *tier_slot = 2;
         }
-        let mut runtime: Self = Self {
-            studio_world: Rc::new(RefCell::new(studio_world)),
-            stress_world: Rc::new(RefCell::new(stress_world)),
-            upload_belt: Rc::new(RefCell::new(GpuUploadBelt::default())),
-            last_pbr_stats: Rc::new(Cell::new(GpuPbrCullStats::default())),
-            jianlai_controller: controller_opt,
-            jianlai_ui: None,
-            blend_sdna_summary: sdna_summary,
-            pak_archive,
-            pak_texture_hashes: tex_hashes,
-            pak_mesh_hashes: mesh_hashes,
-            pak_byte_len,
-            coordinator: Some(coordinator),
-            texture_tiers,
-            resident_meshes: 64,
-            local_evictions: 0,
-            burst_cursor: 0,
-            burst_active: false,
-            burst_runs: 0,
-            fly_phase_rad: 0.0,
-            frame_ms_ring: [0.0; 32],
-            frame_ms_cursor: 0,
-            frame_ms_count: 0,
-            active_preset: 0,
-            active_vram_mode: 1,
-            provenance_summary: provenance,
-            telemetry: BlenderStudioTelemetry::default(),
-        };
-        runtime.enforce_budget_demotions();
-        runtime.refresh_telemetry(1.0 / 60.0, 0, 0);
-        runtime
+        let _: &mut Self = self
+            .set_pak_archive(pak_archive)
+            .set_pak_texture_hashes(tex_hashes)
+            .set_pak_mesh_hashes(mesh_hashes)
+            .set_pak_byte_len(pak_byte_len)
+            .set_coordinator(Some(coordinator))
+            .set_texture_tiers(texture_tiers)
+            .set_resident_meshes(64)
+            .set_stress_lab_initialized(true);
+        self.enforce_budget_demotions();
+        self.refresh_telemetry(1.0 / 60.0, 0, 0);
     }
 
-    /// Attaches page-scoped `JianlaiStudioUiSignals` so per-frame animation ticks push live rig metrics to the UI.
+    /// Attaches the page-scoped `Signal<BlenderObjectMetrics>` receiving live turntable and topology updates.
     ///
     /// # Arguments
     ///
-    /// - `JianlaiStudioUiSignals` - Live reactive UI signal group mounted by the `/blender` page.
-    pub(crate) fn attach_jianlai_ui(&mut self, ui: JianlaiStudioUiSignals) {
-        let _: &mut Self = self.set_jianlai_ui(Some(ui));
-        self.sync_jianlai_metrics_signal();
+    /// - `Signal<BlenderObjectMetrics>` - Reactive metrics signal displayed in Tab 1.
+    pub(crate) fn attach_object_metrics_signal(&mut self, sig: Signal<BlenderObjectMetrics>) {
+        let _: &mut Self = self.set_object_metrics_sig(Some(sig));
+        let _: bool = sig.set_if_changed(self.get_object_metrics());
     }
 
-    /// Returns the latest `JianlaiRigMetrics` snapshot from the active Jianlai controller (or default when in Gallery preset).
+    /// Returns the latest `BlenderObjectMetrics` snapshot for the active Tab 1 single-object model.
     ///
     /// # Returns
     ///
-    /// - `JianlaiRigMetrics` - Live rig, IK, Verlet cloth, VFX, and triangle counts snapshot.
+    /// - `BlenderObjectMetrics` - Active geometry and turntable rotation metrics.
     #[must_use]
-    pub fn current_jianlai_metrics(&self) -> JianlaiRigMetrics {
-        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
-        let Self {
-            jianlai_controller, ..
-        } = self;
-        if let (Some(ctrl), Ok(world_guard)) = (jianlai_controller.as_ref(), world_rc.try_borrow())
-        {
-            ctrl.metrics(&world_guard)
-        } else {
-            JianlaiRigMetrics::default()
-        }
+    pub fn current_object_metrics(&self) -> BlenderObjectMetrics {
+        self.get_object_metrics()
     }
 
-    /// Synchronizes the latest `JianlaiRigMetrics` snapshot into the attached page UI signal when present.
-    pub(crate) fn sync_jianlai_metrics_signal(&self) {
-        if let Some(ui) = self.get_jianlai_ui() {
-            let snap: JianlaiRigMetrics = self.current_jianlai_metrics();
-            let _: bool = ui.get_rig_metrics().set_if_changed(snap);
-        }
-    }
-
-    /// Switches Tab 1 (`Jianlai Ink-Wash Studio`) to `preset_idx`, rebuilding the sculpted studio `World3D` and controller with zero basic boxes.
+    /// Switches Tab 1 (`Object Modeling Studio`) to `preset_idx`, rebuilding the sculpted single-object `World3D`.
     ///
     /// # Arguments
     ///
-    /// - `usize` - Preset index (`0=JianlaiCliff, 1=SpiritSwordsGallery, 2=ImmortalPavilionMultiCam`).
+    /// - `usize` - Preset index (`0=CeramicMug, 1=StudioLamp, 2=CeramicVase`).
     ///
     /// # Returns
     ///
     /// - `(EuvViewport3DSceneSummary, String)` - Updated scene summary and provenance status line.
     pub fn switch_preset(&mut self, preset_idx: usize) -> (EuvViewport3DSceneSummary, String) {
-        let preset: BlenderStudioPreset = match preset_idx {
-            1 => BlenderStudioPreset::PrincipledShowcase,
-            2 => BlenderStudioPreset::ArchitecturalMultiCam,
-            _ => BlenderStudioPreset::RiggedMech,
-        };
-        let (next_world, next_ctrl, provenance, sdna_summary): (
+        let preset: BlenderStudioPreset = BlenderStudioPreset::from_index(preset_idx);
+        let (next_world, hero_indices, provenance, sdna_summary): (
             World3D,
-            Option<JianlaiSceneController>,
+            Vec<usize>,
             String,
             String,
-        ) = build_studio_preset_world_with_controller(preset);
+        ) = build_studio_preset_world_detailed(preset);
         let summary: EuvViewport3DSceneSummary = EuvViewport3DSceneSummary::from_world(&next_world);
+        let next_metrics: BlenderObjectMetrics =
+            compute_studio_object_metrics(&next_world, preset_idx, hero_indices.len(), 0.0);
         if let Ok(mut world_guard) = self.get_studio_world().try_borrow_mut() {
             *world_guard = next_world;
         }
-        {
-            let Self {
-                jianlai_controller, ..
-            } = self;
-            *jianlai_controller = next_ctrl;
-        }
         let _: &mut Self = self
+            .set_hero_object_indices(hero_indices)
+            .set_turntable_rad(0.0)
+            .set_object_metrics(next_metrics)
             .set_active_preset(preset_idx)
             .set_provenance_summary(provenance.clone())
             .set_blend_sdna_summary(sdna_summary);
-        self.sync_jianlai_metrics_signal();
+        if let Some(sig) = self.get_object_metrics_sig() {
+            let _: bool = sig.set_if_changed(next_metrics);
+        }
         (summary, provenance)
     }
 
-    /// Crossfades the Jianlai hero into `action` (`InkStance`, `FlowingSwordDance`, `MyriadSwordsReturn`, `SkyCleavingSwordQi`, `CloudStepGlide`).
+    /// Rotates the active single-object model on its studio turntable by `delta_rad` radians.
     ///
     /// # Arguments
     ///
-    /// - `JianlaiAction` - Target martial arts or ultimate NLA action.
-    pub fn select_jianlai_action(&mut self, action: JianlaiAction) {
-        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
-        {
-            let Self {
-                jianlai_controller, ..
-            } = self;
-            if let (Some(ctrl), Ok(mut world_guard)) =
-                (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
-            {
-                ctrl.select_action(&mut world_guard, action);
+    /// - `f32` - Turntable yaw delta in radians.
+    pub fn rotate_turntable(&mut self, delta_rad: f32) {
+        let full_turn: f32 = PI * 2.0;
+        let next_rad: f32 = (self.get_turntable_rad() + delta_rad).rem_euclid(full_turn);
+        let _: &mut Self = self.set_turntable_rad(next_rad);
+        let rot: Quat = Quat::from_euler_yxz(next_rad, 0.0, 0.0);
+        let hero_ids: Vec<usize> = self.get_hero_object_indices().clone();
+        if let Ok(mut world_guard) = self.get_studio_world().try_borrow_mut() {
+            for &obj_idx in hero_ids.iter() {
+                if let Some(obj) = world_guard.get_mut_objects().get_mut(obj_idx) {
+                    let pos: Vec3 = obj.get_transform().get_position();
+                    let scale: Vec3 = obj.get_transform().get_scale();
+                    let _: &mut SceneObject3D =
+                        obj.set_transform(Transform3D::from_trs(pos, rot, scale));
+                }
             }
+            world_guard.bump_world_revision();
         }
-        if let Some(ui) = self.get_jianlai_ui() {
-            let _: bool = ui.get_action_idx().set_if_changed(action.as_index());
+        let mut metrics: BlenderObjectMetrics = self.get_object_metrics();
+        let _: &mut BlenderObjectMetrics = metrics.set_turntable_deg(next_rad.to_degrees());
+        let _: &mut Self = self.set_object_metrics(metrics);
+        if let Some(sig) = self.get_object_metrics_sig() {
+            let _: bool = sig.set_if_changed(metrics);
         }
-        self.sync_jianlai_metrics_signal();
-    }
-
-    /// Switches Tab 1 live across all 6 Blender render modes (`InkWashDonghua`, `CyclesPbr`, `EeveeVolumetric`, `SolidMatcap`, `WireframeArmature`, `ShaderDebugPass`).
-    ///
-    /// # Arguments
-    ///
-    /// - `JianlaiRenderMode` - Target Blender render mode.
-    pub fn set_jianlai_render_mode(&mut self, mode: JianlaiRenderMode) {
-        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
-        {
-            let Self {
-                jianlai_controller, ..
-            } = self;
-            if let (Some(ctrl), Ok(mut world_guard)) =
-                (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
-            {
-                ctrl.apply_render_mode(&mut world_guard, mode);
-            }
-        }
-        if let Some(ui) = self.get_jianlai_ui() {
-            let _: bool = ui.get_render_mode_idx().set_if_changed(mode.as_index());
-        }
-        self.sync_jianlai_metrics_signal();
-    }
-
-    /// Selects one of the four live shader debug channels (`Normals`, `RoughnessMetallic`, `Depth`, `FreestyleInkContour`).
-    ///
-    /// # Arguments
-    ///
-    /// - `JianlaiDebugChannel` - Target shader debug channel.
-    pub fn set_jianlai_debug_channel(&mut self, channel: JianlaiDebugChannel) {
-        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
-        {
-            let Self {
-                jianlai_controller, ..
-            } = self;
-            if let (Some(ctrl), Ok(mut world_guard)) =
-                (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
-            {
-                ctrl.apply_debug_channel(&mut world_guard, channel);
-            }
-        }
-        self.sync_jianlai_metrics_signal();
-    }
-
-    /// Toggles Sword-Tip IK (`IkSolver3D`) on the Jianlai hero right-arm chain.
-    ///
-    /// # Arguments
-    ///
-    /// - `bool` - Whether Sword-Tip IK is enabled.
-    pub fn set_jianlai_ik_enabled(&mut self, enabled: bool) {
-        let Self {
-            jianlai_controller, ..
-        } = self;
-        if let Some(ctrl) = jianlai_controller.as_mut() {
-            let _: &mut JianlaiSceneController = ctrl.set_ik_enabled(enabled);
-        }
-        self.sync_jianlai_metrics_signal();
-    }
-
-    /// Toggles live Verlet cloth and hair ribbon simulation on the Jianlai hero.
-    ///
-    /// # Arguments
-    ///
-    /// - `bool` - Whether Verlet cloth physics is enabled.
-    pub fn set_jianlai_cloth_enabled(&mut self, enabled: bool) {
-        let Self {
-            jianlai_controller, ..
-        } = self;
-        if let Some(ctrl) = jianlai_controller.as_mut() {
-            let _: &mut JianlaiSceneController = ctrl.set_cloth_enabled(enabled);
-        }
-        self.sync_jianlai_metrics_signal();
-    }
-
-    /// Toggles the 3D 27-bone octahedral armature skeleton overlay visibility.
-    ///
-    /// # Arguments
-    ///
-    /// - `bool` - Whether the 3D bone visualizer is visible.
-    pub fn set_jianlai_bones_visible(&mut self, visible: bool) {
-        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
-        {
-            let Self {
-                jianlai_controller, ..
-            } = self;
-            if let (Some(ctrl), Ok(mut world_guard)) =
-                (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
-            {
-                ctrl.set_bones_overlay(&mut world_guard, visible);
-            }
-        }
-        self.sync_jianlai_metrics_signal();
-    }
-
-    /// Toggles Freestyle inverted-hull dark calligraphy ink silhouette outlines.
-    ///
-    /// # Arguments
-    ///
-    /// - `bool` - Whether Freestyle outlines are enabled.
-    pub fn set_jianlai_freestyle_enabled(&mut self, enabled: bool) {
-        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
-        {
-            let Self {
-                jianlai_controller, ..
-            } = self;
-            if let (Some(ctrl), Ok(mut world_guard)) =
-                (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
-            {
-                ctrl.set_freestyle_outlines(&mut world_guard, enabled);
-            }
-        }
-        self.sync_jianlai_metrics_signal();
-    }
-
-    /// Switches live between Dual Quaternion Skinning (`DQS`) and Linear Blend Skinning (`LBS`).
-    ///
-    /// # Arguments
-    ///
-    /// - `bool` - `true` for DQS, `false` for LBS.
-    pub fn set_jianlai_skinning_dqs(&mut self, use_dqs: bool) {
-        let mode: SkinningMode = if use_dqs {
-            SkinningMode::DualQuaternion
-        } else {
-            SkinningMode::LinearBlend
-        };
-        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
-        {
-            let Self {
-                jianlai_controller, ..
-            } = self;
-            if let (Some(ctrl), Ok(mut world_guard)) =
-                (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
-            {
-                ctrl.set_skinning(&mut world_guard, mode);
-            }
-        }
-        self.sync_jianlai_metrics_signal();
-    }
-
-    /// Updates the live Shape Key Battle Aura morph weight (`0.0..=1.0`).
-    ///
-    /// # Arguments
-    ///
-    /// - `f32` - Morph target weight in `[0.0, 1.0]`.
-    pub fn set_jianlai_morph_aura(&mut self, weight: f32) {
-        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
-        {
-            let Self {
-                jianlai_controller, ..
-            } = self;
-            if let (Some(ctrl), Ok(mut world_guard)) =
-                (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
-            {
-                ctrl.set_morph_aura(&mut world_guard, weight);
-            }
-        }
-        self.sync_jianlai_metrics_signal();
-    }
-
-    /// Scrubs the Jianlai NLA timeline by `delta_secs` and immediately refreshes skeletal deformation and VFX.
-    ///
-    /// # Arguments
-    ///
-    /// - `f32` - Timeline delta in seconds.
-    pub fn scrub_jianlai_timeline(&mut self, delta_secs: f32) {
-        let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
-        {
-            let Self {
-                jianlai_controller, ..
-            } = self;
-            if let (Some(ctrl), Ok(mut world_guard)) =
-                (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
-            {
-                ctrl.scrub_timeline(&mut world_guard, delta_secs);
-            }
-        }
-        self.sync_jianlai_metrics_signal();
     }
 
     /// Updates the Tab 2 VRAM budget mode (`0=64MB, 1=256MB, 2=512MB`), reconfigures `AssetStreamCoordinator`, and enforces immediate budget-compliant mip-tail demotion.
@@ -434,6 +323,8 @@ impl BlenderStudioRuntime {
     ///
     /// - `usize` - VRAM budget mode index (`0..=2`).
     pub fn set_vram_budget_mode(&mut self, mode_idx: usize) {
+        let _: &mut Self = self.set_active_vram_mode(mode_idx);
+        self.ensure_stress_lab_ready();
         let mode: BlenderVramBudgetMode = BlenderVramBudgetMode::from_index(mode_idx);
         let budget: AssetStreamBudget = mode.to_stream_budget();
         {
@@ -442,13 +333,13 @@ impl BlenderStudioRuntime {
                 coord.set_budget(budget);
             }
         }
-        let _: &mut Self = self.set_active_vram_mode(mode_idx);
         self.enforce_budget_demotions();
         self.refresh_telemetry(1.0 / 60.0, 0, 0);
     }
 
     /// Triggers a full 1,024-texture + 256-mesh burst stream through `.euvpak`, `AssetStreamCoordinator` (including request coalescing & rear-frustum cancellation), and `GpuUploadBelt`.
     pub fn trigger_massive_burst(&mut self) {
+        self.ensure_stress_lab_ready();
         let next_runs: u32 = self.get_burst_runs().saturating_add(1);
         let _: &mut Self = self
             .set_burst_runs(next_runs)
@@ -459,7 +350,11 @@ impl BlenderStudioRuntime {
         {
             let Self { coordinator, .. } = self;
             if let Some(coord) = coordinator.as_mut() {
-                for (idx, hash) in tex_hashes.iter().enumerate() {
+                for (idx, hash) in tex_hashes
+                    .iter()
+                    .enumerate()
+                    .take(BLENDER_STRESS_TEXTURE_COUNT - 48)
+                {
                     let prio: StreamPriority = if idx < 128 {
                         StreamPriority::Critical
                     } else if idx < 384 {
@@ -476,9 +371,7 @@ impl BlenderStudioRuntime {
                     };
                     let _: StreamRequestHandle =
                         coord.request_texture(*hash, idx as u32, target_tier, prio, true);
-                    if idx >= BLENDER_STRESS_TEXTURE_COUNT - 48 {
-                        let _: bool = coord.cancel(*hash);
-                    } else if idx % 8 == 0 {
+                    if idx.is_multiple_of(8) {
                         let _: StreamRequestHandle = coord.request_texture(
                             *hash,
                             idx as u32,
@@ -496,17 +389,31 @@ impl BlenderStudioRuntime {
                     };
                     let _: StreamRequestHandle = coord.request_asset(*hash, prio);
                 }
+                for (idx, hash) in tex_hashes
+                    .iter()
+                    .enumerate()
+                    .skip(BLENDER_STRESS_TEXTURE_COUNT - 48)
+                {
+                    let _: StreamRequestHandle = coord.request_texture(
+                        *hash,
+                        idx as u32,
+                        TextureResidencyTier::MidMip,
+                        StreamPriority::BackgroundLow,
+                        true,
+                    );
+                    let _: bool = coord.cancel(*hash);
+                }
             }
         }
         self.step_streaming_frame(1.0 / 60.0, true, None);
     }
 
-    /// Advances Tab 1 Jianlai NLA/IK/Verlet/VFX animations and Tab 2 `.euvpak` streaming, spatial prefetch, GPU upload belt budgeting, and live telemetry.
+    /// Advances Tab 1 studio turntable rotation and Tab 2 `.euvpak` streaming, spatial prefetch, GPU upload belt budgeting, and live telemetry.
     ///
     /// # Arguments
     ///
     /// - `f32` - Frame delta time in seconds.
-    /// - `bool` - Whether Tab 1 NLA animation playback is active.
+    /// - `bool` - Whether Tab 1 studio turntable auto-rotation is active.
     /// - `bool` - Whether Tab 2 camera fly-through prefetcher is active.
     /// - `Option<Signal<EuvViewport3DCameraState>>` - Optional Tab 2 camera signal animated during fly-through.
     pub fn step_frame(
@@ -522,26 +429,11 @@ impl BlenderStudioRuntime {
             1.0 / 60.0
         };
         if studio_playing {
-            let world_rc: Rc<RefCell<World3D>> = Rc::clone(self.get_studio_world());
-            let mut stepped_jianlai: bool = false;
-            {
-                let Self {
-                    jianlai_controller, ..
-                } = self;
-                if let (Some(ctrl), Ok(mut world_guard)) =
-                    (jianlai_controller.as_mut(), world_rc.try_borrow_mut())
-                {
-                    ctrl.step(&mut world_guard, clamped_dt);
-                    stepped_jianlai = true;
-                }
-            }
-            if !stepped_jianlai && let Ok(mut world_guard) = world_rc.try_borrow_mut() {
-                let _: usize = world_guard.tick_animations(clamped_dt);
-                let _: usize = world_guard.update_deformed_meshes();
-            }
-            self.sync_jianlai_metrics_signal();
+            self.rotate_turntable(clamped_dt * BLENDER_TURNTABLE_SPEED_RAD);
         }
-        self.step_streaming_frame(clamped_dt, fly_through, stress_cam_sig);
+        if self.get_stress_lab_initialized() && (fly_through || self.get_burst_active()) {
+            self.step_streaming_frame(clamped_dt, fly_through, stress_cam_sig);
+        }
     }
 
     /// Executes one frame-budgeted streaming tick (`<= 4 MiB` & `<= 1.5 ms` upload cap), spatial prefetcher update, VRAM ceiling enforcement, and telemetry snapshot refresh.
@@ -582,7 +474,7 @@ impl BlenderStudioRuntime {
         if fly_through && let Some(cam_sig) = stress_cam_sig {
             let mut cam: EuvViewport3DCameraState = cam_sig.get_untracked();
             let _: &mut EuvViewport3DCameraState = cam
-                .set_target(Vec3::new(0.0, 2.2, 0.0))
+                .set_target(Vec3::new(0.0, 1.0, 0.0))
                 .set_yaw_rad(next_phase)
                 .set_pitch_rad(-0.34)
                 .set_distance(cam_radius);
@@ -918,7 +810,7 @@ impl LazyBlenderStudioScene {
 
 /// `GameScene` pump integration keeping `/blender` animated ONLY while mounted and unpaused (0 idle rAF on `/`).
 impl GameScene for LazyBlenderStudioScene {
-    /// Steps Jianlai NLA/IK/Verlet/VFX animations and Stress Lab `.euvpak` streaming budget per tick when `/blender` is active.
+    /// Steps studio turntable rotation and Stress Lab `.euvpak` streaming budget per tick when `/blender` is active.
     ///
     /// # Arguments
     ///
@@ -926,6 +818,9 @@ impl GameScene for LazyBlenderStudioScene {
     /// - `&InputState` - Active frame input snapshot.
     fn fixed_update(&mut self, dt: f32, _input: &InputState) {
         let signals_opt: Option<BlenderStudioSignals> = self.get_signals_cell().get();
+        let active_tab: usize = signals_opt
+            .map(|sig: BlenderStudioSignals| sig.get_active_tab().get_untracked())
+            .unwrap_or(0);
         let studio_playing: bool = signals_opt
             .map(|sig: BlenderStudioSignals| sig.get_anim_state().get_untracked().get_playing())
             .unwrap_or(false);
@@ -934,21 +829,46 @@ impl GameScene for LazyBlenderStudioScene {
             .unwrap_or(false);
         let stress_cam_sig: Option<Signal<EuvViewport3DCameraState>> =
             signals_opt.map(|sig: BlenderStudioSignals| sig.get_stress_camera());
-        let (snap_opt, immediate): (Option<BlenderStudioTelemetry>, bool) = {
+        let (snap_opt, immediate, need_redraw): (Option<BlenderStudioTelemetry>, bool, bool) = {
             if let Ok(mut slot) = self.get_runtime_cell().try_borrow_mut() {
                 if let Some(runtime) = slot.as_mut() {
+                    if active_tab == 1 || fly_through {
+                        runtime.ensure_stress_lab_ready();
+                    }
                     let was_bursting: bool = runtime.get_burst_active();
-                    runtime.step_frame(dt, studio_playing, fly_through, stress_cam_sig);
-                    (Some(runtime.get_telemetry()), was_bursting)
+                    let animate_studio: bool = active_tab == 0 && studio_playing;
+                    let stress_tab_or_fly: bool = active_tab == 1 || fly_through;
+                    let animate_stress: bool =
+                        runtime.get_stress_lab_initialized() && (stress_tab_or_fly || was_bursting);
+                    if animate_studio || animate_stress {
+                        runtime.step_frame(
+                            dt,
+                            animate_studio,
+                            active_tab == 1 && fly_through,
+                            stress_cam_sig,
+                        );
+                    }
+                    let still_bursting: bool = runtime.get_burst_active();
+                    let stress_motion: bool = fly_through || was_bursting;
+                    let stress_redraw: bool = active_tab == 1 && (stress_motion || still_bursting);
+                    let redraw_active: bool = animate_studio || stress_redraw;
+                    let telemetry_out: Option<BlenderStudioTelemetry> = if animate_stress {
+                        Some(runtime.get_telemetry())
+                    } else {
+                        None
+                    };
+                    (telemetry_out, was_bursting, redraw_active)
                 } else {
-                    (None, false)
+                    (None, false, false)
                 }
             } else {
-                (None, false)
+                (None, false, false)
             }
         };
         if let Some(snap) = snap_opt {
             self.sync_telemetry(snap, immediate);
+        }
+        if need_redraw {
             notify_frame_needed();
         }
     }

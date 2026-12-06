@@ -335,8 +335,10 @@ impl EuvChatMessage {
         }
         let md_node: NodeId = md_widget.mount();
         let copied_sig: Signal<bool> = Signal::new(false);
+        let copy_timer_slot: Rc<Cell<u64>> = Rc::new(Cell::new(0));
         let feedback_sig: Signal<Option<ChatFeedbackKind>> = Signal::new(None);
         let ctx_copy: Context = ctx.clone();
+        let copy_timer_click: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
         let on_copy_btn: Option<MarkdownStrCallback> = on_copy.as_ref().map(Rc::clone);
         let copy_btn: NodeId = EuvButton::new(CHAT_BTN_COPY.to_string(), base_tokens)
             .ghost()
@@ -345,6 +347,9 @@ impl EuvChatMessage {
                 let raw: String = content_sig.get_untracked();
                 let _: bool = ctx_copy.copy_to_clipboard(raw.as_str());
                 let _: bool = copied_sig.set_if_changed(true);
+                schedule_copy_feedback_reset(&ctx_copy, &copy_timer_click, move || {
+                    let _: bool = copied_sig.set_if_changed(false);
+                });
                 if let Some(cb) = &on_copy_btn {
                     cb(raw.as_str());
                 }
@@ -479,8 +484,16 @@ impl EuvChatMessage {
         }
         let handle: SceneHandle = ctx.get_scene().clone();
         let handle_copy_lbl: SceneHandle = ctx.get_scene().clone();
+        let ctx_cleanup: Context = ctx.clone();
+        let timer_cleanup: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
         let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            on_cleanup(move || {
+                let pending_id: u64 = timer_cleanup.replace(0);
+                if pending_id != 0 {
+                    ctx_cleanup.cancel_timeout(pending_id);
+                }
+            });
             let _: Effect = Effect::new(move || {
                 let is_copied: bool = copied_sig.get();
                 let next_lbl: &'static str = if is_copied {

@@ -813,3 +813,138 @@ fn sequence_arrowheads_never_overlap_text_or_each_other() {
         }
     }
 }
+
+#[test]
+fn mermaid_internal_dividers_and_headers_never_overlap_outer_borders() {
+    let class_source: &str = "classDiagram\n    class Renderer {\n        <<interface>>\n        +device: String\n        +present()\n    }\n";
+    let class_bounds: Rect = Rect::new(0.0, 0.0, 560.0, 360.0);
+    let class_cmds: Vec<DrawCommand> =
+        render_diagram_commands(class_source, class_bounds, ThemeMode::Dark);
+    let mut class_outer_boxes: Vec<(Rect, f32)> = Vec::new();
+    for command in class_cmds.iter() {
+        if let DrawCommand::FillRoundedRect { rect, border, .. } = command
+            && border.get_width() >= 1.4
+            && rect.get_width() > 80.0
+        {
+            class_outer_boxes.push((*rect, border.get_width()));
+        }
+    }
+    assert!(!class_outer_boxes.is_empty());
+    for &(outer_rect, border_width) in class_outer_boxes.iter() {
+        let mut checked_divider: bool = false;
+        for command in class_cmds.iter() {
+            if let DrawCommand::Line { from, to, .. } = command
+                && (from.get_y() - to.get_y()).abs() < 0.5
+                && from.get_y() > outer_rect.get_y() + 4.0
+                && from.get_y() < outer_rect.bottom() - 4.0
+                && from.get_x() >= outer_rect.get_x() - 0.5
+                && to.get_x() <= outer_rect.right() + 0.5
+            {
+                assert!(from.get_x() >= outer_rect.get_x() + border_width - 0.05);
+                assert!(to.get_x() <= outer_rect.right() - border_width + 0.05);
+                checked_divider = true;
+            }
+            if let DrawCommand::FillRoundedRect { rect, border, .. } = command
+                && border.get_width() == 0.0
+                && rect.get_y() >= outer_rect.get_y() - 0.5
+                && rect.get_y() < outer_rect.get_y() + 12.0
+                && rect.get_width() > outer_rect.get_width() * 0.7
+            {
+                assert!(rect.get_x() >= outer_rect.get_x() + border_width - 0.05);
+                assert!(rect.get_y() >= outer_rect.get_y() + border_width - 0.05);
+                assert!(rect.right() <= outer_rect.right() - border_width + 0.05);
+            }
+        }
+        assert!(checked_divider);
+    }
+    let er_source: &str =
+        "erDiagram\n    USER {\n        uuid user_id PK\n        string email\n    }\n";
+    let er_bounds: Rect = Rect::new(0.0, 0.0, 560.0, 360.0);
+    let er_cmds: Vec<DrawCommand> = render_diagram_commands(er_source, er_bounds, ThemeMode::Light);
+    let mut er_outer_boxes: Vec<(Rect, f32)> = Vec::new();
+    for command in er_cmds.iter() {
+        if let DrawCommand::FillRoundedRect { rect, border, .. } = command
+            && border.get_width() >= 1.4
+            && rect.get_width() > 80.0
+        {
+            er_outer_boxes.push((*rect, border.get_width()));
+        }
+    }
+    assert!(!er_outer_boxes.is_empty());
+    for &(outer_rect, border_width) in er_outer_boxes.iter() {
+        let mut checked_divider: bool = false;
+        for command in er_cmds.iter() {
+            if let DrawCommand::Line { from, to, .. } = command
+                && (from.get_y() - to.get_y()).abs() < 0.5
+                && from.get_y() > outer_rect.get_y() + 4.0
+                && from.get_y() < outer_rect.bottom() - 4.0
+                && from.get_x() >= outer_rect.get_x() - 0.5
+                && to.get_x() <= outer_rect.right() + 0.5
+            {
+                assert!(from.get_x() >= outer_rect.get_x() + border_width - 0.05);
+                assert!(to.get_x() <= outer_rect.right() - border_width + 0.05);
+                checked_divider = true;
+            }
+        }
+        assert!(checked_divider);
+    }
+    let seq_source: &str = "sequenceDiagram\n    participant Client\n    participant Server\n    alt Ok\n        Client->>Server: Ping\n    else Retry\n        Server-->>Client: Backoff\n    end\n";
+    let seq_bounds: Rect = Rect::new(0.0, 0.0, 640.0, 420.0);
+    let seq_cmds: Vec<DrawCommand> =
+        render_diagram_commands(seq_source, seq_bounds, ThemeMode::Dark);
+    let block_outer: Option<(Rect, f32)> = seq_cmds.iter().find_map(|command: &DrawCommand| {
+        if let DrawCommand::FillRoundedRect { rect, border, .. } = command
+            && (border.get_width() - 1.2).abs() < 0.1
+            && rect.get_width() > 140.0
+        {
+            Some((*rect, border.get_width()))
+        } else {
+            None
+        }
+    });
+    let (block_rect, block_border): (Rect, f32) = block_outer.expect("alt block outer rect");
+    let mut seq_dash_checked: bool = false;
+    for command in seq_cmds.iter() {
+        if let DrawCommand::Line {
+            from, to, width, ..
+        } = command
+            && (*width - 1.1).abs() < 0.1
+            && (from.get_y() - to.get_y()).abs() < 0.5
+            && from.get_y() > block_rect.get_y() + 10.0
+            && from.get_y() < block_rect.bottom() - 10.0
+        {
+            assert!(from.get_x() >= block_rect.get_x() + block_border - 0.05);
+            assert!(to.get_x() <= block_rect.right() - block_border + 0.05);
+            seq_dash_checked = true;
+        }
+    }
+    assert!(seq_dash_checked);
+    let flow_source: &str = "flowchart LR\n    Worker[[Background Job]]\n";
+    let flow_bounds: Rect = Rect::new(0.0, 0.0, 480.0, 260.0);
+    let flow_cmds: Vec<DrawCommand> =
+        render_diagram_commands(flow_source, flow_bounds, ThemeMode::Light);
+    let sub_outer: Option<(Rect, f32)> = flow_cmds.iter().find_map(|command: &DrawCommand| {
+        if let DrawCommand::FillRoundedRect { rect, border, .. } = command
+            && (border.get_width() - 1.6).abs() < 0.1
+            && rect.get_width() > 60.0
+        {
+            Some((*rect, border.get_width()))
+        } else {
+            None
+        }
+    });
+    let (sub_rect, sub_border): (Rect, f32) = sub_outer.expect("subroutine outer rect");
+    let mut sub_stripes_checked: usize = 0;
+    for command in flow_cmds.iter() {
+        if let DrawCommand::Line { from, to, .. } = command
+            && (from.get_x() - to.get_x()).abs() < 0.5
+            && from.get_x() > sub_rect.get_x() + 1.0
+            && from.get_x() < sub_rect.right() - 1.0
+        {
+            assert!(from.get_y() >= sub_rect.get_y() + sub_border - 0.05);
+            assert!(to.get_y() <= sub_rect.bottom() - sub_border + 0.05);
+            sub_stripes_checked += 1;
+        }
+    }
+    assert_eq!(sub_stripes_checked, 2);
+}

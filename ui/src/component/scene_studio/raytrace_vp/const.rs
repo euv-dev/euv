@@ -1,79 +1,83 @@
 /// Default aspect ratio for `EuvRaytraceViewport`.
 pub(crate) const RT_VP_DEFAULT_ASPECT: f32 = 16.0 / 9.0;
-/// Default render target width in pixels on native targets for crisp HiDPI ray tracing.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const RT_VP_DEFAULT_RENDER_W: u32 = 576;
-/// Default render target height in pixels on native targets for crisp HiDPI ray tracing.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const RT_VP_DEFAULT_RENDER_H: u32 = 324;
-/// Default render target width in pixels on WASM targets balancing sharpness and responsiveness.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const RT_VP_DEFAULT_RENDER_W: u32 = 512;
-/// Default render target height in pixels on WASM targets balancing sharpness and responsiveness.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const RT_VP_DEFAULT_RENDER_H: u32 = 288;
-/// Minimum dynamic auto-fitted width in pixels on native targets.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const RT_VP_AUTO_MIN_W: u32 = 512;
-/// Minimum dynamic auto-fitted height in pixels on native targets.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const RT_VP_AUTO_MIN_H: u32 = 288;
-/// Maximum dynamic auto-fitted inline width in pixels on native targets.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const RT_VP_AUTO_MAX_INLINE_W: u32 = 768;
-/// Maximum dynamic auto-fitted inline height in pixels on native targets.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const RT_VP_AUTO_MAX_INLINE_H: u32 = 432;
-/// Maximum dynamic auto-fitted fullscreen width in pixels on native targets.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const RT_VP_AUTO_MAX_FS_W: u32 = 960;
-/// Maximum dynamic auto-fitted fullscreen height in pixels on native targets.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const RT_VP_AUTO_MAX_FS_H: u32 = 540;
-/// Initial anti-aliased multi-sample pass count for crisp denoised Frame 0 on native targets.
-#[cfg(not(target_arch = "wasm32"))]
+/// Default render target width in pixels on release targets across Native and WASM for lossless HiDPI ray tracing.
+#[cfg(not(debug_assertions))]
+pub(crate) const RT_VP_DEFAULT_RENDER_W: u32 = 1280;
+/// Default render target height in pixels on release targets across Native and WASM for lossless HiDPI ray tracing.
+#[cfg(not(debug_assertions))]
+pub(crate) const RT_VP_DEFAULT_RENDER_H: u32 = 720;
+/// Default render target width in pixels on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
+pub(crate) const RT_VP_DEFAULT_RENDER_W: u32 = 960;
+/// Default render target height in pixels on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
+pub(crate) const RT_VP_DEFAULT_RENDER_H: u32 = 540;
+/// Minimum dynamic auto-fitted width in pixels on release targets across Native and WASM.
+#[cfg(not(debug_assertions))]
+pub(crate) const RT_VP_AUTO_MIN_W: u32 = 640;
+/// Minimum dynamic auto-fitted height in pixels on release targets across Native and WASM.
+#[cfg(not(debug_assertions))]
+pub(crate) const RT_VP_AUTO_MIN_H: u32 = 360;
+/// Maximum dynamic auto-fitted inline width in pixels on release targets (Full HD lossless).
+#[cfg(not(debug_assertions))]
+pub(crate) const RT_VP_AUTO_MAX_INLINE_W: u32 = 1920;
+/// Maximum dynamic auto-fitted inline height in pixels on release targets (Full HD lossless).
+#[cfg(not(debug_assertions))]
+pub(crate) const RT_VP_AUTO_MAX_INLINE_H: u32 = 1080;
+/// Maximum dynamic auto-fitted fullscreen width in pixels on release targets (QHD lossless).
+#[cfg(not(debug_assertions))]
+pub(crate) const RT_VP_AUTO_MAX_FS_W: u32 = 2560;
+/// Maximum dynamic auto-fitted fullscreen height in pixels on release targets (QHD lossless).
+#[cfg(not(debug_assertions))]
+pub(crate) const RT_VP_AUTO_MAX_FS_H: u32 = 1440;
+/// Initial anti-aliased multi-sample pass count for crisp denoised Frame 0 on release targets across Native and WASM.
+#[cfg(not(debug_assertions))]
 pub(crate) const RT_VP_INITIAL_SAMPLES: u32 = 4;
-/// Progressive refinement increment in samples per manual refinement step on native targets.
-#[cfg(not(target_arch = "wasm32"))]
+/// Progressive refinement increment in samples per manual refinement step on release targets across Native and WASM.
+#[cfg(not(debug_assertions))]
 pub(crate) const RT_VP_REFINE_STEP_SAMPLES: u32 = 4;
-/// Maximum accumulated samples per pixel before progressive convergence settles on native targets.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const RT_VP_MAX_SPP: u32 = 16;
-/// Minimum dynamic auto-fitted width in pixels on WASM targets.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const RT_VP_AUTO_MIN_W: u32 = 480;
-/// Minimum dynamic auto-fitted height in pixels on WASM targets.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const RT_VP_AUTO_MIN_H: u32 = 270;
-/// Maximum dynamic auto-fitted inline width in pixels on WASM targets.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const RT_VP_AUTO_MAX_INLINE_W: u32 = 544;
-/// Maximum dynamic auto-fitted inline height in pixels on WASM targets.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const RT_VP_AUTO_MAX_INLINE_H: u32 = 306;
-/// Maximum dynamic auto-fitted fullscreen width in pixels on WASM targets.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const RT_VP_AUTO_MAX_FS_W: u32 = 576;
-/// Maximum dynamic auto-fitted fullscreen height in pixels on WASM targets.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const RT_VP_AUTO_MAX_FS_H: u32 = 324;
-/// Initial anti-aliased multi-sample pass count for crisp denoised Frame 0 on WASM targets.
-#[cfg(target_arch = "wasm32")]
+/// Maximum accumulated samples per pixel before progressive convergence settles on release targets across Native and WASM.
+#[cfg(not(debug_assertions))]
+pub(crate) const RT_VP_MAX_SPP: u32 = 32;
+/// Minimum dynamic auto-fitted width in pixels on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
+pub(crate) const RT_VP_AUTO_MIN_W: u32 = 512;
+/// Minimum dynamic auto-fitted height in pixels on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
+pub(crate) const RT_VP_AUTO_MIN_H: u32 = 288;
+/// Maximum dynamic auto-fitted inline width in pixels on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
+pub(crate) const RT_VP_AUTO_MAX_INLINE_W: u32 = 1280;
+/// Maximum dynamic auto-fitted inline height in pixels on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
+pub(crate) const RT_VP_AUTO_MAX_INLINE_H: u32 = 720;
+/// Maximum dynamic auto-fitted fullscreen width in pixels on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
+pub(crate) const RT_VP_AUTO_MAX_FS_W: u32 = 1920;
+/// Maximum dynamic auto-fitted fullscreen height in pixels on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
+pub(crate) const RT_VP_AUTO_MAX_FS_H: u32 = 1080;
+/// Initial anti-aliased multi-sample pass count on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
 pub(crate) const RT_VP_INITIAL_SAMPLES: u32 = 2;
-/// Progressive refinement increment in samples per manual refinement step on WASM targets.
-#[cfg(target_arch = "wasm32")]
+/// Progressive refinement increment on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
 pub(crate) const RT_VP_REFINE_STEP_SAMPLES: u32 = 2;
-/// Maximum accumulated samples per pixel before progressive convergence settles on WASM targets.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const RT_VP_MAX_SPP: u32 = 8;
+/// Maximum accumulated samples per pixel on debug targets across Native and WASM.
+#[cfg(debug_assertions)]
+pub(crate) const RT_VP_MAX_SPP: u32 = 16;
 /// Minimum explicitly overridden framebuffer width in pixels.
 pub(crate) const RT_VP_MIN_CUSTOM_W: u32 = 48;
 /// Minimum explicitly overridden framebuffer height in pixels.
 pub(crate) const RT_VP_MIN_CUSTOM_H: u32 = 32;
-/// Maximum explicitly overridden framebuffer width in pixels.
-pub(crate) const RT_VP_MAX_CUSTOM_W: u32 = 1280;
-/// Maximum explicitly overridden framebuffer height in pixels.
-pub(crate) const RT_VP_MAX_CUSTOM_H: u32 = 720;
+/// Maximum explicitly overridden framebuffer width in pixels (4K UHD lossless).
+pub(crate) const RT_VP_MAX_CUSTOM_W: u32 = 3840;
+/// Maximum explicitly overridden framebuffer height in pixels (4K UHD lossless).
+pub(crate) const RT_VP_MAX_CUSTOM_H: u32 = 2160;
+/// Fast interactive SVGF À-Trous iteration count during active camera orbit drags.
+pub(crate) const RT_VP_INTERACTIVE_SVGF_ITERS: u32 = 2;
+/// Settled high-quality SVGF À-Trous iteration count for converged frames.
+pub(crate) const RT_VP_SETTLED_SVGF_ITERS: u32 = 4;
 /// Default minimum inline viewport height in logical pixels.
 pub(crate) const RT_VP_DEFAULT_MIN_HEIGHT: f32 = 340.0;
 /// Default progressive tile size in pixels for interactive preview updates.

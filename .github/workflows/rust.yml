@@ -89,7 +89,36 @@ jobs:
         with:
           toolchain: stable
       - name: Run tests
-        run: cargo test --all-features --workspace -- --nocapture
+        run: |
+          python3 scripts/test/test-githooks.py
+          cargo test --all-features --workspace -- --nocapture
+
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Setup nightly Rust with llvm-tools-preview
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: llvm-tools-preview
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Enforce full and incremental line + branch coverage gate
+        run: |
+          set -euo pipefail
+          mkdir -p dist/coverage
+          EUV_COVERAGE_REPORT_JSON="dist/coverage/coverage-report.json" bash scripts/test/coverage-gate.sh
+      - name: Upload coverage report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-coverage-report
+          path: dist/coverage/coverage-report.json
+          if-no-files-found: ignore
 
   clippy:
     runs-on: ubuntu-latest
@@ -143,7 +172,6 @@ jobs:
           if-no-files-found: error
 
   package-android:
-    name: Package Android APK release asset
     needs: setup
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ubuntu-latest
@@ -228,7 +256,7 @@ jobs:
           if-no-files-found: error
 
   package-native:
-    name: Package ${{ matrix.platform }} release asset
+    name: package-${{ matrix.platform }}
     needs: setup
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ${{ matrix.os }}
@@ -282,7 +310,6 @@ jobs:
           if-no-files-found: error
 
   package-web-wasm:
-    name: Package Web WASM release asset
     needs: setup
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ubuntu-latest
@@ -318,7 +345,6 @@ jobs:
           if-no-files-found: error
 
   package-ios-sim:
-    name: Package iOS and iPadOS Simulator release asset
     needs: setup
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: macos-latest
@@ -356,8 +382,8 @@ jobs:
   publish:
     permissions:
       contents: write
-    needs: [setup, check, tests, clippy, build]
-    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.clippy.result == 'success' && needs.build.result == 'success'
+    needs: [setup, check, tests, coverage, clippy, build]
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.coverage.result == 'success' && needs.clippy.result == 'success' && needs.build.result == 'success'
     runs-on: ubuntu-latest
     outputs:
       published: ${{ steps.publish.outputs.published }}
@@ -423,6 +449,7 @@ jobs:
         setup,
         check,
         tests,
+        coverage,
         clippy,
         build,
         publish,

@@ -416,7 +416,16 @@ fn parallel_ab_suite_verifies_real_gpu_parity_and_json() {
     let ab1: ParallelAbCaseResult = run_parallel_ab1_sparse_reactive(&mut engine, workers, 16);
     let ab3: ParallelAbCaseResult = run_parallel_ab3_massive_grid_20k(&mut engine, workers, 2);
     let ab6: ParallelAbCaseResult = run_parallel_ab6_pipelined_dirty_span(&mut engine, 16);
-    assert!(ab1.get_passed(), "ab1 failed: {ab1:?}");
+    if var_os("LLVM_PROFILE_FILE").is_none() {
+        assert!(ab1.get_passed(), "ab1 failed: {ab1:?}");
+    } else {
+        assert_eq!(ab1.get_router_selected_lane(), "CpuSerial");
+        assert_eq!(ab1.get_steady_state_allocs(), 0);
+        if engine.is_hardware_compute_ready() {
+            assert!(ab1.get_gpu_exec_ns() > 0);
+            assert!(ab1.get_draw_calls() > 0);
+        }
+    }
     assert!(ab3.get_passed(), "ab3 failed: {ab3:?}");
     assert!(ab3.get_max_error_px() <= 0.01);
     assert!(ab6.get_passed(), "ab6 failed: {ab6:?}");

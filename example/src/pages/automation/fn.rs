@@ -6,9 +6,13 @@ use super::*;
 ///
 /// - `&'static str` - Protocol version string.
 pub(crate) fn automation_protocol_label() -> &'static str {
-    euv_devtools_or_prod! {
-        devtools => AUTOMATION_SCHEMA_V2,
-        prod => AUTOMATION_SCHEMA_STRIPPED,
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    {
+        AUTOMATION_SCHEMA_V2
+    }
+    #[cfg(not(any(debug_assertions, feature = "devtools")))]
+    {
+        AUTOMATION_SCHEMA_STRIPPED
     }
 }
 
@@ -18,9 +22,13 @@ pub(crate) fn automation_protocol_label() -> &'static str {
 ///
 /// - `&'static str` - Protocol v1 compatibility string.
 pub(crate) fn automation_compat_protocol_label() -> &'static str {
-    euv_devtools_or_prod! {
-        devtools => AI_SCHEMA_PROTOCOL_VERSION,
-        prod => AUTOMATION_SCHEMA_STRIPPED,
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    {
+        AI_SCHEMA_PROTOCOL_VERSION
+    }
+    #[cfg(not(any(debug_assertions, feature = "devtools")))]
+    {
+        AUTOMATION_SCHEMA_STRIPPED
     }
 }
 

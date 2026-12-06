@@ -1375,7 +1375,10 @@ impl LayoutEngine {
             Some(FlexDirection::RowReverse | FlexDirection::ColumnReverse)
         );
         let parent_align: AlignItems = parent_layout.get_align_items();
-        let parent_height_auto: bool = parent_layout.get_height() == Length::Auto;
+        let parent_height_auto: bool = matches!(
+            parent_layout.get_height(),
+            Length::Auto | Length::FitContent
+        );
         let parent_bounded_main: bool = if is_row_dir {
             frame.get_definite_width() || parent_layout.get_max_width() != Length::Auto
         } else {
@@ -2500,8 +2503,9 @@ impl LayoutEngine {
                 AlignItems::End => (avail_item_cross - item_cross).max(0.0),
             };
             let main_resized_item: bool = rec.get_flex_grow() > 0.0 || line_shrunk;
-            let auto_cross_grow: bool =
-                main_resized_item && if is_row { height_auto } else { width_auto };
+            let auto_cross_grow: bool = main_resized_item
+                && align != AlignItems::Stretch
+                && if is_row { height_auto } else { width_auto };
             let target_w: f32 = if !is_row && align == AlignItems::Stretch && width_auto {
                 avail_item_cross.max(child_size.get_width())
             } else {

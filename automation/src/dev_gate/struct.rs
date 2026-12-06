@@ -1,7 +1,7 @@
 use super::*;
 
 /// Structured health check payload emitted off-thread by `GET /ai/health`.
-#[cfg(feature = "devtools")]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct DevBridgeHealthPayload {
@@ -28,7 +28,7 @@ pub(crate) struct DevBridgeHealthPayload {
 }
 
 /// Shared latest-frame coalescing mailbox isolating observation reads completely off the UI thread.
-#[cfg(feature = "devtools")]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Default)]
 pub(crate) struct DevBridgeObservationSlot {
@@ -43,7 +43,7 @@ pub(crate) struct DevBridgeObservationSlot {
 }
 
 /// Shared security and short-lived session capability registry evaluated off-thread by the HTTP worker.
-#[cfg(feature = "devtools")]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub(crate) struct DevBridgeSecurityState {
@@ -58,7 +58,7 @@ pub(crate) struct DevBridgeSecurityState {
 }
 
 /// Bounded UI-thread command dispatched from the resident background HTTP worker thread.
-#[cfg(feature = "devtools")]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub(crate) struct BridgeUiCommand {
@@ -69,7 +69,7 @@ pub(crate) struct BridgeUiCommand {
 }
 
 /// Non-blocking incoming HTTP client socket currently accumulating headers and body bytes on the worker thread.
-#[cfg(feature = "devtools")]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub(crate) struct PendingClientRead {
@@ -86,7 +86,7 @@ pub(crate) struct PendingClientRead {
 }
 
 /// Accepted HTTP client socket waiting asynchronously for the UI thread to finish its command.
-#[cfg(feature = "devtools")]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub(crate) struct WaitingClientReply {
@@ -99,7 +99,7 @@ pub(crate) struct WaitingClientReply {
 }
 
 /// Resident background worker state isolating TCP accept, HTTP parsing, auth enforcement, observation coalescing, and JSON serialization off the UI thread.
-#[cfg(feature = "devtools")]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub(crate) struct BridgeWorkerState {
@@ -180,7 +180,7 @@ pub struct AiObservationFrame {
 }
 
 /// Dev-only live non-blocking AI Schema v1/v2 loopback inspector bridge; compiles to a zero-sized no-op in release builds.
-#[cfg(feature = "devtools")]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(CustomDebug)]
 pub struct DevAutomationBridge {
@@ -218,6 +218,9 @@ pub struct DevAutomationBridge {
 }
 
 /// Zero-sized release stub for `DevAutomationBridge` guaranteeing zero memory or CPU overhead in release builds.
-#[cfg(any(target_arch = "wasm32", not(feature = "devtools")))]
+#[cfg(any(
+    target_arch = "wasm32",
+    not(any(debug_assertions, feature = "devtools"))
+))]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DevAutomationBridge;

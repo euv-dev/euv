@@ -298,18 +298,6 @@ impl ReflectionProbe3D {
 
 /// Evaluation and linear interpolation methods for `Sh9Probe3D`.
 impl Sh9Probe3D {
-    /// Returns an all-zero L2 Spherical Harmonics probe.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Zeroed SH9 probe.
-    #[must_use]
-    pub const fn zero() -> Self {
-        Self {
-            coefficients: [[0.0; 3]; SH9_BAND_COUNT],
-        }
-    }
-
     /// Evaluates diffuse HDR RGB irradiance along surface `normal` using L2 Spherical Harmonics reconstruction.
     ///
     /// # Arguments
@@ -390,7 +378,7 @@ impl LightProbeGrid3D {
             } else {
                 0.0
             },
-            probes: vec![Sh9Probe3D::zero(); nx * ny * nz],
+            probes: vec![Sh9Probe3D::default(); nx * ny * nz],
         }
     }
 

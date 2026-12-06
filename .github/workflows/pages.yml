@@ -16,7 +16,6 @@ concurrency:
 
 jobs:
   deploy:
-    name: Build and Deploy GitHub Pages
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment:

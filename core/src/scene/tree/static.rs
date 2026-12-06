@@ -6,6 +6,10 @@ pub(crate) static FRAME_NEEDED: AtomicBool = AtomicBool::new(false);
 /// Lock-free platform frame-wakeup callback pointer registered via `register_frame_wakeup`.
 pub(crate) static FRAME_WAKEUP_HOOK: AtomicPtr<()> = AtomicPtr::new(null_mut());
 
+/// Process-lifetime monotonic origin instant anchoring cross-platform context timeout deadlines on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) static CONTEXT_MONOTONIC_ORIGIN: OnceLock<Instant> = OnceLock::new();
+
 thread_local! {
     /// Active ambient `Context` managed automatically by `App::mount`, `with_context`, and `view!`.
     pub(crate) static ACTIVE_CONTEXT: RefCell<Option<Context>> = const { RefCell::new(None) };

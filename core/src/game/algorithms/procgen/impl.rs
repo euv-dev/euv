@@ -767,15 +767,6 @@ impl WfcDirection {
 
 /// Bitwise domain operations for 128-bit `WfcMask`.
 impl WfcMask {
-    /// Returns an empty bitmask with zero enabled tiles.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Empty bitmask.
-    pub(crate) const fn empty() -> Self {
-        Self { words: [0, 0] }
-    }
-
     /// Returns a bitmask with all tiles `0..tile_count` enabled.
     ///
     /// # Arguments
@@ -823,7 +814,7 @@ impl WfcMask {
                 words: [0, 1_u64 << (tile_idx - 64)],
             }
         } else {
-            Self::empty()
+            Self::default()
         }
     }
 
@@ -942,7 +933,7 @@ impl WfcRuleSet {
         Self {
             tile_count: clamped,
             weights: vec![1.0; clamped],
-            compat: vec![[WfcMask::empty(); 4]; clamped],
+            compat: vec![[WfcMask::default(); 4]; clamped],
         }
     }
 
@@ -1204,7 +1195,7 @@ impl WfcSolver2D {
                     continue;
                 }
                 let n_idx: usize = (ny as usize) * width + (nx as usize);
-                let mut allowed: WfcMask = WfcMask::empty();
+                let mut allowed: WfcMask = WfcMask::default();
                 let d_slot: usize = dir.index();
                 for (tile_idx, row) in compat.iter().enumerate() {
                     if cur_mask.contains(tile_idx) {

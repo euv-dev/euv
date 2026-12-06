@@ -472,6 +472,7 @@ impl EuvFullscreenButton {
                                     live_g.get_border_width(),
                                     next_surface.get_border(),
                                 ))
+                                .set_shadow(Some(live_g.get_shadow_xs()))
                                 .set_radius(CornerRadius::all(live_g.get_radius_sm()));
                             if theme_changed {
                                 let btn_sz: f32 = live_g.get_control_sm();

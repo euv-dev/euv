@@ -1,5 +1,27 @@
 use super::*;
 
+/// Returns the lazily initialized 4096-entry IEC 61966-2-1 sRGB encoding lookup table.
+///
+/// # Returns
+///
+/// - `&'static [u8; 4096]` - Exact quantized sRGB LUT mapping `[0.0, 1.0]` to `0..=255`.
+#[must_use]
+pub(crate) fn rt_srgb_lut() -> &'static [u8; 4096] {
+    RT_SRGB_LUT.get_or_init(|| {
+        let mut table: [u8; 4096] = [0; 4096];
+        for (idx, slot) in table.iter_mut().enumerate() {
+            let lin: f32 = (idx as f32) / 4095.0;
+            let encoded: f32 = if lin <= 0.003_130_8 {
+                lin * 12.92
+            } else {
+                1.055 * lin.powf(1.0 / 2.4) - 0.055
+            };
+            *slot = (encoded.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        }
+        table
+    })
+}
+
 /// Encodes a linear display channel in `[0.0, 1.0]` to an 8-bit IEC 61966-2-1 sRGB byte.
 ///
 /// # Arguments
@@ -16,12 +38,8 @@ pub fn linear_to_srgb_u8(linear: f32) -> u8 {
     } else {
         0.0
     };
-    let encoded: f32 = if clamped <= 0.003_130_8 {
-        clamped * 12.92
-    } else {
-        1.055 * clamped.powf(1.0 / 2.4) - 0.055
-    };
-    (encoded.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+    let idx: usize = (clamped * 4095.0 + 0.5) as usize;
+    rt_srgb_lut()[idx.min(4095)]
 }
 
 /// Applies exposure scaling, display tone mapping (`AgX`, `ACES`, or `Linear`), and sRGB encoding to a single HDR pixel.

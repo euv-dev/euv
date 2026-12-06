@@ -22,15 +22,15 @@ fn owned_labels(labels: &[&str]) -> Vec<String> {
 ///
 /// - `EuvChartOption` - Configured Line chart option.
 fn build_line_option() -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_LINE_CHART).subtext(SUB_LINE_CHART))
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .tooltip(EuvChartTooltip::axis(EuvChartAxisPointerType::Cross))
-        .toolbox(EuvChartToolbox::full())
+        .toolbox(EuvChartToolbox::default())
         .data_zoom(EuvChartDataZoom::inside())
-        .data_zoom(EuvChartDataZoom::slider().range(10.0, 85.0))
+        .data_zoom(EuvChartDataZoom::default().range(10.0, 85.0))
         .x_axis(EuvChartAxis::category(owned_labels(&DAYS_EIGHT)))
-        .y_axis(EuvChartAxis::value().unit_suffix("k"))
+        .y_axis(EuvChartAxis::default().unit_suffix("k"))
         .add_series(EuvChartSeries::new(
             SER_DIRECT,
             EuvChartSeriesData::Line(
@@ -102,15 +102,15 @@ fn build_bar_dataset_option() -> EuvChartOption {
         ],
         rows,
     );
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_BAR_CHART))
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .tooltip(EuvChartTooltip::axis(EuvChartAxisPointerType::Shadow))
-        .toolbox(EuvChartToolbox::full())
+        .toolbox(EuvChartToolbox::default())
         .dataset(ds)
-        .y_axis(EuvChartAxis::value().name(DIM_REVENUE).unit_suffix("k"))
+        .y_axis(EuvChartAxis::default().name(DIM_REVENUE).unit_suffix("k"))
         .y_axis(
-            EuvChartAxis::value()
+            EuvChartAxis::default()
                 .name(DIM_MARGIN)
                 .unit_suffix("%")
                 .position(EuvChartPosition::Right),
@@ -163,11 +163,11 @@ fn build_bar_dataset_option() -> EuvChartOption {
 ///
 /// - `EuvChartOption` - Configured Horizontal Bar chart option.
 fn build_horizontal_bar_option() -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_HBAR_CHART))
         .tooltip(EuvChartTooltip::item())
-        .toolbox(EuvChartToolbox::full().magic_type(false))
-        .x_axis(EuvChartAxis::value().max(100.0).unit_suffix("%"))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
+        .x_axis(EuvChartAxis::default().max(100.0).unit_suffix("%"))
         .y_axis(EuvChartAxis::category(owned_labels(&PLATFORMS_FIVE)))
         .add_series(EuvChartSeries::new(
             SER_SHARE,
@@ -185,14 +185,14 @@ fn build_horizontal_bar_option() -> EuvChartOption {
 ///
 /// - `EuvChartOption` - Configured Scatter + EffectScatter chart option.
 fn build_scatter_option() -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_SCATTER_CHART))
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .tooltip(EuvChartTooltip::item())
-        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
         .visual_map(EuvChartVisualMap::continuous(10.0, 100.0))
-        .x_axis(EuvChartAxis::value().min(0.0).max(100.0))
-        .y_axis(EuvChartAxis::value().min(0.0).max(100.0))
+        .x_axis(EuvChartAxis::default().min(0.0).max(100.0))
+        .y_axis(EuvChartAxis::default().min(0.0).max(100.0))
         .add_series(EuvChartSeries::new(
             SER_CLUSTERS,
             EuvChartSeriesData::Scatter(
@@ -233,15 +233,15 @@ fn build_scatter_option() -> EuvChartOption {
 ///
 /// - `EuvChartOption` - Configured Candlestick + MA5 chart option.
 fn build_candlestick_option() -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_CANDLE_CHART))
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .tooltip(EuvChartTooltip::axis(EuvChartAxisPointerType::Cross))
-        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
         .data_zoom(EuvChartDataZoom::inside())
-        .data_zoom(EuvChartDataZoom::slider().range(10.0, 85.0))
+        .data_zoom(EuvChartDataZoom::default().range(10.0, 85.0))
         .x_axis(EuvChartAxis::category(owned_labels(&DAYS_EIGHT)))
-        .y_axis(EuvChartAxis::value())
+        .y_axis(EuvChartAxis::default())
         .add_series(EuvChartSeries::new(
             SER_KLINE,
             EuvChartSeriesData::Candlestick(EuvChartCandlestickSeries::new(vec![
@@ -272,12 +272,12 @@ fn build_candlestick_option() -> EuvChartOption {
 ///
 /// - `EuvChartOption` - Configured Boxplot chart option.
 fn build_boxplot_option() -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_BOXPLOT_CHART))
         .tooltip(EuvChartTooltip::item())
-        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
         .x_axis(EuvChartAxis::category(owned_labels(&BACKENDS_THREE)))
-        .y_axis(EuvChartAxis::value().unit_suffix("ms"))
+        .y_axis(EuvChartAxis::default().unit_suffix("ms"))
         .add_series(EuvChartSeries::new(
             SER_LATENCY,
             EuvChartSeriesData::Boxplot(EuvChartBoxplotSeries::new(vec![
@@ -306,10 +306,10 @@ fn build_heatmap_option() -> EuvChartOption {
             cells.push(EuvChartHeatmapCell::new(x_i, y_i, item_val));
         }
     }
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_HEATMAP_CHART))
         .tooltip(EuvChartTooltip::item())
-        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
         .x_axis(EuvChartAxis::category(owned_labels(&HOURS_SIX)))
         .y_axis(EuvChartAxis::category(owned_labels(&WEEKDAYS_FOUR)))
         .visual_map(EuvChartVisualMap::continuous(0.0, 100.0))
@@ -337,10 +337,10 @@ fn build_calendar_heatmap_option() -> EuvChartOption {
         EuvChartVisualPiece::new(Some(7.0), Some(14.0), VM_ACTIVE, Color::hex(0x3B82F6)),
         EuvChartVisualPiece::new(Some(14.0), None, VM_PEAK, Color::hex(0x1D4ED8)),
     ]);
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_CALENDAR_CHART))
         .tooltip(EuvChartTooltip::item())
-        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
         .calendar(EuvChartCalendar::new(2026, 16))
         .visual_map(piece_vm)
         .add_series(EuvChartSeries::new(
@@ -358,11 +358,11 @@ fn build_calendar_heatmap_option() -> EuvChartOption {
 ///
 /// - `EuvChartOption` - Configured Pie/Rose chart option.
 fn build_pie_option() -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_PIE_CHART))
         .legend(EuvChartLegend::at(EuvChartPosition::Bottom))
         .tooltip(EuvChartTooltip::item())
-        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
         .add_series(EuvChartSeries::new(
             SER_TRAFFIC,
             EuvChartSeriesData::Pie(
@@ -386,11 +386,11 @@ fn build_pie_option() -> EuvChartOption {
 ///
 /// - `EuvChartOption` - Configured Radar chart option.
 fn build_radar_option() -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_RADAR_CHART))
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .tooltip(EuvChartTooltip::item())
-        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
         .radar(
             EuvChartRadar::new(vec![
                 EuvChartRadarIndicator::new(IND_FPS.to_string(), 0.0, 120.0),
@@ -416,10 +416,10 @@ fn build_radar_option() -> EuvChartOption {
 ///
 /// - `EuvChartOption` - Configured Gauge chart option.
 fn build_gauge_option() -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_GAUGE_CHART))
         .tooltip(EuvChartTooltip::item())
-        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
         .add_series(EuvChartSeries::new(
             SER_BUDGET,
             EuvChartSeriesData::Gauge(
@@ -436,10 +436,10 @@ fn build_gauge_option() -> EuvChartOption {
 ///
 /// - `EuvChartOption` - Configured Treemap chart option.
 fn build_treemap_option() -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_TREEMAP_CHART))
         .tooltip(EuvChartTooltip::item())
-        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
         .add_series(EuvChartSeries::new(
             SER_FOOTPRINT,
             EuvChartSeriesData::Treemap(EuvChartTreemapSeries::new(vec![
@@ -469,10 +469,10 @@ fn build_treemap_option() -> EuvChartOption {
 ///
 /// - `EuvChartOption` - Configured Sunburst chart option.
 fn build_sunburst_option() -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_SUNBURST_CHART))
         .tooltip(EuvChartTooltip::item())
-        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
         .add_series(EuvChartSeries::new(
             SER_TAXONOMY,
             EuvChartSeriesData::Sunburst(EuvChartSunburstSeries::new(vec![
@@ -501,10 +501,10 @@ fn build_sunburst_option() -> EuvChartOption {
 ///
 /// - `EuvChartOption` - Configured Sankey chart option.
 fn build_sankey_option() -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_SANKEY_CHART))
         .tooltip(EuvChartTooltip::item())
-        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
         .add_series(EuvChartSeries::new(
             SER_FLOW,
             EuvChartSeriesData::Sankey(EuvChartSankeySeries::new(
@@ -534,10 +534,10 @@ fn build_sankey_option() -> EuvChartOption {
 ///
 /// - `EuvChartOption` - Configured Funnel chart option.
 fn build_funnel_option() -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_FUNNEL_CHART))
         .tooltip(EuvChartTooltip::item())
-        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
         .add_series(EuvChartSeries::new(
             SER_CONVERSION,
             EuvChartSeriesData::Funnel(
@@ -562,10 +562,10 @@ fn build_funnel_option() -> EuvChartOption {
 ///
 /// - `EuvChartOption` - Configured Graph chart option.
 fn build_graph_option(layout: EuvChartGraphLayout) -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_GRAPH_CHART))
         .tooltip(EuvChartTooltip::item())
-        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
         .add_series(EuvChartSeries::new(
             SER_CLUSTER,
             EuvChartSeriesData::Graph(
@@ -603,10 +603,10 @@ fn build_graph_option(layout: EuvChartGraphLayout) -> EuvChartOption {
 ///
 /// - `EuvChartOption` - Configured Tree chart option.
 fn build_tree_option(layout: EuvChartTreeLayout) -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_TREE_CHART))
         .tooltip(EuvChartTooltip::item())
-        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
         .add_series(EuvChartSeries::new(
             SER_SCENE_TREE,
             EuvChartSeriesData::Tree(
@@ -640,11 +640,11 @@ fn build_tree_option(layout: EuvChartTreeLayout) -> EuvChartOption {
 ///
 /// - `EuvChartOption` - Configured GeoMap + Lines + EffectScatter chart option.
 fn build_geo_lines_option() -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_GEO_CHART))
         .tooltip(EuvChartTooltip::item())
-        .toolbox(EuvChartToolbox::full().magic_type(false))
-        .geo(EuvChartGeo::world())
+        .toolbox(EuvChartToolbox::default().magic_type(false))
+        .geo(EuvChartGeo::default())
         .visual_map(EuvChartVisualMap::continuous(0.0, 100.0))
         .add_series(EuvChartSeries::new(
             SER_USERS,
@@ -696,10 +696,10 @@ fn build_geo_lines_option() -> EuvChartOption {
 ///
 /// - `EuvChartOption` - Configured Parallel Coordinates chart option.
 fn build_parallel_option() -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_PARALLEL_CHART))
         .tooltip(EuvChartTooltip::item())
-        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
         .add_series(EuvChartSeries::new(
             SER_BENCHMARKS,
             EuvChartSeriesData::Parallel(EuvChartParallelSeries::new(
@@ -724,10 +724,10 @@ fn build_parallel_option() -> EuvChartOption {
 ///
 /// - `EuvChartOption` - Configured ThemeRiver chart option.
 fn build_themeriver_option() -> EuvChartOption {
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_RIVER_CHART))
         .tooltip(EuvChartTooltip::item())
-        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
         .add_series(EuvChartSeries::new(
             SER_STREAMS,
             EuvChartSeriesData::ThemeRiver(EuvChartThemeRiverSeries::new(vec![
@@ -774,13 +774,13 @@ fn build_pictorial_custom_option() -> EuvChartOption {
                 color: col,
             });
         };
-    EuvChartOption::new()
+    EuvChartOption::default()
         .title(EuvChartTitle::new(TITLE_PIC_CUSTOM_CHART))
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .tooltip(EuvChartTooltip::axis(EuvChartAxisPointerType::Line))
-        .toolbox(EuvChartToolbox::full().magic_type(false))
+        .toolbox(EuvChartToolbox::default().magic_type(false))
         .x_axis(EuvChartAxis::category(owned_labels(&TIERS_FOUR)))
-        .y_axis(EuvChartAxis::value().max(100.0))
+        .y_axis(EuvChartAxis::default().max(100.0))
         .add_series(EuvChartSeries::new(
             SER_CAPSULES,
             EuvChartSeriesData::PictorialBar(EuvChartPictorialBarSeries::new(
@@ -820,15 +820,15 @@ fn build_lazy_chart_shell(
         None => EuvChartTitle::new(chart_title),
     };
     let toolbox: EuvChartToolbox = if allow_magic_type {
-        EuvChartToolbox::full()
+        EuvChartToolbox::default()
     } else {
-        EuvChartToolbox::full().magic_type(false)
+        EuvChartToolbox::default().magic_type(false)
     };
-    let mut shell: EuvChartOption = EuvChartOption::new().title(title).toolbox(toolbox);
+    let mut shell: EuvChartOption = EuvChartOption::default().title(title).toolbox(toolbox);
     if has_data_zoom {
         shell = shell
             .data_zoom(EuvChartDataZoom::inside())
-            .data_zoom(EuvChartDataZoom::slider().range(10.0, 85.0));
+            .data_zoom(EuvChartDataZoom::default().range(10.0, 85.0));
     }
     shell
 }

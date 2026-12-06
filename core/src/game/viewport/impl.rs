@@ -1031,7 +1031,95 @@ impl GameEngineHost {
             viewport_nodes: Rc::new(RefCell::new(Vec::new())),
             last_gpu_composite: Rc::new(RefCell::new(None)),
             paused: Rc::new(Cell::new(false)),
+            resume_defer_policy: Rc::new(Cell::new(0)),
+            pending_resume_defer: Rc::new(Cell::new(0)),
         }
+    }
+
+    /// Configures how many simulation ticks are deferred after resuming from a frozen route so cached frames blit hitch-free.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Engine host instance.
+    /// - `u8` - Number of deferred simulation frames on resume (`DEFAULT_DEFERRED_RESUME_FRAMES` recommended for page-embedded game viewports).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated engine host.
+    #[must_use]
+    pub fn with_resume_defer_frames(self, frames: u8) -> Self {
+        self.set_resume_defer_frames(frames);
+        self
+    }
+
+    /// Updates the route-resume simulation deferral frame count on this host.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Engine host reference.
+    /// - `u8` - Number of deferred simulation frames armed upon unpausing.
+    pub fn set_resume_defer_frames(&self, frames: u8) {
+        self.get_resume_defer_policy().set(frames);
+    }
+
+    /// Returns the number of remaining deferred simulation frames armed by the latest route resume.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Engine host reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Remaining deferred simulation frames.
+    #[must_use]
+    pub fn pending_resume_defer_frames(&self) -> u8 {
+        self.get_pending_resume_defer().get()
+    }
+
+    /// Suspends simulation stepping cleanly when an owning page is frozen or backgrounded.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Engine host reference.
+    pub fn freeze(&self) {
+        self.set_paused(true);
+    }
+
+    /// Resumes a paused host cleanly by discarding stale latched input edges, resetting `FrameClock`, and arming configured resume deferral frames.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Engine host reference.
+    pub fn resume_clean(&self) {
+        if self.is_paused() {
+            if let Ok(mut input) = self.get_input().try_borrow_mut() {
+                *input = InputState::default();
+            }
+            self.set_paused(false);
+        }
+    }
+
+    /// Consumes one armed resume-deferral frame if present, resetting `FrameClock` and marking viewports dirty for a zero-hitch cached blit.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Engine host reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when this frame was deferred and simulation stepping should be skipped.
+    fn consume_resume_defer_frame(&self) -> bool {
+        let remaining: u8 = self.get_pending_resume_defer().get();
+        if remaining == 0 {
+            return false;
+        }
+        self.get_pending_resume_defer()
+            .set(remaining.saturating_sub(1));
+        if let Ok(mut clock) = self.get_clock().try_borrow_mut() {
+            let _: &mut FrameClock = clock.set_accumulator_ns(0).set_accumulator(0.0);
+        }
+        self.mark_viewports_dirty();
+        true
     }
 
     /// Returns the most recent `GpuCompositeDescriptor` submitted by `GameScene::render` during `mount_viewport` painting, if any.
@@ -1075,7 +1163,16 @@ impl GameEngineHost {
     /// - `&Self` - Engine host reference.
     /// - `bool` - `true` to pause simulation; `false` to resume.
     pub fn set_paused(&self, paused: bool) {
-        self.get_paused().set(paused);
+        let was_paused: bool = self.get_paused().replace(paused);
+        if was_paused && !paused {
+            self.get_pending_resume_defer()
+                .set(self.get_resume_defer_policy().get());
+            if let Ok(mut clock) = self.get_clock().try_borrow_mut() {
+                let _: &mut FrameClock = clock.set_accumulator_ns(0).set_accumulator(0.0);
+            }
+        } else if paused {
+            self.get_pending_resume_defer().set(0);
+        }
     }
 
     /// Returns `true` when this game engine host is currently paused.
@@ -1166,7 +1263,7 @@ impl GameEngineHost {
     ///
     /// - `u32` - Number of fixed physics steps executed.
     pub fn step_ns(&self, dt_ns: u64) -> u32 {
-        if self.is_paused() {
+        if self.is_paused() || self.consume_resume_defer_frame() {
             return 0;
         }
         let (steps, fixed_dt, dt_secs): (u32, f32, f32) = match self.get_clock().try_borrow_mut() {
@@ -1192,7 +1289,7 @@ impl GameEngineHost {
     ///
     /// - `SimPresentFrame` - Per-present step count, interpolation `alpha`, and substep clamp telemetry.
     pub fn step_decoupled_ns(&self, present_dt_ns: u64) -> SimPresentFrame {
-        if self.is_paused() {
+        if self.is_paused() || self.consume_resume_defer_frame() {
             let alpha: f32 = self
                 .get_clock()
                 .try_borrow()
@@ -1248,7 +1345,7 @@ impl GameEngineHost {
     ///
     /// - `u32` - Number of fixed physics steps executed.
     pub fn step(&self, dt_secs: f32) -> u32 {
-        if self.is_paused() {
+        if self.is_paused() || self.consume_resume_defer_frame() {
             return 0;
         }
         let (steps, fixed_dt): (u32, f32) = match self.get_clock().try_borrow_mut() {

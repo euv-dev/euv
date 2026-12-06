@@ -12,12 +12,16 @@ use super::*;
 /// - `NodeId` - Mounted `/water` showcase page handle.
 pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let host: GameEngineHost = state.get_water_host().clone();
-    let scene: GyroLiquidGameScene = state.get_or_init_water_scene();
+    let scene_cell: Rc<RefCell<Option<GyroLiquidGameScene>>> =
+        Rc::clone(state.get_water_scene_cell());
     let stats_sig: Signal<GyroLiquidStats> = state.get_water_stats();
     let fs_open_sig: Signal<bool> = state.get_water_fullscreen_open();
     let motion_sig: Signal<DeviceMotionSample> = use_device_motion();
-    scene.bind_device_motion(motion_sig);
-    let _: bool = stats_sig.set_if_changed(scene.stats());
+    state.get_water_motion_sig().set(Some(motion_sig));
+    if let Some(existing_scene) = scene_cell.borrow().as_ref() {
+        existing_scene.bind_device_motion(motion_sig);
+        let _: bool = stats_sig.set_if_changed(existing_scene.stats());
+    }
     let viewport: NodeId = host.mount_viewport(style! {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
@@ -26,13 +30,15 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     {
         let mut ctx_perm: Context = current_context();
         let perm_status_sig: Signal<String> = state.get_water_sensor_perm_status();
-        let scene_perm: GyroLiquidGameScene = scene.clone();
+        let cell_perm: Rc<RefCell<Option<GyroLiquidGameScene>>> = Rc::clone(&scene_cell);
         let requested_once: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         ctx_perm.on_pointer_down(viewport, move |_: &UiEvent| {
             if requested_once.replace(true) {
                 return;
             }
-            scene_perm.set_sensor_mode(FluidSensorMode::Auto);
+            if let Some(scene_perm) = cell_perm.borrow().as_ref() {
+                scene_perm.set_sensor_mode(FluidSensorMode::Auto);
+            }
             let granted: bool = request_web_motion_permission();
             let msg: &str = if granted {
                 WATER_PERM_WEB_GRANTED
@@ -66,7 +72,7 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let fs_portal: NodeId = mount_water_fullscreen_portal(state, viewport, tokens);
     let main_card: NodeId = mount_water_viewport_card(stats_sig, viewport_frame, tokens);
     let ctx: Context = current_context();
-    let sync_scope: Scope = create_water_sync_scope(state, &scene, motion_sig);
+    let sync_scope: Scope = create_water_sync_scope(state, &scene_cell, motion_sig);
     let page: NodeId = view! {
         EuvPage {
             title: WATER_TITLE.to_string()
@@ -85,12 +91,12 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     page
 }
 
-/// Creates the reactive effect scope syncing live `use_device_motion()`, fill ratio, viscosity preset, and buoyant body toggles directly into `GyroLiquidGameScene`.
+/// Creates the reactive effect scope syncing live `use_device_motion()`, fill ratio, viscosity preset, and buoyant body toggles directly into the lazily hydrated `GyroLiquidGameScene`.
 ///
 /// # Arguments
 ///
 /// - `&ShowcaseState` - Reactive showcase state.
-/// - `&GyroLiquidGameScene` - Shareable liquid physics scene handle.
+/// - `&Rc<RefCell<Option<GyroLiquidGameScene>>>` - Shared lazy liquid physics scene cell.
 /// - `Signal<DeviceMotionSample>` - Reactive hardware device motion signal.
 ///
 /// # Returns
@@ -98,7 +104,7 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
 /// - `Scope` - Ownership scope to attach to the `/water` page root node.
 fn create_water_sync_scope(
     state: &ShowcaseState,
-    scene: &GyroLiquidGameScene,
+    scene_cell: &Rc<RefCell<Option<GyroLiquidGameScene>>>,
     motion_sig: Signal<DeviceMotionSample>,
 ) -> Scope {
     let host: GameEngineHost = state.get_water_host().clone();
@@ -106,18 +112,20 @@ fn create_water_sync_scope(
     let visc_idx_sig: Signal<usize> = state.get_water_viscosity_idx();
     let buoyant_sig: Signal<bool> = state.get_water_buoyant_enabled();
     let stats_sig: Signal<GyroLiquidStats> = state.get_water_stats();
-    let scene_motion: GyroLiquidGameScene = scene.clone();
+    let cell_motion: Rc<RefCell<Option<GyroLiquidGameScene>>> = Rc::clone(scene_cell);
     let host_motion: GameEngineHost = host.clone();
-    let scene_fill: GyroLiquidGameScene = scene.clone();
+    let cell_fill: Rc<RefCell<Option<GyroLiquidGameScene>>> = Rc::clone(scene_cell);
     let host_fill: GameEngineHost = host.clone();
-    let scene_visc: GyroLiquidGameScene = scene.clone();
+    let cell_visc: Rc<RefCell<Option<GyroLiquidGameScene>>> = Rc::clone(scene_cell);
     let host_visc: GameEngineHost = host.clone();
-    let scene_buoy: GyroLiquidGameScene = scene.clone();
+    let cell_buoy: Rc<RefCell<Option<GyroLiquidGameScene>>> = Rc::clone(scene_cell);
     let host_buoy: GameEngineHost = host;
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let sample: DeviceMotionSample = motion_sig.get();
-            if sample.get_sensor_active() {
+            if sample.get_sensor_active()
+                && let Some(scene_motion) = cell_motion.borrow().as_ref()
+            {
                 scene_motion.set_sensor_mode(FluidSensorMode::Auto);
                 scene_motion.set_device_motion(None);
                 if host_motion.is_paused() {
@@ -131,7 +139,9 @@ fn create_water_sync_scope(
                 .get()
                 .clamp(WATER_FILL_MIN_PCT, WATER_FILL_MAX_PCT);
             let target_ratio: f32 = (pct / 100.0).clamp(FLUID_MIN_FILL_RATIO, FLUID_MAX_FILL_RATIO);
-            if (scene_fill.stats().get_fill_ratio() - target_ratio).abs() > 0.005 {
+            if let Some(scene_fill) = cell_fill.borrow().as_ref()
+                && (scene_fill.stats().get_fill_ratio() - target_ratio).abs() > 0.005
+            {
                 scene_fill.set_fill_ratio(target_ratio);
                 let _: u32 = host_fill.step(WATER_STEP_DT);
                 let _: bool = stats_sig.set_if_changed(scene_fill.stats());
@@ -145,20 +155,24 @@ fn create_water_sync_scope(
                 2 => (WATER_VISC_SCALE_HONEY, WATER_TENSION_HONEY),
                 _ => (WATER_VISC_SCALE_WATER, WATER_TENSION_WATER),
             };
-            scene_visc.set_viscosity(visc);
-            scene_visc.set_surface_tension(tension);
-            if prev_visc_idx.replace(idx) != idx {
-                let _: u32 = host_visc.step(WATER_STEP_DT);
-                let _: bool = stats_sig.set_if_changed(scene_visc.stats());
+            if let Some(scene_visc) = cell_visc.borrow().as_ref() {
+                scene_visc.set_viscosity(visc);
+                scene_visc.set_surface_tension(tension);
+                if prev_visc_idx.replace(idx) != idx {
+                    let _: u32 = host_visc.step(WATER_STEP_DT);
+                    let _: bool = stats_sig.set_if_changed(scene_visc.stats());
+                }
             }
         });
         Effect::new(move || {
             let enabled: bool = buoyant_sig.get();
-            let cur_enabled: bool = scene_buoy.stats().get_buoyant_body_count() > 0;
-            if cur_enabled != enabled {
-                scene_buoy.set_buoyant_bodies_enabled(enabled);
-                let _: u32 = host_buoy.step(WATER_STEP_DT);
-                let _: bool = stats_sig.set_if_changed(scene_buoy.stats());
+            if let Some(scene_buoy) = cell_buoy.borrow().as_ref() {
+                let cur_enabled: bool = scene_buoy.stats().get_buoyant_body_count() > 0;
+                if cur_enabled != enabled {
+                    scene_buoy.set_buoyant_bodies_enabled(enabled);
+                    let _: u32 = host_buoy.step(WATER_STEP_DT);
+                    let _: bool = stats_sig.set_if_changed(scene_buoy.stats());
+                }
             }
         })
     });
@@ -276,10 +290,11 @@ fn mount_water_fullscreen_portal(
         )
     };
     let hud_chip_style = move || -> Style {
-        let dark_tok: ThemeTokens =
-            ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
-        let dark_p: ThemePalette = dark_tok.get_palette();
-        let dark_g: ThemeGeometry = dark_tok.get_geometry();
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_palette: ThemePalette = live_tok.get_palette();
+        let live_geometry: ThemeGeometry = live_tok.get_geometry();
+        let chip_surface: SurfaceColors =
+            resolve_toolbar_action_surface(live_palette, false, false);
         let fs_lay: FullscreenSafeLayout =
             resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
         let hp: Edges = fs_lay.get_header_padding();
@@ -287,21 +302,24 @@ fn mount_water_fullscreen_portal(
             Position::Absolute
             Inset(Some(hp.get_top()), None, None, Some(hp.get_left()))
             FlexDirection::Row
-            Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
-            Radius(WATER_FS_PILL_RADIUS)
-            Background(dark_p.get_card().with_alpha(232))
-            Border::new(dark_g.get_border_width(), dark_p.get_border())
+            Height(Length::Px(live_geometry.get_control_sm()))
+            Padding(Edges::symmetric(0.0, SPACE_MD))
+            Radius(live_geometry.get_radius_sm())
+            Background(chip_surface.get_bg())
+            Border::new(live_geometry.get_border_width(), chip_surface.get_border())
+            live_geometry.get_shadow_xs()
             AlignItems::Center
             PointerEvents::None
         }
     };
     let hud_chip_text_style = move || -> Style {
-        let dark_tok: ThemeTokens =
-            ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
+        let live_palette: ThemePalette = use_live_tokens(tokens).get_palette();
+        let chip_surface: SurfaceColors =
+            resolve_toolbar_action_surface(live_palette, false, false);
         style! {
             FontSize(12.5)
             FontWeight::SemiBold
-            TextColor(dark_tok.get_palette().get_foreground())
+            TextColor(chip_surface.get_fg())
             TextOverflow::Clip
         }
     };
@@ -365,6 +383,7 @@ fn mount_water_fullscreen_portal(
         }
     });
     let handle: SceneHandle = ctx.get_scene().clone();
+    let ctx_portal: Context = ctx.clone();
     let prev_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
@@ -378,54 +397,54 @@ fn mount_water_fullscreen_portal(
             EuvOverlayStack::bind_signal(open, WATER_FS_OVERLAY_NAME, Z_INDEX_FULLSCREEN);
         Effect::new(move || {
             let is_open: bool = open.get();
-            if is_open != prev_fs.replace(is_open) {
-                if is_open {
-                    if !fs_acquired.replace(true) {
-                        enter_fullscreen();
-                    }
-                } else if fs_acquired.replace(false) {
+            if is_open == prev_fs.replace(is_open) {
+                return;
+            }
+            if is_open {
+                if !fs_acquired.replace(true) {
+                    enter_fullscreen();
+                }
+                handle.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.cancel_subtree_transitions(portal);
+                        if let Some(item_count) = tree.get_node_mut(inline_viewport) {
+                            let mut computed_style: Style = item_count.get_style();
+                            computed_style.get_mut_layout().set_display(Display::None);
+                            item_count.set_style(computed_style);
+                            tree.mark_dirty(inline_viewport, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                        if let Some(node_entry) = tree.get_node_mut(portal) {
+                            let mut element_style: Style = node_entry.get_style();
+                            element_style.get_mut_layout().set_display(Display::Flex);
+                            element_style
+                                .get_mut_paint()
+                                .set_pointer_events(PointerEvents::Auto);
+                            node_entry.set_style(element_style);
+                        }
+                        animate_fullscreen_portal_enter(tree, portal);
+                        let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        tree.mark_dirty(portal, dirty_layout | DIRTY_PAINT);
+                        notify_frame_needed();
+                    },
+                    (),
+                );
+            } else {
+                if fs_acquired.replace(false) {
                     exit_fullscreen();
                 }
+                handle.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(item_count) = tree.get_node_mut(inline_viewport) {
+                            let mut computed_style: Style = item_count.get_style();
+                            computed_style.get_mut_layout().set_display(Display::Flex);
+                            item_count.set_style(computed_style);
+                            tree.mark_dirty(inline_viewport, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+                animate_fullscreen_portal_exit(&ctx_portal, portal, false);
             }
-            handle.with_write(
-                |tree: &mut SceneTree| {
-                    tree.cancel_subtree_transitions(portal);
-                    if !is_open {
-                        tree.clear_subtree_hover(portal);
-                    }
-                    if let Some(item_count) = tree.get_node_mut(inline_viewport) {
-                        let mut computed_style: Style = item_count.get_style();
-                        computed_style.get_mut_layout().set_display(if is_open {
-                            Display::None
-                        } else {
-                            Display::Flex
-                        });
-                        item_count.set_style(computed_style);
-                        tree.mark_dirty(inline_viewport, DIRTY_LAYOUT | DIRTY_PAINT);
-                    }
-                    if let Some(node_entry) = tree.get_node_mut(portal) {
-                        let mut element_style: Style = node_entry.get_style();
-                        element_style.get_mut_layout().set_display(if is_open {
-                            Display::Flex
-                        } else {
-                            Display::None
-                        });
-                        element_style
-                            .get_mut_paint()
-                            .set_pointer_events(if is_open {
-                                PointerEvents::Auto
-                            } else {
-                                PointerEvents::None
-                            })
-                            .set_opacity(1.0)
-                            .set_transform(Transform2D::default());
-                        node_entry.set_style(element_style);
-                    }
-                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                    tree.mark_dirty(portal, dirty_l | DIRTY_PAINT);
-                },
-                (),
-            );
         })
     });
     ctx.get_scene().with_write(

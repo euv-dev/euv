@@ -1522,10 +1522,28 @@ impl VehicleMeshBuilder {
                 ],
                 &[(rim_r * 0.25, rim_r * 0.25), (rim_r * 0.18, rim_r * 0.18)],
                 Vec3::new(0.0, 1.0, 0.0),
-                6,
+                10,
                 accent_slot,
                 true,
             );
+            let lug_ring_rad: f32 = rim_r * 0.34;
+            for lug_idx in 0..5usize {
+                let lug_angle: f32 = (lug_idx as f32) * TAU / 5.0;
+                let (sin_lug, cos_lug): (f32, f32) = lug_angle.sin_cos();
+                let lug_elev: f32 = lug_ring_rad * cos_lug;
+                let lug_depth: f32 = lug_ring_rad * sin_lug;
+                self.push_curved_tube(
+                    &[
+                        Vec3::new(hub_x - outer_sign * 0.008, lug_elev, lug_depth),
+                        Vec3::new(hub_x + outer_sign * 0.018, lug_elev, lug_depth),
+                    ],
+                    &[(0.013, 0.013), (0.011, 0.011)],
+                    Vec3::new(0.0, 1.0, 0.0),
+                    6,
+                    rotor_slot,
+                    true,
+                );
+            }
             let marker_r: f32 = rim_r * 0.83;
             let marker_spine: [Vec3; 2] = [
                 Vec3::new(spoke_outer_x, marker_r * 0.96, -marker_r * 0.26),
@@ -1736,7 +1754,7 @@ impl VehicleMeshBuilder {
                 &stalk_spine,
                 &stalk_radii,
                 Vec3::new(0.0, 1.0, 0.0),
-                5,
+                7,
                 stalk_slot,
                 true,
             );
@@ -1745,11 +1763,157 @@ impl VehicleMeshBuilder {
                 Vec3::new(side * (mx + 0.15), my + 0.078, mz + 0.045),
                 Vec3::new(side * (mx + 0.21), my + 0.072, mz + 0.085),
             ];
-            let cap_radii: [(f32, f32); 3] = [(0.024, 0.024), (0.042, 0.034), (0.018, 0.018)];
+            let cap_radii: [(f32, f32); 3] = [(0.026, 0.026), (0.045, 0.036), (0.020, 0.020)];
             self.push_curved_tube(
                 &cap_spine,
                 &cap_radii,
                 Vec3::new(0.0, 1.0, 0.0),
+                8,
+                body_slot,
+                true,
+            );
+            let glass_spine: [Vec3; 2] = [
+                Vec3::new(side * (mx + 0.10), my + 0.072, mz + 0.072),
+                Vec3::new(side * (mx + 0.19), my + 0.075, mz + 0.086),
+            ];
+            self.push_curved_tube(
+                &glass_spine,
+                &[(0.010, 0.024), (0.010, 0.020)],
+                Vec3::new(0.0, 1.0, 0.0),
+                6,
+                VEHICLE_SLOT_GLASS,
+                true,
+            );
+        }
+    }
+
+    /// Appends realistic automotive exterior realism details (framed A/B window pillars, twin windshield wipers, flush side door handles, rear license plate recess & plate, and optional roof shark-fin antenna).
+    ///
+    /// # Arguments
+    ///
+    /// - `(f32, f32, f32)` - Windshield cowl `(half_w, cowl_y, cowl_z)`.
+    /// - `(f32, f32, f32)` - Roof peak `(roof_half_w, roof_y, roof_z)`.
+    /// - `(f32, f32, f32)` - Door handle & side trim `(side_x, handle_y, handle_z)`.
+    /// - `(f32, f32)` - Rear license plate `(plate_y, plate_z)`.
+    /// - `(u16, u16, u16, bool)` - `(trim_slot, chrome_slot, body_slot, with_shark_fin)`.
+    pub(crate) fn push_exterior_detail_package(
+        &mut self,
+        cowl: (f32, f32, f32),
+        roof: (f32, f32, f32),
+        handle: (f32, f32, f32),
+        rear_plate: (f32, f32),
+        style: (u16, u16, u16, bool),
+    ) {
+        let (cowl_hw, cowl_elev, cowl_depth): (f32, f32, f32) = cowl;
+        let (roof_hw, roof_elev, roof_depth): (f32, f32, f32) = roof;
+        let (handle_side, handle_elev, handle_depth): (f32, f32, f32) = handle;
+        let (plate_elev, plate_depth): (f32, f32) = rear_plate;
+        let (trim_slot, chrome_slot, body_slot, with_shark_fin): (u16, u16, u16, bool) = style;
+        for side in [-1.0_f32, 1.0_f32] {
+            let front_pillar: [Vec3; 3] = [
+                Vec3::new(side * cowl_hw, cowl_elev, cowl_depth),
+                Vec3::new(
+                    side * ((cowl_hw + roof_hw) * 0.5),
+                    (cowl_elev + roof_elev) * 0.5 + 0.02,
+                    (cowl_depth + roof_depth) * 0.5,
+                ),
+                Vec3::new(side * roof_hw, roof_elev - 0.015, roof_depth),
+            ];
+            self.push_curved_tube(
+                &front_pillar,
+                &[(0.024, 0.022), (0.022, 0.020), (0.022, 0.020)],
+                Vec3::new(side, 0.0, 0.0),
+                6,
+                trim_slot,
+                true,
+            );
+            let center_pillar_depth: f32 = roof_depth + 0.52;
+            let center_pillar: [Vec3; 2] = [
+                Vec3::new(
+                    side * (cowl_hw + 0.02),
+                    cowl_elev + 0.03,
+                    center_pillar_depth,
+                ),
+                Vec3::new(
+                    side * (roof_hw + 0.01),
+                    roof_elev - 0.02,
+                    center_pillar_depth + 0.04,
+                ),
+            ];
+            self.push_curved_tube(
+                &center_pillar,
+                &[(0.024, 0.028), (0.022, 0.024)],
+                Vec3::new(side, 0.0, 0.0),
+                6,
+                trim_slot,
+                true,
+            );
+            let handle_spine: [Vec3; 3] = [
+                Vec3::new(side * handle_side, handle_elev, handle_depth - 0.085),
+                Vec3::new(
+                    side * (handle_side + 0.018),
+                    handle_elev + 0.005,
+                    handle_depth,
+                ),
+                Vec3::new(side * handle_side, handle_elev, handle_depth + 0.085),
+            ];
+            self.push_curved_tube(
+                &handle_spine,
+                &[(0.011, 0.015), (0.014, 0.018), (0.011, 0.015)],
+                Vec3::new(0.0, 1.0, 0.0),
+                6,
+                chrome_slot,
+                true,
+            );
+        }
+        for &(wiper_start, wiper_end) in [(-0.48_f32, -0.04_f32), (0.04_f32, 0.48_f32)].iter() {
+            let wiper_spine: [Vec3; 2] = [
+                Vec3::new(wiper_start, cowl_elev + 0.018, cowl_depth + 0.03),
+                Vec3::new(wiper_end, cowl_elev + 0.045, cowl_depth + 0.06),
+            ];
+            self.push_curved_tube(
+                &wiper_spine,
+                &[(0.010, 0.011), (0.008, 0.009)],
+                Vec3::new(0.0, 1.0, 0.0),
+                5,
+                trim_slot,
+                true,
+            );
+        }
+        let plate_bezel: [Vec3; 2] = [
+            Vec3::new(-0.26, plate_elev, plate_depth),
+            Vec3::new(0.26, plate_elev, plate_depth),
+        ];
+        self.push_curved_tube(
+            &plate_bezel,
+            &[(0.018, 0.072), (0.018, 0.072)],
+            Vec3::new(0.0, 1.0, 0.0),
+            6,
+            trim_slot,
+            true,
+        );
+        let plate_face: [Vec3; 2] = [
+            Vec3::new(-0.23, plate_elev, plate_depth + 0.012),
+            Vec3::new(0.23, plate_elev, plate_depth + 0.012),
+        ];
+        self.push_curved_tube(
+            &plate_face,
+            &[(0.010, 0.056), (0.010, 0.056)],
+            Vec3::new(0.0, 1.0, 0.0),
+            6,
+            chrome_slot,
+            true,
+        );
+        if with_shark_fin {
+            let fin_spine: [Vec3; 3] = [
+                Vec3::new(0.0, roof_elev + 0.01, roof_depth + 0.92),
+                Vec3::new(0.0, roof_elev + 0.055, roof_depth + 1.02),
+                Vec3::new(0.0, roof_elev + 0.075, roof_depth + 1.12),
+            ];
+            self.push_curved_tube(
+                &fin_spine,
+                &[(0.014, 0.022), (0.012, 0.028), (0.006, 0.016)],
+                Vec3::new(1.0, 0.0, 0.0),
                 6,
                 body_slot,
                 true,

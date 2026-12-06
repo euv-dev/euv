@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `&str` - Semantic version written to `CFBundleShortVersionString`.
 /// - `&str` - Monotonic build number written to `CFBundleVersion`.
-/// - `&str` - Application `CFBundleIdentifier` (for example `vip.ltpp.euv.showcase`).
+/// - `&str` - Application `CFBundleIdentifier` (for example `dev.euv.showcase`).
 ///
 /// # Returns
 ///
@@ -870,7 +870,7 @@ fn is_sim_uuid(candidate: &str) -> bool {
     for (idx, byte_val) in candidate.bytes().enumerate() {
         let expect_dash: bool = idx == 8 || idx == 13 || idx == 18 || idx == 23;
         if expect_dash {
-            if byte_val != b'-' {
+            if byte_val != APPLE_UUID_BYTE_DASH {
                 return false;
             }
         } else if !byte_val.is_ascii_hexdigit() {

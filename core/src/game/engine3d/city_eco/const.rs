@@ -15,9 +15,21 @@ pub const RIVER_MEANDER_FREQ_A: f32 = 0.022;
 /// Secondary longitudinal meander frequency in radians per meter along Z.
 pub const RIVER_MEANDER_FREQ_B: f32 = 0.048;
 /// Half-width in meters of the flowing river water surface.
-pub const RIVER_WATER_HALF_WIDTH_M: f32 = 6.8;
+pub const RIVER_WATER_HALF_WIDTH_M: f32 = 8.6;
 /// Half-width in meters including stone embankments and shoreline banks kept clear of buildings.
-pub const RIVER_BANK_CLEAR_HALF_WIDTH_M: f32 = 10.6;
+pub const RIVER_BANK_CLEAR_HALF_WIDTH_M: f32 = 11.4;
+/// World-space Y elevation in meters of the translucent 3D river water surface (matches `CITY_OCEAN_SURFACE_Y`).
+pub const RIVER_WATER_SURFACE_ELEV: f32 = -0.34;
+/// Deepest world-space Y elevation in meters of the carved 3D riverbed center channel (`1.86m` water depth below `-0.34m`).
+pub const RIVER_BED_MAX_DEPTH_ELEV: f32 = -2.20;
+/// Half-width in meters of the flat deepest riverbed floor before the sloped drivable banks rise.
+pub const RIVER_BED_FLAT_HALF_WIDTH_METERS: f32 = 3.2;
+/// Half-width in meters where the sloped carved riverbanks finish merging back into flat `y = 0.0` ground.
+pub const RIVER_BANK_TOP_HALF_WIDTH_METERS: f32 = 10.6;
+/// Hydrodynamic water drag factor (`1/s`) applied proportionally to submergence depth while wading through the river.
+pub const VEHICLE_WATER_DRAG_RATE: f32 = 0.72;
+/// Steady top forward wading speed in meters per second in deep river water (retaining full low-gear bank climb torque).
+pub const VEHICLE_WATER_TOP_SPEED_MPS: f32 = 18.0;
 /// Longitudinal Z center coordinates in meters for the three drivable arched road bridges spanning the winding river.
 pub const RIVER_ROAD_BRIDGE_Z: [f32; 3] = [-118.0, 0.0, 118.0];
 /// Longitudinal Z coordinate in meters for the arched pedestrian footbridge spanning the winding river.
@@ -59,12 +71,14 @@ pub(crate) const ECO_MESH_BUS_SHELTER: &str = "eco_mesh_bus_shelter";
 pub(crate) const ECO_MESH_PROMENADE_LAMP: &str = "eco_mesh_promenade_lamp";
 /// Mesh name for sculpted arched river bridge stone parapet and steel arch rib.
 pub(crate) const ECO_MESH_BRIDGE_PARAPET: &str = "eco_mesh_bridge_parapet";
+/// Mesh name for drivable 3D road bridge deck slab and arched underside stone vault spanning the carved river.
+pub(crate) const ECO_MESH_BRIDGE_DECK: &str = "eco_mesh_bridge_deck";
 /// Mesh name for elevated arched pedestrian footbridge spanning the river.
 pub(crate) const ECO_MESH_FOOTBRIDGE: &str = "eco_mesh_footbridge";
 /// Mesh name for stepped mossy stone riverbank embankment segments.
 pub(crate) const ECO_MESH_RIVER_EMBANKMENT: &str = "eco_mesh_river_embankment";
-/// Mesh name for animated shimmering river water accent ribbon strips.
-pub(crate) const ECO_MESH_RIVER_RIBBON: &str = "eco_mesh_river_ribbon";
+/// Mesh name prefix for contoured meandering river water surface strip segments.
+pub(crate) const ECO_MESH_RIVER_STRIP_PREFIX: &str = "eco_mesh_river_strip";
 /// Mesh name for mid-rise brick residential blocks with balconies and rooftop HVAC.
 pub(crate) const ECO_MESH_MIDRISE_BRICK: &str = "eco_mesh_midrise_brick";
 /// Mesh name for terraced limestone commercial blocks with cornices and helipad detailing.
@@ -130,8 +144,12 @@ pub(crate) const ECO_PREFIX_HYDRANT: &str = "eco_fire_hydrant";
 pub(crate) const ECO_PREFIX_BUS_SHELTER: &str = "eco_bus_shelter";
 /// Scene object name prefix for multi-arm promenade streetlamps.
 pub(crate) const ECO_PREFIX_PROMENADE_LAMP: &str = "eco_promenade_lamp";
+/// Scene object name prefix for avenue streetlamp poles.
+pub(crate) const ECO_PREFIX_LAMP_POLE: &str = "lamp_pole_";
 /// Scene object name prefix for arched river bridge parapets.
 pub(crate) const ECO_PREFIX_BRIDGE: &str = "eco_river_bridge";
+/// Scene object name prefix for drivable road bridge deck slabs spanning the carved river.
+pub(crate) const ECO_PREFIX_BRIDGE_DECK: &str = "eco_bridge_deck";
 /// Scene object name prefix for river stone embankments.
 pub(crate) const ECO_PREFIX_EMBANKMENT: &str = "eco_river_embankment";
 /// Scene object name prefix for shimmering river water surface ribbons.

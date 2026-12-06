@@ -173,7 +173,7 @@ pub trait PlatformBackend: WindowController {
         _id: WindowId,
         _submission: &GpuFrameSubmission,
     ) -> Result<GpuPresentReceipt, PlatformError> {
-        Ok(GpuPresentReceipt::unsupported())
+        Ok(GpuPresentReceipt::default())
     }
 
     /// Reads the current system clipboard text if available.

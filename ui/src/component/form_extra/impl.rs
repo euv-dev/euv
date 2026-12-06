@@ -120,7 +120,8 @@ impl EuvTextarea {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
-        let tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = tok.get_palette();
         let geometry: ThemeGeometry = tok.get_geometry();
         let card_surface: SurfaceColors = theme_palette.surface(SurfaceRole::Card);
@@ -138,13 +139,14 @@ impl EuvTextarea {
         let input_st: Style = style! {
             Width(Length::Percent(100.0))
             Height(Length::Px(96.0))
-            Padding(Edges::all(SPACE_SM))
+            Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
             Background(card_surface.get_bg())
             Border::new(geometry.get_border_width(), card_surface.get_border())
             Radius(geometry.get_radius_md())
             Overflow::Hidden
             TextColor(card_surface.get_fg())
             FontSize(geometry.get_font_body())
+            LineHeight(1.45)
         }
         .with_overrides(self.get_style());
         let node: NodeId = view! {
@@ -161,9 +163,12 @@ impl EuvTextarea {
             }
         };
         let handle: SceneHandle = ctx.get_scene().clone();
+        let prev_key: Cell<ThemeKey> = Cell::new(tok.key());
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let next_val: String = sig.get();
+                let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                let theme_changed: bool = prev_key.replace(live_tok.key()) != live_tok.key();
                 handle.with_write(
                     |tree: &mut SceneTree| {
                         let mut changed: bool = false;
@@ -175,6 +180,22 @@ impl EuvTextarea {
                                 let _: &mut InputNodeState =
                                     input_state.set_value(next_val.clone());
                                 let _: &mut InputNodeState = input_state.set_caret(len);
+                                changed = true;
+                            }
+                            if theme_changed {
+                                let live_palette: ThemePalette = live_tok.get_palette();
+                                let live_geo: ThemeGeometry = live_tok.get_geometry();
+                                let surf: SurfaceColors = live_palette.surface(SurfaceRole::Card);
+                                let computed_style: &mut Style = item_count.get_mut_style();
+                                let _: &mut TextStyle =
+                                    computed_style.get_mut_text().set_color(surf.get_fg());
+                                let _: &mut PaintStyle = computed_style
+                                    .get_mut_paint()
+                                    .set_background(Some(surf.get_bg()))
+                                    .set_border(Border::new(
+                                        live_geo.get_border_width(),
+                                        surf.get_border(),
+                                    ));
                                 changed = true;
                             }
                             if let Some(a11y) = item_count.get_mut_a11y().as_mut() {
@@ -196,6 +217,7 @@ impl EuvTextarea {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
+                mark_theme_owned(tree, &[node]);
                 tree.attach_scope(node, scope);
             },
             (),

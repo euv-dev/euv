@@ -16,7 +16,8 @@ fn chrome_policy_iphone_duo_folded_right_rail_is_frameless_persistent_and_below_
     assert!(layout.get_top_bar_allow_auto_hide());
     assert!(layout.get_dock_left() >= 382.0);
     assert!(layout.get_dock_left() + layout.get_dock_width() <= 466.0);
-    let dock_top: f32 = layout.get_dock_top().expect("vertical rail sets dock_top");
+    let dock_top_opt: Option<f32> = layout.get_dock_top();
+    let dock_top: f32 = dock_top_opt.expect("vertical rail sets dock_top");
     let dock_center_x: f32 = layout.get_dock_left() + layout.get_dock_width() * 0.5;
     assert!((dock_center_x - 418.0).abs() <= 1.0);
     assert!(dock_top >= CHROME_SIDE_RAIL_SIGNAL_CLEARANCE_PORTRAIT);
@@ -62,7 +63,8 @@ fn chrome_policy_iphone_duo_left_safe_area_docks_rail_on_left_and_fallback_place
     assert!(left_land.get_dock_left() + left_land.get_dock_width() <= 84.0);
     let left_center_x: f32 = left_land.get_dock_left() + left_land.get_dock_width() * 0.5;
     assert!((left_center_x - 48.0).abs() <= 1.0);
-    let left_top: f32 = left_land.get_dock_top().expect("left rail sets dock_top");
+    let left_top_opt: Option<f32> = left_land.get_dock_top();
+    let left_top: f32 = left_top_opt.expect("left rail sets dock_top");
     assert!(
         left_top >= CHROME_SIDE_RAIL_CAMERA_CLEARANCE,
         "folded landscape left rail must clear top-left camera hole, got {left_top}"
@@ -159,13 +161,15 @@ fn chrome_policy_unfolded_landscape_and_split_screen_postures() {
         "unfolded landscape top-bar must clear top corner curve, got {}",
         unfolded_land.get_mobile_header_padding().get_top()
     );
-    let land_top: f32 = unfolded_land.get_dock_top().expect("dock_top set");
+    let land_top_opt: Option<f32> = unfolded_land.get_dock_top();
+    let land_top: f32 = land_top_opt.expect("dock_top set");
     assert!(land_top >= CHROME_SIDE_RAIL_SIGNAL_CLEARANCE_PORTRAIT);
     let folded_land: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
         &ShellViewportMetrics::new(678.0, 466.0, side_safe, true, false, false, false),
     );
     assert_eq!(folded_land.get_posture(), ChromePosture::SideSafeRailRight);
-    let fl_top: f32 = folded_land.get_dock_top().expect("dock_top set");
+    let folded_top_opt: Option<f32> = folded_land.get_dock_top();
+    let fl_top: f32 = folded_top_opt.expect("dock_top set");
     assert!(fl_top >= CHROME_SIDE_RAIL_EDGE_INSET);
     assert!(
         fl_top + folded_land.get_dock_height() <= 466.0 - CHROME_SIDE_RAIL_CAMERA_CLEARANCE + 0.5,

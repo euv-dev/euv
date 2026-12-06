@@ -321,11 +321,14 @@ static inline float euv_scene_noise(float2 p) {
     float2 f = p - fl;
     float2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     int2 i = int2(fl);
-    float a = euv_hash_i2(i);
-    float b = euv_hash_i2(i + int2(1, 0));
-    float c = euv_hash_i2(i + int2(0, 1));
-    float d = euv_hash_i2(i + int2(1, 1));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+    uint4 ux = uint4(as_type<uint>(i.x), as_type<uint>(i.x + 1), as_type<uint>(i.x), as_type<uint>(i.x + 1));
+    uint4 uy = uint4(as_type<uint>(i.y), as_type<uint>(i.y), as_type<uint>(i.y + 1), as_type<uint>(i.y + 1));
+    uint4 n = ux * 374761393u + uy * 668265263u;
+    n = (n ^ (n >> 13u)) * 1274126177u;
+    n ^= n >> 16u;
+    float4 h = float4(n & 0x00FFFFFFu) * (1.0 / 16777215.0);
+    float2 m = mix(h.xz, h.yw, u.x);
+    return mix(m.x, m.y, u.y);
 }
 static inline float euv_cloud_fbm(float2 p, int octs) {
     float val = 0.0;
@@ -858,7 +861,7 @@ fragment float4 euv_scene_boat_frag(GpuBoatOut in [[stage_in]]) {
 vertex GpuOceanOut euv_scene_3d_sky_vert(uint vid [[vertex_id]]) {
     float2 p = float2((vid == 1) ? 3.0 : -1.0, (vid == 2) ? 3.0 : -1.0);
     GpuOceanOut out;
-    out.pos = float4(p, 0.9999, 1.0);
+    out.pos = float4(p, 1.0, 1.0);
     out.uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
     return out;
 }
@@ -1008,32 +1011,57 @@ fragment float4 euv_scene_3d_sky_frag(
     float sun_disk = smoothstep(0.99925, 0.99975, sdot);
     float above_hor = smoothstep(-0.02, 0.03, world_ray.y);
     col += u.sun_color_ambient.rgb * (sp8 * 0.36 * horiz_band + sun_aureole * 0.42 + (sun_corona * 0.95 + sun_disk * 3.4) * above_hor);
-    if (ry > 0.012) {
-        float2 dome_uv = world_ray.xz / (ry + 0.14);
+    if (ry > 0.010) {
+        float2 dome_uv = world_ray.xz / (ry + 0.13);
         float drift_t = u.sky_horizon_tod.w;
-        float2 cloud_p = dome_uv * 0.72 + float2(drift_t * 0.018, -drift_t * 0.009);
-        float warp = euv_scene_noise(cloud_p * 0.85 + float2(2.3, -1.9)) - 0.5;
-        float2 wp = cloud_p + float2(warp * 0.58, warp * 0.44);
-        float fbm_base = euv_scene_noise(wp * 1.15) * 0.54
-            + euv_scene_noise(wp * 2.45 + float2(5.1, -3.4)) * 0.30
-            + euv_scene_noise(wp * 5.20 - float2(2.7, 6.3)) * 0.16;
-        float2 sun_off = sun_dir.xz * 0.18;
-        float fbm_sun = euv_scene_noise((wp + sun_off) * 1.15) * 0.56
-            + euv_scene_noise((wp + sun_off) * 2.45 + float2(5.1, -3.4)) * 0.30
-            + euv_scene_noise((wp + sun_off) * 5.20 - float2(2.7, 6.3)) * 0.14;
-        float hor_fade = smoothstep(0.015, 0.15, ry) * (1.0 - smoothstep(0.68, 0.96, ry));
-        float cum_cov = smoothstep(0.47, 0.75, fbm_base) * hor_fade;
+        float2 cloud_p = dome_uv * 0.58 + float2(drift_t * 0.015, -drift_t * 0.008);
+        float w1 = euv_scene_noise(cloud_p * 0.72 + float2(2.3, -1.9)) - 0.5;
+        float w2 = euv_scene_noise(cloud_p * 0.72 + float2(-4.1, 3.6)) - 0.5;
+        float2 wp = cloud_p + float2(w1 * 0.68, w2 * 0.58);
+        float n1 = euv_scene_noise(wp * 1.05);
+        float n2 = euv_scene_noise(wp * 2.25 + float2(5.1, -3.4));
+        float n3 = euv_scene_noise(wp * 4.70 - float2(2.7, 6.3));
+        float n4 = euv_scene_noise(wp * 9.60 + float2(7.4, 2.8));
+        float n5 = euv_scene_noise(wp * 19.2 - float2(3.9, 8.1));
+        float fbm_base = n1 * 0.45 + n2 * 0.26 + n3 * 0.15 + n4 * 0.09 + n5 * 0.05;
+        float billow = (1.0 - abs(n2 * 2.0 - 1.0)) * 0.55 + (1.0 - abs(n3 * 2.0 - 1.0)) * 0.30 + (1.0 - abs(n4 * 2.0 - 1.0)) * 0.15;
+        float cloud_shape = fbm_base * 0.76 + billow * 0.24;
+        float hor_fade = smoothstep(0.012, 0.16, ry) * (1.0 - smoothstep(0.74, 0.98, ry));
+        float density = smoothstep(0.46, 0.78, cloud_shape);
+        float wispy_edge = smoothstep(0.38, 0.66, cloud_shape - (1.0 - n4) * 0.12);
+        float cum_cov = (density * 0.78 + wispy_edge * 0.22) * hor_fade;
         float sun_luma = clamp(dot(u.sun_color_ambient.rgb, float3(0.30, 0.55, 0.15)), 0.18, 1.45);
-        float lit_grad = clamp((fbm_base - fbm_sun) * 3.4 + 0.48 + sp4 * 0.42, 0.0, 1.0);
-        float3 cloud_shadow = mix(u.sky_zenith_aspect.rgb * 0.52 + u.sky_horizon_tod.rgb * 0.40, float3(0.38, 0.46, 0.60) * sun_luma, 0.55);
-        float3 cloud_top = float3(1.18, 1.16, 1.14) * sun_luma + u.sun_color_ambient.rgb * (0.24 + 0.48 * sp4);
-        float3 cum_col = mix(cloud_shadow, cloud_top, lit_grad);
-        col = mix(col, cum_col, cum_cov * 0.72);
-        float2 cir_p = dome_uv * float2(1.95, 0.62) + float2(drift_t * 0.028, drift_t * 0.008);
-        float cir_n = euv_scene_noise(cir_p * 1.8) * 0.65 + euv_scene_noise(cir_p * 4.1 + float2(3.7, -1.5)) * 0.35;
-        float cir_mask = smoothstep(0.56, 0.84, cir_n) * smoothstep(0.10, 0.28, ry) * (1.0 - smoothstep(0.60, 0.94, ry));
-        float3 cir_col = u.sky_horizon_tod.rgb * 0.85 + float3(0.85, 0.88, 0.94) * (0.45 * sun_luma) + u.sun_color_ambient.rgb * (0.18 * sp4);
-        col = mix(col, cir_col, cir_mask * 0.24);
+        if (cum_cov > 0.002) {
+            float2 sun_off1 = sun_dir.xz * 0.14;
+            float2 sun_off2 = sun_dir.xz * 0.34;
+            float fbm_s1 = euv_scene_noise((wp + sun_off1) * 1.05) * 0.50
+                + euv_scene_noise((wp + sun_off1) * 2.25 + float2(5.1, -3.4)) * 0.30
+                + euv_scene_noise((wp + sun_off1) * 4.70 - float2(2.7, 6.3)) * 0.20;
+            float fbm_s2 = euv_scene_noise((wp + sun_off2) * 1.05) * 0.60
+                + euv_scene_noise((wp + sun_off2) * 2.25 + float2(5.1, -3.4)) * 0.40;
+            float od_sun = max(fbm_s1 - 0.44, 0.0) * 1.65 + max(fbm_s2 - 0.44, 0.0) * 1.15;
+            float beer = exp(-od_sun * 2.2);
+            float powder = 1.0 - exp(-density * 3.6);
+            float hg_g = 0.68;
+            float hg_den = max(1.0 + hg_g * hg_g - 2.0 * hg_g * sdot, 0.04);
+            float silver_hg = clamp((1.0 - hg_g * hg_g) / (4.0 * 3.14159265 * pow(hg_den, 1.5)), 0.0, 2.2);
+            float lit_grad = clamp(beer * (0.62 + 0.58 * powder) + (cloud_shape - fbm_s1) * 1.45 + 0.18 + sp4 * 0.28, 0.0, 1.0);
+            float3 cloud_shadow = mix(u.sky_zenith_aspect.rgb * 0.50 + u.sky_horizon_tod.rgb * 0.44, float3(0.36, 0.44, 0.58) * sun_luma, 0.48);
+            float3 cloud_top = float3(1.16, 1.14, 1.12) * sun_luma + u.sun_color_ambient.rgb * (0.28 + 0.38 * silver_hg * (1.0 - density * 0.55));
+            float3 cum_col = mix(cloud_shadow, cloud_top, lit_grad);
+            float atmos_t = exp(-ry * 4.2);
+            cum_col = mix(cum_col, u.sky_horizon_tod.rgb * 1.04, atmos_t * 0.42);
+            col = mix(col, cum_col, cum_cov * 0.84);
+        }
+        if (ry > 0.08 && ry < 0.96) {
+            float2 cir_p = dome_uv * float2(1.85, 0.54) + float2(drift_t * 0.024, drift_t * 0.007);
+            float cir_w = euv_scene_noise(cir_p * 0.9) - 0.5;
+            float2 cir_wp = cir_p + float2(cir_w * 0.85, cir_w * 0.22);
+            float cir_n = euv_scene_noise(cir_wp * 1.6) * 0.52 + euv_scene_noise(cir_wp * 3.8 + float2(3.7, -1.5)) * 0.30 + euv_scene_noise(cir_wp * 8.2 - float2(1.4, 4.2)) * 0.18;
+            float cir_mask = smoothstep(0.55, 0.86, cir_n) * smoothstep(0.08, 0.26, ry) * (1.0 - smoothstep(0.66, 0.96, ry));
+            float3 cir_col = u.sky_horizon_tod.rgb * 0.72 + float3(0.92, 0.94, 0.98) * (0.48 * sun_luma) + u.sun_color_ambient.rgb * (0.20 * sp4);
+            col = mix(col, cir_col, cir_mask * 0.28);
+        }
     }
     return float4(euv_scene_aces(col * u.camera_pos.w), 1.0);
 }
@@ -1047,16 +1075,64 @@ vertex GpuWorld3dOut euv_scene_3d_mesh_vert(
     GpuWorld3dVert v = verts[vid];
     GpuWorld3dInst inst = insts[iid];
     float detail_mode = inst.model[3].w;
-    float4x4 m = inst.model;
-    m[3].w = 1.0;
-    float4 world_p = m * float4(v.position.xyz, 1.0);
+    float4 world_p;
+    float3 wn;
+    if (detail_mode > 8.5) {
+        float3 center = inst.model[3].xyz;
+        float3 cam_r = normalize(float3(u.view_proj[0].x, u.view_proj[1].x, u.view_proj[2].x));
+        float3 cam_u = normalize(float3(u.view_proj[0].y, u.view_proj[1].y, u.view_proj[2].y));
+        float life_r = inst.model[0].z;
+        if (detail_mode > 9.5) {
+            float cross_r = inst.model[0].x;
+            float stretch_l = inst.model[0].y;
+            float3 vel_dir = normalize(inst.model[2].xyz + float3(0.0, 1.0e-4, 0.0));
+            float3 cam_f = normalize(cross(cam_r, cam_u));
+            float3 side_raw = cross(vel_dir, cam_f);
+            float3 side_dir = (length(side_raw) > 1.0e-3) ? normalize(side_raw) : cam_r;
+            world_p = float4(center + side_dir * (v.position.x * cross_r) + vel_dir * (v.position.y * stretch_l), 1.0);
+        } else {
+            float rad = inst.model[0].x;
+            float spin = inst.model[0].y;
+            float cs = cos(spin);
+            float sn = sin(spin);
+            float rx = v.position.x * cs - v.position.y * sn;
+            float ry = v.position.x * sn + v.position.y * cs;
+            world_p = float4(center + (cam_r * rx + cam_u * ry) * rad, 1.0);
+        }
+        wn = float3(v.position.x, v.position.y, life_r);
+    } else {
+        float4x4 m = inst.model;
+        m[3].w = 1.0;
+        world_p = m * float4(v.position.xyz, 1.0);
+        float w_time = u.sky_horizon_tod.w;
+        if (detail_mode > 5.5 && detail_mode < 6.5) {
+            float bend_w = clamp((v.position.y - 0.50) / 5.4, 0.0, 1.45);
+            float sway_amp = bend_w * (0.28 + 0.72 * bend_w);
+            float flutter_w = clamp(length(v.position.xz) * 0.45, 0.0, 1.0) * clamp(v.position.y * 0.35, 0.0, 1.0);
+            float gust_ph = world_p.x * 0.065 + world_p.z * 0.048 - w_time * 1.45;
+            float gust_x = sin(gust_ph) * 0.22 + sin(gust_ph * 2.17 + 1.3) * 0.07;
+            float gust_z = cos(gust_ph * 0.87 + 0.7) * 0.16 + sin(gust_ph * 2.41) * 0.05;
+            float leaf_fl = sin(w_time * 5.2 + world_p.x * 2.9 + world_p.y * 2.3 + world_p.z * 2.7) * 0.055 * flutter_w;
+            world_p.x += gust_x * sway_amp + leaf_fl;
+            world_p.z += gust_z * sway_amp + leaf_fl * 0.75;
+            world_p.y += abs(gust_x) * (-0.035) * sway_amp + cos(w_time * 4.4 + world_p.x * 2.1 + world_p.z * 2.5) * 0.028 * flutter_w;
+        } else if (detail_mode > 7.5 && detail_mode < 8.5) {
+            float r_wave = sin(world_p.x * 0.48 + world_p.z * 0.34 - w_time * 1.95) * 0.026
+                + sin(-world_p.x * 0.17 + world_p.z * 0.31 - w_time * 1.78) * 0.020;
+            world_p.y += r_wave;
+        } else if (detail_mode > 2.5 && detail_mode < 3.5) {
+            float o_wave = sin(world_p.x * 0.23 + world_p.z * 0.11 - w_time * 1.35) * 0.058
+                + sin(-world_p.x * 0.17 + world_p.z * 0.31 - w_time * 1.78) * 0.042;
+            world_p.y += o_wave;
+        }
+        float3 c0 = m[0].xyz;
+        float3 c1 = m[1].xyz;
+        float3 c2 = m[2].xyz;
+        float3x3 cof = float3x3(cross(c1, c2), cross(c2, c0), cross(c0, c1));
+        wn = normalize(cof * v.normal.xyz);
+    }
     float4 clip_p = u.view_proj * world_p;
     clip_p.z = clip_p.z * 0.5 + clip_p.w * 0.5;
-    float3 c0 = m[0].xyz;
-    float3 c1 = m[1].xyz;
-    float3 c2 = m[2].xyz;
-    float3x3 cof = float3x3(cross(c1, c2), cross(c2, c0), cross(c0, c1));
-    float3 wn = normalize(cof * v.normal.xyz);
     GpuWorld3dOut out;
     out.pos = clip_p;
     out.world_pos = world_p.xyz;
@@ -1075,10 +1151,60 @@ fragment float4 euv_scene_3d_mesh_frag(
     GpuWorld3dOut in [[stage_in]],
     constant GpuWorld3dUniform& u [[buffer(0)]]
 ) {
-    float3 norm = normalize(in.world_normal);
     float3 view_dir = normalize(u.camera_pos.xyz - in.world_pos);
     float3 sun_dir = normalize(u.sun_dir_fog.xyz);
     float dist = length(u.camera_pos.xyz - in.world_pos);
+    if (in.detail_mode > 8.5) {
+        float2 p = in.world_normal.xy;
+        float life_r = clamp(in.world_normal.z, 0.0, 1.0);
+        if (in.detail_mode > 9.5) {
+            float r2 = p.x * p.x * 2.2 + p.y * p.y;
+            if (r2 >= 1.0) {
+                discard_fragment();
+            }
+            float core = exp(-r2 * 5.2);
+            float halo = exp(-r2 * 2.0) * 0.55;
+            float spark_a = clamp((core + halo) * in.base_metallic.w, 0.0, 1.0);
+            if (spark_a < 0.005) {
+                discard_fragment();
+            }
+            float3 spark_hdr = (in.base_metallic.rgb * 0.60 + in.emissive_rough.rgb) * (1.25 + core * 2.4);
+            return float4(euv_scene_aces(spark_hdr * u.camera_pos.w), spark_a);
+        }
+        float r2 = dot(p, p);
+        if (r2 >= 1.0) {
+            discard_fragment();
+        }
+        float seed = in.emissive_rough.w;
+        float w_time = u.sky_horizon_tod.w;
+        float2 q = p * (1.80 + life_r * 0.90) + float2(seed * 13.7, -seed * 9.3) + float2(w_time * 0.20, -w_time * 0.36);
+        float w1 = euv_scene_noise(q * 1.15) - 0.5;
+        float w2 = euv_scene_noise(q * 1.15 + float2(3.7, -2.9)) - 0.5;
+        float2 qw = q + float2(w1, w2) * 0.72;
+        float fbm = euv_scene_noise(qw) * 0.50
+            + euv_scene_noise(qw * 2.15 + float2(4.3, -1.7)) * 0.30
+            + euv_scene_noise(qw * 4.40 - float2(2.1, 5.2)) * 0.14
+            + euv_scene_noise(qw * 8.60 + float2(1.4, 3.1)) * 0.06;
+        float rad_env = smoothstep(1.0, 0.08, sqrt(r2));
+        float bot_soft = smoothstep(-1.0, -0.35, p.y);
+        float density = smoothstep(0.14, 0.76, rad_env * (0.58 + 0.76 * fbm)) * (0.45 + 0.55 * bot_soft);
+        float smoke_a = clamp(density * in.base_metallic.w * 0.78, 0.0, 0.86);
+        if (smoke_a < 0.005) {
+            discard_fragment();
+        }
+        float top_lit = clamp(p.y * 0.42 + 0.54 + (fbm - 0.48) * 0.55, 0.0, 1.0);
+        float sun_fwd = clamp(dot(-view_dir, sun_dir), 0.0, 1.0);
+        float sf4 = (sun_fwd * sun_fwd) * (sun_fwd * sun_fwd);
+        float sun_luma = clamp(dot(u.sun_color_ambient.rgb, float3(0.30, 0.55, 0.15)), 0.16, 1.45);
+        float3 sh_col = in.base_metallic.rgb * (u.sky_zenith_aspect.rgb * 0.44 + u.sky_horizon_tod.rgb * 0.36 + float3(0.24, 0.28, 0.36) * sun_luma);
+        float3 hi_col = in.base_metallic.rgb * (float3(1.08, 1.06, 1.04) * sun_luma + u.sun_color_ambient.rgb * (0.34 + 0.42 * sf4));
+        float3 smoke_hdr = mix(sh_col, hi_col, top_lit) + in.emissive_rough.rgb;
+        float fog_t = 1.0 - exp(-dist * u.sun_dir_fog.w * 0.85);
+        smoke_hdr = mix(smoke_hdr, u.sky_horizon_tod.rgb, clamp(fog_t, 0.0, 0.82));
+        return float4(euv_scene_aces(smoke_hdr * u.camera_pos.w), smoke_a);
+    }
+    float3 norm = normalize(in.world_normal);
+    float out_alpha = 1.0;
     float3 dpdx = dfdx(in.world_pos);
     float3 dpdy = dfdy(in.world_pos);
     float3 fw_p = abs(dpdx) + abs(dpdy);
@@ -1102,7 +1228,7 @@ fragment float4 euv_scene_3d_mesh_frag(
     float3 water_sub_col = base_col;
     float3 water_lamp_diff = float3(0.0);
     float3 water_lamp_spec = float3(0.0);
-    if (in.detail_mode > 0.5 && in.detail_mode < 1.5 && norm.y > 0.82) {
+    if (in.detail_mode > 0.5 && in.detail_mode < 1.5 && norm.y > 0.45) {
         float wpx = in.world_pos.x;
         float wpz = in.world_pos.z;
         float w_time = u.sky_horizon_tod.w;
@@ -1118,6 +1244,9 @@ fragment float4 euv_scene_3d_mesh_frag(
         float fw_u = max(abs(rad_dir.x) * fw_p.x + abs(rad_dir.y) * fw_p.z, 0.015);
         float arc_scale = (abs(wpz) > 140.0) ? (64.0 / max(d_spine, 16.0)) : 1.0;
         float fw_s = max((abs(tan_dir.x) * fw_p.x + abs(tan_dir.y) * fw_p.z) * arc_scale, 0.015);
+        float est_off_bay = 4.5 * sin(wpx * 0.032);
+        float est_mouth_d = min(abs(wpz - (-266.0 + est_off_bay)), abs(wpz - (266.0 + est_off_bay)));
+        float estuary_open = smoothstep(8.2, 16.5, est_mouth_d);
         float bay_w = euv_box_step(wpx, 144.0, fw_x) * smoothstep(77.8, 78.4, d_spine);
         float micro_fade = (1.0 - smoothstep(14.0, 48.0, dist)) * (1.0 - smoothstep(0.05, 0.22, fw_xz));
         if (bay_w > 0.001) {
@@ -1139,19 +1268,21 @@ fragment float4 euv_scene_3d_mesh_frag(
             water_crest = clamp((sin(p1) * 0.45 + sin(p2) * 0.35 + sin(p3) * 0.20) * 0.5 + 0.5, 0.0, 1.0);
             float shallow_t = exp(-shore_d * 0.055);
             float cloud_var = 0.84 + 0.24 * euv_scene_noise(float2(wpx * 0.018 - w_time * 0.025, wpz * 0.018 + w_time * 0.015));
-            float seawall_shadow = mix(0.46, 1.0, smoothstep(0.0, 1.8, shore_d));
-            water_sub_col = mix(float3(0.005, 0.044, 0.118), float3(0.018, 0.165, 0.205), shallow_t) * (cloud_var * seawall_shadow);
+            float seawall_shadow = mix(1.0, mix(0.46, 1.0, smoothstep(0.0, 1.8, shore_d)), estuary_open);
+            float3 bay_col = mix(float3(0.005, 0.044, 0.118), float3(0.018, 0.165, 0.205), shallow_t);
+            float est_plume = (1.0 - estuary_open) * exp(-shore_d * 0.075);
+            water_sub_col = mix(bay_col, float3(0.014, 0.135, 0.165), est_plume * 0.55) * (cloud_var * seawall_shadow);
             float surf_n = euv_scene_noise(float2(wpx * 0.48 - w_time * 0.55, wpz * 0.34 + w_time * 0.18));
             float surf_n2 = euv_scene_noise(float2(wpx * 1.35 + 3.1, wpz * 1.15 - w_time * 0.40));
             float surf_wave = sin(shore_d * 1.65 - w_time * 1.95 + surf_n * 3.4) * 0.5 + 0.5;
-            float shore_band = exp(-shore_d * 0.38);
+            float shore_band = exp(-shore_d * 0.38) * estuary_open;
             float foam_aa = 1.0 - smoothstep(0.25, 1.25, fw_xz);
             float lace = smoothstep(0.32, 0.72, surf_n * 0.62 + surf_n2 * 0.38 + shore_band * 0.42);
-            water_foam = clamp((shore_band * (0.45 + 0.55 * surf_wave) * lace + exp(-shore_d * 2.2) * 0.65) * foam_aa, 0.0, 0.94);
+            water_foam = clamp((shore_band * (0.45 + 0.55 * surf_wave) * lace + exp(-shore_d * 2.2) * 0.65 * estuary_open) * foam_aa, 0.0, 0.94);
             water_surface = bay_w;
             water_is_ocean = bay_w;
             water_rough = 0.042;
-            surface_ao = mix(0.62, 1.0, smoothstep(0.0, 2.2, shore_d));
+            surface_ao = mix(1.0, mix(0.62, 1.0, smoothstep(0.0, 2.2, shore_d)), estuary_open);
         }
         if (bay_w < 0.999) {
             float agg_a = (micro_fade > 0.005) ? euv_scene_noise(float2(wpx * 8.5, wpz * 8.5)) : 0.5;
@@ -1175,35 +1306,8 @@ fragment float4 euv_scene_3d_mesh_frag(
                         euv_box_band(wpz, 113.6, 122.4, fw_z)
                     )
                     : 0.0;
-                float riv_water_w = (1.0 - euv_box_step(d_river, 6.8, fw_xz)) * (1.0 - bridge_deck);
-                if (riv_water_w > 0.005) {
-                    float flow_v = wpz * 0.42 - w_time * 1.45;
-                    float flow_u = wpx * 0.55 + w_time * 0.32;
-                    float rw_a = euv_scene_noise(float2(flow_u * 0.45, flow_v * 0.35)) * 2.2;
-                    float rw_b = euv_scene_noise(float2(wpx * 1.15 - w_time * 0.48, wpz * 0.95 - w_time * 1.12)) * 1.4;
-                    float ra1 = 1.0 / (1.0 + fw_xz * 0.55);
-                    float ra2 = 1.0 / (1.0 + fw_xz * 1.15);
-                    float rp1 = wpx * 0.48 + wpz * 0.32 + rw_a - w_time * 1.85;
-                    float rp2 = -wpx * 0.72 + wpz * 0.88 + rw_b - w_time * 2.55;
-                    float rgx = (cos(rp1) * 0.48 * 0.085 * ra1 - cos(rp2) * 0.72 * 0.042 * ra2);
-                    float rgz = (cos(rp1) * 0.32 * 0.085 * ra1 + cos(rp2) * 0.88 * 0.042 * ra2);
-                    float rdamp = 1.0 - smoothstep(55.0, 210.0, dist) * 0.65;
-                    water_norm = normalize(float3(-rgx * rdamp, 1.0, -rgz * rdamp));
-                    water_crest = clamp((sin(rp1) * 0.55 + sin(rp2) * 0.45) * 0.5 + 0.5, 0.0, 1.0);
-                    float bank_t = smoothstep(1.2, 6.6, d_river);
-                    float caust_a = sin(wpx * 1.35 + wpz * 0.95 + rw_a - w_time * 2.1);
-                    float caust_b = cos(-wpx * 1.15 + wpz * 1.45 - rw_b + w_time * 1.7);
-                    float caust = pow(abs(caust_a * 0.55 + caust_b * 0.45), 2.0) * (1.0 - smoothstep(35.0, 130.0, dist));
-                    float3 deep_riv = float3(0.014, 0.115, 0.148);
-                    float3 shallow_riv = float3(0.048, 0.255, 0.235);
-                    water_sub_col = mix(deep_riv, shallow_riv, bank_t) + float3(0.035, 0.125, 0.110) * caust;
-                    float foam_r = smoothstep(5.8, 6.75, d_river) * (0.45 + 0.55 * euv_scene_noise(float2(wpx * 1.4, wpz * 1.4 - w_time * 0.9))) * (1.0 - smoothstep(0.25, 1.1, fw_xz));
-                    water_foam = clamp(foam_r * 0.62, 0.0, 0.72);
-                    water_surface = riv_water_w;
-                    water_is_ocean = riv_water_w * 0.85;
-                    water_rough = 0.034;
-                    surface_ao = mix(0.82, 1.0, 1.0 - bank_t * 0.45);
-                }
+                float riv_water_w = (1.0 - euv_box_step(d_river, 8.6, fw_xz)) * (1.0 - bridge_deck);
+                float is_carved_bed = step(in.world_pos.y, -0.025) * (1.0 - bridge_deck);
                 float cob_row = floor(wpz * 1.65);
                 float cob_u = wpx * 1.25 + 0.5 * fract(cob_row * 0.5);
                 float cob_v = wpz * 1.65;
@@ -1230,12 +1334,23 @@ fragment float4 euv_scene_3d_mesh_frag(
                 grass_col = mix(grass_col, float3(0.195, 0.285, 0.098), smoothstep(0.58, 0.85, clover_n) * 0.42 * micro_fade);
                 grass_col *= (0.92 + 0.16 * grain_n * micro_fade);
                 float3 land_col = mix(cobble_col, grass_col, park_w);
-                float shore_sand_w = smoothstep(8.6, 7.1, d_river) * (1.0 - riv_water_w) * (1.0 - bridge_deck);
-                float emb_stone_w = euv_box_band(d_river, 8.2, 10.2, fw_xz) * (1.0 - bridge_deck);
-                float3 pebble_col = float3(0.32, 0.29, 0.23) * (0.78 + 0.40 * agg_h) * mix(0.68, 1.0, smoothstep(6.8, 8.2, d_river));
-                float3 emb_col = mix(float3(0.30, 0.31, 0.29), float3(0.12, 0.20, 0.10), 0.35 * cob_joint + 0.25 * grass_n2) * mix(1.0, 0.68, cob_joint);
-                land_col = mix(land_col, pebble_col, shore_sand_w);
-                land_col = mix(land_col, emb_col, emb_stone_w * 0.88);
+                float shore_sand_w = smoothstep(10.8, 7.6, d_river) * (1.0 - bridge_deck);
+                float emb_stone_w = euv_box_band(d_river, 9.6, 11.4, fw_xz) * (1.0 - bridge_deck);
+                float wet_depth = clamp(-0.34 - in.world_pos.y, 0.0, 2.5);
+                float wet_shore = smoothstep(0.12, -0.45, in.world_pos.y) * (1.0 - bridge_deck);
+                float bed_pebble = euv_scene_noise(float2(wpx * 2.4, wpz * 2.4)) * 0.6 + euv_scene_noise(float2(wpx * 7.2 + 3.1, wpz * 7.2 - 1.9)) * 0.4;
+                float3 dry_pebble = float3(0.36, 0.33, 0.27) * (0.76 + 0.44 * bed_pebble);
+                float3 sub_bed = mix(float3(0.16, 0.18, 0.14), float3(0.06, 0.10, 0.09), smoothstep(0.0, 1.8, wet_depth)) * (0.72 + 0.52 * bed_pebble);
+                float caust_b1 = sin(wpx * 1.45 + wpz * 1.05 - w_time * 2.15 + bed_pebble * 2.2);
+                float caust_b2 = cos(-wpx * 1.25 + wpz * 1.55 + w_time * 1.85);
+                float bed_caust = pow(abs(caust_b1 * 0.55 + caust_b2 * 0.45), 2.4) * smoothstep(0.02, 0.35, wet_depth) * exp(-wet_depth * 0.55) * (1.0 - smoothstep(45.0, 145.0, dist));
+                float3 pebble_col = mix(dry_pebble, sub_bed + float3(0.12, 0.24, 0.20) * bed_caust, max(wet_shore, is_carved_bed * riv_water_w));
+                float3 emb_col = mix(float3(0.32, 0.33, 0.31), float3(0.14, 0.22, 0.12), 0.35 * cob_joint + 0.25 * grass_n2) * mix(1.0, 0.68, cob_joint);
+                land_col = mix(land_col, pebble_col, max(shore_sand_w, is_carved_bed));
+                land_col = mix(land_col, emb_col, emb_stone_w * 0.72);
+                if (is_carved_bed > 0.5) {
+                    surface_ao = mix(0.68, 0.96, smoothstep(-2.2, 0.0, in.world_pos.y));
+                }
                 if (bridge_deck > 0.005) {
                     float br_edge = max(
                         max(euv_box_band(abs(wpz + 118.0), 3.7, 4.4, fw_z), euv_box_band(abs(wpz), 3.7, 4.4, fw_z)),
@@ -1244,9 +1359,9 @@ fragment float4 euv_scene_3d_mesh_frag(
                     float3 br_col = mix(float3(0.35, 0.34, 0.32) * cob_var * mix(1.0, 0.72, cob_joint), float3(0.48, 0.46, 0.42), br_edge);
                     land_col = mix(land_col, br_col, bridge_deck);
                 }
-                float seawall_coping = euv_box_band(wpx, 142.4, 144.0, fw_x) * smoothstep(77.8, 78.4, d_spine);
-                float seawall_lip = euv_box_band(wpx, 143.65, 144.0, fw_x) * smoothstep(77.8, 78.4, d_spine);
-                float sea_spray = exp(-max(144.0 - wpx, 0.0) * 0.65) * smoothstep(77.8, 78.4, d_spine);
+                float seawall_coping = euv_box_band(wpx, 142.4, 144.0, fw_x) * smoothstep(77.8, 78.4, d_spine) * estuary_open;
+                float seawall_lip = euv_box_band(wpx, 143.65, 144.0, fw_x) * smoothstep(77.8, 78.4, d_spine) * estuary_open;
+                float sea_spray = exp(-max(144.0 - wpx, 0.0) * 0.65) * smoothstep(77.8, 78.4, d_spine) * estuary_open;
                 float3 coping_col = mix(float3(0.42, 0.44, 0.46), float3(0.22, 0.24, 0.27), seawall_lip) * (1.0 - 0.28 * sea_spray);
                 base_col = mix(land_col, coping_col, seawall_coping);
                 metallic = 0.0;
@@ -1645,38 +1760,99 @@ fragment float4 euv_scene_3d_mesh_frag(
         surface_ao = mix(0.66, 1.0, smoothstep(-0.35, 0.75, norm.y));
     } else if (in.detail_mode > 6.5 && in.detail_mode < 7.5) {
         float w_time = u.sky_horizon_tod.w;
-        float puff = euv_scene_noise(float2(in.world_pos.x * 0.14 - w_time * 0.03, in.world_pos.z * 0.14 + in.world_pos.y * 0.22));
-        float top_lit = clamp(norm.y * 0.55 + 0.50 + (puff - 0.5) * 0.25, 0.0, 1.0);
+        float3 cp = in.world_pos * 0.085 + float3(-w_time * 0.018, 0.0, w_time * 0.010);
+        float p1 = euv_scene_noise(cp.xz + float2(cp.y * 0.9, -cp.y * 0.7));
+        float p2 = euv_scene_noise(cp.xz * 2.35 + float2(4.2 - cp.y * 1.4, -3.1 + cp.y * 1.1));
+        float p3 = euv_scene_noise(cp.xz * 5.10 + float2(-2.6, 5.8 + cp.y * 2.2));
+        float puff = p1 * 0.52 + p2 * 0.32 + p3 * 0.16;
+        float view_edge = abs(dot(norm, view_dir));
+        float edge_soft = smoothstep(0.06, 0.68, view_edge);
+        float wisp_alpha = clamp(edge_soft * smoothstep(0.18, 0.76, puff * 0.65 + edge_soft * 0.58), 0.0, 0.88);
+        if (wisp_alpha < 0.01) {
+            discard_fragment();
+        }
+        float top_lit = clamp(norm.y * 0.52 + 0.52 + (puff - 0.48) * 0.38, 0.0, 1.0);
         float sun_fwd = clamp(dot(-view_dir, sun_dir), 0.0, 1.0);
         float silver = sun_fwd * sun_fwd * sun_fwd * sun_fwd;
         float sun_luma = clamp(dot(u.sun_color_ambient.rgb, float3(0.30, 0.55, 0.15)), 0.16, 1.45);
-        float3 under_c = mix(u.sky_zenith_aspect.rgb * 0.58 + u.sky_horizon_tod.rgb * 0.42, float3(0.48, 0.56, 0.70) * sun_luma, 0.52);
-        float3 crown_c = float3(1.04, 1.03, 1.01) * sun_luma + u.sun_color_ambient.rgb * (0.16 + 0.32 * silver);
+        float3 under_c = mix(u.sky_zenith_aspect.rgb * 0.52 + u.sky_horizon_tod.rgb * 0.46, float3(0.44, 0.52, 0.66) * sun_luma, 0.48);
+        float3 crown_c = float3(1.12, 1.10, 1.08) * sun_luma + u.sun_color_ambient.rgb * (0.22 + 0.42 * silver * (1.0 - edge_soft * 0.45));
         base_col = mix(under_c, crown_c, top_lit);
-        emissive = base_col * 0.52;
+        emissive = base_col * 0.56;
         metallic = 0.0;
         roughness = 0.98;
         clearcoat = 0.0;
-        env_boost = 0.18;
-        surface_ao = mix(0.84, 1.0, top_lit);
+        env_boost = 0.16;
+        surface_ao = mix(0.82, 1.0, top_lit);
+        out_alpha = wisp_alpha;
     } else if (in.detail_mode > 7.5 && in.detail_mode < 8.5 && norm.y > 0.75) {
         float2 wp = in.world_pos.xz;
         float w_time = u.sky_horizon_tod.w;
-        float rw_a = euv_scene_noise(float2(wp.x * 0.35 + w_time * 0.22, wp.y * 0.28 - w_time * 0.95)) * 2.0;
-        float rp1 = wp.x * 0.48 + wp.y * 0.34 + rw_a - w_time * 1.85;
-        float rp2 = -wp.x * 0.75 + wp.y * 0.86 - w_time * 2.45;
-        float aa_r = 1.0 / (1.0 + fw_xz * 0.65);
-        float gx = (cos(rp1) * 0.48 * 0.08 - cos(rp2) * 0.75 * 0.04) * aa_r;
-        float gz = (cos(rp1) * 0.34 * 0.08 + cos(rp2) * 0.86 * 0.04) * aa_r;
-        water_norm = normalize(float3(-gx, 1.0, -gz));
+        float r_cx = -92.0 + 9.0 * sin(wp.y * 0.022) + 3.5 * cos(wp.y * 0.048);
+        float d_ns = (abs(wp.y) < 274.0) ? abs(wp.x - r_cx) : 999.0;
+        float r_est_off = 4.5 * sin(wp.x * 0.032);
+        float est_flare = smoothstep(130.0, 160.0, wp.x) * 7.2;
+        float d_en = (wp.x >= r_cx - 6.0 && wp.x <= 162.0) ? max(abs(wp.y - (-266.0 + r_est_off)) - est_flare, 0.0) : 999.0;
+        float d_es = (wp.x >= r_cx - 6.0 && wp.x <= 162.0) ? max(abs(wp.y - (266.0 + r_est_off)) - est_flare, 0.0) : 999.0;
+        float d_riv_w = min(d_ns, min(d_en, d_es));
+        float bed_y = -2.20 * (1.0 - smoothstep(3.2, 10.6, d_riv_w));
+        float riv_depth = max(in.world_pos.y - bed_y, 0.0);
+        if (riv_depth < 0.015) {
+            discard_fragment();
+        }
+        float ocean_mix = smoothstep(126.0, 152.0, wp.x);
+        float mouth_fade = 1.0 - smoothstep(145.5, 159.0, wp.x);
+        if (mouth_fade < 0.01) {
+            discard_fragment();
+        }
+        float rw_a = euv_scene_noise(float2(wp.x * 0.35 + w_time * 0.22, wp.y * 0.28 - w_time * 0.95)) * 2.2;
+        float rw_b = euv_scene_noise(float2(wp.x * 0.92 - w_time * 0.38, wp.y * 0.85 - w_time * 1.18)) * 1.3;
+        float rp1 = wp.x * 0.48 + wp.y * 0.34 + rw_a - w_time * 1.95;
+        float rp2 = -wp.x * 0.75 + wp.y * 0.86 + rw_b - w_time * 2.65;
+        float rp3 = wp.x * 1.65 - wp.y * 1.40 - w_time * 3.10;
+        float aa_r = 1.0 / (1.0 + fw_xz * 0.60);
+        float gx = (cos(rp1) * 0.48 * 0.085 - cos(rp2) * 0.75 * 0.048 + cos(rp3) * 1.65 * 0.016) * aa_r;
+        float gz = (cos(rp1) * 0.34 * 0.085 + cos(rp2) * 0.86 * 0.048 - cos(rp3) * 1.40 * 0.016) * aa_r;
+        float3 riv_norm = normalize(float3(-gx, 1.0, -gz));
+        float riv_crest = clamp((sin(rp1) * 0.50 + sin(rp2) * 0.35 + sin(rp3) * 0.15) * 0.5 + 0.5, 0.0, 1.0);
+        float depth_t = 1.0 - exp(-riv_depth * 0.92);
+        float caust = pow(abs(sin(wp.x * 1.25 + wp.y * 0.95 + rw_a - w_time * 2.0)), 2.0) * (1.0 - depth_t * 0.65);
+        float3 shallow_c = float3(0.065, 0.310, 0.275);
+        float3 deep_c = float3(0.010, 0.095, 0.135);
+        float3 riv_sub = mix(shallow_c, deep_c, depth_t) + float3(0.042, 0.145, 0.130) * caust;
+        if (ocean_mix > 0.001) {
+            float ow_a = euv_scene_noise(float2(wp.x * 0.075 - w_time * 0.14, wp.y * 0.065 + w_time * 0.09)) * 2.4;
+            float ow_b = euv_scene_noise(float2(wp.x * 0.19 + 4.2, wp.y * 0.17 - w_time * 0.22)) * 1.4;
+            float op1 = wp.x * 0.23 + wp.y * 0.11 + ow_a - w_time * 1.35;
+            float op2 = -wp.x * 0.17 + wp.y * 0.31 + ow_b - w_time * 1.78;
+            float op3 = wp.x * 0.57 - wp.y * 0.49 + ow_b * 0.7 - w_time * 2.45;
+            float ogx = cos(op1) * 0.23 * 0.12 - cos(op2) * 0.17 * 0.095 + cos(op3) * 0.57 * 0.048;
+            float ogz = cos(op1) * 0.11 * 0.12 + cos(op2) * 0.31 * 0.095 - cos(op3) * 0.49 * 0.048;
+            float3 oc_norm = normalize(float3(-ogx, 1.0, -ogz));
+            float oc_crest = clamp((sin(op1) * 0.45 + sin(op2) * 0.35 + sin(op3) * 0.20) * 0.5 + 0.5, 0.0, 1.0);
+            float shore_d_est = max(wp.x - 144.0, 0.0);
+            float shallow_est = exp(-shore_d_est * 0.055);
+            float cloud_est = 0.84 + 0.24 * euv_scene_noise(float2(wp.x * 0.018 - w_time * 0.025, wp.y * 0.018 + w_time * 0.015));
+            float3 oc_sub = mix(float3(0.005, 0.044, 0.118), float3(0.018, 0.165, 0.205), shallow_est) * cloud_est;
+            water_norm = normalize(mix(riv_norm, oc_norm, ocean_mix));
+            water_crest = mix(riv_crest, oc_crest, ocean_mix);
+            water_sub_col = mix(riv_sub, oc_sub, ocean_mix);
+        } else {
+            water_norm = riv_norm;
+            water_crest = riv_crest;
+            water_sub_col = riv_sub;
+        }
         norm = water_norm;
-        water_crest = clamp((sin(rp1) * 0.55 + sin(rp2) * 0.45) * 0.5 + 0.5, 0.0, 1.0);
-        float caust = pow(abs(sin(wp.x * 1.2 + wp.y * 0.9 + rw_a - w_time * 1.9)), 2.0);
-        water_sub_col = float3(0.022, 0.168, 0.185) + float3(0.032, 0.115, 0.105) * caust;
+        float shore_foam = smoothstep(0.32, 0.03, riv_depth) * (0.45 + 0.55 * euv_scene_noise(float2(wp.x * 1.6, wp.y * 1.6 - w_time * 1.05))) * (1.0 - ocean_mix * 0.85);
+        water_foam = clamp(shore_foam * 0.68, 0.0, 0.76);
         water_surface = 1.0;
-        water_is_ocean = 0.85;
-        water_rough = 0.034;
+        water_is_ocean = mix(0.85, 1.0, ocean_mix);
+        water_rough = mix(0.032, 0.042, ocean_mix);
         surface_ao = 1.0;
+        float ndv_r = max(dot(water_norm, view_dir), 0.002);
+        float om_r = 1.0 - ndv_r;
+        float fres_r = 0.02 + 0.98 * (om_r * om_r * om_r * om_r * om_r);
+        out_alpha = clamp(max(depth_t * 0.88 + 0.14, fres_r * 0.92 + water_foam * 0.90), 0.16, 0.95) * mouth_fade;
     }
     float3 dndx = dfdx(norm);
     float3 dndy = dfdy(norm);
@@ -1791,7 +1967,7 @@ fragment float4 euv_scene_3d_mesh_frag(
     float height_fog = exp(-max(in.world_pos.y, 0.0) * 0.022);
     float fog_t = 1.0 - exp(-dist * u.sun_dir_fog.w * (0.72 + 0.45 * height_fog));
     hdr = mix(hdr, haze_col, clamp(fog_t, 0.0, 0.88));
-    return float4(euv_scene_aces(hdr * u.camera_pos.w), 1.0);
+    return float4(euv_scene_aces(hdr * u.camera_pos.w), out_alpha);
 }
 "#;
 /// Lowercase device-name token identifying Apple Metal simulator drivers where `MTLBinaryArchive` serialization aborts.
@@ -2059,6 +2235,9 @@ pub(crate) const MTL_SEL_SET_CLEAR_DEPTH: &str = "setClearDepth:\0";
 pub(crate) const MTL_PIXEL_FORMAT_DEPTH32_FLOAT: usize = 252;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_COMPARE_FUNC_LESS: usize = 1;
+/// Metal `MTLCompareFunctionLessEqual` (`3`) for Early-Z far-plane sky dome and read-only translucent passes.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_COMPARE_FUNC_LESS_EQUAL: usize = 3;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_STORE_ACTION_DONT_CARE: usize = 0;
 #[cfg(any(target_os = "macos", target_os = "ios"))]

@@ -823,7 +823,7 @@ impl PlatformBackend for WindowsPlatform {
             .get_hwnd()
             != 0;
         if !has_hwnd {
-            return Ok(GpuPresentReceipt::unsupported());
+            return Ok(GpuPresentReceipt::default());
         }
         match self.present_direct_gpu_submission(id, submission) {
             Ok((telemetry, draw_calls, uploaded_instances)) => Ok(GpuPresentReceipt::new(
@@ -834,7 +834,7 @@ impl PlatformBackend for WindowsPlatform {
                 0,
                 false,
             )),
-            Err(PlatformError::SurfaceError(_)) => Ok(GpuPresentReceipt::unsupported()),
+            Err(PlatformError::SurfaceError(_)) => Ok(GpuPresentReceipt::default()),
             Err(err) => Err(err),
         }
     }

@@ -383,7 +383,11 @@ impl NiagaraSystem3D {
             if base_alpha <= 0.01 {
                 continue;
             }
-            let inv_r2: f32 = 1.0 / (px_rad * px_rad).max(1.0);
+            let is_smoke: bool = boost <= 0.55;
+            let spin: f32 = ((idx as f32) * 2.399_963 + life_t * 1.4).rem_euclid(TAU);
+            let (sin_spin, cos_spin): (f32, f32) = spin.sin_cos();
+            let inv_rad: f32 = 1.0 / px_rad.max(1.0);
+            let inv_rad_sq: f32 = inv_rad * inv_rad;
             let mut wrote_any: bool = false;
             for py in y0..=y1 {
                 let dy: f32 = (py as f32) + 0.5 - sy;
@@ -391,26 +395,55 @@ impl NiagaraSystem3D {
                 let row_off: usize = (py as usize) * width;
                 for px in x0..=x1 {
                     let dx: f32 = (px as f32) + 0.5 - sx;
-                    let q2: f32 = (dx * dx + dy2) * inv_r2;
-                    if q2 >= 1.0 {
+                    let norm_dist_sq: f32 = (dx * dx + dy2) * inv_rad_sq;
+                    if norm_dist_sq >= 1.0 {
                         continue;
                     }
                     let pix_idx: usize = row_off + (px as usize);
                     if inv_w < depth_buffer[pix_idx] {
                         continue;
                     }
-                    let falloff: f32 = (1.0 - q2) * (1.0 - q2);
-                    let alpha: f32 = (base_alpha * falloff).clamp(0.0, 1.0);
-                    let inv_a: f32 = 1.0 - alpha;
+                    let (alpha, shade_mul): (f32, f32) = if is_smoke {
+                        let norm_horiz: f32 = dx * inv_rad;
+                        let norm_vert: f32 = dy * inv_rad;
+                        let rot_horiz: f32 = norm_horiz * cos_spin - norm_vert * sin_spin;
+                        let rot_vert: f32 = norm_horiz * sin_spin + norm_vert * cos_spin;
+                        let wisp_primary: f32 = ((rot_horiz * 3.1 + rot_vert * 2.2 + (idx as f32))
+                            .sin()
+                            * (rot_horiz * 2.4 - rot_vert * 3.5 + life_t * 2.0).cos())
+                            * 0.5
+                            + 0.5;
+                        let wisp_detail: f32 =
+                            ((rot_horiz * 5.7 - rot_vert * 4.9 - (idx as f32) * 0.7).cos()) * 0.5
+                                + 0.5;
+                        let wisp: f32 = wisp_primary * 0.65 + wisp_detail * 0.35;
+                        let rad_env: f32 = (1.0 - norm_dist_sq).powi(2);
+                        let puff_alpha: f32 =
+                            (base_alpha * rad_env * (0.42 + 0.78 * wisp) * 0.78).clamp(0.0, 0.85);
+                        let top_lit: f32 =
+                            (0.74 - norm_vert * 0.24 + wisp * 0.14).clamp(0.45, 1.15);
+                        (puff_alpha, top_lit)
+                    } else {
+                        let falloff: f32 = (1.0 - norm_dist_sq) * (1.0 - norm_dist_sq);
+                        ((base_alpha * falloff).clamp(0.0, 1.0), 1.0)
+                    };
+                    if alpha <= 0.006 {
+                        continue;
+                    }
+                    let inv_alpha: f32 = 1.0 - alpha;
                     let off: usize = pix_idx * 4;
-                    let nr: f32 = ((rgba_out[off] as f32) * inv_a + cr * alpha).clamp(0.0, 255.0);
-                    let ng: f32 =
-                        ((rgba_out[off + 1] as f32) * inv_a + cg * alpha).clamp(0.0, 255.0);
-                    let nb: f32 =
-                        ((rgba_out[off + 2] as f32) * inv_a + cb * alpha).clamp(0.0, 255.0);
-                    rgba_out[off] = nr as u8;
-                    rgba_out[off + 1] = ng as u8;
-                    rgba_out[off + 2] = nb as u8;
+                    let out_red: f32 = ((rgba_out[off] as f32) * inv_alpha
+                        + cr * shade_mul * alpha)
+                        .clamp(0.0, 255.0);
+                    let out_green: f32 = ((rgba_out[off + 1] as f32) * inv_alpha
+                        + cg * shade_mul * alpha)
+                        .clamp(0.0, 255.0);
+                    let out_blue: f32 = ((rgba_out[off + 2] as f32) * inv_alpha
+                        + cb * shade_mul * alpha)
+                        .clamp(0.0, 255.0);
+                    rgba_out[off] = out_red as u8;
+                    rgba_out[off + 1] = out_green as u8;
+                    rgba_out[off + 2] = out_blue as u8;
                     wrote_any = true;
                 }
             }
@@ -476,18 +509,21 @@ impl NiagaraSystem3D {
             }
             let start_col: Color = start_color[slot];
             let end_col: Color = end_color[slot];
-            let alpha_norm: f32 = (((start_col.get_alpha() as f32) * keep_ratio
+            let raw_alpha: f32 = (((start_col.get_alpha() as f32) * keep_ratio
                 + (end_col.get_alpha() as f32) * life_ratio)
                 / 255.0)
                 .clamp(0.0, 1.0);
-            if alpha_norm <= 0.03 {
+            let fade_in: f32 = (life_ratio / 0.14).clamp(0.0, 1.0);
+            let fade_out: f32 = (keep_ratio * keep_ratio).clamp(0.0, 1.0);
+            let alpha_norm: f32 = (raw_alpha * fade_in * (0.25 + 0.75 * fade_out)).clamp(0.0, 1.0);
+            if alpha_norm <= 0.015 {
                 continue;
             }
-            let radius_m: f32 = (base_rad * alpha_norm.sqrt().max(0.22)).max(0.03);
+            let radius_meters: f32 = base_rad.max(0.04);
             if let Some(active_frustum) = frustum {
                 let bounds: AxisAlignedBox3D = AxisAlignedBox3D::new(
-                    world_pos.sub(Vec3::splat(radius_m * 2.5)),
-                    world_pos.add(Vec3::splat(radius_m * 2.5)),
+                    world_pos.sub(Vec3::splat(radius_meters * 2.2)),
+                    world_pos.add(Vec3::splat(radius_meters * 2.2)),
                 );
                 if !active_frustum.intersects_bounds(&bounds) {
                     continue;
@@ -511,72 +547,91 @@ impl NiagaraSystem3D {
             let boost_val: f32 = emissive_boost[slot];
             let vel_vec: Vec3 = Vec3::new(vel_x[slot], vel_y[slot], vel_z[slot]);
             let speed_mps: f32 = vel_vec.length();
-            let model_elems: [f32; 16] = if boost_val > 0.35 && speed_mps > 1.5 {
-                let axis_fwd: Vec3 = vel_vec.scale(1.0 / speed_mps);
-                let ref_up: Vec3 = if axis_fwd.get_y().abs() < 0.92 {
-                    Vec3::new(0.0, 1.0, 0.0)
+            let seed_val: f32 =
+                (((slot as f32) * 0.754_877_7 + lifetime[slot] * 1.31).fract()).clamp(0.01, 0.99);
+            let is_spark: bool = boost_val > 0.55;
+            let (model_elems, emissive_scale): ([f32; 16], f32) = if is_spark {
+                let axis_fwd: Vec3 = if speed_mps > 0.25 {
+                    vel_vec.scale(1.0 / speed_mps)
                 } else {
-                    Vec3::new(1.0, 0.0, 0.0)
+                    Vec3::new(0.0, 1.0, 0.0)
                 };
-                let axis_right: Vec3 = ref_up.cross(axis_fwd).normalize();
-                let axis_up: Vec3 = axis_fwd.cross(axis_right).normalize();
-                let stretch_len: f32 = radius_m * (1.15 + (speed_mps * 0.085).min(2.4));
-                let cross_rad: f32 = radius_m * 0.85;
-                [
-                    axis_right.get_x() * cross_rad,
-                    axis_right.get_y() * cross_rad,
-                    axis_right.get_z() * cross_rad,
-                    0.0,
-                    axis_up.get_x() * cross_rad,
-                    axis_up.get_y() * cross_rad,
-                    axis_up.get_z() * cross_rad,
-                    0.0,
-                    axis_fwd.get_x() * stretch_len,
-                    axis_fwd.get_y() * stretch_len,
-                    axis_fwd.get_z() * stretch_len,
-                    0.0,
-                    world_pos.get_x(),
-                    world_pos.get_y(),
-                    world_pos.get_z(),
-                    0.0,
-                ]
+                let stretch_len: f32 = radius_meters * (1.25 + (speed_mps * 0.12).min(3.2));
+                let cross_rad: f32 = radius_meters * 0.65;
+                (
+                    [
+                        cross_rad,
+                        stretch_len,
+                        life_ratio,
+                        0.0,
+                        0.0,
+                        cross_rad,
+                        0.0,
+                        0.0,
+                        axis_fwd.get_x(),
+                        axis_fwd.get_y(),
+                        axis_fwd.get_z(),
+                        0.0,
+                        world_pos.get_x(),
+                        world_pos.get_y(),
+                        world_pos.get_z(),
+                        10.0,
+                    ],
+                    boost_val * (0.75 + alpha_norm * 0.65),
+                )
             } else {
-                let puff_rad: f32 = radius_m * 1.18;
-                [
-                    puff_rad,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    puff_rad,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    puff_rad,
-                    0.0,
-                    world_pos.get_x(),
-                    world_pos.get_y(),
-                    world_pos.get_z(),
-                    0.0,
-                ]
-            };
-            let (emissive_scale, roughness_val): (f32, f32) = if boost_val > 0.35 {
-                (boost_val * (0.68 + alpha_norm * 0.56), 0.52)
-            } else {
-                (0.26 * alpha_norm, 0.96)
+                let spin_dir: f32 = if (slot & 1) == 0 { 1.0 } else { -1.0 };
+                let spin_rad: f32 = seed_val * TAU + spin_dir * life_ratio * 2.1;
+                let puff_rad: f32 = radius_meters * 1.35;
+                (
+                    [
+                        puff_rad,
+                        spin_rad,
+                        life_ratio,
+                        0.0,
+                        0.0,
+                        puff_rad,
+                        0.0,
+                        0.0,
+                        vel_vec.get_x(),
+                        vel_vec.get_y(),
+                        vel_vec.get_z(),
+                        0.0,
+                        world_pos.get_x(),
+                        world_pos.get_y(),
+                        world_pos.get_z(),
+                        9.0,
+                    ],
+                    0.18 * boost_val,
+                )
             };
             out_instances.push(GpuWorld3dInstance::new(
                 model_elems,
-                [red_lin, green_lin, blue_lin, 0.0],
+                [red_lin, green_lin, blue_lin, alpha_norm],
                 [
                     red_lin * emissive_scale,
                     green_lin * emissive_scale,
                     blue_lin * emissive_scale,
-                    roughness_val,
+                    seed_val,
                 ],
             ));
             emitted = emitted.saturating_add(1);
+        }
+        if emitted > 1 {
+            let start_off: usize = out_instances.len().saturating_sub(emitted as usize);
+            out_instances[start_off..].sort_unstable_by(
+                |lhs: &GpuWorld3dInstance, rhs: &GpuWorld3dInstance| {
+                    let lhs_model: [f32; 16] = lhs.get_model();
+                    let rhs_model: [f32; 16] = rhs.get_model();
+                    let dist_lhs: f32 = (lhs_model[12] - cam_pos.get_x()).powi(2)
+                        + (lhs_model[13] - cam_pos.get_y()).powi(2)
+                        + (lhs_model[14] - cam_pos.get_z()).powi(2);
+                    let dist_rhs: f32 = (rhs_model[12] - cam_pos.get_x()).powi(2)
+                        + (rhs_model[13] - cam_pos.get_y()).powi(2)
+                        + (rhs_model[14] - cam_pos.get_z()).powi(2);
+                    dist_rhs.total_cmp(&dist_lhs)
+                },
+            );
         }
         emitted
     }

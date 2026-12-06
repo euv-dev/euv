@@ -61,4 +61,19 @@ impl DesignScheme {
             Self::Supabase => SCHEME_NAME_SUPABASE,
         }
     }
+
+    /// Constructs the compact `ThemeKey` pairing this design scheme with `mode`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Target design scheme.
+    /// - `ThemeMode` - Light or Dark appearance mode.
+    ///
+    /// # Returns
+    ///
+    /// - `ThemeKey` - Compact 2-byte lookup key.
+    #[must_use]
+    pub const fn theme_key(self, mode: ThemeMode) -> ThemeKey {
+        ThemeKey::new(self, mode)
+    }
 }

@@ -15,3 +15,22 @@ pub(crate) type MarkdownBlockCallbacks<'a> = (
     Option<&'a MarkdownStrCallback>,
     Option<&'a MarkdownTaskCallback>,
 );
+
+/// Metadata tuple `(code_lang, show_nums, line_count, fs_open, (inline_copy_btn, inline_copy_icon), select_mode)` for `EuvCodeBlock` fullscreen modal cards.
+pub(crate) type CodeBlockFullscreenMeta = (
+    CodeLang,
+    bool,
+    usize,
+    Signal<bool>,
+    (NodeId, NodeId),
+    TextSelectMode,
+);
+
+/// Borrowed extra state `(highlight_lines, copied_cell, copy_timer_slot, modal_copy_slot, on_copy)` for `EuvCodeBlock` fullscreen modal cards.
+pub(crate) type CodeBlockFullscreenExtra<'a> = (
+    &'a [usize],
+    &'a Rc<Cell<bool>>,
+    &'a Rc<Cell<u64>>,
+    &'a Rc<Cell<(NodeId, NodeId)>>,
+    Option<&'a MarkdownStrCallback>,
+);

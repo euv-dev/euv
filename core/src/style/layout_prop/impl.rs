@@ -172,6 +172,7 @@ impl LayoutStyle {
             3 => Length::Fraction(val),
             4 => Length::ViewportWidth(val),
             5 => Length::ViewportHeight(val),
+            6 => Length::FitContent,
             _ => Length::Auto,
         }
     }
@@ -192,6 +193,7 @@ impl LayoutStyle {
             Length::Fraction(bary_v) => (3, bary_v),
             Length::ViewportWidth(sample_val) => (4, sample_val),
             Length::ViewportHeight(item_val_primary) => (5, item_val_primary),
+            Length::FitContent => (6, 0.0),
         };
         let shift: u32 = (slot as u32) * LENGTH_TAG_BITS;
         let cleared: u32 = self.get_length_tags() & !(LENGTH_TAG_MASK << shift);

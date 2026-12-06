@@ -6,7 +6,6 @@
 //! backends for Web, Android, iOS, iPadOS, macOS, Windows, and Linux.
 
 mod app;
-mod build_mode;
 mod dynamic;
 mod font;
 mod game;
@@ -57,6 +56,8 @@ use std::ffi::CString;
 use std::ffi::c_char;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use std::mem::size_of_val;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use std::net::TcpListener;
 #[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -101,15 +102,13 @@ use std::{
     net::{SocketAddr, TcpStream, ToSocketAddrs},
     str::Lines,
     sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
-    thread::{Builder, JoinHandle, available_parallelism, current, sleep},
+    thread::{Builder, JoinHandle, available_parallelism, current, sleep, spawn},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 #[cfg(any(unix, windows))]
 use std::{ffi::c_void, ptr::NonNull};
 #[cfg(unix)]
 use std::{mem::zeroed, os::unix::io::AsRawFd, sync::atomic::AtomicI32};
-#[cfg(all(test, not(target_arch = "wasm32")))]
-use std::{net::TcpListener, thread::spawn};
 
 use {
     lombok_macros::{CustomDebug, Data, Getter, New},

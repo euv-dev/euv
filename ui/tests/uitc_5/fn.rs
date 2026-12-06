@@ -508,14 +508,14 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
             .language("rust")
             .mount();
         let mm: NodeId = EuvMermaid::new("flowchart LR\nA --> B".to_string(), tokens).mount();
-        let opt: EuvChartOption = EuvChartOption::new()
+        let opt: EuvChartOption = EuvChartOption::default()
             .title(EuvChartTitle::new("Bench".to_string()))
-            .toolbox(EuvChartToolbox::full())
+            .toolbox(EuvChartToolbox::default())
             .x_axis(EuvChartAxis::category(vec![
                 "A".to_string(),
                 "B".to_string(),
             ]))
-            .y_axis(EuvChartAxis::value())
+            .y_axis(EuvChartAxis::default())
             .add_series(EuvChartSeries::new(
                 "S",
                 EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![10.0, 20.0])),
@@ -624,11 +624,12 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
                     element_style.get_paint().get_pointer_events(),
                     PointerEvents::None
                 );
-                assert_eq!(element_style.get_layout().get_display(), Display::None);
+                assert_eq!(element_style.get_layout().get_display(), Display::Flex);
             },
             (),
         );
         click_pt(&mut app, fs_pt);
+        step_close_animation(&mut app, 10);
         assert!(is_fullscreen_active());
         app.get_scene().with_read(
             |tree: &SceneTree| {

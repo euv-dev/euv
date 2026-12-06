@@ -146,7 +146,7 @@ pub(crate) unsafe fn parallel_steal_trampoline<ItemType, WorkFn>(
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn global_engine_worker_pool() -> &'static EngineWorkerPool {
-    let pool: &EngineWorkerPool = ENGINE_WORKER_POOL.get_or_init(EngineWorkerPool::new);
+    let pool: &EngineWorkerPool = ENGINE_WORKER_POOL.get_or_init(EngineWorkerPool::default);
     let current_spin: usize = ENGINE_ACTIVE_SPIN_LIMIT.load(Ordering::Relaxed);
     pool.shared
         .spin_limit
@@ -261,7 +261,8 @@ pub fn warm_engine_worker_pool_async() {
         let spawned: io::Result<JoinHandle<()>> = Builder::new()
             .name(ENGINE_POOL_INIT_THREAD_NAME.to_string())
             .spawn(|| {
-                let pool: &EngineWorkerPool = ENGINE_WORKER_POOL.get_or_init(EngineWorkerPool::new);
+                let pool: &EngineWorkerPool =
+                    ENGINE_WORKER_POOL.get_or_init(EngineWorkerPool::default);
                 let current_spin: usize = ENGINE_ACTIVE_SPIN_LIMIT.load(Ordering::Relaxed);
                 pool.shared
                     .spin_limit

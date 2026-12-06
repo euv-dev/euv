@@ -30,7 +30,7 @@ impl GyroLiquidSceneState {
         solver.capture_snapshot_into(&mut init_snap);
         let snapshots: DoubleBufferedSnapshot<FluidSimSnapshot> =
             DoubleBufferedSnapshot::new(init_snap);
-        let renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::new_renderer();
+        let renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
         let frame_pool: RenderBufferPool = RenderBufferPool::with_capacity(FLUID_SCENE_POOL_SLOTS);
         let mut state: Self = Self {
             solver,
@@ -47,9 +47,24 @@ impl GyroLiquidSceneState {
             last_render_ms: 0.0,
             stats: GyroLiquidStats::default(),
             resolution_scale: FLUID_DEFAULT_RESOLUTION_SCALE,
+            sim_revision: 1,
+            cached_frame: None,
+            cached_sim_rev: u64::MAX,
+            cached_alpha_milli: i32::MIN,
+            cached_dims: (0, 0),
         };
         state.refresh_stats();
         state
+    }
+
+    /// Bumps the monotonic simulation revision so the next optical render regenerates `cached_frame`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene state.
+    pub(crate) fn bump_sim_revision(&mut self) {
+        let next_rev: u64 = self.get_sim_revision().wrapping_add(1);
+        self.set_sim_revision(next_rev);
     }
 
     /// Recomputes `GyroLiquidStats` from current solver, renderer, and sensor fields.
@@ -248,6 +263,7 @@ impl GyroLiquidGameScene {
             snapshots.capture_discontinuous_into(|dst: &mut FluidSimSnapshot| {
                 solver.capture_snapshot_into(dst);
             });
+            node_style.bump_sim_revision();
             node_style.refresh_stats();
         }
     }
@@ -295,6 +311,7 @@ impl GyroLiquidGameScene {
             snapshots.capture_discontinuous_into(|dst: &mut FluidSimSnapshot| {
                 solver.capture_snapshot_into(dst);
             });
+            node_style.bump_sim_revision();
             node_style.refresh_stats();
         }
     }
@@ -316,6 +333,7 @@ impl GyroLiquidGameScene {
             snapshots.capture_discontinuous_into(|dst: &mut FluidSimSnapshot| {
                 solver.capture_snapshot_into(dst);
             });
+            node_style.bump_sim_revision();
             node_style.refresh_stats();
         }
     }
@@ -426,6 +444,7 @@ impl GyroLiquidGameScene {
         };
         if let Ok(mut state_guard) = self.get_inner().try_borrow_mut() {
             state_guard.set_resolution_scale(safe_scale);
+            state_guard.bump_sim_revision();
         }
     }
 
@@ -575,6 +594,7 @@ impl GameScene for GyroLiquidGameScene {
                 solver.capture_snapshot_into(dst);
             });
         }
+        node_style.bump_sim_revision();
         #[cfg(not(target_arch = "wasm32"))]
         {
             let elapsed_ms: f32 = (t0.elapsed().as_nanos() as f32) * 1.0e-6;
@@ -631,9 +651,12 @@ impl GameScene for GyroLiquidGameScene {
             snapshots.capture_discontinuous_into(|dst: &mut FluidSimSnapshot| {
                 solver.capture_snapshot_into(dst);
             });
+            node_style.bump_sim_revision();
         }
         let next_fence: u64 = node_style.get_frame_fence().saturating_add(1);
         node_style.set_frame_fence(next_fence);
+        let sim_rev: u64 = node_style.get_sim_revision();
+        let alpha_milli: i32 = (alpha.clamp(0.0, 1.0) * 1000.0).round() as i32;
         #[cfg(not(target_arch = "wasm32"))]
         let t0: Instant = Instant::now();
         if ctx.is_direct_gpu_active() {
@@ -655,27 +678,46 @@ impl GameScene for GyroLiquidGameScene {
             let dst_rect: Rect = Rect::new(0.0, 0.0, vp_w, vp_h);
             ctx.submit_gpu_scene_pass(dst_rect, DirectGpuScenePass::OceanFluid(ocean_pass));
         } else {
-            let lease_opt: Option<PooledFrameLease> = {
-                let GyroLiquidSceneState {
-                    snapshots,
-                    renderer,
-                    frame_pool,
-                    ..
-                } = &mut *node_style;
-                let snap: &FluidSimSnapshot = snapshots.sample_cached(alpha);
-                renderer.render_snapshot_into_pool(
-                    snap,
-                    target_phys_w,
-                    target_phys_h,
-                    frame_pool,
-                    next_fence,
-                )
+            let dst_rect: Rect = Rect::new(0.0, 0.0, vp_w, vp_h);
+            let can_reuse: bool = node_style.get_cached_sim_rev() == sim_rev
+                && node_style.get_cached_dims() == (target_phys_w, target_phys_h)
+                && node_style.get_cached_alpha_milli() == alpha_milli;
+            let reused_opt: Option<PooledFrameRef> = if can_reuse {
+                let GyroLiquidSceneState { cached_frame, .. } = &*node_style;
+                cached_frame.clone()
+            } else {
+                None
             };
-            if let Some(lease) = lease_opt {
-                let dst_rect: Rect = Rect::new(0.0, 0.0, vp_w, vp_h);
-                ctx.blit_pooled_frame(dst_rect, &lease);
-                lease.submit_in_flight();
-                let _: usize = node_style.get_frame_pool().retire_fence(next_fence);
+            if let Some(cached_ref) = reused_opt {
+                ctx.blit_pooled_frame_ref(dst_rect, &cached_ref);
+            } else {
+                node_style.set_cached_frame(None);
+                let lease_opt: Option<PooledFrameLease> = {
+                    let GyroLiquidSceneState {
+                        snapshots,
+                        renderer,
+                        frame_pool,
+                        ..
+                    } = &mut *node_style;
+                    let snap: &FluidSimSnapshot = snapshots.sample_cached(alpha);
+                    renderer.render_snapshot_into_pool(
+                        snap,
+                        target_phys_w,
+                        target_phys_h,
+                        frame_pool,
+                        next_fence,
+                    )
+                };
+                if let Some(lease) = lease_opt {
+                    ctx.blit_pooled_frame(dst_rect, &lease);
+                    let cached_ref: PooledFrameRef = lease.to_frame_ref();
+                    lease.submit_in_flight();
+                    let _: usize = node_style.get_frame_pool().retire_fence(next_fence);
+                    node_style.set_cached_frame(Some(cached_ref));
+                    node_style.set_cached_sim_rev(sim_rev);
+                    node_style.set_cached_dims((target_phys_w, target_phys_h));
+                    node_style.set_cached_alpha_milli(alpha_milli);
+                }
             }
         }
         #[cfg(not(target_arch = "wasm32"))]

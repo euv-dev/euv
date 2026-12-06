@@ -312,6 +312,12 @@ fn navigate_doc_href(
         .trim_end_matches(".md")
         .trim_end_matches(".html")
         .trim_end_matches('/');
+    if clean == DOCS_DIRECTORY_ROUTE {
+        let _: bool = active_route.set_if_changed(DOCS_DIRECTORY_ROUTE.to_string());
+        let _: bool = active_toc_slug.set_if_changed(String::new());
+        request_shell_chrome_reveal();
+        return;
+    }
     if let Some(page) = site.find_by_route(clean) {
         let _: bool = active_route.set_if_changed(page.get_route().clone());
         let _: bool = active_toc_slug.set_if_changed(String::new());
@@ -495,11 +501,56 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
             let sha_full: String = art.get_sha256().clone();
             let sha_copy_val: String = sha_full.clone();
             let copied_sig: Signal<bool> = Signal::new(false);
+            let copy_hov_sig: Signal<bool> = Signal::new(false);
+            let copy_press_sig: Signal<bool> = Signal::new(false);
+            let copy_timer_slot: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+            let copy_timer_click: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
+            let sha_copy_ctx: Context = current_context();
+            let ctx_for_copy: Context = sha_copy_ctx.clone();
             let sha_open_sig: Signal<bool> = Signal::new(false);
             let on_copy_sha = move |_: &UiEvent| {
-                let ctx: Context = current_context();
-                let _: bool = ctx.copy_to_clipboard(&sha_copy_val);
+                let _: bool = ctx_for_copy.copy_to_clipboard(&sha_copy_val);
                 let _: bool = copied_sig.set_if_changed(true);
+                schedule_copy_feedback_reset(&ctx_for_copy, &copy_timer_click, move || {
+                    let _: bool = copied_sig.set_if_changed(false);
+                });
+            };
+            let on_copy_enter = move |_: &UiEvent| {
+                let _: bool = copy_hov_sig.set_if_changed(true);
+            };
+            let on_copy_leave = move |_: &UiEvent| {
+                let _: bool = copy_hov_sig.set_if_changed(false);
+                let _: bool = copy_press_sig.set_if_changed(false);
+            };
+            let on_copy_down = move |_: &UiEvent| {
+                let _: bool = copy_press_sig.set_if_changed(true);
+            };
+            let on_copy_up = move |_: &UiEvent| {
+                let _: bool = copy_press_sig.set_if_changed(false);
+            };
+            let copy_btn_style = move || -> Style {
+                let live_tokens: ThemeTokens = use_live_tokens(tokens);
+                let mut button_style: Style = toolbar_action_button_style(
+                    live_tokens,
+                    false,
+                    copy_hov_sig.get(),
+                    copy_press_sig.get(),
+                );
+                let _: &mut LayoutStyle = button_style
+                    .get_mut_layout()
+                    .set_width(Length::FitContent)
+                    .set_column_gap(SPACE_XS);
+                button_style
+            };
+            let copy_lbl_style = move || -> Style {
+                let live_palette: ThemePalette = use_live_tokens(tokens).get_palette();
+                let surf: SurfaceColors =
+                    resolve_toolbar_action_surface(live_palette, false, false);
+                style! {
+                    FontSize(12.0)
+                    FontWeight::Medium
+                    TextColor(surf.get_fg())
+                }
             };
             let copy_lbl_fn = move || -> String {
                 if copied_sig.get() {
@@ -526,10 +577,14 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                 TextColor(palette.get_muted_foreground())
                 Selectable(true)
             };
-            let text_ninth_style: Style = style! {
-                FontSize(11.0)
-                TextColor(palette.get_muted_foreground())
-            };
+            let copy_timer_cleanup: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
+            let sha_cleanup_ctx: Context = sha_copy_ctx.clone();
+            let (copy_cleanup_scope, _): (Scope, ()) = Scope::run(|_: Scope| {
+                on_cleanup(move || {
+                    let pending_id: u64 = copy_timer_cleanup.replace(0);
+                    sha_cleanup_ctx.cancel_timeout(pending_id);
+                });
+            });
             let sha_body: NodeId = view! {
                 column {
                     style: column_group_epsilon_style
@@ -537,17 +592,28 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                         style: text_eighth_style
                         { sha_full }
                     }
-                    EuvButton {
-                        label: DOCS_CATALOG_SHA_COPY.to_string()
-                        tokens: live_tok
+                    row {
+                        bind_style: copy_btn_style
+                        role: A11yRole::Button
+                        a11y_label: DOCS_CATALOG_SHA_COPY.to_string()
+                        on_pointer_enter: on_copy_enter
+                        on_pointer_leave: on_copy_leave
+                        on_pointer_down: on_copy_down
+                        on_pointer_up: on_copy_up
                         on_click: on_copy_sha
-                    }
-                    text {
-                        style: text_ninth_style
-                        { copy_lbl_fn }
+                        text {
+                            bind_style: copy_lbl_style
+                            { copy_lbl_fn }
+                        }
                     }
                 }
             };
+            current_context().get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(sha_body, copy_cleanup_scope);
+                },
+                (),
+            );
             let card_hov: Signal<bool> = Signal::new(false);
             let on_card_enter = move |_: &UiEvent| {
                 let _: bool = card_hov.set_if_changed(true);
@@ -560,11 +626,9 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                 let lp: ThemePalette = tok.get_palette();
                 let lg: ThemeGeometry = tok.get_geometry();
                 let hovered: bool = card_hov.get();
-                let wrap_bg: Color = if hovered {
-                    lp.get_accent().with_alpha(96)
-                } else {
-                    COLOR_TRANSPARENT
-                };
+                let wrap_bg: Color = lp
+                    .interaction_colors(InteractionRole::GhostSurface, false, hovered, false)
+                    .get_bg();
                 style! {
                     FlexDirection::Column
                     Width(Length::Percent(100.0))
@@ -932,6 +996,54 @@ fn draw_docs_search_icon(bounds: Rect, display_list: &mut DisplayList, color: Co
         Point::new(ox + 20.2 * tex_u, oy + 20.2 * tex_u),
         color,
         stroke_width,
+    );
+}
+
+/// Draws a Lucide-grade 24×24 `ListTree` / directory hierarchy vector icon into `display_list`.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical bounding box.
+/// - `&mut DisplayList` - Destination vector draw command list.
+/// - `Color` - Foreground stroke color.
+fn draw_docs_directory_icon(bounds: Rect, display_list: &mut DisplayList, color: Color) {
+    let (ox, oy, unit, stroke_width): (f32, f32, f32, f32) = docs_icon_basis(bounds);
+    let dot_size: f32 = (stroke_width * 1.15).max(2.0);
+    for (row_pos, line_start) in [
+        (6.0_f32, 9.0_f32),
+        (12.0_f32, 11.5_f32),
+        (18.0_f32, 11.5_f32),
+    ] {
+        let dot_pos: f32 = if row_pos < 8.0 {
+            ox + 4.0 * unit
+        } else {
+            ox + 6.5 * unit
+        };
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(
+                dot_pos - dot_size * 0.5,
+                oy + row_pos * unit - dot_size * 0.5,
+                dot_size,
+                dot_size,
+            ),
+            color,
+            radius: CornerRadius::all(RADIUS_PILL),
+            border: Border::default(),
+        });
+        docs_rounded_stroke(
+            display_list,
+            Point::new(ox + line_start * unit, oy + row_pos * unit),
+            Point::new(ox + 20.0 * unit, oy + row_pos * unit),
+            color,
+            stroke_width,
+        );
+    }
+    docs_rounded_stroke(
+        display_list,
+        Point::new(ox + 4.0 * unit, oy + 8.5 * unit),
+        Point::new(ox + 4.0 * unit, oy + 18.0 * unit),
+        color,
+        (stroke_width * 0.85).max(1.2),
     );
 }
 
@@ -1574,11 +1686,9 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                 let lp: ThemePalette = tok.get_palette();
                 let lg: ThemeGeometry = tok.get_geometry();
                 let hovered: bool = has_link && card_hov.get();
-                let wrap_bg: Color = if hovered {
-                    lp.get_accent().with_alpha(96)
-                } else {
-                    COLOR_TRANSPARENT
-                };
+                let wrap_bg: Color = lp
+                    .interaction_colors(InteractionRole::GhostSurface, false, hovered, false)
+                    .get_bg();
                 style! {
                     FlexDirection::Column
                     Width(Length::Percent(100.0))
@@ -1719,10 +1829,19 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
         Width(Length::Percent(100.0))
         Gap(SPACE_SM)
     };
-    let grid_style: Style = style! {
-        GridColumns(2)
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+    let feature_grid_node: Option<NodeId> = if !feature_cards.is_empty() {
+        Some(view! {
+            EuvResponsiveGrid {
+                cols_compact: 1
+                cols_medium: 2
+                cols_expanded: 3
+                gap: SPACE_SM
+                children: feature_cards
+                tokens: tokens
+            }
+        })
+    } else {
+        None
     };
     view! {
         column {
@@ -1762,7 +1881,7 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                 if !page.get_stats().is_empty() {
                     { stat_grid }
                 }
-                if !feature_cards.is_empty() {
+                if let Some(feat_grid) = feature_grid_node {
                     column {
                         style: column_twentieth_style
                         EuvHeader {
@@ -1770,10 +1889,7 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                             subtitle: String::new()
                             tokens: tokens
                         }
-                        grid {
-                            style: grid_style
-                            ..feature_cards
-                        }
+                        { feat_grid }
                     }
                 }
                 { md_body }
@@ -3605,7 +3721,521 @@ pub fn mount_doc_page(page: &DocPage, tokens: ThemeTokens) -> NodeId {
     }
 }
 
-/// Registers every page in `state.site` lazily onto `state.router` with `PageRetention::Freeze`.
+/// Counts readable document entries nested inside a `DocCatalogNode` subtree.
+///
+/// # Arguments
+///
+/// - `&DocCatalogNode` - Catalog node to inspect.
+///
+/// # Returns
+///
+/// - `usize` - Number of readable document routes inside `node`.
+#[must_use]
+fn count_catalog_readable_pages(node: &DocCatalogNode) -> usize {
+    let mut routes: Vec<String> = Vec::new();
+    node.collect_readable_routes(&mut routes);
+    routes.len()
+}
+
+/// Returns whether `node` or any descendant matches a lowercased directory filter query.
+///
+/// # Arguments
+///
+/// - `&DocCatalogNode` - Catalog entry to test.
+/// - `&str` - Lowercased search needle (empty string matches everything).
+///
+/// # Returns
+///
+/// - `bool` - `true` when `node` or a descendant matches `query_lower`.
+#[must_use]
+fn catalog_node_matches_query(node: &DocCatalogNode, query_lower: &str) -> bool {
+    if query_lower.is_empty() {
+        return true;
+    }
+    if node.get_title().to_ascii_lowercase().contains(query_lower)
+        || node.get_key().to_ascii_lowercase().contains(query_lower)
+    {
+        return true;
+    }
+    if let Some(route_str) = node.try_get_route().as_deref()
+        && route_str.to_ascii_lowercase().contains(query_lower)
+    {
+        return true;
+    }
+    node.get_children()
+        .iter()
+        .any(|child: &DocCatalogNode| catalog_node_matches_query(child, query_lower))
+}
+
+/// Mounts one clickable directory entry row inside the dedicated full-directory page.
+///
+/// # Arguments
+///
+/// - `&str` - Display title for the row.
+/// - `Option<String>` - Target canonical route navigated to on click.
+/// - `usize` - Visual nesting depth inside the project card.
+/// - `bool` - Whether this row labels a nested sub-directory header.
+/// - `Signal<String>` - Active viewer route signal.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted interactive directory entry row handle.
+fn mount_docs_directory_link_row(
+    label: &str,
+    target_route: Option<String>,
+    depth: usize,
+    is_dir_header: bool,
+    active_route: Signal<String>,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let hovered_sig: Signal<bool> = Signal::new(false);
+    let indent_px: f32 = SPACE_SM + (depth as f32) * 14.0;
+    let clickable: bool = target_route.is_some();
+    let row_style = move || -> Style {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_palette: ThemePalette = live_tok.get_palette();
+        let live_geo: ThemeGeometry = live_tok.get_geometry();
+        let hovered: bool = clickable && hovered_sig.get();
+        let bg: Color = live_palette
+            .interaction_colors(InteractionRole::GhostSurface, false, hovered, false)
+            .get_bg();
+        style! {
+            FlexDirection::Row
+            Width(Length::Percent(100.0))
+            MinHeight(Length::Px(30.0))
+            AlignItems::Center
+            Gap(SPACE_XS)
+            Padding(Edges::new(4.0, SPACE_SM, 4.0, indent_px))
+            Background(bg)
+            Radius(live_geo.get_radius_sm())
+            Overflow::Hidden
+            if clickable {
+                CursorIcon::Pointer
+            } else {
+                CursorIcon::Default
+            }
+        }
+    };
+    let text_style = move || -> Style {
+        let live_palette: ThemePalette = use_live_tokens(tokens).get_palette();
+        let fg: Color = if is_dir_header {
+            live_palette.get_foreground()
+        } else {
+            live_palette.get_muted_foreground()
+        };
+        style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(if is_dir_header { 13.0 } else { 12.5 })
+            if is_dir_header {
+                FontWeight::Medium
+            } else {
+                FontWeight::Normal
+            }
+            TextColor(fg)
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        }
+    };
+    let on_enter = move |_: &UiEvent| {
+        if clickable {
+            let _: bool = hovered_sig.set_if_changed(true);
+        }
+    };
+    let on_leave = move |_: &UiEvent| {
+        let _: bool = hovered_sig.set_if_changed(false);
+    };
+    let on_click = move |_: &UiEvent| {
+        if let Some(route_val) = target_route.as_ref() {
+            let _: bool = active_route.set_if_changed(route_val.clone());
+            request_shell_chrome_reveal();
+        }
+    };
+    let label_owned: String = label.to_string();
+    let label_a11y: String = label_owned.clone();
+    view! {
+        row {
+            bind_style: row_style
+            role: if clickable { A11yRole::Link } else { A11yRole::Group }
+            a11y_label: label_a11y
+            focusable: clickable
+            on_pointer_enter: on_enter
+            on_pointer_leave: on_leave
+            on_click: on_click
+            text {
+                bind_style: text_style
+                { label_owned }
+            }
+        }
+    }
+}
+
+/// Collects recursive full-directory entry rows for a project card filtered by `query_lower`.
+///
+/// # Arguments
+///
+/// - `&DocCatalogNode` - Catalog child entry.
+/// - `usize` - Current indentation depth.
+/// - `&str` - Lowercased filter query.
+/// - `bool` - Whether an ancestor already matched `query_lower`.
+/// - `Signal<String>` - Active viewer route signal.
+/// - `ThemeTokens` - Active design tokens.
+/// - `&mut Vec<NodeId>` - Destination list of mounted entry rows.
+fn collect_docs_directory_rows(
+    node: &DocCatalogNode,
+    depth: usize,
+    query_lower: &str,
+    ancestor_matched: bool,
+    active_route: Signal<String>,
+    tokens: ThemeTokens,
+    out_rows: &mut Vec<NodeId>,
+) {
+    let self_matches: bool = ancestor_matched
+        || query_lower.is_empty()
+        || node.get_title().to_ascii_lowercase().contains(query_lower)
+        || node.get_key().to_ascii_lowercase().contains(query_lower);
+    if !self_matches && !catalog_node_matches_query(node, query_lower) {
+        return;
+    }
+    let target_route: Option<String> =
+        if !node.get_is_dir() || (node.get_has_own_content() && !node.get_index_disabled()) {
+            node.try_get_route()
+                .clone()
+                .or_else(|| node.try_get_first_child_route().clone())
+        } else {
+            node.try_get_first_child_route()
+                .clone()
+                .or_else(|| node.try_get_route().clone())
+        };
+    out_rows.push(mount_docs_directory_link_row(
+        node.get_title(),
+        target_route,
+        depth,
+        node.get_is_dir(),
+        active_route,
+        tokens,
+    ));
+    for child in node.get_children().iter() {
+        collect_docs_directory_rows(
+            child,
+            depth + 1,
+            query_lower,
+            self_matches,
+            active_route,
+            tokens,
+            out_rows,
+        );
+    }
+}
+
+/// Mounts the dedicated sidebar-free full documentation directory page (`/directory`) listing every project and nested document.
+///
+/// # Arguments
+///
+/// - `&DocsViewerState` - Shared reactive documentation viewer state.
+/// - `ThemeTokens` - Base design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted centered full-directory page container handle.
+fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) -> NodeId {
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let palette: ThemePalette = live_tok.get_palette();
+    let [projects_lbl, pages_lbl, standalone_lbl, empty_lbl]: [&'static str; 4] =
+        state.directory_meta_labels();
+    let title_str: String = state.directory_page_title().to_string();
+    let subtitle_str: String = state.directory_page_subtitle().to_string();
+    let search_placeholder: String = state.directory_search_placeholder().to_string();
+    let home_path: String = state.home_route();
+    let project_count: usize = state
+        .get_catalog_tree()
+        .iter()
+        .filter(|node: &&DocCatalogNode| node.get_is_dir())
+        .count();
+    let total_pages: usize = state.ordered_routes().len();
+    let filter_sig: Signal<String> = Signal::new(String::new());
+    let state_cards: DocsViewerState = state.clone();
+    let active_route: Signal<String> = state.get_active_route();
+    let home_for_cards: String = home_path.clone();
+    let build_directory_cards = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_pal: ThemePalette = cur_tok.get_palette();
+        let query_lower: String = filter_sig.get().trim().to_ascii_lowercase();
+        let mut cards: Vec<NodeId> = Vec::new();
+        let mut standalone_rows: Vec<NodeId> = Vec::new();
+        for top_node in state_cards.get_catalog_tree().iter() {
+            if top_node.try_get_route().as_deref() == Some(home_for_cards.as_str())
+                && !top_node.get_is_dir()
+            {
+                continue;
+            }
+            if !catalog_node_matches_query(top_node, &query_lower) {
+                continue;
+            }
+            if !top_node.get_is_dir() {
+                collect_docs_directory_rows(
+                    top_node,
+                    0,
+                    &query_lower,
+                    true,
+                    active_route,
+                    cur_tok,
+                    &mut standalone_rows,
+                );
+                continue;
+            }
+            let top_matches: bool = query_lower.is_empty()
+                || top_node
+                    .get_title()
+                    .to_ascii_lowercase()
+                    .contains(&query_lower)
+                || top_node
+                    .get_key()
+                    .to_ascii_lowercase()
+                    .contains(&query_lower);
+            let mut child_rows: Vec<NodeId> = Vec::new();
+            for child in top_node.get_children().iter() {
+                collect_docs_directory_rows(
+                    child,
+                    0,
+                    &query_lower,
+                    top_matches,
+                    active_route,
+                    cur_tok,
+                    &mut child_rows,
+                );
+            }
+            let project_target: Option<String> =
+                if top_node.get_has_own_content() && !top_node.get_index_disabled() {
+                    top_node
+                        .try_get_route()
+                        .clone()
+                        .or_else(|| top_node.try_get_first_child_route().clone())
+                } else {
+                    top_node
+                        .try_get_first_child_route()
+                        .clone()
+                        .or_else(|| top_node.try_get_route().clone())
+                };
+            let proj_pages: usize = count_catalog_readable_pages(top_node);
+            let proj_title: String = top_node.get_title().clone();
+            let proj_a11y: String = proj_title.clone();
+            let proj_hov: Signal<bool> = Signal::new(false);
+            let has_proj_target: bool = project_target.is_some();
+            let on_proj_enter = move |_: &UiEvent| {
+                if has_proj_target {
+                    let _: bool = proj_hov.set_if_changed(true);
+                }
+            };
+            let on_proj_leave = move |_: &UiEvent| {
+                let _: bool = proj_hov.set_if_changed(false);
+            };
+            let on_proj_click = move |_: &UiEvent| {
+                if let Some(target) = project_target.as_ref() {
+                    let _: bool = active_route.set_if_changed(target.clone());
+                    request_shell_chrome_reveal();
+                }
+            };
+            let proj_head_style = move || -> Style {
+                let live_tokens: ThemeTokens = use_live_tokens(tokens);
+                let live_palette: ThemePalette = live_tokens.get_palette();
+                let live_geo: ThemeGeometry = live_tokens.get_geometry();
+                let bg: Color = live_palette
+                    .interaction_colors(
+                        InteractionRole::GhostSurface,
+                        false,
+                        has_proj_target && proj_hov.get(),
+                        false,
+                    )
+                    .get_bg();
+                style! {
+                    FlexDirection::Row
+                    Width(Length::Percent(100.0))
+                    JustifyContent::SpaceBetween
+                    AlignItems::Center
+                    Gap(SPACE_SM)
+                    Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                    Background(bg)
+                    Radius(live_geo.get_radius_sm())
+                    if has_proj_target {
+                        CursorIcon::Pointer
+                    } else {
+                        CursorIcon::Default
+                    }
+                }
+            };
+            let proj_title_style: Style = style! {
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                FontSize(15.0)
+                FontWeight::SemiBold
+                TextColor(cur_pal.get_foreground())
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+            };
+            let proj_list_style: Style = style! {
+                FlexDirection::Column
+                Width(Length::Percent(100.0))
+                Gap(2.0)
+            };
+            let proj_badge_label: String = format!("{proj_pages} {pages_lbl}");
+            let card_node: NodeId = view! {
+                EuvCard {
+                    title: String::new()
+                    tokens: cur_tok
+                    row {
+                        bind_style: proj_head_style
+                        role: if has_proj_target { A11yRole::Link } else { A11yRole::Group }
+                        a11y_label: proj_a11y
+                        focusable: has_proj_target
+                        on_pointer_enter: on_proj_enter
+                        on_pointer_leave: on_proj_leave
+                        on_click: on_proj_click
+                        text {
+                            style: proj_title_style
+                            { proj_title }
+                        }
+                        EuvBadge {
+                            label: proj_badge_label
+                            tone: EuvTone::Neutral
+                            tokens: cur_tok
+                        }
+                    }
+                    if !child_rows.is_empty() {
+                        column {
+                            style: proj_list_style
+                            ..child_rows
+                        }
+                    }
+                }
+            };
+            cards.push(card_node);
+        }
+        if !standalone_rows.is_empty() {
+            let standalone_list_style: Style = style! {
+                FlexDirection::Column
+                Width(Length::Percent(100.0))
+                Gap(2.0)
+            };
+            let standalone_card: NodeId = view! {
+                EuvCard {
+                    title: standalone_lbl.to_string()
+                    tokens: cur_tok
+                    column {
+                        style: standalone_list_style
+                        ..standalone_rows
+                    }
+                }
+            };
+            cards.push(standalone_card);
+        }
+        if cards.is_empty() {
+            return vec![view! {
+                EuvEmpty {
+                    title: empty_lbl.to_string()
+                    description: String::new()
+                    tokens: cur_tok
+                }
+            }];
+        }
+        vec![view! {
+            EuvResponsiveGrid {
+                cols_compact: 1
+                cols_medium: 2
+                cols_expanded: 2
+                gap: SPACE_MD
+                children: cards
+                tokens: cur_tok
+            }
+        }]
+    };
+    let footer_node: NodeId = mount_docs_footer(state.get_site(), live_tok);
+    let outer_style: Style = style! {
+        FlexDirection::Column
+        Width(Length::Percent(100.0))
+        AlignItems::Center
+    };
+    let inner_style: Style = style! {
+        FlexDirection::Column
+        Width(Length::Percent(100.0))
+        MaxWidth(Length::Px(DOCS_HOME_MAX_WIDTH))
+        Gap(SPACE_LG)
+    };
+    let header_title_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(22.0)
+        FontWeight::SemiBold
+        TextColor(palette.get_foreground())
+    };
+    let header_sub_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.5)
+        TextColor(palette.get_muted_foreground())
+    };
+    let badges_row_style: Style = style! {
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(SPACE_SM)
+    };
+    let cards_host_style: Style = style! {
+        FlexDirection::Column
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let proj_count_label: String = format!("{project_count} {projects_lbl}");
+    let page_count_label: String = format!("{total_pages} {pages_lbl}");
+    view! {
+        column {
+            style: outer_style
+            column {
+                style: inner_style
+                EuvCard {
+                    title: String::new()
+                    tokens: live_tok
+                    text {
+                        style: header_title_style
+                        { title_str }
+                    }
+                    text {
+                        style: header_sub_style
+                        { subtitle_str }
+                    }
+                    row {
+                        style: badges_row_style
+                        if project_count > 0 {
+                            EuvBadge {
+                                label: proj_count_label
+                                tone: EuvTone::Primary
+                                tokens: live_tok
+                            }
+                        }
+                        EuvBadge {
+                            label: page_count_label
+                            tone: EuvTone::Neutral
+                            tokens: live_tok
+                        }
+                    }
+                    EuvInput {
+                        value: filter_sig
+                        placeholder: search_placeholder
+                        tokens: live_tok
+                    }
+                }
+                column {
+                    style: cards_host_style
+                    bind_children: build_directory_cards
+                }
+                { footer_node }
+            }
+        }
+    }
+}
+
+/// Registers every page in `state.site` plus the dedicated full-directory route lazily onto `state.router` with `PageRetention::Freeze`.
 ///
 /// # Arguments
 ///
@@ -3615,6 +4245,17 @@ fn ensure_docs_routes_registered(state: &DocsViewerState) {
         return;
     }
     let mut router: EuvRouter = state.get_router().clone();
+    let dir_state: DocsViewerState = state.clone();
+    let dir_title: String = state.directory_page_title().to_string();
+    router = router.route_with_retention(
+        DOCS_DIRECTORY_ROUTE,
+        &dir_title,
+        PageRetention::Freeze,
+        move |_: &EuvRouteMatch| {
+            let tok: ThemeTokens = untracked(|| dir_state.get_theme().get_tokens().get());
+            mount_docs_full_directory_page(&dir_state, tok)
+        },
+    );
     for page in state.get_site().get_pages().iter() {
         let route_pattern: String = page.get_route().clone();
         let route_path: String = route_pattern.clone();
@@ -3767,10 +4408,9 @@ fn mount_docs_catalog_branch(
         let is_hov: bool = hovered_sig.get();
         let bg: Color = if is_active {
             lp.surface(SurfaceRole::Primary).get_bg()
-        } else if is_hov {
-            lp.surface(SurfaceRole::Accent).get_bg()
         } else {
-            COLOR_TRANSPARENT
+            lp.interaction_colors(InteractionRole::GhostSurface, false, is_hov, false)
+                .get_bg()
         };
         style! {
             FlexDirection::Row
@@ -4045,7 +4685,7 @@ fn mount_docs_catalog_branch(
     branch_node
 }
 
-/// Mounts the pure filesystem-mirrored documentation left sidebar tree (without any sidebar search input).
+/// Mounts the reactive project-scoped documentation left sidebar tree (empty on home/directory routes, scoped strictly to the active project directory inside projects).
 ///
 /// # Arguments
 ///
@@ -4054,30 +4694,50 @@ fn mount_docs_catalog_branch(
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted recursive directory catalog tree container.
+/// - `NodeId` - Mounted reactive project-scoped directory catalog tree container.
 fn mount_docs_catalog_tree(state: &DocsViewerState, tokens: ThemeTokens) -> NodeId {
     let active_route: Signal<String> = state.get_active_route();
-    let row_registry: &Rc<RefCell<HashMap<String, NodeId>>> = state.get_catalog_row_nodes();
-    if let Ok(mut map) = row_registry.try_borrow_mut() {
-        map.clear();
-    }
+    let state_scope: DocsViewerState = state.clone();
+    let scope_key_memo: Memo<(bool, Option<String>)> = Memo::new(move || {
+        let cur: String = active_route.get();
+        (
+            state_scope.is_sidebar_hidden_route(&cur),
+            state_scope.active_project_key(&cur),
+        )
+    });
+    let state_children: DocsViewerState = state.clone();
     let total_pages: usize = state.get_site().get_pages().len();
-    let expand_top_default: bool = total_pages <= 24;
-    let nodes: Vec<NodeId> = state
-        .get_catalog_tree()
-        .iter()
-        .map(|entry: &DocCatalogNode| {
-            mount_docs_catalog_branch(
-                entry,
-                0,
-                expand_top_default,
-                active_route,
-                row_registry,
-                tokens,
-            )
-        })
-        .collect();
+    let build_scoped_tree = move || -> Vec<NodeId> {
+        let (hidden, _project_key): (bool, Option<String>) = scope_key_memo.get();
+        let row_registry: &Rc<RefCell<HashMap<String, NodeId>>> =
+            state_children.get_catalog_row_nodes();
+        if let Ok(mut map) = row_registry.try_borrow_mut() {
+            map.clear();
+        }
+        if hidden {
+            return Vec::new();
+        }
+        let cur_route: String = active_route.get_untracked();
+        let scoped_nodes: Vec<DocCatalogNode> =
+            state_children.project_scoped_catalog_nodes(&cur_route);
+        let expand_top_default: bool = scoped_nodes.len() == 1 || total_pages <= 24;
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        scoped_nodes
+            .iter()
+            .map(|entry: &DocCatalogNode| {
+                mount_docs_catalog_branch(
+                    entry,
+                    0,
+                    expand_top_default,
+                    active_route,
+                    row_registry,
+                    live_tok,
+                )
+            })
+            .collect()
+    };
     let column_quaternary_style: Style = style! {
+        FlexDirection::Column
         Width(Length::Percent(100.0))
         Gap(2.0)
     };
@@ -4085,7 +4745,7 @@ fn mount_docs_catalog_tree(state: &DocsViewerState, tokens: ThemeTokens) -> Node
         column {
             style: column_quaternary_style
             role: A11yRole::Navigation
-            ..nodes
+            bind_children: build_scoped_tree
         }
     };
     state.get_sidebar_root().set(root);
@@ -4788,11 +5448,6 @@ fn resolve_docs_topbar_icon_btn_style(
     let is_press: bool = press_sig.get();
     let surface: SurfaceColors =
         live_p.interaction_colors(InteractionRole::OutlineSurface, false, is_hov, is_press);
-    let btn_bg: Color = if is_hov || is_press {
-        surface.get_bg()
-    } else {
-        live_p.get_background()
-    };
     style! {
         FlexDirection::Row
         Width(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
@@ -4800,7 +5455,7 @@ fn resolve_docs_topbar_icon_btn_style(
         FlexShrink(0.0)
         JustifyContent::Center
         AlignItems::Center
-        Background(btn_bg)
+        Background(surface.get_bg())
         Border::new(live_g.get_border_width(), surface.get_border())
         Radius(live_g.get_radius_md())
         CursorIcon::Pointer
@@ -4906,6 +5561,9 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         router.replace(&cur_route);
     }
     let breadcrumb_sig: Signal<String> = Signal::new(state.breadcrumb_for_route(&cur_route));
+    let init_sidebar_visible: bool = !state.is_sidebar_hidden_route(&cur_route)
+        && !state.project_scoped_catalog_nodes(&cur_route).is_empty();
+    let sidebar_visible_sig: Signal<bool> = Signal::new(init_sidebar_visible);
     let page_pad_sig: Signal<Edges> = Signal::new(Edges::all(SPACE_LG));
     let swipe_routes: Vec<String> = state.ordered_routes();
     let state_sync: DocsViewerState = state.clone();
@@ -4915,6 +5573,9 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         let _: Effect = Effect::new(move || {
             let target: String = active_route.get();
             let _: bool = breadcrumb_sig.set_if_changed(state_sync.breadcrumb_for_route(&target));
+            let next_sidebar_visible: bool = !state_sync.is_sidebar_hidden_route(&target)
+                && !state_sync.project_scoped_catalog_nodes(&target).is_empty();
+            let _: bool = sidebar_visible_sig.set_if_changed(next_sidebar_visible);
             if router_sync_in.get_current_path().get_untracked() != target {
                 router_sync_in.push(&target);
             }
@@ -4930,6 +5591,9 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let outlet_node: NodeId = router
         .outlet(move |matched: &EuvRouteMatch| {
             let tok: ThemeTokens = untracked(|| state_fallback.get_theme().get_tokens().get());
+            if matched.get_path() == DOCS_DIRECTORY_ROUTE {
+                return mount_docs_full_directory_page(&state_fallback, tok);
+            }
             match state_fallback
                 .get_site()
                 .find_by_route(matched.get_path())
@@ -4958,7 +5622,12 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let sidebar_node: NodeId = mount_docs_catalog_tree(state, tokens);
     let theme_mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
     let has_multi_locales: bool = state.get_site().get_locales().len() > 1;
+    let dir_pill_lbl: &'static str = state.directory_button_label();
     let search_pill_lbl: &'static str = state.search_button_label();
+    let dir_desk_hov: Signal<bool> = Signal::new(false);
+    let dir_desk_press: Signal<bool> = Signal::new(false);
+    let dir_mob_hov: Signal<bool> = Signal::new(false);
+    let dir_mob_press: Signal<bool> = Signal::new(false);
     let search_pill_hov: Signal<bool> = Signal::new(false);
     let search_pill_press: Signal<bool> = Signal::new(false);
     let locale_desk_hov: Signal<bool> = Signal::new(false);
@@ -4996,6 +5665,70 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let mode_btn_style_mob = move || -> Style {
         resolve_docs_topbar_icon_btn_style(tokens, mode_mob_hov, mode_mob_press)
     };
+    let dir_btn_style_mob = move || -> Style {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_palette: ThemePalette = live_tok.get_palette();
+        let live_geo: ThemeGeometry = live_tok.get_geometry();
+        let is_active: bool = active_route.get() == DOCS_DIRECTORY_ROUTE;
+        let surface: SurfaceColors = live_palette.interaction_colors(
+            InteractionRole::OutlineSurface,
+            is_active,
+            dir_mob_hov.get(),
+            dir_mob_press.get(),
+        );
+        style! {
+            FlexDirection::Row
+            Width(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+            Height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+            FlexShrink(0.0)
+            JustifyContent::Center
+            AlignItems::Center
+            Background(surface.get_bg())
+            Border::new(live_geo.get_border_width(), surface.get_border())
+            Radius(live_geo.get_radius_md())
+            CursorIcon::Pointer
+        }
+    };
+    let dir_pill_style = move || -> Style {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_palette: ThemePalette = live_tok.get_palette();
+        let live_geo: ThemeGeometry = live_tok.get_geometry();
+        let is_active: bool = active_route.get() == DOCS_DIRECTORY_ROUTE;
+        let surface: SurfaceColors = live_palette.interaction_colors(
+            InteractionRole::OutlineSurface,
+            is_active,
+            dir_desk_hov.get(),
+            dir_desk_press.get(),
+        );
+        style! {
+            FlexDirection::Row
+            Height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+            FlexShrink(0.0)
+            Padding(Edges::symmetric(0.0, SPACE_SM))
+            JustifyContent::Center
+            AlignItems::Center
+            Gap(SPACE_XS)
+            Background(surface.get_bg())
+            Border::new(live_geo.get_border_width(), surface.get_border())
+            Radius(live_geo.get_radius_md())
+            CursorIcon::Pointer
+        }
+    };
+    let dir_lbl_style = move || -> Style {
+        let live_palette: ThemePalette = use_live_tokens(tokens).get_palette();
+        let is_active: bool = active_route.get() == DOCS_DIRECTORY_ROUTE;
+        let surface: SurfaceColors = live_palette.interaction_colors(
+            InteractionRole::OutlineSurface,
+            is_active,
+            false,
+            false,
+        );
+        style! {
+            FontSize(12.5)
+            FontWeight::Medium
+            TextColor(surface.get_fg())
+        }
+    };
     let search_pill_style = move || -> Style {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
@@ -5004,11 +5737,6 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         let is_press: bool = search_pill_press.get();
         let surface: SurfaceColors =
             live_p.interaction_colors(InteractionRole::OutlineSurface, false, is_hov, is_press);
-        let pill_bg: Color = if is_hov || is_press {
-            surface.get_bg()
-        } else {
-            live_p.get_background()
-        };
         style! {
             FlexDirection::Row
             MinWidth(Length::Px(136.0))
@@ -5018,7 +5746,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             JustifyContent::SpaceBetween
             AlignItems::Center
             Gap(SPACE_SM)
-            Background(pill_bg)
+            Background(surface.get_bg())
             Border::new(live_g.get_border_width(), surface.get_border())
             Radius(live_g.get_radius_md())
             CursorIcon::Pointer
@@ -5026,9 +5754,11 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     };
     let search_lbl_style = move || -> Style {
         let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
+        let surface: SurfaceColors =
+            live_p.interaction_colors(InteractionRole::OutlineSurface, false, false, false);
         style! {
             FontSize(12.5)
-            TextColor(live_p.get_muted_foreground())
+            TextColor(surface.get_fg())
         }
     };
     let kbd_badge_style = move || -> Style {
@@ -5044,9 +5774,28 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             TextColor(live_p.get_muted_foreground())
         }
     };
+    let paint_dir_desk = move |bounds: Rect, display_list: &mut DisplayList| {
+        let live_palette: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let is_active: bool = active_route.get_untracked() == DOCS_DIRECTORY_ROUTE;
+        let fg: Color = live_palette
+            .interaction_colors(InteractionRole::OutlineSurface, is_active, false, false)
+            .get_fg();
+        draw_docs_directory_icon(bounds, display_list, fg);
+    };
+    let paint_dir_mob = move |bounds: Rect, display_list: &mut DisplayList| {
+        let live_palette: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let is_active: bool = active_route.get_untracked() == DOCS_DIRECTORY_ROUTE;
+        let fg: Color = live_palette
+            .interaction_colors(InteractionRole::OutlineSurface, is_active, false, false)
+            .get_fg();
+        draw_docs_directory_icon(bounds, display_list, fg);
+    };
     let paint_search_desk = move |bounds: Rect, display_list: &mut DisplayList| {
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_docs_search_icon(bounds, display_list, live_p.get_muted_foreground());
+        let fg: Color = live_p
+            .interaction_colors(InteractionRole::OutlineSurface, false, false, false)
+            .get_fg();
+        draw_docs_search_icon(bounds, display_list, fg);
     };
     let paint_search_mob = move |bounds: Rect, draw_commands: &mut DisplayList| {
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
@@ -5102,6 +5851,50 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     };
     let st_mode_desk: DocsViewerState = state.clone();
     let st_mode_mob: DocsViewerState = state.clone();
+    let catalog_for_dir_desk: Signal<bool> = state.get_catalog_drawer_open();
+    let catalog_for_dir_mob: Signal<bool> = state.get_catalog_drawer_open();
+    let on_open_dir_desk = move |_: &UiEvent| {
+        let _: bool = catalog_for_dir_desk.set_if_changed(false);
+        let _: bool = locale_open.set_if_changed(false);
+        let _: bool = scheme_open.set_if_changed(false);
+        let _: bool = cmd_open.set_if_changed(false);
+        let _: bool = active_route.set_if_changed(DOCS_DIRECTORY_ROUTE.to_string());
+        request_shell_chrome_reveal();
+    };
+    let on_open_dir_mob = move |_: &UiEvent| {
+        let _: bool = catalog_for_dir_mob.set_if_changed(false);
+        let _: bool = locale_open.set_if_changed(false);
+        let _: bool = scheme_open.set_if_changed(false);
+        let _: bool = cmd_open.set_if_changed(false);
+        let _: bool = active_route.set_if_changed(DOCS_DIRECTORY_ROUTE.to_string());
+        request_shell_chrome_reveal();
+    };
+    let on_dir_desk_enter = move |_: &UiEvent| {
+        let _: bool = dir_desk_hov.set_if_changed(true);
+    };
+    let on_dir_desk_leave = move |_: &UiEvent| {
+        let _: bool = dir_desk_hov.set_if_changed(false);
+        let _: bool = dir_desk_press.set_if_changed(false);
+    };
+    let on_dir_desk_down = move |_: &UiEvent| {
+        let _: bool = dir_desk_press.set_if_changed(true);
+    };
+    let on_dir_desk_up = move |_: &UiEvent| {
+        let _: bool = dir_desk_press.set_if_changed(false);
+    };
+    let on_dir_mob_enter = move |_: &UiEvent| {
+        let _: bool = dir_mob_hov.set_if_changed(true);
+    };
+    let on_dir_mob_leave = move |_: &UiEvent| {
+        let _: bool = dir_mob_hov.set_if_changed(false);
+        let _: bool = dir_mob_press.set_if_changed(false);
+    };
+    let on_dir_mob_down = move |_: &UiEvent| {
+        let _: bool = dir_mob_press.set_if_changed(true);
+    };
+    let on_dir_mob_up = move |_: &UiEvent| {
+        let _: bool = dir_mob_press.set_if_changed(false);
+    };
     let on_open_cmd_desk = move |_: &UiEvent| {
         let _: bool = locale_open.set_if_changed(false);
         let _: bool = scheme_open.set_if_changed(false);
@@ -5267,6 +6060,24 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         row {
             style: row_tertiary_style
             row {
+                bind_style: dir_pill_style
+                role: A11yRole::Button
+                a11y_label: BTN_DIRECTORY_A11Y.to_string()
+                on_pointer_enter: on_dir_desk_enter
+                on_pointer_leave: on_dir_desk_leave
+                on_pointer_down: on_dir_desk_down
+                on_pointer_up: on_dir_desk_up
+                on_click: on_open_dir_desk
+                canvas {
+                    style: canvas_secondary_style
+                    painter: paint_dir_desk
+                }
+                text {
+                    bind_style: dir_lbl_style
+                    { dir_pill_lbl }
+                }
+            }
+            row {
                 bind_style: search_pill_style
                 role: A11yRole::Button
                 a11y_label: BTN_SEARCH_A11Y.to_string()
@@ -5355,6 +6166,20 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         row {
             style: row_secondary_style
             row {
+                bind_style: dir_btn_style_mob
+                role: A11yRole::Button
+                a11y_label: BTN_DIRECTORY_A11Y.to_string()
+                on_pointer_enter: on_dir_mob_enter
+                on_pointer_leave: on_dir_mob_leave
+                on_pointer_down: on_dir_mob_down
+                on_pointer_up: on_dir_mob_up
+                on_click: on_open_dir_mob
+                canvas {
+                    style: canvas_style
+                    painter: paint_dir_mob
+                }
+            }
+            row {
                 bind_style: search_btn_style_mob
                 role: A11yRole::Button
                 a11y_label: BTN_SEARCH_A11Y.to_string()
@@ -5436,11 +6261,23 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let init_mobile_auto_hide: bool =
         vp_for_drawer.get_untracked().get_width() < DESKTOP_LAYOUT_BREAKPOINT;
     let auto_hide_chrome_sig: Signal<bool> = Signal::new(init_mobile_auto_hide);
+    let state_bnav: DocsViewerState = state.clone();
     let (bnav_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let picked: String = bnav_route.get();
             if picked == DOCS_BNAV_CATALOG_ROUTE {
-                let _: bool = catalog_open.set_if_changed(true);
+                let cur_now: String = active_route.get_untracked();
+                if state_bnav.is_sidebar_hidden_route(&cur_now)
+                    || state_bnav.project_scoped_catalog_nodes(&cur_now).is_empty()
+                {
+                    let _: bool = catalog_open.set_if_changed(false);
+                    if cur_now != DOCS_DIRECTORY_ROUTE {
+                        let _: bool = active_route.set_if_changed(DOCS_DIRECTORY_ROUTE.to_string());
+                    }
+                    request_shell_chrome_reveal();
+                } else {
+                    let _: bool = catalog_open.set_if_changed(true);
+                }
             } else if picked == home_for_bnav {
                 let _: bool = catalog_open.set_if_changed(false);
                 if active_route.get_untracked() != home_for_bnav {
@@ -5509,6 +6346,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         tokens,
     )
     .route(active_route)
+    .sidebar_visible(sidebar_visible_sig)
     .drawer_open(catalog_open)
     .brand_logo(euv_brand_logo_image())
     .auto_hide_chrome_on_scroll(init_mobile_auto_hide)
@@ -5693,7 +6531,7 @@ pub fn render_docs_app(
         .unwrap_or_else(|| "/".to_string());
     let active_route: Signal<String> = Signal::new(initial_route);
     let search_query: Signal<String> = Signal::new(String::new());
-    let tokens: ThemeTokens = ThemeTokens::resolve(active_feature_scheme(), ThemeMode::Light);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
     let state: DocsViewerState =
         DocsViewerState::new(site.clone(), active_route, search_query, tokens);
     let mount_state: DocsViewerState = state.clone();
@@ -5742,6 +6580,9 @@ fn resolve_docs_candidate_path(site: &DocSite, raw_path: &str) -> Option<String>
     } else {
         format!("/{}", normalized_segments.join("/"))
     };
+    if candidate == DOCS_DIRECTORY_ROUTE {
+        return Some(DOCS_DIRECTORY_ROUTE.to_string());
+    }
     if let Some(found) = site.resolve_readable_route(&candidate) {
         return Some(found);
     }
@@ -5770,6 +6611,9 @@ fn resolve_docs_candidate_path(site: &DocSite, raw_path: &str) -> Option<String>
             } else {
                 format!("/{}", rest.join("/"))
             };
+            if stripped == DOCS_DIRECTORY_ROUTE {
+                return Some(DOCS_DIRECTORY_ROUTE.to_string());
+            }
             if let Some(found) = site.resolve_readable_route(&stripped) {
                 return Some(found);
             }
@@ -6306,7 +7150,7 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
     };
     let active_route: Signal<String> = Signal::new(initial_route.clone());
     let search_query: Signal<String> = Signal::new(String::new());
-    let tokens: ThemeTokens = ThemeTokens::resolve(active_feature_scheme(), ThemeMode::Light);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
     let state: DocsViewerState = DocsViewerState::new(site, active_route, search_query, tokens);
     if let Some(anchor) = initial_anchor {
         let _: bool = state.get_active_toc_slug().set_if_changed(anchor.clone());

@@ -326,8 +326,8 @@ impl EuvCodeBlock {
     /// - `&Rc<str>` - Shared raw code string.
     /// - `&Rc<str>` - Uppercase language badge label.
     /// - `Option<&str>` - Optional display filename.
-    /// - `(CodeLang, bool, usize, Signal<bool>, NodeId, TextSelectMode)` - Modal metadata `(code_lang, show_nums, line_count, fs_open, inline_copy_txt, select_mode)`.
-    /// - `(&[usize], &Rc<Cell<bool>>, Option<&MarkdownStrCallback>)` - Highlight lines, shared copied flag, and optional copy callback.
+    /// - `CodeBlockFullscreenMeta` - Modal metadata `(code_lang, show_nums, line_count, fs_open, (inline_copy_btn, inline_copy_icon), select_mode)`.
+    /// - `CodeBlockFullscreenExtra<'_>` - Highlight lines, shared copied flag, shared copy reset timer slot, active modal copy node handles, and optional copy callback.
     ///
     /// # Returns
     ///
@@ -338,25 +338,24 @@ impl EuvCodeBlock {
         modal_code_rc: &Rc<str>,
         modal_lang: &Rc<str>,
         modal_filename: Option<&str>,
-        meta: (CodeLang, bool, usize, Signal<bool>, NodeId, TextSelectMode),
-        extra: (&[usize], &Rc<Cell<bool>>, Option<&MarkdownStrCallback>),
+        meta: CodeBlockFullscreenMeta,
+        extra: CodeBlockFullscreenExtra<'_>,
     ) -> NodeId {
-        let (code_lang, show_nums, line_count, fs_open, inline_copy_txt, select_mode): (
-            CodeLang,
-            bool,
-            usize,
-            Signal<bool>,
-            NodeId,
-            TextSelectMode,
-        ) = meta;
-        let (modal_hl, copied_cell, modal_on_copy): (
-            &[usize],
-            &Rc<Cell<bool>>,
-            Option<&MarkdownStrCallback>,
-        ) = extra;
+        let (
+            code_lang,
+            show_nums,
+            line_count,
+            fs_open,
+            (inline_copy_btn, inline_copy_txt),
+            select_mode,
+        ): CodeBlockFullscreenMeta = meta;
+        let (modal_hl, copied_cell, copy_timer_slot, modal_copy_slot, modal_on_copy): CodeBlockFullscreenExtra<'_> = extra;
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let live_g: ThemeGeometry = live_tok.get_geometry();
+        let live_palette: ThemePalette = live_tok.get_palette();
         let live_eva: CodeThemePalette = CodeThemePalette::resolve(live_tok.get_mode());
+        let header_surface: SurfaceColors = resolve_toolbar_header_surface(live_palette);
+        let action_surface: SurfaceColors =
+            resolve_toolbar_action_surface(live_palette, false, false);
         let (modal_body_row, modal_code_col): (NodeId, NodeId) = mount_code_split_body(
             modal_code_rc,
             code_lang,
@@ -369,6 +368,8 @@ impl EuvCodeBlock {
         let m_ctx: Context = ctx.clone();
         let m_copied: Rc<Cell<bool>> = Rc::clone(copied_cell);
         let m_copied_paint: Rc<Cell<bool>> = Rc::clone(copied_cell);
+        let modal_timer_slot: Rc<Cell<u64>> = Rc::clone(copy_timer_slot);
+        let modal_copy_slot_ref: Rc<Cell<(NodeId, NodeId)>> = Rc::clone(modal_copy_slot);
         let init_copy_label: &'static str = if copied_cell.get() {
             CODE_BUTTON_COPIED
         } else {
@@ -391,6 +392,12 @@ impl EuvCodeBlock {
             let m_icon: NodeId = modal_copy_icon_cb.get();
             m_ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
+                    if let Some(inline_node) = tree.get_node_mut(inline_copy_btn) {
+                        *inline_node.get_mut_a11y() = Some(A11yProps::new(
+                            A11yRole::Button,
+                            CODE_BUTTON_COPIED.to_string(),
+                        ));
+                    }
                     if let Some(item_count) = tree.get_node_mut(m_btn) {
                         *item_count.get_mut_a11y() = Some(A11yProps::new(
                             A11yRole::Button,
@@ -402,27 +409,55 @@ impl EuvCodeBlock {
                 },
                 (),
             );
+            let reset_scene: SceneHandle = m_ctx.get_scene().clone();
+            let reset_copied: Rc<Cell<bool>> = Rc::clone(&m_copied);
+            let reset_modal_slot: Rc<Cell<(NodeId, NodeId)>> = Rc::clone(&modal_copy_slot_ref);
+            schedule_copy_feedback_reset(&m_ctx, &modal_timer_slot, move || {
+                reset_copied.set(false);
+                let (active_modal_btn, active_modal_icon): (NodeId, NodeId) =
+                    reset_modal_slot.get();
+                reset_scene.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(inline_node) = tree.get_node_mut(inline_copy_btn) {
+                            *inline_node.get_mut_a11y() = Some(A11yProps::new(
+                                A11yRole::Button,
+                                CODE_BUTTON_COPY.to_string(),
+                            ));
+                        }
+                        if active_modal_btn != NodeId::default()
+                            && let Some(modal_node) = tree.get_node_mut(active_modal_btn)
+                        {
+                            *modal_node.get_mut_a11y() = Some(A11yProps::new(
+                                A11yRole::Button,
+                                CODE_BUTTON_COPY.to_string(),
+                            ));
+                        }
+                        tree.mark_dirty(inline_copy_txt, DIRTY_PAINT);
+                        if active_modal_icon != NodeId::default() {
+                            tree.mark_dirty(active_modal_icon, DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            });
             if let Some(callback_fn) = m_copy_cb.as_ref() {
                 callback_fn(payload.as_str());
             }
         };
         let paint_modal_copy_icon = move |bounds: Rect, display_list: &mut DisplayList| {
             let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
-            let cur_eva: CodeThemePalette = CodeThemePalette::resolve(cur_tok.get_mode());
+            let cur_palette: ThemePalette = cur_tok.get_palette();
             if m_copied_paint.get() {
                 draw_euv_icon(
                     EuvIconName::Check,
                     bounds,
                     display_list,
-                    cur_tok.get_palette().get_success(),
+                    cur_palette.get_success(),
                 );
             } else {
-                draw_euv_icon(
-                    EuvIconName::Copy,
-                    bounds,
-                    display_list,
-                    cur_eva.get_function(),
-                );
+                let icon_fg: Color =
+                    resolve_toolbar_action_surface(cur_palette, false, false).get_fg();
+                draw_euv_icon(EuvIconName::Copy, bounds, display_list, icon_fg);
             }
         };
         let on_close_btn = move |_: &UiEvent| {
@@ -432,7 +467,6 @@ impl EuvCodeBlock {
             .a11y_label(CODE_BUTTON_CLOSE)
             .on_click(on_close_btn)
             .mount();
-        let modal_ctrl_h: f32 = live_g.get_control_sm();
         let m_title: &str = modal_filename.unwrap_or(live_eva.get_theme_name());
         let m_lang: &str = modal_lang;
         let lines_badge: String = format!("{line_count} L");
@@ -469,7 +503,7 @@ impl EuvCodeBlock {
             JustifyContent::SpaceBetween
             AlignItems::Center
             Gap(SPACE_SM)
-            Background(live_eva.get_header_bg())
+            Background(header_surface.get_bg())
             Overflow::Hidden
             TextSelectMode::None
         };
@@ -512,46 +546,29 @@ impl EuvCodeBlock {
             TextOverflow::Ellipsis
             FontSize(13.0)
             FontWeight::SemiBold
-            TextColor(live_eva.get_foreground())
+            TextColor(header_surface.get_fg())
         };
         let row_eleventh_style: Style = style! {
             FlexShrink(0.0)
             AlignItems::Center
             Gap(SPACE_XS)
         };
-        let row_twelfth_style: Style = style! {
-            Height(Length::Px(modal_ctrl_h))
-            Padding(Edges::symmetric(0.0, SPACE_SM))
-            JustifyContent::Center
-            AlignItems::Center
-            Radius(live_g.get_radius_sm())
-            Overflow::Hidden
-            Background(live_eva.get_background())
-            Border::new(1.0, live_eva.get_border())
-        };
+        let row_twelfth_style: Style = toolbar_action_badge_style(live_tok);
         let text_sixth_style: Style = style! {
             FontSize(10.5)
             FontWeight::Bold
-            TextColor(live_eva.get_keyword())
+            TextColor(action_surface.get_fg())
             TextOverflow::Clip
         };
         let text_seventh_style: Style = style! {
             FontSize(10.5)
             FontFamily::Monospace
-            TextColor(live_eva.get_line_number())
+            TextColor(action_surface.get_fg())
             TextOverflow::Clip
         };
-        let row_thirteenth_style: Style = style! {
-            Width(Length::Px(modal_ctrl_h))
-            Height(Length::Px(modal_ctrl_h))
-            JustifyContent::Center
-            AlignItems::Center
-            Radius(live_g.get_radius_sm())
-            Overflow::Hidden
-            CursorIcon::Pointer
-            Background(live_eva.get_background())
-            Border::new(1.0, live_eva.get_border())
-        };
+        let row_thirteenth_style: Style = toolbar_action_button_style(live_tok, true, false, false);
+        let modal_copy_hover_paint: PaintStyle =
+            toolbar_action_button_style(live_tok, true, true, false).get_paint();
         let canvas_secondary_style: Style = style! {
             Width(Length::Px(14.0))
             Height(Length::Px(14.0))
@@ -559,7 +576,7 @@ impl EuvCodeBlock {
         let view_seventh_style: Style = style! {
             Width(Length::Percent(100.0))
             Height(Length::Px(1.0))
-            Background(live_eva.get_border())
+            Background(live_palette.get_border())
         };
         let scroll_secondary_style: Style = style! {
             modal_scroll_st
@@ -676,12 +693,16 @@ impl EuvCodeBlock {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
+                if let Some(copy_node) = tree.get_node_mut(modal_copy_btn) {
+                    let _: &mut SceneNode = copy_node.set_hover_style(Some(modal_copy_hover_paint));
+                }
                 tree.attach_scope(card, safe_scope);
             },
             (),
         );
         modal_copy_btn_cell.set(modal_copy_btn);
         modal_copy_icon_cell.set(modal_copy_icon);
+        modal_copy_slot.set((modal_copy_btn, modal_copy_icon));
         modal_code_col_cell.set(modal_code_col);
         card
     }
@@ -700,8 +721,10 @@ impl EuvCodeBlock {
     pub(crate) fn mount_in_tree(&self, tree: &mut SceneTree, ctx: &Context) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
+        let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
-        let ctrl_sm: f32 = geometry.get_control_sm();
+        let header_surface: SurfaceColors = resolve_toolbar_header_surface(palette);
+        let action_surface: SurfaceColors = resolve_toolbar_action_surface(palette, false, false);
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let Self {
             code,
@@ -755,14 +778,16 @@ impl EuvCodeBlock {
             (show_nums, CODE_FONT_SIZE, select_mode),
         );
         let copied_cell: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let copy_timer_slot: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+        let modal_copy_slot: Rc<Cell<(NodeId, NodeId)>> =
+            Rc::new(Cell::new((NodeId::default(), NodeId::default())));
         let fs_open_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
         let border_w: f32 = geometry.get_border_width().max(0.0);
         let outer_radius_px: f32 = geometry.get_radius_md().max(0.0);
         let inner_radius_px: f32 = concentric_radius(outer_radius_px, border_w);
         let radius_md: CornerRadius = CornerRadius::all(outer_radius_px);
-        let radius_sm: CornerRadius = CornerRadius::all(geometry.get_radius_sm().max(0.0));
         let eva_bg: Color = eva.get_background();
-        let eva_border: Border = Border::new(border_w, eva.get_border());
+        let card_border: Border = Border::new(border_w, palette.get_border());
         let expanded_w: f32 = (natural_w + border_w * 2.0).max(240.0);
         let mut root_st: Style = style! {
             TextSelectMode::None
@@ -787,7 +812,7 @@ impl EuvCodeBlock {
         root_st
             .get_mut_paint()
             .set_background(Some(eva_bg))
-            .set_border(eva_border)
+            .set_border(card_border)
             .set_radius(radius_md);
         let root: NodeId = tree.create_view(root_st);
         let mut header_st: Style = style! {
@@ -811,7 +836,7 @@ impl EuvCodeBlock {
                 0.0,
                 0.0,
             ))
-            .set_background(Some(eva.get_header_bg()));
+            .set_background(Some(header_surface.get_bg()));
         let header_row: NodeId = tree.create_view(header_st);
         let mut left_st: Style = Style::default();
         left_st
@@ -867,7 +892,7 @@ impl EuvCodeBlock {
             .set_overflow(TextOverflow::Ellipsis)
             .set_font_size(12.0)
             .set_weight(FontWeight::SemiBold)
-            .set_color(eva.get_foreground());
+            .set_color(header_surface.get_fg());
         let title_txt: NodeId = tree.create_text(header_title_str.to_string(), title_st);
         tree.append_children(left_row, &[dots_row, title_txt]);
         let mut right_st: Style = Style::default();
@@ -879,46 +904,21 @@ impl EuvCodeBlock {
             .set_row_gap(SPACE_XS)
             .set_column_gap(SPACE_XS);
         let right_row: NodeId = tree.create_view(right_st);
-        let mut pill_st: Style = Style::default();
-        pill_st
-            .get_mut_layout()
-            .set_flex_direction(FlexDirection::Row)
-            .set_height(Length::Px(ctrl_sm))
-            .set_padding(Edges::symmetric(0.0, SPACE_SM))
-            .set_justify_content(JustifyContent::Center)
-            .set_align_items(AlignItems::Center)
-            .set_overflow(Overflow::Hidden);
-        pill_st
-            .get_mut_paint()
-            .set_radius(radius_sm)
-            .set_background(Some(eva_bg))
-            .set_border(eva_border);
+        let pill_st: Style = toolbar_action_badge_style(tokens);
         let lang_badge: NodeId = tree.create_view(pill_st);
         let mut lang_txt_st: Style = Style::default();
         lang_txt_st
             .get_mut_text()
             .set_font_size(10.5)
             .set_weight(FontWeight::Bold)
-            .set_color(eva.get_keyword())
+            .set_color(action_surface.get_fg())
             .set_align(TextAlign::Center)
             .set_overflow(TextOverflow::Clip);
         let lang_txt: NodeId = tree.create_text(display_lang_rc.to_string(), lang_txt_st);
         tree.append_child(lang_badge, lang_txt);
-        let mut icon_btn_st: Style = Style::default();
-        icon_btn_st
-            .get_mut_layout()
-            .set_flex_direction(FlexDirection::Row)
-            .set_width(Length::Px(ctrl_sm))
-            .set_height(Length::Px(ctrl_sm))
-            .set_justify_content(JustifyContent::Center)
-            .set_align_items(AlignItems::Center)
-            .set_overflow(Overflow::Hidden);
-        icon_btn_st
-            .get_mut_paint()
-            .set_radius(radius_sm)
-            .set_background(Some(eva_bg))
-            .set_border(eva_border)
-            .set_cursor(CursorIcon::Pointer);
+        let icon_btn_st: Style = toolbar_action_button_style(tokens, true, false, false);
+        let inline_copy_hover_paint: PaintStyle =
+            toolbar_action_button_style(tokens, true, true, false).get_paint();
         let mut icon_st: Style = Style::default();
         icon_st
             .get_mut_layout()
@@ -929,21 +929,18 @@ impl EuvCodeBlock {
         let paint_copy_icon: CanvasDrawCallback = Rc::new(RefCell::new(
             move |bounds: Rect, draw_commands: &mut DisplayList| {
                 let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-                let cur_eva: CodeThemePalette = CodeThemePalette::resolve(cur_tok.get_mode());
+                let cur_palette: ThemePalette = cur_tok.get_palette();
                 if copied_for_icon.get() {
                     draw_euv_icon(
                         EuvIconName::Check,
                         bounds,
                         draw_commands,
-                        cur_tok.get_palette().get_success(),
+                        cur_palette.get_success(),
                     );
                 } else {
-                    draw_euv_icon(
-                        EuvIconName::Copy,
-                        bounds,
-                        draw_commands,
-                        cur_eva.get_function(),
-                    );
+                    let icon_fg: Color =
+                        resolve_toolbar_action_surface(cur_palette, false, false).get_fg();
+                    draw_euv_icon(EuvIconName::Copy, bounds, draw_commands, icon_fg);
                 }
             },
         ));
@@ -957,7 +954,7 @@ impl EuvCodeBlock {
             .set_height(Length::Px(1.0));
         div_st
             .get_mut_paint()
-            .set_background(Some(eva.get_border()));
+            .set_background(Some(palette.get_border()));
         let div_node: NodeId = tree.create_view(div_st);
         let mut scroll_st: Style = Style::default();
         scroll_st
@@ -1019,12 +1016,15 @@ impl EuvCodeBlock {
         let on_copy_inline: Option<MarkdownStrCallback> = on_copy.clone();
         let code_for_copy: Rc<str> = Rc::clone(&code_rc);
         let copied_for_copy: Rc<Cell<bool>> = Rc::clone(&copied_cell);
+        let timer_for_copy: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
+        let modal_slot_for_copy: Rc<Cell<(NodeId, NodeId)>> = Rc::clone(&modal_copy_slot);
         let on_copy_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
             let selected_opt: Option<String> =
                 ctx_copy.get_scene().get_selected_text_within(code_col);
             let payload: String = selected_opt.unwrap_or_else(|| code_for_copy.to_string());
             let _: bool = ctx_copy.copy_to_clipboard(payload.as_str());
             copied_for_copy.set(true);
+            let (active_modal_btn, active_modal_icon): (NodeId, NodeId) = modal_slot_for_copy.get();
             ctx_copy.get_scene().with_write(
                 |scene_tree: &mut SceneTree| {
                     if let Some(item_count) = scene_tree.get_node_mut(copy_btn) {
@@ -1033,10 +1033,51 @@ impl EuvCodeBlock {
                             CODE_BUTTON_COPIED.to_string(),
                         ));
                     }
+                    if active_modal_btn != NodeId::default()
+                        && let Some(modal_node) = scene_tree.get_node_mut(active_modal_btn)
+                    {
+                        *modal_node.get_mut_a11y() = Some(A11yProps::new(
+                            A11yRole::Button,
+                            CODE_BUTTON_COPIED.to_string(),
+                        ));
+                    }
                     scene_tree.mark_dirty(copy_txt_node, DIRTY_PAINT);
+                    if active_modal_icon != NodeId::default() {
+                        scene_tree.mark_dirty(active_modal_icon, DIRTY_PAINT);
+                    }
                 },
                 (),
             );
+            let reset_scene: SceneHandle = ctx_copy.get_scene().clone();
+            let reset_copied: Rc<Cell<bool>> = Rc::clone(&copied_for_copy);
+            let reset_modal_slot: Rc<Cell<(NodeId, NodeId)>> = Rc::clone(&modal_slot_for_copy);
+            schedule_copy_feedback_reset(&ctx_copy, &timer_for_copy, move || {
+                reset_copied.set(false);
+                let (modal_btn, modal_icon): (NodeId, NodeId) = reset_modal_slot.get();
+                reset_scene.with_write(
+                    |scene_tree: &mut SceneTree| {
+                        if let Some(item_count) = scene_tree.get_node_mut(copy_btn) {
+                            *item_count.get_mut_a11y() = Some(A11yProps::new(
+                                A11yRole::Button,
+                                CODE_BUTTON_COPY.to_string(),
+                            ));
+                        }
+                        if modal_btn != NodeId::default()
+                            && let Some(modal_node) = scene_tree.get_node_mut(modal_btn)
+                        {
+                            *modal_node.get_mut_a11y() = Some(A11yProps::new(
+                                A11yRole::Button,
+                                CODE_BUTTON_COPY.to_string(),
+                            ));
+                        }
+                        scene_tree.mark_dirty(copy_txt_node, DIRTY_PAINT);
+                        if modal_icon != NodeId::default() {
+                            scene_tree.mark_dirty(modal_icon, DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            });
             if let Some(callback_fn) = on_copy_inline.as_ref() {
                 callback_fn(payload.as_str());
             }
@@ -1044,6 +1085,7 @@ impl EuvCodeBlock {
         if let Some(node) = tree.get_node_mut(copy_btn) {
             node.get_mut_handlers().set_on_click(Some(on_copy_handler));
             node.get_mut_interaction().set_focusable(true);
+            let _: &mut SceneNode = node.set_hover_style(Some(inline_copy_hover_paint));
             *node.get_mut_a11y() = Some(A11yProps::new(
                 A11yRole::Button,
                 CODE_BUTTON_COPY.to_string(),
@@ -1083,6 +1125,8 @@ impl EuvCodeBlock {
             let hl_build: Vec<usize> = modal_hl.clone();
             let cb_build: Option<MarkdownStrCallback> = modal_on_copy.clone();
             let copied_build: Rc<Cell<bool>> = Rc::clone(&copied_cell);
+            let copy_timer_build: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
+            let modal_copy_build: Rc<Cell<(NodeId, NodeId)>> = Rc::clone(&modal_copy_slot);
             let on_fs_key: UiEventHandler = Rc::new(RefCell::new(move |ui_event: &UiEvent| {
                 if matches!(
                     ui_event.get_kind(),
@@ -1199,10 +1243,16 @@ impl EuvCodeBlock {
                                     show_nums,
                                     line_count,
                                     fs_open,
-                                    copy_txt_node,
+                                    (copy_btn, copy_txt_node),
                                     select_mode,
                                 ),
-                                (&hl_build, &copied_build, cb_build.as_ref()),
+                                (
+                                    &hl_build,
+                                    &copied_build,
+                                    &copy_timer_build,
+                                    &modal_copy_build,
+                                    cb_build.as_ref(),
+                                ),
                             )
                         });
                         let portal_shown: bool = modal_card != NodeId::default()
@@ -1225,10 +1275,9 @@ impl EuvCodeBlock {
                                         computed_style
                                             .get_mut_paint()
                                             .set_background(Some(live_eva.get_background()))
-                                            .set_pointer_events(PointerEvents::Auto)
-                                            .set_opacity(1.0)
-                                            .set_transform(Transform2D::default());
+                                            .set_pointer_events(PointerEvents::Auto);
                                     }
+                                    animate_fullscreen_portal_enter(time_step, fs_portal);
                                     let _: Vec<(UiEventHandler, UiEvent)> =
                                         time_step.update_focus(Some(fs_portal));
                                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
@@ -1258,7 +1307,7 @@ impl EuvCodeBlock {
                         if fs_acquired.replace(false) {
                             exit_fullscreen();
                         }
-                        handle_ov.dismiss_portal_immediate(fs_portal);
+                        animate_fullscreen_portal_exit(&ctx_build, fs_portal, true);
                     }
                 })
             });
@@ -1770,7 +1819,7 @@ impl EuvMarkdownInlineCode {
         row_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
-            .set_align_self(AlignSelf::Start)
+            .set_width(Length::FitContent)
             .set_max_width(Length::Percent(100.0))
             .set_padding(Edges::symmetric(1.0, SPACE_XS))
             .set_justify_content(JustifyContent::Center)
@@ -2487,7 +2536,7 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
-                    .set_align_self(AlignSelf::Start)
+                    .set_width(Length::FitContent)
                     .set_justify_content(JustifyContent::Center)
                     .set_align_items(AlignItems::Center)
                     .set_max_width(Length::Percent(100.0))
@@ -2555,7 +2604,7 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
-                    .set_align_self(AlignSelf::Start)
+                    .set_width(Length::FitContent)
                     .set_justify_content(JustifyContent::Center)
                     .set_align_items(AlignItems::Center)
                     .set_max_width(Length::Percent(100.0))
@@ -2676,7 +2725,7 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
-                    .set_align_self(AlignSelf::Start)
+                    .set_width(Length::FitContent)
                     .set_justify_content(JustifyContent::Center)
                     .set_align_items(AlignItems::Center)
                     .set_padding(Edges::symmetric(2.0, 6.0))
@@ -2716,7 +2765,7 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
-                    .set_align_self(AlignSelf::Start)
+                    .set_width(Length::FitContent)
                     .set_flex_wrap(FlexWrap::Wrap)
                     .set_align_items(AlignItems::Center)
                     .set_max_width(Length::Percent(100.0))
@@ -4415,7 +4464,7 @@ impl EuvMarkdownTable {
         let (text_select, fs_open): (Option<TextSelectMode>, Signal<bool>) = opts;
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
-        let live_eva: CodeThemePalette = CodeThemePalette::resolve(live_tok.get_mode());
+        let header_surface: SurfaceColors = resolve_toolbar_header_surface(live_p);
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let init_fs: FullscreenSafeLayout =
@@ -4465,7 +4514,7 @@ impl EuvMarkdownTable {
             JustifyContent::SpaceBetween
             AlignItems::Center
             Gap(SPACE_SM)
-            Background(live_eva.get_header_bg())
+            Background(header_surface.get_bg())
             Overflow::Hidden
             TextSelectMode::None
         };
@@ -4475,7 +4524,7 @@ impl EuvMarkdownTable {
             MinWidth(Length::Px(0.0))
             FontSize(13.0)
             FontWeight::SemiBold
-            TextColor(live_p.get_foreground())
+            TextColor(header_surface.get_fg())
             TextOverflow::Ellipsis
         };
         let view_tertiary_style: Style = style! {
@@ -4578,7 +4627,7 @@ impl EuvMarkdownTable {
         let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
         let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
-        let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
+        let header_surface: SurfaceColors = resolve_toolbar_header_surface(palette);
         let Self {
             headers,
             alignments,
@@ -4623,7 +4672,7 @@ impl EuvMarkdownTable {
             .set_overflow(Overflow::Hidden);
         toolbar_st
             .get_mut_paint()
-            .set_background(Some(eva.get_header_bg()));
+            .set_background(Some(header_surface.get_bg()));
         let toolbar_row: NodeId = tree.create_view(toolbar_st);
         let mut title_st: Style = Style::default();
         title_st
@@ -4854,10 +4903,9 @@ impl EuvMarkdownTable {
                                         computed_style
                                             .get_mut_paint()
                                             .set_background(Some(live_bg))
-                                            .set_pointer_events(PointerEvents::Auto)
-                                            .set_opacity(1.0)
-                                            .set_transform(Transform2D::default());
+                                            .set_pointer_events(PointerEvents::Auto);
                                     }
+                                    animate_fullscreen_portal_enter(blend_factor, fs_portal);
                                     let _: Vec<(UiEventHandler, UiEvent)> =
                                         blend_factor.update_focus(Some(fs_portal));
                                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
@@ -4887,7 +4935,7 @@ impl EuvMarkdownTable {
                         if fs_acquired.replace(false) {
                             exit_fullscreen();
                         }
-                        handle_ov.dismiss_portal_immediate(fs_portal);
+                        animate_fullscreen_portal_exit(&ctx_build, fs_portal, true);
                     }
                 })
             });

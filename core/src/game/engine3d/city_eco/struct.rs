@@ -92,6 +92,77 @@ pub struct WindSwayProp3D {
     pub(crate) sway_amplitude: f32,
 }
 
+/// Dynamic physical state for a knockable street prop or crushable flora patch responding to vehicle impacts.
+#[derive(Clone, Copy, Data, Debug, PartialEq)]
+pub struct InteractiveProp3D {
+    /// Owning dynamic scene object index inside `World3D::objects`.
+    #[get(type(copy))]
+    pub(crate) object_index: usize,
+    /// Optional attached child scene object (such as a boulevard `lamp_head_*`) that falls with the primary prop.
+    #[get(type(copy))]
+    pub(crate) attached_obj_index: Option<usize>,
+    /// Optional `PointLight3D` index extinguished or dimmed when a streetlamp is knocked down.
+    #[get(type(copy))]
+    pub(crate) attached_light_index: Option<usize>,
+    /// Relative local-space offset of `attached_obj_index` from the primary object origin.
+    #[get(type(copy))]
+    pub(crate) attached_local_offset: Vec3,
+    /// Anchored scale of `attached_obj_index` when present.
+    #[get(type(copy))]
+    pub(crate) attached_base_scale: Vec3,
+    /// Physical response behavior category.
+    #[get(type(copy))]
+    pub(crate) prop_kind: InteractivePropKind3D,
+    /// Initial anchored world-space base position.
+    #[get(type(copy))]
+    pub(crate) base_position: Vec3,
+    /// Current world-space position.
+    #[get(type(copy))]
+    pub(crate) position: Vec3,
+    /// Anchored upright orientation yaw in radians.
+    #[get(type(copy))]
+    pub(crate) base_yaw_rad: f32,
+    /// Anchored upright scale.
+    #[get(type(copy))]
+    pub(crate) base_scale: Vec3,
+    /// Current world-space rotation quaternion.
+    #[get(type(copy))]
+    pub(crate) rotation: Quat,
+    /// Linear launch velocity in meters per second after knockdown.
+    #[get(type(copy))]
+    pub(crate) velocity: Vec3,
+    /// Angular tumbling velocity `(pitch, yaw, roll)` in radians per second after knockdown.
+    #[get(type(copy))]
+    pub(crate) angular_velocity: Vec3,
+    /// Horizontal interaction radius in meters for vehicle contact detection.
+    #[get(type(copy))]
+    pub(crate) hit_radius: f32,
+    /// Vertical center resting offset in meters when lying knocked over on the ground.
+    #[get(type(copy))]
+    pub(crate) rest_height_offset: f32,
+    /// Whether this rigid prop has been struck and detached from its mount.
+    #[get(type(copy))]
+    pub(crate) knocked: bool,
+    /// Whether a knocked rigid prop has finished bouncing and come to rest.
+    #[get(type(copy))]
+    pub(crate) settled: bool,
+    /// Remaining duration in seconds for a sheared fire hydrant's vertical water geyser fountain.
+    #[get(type(copy))]
+    pub(crate) geyser_timer_secs: f32,
+    /// Normalized trampling flatten factor in `[0.0, 1.0]` for crushable flowers, grass, and shrubs.
+    #[get(type(copy))]
+    pub(crate) crush_amount: f32,
+    /// Normalized horizontal lean direction X component for crushed flora.
+    #[get(type(copy))]
+    pub(crate) crush_dir_east: f32,
+    /// Normalized horizontal lean direction Z component for crushed flora.
+    #[get(type(copy))]
+    pub(crate) crush_dir_north: f32,
+    /// Short cooldown in seconds preventing repeated impact particle bursts on consecutive frames.
+    #[get(type(copy))]
+    pub(crate) burst_cooldown_secs: f32,
+}
+
 /// Aggregated inventory telemetry summarizing populated city ecosystem, street furniture, and perimeter skyline counts.
 #[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
 pub struct CityEcosystemSummary3D {
@@ -158,6 +229,10 @@ pub struct CityEcosystemState3D {
     pub(crate) birds: Vec<FlockingBirdInstance3D>,
     /// Gentle wind-swaying riverbank reeds and foliage accents.
     pub(crate) wind_sway_props: Vec<WindSwayProp3D>,
+    /// Knockable street furniture and crushable urban flora reacting dynamically to vehicle collisions.
+    pub(crate) interactive_props: Vec<InteractiveProp3D>,
+    /// Pre-indexed `(position, is_cherry_blossom)` tree canopy anchors for O(trees) leaf-flutter emission with zero object-list scanning.
+    pub(crate) tree_canopy_anchors: Vec<(Vec3, bool)>,
     /// Dynamic shimmering river surface ribbon object indices.
     pub(crate) river_water_objects: Vec<usize>,
     /// Populated object count summary for deterministic verification and telemetry.
@@ -213,15 +288,15 @@ pub(crate) struct CityEcoMeshKit3D {
     /// Arched river bridge parapet and steel truss rib mesh identifier.
     #[get(type(copy))]
     pub(crate) bridge_parapet: usize,
+    /// Drivable 3D road bridge deck and masonry vault mesh identifier.
+    #[get(type(copy))]
+    pub(crate) bridge_deck: usize,
     /// Elevated arched pedestrian footbridge mesh identifier.
     #[get(type(copy))]
     pub(crate) footbridge: usize,
     /// Stepped mossy stone river embankment block mesh identifier.
     #[get(type(copy))]
     pub(crate) river_embankment: usize,
-    /// Shimmering animated river surface accent ribbon mesh identifier.
-    #[get(type(copy))]
-    pub(crate) river_ribbon: usize,
     /// Mid-rise brick residential block mesh identifier.
     #[get(type(copy))]
     pub(crate) midrise_brick: usize,

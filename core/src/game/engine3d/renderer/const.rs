@@ -2,6 +2,10 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENGINE3D_WORKER_PREFIX: &str = "euv-3d";
 
+/// macOS `QOS_CLASS_USER_INTERACTIVE` priority value (`0x21`) keeping real-time 3D workers on P-cores ahead of background tasks.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
+
 /// Maximum total 3D renderer threads (caller plus background workers) in `Engine3dWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENGINE3D_WORKER_MAX_THREADS: usize = 24;
@@ -22,6 +26,50 @@ pub(crate) const ENGINE3D_TILE_MAX_PX: usize = 64;
 
 /// Maximum tangent edge-walk radius in pixels for morphological silhouette anti-aliasing.
 pub(crate) const MLAA_MAX_WALK_STEPS: usize = 8;
+
+/// Bilinear value-noise X corner lane offsets `[0, 1, 0, 1]` for zero-spill ARM64 NEON hashing.
+#[cfg(target_arch = "aarch64")]
+pub(crate) const SKY_NOISE_DX_OFF: [u32; 4] = [0, 1, 0, 1];
+
+/// Bilinear value-noise Y corner lane offsets `[0, 0, 1, 1]` for zero-spill ARM64 NEON hashing.
+#[cfg(target_arch = "aarch64")]
+pub(crate) const SKY_NOISE_DY_OFF: [u32; 4] = [0, 0, 1, 1];
+
+/// Sequential 4-lane index vector `[0.0, 1.0, 2.0, 3.0]` for zero-spill ARM64 NEON span evaluation.
+#[cfg(target_arch = "aarch64")]
+pub(crate) const LANE_IDX_0123: [f32; 4] = [0.0, 1.0, 2.0, 3.0];
+
+/// Precomputed reciprocal table `1.0 / span` for MLAA edge-span lengths `0..=16`, eliminating scalar float division per edge pixel.
+pub(crate) const MLAA_INV_SPAN_16: [f32; 17] = [
+    1.0,
+    1.0,
+    1.0 / 2.0,
+    1.0 / 3.0,
+    1.0 / 4.0,
+    1.0 / 5.0,
+    1.0 / 6.0,
+    1.0 / 7.0,
+    1.0 / 8.0,
+    1.0 / 9.0,
+    1.0 / 10.0,
+    1.0 / 11.0,
+    1.0 / 12.0,
+    1.0 / 13.0,
+    1.0 / 14.0,
+    1.0 / 15.0,
+    1.0 / 16.0,
+];
+
+/// Precomputed reciprocal table `1.0 / contrast` for MLAA subpixel anti-aliasing contrast values `0..=255`, eliminating scalar float division per edge pixel.
+pub(crate) const MLAA_RECIP_CONTRAST: [f32; 256] = {
+    let mut table: [f32; 256] = [1.0; 256];
+    let mut idx: usize = 1;
+    while idx < 256 {
+        table[idx] = 1.0 / (idx as f32);
+        idx += 1;
+    }
+    table
+};
 
 /// 16-tap Vogel-disk blue-noise tangent offsets for frame-rotated soft-shadow ray penumbras.
 pub(crate) const SOFT_SHADOW_RING_16: [(f32, f32); 16] = [
@@ -66,8 +114,8 @@ pub(crate) const GI_HEMI_RING_16: [[f32; 3]; 16] = [
 /// Minimum frustum-visible object count activating the 8-way parallel geometry front-end.
 pub(crate) const GEOM_PARALLEL_MIN_OBJECTS: usize = 48;
 
-/// Fixed worker chunk count for deterministic parallel geometry projection and triangle setup.
-pub(crate) const GEOM_PARALLEL_CHUNKS: usize = 8;
+/// Fixed worker chunk count for deterministic strided parallel geometry projection and triangle setup.
+pub(crate) const GEOM_PARALLEL_CHUNKS: usize = 24;
 
 /// Target mid-gray normalized luminance for UE5-style eye-adaptation auto-exposure.
 pub(crate) const AUTO_EXPOSURE_TARGET_LUMA: f32 = 0.38;

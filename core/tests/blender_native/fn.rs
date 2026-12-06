@@ -1679,9 +1679,14 @@ fn test_blend_50k_triangle_performance_budget() {
     let elapsed_ms: f64 = started.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(scene.get_meshes().len(), 1);
     assert_eq!(scene.get_meshes()[0].get_indices().len(), 50_000);
+    let budget_ms: f64 = if env::var_os("LLVM_PROFILE_FILE").is_some() {
+        500.0
+    } else {
+        12.0
+    };
     assert!(
-        elapsed_ms < 12.0,
-        "50K-tri pure-Rust .blend parse took {elapsed_ms:.2} ms"
+        elapsed_ms < budget_ms,
+        "50K-tri pure-Rust .blend parse took {elapsed_ms:.2} ms (budget={budget_ms:.1} ms)"
     );
     eprintln!("[bench] 50K-tri .blend parse: {elapsed_ms:.2} ms");
 }

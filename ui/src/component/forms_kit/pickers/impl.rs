@@ -161,19 +161,6 @@ impl EuvDateRangePreset {
 
 /// Ordering, containment, and formatting helpers for `EuvDateRange`.
 impl EuvDateRange {
-    /// Constructs an empty date range with neither start nor end selected.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Empty range.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self {
-            start: None,
-            end: None,
-        }
-    }
-
     /// Constructs a normalized inclusive date range ensuring `start <= end`.
     ///
     /// # Arguments
@@ -525,7 +512,7 @@ impl EuvDateRangePicker {
             }
         };
         let on_clear = move |_: &UiEvent| {
-            let _: bool = range_sig.set_if_changed(EuvDateRange::empty());
+            let _: bool = range_sig.set_if_changed(EuvDateRange::default());
             let _: bool = hovered_day.set_if_changed(None);
         };
         let on_prev_month = move |_: &UiEvent| {

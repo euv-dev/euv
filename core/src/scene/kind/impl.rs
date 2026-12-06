@@ -523,7 +523,8 @@ impl InputNodeState {
     /// - `Option<(usize, usize)>` - Sorted valid UTF-8 byte bounds `(start, end)` with `start < end`.
     #[must_use]
     pub fn selection_byte_range(&self) -> Option<(usize, usize)> {
-        let anchor_raw: usize = self.get_selection_anchor()?;
+        let anchor_opt: Option<usize> = self.get_selection_anchor();
+        let anchor_raw: usize = anchor_opt?;
         let anchor: usize = Self::snap_utf8_boundary(self.get_value(), anchor_raw);
         let caret: usize = self.clamped_caret_byte();
         if anchor == caret {

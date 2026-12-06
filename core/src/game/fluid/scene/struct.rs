@@ -42,6 +42,22 @@ pub(crate) struct GyroLiquidSceneState {
     /// Optional explicit user-configured optical resolution scale (`1.0` default = lossless 1:1 physical pixels).
     #[get(type(copy))]
     pub(crate) resolution_scale: f32,
+    /// Monotonic simulation revision bumped whenever liquid physics or vessel state changes.
+    #[get(type(copy))]
+    pub(crate) sim_revision: u64,
+    /// Zero-copy cached optical water frame reused on route re-entry and HUD-only repaints when `sim_revision`, dimensions, and `alpha` are unchanged.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) cached_frame: Option<PooledFrameRef>,
+    /// Simulation revision matching `cached_frame`.
+    #[get(type(copy))]
+    pub(crate) cached_sim_rev: u64,
+    /// Quantized interpolation alpha matching `cached_frame`.
+    #[get(type(copy))]
+    pub(crate) cached_alpha_milli: i32,
+    /// Physical optical dimensions `(width, height)` matching `cached_frame`.
+    #[get(type(copy))]
+    pub(crate) cached_dims: (u32, u32),
 }
 
 /// Shareable high-fidelity gyroscope liquid water `GameScene` ready for `GameEngineHost`, arbitrary dynamic resize, and edge-to-edge fullscreen.

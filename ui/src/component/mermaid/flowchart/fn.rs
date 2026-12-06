@@ -1062,16 +1062,29 @@ fn draw_flowchart_node_shaped(
                 radius: CornerRadius::all(4.0),
                 border: Border::new(1.6, stroke_col),
             });
+            let border_inset: f32 = 1.6;
             let stripe: f32 = MERMAID_SUBROUTINE_STRIPE_X;
             display_list.push(DrawCommand::Line {
-                from: Point::new(rect_bounds.get_x() + stripe, rect_bounds.get_y()),
-                to: Point::new(rect_bounds.get_x() + stripe, rect_bounds.bottom()),
+                from: Point::new(
+                    rect_bounds.get_x() + stripe,
+                    rect_bounds.get_y() + border_inset,
+                ),
+                to: Point::new(
+                    rect_bounds.get_x() + stripe,
+                    rect_bounds.bottom() - border_inset,
+                ),
                 color: stroke_col,
                 width: 1.4,
             });
             display_list.push(DrawCommand::Line {
-                from: Point::new(rect_bounds.right() - stripe, rect_bounds.get_y()),
-                to: Point::new(rect_bounds.right() - stripe, rect_bounds.bottom()),
+                from: Point::new(
+                    rect_bounds.right() - stripe,
+                    rect_bounds.get_y() + border_inset,
+                ),
+                to: Point::new(
+                    rect_bounds.right() - stripe,
+                    rect_bounds.bottom() - border_inset,
+                ),
                 color: stroke_col,
                 width: 1.4,
             });

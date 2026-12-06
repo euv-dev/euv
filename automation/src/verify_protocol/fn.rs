@@ -3318,7 +3318,8 @@ pub fn dispatch_headless_ai_protocol_json(request_json: &str) -> String {
 /// # Safety
 ///
 /// Caller must ensure `request_ptr` is either null or points to `request_len` readable bytes (or a valid NUL-terminated C string when `request_len == 0`).
-#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+#[cfg(any(debug_assertions, feature = "devtools"))]
+#[cfg(not(target_arch = "wasm32"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn euv_ai_protocol_dispatch_json(
     request_ptr: *const c_char,
@@ -3350,7 +3351,8 @@ pub unsafe extern "C" fn euv_ai_protocol_dispatch_json(
 /// # Safety
 ///
 /// Caller must pass either a null pointer or a pointer returned by `euv_ai_protocol_dispatch_json` that has not yet been freed.
-#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+#[cfg(any(debug_assertions, feature = "devtools"))]
+#[cfg(not(target_arch = "wasm32"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn euv_ai_protocol_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
@@ -3359,7 +3361,7 @@ pub unsafe extern "C" fn euv_ai_protocol_free_string(ptr: *mut c_char) {
 }
 
 /// Installs the browser `window.__euvAiProtocol` JS bridge on `wasm32` when the `devtools` feature is enabled.
-#[cfg(all(target_arch = "wasm32", feature = "devtools"))]
+#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
 pub fn install_wasm_ai_protocol_bridge() {
     let Some(browser_win) = window() else {
         return;
@@ -3443,5 +3445,5 @@ pub fn install_wasm_ai_protocol_bridge() {
 }
 
 /// Zero-cost no-op `install_wasm_ai_protocol_bridge` stub for non-WASM targets or default production builds without `devtools`.
-#[cfg(not(all(target_arch = "wasm32", feature = "devtools")))]
+#[cfg(not(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools"))))]
 pub const fn install_wasm_ai_protocol_bridge() {}

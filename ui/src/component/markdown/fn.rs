@@ -1284,7 +1284,7 @@ fn find_balanced_bracket_end(after_lb: &str) -> Option<usize> {
             idx += 1;
             continue;
         }
-        if blue_val == b']' {
+        if blue_val == MD_BYTE_RBRACKET {
             if depth == 0 {
                 return Some(idx);
             }
@@ -1370,7 +1370,7 @@ fn extract_html_attr(tag_inner: &str, attr_name: &str) -> Option<String> {
         let pos: usize = search_from + rel;
         let before_ok: bool = pos == 0
             || lower.as_bytes()[pos - 1].is_ascii_whitespace()
-            || lower.as_bytes()[pos - 1] == b'<';
+            || lower.as_bytes()[pos - 1] == MD_BYTE_LT;
         let after_name: &str = tag_inner[pos + needle_len..].trim_start();
         if before_ok && let Some(after_eq) = after_name.strip_prefix('=') {
             let val_start: &str = after_eq.trim_start();
@@ -2887,7 +2887,7 @@ pub fn parse_markdown_echart_option(source: &str) -> EuvChartOption {
             labels.push(format!("{MD_ECHART_FALLBACK_ITEM} {}", idx + 1));
         }
     }
-    let mut opt: EuvChartOption = EuvChartOption::new();
+    let mut opt: EuvChartOption = EuvChartOption::default();
     if !title_text.is_empty() {
         opt = opt.title(EuvChartTitle::new(title_text));
     }
@@ -2921,7 +2921,7 @@ pub fn parse_markdown_echart_option(source: &str) -> EuvChartOption {
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
         .tooltip(EuvChartTooltip::axis(EuvChartAxisPointerType::Line))
         .x_axis(EuvChartAxis::category(labels))
-        .y_axis(EuvChartAxis::value());
+        .y_axis(EuvChartAxis::default());
     let is_line: bool = chart_type == MD_ECHART_TYPE_LINE || chart_type == MD_ECHART_TYPE_AREA;
     let is_area: bool = chart_type == MD_ECHART_TYPE_AREA;
     for (s_name, vals) in series_list {

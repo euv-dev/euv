@@ -20,7 +20,7 @@
 - (void)stopDeviceMotionUpdates;
 - (void)ensureLiveSession;
 - (void)shutdownSession;
-- (void)syncSafeArea;
+- (BOOL)syncSafeArea;
 - (void)syncThemeTrait;
 - (void)syncViewportScaleAndBounds;
 - (BOOL)presentFrameWithDt:(float)dt force:(BOOL)force;
@@ -464,8 +464,9 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 
 - (void)onStatusBarOrCaptureChanged:(NSNotification *)note {
     (void)note;
-    [self syncSafeArea];
-    [self presentFrameWithDt:[self nominalFrameDt] force:YES];
+    if ([self syncSafeArea]) {
+        [self presentFrameWithDt:[self nominalFrameDt] force:YES];
+    }
 }
 
 - (CGFloat)keyboardOverlapHeightFromNotification:(NSNotification *)note {
@@ -765,14 +766,14 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     return self;
 }
 
-- (void)syncSafeArea {
-    if (!_handle) return;
+- (BOOL)syncSafeArea {
+    if (!_handle) return NO;
     UIEdgeInsets insets = [self resolveEffectiveSafeArea];
     if (fabs(insets.top - _lastDispatchedSafeArea.top) < 0.25
         && fabs(insets.right - _lastDispatchedSafeArea.right) < 0.25
         && fabs(insets.bottom - _lastDispatchedSafeArea.bottom) < 0.25
         && fabs(insets.left - _lastDispatchedSafeArea.left) < 0.25) {
-        return;
+        return NO;
     }
     _lastDispatchedSafeArea = insets;
     UIEdgeInsets selfIn = self.safeAreaInsets;
@@ -788,12 +789,12 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
           insets.top, insets.right, insets.bottom, insets.left);
     euv_ios_set_safe_area(_handle, (float)insets.top, (float)insets.right, (float)insets.bottom, (float)insets.left);
     [self wakeDisplayLink];
+    return YES;
 }
 
 - (void)safeAreaInsetsDidChange {
     [super safeAreaInsetsDidChange];
-    [self syncSafeArea];
-    if (_hasPresentedFirstFrame) {
+    if ([self syncSafeArea] && _hasPresentedFirstFrame) {
         [self presentFrameWithDt:[self nominalFrameDt] force:YES];
     }
 }

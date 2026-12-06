@@ -1599,7 +1599,7 @@ impl PlatformBackend for LinuxPlatform {
             .get_display()
             != 0;
         if !has_display {
-            return Ok(GpuPresentReceipt::unsupported());
+            return Ok(GpuPresentReceipt::default());
         }
         match self.present_direct_gpu_submission(id, submission) {
             Ok((_, draw_calls, uploaded_instances)) => Ok(GpuPresentReceipt::new(
@@ -1610,7 +1610,7 @@ impl PlatformBackend for LinuxPlatform {
                 0,
                 false,
             )),
-            Err(PlatformError::SurfaceError(_)) => Ok(GpuPresentReceipt::unsupported()),
+            Err(PlatformError::SurfaceError(_)) => Ok(GpuPresentReceipt::default()),
             Err(err) => Err(err),
         }
     }

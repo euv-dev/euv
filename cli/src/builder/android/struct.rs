@@ -49,7 +49,7 @@ pub struct AndroidBuildConfig {
     /// Optional explicit numeric `android:versionCode` overriding semver calculation.
     #[get(type(copy))]
     pub(crate) version_code: Option<u32>,
-    /// Android application package identifier (default `vip.ltpp.euv.showcase`).
+    /// Android application package identifier (default `dev.euv.showcase`).
     pub(crate) package_id: String,
     /// Optional application launcher display label.
     pub(crate) app_label: Option<String>,

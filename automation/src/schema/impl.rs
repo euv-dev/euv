@@ -1080,7 +1080,7 @@ impl AiAppHooks {
     pub(crate) fn read_config(&self, keys: &[String]) -> Option<Value> {
         let Self { config_reader, .. } = self;
         let reader: &AiConfigReader = config_reader.as_ref()?;
-        let mut factor_val = reader.try_borrow_mut().ok()?;
+        let mut factor_val: AiConfigReaderGuard<'_> = reader.try_borrow_mut().ok()?;
         Some(factor_val(keys))
     }
 }
@@ -1645,6 +1645,7 @@ impl AiSchemaProtocol {
     fn format_length(len: Length) -> String {
         match len {
             Length::Auto => LENGTH_AUTO_LABEL.to_string(),
+            Length::FitContent => LENGTH_FIT_CONTENT_LABEL.to_string(),
             Length::Px(item_val) => format!("{item_val:.1}px"),
             Length::Percent(tex_v) => format!("{tex_v:.1}%"),
             Length::Fraction(bary_v) => format!("{bary_v:.2}fr"),
@@ -5287,18 +5288,18 @@ impl AiSchemaProtocol {
         let mut item_index: usize = 0;
         while item_index < bytes.len() {
             match bytes[item_index] {
-                b'+' => {
-                    out.push(b' ');
+                URI_BYTE_PLUS => {
+                    out.push(URI_BYTE_SPACE);
                     item_index += 1;
                 }
-                b'%' if item_index + 2 < bytes.len() => {
+                URI_BYTE_PERCENT if item_index + 2 < bytes.len() => {
                     let hi: Option<u8> = Self::hex_nibble(bytes[item_index + 1]);
                     let lo: Option<u8> = Self::hex_nibble(bytes[item_index + 2]);
                     if let (Some(height_val), Some(line_item)) = (hi, lo) {
                         out.push((height_val << 4) | line_item);
                         item_index += 3;
                     } else {
-                        out.push(b'%');
+                        out.push(URI_BYTE_PERCENT);
                         item_index += 1;
                     }
                 }
@@ -5323,9 +5324,9 @@ impl AiSchemaProtocol {
     #[must_use]
     fn hex_nibble(blue_val: u8) -> Option<u8> {
         match blue_val {
-            b'0'..=b'9' => Some(blue_val - b'0'),
-            b'a'..=b'f' => Some(blue_val - b'a' + 10),
-            b'A'..=b'F' => Some(blue_val - b'A' + 10),
+            ASCII_BYTE_ZERO..=ASCII_BYTE_NINE => Some(blue_val - ASCII_BYTE_ZERO),
+            ASCII_BYTE_LOWER_A..=ASCII_BYTE_LOWER_F => Some(blue_val - ASCII_BYTE_LOWER_A + 10),
+            ASCII_BYTE_UPPER_A..=ASCII_BYTE_UPPER_F => Some(blue_val - ASCII_BYTE_UPPER_A + 10),
             _ => None,
         }
     }

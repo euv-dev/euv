@@ -30,7 +30,8 @@ impl EuvTag {
         row_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
-            .set_align_self(AlignSelf::Start)
+            .set_flex_shrink(0.0)
+            .set_width(Length::FitContent)
             .set_height(Length::Px(24.0))
             .set_justify_content(JustifyContent::Center)
             .set_align_items(AlignItems::Center)
@@ -232,7 +233,8 @@ impl EuvKbd {
         row_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
-            .set_align_self(AlignSelf::Start)
+            .set_flex_shrink(0.0)
+            .set_width(Length::FitContent)
             .set_justify_content(JustifyContent::Center)
             .set_align_items(AlignItems::Center)
             .set_padding(Edges::symmetric(2.0, 6.0))
@@ -660,16 +662,16 @@ impl EuvTree {
         self
     }
 
-    /// Recursively builds interactive indented tree row nodes for `nodes`.
+    /// Recursively builds interactive indented VS Code Explorer-style tree row nodes for `nodes` with mathematically centered disclosure chevrons.
     ///
     /// # Arguments
     ///
     /// - `&[EuvTreeNode]` - Sibling tree nodes.
     /// - `usize` - Current indentation depth.
-    /// - `(ThemePalette, ThemeGeometry)` - Active theme palette and geometry.
+    /// - `(ThemeTokens, ThemePalette, ThemeGeometry)` - Active fallback tokens, palette, and geometry.
     /// - `Option<Signal<Option<String>>>` - Optional active selection signal.
     /// - `Option<&str>` - Initial selected label snapshot for first-paint styling.
-    /// - `&mut Vec<(NodeId, NodeId, String)>` - Collector of `(row_node, label_node, label)` tuples for O(1) selector binding.
+    /// - `&mut Vec<(NodeId, NodeId, Option<NodeId>, String)>` - Collector of `(row_node, label_node, chevron_node, label)` tuples for O(1) selector binding.
     ///
     /// # Returns
     ///
@@ -677,89 +679,153 @@ impl EuvTree {
     fn build_branch(
         nodes: &[EuvTreeNode],
         depth: usize,
-        theme: (ThemePalette, ThemeGeometry),
+        theme: (ThemeTokens, ThemePalette, ThemeGeometry),
         selected: Option<Signal<Option<String>>>,
         init_selected: Option<&str>,
-        bound_rows: &mut Vec<(NodeId, NodeId, String)>,
+        bound_rows: &mut Vec<(NodeId, NodeId, Option<NodeId>, String)>,
     ) -> Vec<NodeId> {
-        let (palette, geom): (ThemePalette, ThemeGeometry) = theme;
-        let row_radius: f32 = concentric_radius(geom.get_radius_lg(), CONTROL_INSET);
+        let ctx: Context = current_context();
+        let scene_for_branch: SceneHandle = ctx.get_scene().clone();
+        let (base_tokens, palette, geom): (ThemeTokens, ThemePalette, ThemeGeometry) = theme;
+        let row_radius: f32 = geom.get_radius_sm().min(4.0);
+        let hover_surf: SurfaceColors =
+            palette.interaction_colors(InteractionRole::GhostSurface, false, true, false);
+        let guide_color: Color = palette.get_border().with_alpha(120);
         let mut out: Vec<NodeId> = Vec::with_capacity(nodes.len() * 2);
         for node in nodes.iter() {
             let has_children: bool = !node.get_children().is_empty();
             let expanded: Signal<bool> = Signal::new(true);
-            let indent: f32 = (depth as f32) * 16.0;
-            let label_str: &str = node.get_label().as_str();
-            let lbl_click: String = node.get_label().clone();
-            let is_init_sel: bool = init_selected == Some(label_str);
+            let indent: f32 = (depth as f32) * TREE_INDENT_STEP;
+            let label_str: String = node.get_label().clone();
+            let lbl_click: String = label_str.clone();
+            let is_init_sel: bool = init_selected == Some(label_str.as_str());
             let (init_bg, init_fg): (Color, Color) = Self::row_colors(palette, is_init_sel);
+            let chevron_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let chevron_for_click: Rc<Cell<NodeId>> = Rc::clone(&chevron_cell);
+            let scene_for_click: SceneHandle = scene_for_branch.clone();
             let on_row_click = move |_: &UiEvent| {
                 if has_children {
                     let _: bool = expanded.set(!expanded.get_untracked());
+                    let chev_id: NodeId = chevron_for_click.get();
+                    if chev_id != NodeId::default() {
+                        scene_for_click.with_write(
+                            |tree: &mut SceneTree| {
+                                tree.mark_dirty(chev_id, DIRTY_PAINT);
+                            },
+                            (),
+                        );
+                    }
                 }
                 if let Some(sel_sig) = selected {
                     let _: bool = sel_sig.set_if_changed(Some(lbl_click.clone()));
                 }
             };
-            let label_node: NodeId = if has_children {
-                let lbl_for_txt: String = node.get_label().clone();
-                let branch_label = move || -> String {
-                    let pfx: &str = if expanded.get() {
-                        TREE_EXPAND_PREFIX
-                    } else {
-                        TREE_COLLAPSED_PREFIX
-                    };
-                    format!("{pfx}{lbl_for_txt}")
-                };
-                let text_secondary_style: Style = style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    MinWidth(Length::Px(0.0))
-                    FontSize(13.0)
-                    FontWeight::Medium
-                    TextColor(init_fg)
-                };
-                view! {
-                    text {
-                        style: text_secondary_style
-                        { branch_label }
-                    }
-                }
+            let label_weight: FontWeight = if has_children {
+                FontWeight::Medium
             } else {
-                let leaf_label: String = format!("{TREE_LEAF_PREFIX}{label_str}");
-                let text_style: Style = style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    MinWidth(Length::Px(0.0))
-                    FontSize(13.0)
-                    TextColor(init_fg)
-                };
-                view! {
-                    text {
-                        style: text_style
-                        { leaf_label }
-                    }
+                FontWeight::Normal
+            };
+            let label_style: Style = style! {
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                AlignSelf::Center
+                FontSize(13.0)
+                label_weight
+                TextColor(init_fg)
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+            };
+            let label_node: NodeId = view! {
+                text {
+                    style: label_style
+                    { label_str.clone() }
                 }
+            };
+            let left_pad: f32 = if has_children {
+                SPACE_SM + indent
+            } else {
+                SPACE_SM + indent + TREE_CHEVRON_SLOT_WIDTH
             };
             let row_style: Style = style! {
                 Width(Length::Percent(100.0))
-                MinHeight(Length::Px(geom.get_control_sm()))
+                Height(Length::Px(TREE_ROW_HEIGHT))
+                FlexDirection::Row
                 AlignItems::Center
-                Padding(Edges::new(SPACE_XS, SPACE_SM, SPACE_XS, SPACE_SM + indent))
+                Gap(SPACE_XS)
+                Padding(Edges::new(0.0, SPACE_SM, 0.0, left_pad))
                 Radius(row_radius)
                 Background(init_bg)
                 Overflow::Hidden
                 CursorIcon::Pointer
             };
-            let row: NodeId = view! {
-                row {
-                    style: row_style
-                    on_click: on_row_click
-                    { label_node }
+            let mut chevron_node_opt: Option<NodeId> = None;
+            let row: NodeId = if has_children {
+                let lbl_for_paint: String = label_str.clone();
+                let chevron_style: Style = style! {
+                    Width(Length::Px(TREE_CHEVRON_SIZE))
+                    Height(Length::Px(TREE_CHEVRON_SIZE))
+                    FlexShrink(0.0)
+                    AlignSelf::Center
+                };
+                let paint_chevron = move |bounds: Rect, display_list: &mut DisplayList| {
+                    let live_palette: ThemePalette =
+                        live_tokens_untracked(base_tokens).get_palette();
+                    let is_sel_now: bool = selected.is_some_and(|sig: Signal<Option<String>>| {
+                        sig.get_untracked().as_deref() == Some(lbl_for_paint.as_str())
+                    });
+                    let (_, icon_fg): (Color, Color) = Self::row_colors(live_palette, is_sel_now);
+                    let stroke_col: Color = if is_sel_now {
+                        icon_fg
+                    } else {
+                        live_palette.get_muted_foreground()
+                    };
+                    draw_disclosure_chevron(
+                        expanded.get_untracked(),
+                        bounds,
+                        display_list,
+                        stroke_col,
+                    );
+                };
+                let mut chev_id: NodeId = NodeId::default();
+                let row_built: NodeId = view! {
+                    row {
+                        style: row_style
+                        on_click: on_row_click
+                        canvas {
+                            node_ref: chev_id
+                            style: chevron_style
+                            painter: paint_chevron
+                        }
+                        { label_node }
+                    }
+                };
+                chevron_cell.set(chev_id);
+                chevron_node_opt = Some(chev_id);
+                row_built
+            } else {
+                view! {
+                    row {
+                        style: row_style
+                        on_click: on_row_click
+                        { label_node }
+                    }
                 }
             };
+            if !is_init_sel {
+                let mut hov_paint: PaintStyle = row_style.get_paint();
+                let _: &mut PaintStyle = hov_paint.set_background(Some(hover_surf.get_bg()));
+                scene_for_branch.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(scene_node) = tree.get_node_mut(row) {
+                            let _: &mut SceneNode = scene_node.set_hover_style(Some(hov_paint));
+                        }
+                    },
+                    (),
+                );
+            }
             if selected.is_some() {
-                bound_rows.push((row, label_node, node.get_label().clone()));
+                bound_rows.push((row, label_node, chevron_node_opt, label_str));
             }
             out.push(row);
             if has_children {
@@ -771,13 +837,29 @@ impl EuvTree {
                     init_selected,
                     bound_rows,
                 );
+                let guide_margin_left: f32 = SPACE_SM + indent + TREE_CHEVRON_SIZE * 0.5;
+                let guide_st: Style = style! {
+                    Width(Length::Px(1.0))
+                    AlignSelf::Stretch
+                    FlexShrink(0.0)
+                    Margin(Edges::new(0.0, 0.0, 0.0, guide_margin_left))
+                    Background(guide_color)
+                };
+                let mut child_col_st: Style = Style::default();
+                child_col_st
+                    .get_mut_layout()
+                    .set_flex_direction(FlexDirection::Column)
+                    .set_flex_grow(1.0)
+                    .set_flex_shrink(1.0)
+                    .set_min_width(Length::Px(0.0))
+                    .set_margin(Edges::new(0.0, 0.0, 0.0, -(guide_margin_left + 1.0)))
+                    .set_row_gap(CONTROL_INSET);
                 let mut branch_base: Style = Style::default();
                 branch_base
                     .get_mut_layout()
-                    .set_flex_direction(FlexDirection::Column)
+                    .set_flex_direction(FlexDirection::Row)
                     .set_width(Length::Percent(100.0))
-                    .set_row_gap(CONTROL_INSET)
-                    .set_column_gap(CONTROL_INSET);
+                    .set_align_items(AlignItems::Stretch);
                 let branch_style = move || -> Style {
                     let mut computed_style: Style = branch_base;
                     computed_style
@@ -790,9 +872,15 @@ impl EuvTree {
                     computed_style
                 };
                 let branch_box: NodeId = view! {
-                    column {
+                    row {
                         bind_style: branch_style
-                        ..child_nodes
+                        view {
+                            style: guide_st
+                        }
+                        column {
+                            style: child_col_st
+                            ..child_nodes
+                        }
                     }
                 };
                 out.push(branch_box);
@@ -828,22 +916,22 @@ impl EuvTree {
         } = self;
         let init_selected: Option<String> =
             selected.and_then(|sig: Signal<Option<String>>| sig.get_untracked());
-        let mut bound_rows: Vec<(NodeId, NodeId, String)> = Vec::new();
+        let mut bound_rows: Vec<(NodeId, NodeId, Option<NodeId>, String)> = Vec::new();
         let branch_nodes: Vec<NodeId> = Self::build_branch(
             roots,
             0,
-            (theme_palette, geometry),
+            (base_tokens, theme_palette, geometry),
             *selected,
             init_selected.as_deref(),
             &mut bound_rows,
         );
         let column_style: Style = style! {
             Width(Length::Percent(100.0))
-            Padding(Edges::all(CONTROL_INSET))
+            Padding(Edges::all(SPACE_XS))
             Gap(CONTROL_INSET)
             Background(theme_palette.get_card())
             Border::new(geometry.get_border_width(), theme_palette.get_border())
-            Radius(geometry.get_radius_lg())
+            Radius(geometry.get_radius_md())
             Overflow::Hidden
         };
         let root: NodeId = view! {
@@ -857,10 +945,14 @@ impl EuvTree {
         {
             let ctx: Context = current_context();
             let scene: SceneHandle = ctx.get_scene().clone();
-            let owned_nodes: Vec<NodeId> = bound_rows
-                .iter()
-                .flat_map(|&(row_id, lbl_id, _): &(NodeId, NodeId, String)| [row_id, lbl_id])
-                .collect();
+            let mut owned_nodes: Vec<NodeId> = Vec::with_capacity(bound_rows.len() * 3);
+            for &(row_id, lbl_id, chev_opt, _) in bound_rows.iter() {
+                owned_nodes.push(row_id);
+                owned_nodes.push(lbl_id);
+                if let Some(chev_id) = chev_opt {
+                    owned_nodes.push(chev_id);
+                }
+            }
             let init_key: ThemeKey = init_tok.key();
             let (tree_scope, _): (Scope, ()) = Scope::run(|_: Scope| {
                 let sel: Rc<Selector<Option<String>>> =
@@ -869,7 +961,7 @@ impl EuvTree {
                 on_cleanup(move || {
                     sel_cleanup.dispose();
                 });
-                for (row_node, label_node, lbl_cmp) in bound_rows.into_iter() {
+                for (row_node, label_node, chev_opt, lbl_cmp) in bound_rows.into_iter() {
                     let sel_row: Rc<Selector<Option<String>>> = Rc::clone(&sel);
                     let scene_row: SceneHandle = scene.clone();
                     let init_is_sel: bool = init_selected.as_deref() == Some(lbl_cmp.as_str());
@@ -882,19 +974,36 @@ impl EuvTree {
                         if prev_sel == is_sel && prev_key == live_tok.key() {
                             return;
                         }
-                        let (bg, fg): (Color, Color) =
-                            Self::row_colors(live_tok.get_palette(), is_sel);
+                        let live_palette: ThemePalette = live_tok.get_palette();
+                        let (bg_color, fg_color): (Color, Color) =
+                            Self::row_colors(live_palette, is_sel);
+                        let hover_bg: Color = live_palette
+                            .interaction_colors(InteractionRole::GhostSurface, false, true, false)
+                            .get_bg();
                         scene_row.with_write(
                             |tree: &mut SceneTree| {
                                 if let Some(node) = tree.get_node_mut(row_node) {
                                     node.get_mut_style()
                                         .get_mut_paint()
-                                        .set_background(Some(bg));
+                                        .set_background(Some(bg_color));
+                                    if is_sel {
+                                        let _: &mut SceneNode = node.set_hover_style(None);
+                                    } else {
+                                        let mut hover_paint: PaintStyle =
+                                            node.style_ref().get_paint();
+                                        let _: &mut PaintStyle =
+                                            hover_paint.set_background(Some(hover_bg));
+                                        let _: &mut SceneNode =
+                                            node.set_hover_style(Some(hover_paint));
+                                    }
                                     tree.mark_dirty(row_node, DIRTY_PAINT);
                                 }
                                 if let Some(node) = tree.get_node_mut(label_node) {
-                                    node.get_mut_style().get_mut_text().set_color(fg);
+                                    node.get_mut_style().get_mut_text().set_color(fg_color);
                                     tree.mark_dirty(label_node, DIRTY_PAINT);
+                                }
+                                if let Some(chev_id) = chev_opt {
+                                    tree.mark_dirty(chev_id, DIRTY_PAINT);
                                 }
                             },
                             (),

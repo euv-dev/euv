@@ -347,15 +347,24 @@ pub fn mount_kit_gallery_page(_state: &ShowcaseState, tokens: ThemeTokens) -> No
         .mount();
     let mention_val: Signal<String> = Signal::new(KIT_MENTION_INIT.to_string());
     let mention_candidates: Vec<EuvMentionCandidate> = vec![
-        EuvMentionCandidate::new("alice".to_string(), "Alice Chen".to_string())
-            .role("Graphics Lead")
-            .avatar("AC"),
-        EuvMentionCandidate::new("bob".to_string(), "Bob Lin".to_string())
-            .role("UI Architecture")
-            .avatar("BL"),
-        EuvMentionCandidate::new("euv-bot".to_string(), "Euv CI".to_string())
-            .role("Release Auditor")
-            .avatar("CI"),
+        EuvMentionCandidate::new(
+            KIT_MENTION_ALICE_ID.to_string(),
+            KIT_MENTION_ALICE_NAME.to_string(),
+        )
+        .role(KIT_MENTION_ALICE_ROLE)
+        .avatar(KIT_MENTION_ALICE_AVATAR),
+        EuvMentionCandidate::new(
+            KIT_MENTION_BOB_ID.to_string(),
+            KIT_MENTION_BOB_NAME.to_string(),
+        )
+        .role(KIT_MENTION_BOB_ROLE)
+        .avatar(KIT_MENTION_BOB_AVATAR),
+        EuvMentionCandidate::new(
+            KIT_MENTION_BOT_ID.to_string(),
+            KIT_MENTION_BOT_NAME.to_string(),
+        )
+        .role(KIT_MENTION_BOT_ROLE)
+        .avatar(KIT_MENTION_BOT_AVATAR),
     ];
     let mention_node: NodeId = EuvMentionInput::new(mention_val, mention_candidates, tokens)
         .placeholder(KIT_MENTION_PLACEHOLDER)
@@ -454,7 +463,6 @@ pub fn mount_kit_gallery_page(_state: &ShowcaseState, tokens: ThemeTokens) -> No
         .mount();
     let watermark_card_style: Style = style! {
         Position::Relative
-        MinHeight(Length::Px(132.0))
     };
     let watermark_card: NodeId = view! {
         EuvCard {

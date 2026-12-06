@@ -62,3 +62,15 @@ pub struct EuvLogViewer {
     #[prop(custom)]
     pub(crate) on_copy: Option<MarkdownStrCallback>,
 }
+
+/// Cached filtered log snapshot isolating 10,000+ entry scans from high-frequency smooth scroll ticks.
+#[derive(Clone, Data, Debug, Default)]
+pub(crate) struct LogFilterCache {
+    /// Cached snapshot of the latest log entries buffer (updated only when `entries` changes).
+    pub(crate) snapshot: Vec<LogEntry>,
+    /// Filtered indices into `snapshot` matching active levels and search query.
+    pub(crate) filtered: Vec<usize>,
+    /// Monotonic epoch incremented whenever `snapshot` or `filtered` changes.
+    #[get(type(copy))]
+    pub(crate) epoch: u64,
+}

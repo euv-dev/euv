@@ -166,16 +166,6 @@ impl Lz4StreamDecoder {
 
 /// Serialization routines for `EuvPakWriter`.
 impl EuvPakWriter {
-    /// Creates an empty `.euvpak` archive builder.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Empty `EuvPakWriter` ready to collect entries and mip-tails.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Appends a virtual asset entry to the archive and returns its 64-bit FNV-1a path hash.
     ///
     /// # Arguments

@@ -86,55 +86,51 @@ pub struct BlenderStudioTelemetry {
     pub(crate) burst_pending: u32,
 }
 
-/// Page-scoped reactive UI signals controlling Jianlai actions, render modes, shader debug passes, IK, cloth, Freestyle outlines, and live rig telemetry.
-#[derive(Clone, Copy, Debug, Getter)]
-pub struct JianlaiStudioUiSignals {
-    /// Currently active NLA action index (`0..5`).
+/// Live geometry and turntable metrics snapshot for the active single-object model in Tab 1.
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct BlenderObjectMetrics {
+    /// Active object preset index (`0=CeramicMug, 1=StudioLamp, 2=CeramicVase`).
     #[get(type(copy))]
-    pub(crate) action_idx: Signal<usize>,
-    /// Currently active Blender render mode index (`0..6`).
+    pub(crate) preset_idx: usize,
+    /// Total vertex count across the sculpted studio scene.
     #[get(type(copy))]
-    pub(crate) render_mode_idx: Signal<usize>,
-    /// Currently active shader debug channel index (`0..4`).
+    pub(crate) vertex_count: usize,
+    /// Total triangle count across the sculpted studio scene.
     #[get(type(copy))]
-    pub(crate) debug_channel_idx: Signal<usize>,
-    /// Live Sword-Tip IK solver enabled flag.
+    pub(crate) triangle_count: usize,
+    /// Number of object parts belonging to the hero model.
     #[get(type(copy))]
-    pub(crate) ik_enabled: Signal<bool>,
-    /// Live Verlet cloth and hair ribbon physics enabled flag.
+    pub(crate) hero_part_count: usize,
+    /// Current turntable rotation angle in degrees (`0.0..360.0`).
     #[get(type(copy))]
-    pub(crate) cloth_enabled: Signal<bool>,
-    /// Live 3D 27-bone octahedral armature skeleton overlay toggle.
-    #[get(type(copy))]
-    pub(crate) show_bones: Signal<bool>,
-    /// Live Freestyle inverted-hull calligraphy ink outline toggle.
-    #[get(type(copy))]
-    pub(crate) freestyle_enabled: Signal<bool>,
-    /// Latest live Jianlai rig, physics, VFX, and geometry metrics snapshot.
-    #[get(type(copy))]
-    pub(crate) rig_metrics: Signal<JianlaiRigMetrics>,
+    pub(crate) turntable_deg: f32,
 }
 
-/// Lazily materialized runtime backing both Tab 1 (Jianlai Ink-Wash 3D Studio) and Tab 2 (256-Sword Streaming Stress Lab) on `/blender`.
+/// Lazily materialized runtime backing both Tab 1 (Single-Object Modeling Studio) and Tab 2 (256-Object Streaming Stress Lab) on `/blender`.
 #[derive(Data)]
 pub struct BlenderStudioRuntime {
-    /// Interactive `World3D` displayed by Tab 1 (`Jianlai Ink-Wash Studio`) inside `EuvViewport3D`.
+    /// Interactive single-object `World3D` displayed by Tab 1 (`Object Modeling Studio`) inside `EuvViewport3D`.
     pub(crate) studio_world: Rc<RefCell<World3D>>,
-    /// 256-entity sculpted celestial sword-vortex `World3D` displayed by Tab 2 (`Sword-Vortex Stress Lab`) inside `EuvViewport3D`.
+    /// 256-entity sculpted studio gallery `World3D` displayed by Tab 2 (`Streaming Stress Lab`) inside `EuvViewport3D`.
     pub(crate) stress_world: Rc<RefCell<World3D>>,
     /// Shared frame-budgeted GPU upload staging belt enforcing `<= 4 MiB` and `<= 1.5 ms` caps.
     pub(crate) upload_belt: Rc<RefCell<GpuUploadBelt>>,
     /// Lock-free telemetry cell populated whenever `EuvViewport3D` submits a hardware `GpuPbrScenePass`.
     pub(crate) last_pbr_stats: Rc<Cell<GpuPbrCullStats>>,
-    /// Active reusable Jianlai Ink-Wash 3D rigging, NLA, IK, cloth, VFX, and render-mode controller.
-    #[get(skip)]
-    pub(crate) jianlai_controller: Option<JianlaiSceneController>,
-    /// Page-scoped reactive signals updated live whenever the Jianlai controller ticks.
+    /// World object indices belonging to the hero model rotated smoothly by the studio turntable.
+    pub(crate) hero_object_indices: Vec<usize>,
+    /// Active turntable yaw angle in radians.
     #[get(type(copy))]
-    pub(crate) jianlai_ui: Option<JianlaiStudioUiSignals>,
+    pub(crate) turntable_rad: f32,
+    /// Latest computed single-object geometry and turntable metrics snapshot.
+    #[get(type(copy))]
+    pub(crate) object_metrics: BlenderObjectMetrics,
+    /// Optional page-scoped reactive signal receiving live `BlenderObjectMetrics` updates.
+    #[get(type(copy))]
+    pub(crate) object_metrics_sig: Option<Signal<BlenderObjectMetrics>>,
     /// Cached pure-Rust `.blend` SDNA capability summary extracted from `BLENDER_FIXTURE_BLEND_BYTES`.
     pub(crate) blend_sdna_summary: String,
-    /// Mounted zero-copy `.euvpak` archive packing 1,024 procedural PBR textures (with mip-tails) + 256 rigged LOD0..3 meshes.
+    /// Mounted zero-copy `.euvpak` archive packing 1,024 procedural PBR textures (with mip-tails) + 256 LOD0..3 meshes.
     #[get(skip)]
     pub(crate) pak_archive: Option<Arc<EuvPakArchive>>,
     /// Precomputed 64-bit FNV-1a hashes for all 1,024 textures inside `pak_archive`.
@@ -149,7 +145,7 @@ pub struct BlenderStudioRuntime {
     pub(crate) coordinator: Option<AssetStreamCoordinator>,
     /// Per-texture active mip residency tier (`0=Unloaded, 1=MipTail, 2=MidMip, 3=FullRes`) across all 1,024 textures.
     pub(crate) texture_tiers: Vec<u8>,
-    /// Number of rigged meshes currently resident in the stress lab residency pool (`0..=256`).
+    /// Number of meshes currently resident in the stress lab residency pool (`0..=256`).
     #[get(type(copy))]
     pub(crate) resident_meshes: usize,
     /// Cumulative evictions demoting cold textures back to `MipTail` under VRAM ceiling pressure.
@@ -187,6 +183,9 @@ pub struct BlenderStudioRuntime {
     /// Latest computed telemetry snapshot.
     #[get(type(copy))]
     pub(crate) telemetry: BlenderStudioTelemetry,
+    /// Whether the heavy Tab 2 Stress Lab world and 1,024-texture `.euvpak` archive have been materialized lazily.
+    #[get(type(copy))]
+    pub(crate) stress_lab_initialized: bool,
 }
 
 /// Shared viewport world, upload staging belt, and GPU PBR stats handles exposed lazily for `/blender` tabs.

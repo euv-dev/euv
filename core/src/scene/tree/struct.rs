@@ -323,13 +323,32 @@ pub struct Context {
     pub(crate) shared: Rc<ContextShared>,
 }
 
+/// Single pending one-shot timeout entry scheduled on a `Context`.
+#[derive(CustomDebug)]
+pub(crate) struct ContextTimeoutEntry {
+    /// Unique monotonic timeout identifier enabling cancellation prior to firing.
+    pub(crate) id: u64,
+    /// Wall-clock monotonic deadline in milliseconds (used by real Native/WASM sleep loops).
+    pub(crate) due_wall_ms: u64,
+    /// Deterministic logical clock deadline in milliseconds (used by headless/stepped frame tests).
+    pub(crate) due_clock_ms: u64,
+    /// One-shot closure invoked outside any `ContextShared` borrow once due.
+    #[debug(skip)]
+    pub(crate) callback: ContextTimeoutCallback,
+}
+
 /// Shared interior-mutable runtime metadata and signal ownership table disposed automatically when the last `Context` clone drops.
-#[derive(Debug)]
+#[derive(CustomDebug)]
 pub(crate) struct ContextShared {
     /// Nested immersive fullscreen entry counter enabling balanced RAII enter/exit calls.
     pub(crate) fullscreen_depth: Cell<u32>,
     /// Monotonic runtime clock in milliseconds advanced deterministically by `App` frame steps.
     pub(crate) clock_ms: Cell<u64>,
+    /// Monotonic counter generating unique timeout handles for `Context::schedule_timeout`.
+    pub(crate) next_timer_id: Cell<u64>,
+    /// Pending one-shot context timeout entries drained cleanly on frame ticks or idle wakeups.
+    #[debug(skip)]
+    pub(crate) pending_timers: RefCell<Vec<ContextTimeoutEntry>>,
     /// Detached reactive signals created by `Context::new` and disposed on final drop to guarantee zero lifecycle leak.
     pub(crate) owned_signals: [SignalId; 24],
     /// Reactive runtime epoch active when `owned_signals` were allocated.

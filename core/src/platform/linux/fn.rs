@@ -2718,57 +2718,10 @@ unsafe fn linux_gles_execute_scene_pass(
                 clear_depthf(1.0);
                 clear_color(0.04, 0.05, 0.09, 1.0);
                 gl_clear(LINUX_GL_COLOR_BUFFER_BIT | LINUX_GL_DEPTH_BUFFER_BIT);
-                gl_disable(LINUX_GL_DEPTH_TEST);
-                depth_mask(0);
-                use_prog(sc.get_sky3d_program());
-                let sky_vp: [f32; 16] = world.get_view_proj();
-                if sc.get_sky3d_vp_loc() >= 0 {
-                    uni_mat4(sc.get_sky3d_vp_loc(), 1, 0, sky_vp.as_ptr());
-                }
-                if sc.get_sky3d_cam_loc() >= 0 {
-                    uni4f(sc.get_sky3d_cam_loc(), cam[0], cam[1], cam[2], cam[3]);
-                }
-                if sc.get_sky3d_sun_dir_loc() >= 0 {
-                    uni4f(
-                        sc.get_sky3d_sun_dir_loc(),
-                        sun_fog[0],
-                        sun_fog[1],
-                        sun_fog[2],
-                        sun_fog[3],
-                    );
-                }
-                if sc.get_sky3d_sun_loc() >= 0 {
-                    uni4f(
-                        sc.get_sky3d_sun_loc(),
-                        sun_col[0],
-                        sun_col[1],
-                        sun_col[2],
-                        sun_col[3],
-                    );
-                }
-                if sc.get_sky3d_hor_loc() >= 0 {
-                    uni4f(
-                        sc.get_sky3d_hor_loc(),
-                        sky_hor[0],
-                        sky_hor[1],
-                        sky_hor[2],
-                        sky_hor[3],
-                    );
-                }
-                if sc.get_sky3d_zen_loc() >= 0 {
-                    uni4f(
-                        sc.get_sky3d_zen_loc(),
-                        sky_zen[0],
-                        sky_zen[1],
-                        sky_zen[2],
-                        sky_zen[3],
-                    );
-                }
-                bind_vao(ui_vao);
-                draw_arrays(LINUX_GL_TRIANGLES, 0, 3);
                 let verts: &[GpuWorld3dVertex] = world.get_mesh_buffer().get_vertices().as_slice();
                 let insts: &[GpuWorld3dInstance] = world.get_instances().as_slice();
-                if !verts.is_empty() && !insts.is_empty() {
+                let has_meshes: bool = !verts.is_empty() && !insts.is_empty();
+                if has_meshes {
                     let mesh_rev: u64 = world.get_mesh_buffer().get_revision();
                     bind_vao(sc.get_mesh3d_vao());
                     if sc.get_mesh3d_vert_rev() != mesh_rev || sc.get_mesh3d_vert_cap() == 0 {
@@ -2881,10 +2834,103 @@ unsafe fn linux_gles_execute_scene_pass(
                             batch.get_instance_count() as i32,
                         );
                     }
-                    bind_vao(0);
-                    gl_disable(LINUX_GL_DEPTH_TEST);
-                    depth_mask(0);
                 }
+                gl_enable(LINUX_GL_DEPTH_TEST);
+                depth_func(LINUX_GL_LEQUAL);
+                depth_mask(0);
+                use_prog(sc.get_sky3d_program());
+                let sky_vp: [f32; 16] = world.get_view_proj();
+                if sc.get_sky3d_vp_loc() >= 0 {
+                    uni_mat4(sc.get_sky3d_vp_loc(), 1, 0, sky_vp.as_ptr());
+                }
+                if sc.get_sky3d_cam_loc() >= 0 {
+                    uni4f(sc.get_sky3d_cam_loc(), cam[0], cam[1], cam[2], cam[3]);
+                }
+                if sc.get_sky3d_sun_dir_loc() >= 0 {
+                    uni4f(
+                        sc.get_sky3d_sun_dir_loc(),
+                        sun_fog[0],
+                        sun_fog[1],
+                        sun_fog[2],
+                        sun_fog[3],
+                    );
+                }
+                if sc.get_sky3d_sun_loc() >= 0 {
+                    uni4f(
+                        sc.get_sky3d_sun_loc(),
+                        sun_col[0],
+                        sun_col[1],
+                        sun_col[2],
+                        sun_col[3],
+                    );
+                }
+                if sc.get_sky3d_hor_loc() >= 0 {
+                    uni4f(
+                        sc.get_sky3d_hor_loc(),
+                        sky_hor[0],
+                        sky_hor[1],
+                        sky_hor[2],
+                        sky_hor[3],
+                    );
+                }
+                if sc.get_sky3d_zen_loc() >= 0 {
+                    uni4f(
+                        sc.get_sky3d_zen_loc(),
+                        sky_zen[0],
+                        sky_zen[1],
+                        sky_zen[2],
+                        sky_zen[3],
+                    );
+                }
+                bind_vao(ui_vao);
+                draw_arrays(LINUX_GL_TRIANGLES, 0, 3);
+                if has_meshes {
+                    let alpha_batches: &[GpuWorld3dMeshRange] =
+                        world.get_alpha_draw_batches().as_slice();
+                    if !alpha_batches.is_empty() {
+                        bind_vao(sc.get_mesh3d_vao());
+                        bind_buf(LINUX_GL_ARRAY_BUFFER, sc.get_mesh3d_inst_vbo());
+                        use_prog(sc.get_mesh3d_program());
+                        depth_func(LINUX_GL_LESS);
+                        let gl_blend_sep: unsafe extern "C" fn(u32, u32, u32, u32) =
+                            transmute(syms.get_gl_blend_func_separate() as *const c_void);
+                        gl_enable(LINUX_GL_BLEND);
+                        gl_blend_sep(
+                            LINUX_GL_SRC_ALPHA,
+                            LINUX_GL_ONE_MINUS_SRC_ALPHA,
+                            LINUX_GL_ONE,
+                            LINUX_GL_ONE_MINUS_SRC_ALPHA,
+                        );
+                        depth_mask(0);
+                        for batch in alpha_batches.iter() {
+                            if batch.get_vertex_count() == 0 || batch.get_instance_count() == 0 {
+                                continue;
+                            }
+                            let base_byte_off: usize =
+                                (batch.get_instance_start() as usize).saturating_mul(96);
+                            for slot in 0u32..6u32 {
+                                attrib_ptr(
+                                    3 + slot,
+                                    4,
+                                    LINUX_GL_FLOAT,
+                                    0,
+                                    96,
+                                    (base_byte_off + (slot as usize) * 16) as *const c_void,
+                                );
+                            }
+                            draw_instanced(
+                                LINUX_GL_TRIANGLES,
+                                batch.get_vertex_start() as i32,
+                                batch.get_vertex_count() as i32,
+                                batch.get_instance_count() as i32,
+                            );
+                        }
+                        gl_disable(LINUX_GL_BLEND);
+                    }
+                }
+                bind_vao(0);
+                gl_disable(LINUX_GL_DEPTH_TEST);
+                depth_mask(0);
             }
             DirectGpuScenePass::PbrScene(pbr) => {
                 gl_disable(LINUX_GL_BLEND);

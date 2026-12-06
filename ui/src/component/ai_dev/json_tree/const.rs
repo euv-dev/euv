@@ -56,5 +56,13 @@ pub(crate) const JSON_A11Y_ROOT: &str = "Interactive JSON tree inspector";
 pub(crate) const JSON_MAX_DEPTH: usize = 64;
 /// Indentation width per tree depth level in logical pixels.
 pub(crate) const JSON_INDENT_STEP: f32 = 16.0;
-/// Stretched heading accent bar width in logical pixels.
-pub(crate) const JSON_ACCENT_BAR_WIDTH: f32 = 4.0;
+/// Uniform VS Code Explorer row height in logical pixels for `EuvJsonTree`.
+pub(crate) const JSON_ROW_HEIGHT: f32 = 28.0;
+/// Compact inline action pill height in logical pixels for row copy controls.
+pub(crate) const JSON_ROW_BTN_HEIGHT: f32 = 22.0;
+/// Compact inline type badge height in logical pixels.
+pub(crate) const JSON_TAG_HEIGHT: f32 = 18.0;
+/// Header language badge label displayed in the VS Code Eva title strip.
+pub(crate) const JSON_LANG_BADGE: &str = "JSON";
+/// Accessible label prefix for row expand/collapse disclosure chevron controls.
+pub(crate) const JSON_A11Y_TOGGLE: &str = "Toggle node";

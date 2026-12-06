@@ -549,7 +549,7 @@ pub fn generate_harmony_atomic_project(
   \"app\": {{\n\
     \"bundleName\": \"{HARMONY_ATOMIC_BUNDLE_NAME}\",\n\
     \"bundleType\": \"{HARMONY_ATOMIC_BUNDLE_TYPE}\",\n\
-    \"vendor\": \"ltpp\",\n\
+    \"vendor\": \"euv.dev\",\n\
     \"versionCode\": {atomic_code},\n\
     \"versionName\": \"{version}\",\n\
     \"icon\": \"$media:app_icon\",\n\
@@ -1058,7 +1058,7 @@ fn write_harmony_stage_model_files(
         "{{\n\
   \"app\": {{\n\
     \"bundleName\": \"{HARMONY_DEFAULT_BUNDLE_NAME}\",\n\
-    \"vendor\": \"ltpp\",\n\
+    \"vendor\": \"euv.dev\",\n\
     \"versionCode\": {version_code},\n\
     \"versionName\": \"{version}\",\n\
     \"icon\": \"$media:app_icon\",\n\
@@ -1687,7 +1687,7 @@ fn generate_vela_watch_project(
     fs::create_dir_all(&common_dir)?;
     let manifest: String = format!(
         "{{\n\
-  \"package\": \"vip.ltpp.euv.vela.watch\",\n\
+  \"package\": \"dev.euv.vela.watch\",\n\
   \"name\": \"Euv Watch\",\n\
   \"versionName\": \"{version}\",\n\
   \"versionCode\": {version_code},\n\
@@ -1772,7 +1772,7 @@ fn generate_vivo_blueos_project(
     fs::create_dir_all(&common_dir)?;
     let blueos_cfg: String = format!(
         "{{\n\
-  \"appId\": \"vip.ltpp.euv.blueos.watch\",\n\
+  \"appId\": \"dev.euv.blueos.watch\",\n\
   \"projectName\": \"euv-vivo-blueos-watch\",\n\
   \"appType\": \"watch\",\n\
   \"versionName\": \"{version}\",\n\
@@ -1793,7 +1793,7 @@ fn generate_vivo_blueos_project(
     );
     let manifest: String = format!(
         "{{\n\
-  \"package\": \"vip.ltpp.euv.blueos.watch\",\n\
+  \"package\": \"dev.euv.blueos.watch\",\n\
   \"name\": \"Euv Watch\",\n\
   \"versionName\": \"{version}\",\n\
   \"versionCode\": {version_code},\n\
@@ -1899,7 +1899,7 @@ fn generate_oppo_watch_project(
     let manifest_xml: String = format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
 <manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n\
-    package=\"vip.ltpp.euv.oppowatch\"\n\
+    package=\"dev.euv.oppowatch\"\n\
     android:versionCode=\"{version_code}\"\n\
     android:versionName=\"{version}\">\n\
   <uses-sdk android:minSdkVersion=\"30\" android:targetSdkVersion=\"35\" />\n\
@@ -2039,7 +2039,7 @@ fn generate_zeppos_watch_project(
     \"appType\": \"app\",\n\
     \"icon\": \"icon.png\",\n\
     \"version\": {{ \"code\": {version_code}, \"name\": \"{version}\" }},\n\
-    \"vender\": \"ltpp\",\n\
+    \"vender\": \"euv.dev\",\n\
     \"description\": \"Euv Native Rust UI Zepp OS Wearable Host\"\n\
   }},\n\
   \"permissions\": [\"device:os.local_storage\"],\n\

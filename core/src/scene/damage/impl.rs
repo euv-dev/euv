@@ -8,19 +8,6 @@ impl Default for DirtyRectSet {
     ///
     /// - `Self` - Clean multi-rect dirty set.
     fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Surgical multi-rect dirty tracking, union-waste strategy selection, and `DamageRegion` interop for `DirtyRectSet`.
-impl DirtyRectSet {
-    /// Creates an empty `DirtyRectSet`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Empty dirty rect set.
-    #[must_use]
-    pub const fn new() -> Self {
         Self {
             rects: [Rect {
                 x: 0.0,
@@ -33,7 +20,10 @@ impl DirtyRectSet {
             overflowed: false,
         }
     }
+}
 
+/// Surgical multi-rect dirty tracking, union-waste strategy selection, and `DamageRegion` interop for `DirtyRectSet`.
+impl DirtyRectSet {
     /// Creates a `DirtyRectSet` representing full-viewport damage.
     ///
     /// # Returns
@@ -41,9 +31,17 @@ impl DirtyRectSet {
     /// - `Self` - Full-frame dirty rect set.
     #[must_use]
     pub const fn full() -> Self {
-        let mut set: Self = Self::new();
-        set.full_frame = true;
-        set
+        Self {
+            rects: [Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 0.0,
+            }; DIRTY_RECT_SET_CAPACITY],
+            len: 0,
+            full_frame: true,
+            overflowed: false,
+        }
     }
 
     /// Returns `true` when neither full-frame damage nor any active dirty rectangle is present.
@@ -110,7 +108,7 @@ impl DirtyRectSet {
         if damage.get_full_damage() {
             return Self::full();
         }
-        let mut out: Self = Self::new();
+        let mut out: Self = Self::default();
         let (rects, count): ([Rect; 8], usize) = damage.normalized_rects(width, height);
         for item in rects.iter().take(count).copied() {
             out.add_rect_clamped(item, width, height);

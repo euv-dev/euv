@@ -1235,7 +1235,7 @@ fn proxy_hot_update_server_forward_proxy_sse_pull_verify_swap_and_rollback() {
         .set_http_timeout_ms(2_000);
     let mut worker: UpdateWorkerHandle =
         start_updates(client_cfg, Arc::new(DefaultStateMigrator::default()), None).unwrap();
-    let hub: DynamicUpdateHub = DynamicUpdateHub::new();
+    let hub: DynamicUpdateHub = DynamicUpdateHub::default();
 
     let mut applied_v1: bool = false;
     for _ in 0..80 {
@@ -2210,7 +2210,7 @@ fn cli_update_push_watch_live_app_step_frame_auto_sync_persistence_and_rollback_
     drop(app);
     server.shutdown();
 
-    let cold_hub: DynamicUpdateHub = DynamicUpdateHub::new();
+    let cold_hub: DynamicUpdateHub = DynamicUpdateHub::default();
     let cold_cand: PreparedReleaseCandidate = cold_hub
         .restore_cached_hot_updates(&client_cfg)
         .unwrap()

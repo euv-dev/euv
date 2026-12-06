@@ -449,7 +449,7 @@ impl JianlaiSceneController {
             last_ik_iterations: 0,
             ultimate_charge: 0.0,
             camera_trauma: 0.0,
-            sky: PhysicalSky3D::new(),
+            sky: PhysicalSky3D::default(),
             volumetric_fog: VolumetricFogVolume3D::default(),
             postfx_config: PostFxConfig3D::default(),
         }

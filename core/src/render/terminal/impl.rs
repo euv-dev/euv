@@ -1040,16 +1040,6 @@ impl Default for TerminalRenderer {
 
 /// Double-buffered semantic scene projection, zero-work idle short-circuit, virtualized scroll projection, and coalesced ANSI diff encoding for `TerminalRenderer`.
 impl TerminalRenderer {
-    /// Creates a fresh `TerminalRenderer` with empty diff history and DEC Mode 2026 synchronized output enabled.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Initialized terminal renderer.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Creates a fresh `TerminalRenderer` with explicit DEC Mode 2026 synchronized output toggle.
     ///
     /// # Arguments

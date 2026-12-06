@@ -2945,6 +2945,7 @@ pub(crate) fn win32_d3d11_release_scene_pipeline(scene: &Win32D3d11ScenePipeline
     win32_com_release(scene.get_scene_color_rtv());
     win32_com_release(scene.get_scene_color_tex());
     win32_com_release(scene.get_depth_off_state());
+    win32_com_release(scene.get_depth_ro_state());
     win32_com_release(scene.get_depth_on_state());
     win32_com_release(scene.get_world3d_cb());
     win32_com_release(scene.get_ocean_cb());
@@ -3745,6 +3746,22 @@ unsafe fn win32_d3d11_init_scene_pipeline(
             return None;
         }
         pipe.set_depth_on_state(obj as usize);
+        let ds_ro_desc: D3d11DepthStencilDesc = D3d11DepthStencilDesc {
+            depth_enable: 1,
+            depth_write_mask: D3D11_DEPTH_WRITE_MASK_ZERO,
+            depth_func: D3D11_COMPARISON_LESS_EQUAL,
+            stencil_enable: 0,
+            stencil_read_mask: 0xFF,
+            stencil_write_mask: 0xFF,
+            front_face: stencil_keep,
+            back_face: stencil_keep,
+        };
+        obj = null_mut();
+        if create_ds(device, &ds_ro_desc, &mut obj) < 0 || obj.is_null() {
+            win32_d3d11_release_scene_pipeline(&pipe);
+            return None;
+        }
+        pipe.set_depth_ro_state(obj as usize);
         let ds_off_desc: D3d11DepthStencilDesc = D3d11DepthStencilDesc {
             depth_enable: 0,
             depth_write_mask: D3D11_DEPTH_WRITE_MASK_ZERO,
@@ -4167,12 +4184,9 @@ unsafe fn win32_d3d11_execute_scene_pass(
                 vs_set_cb(context, 0, 1, cbs.as_ptr());
                 ps_set_cb(context, 0, 1, cbs.as_ptr());
                 om_set_blend(context, opaque_blend, &blend_factor, u32::MAX);
-                om_set_ds(context, pipe.get_depth_off_state() as *mut c_void, 0);
-                vs_set_shader(context, pipe.get_fs_vs() as *mut c_void, null(), 0);
-                ps_set_shader(context, pipe.get_sky3d_ps() as *mut c_void, null(), 0);
-                draw_fn(context, 3, 0);
                 let verts: &[GpuWorld3dVertex] = world.get_mesh_buffer().get_vertices().as_slice();
                 let insts: &[GpuWorld3dInstance] = world.get_instances().as_slice();
+                let mut uploaded_meshes: bool = false;
                 if !verts.is_empty() && !insts.is_empty() {
                     let mesh_rev: u64 = world.get_mesh_buffer().get_revision();
                     if pipe.get_mesh3d_vert_rev() != mesh_rev || pipe.get_mesh3d_vert_buf() == 0 {
@@ -4226,6 +4240,7 @@ unsafe fn win32_d3d11_execute_scene_pass(
                             ibytes,
                         )
                     {
+                        uploaded_meshes = true;
                         om_set_ds(context, pipe.get_depth_on_state() as *mut c_void, 0);
                         vs_set_shader(context, pipe.get_mesh3d_vs() as *mut c_void, null(), 0);
                         ps_set_shader(context, pipe.get_mesh3d_ps() as *mut c_void, null(), 0);
@@ -4259,6 +4274,51 @@ unsafe fn win32_d3d11_execute_scene_pass(
                         }
                     }
                 }
+                om_set_blend(context, opaque_blend, &blend_factor, u32::MAX);
+                om_set_ds(context, pipe.get_depth_ro_state() as *mut c_void, 0);
+                vs_set_shader(context, pipe.get_fs_vs() as *mut c_void, null(), 0);
+                ps_set_shader(context, pipe.get_sky3d_ps() as *mut c_void, null(), 0);
+                draw_fn(context, 3, 0);
+                if uploaded_meshes {
+                    let alpha_batches: &[GpuWorld3dMeshRange] =
+                        world.get_alpha_draw_batches().as_slice();
+                    if !alpha_batches.is_empty() {
+                        om_set_blend(context, alpha_blend, &blend_factor, u32::MAX);
+                        om_set_ds(context, pipe.get_depth_ro_state() as *mut c_void, 0);
+                        vs_set_shader(context, pipe.get_mesh3d_vs() as *mut c_void, null(), 0);
+                        ps_set_shader(context, pipe.get_mesh3d_ps() as *mut c_void, null(), 0);
+                        let mesh_srvs: [*mut c_void; 2] = [
+                            pipe.get_mesh3d_vert_srv() as *mut c_void,
+                            pipe.get_mesh3d_inst_srv() as *mut c_void,
+                        ];
+                        vs_set_srvs(context, 0, 2, mesh_srvs.as_ptr());
+                        for batch in alpha_batches.iter() {
+                            if batch.get_vertex_count() == 0 || batch.get_instance_count() == 0 {
+                                continue;
+                            }
+                            uniforms.draw_offsets =
+                                [batch.get_vertex_start(), batch.get_instance_start(), 0, 0];
+                            update_subresource(
+                                context,
+                                pipe.get_world3d_cb() as *mut c_void,
+                                0,
+                                null(),
+                                (&uniforms as *const D3d11World3dUniforms).cast::<c_void>(),
+                                0,
+                                0,
+                            );
+                            draw_instanced(
+                                context,
+                                batch.get_vertex_count(),
+                                batch.get_instance_count(),
+                                0,
+                                0,
+                            );
+                        }
+                        om_set_blend(context, opaque_blend, &blend_factor, u32::MAX);
+                    }
+                }
+                om_set_ds(context, pipe.get_depth_on_state() as *mut c_void, 0);
             }
             DirectGpuScenePass::PbrScene(pbr) => {
                 om_set_rt(context, 1, rtvs.as_ptr(), dsv_ptr);

@@ -35,7 +35,7 @@ use std::{
 
 #[cfg(test)]
 use std::{
-    env::temp_dir,
+    env::{temp_dir, var_os},
     fs::{remove_file, write},
     io::Error,
     path::PathBuf,

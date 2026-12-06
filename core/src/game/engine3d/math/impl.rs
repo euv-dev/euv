@@ -338,16 +338,13 @@ impl Vec3 {
                     ),
                     core::arch::aarch64::vdupq_n_f32(0.5),
                 );
-                let idx_u32: core::arch::aarch64::uint32x4_t =
-                    core::arch::aarch64::vcvtq_u32_f32(scaled);
+                let idx_u32: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vminq_u32(
+                    core::arch::aarch64::vcvtq_u32_f32(scaled),
+                    core::arch::aarch64::vdupq_n_u32(1024),
+                );
                 core::arch::aarch64::vst1q_u32(out.as_mut_ptr(), idx_u32);
             }
-            [
-                out[0].min(1024),
-                out[1].min(1024),
-                out[2].min(1024),
-                out[3].min(1024),
-            ]
+            out
         }
         #[cfg(target_arch = "x86_64")]
         {
@@ -473,6 +470,126 @@ impl Vec3 {
         }
     }
 
+    /// Zero-spill ARM64 NEON 4-pixel ACES filmic tone mapper operating directly on `float32x4_t` HDR RGB registers.
+    ///
+    /// # Arguments
+    ///
+    /// - `core::arch::aarch64::float32x4_t` - Four linear HDR red channel values.
+    /// - `core::arch::aarch64::float32x4_t` - Four linear HDR green channel values.
+    /// - `core::arch::aarch64::float32x4_t` - Four linear HDR blue channel values.
+    ///
+    /// # Returns
+    ///
+    /// - `([[u8; 4]; 4], [u8; 4])` - Tone-mapped RGBA8 pixels and corresponding Rec.601 luma values.
+    ///
+    /// # Safety
+    ///
+    /// - Caller must execute on an `aarch64` target where NEON is architecturally mandatory.
+    #[cfg(target_arch = "aarch64")]
+    #[inline(always)]
+    #[must_use]
+    pub unsafe fn aces_rgba8_luma_4x_neon(
+        red_v: core::arch::aarch64::float32x4_t,
+        green_v: core::arch::aarch64::float32x4_t,
+        blue_v: core::arch::aarch64::float32x4_t,
+    ) -> ([[u8; 4]; 4], [u8; 4]) {
+        // SAFETY: NEON is mandatory on `aarch64`, and clamped indices `0..=1024` stay strictly within `LINEAR_TO_SRGB_LUT` (`1025` entries).
+        unsafe {
+            let zero: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(0.0);
+            let one: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(1.0);
+            let c251: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(2.51);
+            let c003: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(0.03);
+            let c243: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(2.43);
+            let c059: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(0.59);
+            let c014: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(0.14);
+            let c1024: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(1024.0);
+            let chalf: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(0.5);
+            let u1024: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vdupq_n_u32(1024);
+            let pr: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(red_v, zero);
+            let pg: core::arch::aarch64::float32x4_t =
+                core::arch::aarch64::vmaxq_f32(green_v, zero);
+            let pb: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(blue_v, zero);
+            let nr: core::arch::aarch64::float32x4_t =
+                core::arch::aarch64::vmulq_f32(pr, core::arch::aarch64::vfmaq_f32(c003, pr, c251));
+            let ng: core::arch::aarch64::float32x4_t =
+                core::arch::aarch64::vmulq_f32(pg, core::arch::aarch64::vfmaq_f32(c003, pg, c251));
+            let nb: core::arch::aarch64::float32x4_t =
+                core::arch::aarch64::vmulq_f32(pb, core::arch::aarch64::vfmaq_f32(c003, pb, c251));
+            let dr: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                c014,
+                pr,
+                core::arch::aarch64::vfmaq_f32(c059, pr, c243),
+            );
+            let dg: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                c014,
+                pg,
+                core::arch::aarch64::vfmaq_f32(c059, pg, c243),
+            );
+            let db: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                c014,
+                pb,
+                core::arch::aarch64::vfmaq_f32(c059, pb, c243),
+            );
+            let er: core::arch::aarch64::float32x4_t = core::arch::aarch64::vrecpeq_f32(dr);
+            let eg: core::arch::aarch64::float32x4_t = core::arch::aarch64::vrecpeq_f32(dg);
+            let eb: core::arch::aarch64::float32x4_t = core::arch::aarch64::vrecpeq_f32(db);
+            let inv_dr: core::arch::aarch64::float32x4_t =
+                core::arch::aarch64::vmulq_f32(er, core::arch::aarch64::vrecpsq_f32(dr, er));
+            let inv_dg: core::arch::aarch64::float32x4_t =
+                core::arch::aarch64::vmulq_f32(eg, core::arch::aarch64::vrecpsq_f32(dg, eg));
+            let inv_db: core::arch::aarch64::float32x4_t =
+                core::arch::aarch64::vmulq_f32(eb, core::arch::aarch64::vrecpsq_f32(db, eb));
+            let mr: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
+                core::arch::aarch64::vmaxq_f32(core::arch::aarch64::vmulq_f32(nr, inv_dr), zero),
+                one,
+            );
+            let mg: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
+                core::arch::aarch64::vmaxq_f32(core::arch::aarch64::vmulq_f32(ng, inv_dg), zero),
+                one,
+            );
+            let mb: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
+                core::arch::aarch64::vmaxq_f32(core::arch::aarch64::vmulq_f32(nb, inv_db), zero),
+                one,
+            );
+            let ir_v: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vminq_u32(
+                core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vfmaq_f32(
+                    chalf, mr, c1024,
+                )),
+                u1024,
+            );
+            let ig_v: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vminq_u32(
+                core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vfmaq_f32(
+                    chalf, mg, c1024,
+                )),
+                u1024,
+            );
+            let ib_v: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vminq_u32(
+                core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vfmaq_f32(
+                    chalf, mb, c1024,
+                )),
+                u1024,
+            );
+            let mut ir: [u32; 4] = [0; 4];
+            let mut ig: [u32; 4] = [0; 4];
+            let mut ib: [u32; 4] = [0; 4];
+            core::arch::aarch64::vst1q_u32(ir.as_mut_ptr(), ir_v);
+            core::arch::aarch64::vst1q_u32(ig.as_mut_ptr(), ig_v);
+            core::arch::aarch64::vst1q_u32(ib.as_mut_ptr(), ib_v);
+            let mut rgba: [[u8; 4]; 4] = [[0, 0, 0, 255]; 4];
+            let mut luma: [u8; 4] = [0; 4];
+            let lut_ptr: *const u8 = LINEAR_TO_SRGB_LUT.as_ptr();
+            for item_index in 0..4 {
+                let rv: u8 = *lut_ptr.add(ir[item_index] as usize);
+                let gv: u8 = *lut_ptr.add(ig[item_index] as usize);
+                let bv: u8 = *lut_ptr.add(ib[item_index] as usize);
+                rgba[item_index] = [rv, gv, bv, 255];
+                luma[item_index] =
+                    (((rv as u32) * 77 + (gv as u32) * 150 + (bv as u32) * 29) >> 8) as u8;
+            }
+            (rgba, luma)
+        }
+    }
+
     /// Vectorized 4-pixel ACES filmic tone mapper returning RGBA8 pixels and Rec.601 luma bytes.
     ///
     /// # Arguments
@@ -496,13 +613,17 @@ impl Vec3 {
         let ib: [u32; 4] = Self::aces_indices_4x(blue_val);
         let mut rgba: [[u8; 4]; 4] = [[0, 0, 0, 255]; 4];
         let mut luma: [u8; 4] = [0; 4];
-        for item_index in 0..4 {
-            let rv: u8 = LINEAR_TO_SRGB_LUT[ir[item_index] as usize];
-            let gv: u8 = LINEAR_TO_SRGB_LUT[ig[item_index] as usize];
-            let bv: u8 = LINEAR_TO_SRGB_LUT[ib[item_index] as usize];
-            rgba[item_index] = [rv, gv, bv, 255];
-            luma[item_index] =
-                (((rv as u32) * 77 + (gv as u32) * 150 + (bv as u32) * 29) >> 8) as u8;
+        let lut_ptr: *const u8 = LINEAR_TO_SRGB_LUT.as_ptr();
+        // SAFETY: `aces_indices_4x` clamps every lane to `0..=1024`, strictly within the 1025-entry `LINEAR_TO_SRGB_LUT`.
+        unsafe {
+            for item_index in 0..4 {
+                let rv: u8 = *lut_ptr.add(ir[item_index] as usize);
+                let gv: u8 = *lut_ptr.add(ig[item_index] as usize);
+                let bv: u8 = *lut_ptr.add(ib[item_index] as usize);
+                rgba[item_index] = [rv, gv, bv, 255];
+                luma[item_index] =
+                    (((rv as u32) * 77 + (gv as u32) * 150 + (bv as u32) * 29) >> 8) as u8;
+            }
         }
         (rgba, luma)
     }

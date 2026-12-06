@@ -108,11 +108,142 @@ impl EuvLogViewer {
     }
 }
 
+/// Internal lightweight virtualized log row builder on `EuvLogViewer`.
+impl EuvLogViewer {
+    /// Mounts one fixed-height virtualized log row with zero nested reactive scopes for O(1) incremental sliding-window scrolling.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Visible filtered row index (controls subtle zebra striping).
+    /// - `&LogEntry` - Structured log record to display.
+    /// - `(ThemePalette, SurfaceColors)` - Live theme palette and viewport surface colors.
+    /// - `f32` - Exact fixed row height in logical pixels matching virtualization stride.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted lightweight static log row node handle.
+    fn mount_virtual_log_row(
+        vis_idx: usize,
+        entry: &LogEntry,
+        surface_pair: (ThemePalette, SurfaceColors),
+        effective_row_height: f32,
+    ) -> NodeId {
+        let (pal, background_surface): (ThemePalette, SurfaceColors) = surface_pair;
+        let (lvl_lbl, lvl_tone): (&'static str, EuvTone) = log_level_meta(entry.get_level());
+        let (badge_raw_bg, badge_raw_fg): (Color, Color) = lvl_tone.colors(pal);
+        let zebra_bg: Color = if vis_idx.is_multiple_of(2) {
+            background_surface.get_bg()
+        } else {
+            blend_over(pal.get_muted().with_alpha(96), background_surface.get_bg())
+        };
+        let badge_bg: Color = blend_over(badge_raw_bg, zebra_bg);
+        let badge_fg: Color = if contrast_ratio(badge_raw_fg, badge_bg) >= CONTRAST_MIN_TEXT {
+            badge_raw_fg
+        } else {
+            pal.readable_foreground_with(badge_raw_fg, badge_bg)
+        };
+        let msg_fg: Color = pal.readable_foreground_with(background_surface.get_fg(), zebra_bg);
+        let row_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(effective_row_height))
+            FlexShrink(0.0)
+            FlexDirection::Row
+            AlignItems::Center
+            Gap(SPACE_XS)
+            Padding(Edges::symmetric(0.0, SPACE_XS))
+            Background(zebra_bg)
+            Overflow::Hidden
+        };
+        let ts_st: Style = style! {
+            Width(Length::Px(LOG_TS_COL_WIDTH))
+            FlexShrink(0.0)
+            AlignSelf::Center
+            FontFamily::Monospace
+            FontSize(10.5)
+            TextColor(pal.get_muted_foreground())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        let badge_st: Style = style! {
+            Width(Length::Px(LOG_BADGE_WIDTH))
+            Height(Length::Px(LOG_BADGE_HEIGHT))
+            FlexShrink(0.0)
+            FlexDirection::Row
+            JustifyContent::Center
+            AlignItems::Center
+            AlignSelf::Center
+            Background(badge_bg)
+            Radius(RADIUS_PILL)
+            Overflow::Hidden
+        };
+        let badge_txt_st: Style = style! {
+            AlignSelf::Center
+            FontFamily::Monospace
+            FontSize(9.5)
+            FontWeight::Bold
+            TextColor(badge_fg)
+            TextAlign::Center
+            TextOverflow::Clip
+        };
+        let src_st: Style = style! {
+            Width(Length::Px(LOG_SRC_COL_WIDTH))
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            AlignSelf::Center
+            FontFamily::Monospace
+            FontSize(11.0)
+            FontWeight::Medium
+            TextColor(pal.get_muted_foreground())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        let msg_st: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            AlignSelf::Center
+            FontFamily::Monospace
+            FontSize(12.0)
+            TextColor(msg_fg)
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        let ts_text: String = entry.get_timestamp().clone();
+        let src_text: String = entry.get_source().clone();
+        let msg_text: String = entry.get_message().clone();
+        view! {
+            row {
+                style: row_st
+                role: A11yRole::ListItem
+                text {
+                    style: ts_st
+                    { ts_text }
+                }
+                row {
+                    style: badge_st
+                    text {
+                        style: badge_txt_st
+                        { lvl_lbl.to_string() }
+                    }
+                }
+                text {
+                    style: src_st
+                    { src_text }
+                }
+                text {
+                    style: msg_st
+                    { msg_text }
+                }
+            }
+        }
+    }
+}
+
 /// Declarative `#[component]` implementation for `EuvLogViewer`.
 #[component]
 /// Inherent implementation of [`EuvLogViewer`].
 impl EuvLogViewer {
-    /// Renders `EuvLogViewer` with level filter chips, substring search, follow-tail toggle, and O(visible) windowed row virtualization.
+    /// Renders `EuvLogViewer` with level filter chips, substring search, follow-tail toggle, cached filtering, and sub-pixel smooth O(1) sliding-window virtualization.
     ///
     /// # Arguments
     ///
@@ -129,13 +260,13 @@ impl EuvLogViewer {
         let init_geom: ThemeGeometry = init_tok.get_geometry();
         let card_surf: SurfaceColors = init_pal.surface(SurfaceRole::Card);
         let entries_sig: Signal<Vec<LogEntry>> = self.get_entries();
-        let vp_h: f32 = if self.get_viewport_height() > 0.0 {
+        let viewport_height: f32 = if self.get_viewport_height() > 0.0 {
             self.get_viewport_height()
         } else {
             LOG_DEFAULT_VIEWPORT_HEIGHT
         };
-        let row_h: f32 = if self.get_row_height() > 0.0 {
-            self.get_row_height()
+        let effective_row_height: f32 = if self.get_row_height() > 0.0 {
+            self.get_row_height().max(LOG_MIN_ROW_HEIGHT)
         } else {
             LOG_DEFAULT_ROW_HEIGHT
         };
@@ -155,7 +286,10 @@ impl EuvLogViewer {
         let levels_sig: Signal<[bool; 5]> = Signal::new([true; 5]);
         let query_sig: Signal<String> = Signal::new(String::new());
         let follow_sig: Signal<bool> = Signal::new(init_follow);
-        let scroll_y_sig: Signal<f32> = Signal::new(0.0);
+        let scroll_offset_sig: Signal<f32> = Signal::new(0.0);
+        let filter_ver_sig: Signal<u64> = Signal::new(0);
+        let filter_cache: Rc<RefCell<LogFilterCache>> =
+            Rc::new(RefCell::new(LogFilterCache::default()));
         let root_st: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Column
@@ -208,9 +342,9 @@ impl EuvLogViewer {
         };
         let viewport_st: Style = style! {
             Width(Length::Percent(100.0))
-            Height(Length::Px(vp_h))
+            Height(Length::Px(viewport_height))
             FlexDirection::Column
-            Padding(Edges::all(SPACE_XS))
+            Padding(Edges::all(0.0))
             Background(init_pal.get_background())
             Border::new(init_geom.get_border_width(), card_surf.get_border())
             Radius(init_geom.get_radius_md())
@@ -219,6 +353,7 @@ impl EuvLogViewer {
         let rows_host_st: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Column
+            Gap(0.0)
         };
         let count_st: Style = style! {
             FontFamily::Monospace
@@ -228,19 +363,28 @@ impl EuvLogViewer {
         let search_input: NodeId =
             EuvInput::new(query_sig, LOG_SEARCH_PLACEHOLDER.to_string(), base_tokens).mount();
         let ctx_copy: Context = ctx.clone();
+        let copied_sig: Signal<bool> = Signal::new(false);
+        let copy_timer_slot: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+        let copy_timer_click: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
+        let cache_for_copy: Rc<RefCell<LogFilterCache>> = Rc::clone(&filter_cache);
         let on_copy_opt: Option<MarkdownStrCallback> = on_copy.as_ref().map(Rc::clone);
         let copy_btn: NodeId = EuvButton::new(LOG_BTN_COPY.to_string(), base_tokens)
-            .ghost()
+            .outline()
             .small()
             .on_click(move |_: &UiEvent| {
-                let all_entries: Vec<LogEntry> = entries_sig.get_untracked();
-                let lvls: [bool; 5] = levels_sig.get_untracked();
-                let q: String = query_sig.get_untracked();
-                let indices: Vec<usize> =
-                    filter_log_entries(all_entries.as_slice(), lvls, q.as_str());
-                let text: String =
-                    format_filtered_logs_text(all_entries.as_slice(), indices.as_slice());
+                let text: String = if let Ok(guard) = cache_for_copy.try_borrow() {
+                    format_filtered_logs_text(
+                        guard.get_snapshot().as_slice(),
+                        guard.get_filtered().as_slice(),
+                    )
+                } else {
+                    String::new()
+                };
                 let _: bool = ctx_copy.copy_to_clipboard(text.as_str());
+                let _: bool = copied_sig.set_if_changed(true);
+                schedule_copy_feedback_reset(&ctx_copy, &copy_timer_click, move || {
+                    let _: bool = copied_sig.set_if_changed(false);
+                });
                 if let Some(cb) = &on_copy_opt {
                     cb(text.as_str());
                 }
@@ -248,13 +392,13 @@ impl EuvLogViewer {
             .mount();
         let on_clear_opt: Option<LogActionCallback> = on_clear.as_ref().map(Rc::clone);
         let clear_btn: NodeId = EuvButton::new(LOG_BTN_CLEAR.to_string(), base_tokens)
-            .ghost()
+            .outline()
             .small()
             .on_click(move |_: &UiEvent| {
                 let _: bool = entries_sig.set(Vec::new());
-                let _: bool = scroll_y_sig.set_if_changed(0.0);
-                if let Some(cb) = &on_clear_opt {
-                    cb();
+                let _: bool = scroll_offset_sig.set_if_changed(0.0);
+                if let Some(callback) = &on_clear_opt {
+                    callback();
                 }
             })
             .mount();
@@ -316,30 +460,68 @@ impl EuvLogViewer {
                 }
             }
         };
+        let cache_for_scroll: Rc<RefCell<LogFilterCache>> = Rc::clone(&filter_cache);
         ctx.on_scroll(viewport_node, move |ui_event: &UiEvent| {
             if let UiEventKind::Scroll(delta) = ui_event.get_kind() {
-                let dy: f32 = delta.get_y();
-                if dy < LOG_SCROLL_UNPIN_THRESHOLD {
+                let scroll_delta: f32 = delta.get_y();
+                let all_len: usize = if let Ok(guard) = cache_for_scroll.try_borrow() {
+                    guard.get_filtered().len()
+                } else {
+                    0
+                };
+                let max_scroll: f32 =
+                    ((all_len as f32) * effective_row_height - viewport_height).max(0.0);
+                let cur_base: f32 = if follow_sig.get_untracked() {
+                    max_scroll
+                } else {
+                    scroll_offset_sig.get_untracked()
+                };
+                if scroll_delta < LOG_SCROLL_UNPIN_THRESHOLD {
                     let _: bool = follow_sig.set_if_changed(false);
                 }
-                let all_len: usize = filter_log_entries(
-                    entries_sig.get_untracked().as_slice(),
-                    levels_sig.get_untracked(),
-                    query_sig.get_untracked().as_str(),
-                )
-                .len();
-                let max_y: f32 = ((all_len as f32) * row_h - vp_h).max(0.0);
-                let next_y: f32 = (scroll_y_sig.get_untracked() + dy).clamp(0.0, max_y);
-                let _: bool = scroll_y_sig.set_if_changed(next_y);
+                let next_scroll: f32 = (cur_base + scroll_delta).clamp(0.0, max_scroll);
+                let _: bool = scroll_offset_sig.set_if_changed(next_scroll);
             }
         });
         let handle_chips: SceneHandle = ctx.get_scene().clone();
         let handle_follow: SceneHandle = ctx.get_scene().clone();
+        let handle_filter: SceneHandle = ctx.get_scene().clone();
         let handle_rows: SceneHandle = ctx.get_scene().clone();
         let ctx_chips: Context = ctx.clone();
         let ctx_follow: Context = ctx.clone();
         let ctx_rows: Context = ctx.clone();
+        let cache_for_filter: Rc<RefCell<LogFilterCache>> = Rc::clone(&filter_cache);
+        let cache_for_rows: Rc<RefCell<LogFilterCache>> = Rc::clone(&filter_cache);
+        let handle_copy_lbl: SceneHandle = ctx.get_scene().clone();
+        let ctx_cleanup: Context = ctx.clone();
+        let timer_cleanup: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            on_cleanup(move || {
+                let pending_id: u64 = timer_cleanup.replace(0);
+                if pending_id != 0 {
+                    ctx_cleanup.cancel_timeout(pending_id);
+                }
+            });
+            let _: Effect = Effect::new(move || {
+                let is_copied: bool = copied_sig.get();
+                let next_lbl: &'static str = if is_copied {
+                    LOG_BTN_COPIED
+                } else {
+                    LOG_BTN_COPY
+                };
+                handle_copy_lbl.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(child_id) = tree.first_child(copy_btn)
+                            && let Some(node) = tree.get_node_mut(child_id)
+                        {
+                            let _: &mut SceneNode =
+                                node.set_kind(NodeKind::Text(next_lbl.to_string()));
+                            tree.mark_dirty(child_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            });
             let _: Effect = Effect::new(move || {
                 let active_lvls: [bool; 5] = levels_sig.get();
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
@@ -393,174 +575,289 @@ impl EuvLogViewer {
                 });
                 handle_follow.replace_children_safe(follow_host, vec![btn_node]);
             });
-            Effect::new(move || {
+            let _: Effect = Effect::new(move || {
                 let entries: Vec<LogEntry> = entries_sig.get();
                 let active_lvls: [bool; 5] = levels_sig.get();
                 let query: String = query_sig.get();
-                let following: bool = follow_sig.get();
-                let cur_scroll: f32 = scroll_y_sig.get();
-                let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let pal: ThemePalette = tok.get_palette();
-                let gm: ThemeGeometry = tok.get_geometry();
-                let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
-                let bg_s: SurfaceColors = pal.surface(SurfaceRole::Background);
+                let total_entries: usize = entries.len();
                 let filtered: Vec<usize> =
                     filter_log_entries(entries.as_slice(), active_lvls, query.as_str());
                 let total_filtered: usize = filtered.len();
-                let total_h: f32 = (total_filtered as f32) * row_h;
-                let max_y: f32 = (total_h - vp_h).max(0.0);
-                let effective_scroll: f32 = if following {
-                    max_y
+                let next_epoch: u64 = if let Ok(mut guard) = cache_for_filter.try_borrow_mut() {
+                    let next_ep: u64 = guard.get_epoch().wrapping_add(1);
+                    let _: &mut LogFilterCache = guard
+                        .set_snapshot(entries)
+                        .set_filtered(filtered)
+                        .set_epoch(next_ep);
+                    next_ep
                 } else {
-                    cur_scroll.clamp(0.0, max_y)
+                    0
+                };
+                let max_scroll: f32 =
+                    ((total_filtered as f32) * effective_row_height - viewport_height).max(0.0);
+                let current_scroll: f32 = scroll_offset_sig.get_untracked();
+                if current_scroll > max_scroll {
+                    let _: bool = scroll_offset_sig.set_if_changed(max_scroll);
+                }
+                let count_label: String = format!("{total_filtered} / {total_entries}");
+                handle_filter.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node) = tree.get_node_mut(count_node) {
+                            let _: &mut SceneNode = node.set_kind(NodeKind::Text(count_label));
+                            tree.mark_dirty(count_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+                let _: bool = filter_ver_sig.set_if_changed(next_epoch);
+            });
+            let mut window_nodes: VecDeque<(usize, NodeId)> = VecDeque::new();
+            let mut empty_node: Option<NodeId> = None;
+            let mut current_range: (usize, usize) = (0, 0);
+            let mut last_epoch: u64 = u64::MAX;
+            let mut last_theme_key: ThemeKey = init_tok.key();
+            let mut initialized: bool = false;
+            let mut retired_nodes: Vec<NodeId> = Vec::new();
+            let mut built_prefix: Vec<(usize, NodeId)> = Vec::new();
+            let mut built_suffix: Vec<(usize, NodeId)> = Vec::new();
+            let mut next_children: Vec<NodeId> = Vec::new();
+            Effect::new(move || {
+                let cur_epoch: u64 = filter_ver_sig.get();
+                let following: bool = follow_sig.get();
+                let cur_scroll: f32 = scroll_offset_sig.get();
+                let tok: ThemeTokens = use_live_tokens(base_tokens);
+                let tok_key: ThemeKey = tok.key();
+                let theme_changed: bool = !initialized || tok_key != last_theme_key;
+                let data_changed: bool = !initialized || cur_epoch != last_epoch;
+                let total_filtered: usize = if let Ok(guard) = cache_for_rows.try_borrow() {
+                    guard.get_filtered().len()
+                } else {
+                    0
+                };
+                let total_height: f32 = (total_filtered as f32) * effective_row_height;
+                let max_scroll: f32 = (total_height - viewport_height).max(0.0);
+                let effective_scroll: f32 = if following {
+                    max_scroll
+                } else {
+                    cur_scroll.clamp(0.0, max_scroll)
                 };
                 let (win_start, win_end): (usize, usize) = compute_log_window(
                     total_filtered,
                     effective_scroll,
-                    vp_h,
-                    row_h,
+                    viewport_height,
+                    effective_row_height,
                     LOG_DEFAULT_OVERSCAN,
                 );
-                let eff_row_h: f32 = row_h.max(32.0);
-                let max_fit_rows: usize =
-                    (((vp_h - SPACE_XS * 2.0).max(eff_row_h)) / eff_row_h).floor() as usize;
-                let fit_cap: usize = max_fit_rows.max(1);
-                let (render_start, render_end): (usize, usize) = if following {
-                    (win_end.saturating_sub(fit_cap), win_end)
+                let local_scroll_offset: f32 =
+                    (effective_scroll - (win_start as f32) * effective_row_height).max(0.0);
+                if !theme_changed && !data_changed && (win_start, win_end) == current_range {
+                    handle_rows.with_write(
+                        |tree: &mut SceneTree| {
+                            tree.set_virtual_scroll(viewport_node, effective_scroll, total_height);
+                            tree.set_scroll_offset(
+                                viewport_node,
+                                Point::new(0.0, local_scroll_offset),
+                            );
+                        },
+                        (),
+                    );
+                    return;
+                }
+                let pal: ThemePalette = tok.get_palette();
+                let geometry: ThemeGeometry = tok.get_geometry();
+                let card_surface: SurfaceColors = pal.surface(SurfaceRole::Card);
+                let background_surface: SurfaceColors = pal.surface(SurfaceRole::Background);
+                if theme_changed {
+                    handle_rows.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(node) = tree.get_node_mut(root_node) {
+                                let _: &mut PaintStyle = node
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(card_surface.get_bg()))
+                                    .set_border(Border::new(
+                                        geometry.get_border_width(),
+                                        card_surface.get_border(),
+                                    ));
+                                tree.mark_dirty(root_node, DIRTY_PAINT);
+                            }
+                            if let Some(node) = tree.get_node_mut(viewport_node) {
+                                let _: &mut PaintStyle = node
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(background_surface.get_bg()))
+                                    .set_border(Border::new(
+                                        geometry.get_border_width(),
+                                        card_surface.get_border(),
+                                    ));
+                                tree.mark_dirty(viewport_node, DIRTY_PAINT);
+                            }
+                            if let Some(node) = tree.get_node_mut(count_node) {
+                                let _: &mut TextStyle = node
+                                    .get_mut_style()
+                                    .get_mut_text()
+                                    .set_color(pal.get_muted_foreground());
+                                tree.mark_dirty(count_node, DIRTY_PAINT);
+                            }
+                        },
+                        (),
+                    );
+                }
+                retired_nodes.clear();
+                if total_filtered == 0 {
+                    while let Some((_, nid)) = window_nodes.pop_front() {
+                        retired_nodes.push(nid);
+                    }
+                    if let Some(prev_empty) = empty_node.take() {
+                        retired_nodes.push(prev_empty);
+                    }
+                    let new_empty: NodeId = untracked(|| {
+                        with_context(ctx_rows.clone(), || {
+                            let empty_st: Style = style! {
+                                FontSize(12.5)
+                                TextColor(pal.get_muted_foreground())
+                                Padding(Edges::all(SPACE_MD))
+                            };
+                            view! {
+                                text {
+                                    style: empty_st
+                                    { LOG_EMPTY_TEXT.to_string() }
+                                }
+                            }
+                        })
+                    });
+                    empty_node = Some(new_empty);
+                    current_range = (0, 0);
+                    last_epoch = cur_epoch;
+                    last_theme_key = tok_key;
+                    initialized = true;
+                    handle_rows.with_write(
+                        |tree: &mut SceneTree| {
+                            for old_node in retired_nodes.drain(..) {
+                                tree.dispose_subtree(old_node);
+                            }
+                            let _: bool = tree.set_children_detached(rows_host, &[new_empty]);
+                            let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            let paint_dirty: u16 = DIRTY_CHILDREN | DIRTY_PAINT;
+                            tree.mark_dirty(rows_host, layout_dirty | paint_dirty);
+                            tree.set_virtual_scroll(viewport_node, 0.0, 0.0);
+                            tree.set_scroll_offset(viewport_node, Point::default());
+                        },
+                        (),
+                    );
+                    return;
+                }
+                if let Some(prev_empty) = empty_node.take() {
+                    retired_nodes.push(prev_empty);
+                }
+                let (old_start, old_end): (usize, usize) = current_range;
+                let can_slide: bool = !theme_changed
+                    && !data_changed
+                    && old_start < old_end
+                    && win_start < win_end
+                    && win_start < old_end
+                    && old_start < win_end;
+                let (prefix_start, prefix_end, suffix_start, suffix_end): (
+                    usize,
+                    usize,
+                    usize,
+                    usize,
+                ) = if can_slide {
+                    while let Some(&(idx, _)) = window_nodes.front() {
+                        if idx < win_start {
+                            if let Some((_, nid)) = window_nodes.pop_front() {
+                                retired_nodes.push(nid);
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    while let Some(&(idx, _)) = window_nodes.back() {
+                        if idx >= win_end {
+                            if let Some((_, nid)) = window_nodes.pop_back() {
+                                retired_nodes.push(nid);
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    let keep_start: usize = old_start.max(win_start);
+                    let keep_end: usize = old_end.min(win_end);
+                    (win_start, keep_start, keep_end, win_end)
                 } else {
-                    (win_start, win_end.min(win_start.saturating_add(fit_cap)))
+                    while let Some((_, nid)) = window_nodes.pop_front() {
+                        retired_nodes.push(nid);
+                    }
+                    (win_start, win_end, win_end, win_end)
                 };
-                let count_label: String = format!("{total_filtered} / {}", entries.len());
+                built_prefix.clear();
+                built_suffix.clear();
+                if prefix_end > prefix_start || suffix_end > suffix_start {
+                    untracked(|| {
+                        with_context(ctx_rows.clone(), || {
+                            if let Ok(guard) = cache_for_rows.try_borrow() {
+                                let entries_slice: &[LogEntry] = guard.get_snapshot().as_slice();
+                                let filtered_slice: &[usize] = guard.get_filtered().as_slice();
+                                for visible_index in prefix_start..prefix_end {
+                                    if let Some(&entry_idx) = filtered_slice.get(visible_index)
+                                        && let Some(entry) = entries_slice.get(entry_idx)
+                                    {
+                                        let nid: NodeId = Self::mount_virtual_log_row(
+                                            visible_index,
+                                            entry,
+                                            (pal, background_surface),
+                                            effective_row_height,
+                                        );
+                                        built_prefix.push((visible_index, nid));
+                                    }
+                                }
+                                for visible_index in suffix_start..suffix_end {
+                                    if let Some(&entry_idx) = filtered_slice.get(visible_index)
+                                        && let Some(entry) = entries_slice.get(entry_idx)
+                                    {
+                                        let nid: NodeId = Self::mount_virtual_log_row(
+                                            visible_index,
+                                            entry,
+                                            (pal, background_surface),
+                                            effective_row_height,
+                                        );
+                                        built_suffix.push((visible_index, nid));
+                                    }
+                                }
+                            }
+                        });
+                    });
+                }
+                for item in built_prefix.drain(..).rev() {
+                    window_nodes.push_front(item);
+                }
+                for item in built_suffix.drain(..) {
+                    window_nodes.push_back(item);
+                }
+                next_children.clear();
+                next_children.reserve(window_nodes.len());
+                for &(_, nid) in window_nodes.iter() {
+                    next_children.push(nid);
+                }
+                current_range = (win_start, win_end);
+                last_epoch = cur_epoch;
+                last_theme_key = tok_key;
+                initialized = true;
                 handle_rows.with_write(
                     |tree: &mut SceneTree| {
-                        if let Some(node) = tree.get_node_mut(root_node) {
-                            let _: &mut PaintStyle = node
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(card_s.get_bg()))
-                                .set_border(Border::new(
-                                    gm.get_border_width(),
-                                    card_s.get_border(),
-                                ));
-                            tree.mark_dirty(root_node, DIRTY_PAINT);
+                        for old_node in retired_nodes.drain(..) {
+                            tree.dispose_subtree(old_node);
                         }
-                        if let Some(node) = tree.get_node_mut(viewport_node) {
-                            let _: &mut PaintStyle = node
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(bg_s.get_bg()))
-                                .set_border(Border::new(
-                                    gm.get_border_width(),
-                                    card_s.get_border(),
-                                ));
-                            tree.mark_dirty(viewport_node, DIRTY_PAINT);
-                        }
-                        if let Some(node) = tree.get_node_mut(count_node) {
-                            let _: &mut SceneNode = node.set_kind(NodeKind::Text(count_label));
-                            let _: &mut TextStyle = node
-                                .get_mut_style()
-                                .get_mut_text()
-                                .set_color(pal.get_muted_foreground());
-                            tree.mark_dirty(count_node, DIRTY_LAYOUT | DIRTY_PAINT);
-                        }
-                        tree.set_virtual_scroll(viewport_node, effective_scroll, total_h);
+                        let _: bool =
+                            tree.set_children_detached(rows_host, next_children.as_slice());
+                        let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        let paint_dirty: u16 = DIRTY_CHILDREN | DIRTY_PAINT;
+                        tree.mark_dirty(rows_host, layout_dirty | paint_dirty);
+                        tree.set_virtual_scroll(viewport_node, effective_scroll, total_height);
+                        tree.set_scroll_offset(viewport_node, Point::new(0.0, local_scroll_offset));
                     },
                     (),
                 );
-                let visible_nodes: Vec<NodeId> = with_context(ctx_rows.clone(), || {
-                    if total_filtered == 0 {
-                        let empty_st: Style = style! {
-                            FontSize(12.5)
-                            TextColor(pal.get_muted_foreground())
-                            Padding(Edges::all(SPACE_MD))
-                        };
-                        return vec![view! {
-                            text {
-                                style: empty_st
-                                { LOG_EMPTY_TEXT.to_string() }
-                            }
-                        }];
-                    }
-                    let mut out: Vec<NodeId> =
-                        Vec::with_capacity(render_end.saturating_sub(render_start));
-                    let mut vis_i: usize = render_start;
-                    while vis_i < render_end {
-                        let entry_idx: usize = filtered[vis_i];
-                        if let Some(entry) = entries.get(entry_idx) {
-                            let (lvl_lbl, lvl_tone): (&'static str, EuvTone) =
-                                log_level_meta(entry.get_level());
-                            let zebra_bg: Color = if vis_i.is_multiple_of(2) {
-                                bg_s.get_bg()
-                            } else {
-                                blend_over(pal.get_muted().with_alpha(96), bg_s.get_bg())
-                            };
-                            let msg_fg: Color =
-                                pal.readable_foreground_with(bg_s.get_fg(), zebra_bg);
-                            let row_st: Style = style! {
-                                Width(Length::Percent(100.0))
-                                MinHeight(Length::Px(eff_row_h))
-                                FlexDirection::Row
-                                AlignItems::Center
-                                Gap(SPACE_SM)
-                                Padding(Edges::symmetric(2.0, SPACE_SM))
-                                Background(zebra_bg)
-                            };
-                            let ts_st: Style = style! {
-                                Width(Length::Px(LOG_TS_COL_WIDTH))
-                                FlexShrink(0.0)
-                                FontFamily::Monospace
-                                FontSize(11.0)
-                                TextColor(pal.get_muted_foreground())
-                                TextOverflow::Ellipsis
-                            };
-                            let src_st: Style = style! {
-                                Width(Length::Px(LOG_SRC_COL_WIDTH))
-                                FlexShrink(0.0)
-                                FontFamily::Monospace
-                                FontSize(11.5)
-                                FontWeight::Medium
-                                TextColor(pal.get_muted_foreground())
-                                TextOverflow::Ellipsis
-                            };
-                            let msg_st: Style = style! {
-                                FlexGrow(1.0)
-                                FlexShrink(1.0)
-                                MinWidth(Length::Px(0.0))
-                                FontFamily::Monospace
-                                FontSize(12.0)
-                                TextColor(msg_fg)
-                                TextOverflow::Ellipsis
-                            };
-                            let badge: NodeId =
-                                EuvBadge::new(lvl_lbl.to_string(), lvl_tone, tok).mount();
-                            let ts_text: String = entry.get_timestamp().clone();
-                            let src_text: String = entry.get_source().clone();
-                            let msg_text: String = entry.get_message().clone();
-                            out.push(view! {
-                                row {
-                                    style: row_st
-                                    role: A11yRole::ListItem
-                                    text {
-                                        style: ts_st
-                                        { ts_text }
-                                    }
-                                    { badge }
-                                    text {
-                                        style: src_st
-                                        { src_text }
-                                    }
-                                    text {
-                                        style: msg_st
-                                        { msg_text }
-                                    }
-                                }
-                            });
-                        }
-                        vis_i += 1;
-                    }
-                    out
-                });
-                handle_rows.replace_children_safe(rows_host, visible_nodes);
             })
         });
         ctx.get_scene().with_write(

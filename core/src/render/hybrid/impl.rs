@@ -489,9 +489,11 @@ impl HybridRenderer {
                                 line_glyphs.push((Some(placement), adv_phys));
                             }
                         }
-                        let fit_scale: f32 = if run_w_phys > 1.0 && actual_line_w > run_w_phys + 1.0
+                        let fit_scale: f32 = if style.get_overflow() != TextOverflow::Clip
+                            && run_w_phys > 1.0
+                            && actual_line_w > run_w_phys + 1.0
                         {
-                            (run_w_phys / actual_line_w).clamp(0.72, 1.0)
+                            (run_w_phys / actual_line_w).clamp(0.94, 1.0)
                         } else {
                             1.0
                         };

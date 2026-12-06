@@ -1,8 +1,9 @@
-#[cfg(feature = "devtools")]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 use super::*;
 
 /// Zero-initialized empty breadcrumb slot helpers.
-#[cfg(feature = "devtools")]
+#[cfg(any(debug_assertions, feature = "devtools"))]
+/// Inherent implementation of [`InlineBreadcrumbSlot`].
 impl InlineBreadcrumbSlot {
     /// Returns a zeroed empty breadcrumb slot.
     ///
@@ -77,7 +78,8 @@ impl InlineBreadcrumbSlot {
 }
 
 /// Zero-allocation runtime context and ring buffer operations.
-#[cfg(feature = "devtools")]
+#[cfg(any(debug_assertions, feature = "devtools"))]
+/// Inherent implementation of [`InlineRuntimeContextState`].
 impl InlineRuntimeContextState {
     /// Creates an initialized runtime context slot with canonical default route and theme labels.
     ///

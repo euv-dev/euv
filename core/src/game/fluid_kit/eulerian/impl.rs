@@ -5,6 +5,7 @@ use super::*;
 unsafe impl Sync for MacRgbaMutView {}
 
 #[cfg(not(target_arch = "wasm32"))]
+/// Inherent implementation of [`MacRgbaMutView`].
 impl MacRgbaMutView {
     /// Returns the base mutable byte pointer while capturing the `Sync` wrapper by reference.
     ///
@@ -687,6 +688,9 @@ impl MacFluidGrid2D {
         if total == 0 || out_rgba.len() < total.saturating_mul(4) {
             return;
         }
+        let (curl_grid, speed_grid): (Vec<f32>, Vec<f32>) = mac_precompute_curl_speed_2d(self);
+        let curl_slice: &[f32] = curl_grid.as_slice();
+        let speed_slice: &[f32] = speed_grid.as_slice();
         #[cfg(not(target_arch = "wasm32"))]
         if out_h >= 32 && total >= 4096 {
             let view: MacRgbaMutView = MacRgbaMutView {
@@ -701,12 +705,24 @@ impl MacFluidGrid2D {
                     // SAFETY: Each worker receives strictly disjoint output rows `[y0..y1)`.
                     let row_rgba: &mut [u8] =
                         unsafe { from_raw_parts_mut(view.ptr().add(byte_offset), byte_len) };
-                    mac_shade_scaled_row_band(self, (out_w, out_h), (y0, y1), row_rgba);
+                    mac_shade_scaled_row_band(
+                        self,
+                        (curl_slice, speed_slice),
+                        (out_w, out_h),
+                        (y0, y1),
+                        row_rgba,
+                    );
                 },
             );
             return;
         }
-        mac_shade_scaled_row_band(self, (out_w, out_h), (0, out_h), &mut out_rgba[..total * 4]);
+        mac_shade_scaled_row_band(
+            self,
+            (curl_slice, speed_slice),
+            (out_w, out_h),
+            (0, out_h),
+            &mut out_rgba[..total * 4],
+        );
     }
 }
 

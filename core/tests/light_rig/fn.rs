@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn ltc_area_light_energy_conservation_and_horizon_clipping() {
-    let evaluator: LtcAreaLightEvaluator = LtcAreaLightEvaluator::new();
+    let evaluator: LtcAreaLightEvaluator = LtcAreaLightEvaluator::default();
     let normal: Vec3 = Vec3::new(0.0, 1.0, 0.0);
     let view_dir: Vec3 = Vec3::new(0.3, 0.95, 0.0).normalize();
     let world_pos: Vec3 = Vec3::zero();
@@ -71,7 +71,7 @@ fn ltc_area_light_energy_conservation_and_horizon_clipping() {
 
 #[test]
 fn ltc_area_light_monotonic_roughness_broadening_and_shapes() {
-    let evaluator: LtcAreaLightEvaluator = LtcAreaLightEvaluator::new();
+    let evaluator: LtcAreaLightEvaluator = LtcAreaLightEvaluator::default();
     let world_pos: Vec3 = Vec3::zero();
     let normal: Vec3 = Vec3::new(0.0, 1.0, 0.0);
     let view_dir: Vec3 = Vec3::new(0.0, 1.0, 0.0);
@@ -149,7 +149,7 @@ fn ltc_area_light_monotonic_roughness_broadening_and_shapes() {
 
 #[test]
 fn forward_plus_light_grid_exact_cluster_parity_and_zero_steady_allocs() {
-    let mut rig: LightRig3D = LightRig3D::empty();
+    let mut rig: LightRig3D = LightRig3D::default();
     rig.add_point(RigPointLight3D::from_kelvin(
         Vec3::new(0.0, 2.0, -6.0),
         3_200.0,
@@ -322,7 +322,7 @@ fn light_rig_csm_kelvin_cookies_emissive_mesh_and_presets() {
         16,
     );
     assert!(em_rad.get_x() > 0.0 && em_rad.get_x().is_finite());
-    let ltc: LtcAreaLightEvaluator = LtcAreaLightEvaluator::new();
+    let ltc: LtcAreaLightEvaluator = LtcAreaLightEvaluator::default();
     let presets: [LightRig3D; 4] = [
         LightRig3D::studio_three_point(),
         LightRig3D::golden_hour_outdoor(),
@@ -610,7 +610,7 @@ fn light_probe_trilinear_reflection_parallax_aerial_and_spot_penumbra() {
     let (rough_rad, _): (Vec3, f32) =
         probe.sample_specular(Vec3::new(2.0, 2.0, 2.0), Vec3::new(0.0, 1.0, 0.0), 1.0);
     assert!(sharp_rad.get_x() > rough_rad.get_x());
-    let sky: PhysicalSky3D = PhysicalSky3D::new();
+    let sky: PhysicalSky3D = PhysicalSky3D::default();
     let sun_dir: Vec3 = Vec3::new(0.0, 0.5, -0.866).normalize();
     let disc_rad: Vec3 = sky.evaluate_sky_radiance(sun_dir, sun_dir);
     let off_rad: Vec3 = sky.evaluate_sky_radiance(Vec3::new(0.0, 1.0, 0.0), sun_dir);

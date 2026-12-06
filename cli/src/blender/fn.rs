@@ -11,7 +11,10 @@ use super::*;
 /// - `io::Result<()>` - `Ok(())` when safe, or `ErrorKind::InvalidInput`.
 pub fn validate_blender_asset_id(asset_id: &str) -> io::Result<()> {
     let all_allowed: bool = asset_id.bytes().all(|byte: u8| {
-        byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte == b'.'
+        byte.is_ascii_alphanumeric()
+            || byte == BLENDER_ID_BYTE_DASH
+            || byte == BLENDER_ID_BYTE_UNDERSCORE
+            || byte == BLENDER_ID_BYTE_DOT
     });
     if asset_id.is_empty()
         || asset_id == "."
@@ -1296,7 +1299,7 @@ pub fn pack_blender_bundle(config: &BlenderPackConfig) -> io::Result<BlenderPack
         ));
     }
     let lods: usize = config.get_lods().clamp(1, EUV3D_DEFAULT_LOD_LEVELS);
-    let mut writer: EuvPakWriter = EuvPakWriter::new();
+    let mut writer: EuvPakWriter = EuvPakWriter::default();
     let mut used_paths: BTreeSet<String> = BTreeSet::new();
     let mut entry_reports: Vec<BlenderPackEntryReport> = Vec::with_capacity(inputs.len());
     for (idx, input_path) in inputs.iter().enumerate() {

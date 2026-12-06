@@ -14,7 +14,7 @@ thread_local! {
             filtered_gravity_dev: None,
             gravity_sign: -1.0,
             has_pending_sample: false,
-            pending_sample: DeviceMotionSample::upright(),
+            pending_sample: DeviceMotionSample::default(),
         });
     /// Reusable contiguous RGBA8 staging buffer for partial dirty-rectangle `CanvasRenderingContext2d::putImageData` blits.
     pub(crate) static WEB_SUBRECT_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
