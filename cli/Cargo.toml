@@ -29,6 +29,7 @@ euv-docs = { workspace = true }
 euv-automation = { workspace = true, features = ["devtools"] }
 
 clap = { workspace = true }
+tidy = { workspace = true }
 serde = { workspace = true }
 tokio = { workspace = true }
 crate-cli = { workspace = true }
