@@ -34,6 +34,25 @@ impl MermaidNodeFace {
     pub(crate) fn is_horizontal(&self) -> bool {
         matches!(*self, Self::Top | Self::Bottom)
     }
+
+    /// Returns the `[0..4)` ordinal index of this cardinal node face.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Cardinal face variant.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Slot ordinal (`Top=0, Bottom=1, Left=2, Right=3`).
+    #[must_use]
+    pub(crate) fn ordinal(&self) -> usize {
+        match *self {
+            Self::Top => 0,
+            Self::Bottom => 1,
+            Self::Left => 2,
+            Self::Right => 3,
+        }
+    }
 }
 
 /// Collision registration and zero-overlap label placement queries on `MermaidOccupiedRects`.
@@ -68,15 +87,16 @@ impl MermaidOccupiedRects {
         self.get_mut_labels().push(rect);
     }
 
-    /// Registers a routed connector line segment for label tie-breaking.
+    /// Registers a routed connector line segment tagged by its owning `edge_idx` for foreign-edge avoidance.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Active obstacle registry.
+    /// - `usize` - Owning edge index.
     /// - `Point` - Segment start coordinate.
     /// - `Point` - Segment end coordinate.
-    pub(crate) fn register_segment(&mut self, from: Point, to: Point) {
-        self.get_mut_segments().push((from, to));
+    pub(crate) fn register_segment(&mut self, edge_idx: usize, from: Point, to: Point) {
+        self.get_mut_segments().push((edge_idx, from, to));
     }
 
     /// Checks whether `cand` overlaps any registered node, arrowhead, or previously placed label.
@@ -110,31 +130,33 @@ impl MermaidOccupiedRects {
             .any(|label_r: &Rect| mermaid_rects_overlap(cand, *label_r, MERMAID_LABEL_LABEL_PAD))
     }
 
-    /// Counts how many registered connector segments intersect `cand`.
+    /// Counts how many foreign connector segments (excluding `own_edge_idx`) intersect `cand`.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Active obstacle registry.
     /// - `Rect` - Candidate rectangle to score.
+    /// - `usize` - Edge index owning the label being placed (its own segments are ignored).
     ///
     /// # Returns
     ///
-    /// - `usize` - Number of intersecting connector segments.
+    /// - `usize` - Number of intersecting foreign connector segments.
     #[must_use]
-    pub(crate) fn count_segment_hits(&self, cand: Rect) -> usize {
+    pub(crate) fn count_foreign_segment_hits(&self, cand: Rect, own_edge_idx: usize) -> usize {
         self.get_segments()
             .iter()
-            .filter(|&&(seg_a, seg_b): &&(Point, Point)| {
-                mermaid_segment_intersects_rect(seg_a, seg_b, cand, 1.0)
+            .filter(|&&(seg_edge, seg_a, seg_b): &&(usize, Point, Point)| {
+                seg_edge != own_edge_idx && mermaid_segment_intersects_rect(seg_a, seg_b, cand, 1.0)
             })
             .count()
     }
 
-    /// Finds and registers a strictly collision-free label rectangle along an edge polyline `path`.
+    /// Finds and registers a strictly collision-free label rectangle anchored cleanly on its own edge polyline `path`.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Active obstacle registry.
+    /// - `usize` - Edge index owning this label (exempted from segment intersection penalties).
     /// - `f32` - Label pill width in logical pixels.
     /// - `f32` - Label pill height in logical pixels.
     /// - `&[Point]` - Routed edge polyline vertices.
@@ -146,6 +168,7 @@ impl MermaidOccupiedRects {
     #[must_use]
     pub(crate) fn place_label_along_path(
         &mut self,
+        own_edge_idx: usize,
         width: f32,
         height: f32,
         path: &[Point],
@@ -174,16 +197,16 @@ impl MermaidOccupiedRects {
         } else {
             Point::default()
         };
-        let mut best_cand: Option<(Rect, usize, f32)> = None;
+        let mut best_cand: Option<(Rect, usize, f32, f32)> = None;
         let base_rect: Rect = Rect::new(
             anchor.get_x() - width * 0.5,
             anchor.get_y() - height * 0.5,
             width,
             height,
         );
-        self.consider_label_candidate(base_rect, anchor, &mut best_cand);
-        let fractions: [f32; 7] = [0.5, 0.40, 0.60, 0.30, 0.70, 0.22, 0.78];
-        let off_scales: [f32; 9] = [0.0, -1.0, 1.0, -1.8, 1.8, -2.6, 2.6, -3.5, 3.5];
+        self.consider_label_candidate(base_rect, anchor, own_edge_idx, 0.0, &mut best_cand);
+        let fractions: [f32; 7] = [0.5, 0.42, 0.58, 0.34, 0.66, 0.25, 0.75];
+        let off_scales: [f32; 7] = [0.0, -0.85, 0.85, -1.45, 1.45, -2.1, 2.1];
         for &(seg_idx, seg_len) in seg_indices.iter() {
             let p0: Point = path[seg_idx];
             let p1: Point = path[seg_idx + 1];
@@ -192,57 +215,72 @@ impl MermaidOccupiedRects {
             let nx: f32 = -dy / seg_len;
             let ny: f32 = dx / seg_len;
             let base_step: f32 = if nx.abs() > ny.abs() {
-                width * 0.5 + 10.0
+                (width * 0.5 + 8.0).min(38.0)
             } else {
-                height * 0.5 + 10.0
+                (height * 0.5 + 8.0).min(24.0)
             };
-            for frac in fractions.into_iter() {
-                let px: f32 = p0.get_x() + dx * frac;
-                let py: f32 = p0.get_y() + dy * frac;
-                for scale in off_scales.into_iter() {
+            for scale in off_scales.into_iter() {
+                let lat_dist: f32 = (base_step * scale).abs();
+                for frac in fractions.into_iter() {
+                    let px: f32 = p0.get_x() + dx * frac;
+                    let py: f32 = p0.get_y() + dy * frac;
                     let cx: f32 = px + nx * base_step * scale;
                     let cy: f32 = py + ny * base_step * scale;
                     let cand: Rect = Rect::new(cx - width * 0.5, cy - height * 0.5, width, height);
-                    self.consider_label_candidate(cand, anchor, &mut best_cand);
+                    self.consider_label_candidate(
+                        cand,
+                        anchor,
+                        own_edge_idx,
+                        lat_dist,
+                        &mut best_cand,
+                    );
                 }
             }
         }
-        if let Some((winner, _, _)) = best_cand {
+        if let Some((winner, _, _, _)) = best_cand {
             self.register_label(winner);
             return winner;
         }
         self.place_label_near(base_rect)
     }
 
-    /// Evaluates one candidate label rectangle and updates `best` if it is collision-free and closer or cleaner.
+    /// Evaluates one candidate label rectangle and updates `best` if collision-free, cleaner against foreign edges, and tighter to its own edge.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Active obstacle registry.
     /// - `Rect` - Candidate rectangle to score.
     /// - `Point` - Preferred anchor point.
-    /// - `&mut Option<(Rect, usize, f32)>` - Running best `(rect, segment_hits, distance)` tuple.
+    /// - `usize` - Edge index owning this label.
+    /// - `f32` - Perpendicular distance away from the owning edge segment.
+    /// - `&mut Option<(Rect, usize, f32, f32)>` - Running best `(rect, foreign_hits, lateral_dist, anchor_dist)` tuple.
     fn consider_label_candidate(
         &self,
         cand: Rect,
         target: Point,
-        best: &mut Option<(Rect, usize, f32)>,
+        own_edge_idx: usize,
+        lat_dist: f32,
+        best: &mut Option<(Rect, usize, f32, f32)>,
     ) {
         if self.collides_any(cand) {
             return;
         }
         let cx: f32 = cand.get_x() + cand.get_width() * 0.5;
         let cy: f32 = cand.get_y() + cand.get_height() * 0.5;
-        let dist: f32 = (cx - target.get_x()).hypot(cy - target.get_y());
-        let hits: usize = self.count_segment_hits(cand);
+        let anchor_dist: f32 = (cx - target.get_x()).hypot(cy - target.get_y());
+        let foreign_hits: usize = self.count_foreign_segment_hits(cand, own_edge_idx);
         let is_better: bool = match *best {
             None => true,
-            Some((_, best_hits, best_dist)) => {
-                hits < best_hits || (hits == best_hits && dist + 0.5 < best_dist)
+            Some((_, best_hits, best_lat, best_anchor)) => {
+                foreign_hits < best_hits
+                    || (foreign_hits == best_hits
+                        && (lat_dist + 1.0 < best_lat
+                            || ((lat_dist - best_lat).abs() <= 1.0
+                                && anchor_dist + 0.5 < best_anchor)))
             }
         };
         if is_better {
-            *best = Some((cand, hits, dist));
+            *best = Some((cand, foreign_hits, lat_dist, anchor_dist));
         }
     }
 

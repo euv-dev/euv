@@ -7817,50 +7817,64 @@ impl World3D {
         let Self {
             traffic_vehicles, ..
         } = self;
-        for (other_idx, other_obj) in objects.iter().enumerate() {
-            let is_player: bool = player_opt == Some(other_idx);
-            let is_traffic_npc: bool = !is_player
-                && traffic_vehicles
-                    .iter()
-                    .any(|npc_car: &NpcVehicle3D| npc_car.get_object_index() == other_idx);
-            if other_idx == npc_idx || (!is_player && !is_traffic_npc) {
-                continue;
+        /// Evaluates collision and overtaking avoidance for one candidate obstacle relative to `npc_idx`.
+        ///
+        /// # Arguments
+        ///
+        /// - `&[SceneObject3D]` - Scene object slice containing vehicle transforms.
+        /// - `usize` - Current NPC vehicle index.
+        /// - `(Vec3, Vec3, Vec3)` - NPC `(position, forward, right)` world basis.
+        /// - `f32` - NPC forward speed in meters per second.
+        /// - `(bool, bool)` - Free-lane flags `(left_open, right_open)`.
+        /// - `(usize, bool, Vec3)` - Target `(object_index, is_player, velocity)`.
+        /// - `(&mut Option<f32>, &mut f32, &mut f32)` - Mutable `(stationary_gap, steer, speed_scale)` accumulators.
+        fn eval_target(
+            objects: &[SceneObject3D],
+            npc_idx: usize,
+            npc_frame: (Vec3, Vec3, Vec3),
+            npc_fwd_speed: f32,
+            side_open: (bool, bool),
+            other_spec: (usize, bool, Vec3),
+            out_state: (&mut Option<f32>, &mut f32, &mut f32),
+        ) {
+            let (pos, fwd, right): (Vec3, Vec3, Vec3) = npc_frame;
+            let (left_open, right_open): (bool, bool) = side_open;
+            let (other_idx, is_player, other_vel): (usize, bool, Vec3) = other_spec;
+            let (stationary_gap, steer, spd_scale): (&mut Option<f32>, &mut f32, &mut f32) =
+                out_state;
+            if other_idx == npc_idx {
+                return;
             }
+            let Some(other_obj) = objects.get(other_idx) else {
+                return;
+            };
             let other_tr: Transform3D = other_obj.get_transform();
             let other_pos: Vec3 = other_tr.get_position();
-            let diff: Vec3 = Vec3::new(
-                other_pos.get_x() - pos.get_x(),
-                0.0,
-                other_pos.get_z() - pos.get_z(),
-            );
+            let dx: f32 = other_pos.get_x() - pos.get_x();
+            let dz: f32 = other_pos.get_z() - pos.get_z();
+            if dx.abs() > 18.5 || dz.abs() > 18.5 {
+                return;
+            }
+            let diff: Vec3 = Vec3::new(dx, 0.0, dz);
             let fwd_d: f32 = diff.dot(fwd);
             if fwd_d <= 0.35 || fwd_d >= 18.0 {
-                continue;
+                return;
             }
             let lat_signed: f32 = diff.dot(right);
             let lat_abs: f32 = lat_signed.abs();
             if lat_abs > 3.6 {
-                continue;
+                return;
             }
-            let other_vel: Vec3 = if is_player {
-                player_vel
-            } else {
-                traffic_vehicles
-                    .iter()
-                    .find(|n: &&NpcVehicle3D| n.get_object_index() == other_idx)
-                    .map(NpcVehicle3D::get_vel)
-                    .unwrap_or_else(Vec3::zero)
-            };
             let other_speed: f32 = (other_vel.get_x() * other_vel.get_x()
                 + other_vel.get_z() * other_vel.get_z())
             .sqrt();
             if is_player && other_speed < 0.8 && fwd_d < 16.0 && lat_abs <= 2.75 {
-                stationary_player_gap = Some(
-                    stationary_player_gap
+                *stationary_gap = Some(
+                    (*stationary_gap)
                         .map(|prev: f32| prev.min(fwd_d))
                         .unwrap_or(fwd_d),
                 );
-                continue;
+                return;
             }
             let other_yaw: f32 = other_tr.get_yaw_rad();
             let other_fwd: Vec3 = Vec3::new(-other_yaw.sin(), 0.0, -other_yaw.cos());
@@ -7873,17 +7887,16 @@ impl World3D {
                     -1.0
                 } else if lat_signed > 0.65 {
                     1.0
-                } else if lat_signed < -0.65 {
-                    -1.0
                 } else {
-                    if right_open || npc_idx < other_idx {
+                    let steer_right: bool = lat_signed < -0.65 || right_open;
+                    if steer_right || npc_idx < other_idx {
                         -1.0
                     } else {
                         1.0
                     }
                 };
-                steer_bias += avoid_sign * (0.55 + 0.65 * urgency);
-                speed_scale = speed_scale.min(0.76 - 0.16 * urgency);
+                *steer += avoid_sign * (0.55 + 0.65 * urgency);
+                *spd_scale = (*spd_scale).min(0.76 - 0.16 * urgency);
             } else if fwd_d < 15.0 && lat_abs < 2.85 {
                 let other_fwd_speed: f32 = other_vel.dot(fwd);
                 if other_fwd_speed < npc_fwd_speed - 0.5 || other_speed < 1.8 {
@@ -7897,15 +7910,49 @@ impl World3D {
                         0.0
                     };
                     if pass_sign != 0.0 {
-                        steer_bias += pass_sign * (0.48 + 0.52 * urgency);
-                        speed_scale = speed_scale.min(0.84 - 0.18 * urgency);
+                        *steer += pass_sign * (0.48 + 0.52 * urgency);
+                        *spd_scale = (*spd_scale).min(0.84 - 0.18 * urgency);
                     } else if fwd_d < 7.0 {
-                        speed_scale = speed_scale.min(((fwd_d - 4.0) / 3.0).clamp(0.18, 0.70));
+                        *spd_scale = (*spd_scale).min(((fwd_d - 4.0) / 3.0).clamp(0.18, 0.70));
                     } else {
-                        speed_scale = speed_scale.min(0.65);
+                        *spd_scale = (*spd_scale).min(0.65);
                     }
                 }
             }
+        }
+        if let Some(p_idx) = player_opt {
+            eval_target(
+                objects,
+                npc_idx,
+                (pos, fwd, right),
+                npc_fwd_speed,
+                (left_open, right_open),
+                (p_idx, true, player_vel),
+                (
+                    &mut stationary_player_gap,
+                    &mut steer_bias,
+                    &mut speed_scale,
+                ),
+            );
+        }
+        for npc_car in traffic_vehicles.iter() {
+            let other_idx: usize = npc_car.get_object_index();
+            if player_opt == Some(other_idx) {
+                continue;
+            }
+            eval_target(
+                objects,
+                npc_idx,
+                (pos, fwd, right),
+                npc_fwd_speed,
+                (left_open, right_open),
+                (other_idx, false, npc_car.get_vel()),
+                (
+                    &mut stationary_player_gap,
+                    &mut steer_bias,
+                    &mut speed_scale,
+                ),
+            );
         }
         (
             stationary_player_gap,
@@ -7938,9 +7985,94 @@ impl World3D {
         let mut player_peak_contact: Vec3 = Vec3::zero();
         let mut player_peak_normal: Vec3 = Vec3::new(0.0, 0.0, 1.0);
         let player_offset: usize = usize::from(player_opt.is_some());
+        let mut sap_stack: [(f32, f32, f32, f32, usize, usize); 64] =
+            [(0.0, 0.0, 0.0, 0.0, 0, 0); 64];
+        let mut sap_heap: Vec<(f32, f32, f32, f32, usize, usize)> = Vec::new();
+        let mut pair_stack: [(usize, usize); 128] = [(0, 0); 128];
+        let mut pair_heap: Vec<(usize, usize)> = Vec::new();
         for _ in 0..2_usize {
-            for idx_a in 0..total_bodies {
-                for idx_b in (idx_a + 1)..total_bodies {
+            let mut sap_len: usize = 0;
+            sap_heap.clear();
+            let use_sap_heap: bool = total_bodies > 64;
+            for body_slot in 0..total_bodies {
+                let obj_idx: usize = if player_opt.is_some() && body_slot == 0 {
+                    match player_opt {
+                        Some(p_idx) => p_idx,
+                        None => continue,
+                    }
+                } else {
+                    match self.traffic_vehicle_object_index(body_slot - player_offset) {
+                        Some(n_idx) => n_idx,
+                        None => continue,
+                    }
+                };
+                if let Some(obj) = self.get_objects().get(obj_idx) {
+                    let wb: AxisAlignedBox3D = obj.get_world_bounds();
+                    let entry: (f32, f32, f32, f32, usize, usize) = (
+                        wb.get_min().get_x() - 0.35,
+                        wb.get_max().get_x() + 0.35,
+                        wb.get_min().get_z() - 0.35,
+                        wb.get_max().get_z() + 0.35,
+                        body_slot,
+                        obj_idx,
+                    );
+                    if use_sap_heap {
+                        sap_heap.push(entry);
+                    } else {
+                        sap_stack[sap_len] = entry;
+                        sap_len += 1;
+                    }
+                }
+            }
+            let sap_slice: &mut [(f32, f32, f32, f32, usize, usize)] = if use_sap_heap {
+                sap_heap.as_mut_slice()
+            } else {
+                &mut sap_stack[..sap_len]
+            };
+            sap_slice.sort_unstable_by(
+                |lhs: &(f32, f32, f32, f32, usize, usize),
+                 rhs: &(f32, f32, f32, f32, usize, usize)| {
+                    lhs.0.total_cmp(&rhs.0)
+                },
+            );
+            let mut pair_stack_len: usize = 0;
+            pair_heap.clear();
+            let active_sap_len: usize = sap_slice.len();
+            for i in 0..active_sap_len {
+                let (_, max_x_i, min_z_i, max_z_i, slot_i, _): (f32, f32, f32, f32, usize, usize) =
+                    sap_slice[i];
+                for &(min_x_j, _, min_z_j, max_z_j, slot_j, _) in
+                    sap_slice.iter().take(active_sap_len).skip(i + 1)
+                {
+                    if min_x_j > max_x_i {
+                        break;
+                    }
+                    if max_z_i < min_z_j || max_z_j < min_z_i {
+                        continue;
+                    }
+                    let pair: (usize, usize) = if slot_i < slot_j {
+                        (slot_i, slot_j)
+                    } else {
+                        (slot_j, slot_i)
+                    };
+                    if pair_stack_len < 128 && pair_heap.is_empty() {
+                        pair_stack[pair_stack_len] = pair;
+                        pair_stack_len += 1;
+                    } else {
+                        if pair_heap.is_empty() {
+                            pair_heap.extend_from_slice(&pair_stack[..pair_stack_len]);
+                        }
+                        pair_heap.push(pair);
+                    }
+                }
+            }
+            let pairs_slice: &[(usize, usize)] = if pair_heap.is_empty() {
+                &pair_stack[..pair_stack_len]
+            } else {
+                pair_heap.as_slice()
+            };
+            for &(idx_a, idx_b) in pairs_slice.iter() {
+                {
                     let is_a_player: bool = player_opt.is_some() && idx_a == 0;
                     let obj_a: usize = if is_a_player {
                         match player_opt {
@@ -11347,10 +11479,29 @@ impl World3D {
                 .sub(interp_cam.forward().scale(pull_back));
             interp_cam.set_position(shifted_pos);
         }
+        let cam_moving: bool =
+            !curr_snap.get_camera_cut() && prev_snap.get_camera() != curr_snap.get_camera();
         let view_proj_mat: Mat4 = if let Some(cam_idx) = self.active_scene_camera_index()
             && let Some(scene_cam) = self.get_scene_cameras().get(cam_idx)
         {
-            scene_cam.view_projection(aspect)
+            if !cam_moving {
+                scene_cam.view_projection(aspect)
+            } else if let GltfCameraProjection::Orthographic {
+                xmag,
+                ymag,
+                znear,
+                zfar,
+            } = scene_cam.get_projection()
+            {
+                let pos: Vec3 = interp_cam.get_position();
+                let view: Mat4 =
+                    Mat4::look_at(pos, pos.add(interp_cam.forward()), Vec3::new(0.0, 1.0, 0.0));
+                let proj: Mat4 =
+                    Mat4::orthographic_mag(xmag, ymag, znear.max(0.01), zfar.max(znear + 1.0));
+                proj.mul(view)
+            } else {
+                interp_cam.view_projection(aspect)
+            }
         } else {
             interp_cam.view_projection(aspect)
         };

@@ -21,6 +21,7 @@ impl Default for HeadlessPlatform {
             pump_paused: false,
             wait_calls: 0,
             capture_last_frame: false,
+            active_present_mode: PresentMode::Immediate,
         }
     }
 }
@@ -521,5 +522,28 @@ impl PlatformBackend for HeadlessPlatform {
     /// - `f32` - Simulated refresh rate in Hertz.
     fn display_refresh_rate_hz(&self) -> f32 {
         self.get_refresh_rate_hz()
+    }
+
+    /// Configures the simulated swapchain presentation synchronization mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable headless platform.
+    /// - `PresentMode` - Requested presentation synchronization mode.
+    fn set_present_mode(&mut self, mode: PresentMode) {
+        self.set_active_present_mode(mode);
+    }
+
+    /// Returns the simulated swapchain presentation synchronization mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PresentMode` - Active simulated presentation synchronization mode.
+    fn present_mode(&self) -> PresentMode {
+        self.get_active_present_mode()
     }
 }

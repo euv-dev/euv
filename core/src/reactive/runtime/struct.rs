@@ -398,6 +398,11 @@ pub struct ReactiveRuntime {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) flush_batch_scratch: Vec<(u32, EffectId)>,
+    /// Reusable counting-sort destination buffer enabling O(E + D) zero-allocation topological effect ordering.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) flush_sort_scratch: Vec<(u32, EffectId)>,
     /// Reusable DFS stack for zero-allocation scope disposal and freeze/resume traversals.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]

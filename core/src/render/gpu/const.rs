@@ -2166,6 +2166,12 @@ pub(crate) const MTL_SEL_SET_VIEWPORT: &str = "setViewport:\0";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_SEL_COMMIT: &str = "commit\0";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_WAIT_UNTIL_SCHEDULED: &str = "waitUntilScheduled\0";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_PRESENT: &str = "present\0";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_SET_PRESENTS_WITH_TRANSACTION: &str = "setPresentsWithTransaction:\0";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_SEL_RELEASE: &str = "release\0";
 /// Display label for validated fallback shader precompilation state (CPU LUT + source hash warm).
 pub(crate) const SHADER_STATE_LABEL_VALIDATED_FALLBACK: &str = "LUT + Hash Warm";

@@ -65,17 +65,6 @@ class EuvGitHooksTests(unittest.TestCase):
         self.write("README.md", "# Euv Fixture\n")
         self.write(".github/workflows/rust.yml", "name: Rust\n")
         make_executable(
-            self.repo / "scripts/test/coverage-gate.sh",
-            "#!/usr/bin/env bash\n"
-            "set -euo pipefail\n"
-            "printf 'coverage-gate.sh report=%s\\n' \"${EUV_COVERAGE_REPORT_JSON:-}\" >> \"$STUB_LOG\"\n"
-            "if [[ -n \"${EUV_COVERAGE_REPORT_JSON:-}\" ]]; then\n"
-            "    mkdir -p \"$(dirname \"$EUV_COVERAGE_REPORT_JSON\")\"\n"
-            "    printf '{\"ok\":true}\\n' > \"$EUV_COVERAGE_REPORT_JSON\"\n"
-            "fi\n"
-            "if [[ \"${FAIL_PATTERN:-}\" == 'coverage-gate.sh' ]]; then exit 1; fi\n",
-        )
-        make_executable(
             self.repo / "scripts/bench/stress-bench.sh",
             "#!/usr/bin/env bash\n"
             "set -euo pipefail\n"
@@ -243,7 +232,12 @@ class EuvGitHooksTests(unittest.TestCase):
             "cargo clippy --all-features --workspace --all-targets -- -D warnings",
             "cargo clippy --manifest-path performance/Cargo.toml --all-targets --no-default-features -- -D warnings",
             "cargo test --all-features --workspace",
-            "coverage-gate.sh",
+            "crate coverage",
+            "--line-threshold",
+            "--branch-threshold",
+            "--inc-line-threshold",
+            "--inc-branch-threshold",
+            "--show-missed",
             "cargo build --profile cli-fast -p euv-cli",
             "euv-cli-fast check --target macos,ios,ios-sim,android,web,windows,linux -p euv-core -p euv -p euv-ui --deny-warnings",
             "cargo run -p euv-example -- --headless --software",
@@ -275,7 +269,7 @@ class EuvGitHooksTests(unittest.TestCase):
             "cargo clippy --all-features --workspace",
             "cargo clippy --manifest-path performance/Cargo.toml",
             "cargo test --all-features --workspace",
-            "coverage-gate.sh",
+            "crate coverage",
             "euv-cli-fast check --target macos,ios,ios-sim,android,web,windows,linux",
             "cargo run -p euv-example -- --headless --software",
             "cargo run -p euv-docs -- --headless",
@@ -317,7 +311,7 @@ class EuvGitHooksTests(unittest.TestCase):
         self.git("add", ".github/workflows/rust.yml")
         res_wf = self.run_pre_commit()
         self.assertEqual(res_wf.returncode, 0, res_wf.stdout + res_wf.stderr)
-        self.assertTrue(any("coverage-gate.sh" in cmd for cmd in self.logged_commands()))
+        self.assertTrue(any("crate coverage" in cmd for cmd in self.logged_commands()))
 
     def test_pre_commit_covers_every_publish_needs_job_in_rust_workflow(self) -> None:
         workflow_text = RUST_WORKFLOW.read_text(encoding="utf-8")
@@ -332,10 +326,28 @@ class EuvGitHooksTests(unittest.TestCase):
         expected_job_markers = {
             "check": "crate fmt --check",
             "tests": "cargo test --all-features --workspace",
-            "coverage": "scripts/test/coverage-gate.sh",
+            "coverage": "crate coverage",
             "clippy": "cargo clippy --all-features --workspace --all-targets -- -D warnings",
             "build": "scripts/bench/stress-bench.sh",
         }
+        self.assertIn(
+            "crate coverage",
+            workflow_text,
+            ".github/workflows/rust.yml coverage job must invoke crate coverage CLI",
+        )
+        self.assertNotIn(
+            "coverage-gate.sh",
+            workflow_text,
+            ".github/workflows/rust.yml must not depend on legacy coverage-gate.sh",
+        )
+        self.assertFalse(
+            (REPO_ROOT / "scripts/test/coverage-gate.sh").exists(),
+            "legacy standalone scripts/test/coverage-gate.sh must be removed",
+        )
+        self.assertFalse(
+            (REPO_ROOT / "scripts/test/coverage-gate.py").exists(),
+            "legacy standalone scripts/test/coverage-gate.py must be removed",
+        )
         for job in needs_jobs:
             if job == "setup":
                 continue

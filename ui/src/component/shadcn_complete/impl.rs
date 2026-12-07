@@ -632,18 +632,8 @@ impl EuvDataTable {
         let mut sorted_asc_cols: Vec<Vec<usize>> = Vec::with_capacity(col_count.max(1));
         let mut sorted_desc_cols: Vec<Vec<usize>> = Vec::with_capacity(col_count.max(1));
         for ci in 0..col_count.max(1) {
-            let mut asc_idx: Vec<usize> = (0..row_count).collect();
-            asc_idx.sort_by(|alpha_val: &usize, blue_val: &usize| {
-                let ka: &str = rows[*alpha_val].get(ci).map(String::as_str).unwrap_or("");
-                let kb: &str = rows[*blue_val].get(ci).map(String::as_str).unwrap_or("");
-                compare_data_table_cells(ka, kb).then_with(|| alpha_val.cmp(blue_val))
-            });
-            let mut desc_idx: Vec<usize> = (0..row_count).collect();
-            desc_idx.sort_by(|first_val: &usize, byte_val: &usize| {
-                let ka: &str = rows[*first_val].get(ci).map(String::as_str).unwrap_or("");
-                let kb: &str = rows[*byte_val].get(ci).map(String::as_str).unwrap_or("");
-                compare_data_table_cells(kb, ka).then_with(|| first_val.cmp(byte_val))
-            });
+            let (asc_idx, desc_idx): (Vec<usize>, Vec<usize>) =
+                compute_data_table_col_orders(rows, ci);
             sorted_asc_cols.push(asc_idx);
             sorted_desc_cols.push(desc_idx);
         }

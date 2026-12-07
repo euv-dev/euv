@@ -1,6 +1,6 @@
 use super::*;
 
-/// Default rendering configuration (`Auto` hardware-first, `VSync`, `AnalyticalSdf`, uncapped FPS, `max_frames_in_flight = 1`).
+/// Default rendering configuration (`Auto` hardware-first, `Immediate` uncapped present, `AnalyticalSdf`, uncapped FPS, `max_frames_in_flight = 1`).
 impl Default for RenderConfig {
     /// Creates the recommended cross-platform `RenderConfig`.
     ///
@@ -11,7 +11,7 @@ impl Default for RenderConfig {
         Self {
             mode: RenderMode::Auto,
             preferred_backend: None,
-            present_mode: PresentMode::VSync,
+            present_mode: PresentMode::Immediate,
             antialiasing: AntialiasingMode::AnalyticalSdf,
             color_space: ColorSpace::Srgb,
             dirty_rect_optimization: true,
@@ -41,16 +41,6 @@ impl RenderConfig {
         config_spec
     }
 
-    /// Creates an explicit deterministic CPU software reference configuration for headless and visual-parity tests.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Deterministic CPU reference `RenderConfig`.
-    #[must_use]
-    pub fn software_reference() -> Self {
-        Self::software()
-    }
-
     /// Creates a hardware GPU rendering configuration.
     ///
     /// # Returns
@@ -76,28 +66,12 @@ impl RenderConfig {
         config_spec
     }
 
-    /// Configures whether `Hardware` mode renders directly to the GPU without steady-state CPU RGBA readback.
+    /// Configures an optional explicit frame-rate cap (`None` = uncapped maximum throughput).
     ///
     /// # Arguments
     ///
     /// - `Self` - Base render configuration.
-    /// - `bool` - `true` to enable direct GPU presentation with zero steady-state CPU RGBA mirroring.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated render configuration.
-    #[must_use]
-    pub fn with_direct_gpu_present(mut self, enabled: bool) -> Self {
-        self.set_direct_gpu_present(enabled);
-        self
-    }
-
-    /// Configures an optional explicit frame-rate cap (`None` = uncapped hardware VSync).
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base render configuration.
-    /// - `Option<u32>` - Optional explicit FPS cap, or `None` for uncapped native refresh.
+    /// - `Option<u32>` - Optional explicit FPS cap, or `None` for uncapped throughput.
     ///
     /// # Returns
     ///
@@ -105,6 +79,22 @@ impl RenderConfig {
     #[must_use]
     pub fn with_max_fps(mut self, max_fps: Option<u32>) -> Self {
         self.set_max_fps(max_fps.unwrap_or(DEFAULT_MAX_FPS));
+        self
+    }
+
+    /// Configures the swapchain presentation synchronization mode (`Immediate` uncapped default, `Mailbox`, or `VSync`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Base render configuration.
+    /// - `PresentMode` - Desired presentation synchronization mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated render configuration.
+    #[must_use]
+    pub fn with_present_mode(mut self, present_mode: PresentMode) -> Self {
+        self.set_present_mode(present_mode);
         self
     }
 
@@ -176,38 +166,6 @@ impl RenderConfig {
         let mut config_spec: Self = Self::adaptive();
         config_spec.set_adaptive_switch_mode(AdaptiveSwitchMode::AutoSwitch);
         config_spec
-    }
-
-    /// Configures the adaptive router rollout switch mode (`RecommendOnly` vs `AutoSwitch`).
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base render configuration.
-    /// - `AdaptiveSwitchMode` - Desired adaptive switch rollout mode.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated render configuration.
-    #[must_use]
-    pub fn with_adaptive_switch_mode(mut self, mode: AdaptiveSwitchMode) -> Self {
-        self.set_adaptive_switch_mode(mode);
-        self
-    }
-
-    /// Aligns `direct_gpu_present` strictly with whether the adaptive-selected candidate is `GpuDirect`.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Render config reference.
-    /// - `RenderBackendCandidate` - Candidate selected by `AdaptiveRenderRouter`.
-    ///
-    /// # Returns
-    ///
-    /// - `bool` - `true` only when `candidate == RenderBackendCandidate::GpuDirect`.
-    #[must_use]
-    pub fn resolve_direct_gpu_present(&self, candidate: RenderBackendCandidate) -> bool {
-        let _: AdaptiveSwitchMode = self.get_adaptive_switch_mode();
-        candidate.is_direct_gpu()
     }
 
     /// Returns the optional preferred graphics backend.

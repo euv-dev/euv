@@ -618,20 +618,80 @@ impl NiagaraSystem3D {
             emitted = emitted.saturating_add(1);
         }
         if emitted > 1 {
-            let start_off: usize = out_instances.len().saturating_sub(emitted as usize);
-            out_instances[start_off..].sort_unstable_by(
-                |lhs: &GpuWorld3dInstance, rhs: &GpuWorld3dInstance| {
-                    let lhs_model: [f32; 16] = lhs.get_model();
-                    let rhs_model: [f32; 16] = rhs.get_model();
-                    let dist_lhs: f32 = (lhs_model[12] - cam_pos.get_x()).powi(2)
-                        + (lhs_model[13] - cam_pos.get_y()).powi(2)
-                        + (lhs_model[14] - cam_pos.get_z()).powi(2);
-                    let dist_rhs: f32 = (rhs_model[12] - cam_pos.get_x()).powi(2)
-                        + (rhs_model[13] - cam_pos.get_y()).powi(2)
-                        + (rhs_model[14] - cam_pos.get_z()).powi(2);
-                    dist_rhs.total_cmp(&dist_lhs)
-                },
-            );
+            let count: usize = emitted as usize;
+            let start_off: usize = out_instances.len().saturating_sub(count);
+            let slice: &mut [GpuWorld3dInstance] = &mut out_instances[start_off..];
+            /// Applies an in-place cycle permutation to `slice` without allocating a copy buffer.
+            ///
+            /// # Arguments
+            ///
+            /// - `&mut [GpuWorld3dInstance]` - Particle instance slice reordered in place.
+            /// - `&mut [usize]` - Source-index permutation consumed in place.
+            fn apply_cycle_perm(slice: &mut [GpuWorld3dInstance], perm: &mut [usize]) {
+                let count: usize = perm.len();
+                for start_i in 0..count {
+                    if perm[start_i] == start_i {
+                        continue;
+                    }
+                    let saved: GpuWorld3dInstance = slice[start_i];
+                    let mut cur: usize = start_i;
+                    loop {
+                        let next: usize = perm[cur];
+                        perm[cur] = cur;
+                        if next == start_i {
+                            slice[cur] = saved;
+                            break;
+                        }
+                        slice[cur] = slice[next];
+                        cur = next;
+                    }
+                }
+            }
+            if count <= 256 {
+                let mut keyed_stack: [(u32, usize); 256] = [(0, 0); 256];
+                let mut scratch_stack: [(u32, usize); 256] = [(0, 0); 256];
+                let mut perm_stack: [usize; 256] = [0; 256];
+                for (rel_idx, inst) in slice.iter().enumerate() {
+                    let model: [f32; 16] = inst.get_model();
+                    let dx: f32 = model[12] - cam_pos.get_x();
+                    let dy: f32 = model[13] - cam_pos.get_y();
+                    let dz: f32 = model[14] - cam_pos.get_z();
+                    let dist_sq: f32 = (dx * dx + dy * dy + dz * dz).max(0.0);
+                    let inv_bits: u32 = u32::MAX - dist_sq.to_bits();
+                    keyed_stack[rel_idx] = (inv_bits, rel_idx);
+                }
+                radix_sort_by_u64_key_slice(
+                    &mut keyed_stack[..count],
+                    &mut scratch_stack[..count],
+                    |pair: &(u32, usize)| u64::from(pair.0),
+                );
+                for (dst_idx, &(_, src_idx)) in keyed_stack[..count].iter().enumerate() {
+                    perm_stack[dst_idx] = src_idx;
+                }
+                apply_cycle_perm(slice, &mut perm_stack[..count]);
+            } else {
+                let mut keyed: Vec<(u32, usize)> = Vec::with_capacity(count);
+                for (rel_idx, inst) in slice.iter().enumerate() {
+                    let model: [f32; 16] = inst.get_model();
+                    let dx: f32 = model[12] - cam_pos.get_x();
+                    let dy: f32 = model[13] - cam_pos.get_y();
+                    let dz: f32 = model[14] - cam_pos.get_z();
+                    let dist_sq: f32 = (dx * dx + dy * dy + dz * dz).max(0.0);
+                    let inv_bits: u32 = u32::MAX - dist_sq.to_bits();
+                    keyed.push((inv_bits, rel_idx));
+                }
+                let mut key_scratch: Vec<(u32, usize)> = Vec::new();
+                radix_sort_by_u64_key(
+                    keyed.as_mut_slice(),
+                    &mut key_scratch,
+                    |pair: &(u32, usize)| u64::from(pair.0),
+                );
+                let mut perm: Vec<usize> = vec![0; count];
+                for (dst_idx, &(_, src_idx)) in keyed.iter().enumerate() {
+                    perm[dst_idx] = src_idx;
+                }
+                apply_cycle_perm(slice, perm.as_mut_slice());
+            }
         }
         emitted
     }

@@ -250,18 +250,6 @@ pub(crate) const STUDIO_HAIRLINE_ALPHA: f64 = 0.14;
 /// Maximum normalized distance from canvas center `(0.5, 0.5)` to corner `(0.0, 0.0)` (`sqrt(0.5)` IEEE-754 bits).
 pub(crate) const STUDIO_RADIAL_MAX_NORM: f64 = f64::from_bits(0x3FE6_A09E_667F_3BCD);
 
-/// Double-precision mathematical constant Pi (`IEEE 754` exact bits) used by the Lanczos-3 kernel.
-pub(crate) const LANCZOS_PI: f64 = f64::from_bits(0x4009_21FB_5444_2D18);
-
-/// Lanczos-3 kernel lobe radius (`a = 3`).
-pub(crate) const LANCZOS_RADIUS: f64 = 3.0;
-
-/// Zero-distance epsilon avoiding `0/0` division in Lanczos-3 `sinc`.
-pub(crate) const LANCZOS_EPSILON: f64 = 1e-9;
-
-/// Minimum normalized output alpha threshold below which pixels snap cleanly to fully transparent.
-pub(crate) const LANCZOS_ALPHA_CUTOFF: f64 = 1e-5;
-
 /// Error message when a Base64 string contains invalid padding or characters.
 pub(crate) const ERR_BASE64_INVALID: &str = "Invalid Base64 encoded PNG payload";
 

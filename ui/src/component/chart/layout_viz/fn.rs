@@ -250,7 +250,28 @@ fn render_treemap_level(
     }
 }
 
-/// Computes squarified area-proportional rectangles for sorted `(index, weight)` items inside `bounds`.
+/// Evaluates the exact worst aspect ratio of a squarified treemap strip from incremental `(sum_area, min_area, max_area)` in `O(1)` time.
+///
+/// # Arguments
+///
+/// - `f32` - Total scaled strip area.
+/// - `f32` - Minimum tile area in the strip.
+/// - `f32` - Maximum tile area in the strip.
+/// - `f32` - Squared length of the strip edge (`side * side`).
+///
+/// # Returns
+///
+/// - `f32` - Exact worst aspect ratio (`>= 1.0`).
+#[must_use]
+fn worst_aspect_from_extrema(sum: f32, min_a: f32, max_a: f32, side_sq: f32) -> f32 {
+    if sum <= 1e-4 || !min_a.is_finite() {
+        return f32::INFINITY;
+    }
+    let sum2: f32 = sum * sum;
+    ((side_sq * max_a) / sum2).max(sum2 / (side_sq * min_a))
+}
+
+/// Computes squarified area-proportional rectangles for sorted `(index, weight)` items inside `bounds` in strictly `O(N)` time via incremental strip extrema tracking.
 ///
 /// # Arguments
 ///
@@ -275,26 +296,30 @@ fn squarify_rects(items: &[(usize, f32)], bounds: Rect) -> Vec<(usize, Rect)> {
         && rem.get_height() > 0.5
     {
         let short_side: f32 = rem.get_width().min(rem.get_height()).max(1.0);
+        let side_sq: f32 = short_side * short_side;
         let rem_area: f32 = rem.get_width() * rem.get_height();
+        let area_scale: f32 = rem_area / rem_weight;
         let mut row_end: usize = cursor + 1;
         let mut row_weight: f32 = items[cursor].1;
-        let mut best_worst: f32 = worst_aspect(
-            items[cursor..row_end]
-                .iter()
-                .map(|&(_, span_width): &(usize, f32)| span_width * rem_area / rem_weight),
-            short_side,
-        );
+        let first_area: f32 = (row_weight * area_scale).max(1e-4);
+        let mut row_sum_a: f32 = first_area;
+        let mut row_min_a: f32 = first_area;
+        let mut row_max_a: f32 = first_area;
+        let mut best_worst: f32 =
+            worst_aspect_from_extrema(row_sum_a, row_min_a, row_max_a, side_sq);
         while row_end < items.len() {
-            let next_w: f32 = row_weight + items[row_end].1;
-            let cand_worst: f32 = worst_aspect(
-                items[cursor..=row_end]
-                    .iter()
-                    .map(|&(_, weight_val): &(usize, f32)| weight_val * rem_area / rem_weight),
-                short_side,
-            );
+            let next_item_w: f32 = items[row_end].1;
+            let next_area: f32 = (next_item_w * area_scale).max(1e-4);
+            let cand_sum: f32 = row_sum_a + next_area;
+            let cand_min: f32 = row_min_a.min(next_area);
+            let cand_max: f32 = row_max_a.max(next_area);
+            let cand_worst: f32 = worst_aspect_from_extrema(cand_sum, cand_min, cand_max, side_sq);
             if cand_worst <= best_worst {
                 best_worst = cand_worst;
-                row_weight = next_w;
+                row_weight += next_item_w;
+                row_sum_a = cand_sum;
+                row_min_a = cand_min;
+                row_max_a = cand_max;
                 row_end += 1;
             } else {
                 break;
@@ -337,38 +362,6 @@ fn squarify_rects(items: &[(usize, f32)], bounds: Rect) -> Vec<(usize, Rect)> {
     out
 }
 
-/// Evaluates the worst rectangle aspect ratio for a candidate squarified treemap strip.
-///
-/// # Arguments
-///
-/// - `IdValue` - Iterator yielding scaled tile areas inside the strip.
-/// - `f32` - Length of the strip edge.
-///
-/// # Returns
-///
-/// - `f32` - Maximum aspect ratio (`>= 1.0`).
-#[must_use]
-fn worst_aspect<IdValue>(areas: IdValue, side: f32) -> f32
-where
-    IdValue: Iterator<Item = f32>,
-{
-    let mut sum: f32 = 0.0;
-    let mut min_a: f32 = f32::INFINITY;
-    let mut max_a: f32 = 0.0;
-    for alpha_val in areas {
-        let safe: f32 = alpha_val.max(1e-4);
-        sum += safe;
-        min_a = min_a.min(safe);
-        max_a = max_a.max(safe);
-    }
-    if sum <= 1e-4 || !min_a.is_finite() {
-        return f32::INFINITY;
-    }
-    let s2: f32 = side * side;
-    let sum2: f32 = sum * sum;
-    ((s2 * max_a) / sum2).max(sum2 / (s2 * min_a))
-}
-
 /// Renders a layered topological `Sankey` flow diagram with smooth cubic Bézier ribbons and collision-free labels.
 ///
 /// # Arguments
@@ -396,27 +389,45 @@ pub(crate) fn render_sankey_series(
         let _: Option<usize> = name_to_idx.insert(item_count.get_name().as_str(), item_index);
     }
     let n_count: usize = nodes.len();
+    let mut raw_edges: Vec<(usize, usize)> = Vec::with_capacity(sankey.get_links().len());
+    for link in sankey.get_links().iter() {
+        if let (Some(&s_i), Some(&t_i)) = (
+            name_to_idx.get(link.get_source().as_str()),
+            name_to_idx.get(link.get_target().as_str()),
+        ) && s_i != t_i
+        {
+            raw_edges.push((s_i, t_i));
+        }
+    }
+    let dag_edges: Vec<(usize, usize)> = mermaid_break_cycles_fas(n_count, &raw_edges);
+    let mut out_adj: Vec<Vec<usize>> = vec![Vec::new(); n_count];
+    let mut in_deg: Vec<usize> = vec![0; n_count];
+    for &(s_i, t_i) in dag_edges.iter() {
+        out_adj[s_i].push(t_i);
+        in_deg[t_i] += 1;
+    }
     let mut depths: Vec<usize> = vec![0; n_count];
     for (outer_index, node_entry) in nodes.iter().enumerate() {
         if let Some(delta_val) = node_entry.depth_opt() {
             depths[outer_index] = delta_val;
         }
     }
-    for _ in 0..n_count {
-        let mut changed: bool = false;
-        for link in sankey.get_links().iter() {
-            if let (Some(&s_i), Some(&t_i)) = (
-                name_to_idx.get(link.get_source().as_str()),
-                name_to_idx.get(link.get_target().as_str()),
-            ) && nodes[t_i].depth_opt().is_none()
-                && depths[t_i] <= depths[s_i]
-            {
-                depths[t_i] = (depths[s_i] + 1).min(n_count);
-                changed = true;
-            }
+    let mut topo_q: VecDeque<usize> = VecDeque::with_capacity(n_count);
+    for (idx, &deg) in in_deg.iter().enumerate() {
+        if deg == 0 {
+            topo_q.push_back(idx);
         }
-        if !changed {
-            break;
+    }
+    while let Some(s_i) = topo_q.pop_front() {
+        let next_d: usize = (depths[s_i] + 1).min(n_count);
+        for &t_i in out_adj[s_i].iter() {
+            if nodes[t_i].depth_opt().is_none() && depths[t_i] < next_d {
+                depths[t_i] = next_d;
+            }
+            in_deg[t_i] = in_deg[t_i].saturating_sub(1);
+            if in_deg[t_i] == 0 {
+                topo_q.push_back(t_i);
+            }
         }
     }
     let mut in_flow: Vec<f32> = vec![0.0; n_count];
@@ -492,11 +503,16 @@ pub(crate) fn render_sankey_series(
             .sum();
         max_col_flow = max_col_flow.max(sum);
     }
+    let mut col_buckets: Vec<Vec<usize>> = vec![Vec::new(); col_count];
+    for (idx, &depth_val) in depths.iter().enumerate() {
+        if depth_val < col_count {
+            col_buckets[depth_val].push(idx);
+        }
+    }
+    mermaid_order_layer_buckets_bit(n_count, &raw_edges, &depths, None, &mut col_buckets);
     let mut col_xs: Vec<f32> = vec![inner_x0; col_count];
     for (col, col_x_slot) in col_xs.iter_mut().enumerate() {
-        let col_indices: Vec<usize> = (0..n_count)
-            .filter(|&cursor_index: &usize| boxes[cursor_index].depth == col)
-            .collect();
+        let col_indices: &[usize] = col_buckets[col].as_slice();
         if col_indices.is_empty() {
             continue;
         }
@@ -542,6 +558,7 @@ pub(crate) fn render_sankey_series(
         }
     }
     let ribbon_alpha: f32 = sankey.get_ribbon_opacity().clamp(0.1, 0.85);
+    let mut valid_links: Vec<(usize, usize, f32)> = Vec::with_capacity(sankey.get_links().len());
     for link in sankey.get_links().iter() {
         let Some(&s_i) = name_to_idx.get(link.get_source().as_str()) else {
             continue;
@@ -553,16 +570,54 @@ pub(crate) fn render_sankey_series(
         if tex_v <= 1e-6 {
             continue;
         }
+        valid_links.push((s_i, t_i, tex_v));
+    }
+    let link_count: usize = valid_links.len();
+    let mut out_spans: Vec<(f32, f32)> = vec![(0.0, 0.0); link_count];
+    let mut in_spans: Vec<(f32, f32)> = vec![(0.0, 0.0); link_count];
+    let mut out_order: Vec<usize> = (0..link_count).collect();
+    out_order.sort_by(|&a_idx: &usize, &b_idx: &usize| {
+        let (sa, ta, _): (usize, usize, f32) = valid_links[a_idx];
+        let (sb, tb, _): (usize, usize, f32) = valid_links[b_idx];
+        let ya: f32 = boxes[ta].rect.get_y() + boxes[ta].rect.get_height() * 0.5;
+        let yb: f32 = boxes[tb].rect.get_y() + boxes[tb].rect.get_height() * 0.5;
+        sa.cmp(&sb)
+            .then_with(|| ya.partial_cmp(&yb).unwrap_or(Ordering::Equal))
+            .then_with(|| a_idx.cmp(&b_idx))
+    });
+    for &l_idx in out_order.iter() {
+        let (s_i, _, tex_v): (usize, usize, f32) = valid_links[l_idx];
         let s_rect: Rect = boxes[s_i].rect;
-        let t_rect: Rect = boxes[t_i].rect;
         let sh: f32 = (s_rect.get_height() * (tex_v / boxes[s_i].flow.max(1e-5))).max(1.5);
-        let th: f32 = (t_rect.get_height() * (tex_v / boxes[t_i].flow.max(1e-5))).max(1.5);
         let sy0: f32 = boxes[s_i].out_cursor_y;
         let sy1: f32 = (sy0 + sh).min(s_rect.get_y() + s_rect.get_height());
         boxes[s_i].out_cursor_y = sy1;
+        out_spans[l_idx] = (sy0, sy1);
+    }
+    let mut in_order: Vec<usize> = (0..link_count).collect();
+    in_order.sort_by(|&a_idx: &usize, &b_idx: &usize| {
+        let (sa, ta, _): (usize, usize, f32) = valid_links[a_idx];
+        let (sb, tb, _): (usize, usize, f32) = valid_links[b_idx];
+        let ya: f32 = boxes[sa].rect.get_y() + boxes[sa].rect.get_height() * 0.5;
+        let yb: f32 = boxes[sb].rect.get_y() + boxes[sb].rect.get_height() * 0.5;
+        ta.cmp(&tb)
+            .then_with(|| ya.partial_cmp(&yb).unwrap_or(Ordering::Equal))
+            .then_with(|| a_idx.cmp(&b_idx))
+    });
+    for &l_idx in in_order.iter() {
+        let (_, t_i, tex_v): (usize, usize, f32) = valid_links[l_idx];
+        let t_rect: Rect = boxes[t_i].rect;
+        let th: f32 = (t_rect.get_height() * (tex_v / boxes[t_i].flow.max(1e-5))).max(1.5);
         let ty0: f32 = boxes[t_i].in_cursor_y;
         let ty1: f32 = (ty0 + th).min(t_rect.get_y() + t_rect.get_height());
         boxes[t_i].in_cursor_y = ty1;
+        in_spans[l_idx] = (ty0, ty1);
+    }
+    for (l_idx, &(s_i, t_i, _)) in valid_links.iter().enumerate() {
+        let s_rect: Rect = boxes[s_i].rect;
+        let t_rect: Rect = boxes[t_i].rect;
+        let (sy0, sy1): (f32, f32) = out_spans[l_idx];
+        let (ty0, ty1): (f32, f32) = in_spans[l_idx];
         let sx: f32 = s_rect.get_x() + s_rect.get_width();
         let tx: f32 = t_rect.get_x();
         let mid_x: f32 = (sx + tx) * 0.5;

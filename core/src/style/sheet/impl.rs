@@ -50,63 +50,6 @@ impl Style {
         text
     }
 
-    /// Mutates the embedded `LayoutStyle` directly in place without copying `Style` by value.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable style reference.
-    /// - `CallbackFn` - In-place mutation closure receiving `&mut LayoutStyle`.
-    ///
-    /// # Returns
-    ///
-    /// - `&mut Self` - Mutable style reference for chaining.
-    #[inline(always)]
-    pub fn mutate_layout<CallbackFn>(&mut self, update: CallbackFn) -> &mut Self
-    where
-        CallbackFn: FnOnce(&mut LayoutStyle),
-    {
-        update(self.get_mut_layout());
-        self
-    }
-
-    /// Mutates the embedded `PaintStyle` directly in place without copying `Style` by value.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable style reference.
-    /// - `CallbackFn` - In-place mutation closure receiving `&mut PaintStyle`.
-    ///
-    /// # Returns
-    ///
-    /// - `&mut Self` - Mutable style reference for chaining.
-    #[inline(always)]
-    pub fn mutate_paint<CallbackFn>(&mut self, update: CallbackFn) -> &mut Self
-    where
-        CallbackFn: FnOnce(&mut PaintStyle),
-    {
-        update(self.get_mut_paint());
-        self
-    }
-
-    /// Mutates the embedded `TextStyle` directly in place without copying `Style` by value.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable style reference.
-    /// - `CallbackFn` - In-place mutation closure receiving `&mut TextStyle`.
-    ///
-    /// # Returns
-    ///
-    /// - `&mut Self` - Mutable style reference for chaining.
-    #[inline(always)]
-    pub fn mutate_text<CallbackFn>(&mut self, update: CallbackFn) -> &mut Self
-    where
-        CallbackFn: FnOnce(&mut TextStyle),
-    {
-        update(self.get_mut_text());
-        self
-    }
-
     /// Sets the flex container axis direction directly in place without copying `Style`.
     ///
     /// # Arguments
@@ -118,7 +61,7 @@ impl Style {
     ///
     /// - `&mut Self` - Mutable style reference for chaining.
     #[inline(always)]
-    pub fn set_direction_in_place(&mut self, direction: FlexDirection) -> &mut Self {
+    pub(crate) fn set_direction_in_place(&mut self, direction: FlexDirection) -> &mut Self {
         let layout: &mut LayoutStyle = self.get_mut_layout();
         if layout.get_display() != Display::None {
             layout.set_display(Display::Flex);
@@ -137,7 +80,7 @@ impl Style {
     ///
     /// - `&mut Self` - Mutable style reference for chaining.
     #[inline(always)]
-    pub fn set_row_in_place(&mut self) -> &mut Self {
+    pub(crate) fn set_row_in_place(&mut self) -> &mut Self {
         self.set_direction_in_place(FlexDirection::Row)
     }
 
@@ -151,7 +94,7 @@ impl Style {
     ///
     /// - `&mut Self` - Mutable style reference for chaining.
     #[inline(always)]
-    pub fn set_column_in_place(&mut self) -> &mut Self {
+    pub(crate) fn set_column_in_place(&mut self) -> &mut Self {
         self.set_direction_in_place(FlexDirection::Column)
     }
 
@@ -166,7 +109,7 @@ impl Style {
     ///
     /// - `&mut Self` - Mutable style reference for chaining.
     #[inline(always)]
-    pub fn set_grid_in_place(&mut self, columns: u16) -> &mut Self {
+    pub(crate) fn set_grid_in_place(&mut self, columns: u16) -> &mut Self {
         let layout: &mut LayoutStyle = self.get_mut_layout();
         if layout.get_display() != Display::None {
             layout.set_display(Display::Grid);
@@ -186,7 +129,7 @@ impl Style {
     ///
     /// - `&mut Self` - Mutable style reference for chaining.
     #[inline(always)]
-    pub fn set_gap_in_place(&mut self, gap: f32) -> &mut Self {
+    pub(crate) fn set_gap_in_place(&mut self, gap: f32) -> &mut Self {
         let clamped: f32 = gap.max(0.0);
         let layout: &mut LayoutStyle = self.get_mut_layout();
         layout.set_row_gap(clamped);
@@ -205,7 +148,7 @@ impl Style {
     ///
     /// - `&mut Self` - Mutable style reference for chaining.
     #[inline(always)]
-    pub fn set_background_in_place(&mut self, color: Color) -> &mut Self {
+    pub(crate) fn set_background_in_place(&mut self, color: Color) -> &mut Self {
         self.get_mut_paint().set_background(Some(color));
         self
     }
@@ -222,7 +165,7 @@ impl Style {
     ///
     /// - `&mut Self` - Mutable style reference for chaining.
     #[inline(always)]
-    pub fn set_border_in_place(&mut self, width: f32, color: Color) -> &mut Self {
+    pub(crate) fn set_border_in_place(&mut self, width: f32, color: Color) -> &mut Self {
         self.get_mut_paint()
             .set_border(Border::new(width.max(0.0), color));
         self
@@ -239,7 +182,7 @@ impl Style {
     ///
     /// - `&mut Self` - Mutable style reference for chaining.
     #[inline(always)]
-    pub fn set_radius_in_place(&mut self, radius: f32) -> &mut Self {
+    pub(crate) fn set_radius_in_place(&mut self, radius: f32) -> &mut Self {
         self.get_mut_paint()
             .set_radius(CornerRadius::all(radius.max(0.0)));
         self
@@ -256,7 +199,7 @@ impl Style {
     ///
     /// - `&mut Self` - Mutable style reference for chaining.
     #[inline(always)]
-    pub fn set_opacity_in_place(&mut self, opacity: f32) -> &mut Self {
+    pub(crate) fn set_opacity_in_place(&mut self, opacity: f32) -> &mut Self {
         self.get_mut_paint().set_opacity(opacity.clamp(0.0, 1.0));
         self
     }
@@ -272,7 +215,7 @@ impl Style {
     ///
     /// - `&mut Self` - Mutable style reference for chaining.
     #[inline(always)]
-    pub fn set_color_in_place(&mut self, color: Color) -> &mut Self {
+    pub(crate) fn set_color_in_place(&mut self, color: Color) -> &mut Self {
         self.get_mut_text().set_color(color);
         self
     }
@@ -288,7 +231,7 @@ impl Style {
     ///
     /// - `&mut Self` - Mutable style reference for chaining.
     #[inline(always)]
-    pub fn set_font_size_in_place(&mut self, size: f32) -> &mut Self {
+    pub(crate) fn set_font_size_in_place(&mut self, size: f32) -> &mut Self {
         self.get_mut_text().set_font_size(size.max(6.0));
         self
     }
@@ -1105,7 +1048,7 @@ impl Style {
     ///
     /// - `Self` - Combined style with overrides applied.
     #[must_use]
-    pub fn merge_overrides(mut self, overrides: &Self) -> Self {
+    pub(crate) fn merge_overrides(mut self, overrides: &Self) -> Self {
         let def: Self = Self::default();
         let ol: LayoutStyle = overrides.get_layout();
         let layout_style: LayoutStyle = def.get_layout();

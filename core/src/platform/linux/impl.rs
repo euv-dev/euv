@@ -210,6 +210,15 @@ impl WaylandShmBufferSlot {
     }
 }
 
+/// Static Wayland interface pointers reference immutable read-only C ABI metadata safe to share across threads.
+unsafe impl Sync for WlInterfacePtr {}
+
+/// Static Wayland protocol descriptor tables are immutable read-only C ABI metadata safe to share across threads.
+unsafe impl Sync for WlMessageRaw {}
+
+/// Static Wayland protocol interface descriptors are immutable read-only C ABI metadata safe to share across threads.
+unsafe impl Sync for WlInterfaceRaw {}
+
 /// Default initialization for `WaylandShmSwapchain` using opaque `WL_SHM_FORMAT_XRGB8888`.
 impl Default for WaylandShmSwapchain {
     /// Creates an unallocated double-buffered Wayland shm swapchain.
@@ -235,14 +244,31 @@ impl WaylandShmSwapchain {
     /// - `Self` - Initialized double-buffered swapchain.
     #[must_use]
     pub fn with_format(pixel_format: u32) -> Self {
+        Self::with_ring_slots(pixel_format, WL_SHM_SLOT_COUNT)
+    }
+
+    /// Creates a multi-buffered Wayland `wl_shm` swapchain with `slot_count` (`2..=4`) ring slots for uncapped throughput.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Wayland shm pixel format code (`XRGB8888` or `ARGB8888`).
+    /// - `usize` - Number of shared-memory buffer slots in the ring (`2..=4`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized multi-buffered swapchain.
+    #[must_use]
+    pub fn with_ring_slots(pixel_format: u32, slot_count: usize) -> Self {
+        let count: usize = slot_count.clamp(WL_SHM_SLOT_COUNT, 4);
+        let mut slots: Vec<WaylandShmBufferSlot> = Vec::with_capacity(count);
+        for _ in 0..count {
+            slots.push(WaylandShmBufferSlot::default());
+        }
         Self {
-            slots: [
-                WaylandShmBufferSlot::default(),
-                WaylandShmBufferSlot::default(),
-            ],
+            slots,
             pixel_format,
             previous_dirty_rects: Vec::new(),
-            last_committed_slot: 1,
+            last_committed_slot: (count - 1) as u8,
             submitted_frames: 0,
             skipped_unchanged_frames: 0,
             failed_frames: 0,
@@ -354,17 +380,24 @@ impl WaylandShmSwapchain {
             *failed_frames = failed_frames.saturating_add(1);
             return Err(err);
         }
-        let preferred_slot: usize = usize::from(*last_committed_slot == 0);
-        let fallback_slot: usize = 1 - preferred_slot;
-        let chosen_idx: usize = if !slots[preferred_slot].is_busy() {
-            preferred_slot
-        } else if !slots[fallback_slot].is_busy() {
-            fallback_slot
-        } else {
-            *failed_frames = failed_frames.saturating_add(1);
-            return Err(PlatformError::SurfaceError(
-                ERR_LINUX_WL_NO_FREE_BUFFER.to_string(),
-            ));
+        let slot_count: usize = slots.len().max(1);
+        let start_slot: usize = ((*last_committed_slot as usize) + 1) % slot_count;
+        let mut chosen_opt: Option<usize> = None;
+        for offset in 0..slot_count {
+            let candidate: usize = (start_slot + offset) % slot_count;
+            if !slots[candidate].is_busy() {
+                chosen_opt = Some(candidate);
+                break;
+            }
+        }
+        let chosen_idx: usize = match chosen_opt {
+            Some(idx) => idx,
+            None => {
+                *failed_frames = failed_frames.saturating_add(1);
+                return Err(PlatformError::SurfaceError(
+                    ERR_LINUX_WL_NO_FREE_BUFFER.to_string(),
+                ));
+            }
         };
         let slot: &mut WaylandShmBufferSlot = &mut slots[chosen_idx];
         if let Err(err) = slot.ensure_allocated(fb_w, fb_h, *pixel_format, ops) {
@@ -757,8 +790,9 @@ impl LinuxWindowRecord {
     pub(crate) fn wayland_shm_handle(&mut self) -> Arc<Mutex<WaylandShmSwapchain>> {
         let Self { wayland_shm, .. } = self;
         Arc::clone(wayland_shm.get_or_insert_with(|| {
-            Arc::new(Mutex::new(WaylandShmSwapchain::with_format(
+            Arc::new(Mutex::new(WaylandShmSwapchain::with_ring_slots(
                 WL_SHM_FORMAT_XRGB8888,
+                3,
             )))
         }))
     }
@@ -794,6 +828,7 @@ impl Default for LinuxPlatform {
             pump_paused: false,
             wake_read_fd,
             wake_write_fd,
+            active_present_mode: PresentMode::Immediate,
         }
     }
 }
@@ -1205,6 +1240,8 @@ impl WindowController for LinuxPlatform {
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
                 if !rec.get_is_wayland() {
                     linux_x11_set_title(rec.get_display(), rec.get_window(), &title);
+                } else {
+                    linux_wayland_set_title(rec.get_xdg_toplevel(), &title);
                 }
                 rec.get_mut_config().set_title(title);
                 Ok(())
@@ -1228,6 +1265,8 @@ impl WindowController for LinuxPlatform {
                 rec.get_mut_state().set_logical_height(height_val as f32);
                 rec.get_mut_state().set_physical_width(phys_w);
                 rec.get_mut_state().set_physical_height(phys_h);
+                self.get_mut_pending_events()
+                    .push(WindowEvent::Resized(id, width_val, height_val, scale));
                 Ok(())
             }
             WindowCommand::Close(id) => {
@@ -1236,6 +1275,10 @@ impl WindowController for LinuxPlatform {
                     .remove(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
                 if rec.get_is_wayland() {
+                    linux_wayland_destroy_xdg_proxies(
+                        rec.get_xdg_toplevel(),
+                        rec.get_xdg_surface(),
+                    );
                     linux_wayland_disconnect(rec.get_display());
                 } else {
                     linux_x11_destroy(rec.get_display(), rec.get_window());
@@ -1394,13 +1437,25 @@ impl PlatformBackend for LinuxPlatform {
                     failed_frames: 0,
                 },
                 wayland_shm: if native.get_is_wayland() {
-                    Some(Arc::new(Mutex::new(WaylandShmSwapchain::with_format(
+                    Some(Arc::new(Mutex::new(WaylandShmSwapchain::with_ring_slots(
                         WL_SHM_FORMAT_XRGB8888,
+                        3,
                     ))))
                 } else {
                     None
                 },
                 egl_gles: None,
+                xdg_wm_base: native.get_xdg_wm_base(),
+                xdg_surface: native.get_xdg_surface(),
+                xdg_toplevel: native.get_xdg_toplevel(),
+                xdg_state: if native.get_xdg_state_raw() != 0 {
+                    // SAFETY: `xdg_state_raw` was created once via `Arc::into_raw` inside `linux_wayland_bind_globals`.
+                    Some(unsafe {
+                        Arc::from_raw(native.get_xdg_state_raw() as *const WaylandXdgState)
+                    })
+                } else {
+                    None
+                },
             },
         );
         Ok(state)
@@ -1689,5 +1744,37 @@ impl PlatformBackend for LinuxPlatform {
             })
             .unwrap_or((null_mut(), 0));
         linux_display_refresh_rate_hz(display, window)
+    }
+
+    /// Configures Linux EGL swap interval across all open windows (`0` for `Immediate`/`Mailbox` uncapped, `1` for `VSync`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Linux platform.
+    /// - `PresentMode` - Requested presentation synchronization policy.
+    fn set_present_mode(&mut self, mode: PresentMode) {
+        self.set_active_present_mode(mode);
+        let interval: i32 = i32::from(mode == PresentMode::VSync);
+        for rec in self.get_mut_windows().values_mut() {
+            let LinuxWindowRecord { egl_gles, .. } = rec;
+            if let Some(surf_arc) = egl_gles.as_ref()
+                && let Ok(surf) = surf_arc.lock()
+            {
+                linux_egl_set_swap_interval(&surf, interval);
+            }
+        }
+    }
+
+    /// Returns the active Linux presentation synchronization mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PresentMode` - Active Linux presentation synchronization policy.
+    fn present_mode(&self) -> PresentMode {
+        self.get_active_present_mode()
     }
 }

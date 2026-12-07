@@ -2517,6 +2517,11 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
         unsafe { from_raw_parts(job.commands_ptr as *const DrawCommand, job.commands_len) };
     let prepped: &[PreppedCommand] =
         unsafe { from_raw_parts(job.prepped_ptr as *const PreppedCommand, job.prepped_len) };
+    let bin_cmds_all: Option<&[u32]> = if job.bin_cmds_ptr != 0 {
+        Some(unsafe { from_raw_parts(job.bin_cmds_ptr as *const u32, job.bin_cmds_len) })
+    } else {
+        None
+    };
     let positioned_glyphs: &[PositionedGlyph] =
         unsafe { from_raw_parts(job.glyphs_ptr as *const PositionedGlyph, job.glyphs_len) };
     let caret_rects: &[Rect] =
@@ -2570,6 +2575,17 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
             y_offset: task.get_y_start(),
             height: task.get_height(),
         };
+        let band_indices: Option<&[u32]> = if let Some(all_bins) = bin_cmds_all
+            && task.get_bin_start() != usize::MAX
+        {
+            let b_start: usize = task.get_bin_start();
+            let b_end: usize = b_start
+                .saturating_add(task.get_bin_len())
+                .min(all_bins.len());
+            Some(&all_bins[b_start..b_end])
+        } else {
+            None
+        };
         local_shaded += SoftwareRenderer::render_band(
             &mut band,
             commands,
@@ -2579,6 +2595,7 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
                 caret_rects,
                 rounded_clips,
                 corner_masks,
+                band_indices,
             },
             atlas,
             (job.scale, job.aa),

@@ -23,3 +23,69 @@ pub enum DirectGpuScenePass {
     /// Hardware Z-buffered textured Principled BSDF PBR, GPU-skinned, morph-targeted, and meshlet-culled 3D scene pass.
     PbrScene(Box<GpuPbrScenePass>),
 }
+
+/// Blocking wait policy passed to `PlatformBackend::dequeue_native_events`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum NativeEventWait {
+    /// Non-blocking poll draining currently queued OS events immediately.
+    #[default]
+    Poll,
+    /// Block with zero CPU usage until an OS event arrives.
+    Infinite,
+    /// Block until an OS event arrives or the given millisecond timeout elapses.
+    Timeout(u32),
+}
+
+/// Deferred native OS event token dispatched outside `&mut PlatformBackend` borrows so modal live-resize loops invoke `App` synchronously with zero aliasing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeModalToken {
+    /// Retained macOS `NSEvent*` address forwarded to `-[NSApplication sendEvent:]` and released afterward.
+    MacOsEvent(usize),
+    /// Dequeued Win32 `MSG` forwarded to `TranslateMessage` and `DispatchMessageW`.
+    Win32Message {
+        /// Target `HWND` handle.
+        hwnd: isize,
+        /// Win32 message identifier.
+        message: u32,
+        /// Message `WPARAM` payload.
+        w_param: usize,
+        /// Message `LPARAM` payload.
+        l_param: isize,
+        /// Message timestamp.
+        time: u32,
+        /// Cursor screen X coordinate.
+        pt_x: i32,
+        /// Cursor screen Y coordinate.
+        pt_y: i32,
+    },
+}
+
+/// Synchronous OS live-resize lifecycle notification emitted by native window delegates (`NSWindowDelegate` / `WndProc`) during modal border dragging.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NativeLiveResizeAction {
+    /// Interactive OS live resize began for `native_window`.
+    Begin {
+        /// Raw native window handle (`NSWindow*` or `HWND`).
+        native_window: usize,
+    },
+    /// Native window geometry or DPI backing scale changed during live resize.
+    Resize {
+        /// Raw native window handle (`NSWindow*` or `HWND`).
+        native_window: usize,
+        /// Updated logical content width in points.
+        logical_width: u32,
+        /// Updated logical content height in points.
+        logical_height: u32,
+        /// Updated physical surface width in device pixels.
+        physical_width: u32,
+        /// Updated physical surface height in device pixels.
+        physical_height: u32,
+        /// Active display scale factor.
+        scale_factor: f32,
+    },
+    /// Interactive OS live resize ended for `native_window`.
+    End {
+        /// Raw native window handle (`NSWindow*` or `HWND`).
+        native_window: usize,
+    },
+}

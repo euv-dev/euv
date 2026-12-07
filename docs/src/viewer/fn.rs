@@ -953,25 +953,7 @@ fn docs_rounded_stroke(
 /// - `&'static str` - Clean display title shown in theme dropdown menus.
 #[must_use]
 pub fn docs_scheme_display_label(scheme: DesignScheme) -> &'static str {
-    match scheme {
-        DesignScheme::Shadcn => "Shadcn",
-        DesignScheme::Cupertino => "Cupertino",
-        DesignScheme::Material => "Material",
-        DesignScheme::Fluent => "Fluent",
-        DesignScheme::AntDesign => "Ant Design",
-        DesignScheme::Bootstrap => "Bootstrap",
-        DesignScheme::DaisyUi => "DaisyUI",
-        DesignScheme::Geist => "Geist",
-        DesignScheme::HeroUi => "HeroUI",
-        DesignScheme::Linear => "Linear",
-        DesignScheme::Mantine => "Mantine",
-        DesignScheme::Monochrome => "Monochrome",
-        DesignScheme::Notion => "Notion",
-        DesignScheme::Park => "Park UI",
-        DesignScheme::Radix => "Radix",
-        DesignScheme::Stripe => "Stripe",
-        DesignScheme::Supabase => "Supabase",
-    }
+    scheme.display_label()
 }
 
 /// Draws a Lucide-grade 24×24 search magnifying glass icon into `dl`.

@@ -222,6 +222,109 @@ pub trait PlatformBackend: WindowController {
     fn display_refresh_rate_hz(&self) -> f32 {
         60.0
     }
+
+    /// Configures the swapchain presentation synchronization mode (`Immediate` uncapped default, `Mailbox`, or `VSync`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable platform backend.
+    /// - `PresentMode` - Desired presentation synchronization policy.
+    fn set_present_mode(&mut self, _mode: PresentMode) {}
+
+    /// Returns the active swapchain presentation synchronization mode (`PresentMode::Immediate` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Backend reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PresentMode` - Active presentation synchronization policy.
+    fn present_mode(&self) -> PresentMode {
+        PresentMode::Immediate
+    }
+
+    /// Hints whether window `id` is currently undergoing an interactive OS live resize so compositors can lock presentation transactions temporarily.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable platform backend.
+    /// - `WindowId` - Target window handle.
+    /// - `bool` - `true` while interactive live resize is active; `false` when settled.
+    fn set_live_resize_active(&mut self, _id: WindowId, _active: bool) {}
+
+    /// Phase-1 two-phase event dequeue returning already-translated events plus deferred native modal tokens dispatched without holding `&mut PlatformBackend`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable platform backend.
+    /// - `NativeEventWait` - Non-blocking poll or kernel blocking wait policy.
+    ///
+    /// # Returns
+    ///
+    /// - `NativeEventBatch` - Translated events and deferred modal tokens.
+    fn dequeue_native_events(&mut self, wait: NativeEventWait) -> NativeEventBatch {
+        let events: Vec<WindowEvent> = match wait {
+            NativeEventWait::Poll => self.poll_events(),
+            NativeEventWait::Infinite => self.wait_for_events(),
+            NativeEventWait::Timeout(ms) => self.wait_for_events_timeout(ms),
+        };
+        NativeEventBatch {
+            events,
+            modal_tokens: Vec::new(),
+            needs_post_sync: false,
+        }
+    }
+
+    /// Phase-3 post-modal synchronization merging OS state changes observed after native modal event dispatch.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable platform backend.
+    /// - `Vec<WindowEvent>` - Events collected during Phase-1 dequeue.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Combined ordered window events.
+    fn finish_native_events(&mut self, events: Vec<WindowEvent>) -> Vec<WindowEvent> {
+        events
+    }
+
+    /// Resolves a managed `WindowId` from a raw OS window handle (`NSWindow*` or `HWND`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Backend reference.
+    /// - `usize` - Raw OS window pointer or handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<WindowId>` - Matching managed window identifier when found.
+    fn window_id_for_native_handle(&self, _native_window: usize) -> Option<WindowId> {
+        None
+    }
+
+    /// Synchronizes native swapchain/layer dimensions and cached `WindowState` immediately during a synchronous OS live resize callback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable platform backend.
+    /// - `WindowId` - Target window identifier.
+    /// - `u32` - Updated logical content width in points.
+    /// - `u32` - Updated logical content height in points.
+    /// - `u32` - Updated physical surface width in device pixels.
+    /// - `u32` - Updated physical surface height in device pixels.
+    /// - `f32` - Updated display backing scale factor.
+    fn sync_live_resize_surface(
+        &mut self,
+        _id: WindowId,
+        _logical_width: u32,
+        _logical_height: u32,
+        _physical_width: u32,
+        _physical_height: u32,
+        _scale_factor: f32,
+    ) {
+    }
 }
 
 /// Unified key-value local storage contract shared across Web, Mobile, HarmonyOS, Wearables, Mini-Programs, and QuickApps.

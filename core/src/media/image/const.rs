@@ -10,6 +10,18 @@ pub const IMAGE_MAX_DIMENSION: u32 = 16_384;
 /// Maximum decompressed payload size in bytes guarded against decompression bombs.
 pub const IMAGE_MAX_DECOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
 
+/// Lanczos-3 resampling lobe radius (`a = 3.0`).
+pub(crate) const LANCZOS3_RADIUS: f64 = 3.0;
+
+/// High-precision `pi` constant used by Lanczos-3 windowed sinc resampling.
+pub(crate) const LANCZOS3_PI: f64 = f64::from_bits(0x4009_21FB_5444_2D18);
+
+/// Numerical zero threshold guarding Lanczos-3 sinc division.
+pub(crate) const LANCZOS3_EPSILON: f64 = 1e-12;
+
+/// Minimum reconstructed alpha below which premultiplied Lanczos-3 pixels clamp to transparent black.
+pub(crate) const LANCZOS3_ALPHA_CUTOFF: f64 = 1e-9;
+
 /// PNG critical chunk tag for image header.
 pub(crate) const PNG_CHUNK_IHDR: [u8; 4] = *b"IHDR";
 

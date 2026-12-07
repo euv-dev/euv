@@ -113,6 +113,8 @@ impl Default for PhysicsWorld3D {
             hash_body: Vec::new(),
             touched_buckets: Vec::new(),
             pair_scratch: Vec::new(),
+            body_cell_bounds: Vec::new(),
+            large_bodies: Vec::new(),
         }
     }
 }
@@ -361,6 +363,7 @@ impl PhysicsWorld3D {
         let ground_y: f32 = self.get_ground_y();
         let mut collisions: usize = 0;
         let mut max_extent: f32 = 0.5;
+        let mut max_dyn_extent: f32 = 0.0;
         let Self {
             bodies,
             hash_heads,
@@ -368,6 +371,8 @@ impl PhysicsWorld3D {
             hash_body,
             touched_buckets,
             pair_scratch,
+            body_cell_bounds,
+            large_bodies,
             ..
         } = self;
         for body in bodies.iter_mut() {
@@ -380,6 +385,9 @@ impl PhysicsWorld3D {
                 max_extent = extent;
             }
             let inv_m: f32 = body.get_inv_mass();
+            if inv_m > 0.0 && extent > max_dyn_extent {
+                max_dyn_extent = extent;
+            }
             if inv_m <= 0.0 || body.get_sleeping() {
                 continue;
             }
@@ -472,12 +480,29 @@ impl PhysicsWorld3D {
         hash_next.clear();
         hash_body.clear();
         pair_scratch.clear();
-        let cell_size: f32 = (max_extent * 2.5).max(1.0);
+        body_cell_bounds.clear();
+        body_cell_bounds.resize(count, [0; 6]);
+        large_bodies.clear();
+        let ref_extent: f32 = if max_dyn_extent > 0.0 {
+            max_dyn_extent
+        } else {
+            max_extent
+        };
+        let cell_size: f32 = (ref_extent * 2.5).max(1.0);
+        let large_thresh: f32 = cell_size * 1.5;
         let inv_cell: f32 = 1.0 / cell_size;
         let mask: usize = target_buckets - 1;
         for (idx, body) in bodies.iter().enumerate() {
             let direction_vec: Vec3 = body.get_position();
             let span_height: Vec3 = body.get_half_extents();
+            let body_extent: f32 = span_height
+                .get_x()
+                .max(span_height.get_y())
+                .max(span_height.get_z());
+            if body_extent > large_thresh {
+                large_bodies.push(idx);
+                continue;
+            }
             let min_cx: i32 =
                 ((direction_vec.get_x() - span_height.get_x()) * inv_cell).floor() as i32;
             let max_cx: i32 =
@@ -490,6 +515,7 @@ impl PhysicsWorld3D {
                 ((direction_vec.get_z() - span_height.get_z()) * inv_cell).floor() as i32;
             let max_cz: i32 =
                 ((direction_vec.get_z() + span_height.get_z()) * inv_cell).floor() as i32;
+            body_cell_bounds[idx] = [min_cx, min_cy, min_cz, max_cx, max_cy, max_cz];
             for cx in min_cx..=max_cx {
                 for cy in min_cy..=max_cy {
                     for cz in min_cz..=max_cz {
@@ -501,12 +527,16 @@ impl PhysicsWorld3D {
                             while cur != u32::MAX {
                                 let other: usize = hash_body[cur as usize] as usize;
                                 if other != idx {
-                                    let pair: (usize, usize) = if other < idx {
-                                        (other, idx)
-                                    } else {
-                                        (idx, other)
-                                    };
-                                    pair_scratch.push(pair);
+                                    let ob: [i32; 6] = body_cell_bounds[other];
+                                    if cx == min_cx.max(ob[0])
+                                        && cy == min_cy.max(ob[1])
+                                        && cz == min_cz.max(ob[2])
+                                        && cx <= ob[3]
+                                        && cy <= ob[4]
+                                        && cz <= ob[5]
+                                    {
+                                        pair_scratch.push((other, idx));
+                                    }
                                 }
                                 cur = hash_next[cur as usize];
                             }
@@ -519,11 +549,23 @@ impl PhysicsWorld3D {
                 }
             }
         }
-        pair_scratch.sort_unstable();
-        pair_scratch.dedup();
         for &(outer_index, col_index) in pair_scratch.iter() {
             if Self::resolve_body_pair(bodies.as_mut_slice(), outer_index, col_index) {
                 collisions += 1;
+            }
+        }
+        for (l_pos, &large_idx) in large_bodies.iter().enumerate() {
+            for other_idx in 0..count {
+                if other_idx == large_idx {
+                    continue;
+                }
+                let is_prior_large: bool = large_bodies[..l_pos].contains(&other_idx);
+                if is_prior_large {
+                    continue;
+                }
+                if Self::resolve_body_pair(bodies.as_mut_slice(), large_idx, other_idx) {
+                    collisions += 1;
+                }
             }
         }
         collisions

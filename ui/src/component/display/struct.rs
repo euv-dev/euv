@@ -48,6 +48,15 @@ pub struct EuvProgress {
     pub(crate) tokens: ThemeTokens,
 }
 
+/// Fenwick Tree (Binary Indexed Tree) storing dynamic variable row heights with `O(log N)` point updates, prefix sums, and `O(log N)` binary-lifting `lower_bound` scroll queries.
+#[derive(Clone, Data, Debug, Default, PartialEq)]
+pub struct FenwickHeightTree {
+    /// Cached per-row logical heights (`>= 1.0`).
+    pub(crate) heights: Vec<f32>,
+    /// 1-indexed Binary Indexed Tree prefix-sum array (`len == heights.len() + 1`).
+    pub(crate) bit: Vec<f32>,
+}
+
 /// High-performance reactive virtualized scrollable list rendering only the visible window of `total_items`.
 #[derive(Clone, CustomDebug, Data, New)]
 pub struct EuvVirtualList {
@@ -68,6 +77,10 @@ pub struct EuvVirtualList {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) overscan: usize,
+    /// Optional dynamic per-row Fenwick height index enabling `O(log N)` variable-height virtualization.
+    #[new(skip)]
+    #[debug(skip)]
+    pub(crate) variable_heights: Option<Rc<RefCell<FenwickHeightTree>>>,
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,

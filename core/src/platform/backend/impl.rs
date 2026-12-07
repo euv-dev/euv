@@ -27,6 +27,22 @@ impl fmt::Display for PlatformError {
 /// Standard `Error` marker implementation for `PlatformError`.
 impl Error for PlatformError {}
 
+/// Panic-safe teardown restoring the previous thread-local live-resize trampoline on drop.
+impl Drop for LiveResizeTrampolineGuard {
+    /// Restores the previously installed thread-local live-resize callback unconditionally.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Dropping trampoline guard.
+    fn drop(&mut self) {
+        let Self { previous } = self;
+        let prev: Option<LiveResizeTrampolineEntry> = *previous;
+        LIVE_RESIZE_TRAMPOLINE.with(|slot: &Cell<Option<LiveResizeTrampolineEntry>>| {
+            slot.set(prev);
+        });
+    }
+}
+
 /// Helper accessors for `GpuFrameSubmission`.
 impl GpuFrameSubmission {
     /// Returns a borrowed reference to the optional R8 glyph atlas upload payload.

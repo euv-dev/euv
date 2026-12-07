@@ -57,6 +57,7 @@ impl Default for WindowsPlatform {
             clipboard_cache: None,
             pump_paused: false,
             wake_event: win32_create_wake_event(),
+            active_present_mode: PresentMode::Immediate,
         }
     }
 }
@@ -681,13 +682,76 @@ impl PlatformBackend for WindowsPlatform {
     ///
     /// - `Vec<WindowEvent>` - Pending events.
     fn poll_events(&mut self) -> Vec<WindowEvent> {
+        let mut tokens: Vec<NativeModalToken> = Vec::new();
+        win32_dequeue_modal_tokens(&mut tokens);
+        win32_dispatch_modal_tokens(&tokens);
         let Self {
             windows,
             pending_events,
             ..
         } = self;
-        win32_pump_messages(windows, pending_events);
+        win32_drain_queued_events(windows, pending_events);
         take(pending_events)
+    }
+
+    /// Phase-1 two-phase Win32 dequeue separating `MsgWaitForMultipleObjects`/`PeekMessageW` from modal `DispatchMessageW`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Windows platform.
+    /// - `NativeEventWait` - Non-blocking poll or blocking wait policy.
+    ///
+    /// # Returns
+    ///
+    /// - `NativeEventBatch` - Deferred Win32 modal tokens and already-queued events.
+    fn dequeue_native_events(&mut self, wait: NativeEventWait) -> NativeEventBatch {
+        if self.get_pending_events().is_empty() && !self.get_windows().is_empty() {
+            let mut wait_handles: [isize; 1] = [0; 1];
+            let mut handle_count: usize = 0;
+            let wake_handle: isize = self.get_wake_event();
+            if wake_handle != 0 {
+                wait_handles[0] = wake_handle;
+                handle_count = 1;
+            }
+            match wait {
+                NativeEventWait::Poll => {}
+                NativeEventWait::Infinite => {
+                    let _: u32 =
+                        win32_wait_for_events(&wait_handles[..handle_count], WIN32_WAIT_INFINITE);
+                }
+                NativeEventWait::Timeout(timeout_ms) => {
+                    let _: u32 = win32_wait_for_events(&wait_handles[..handle_count], timeout_ms);
+                }
+            }
+        }
+        let mut modal_tokens: Vec<NativeModalToken> = Vec::new();
+        win32_dequeue_modal_tokens(&mut modal_tokens);
+        NativeEventBatch {
+            events: Vec::new(),
+            modal_tokens,
+            needs_post_sync: true,
+        }
+    }
+
+    /// Phase-3 post-modal Win32 drain merging events captured by `win32_wnd_proc`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Windows platform.
+    /// - `Vec<WindowEvent>` - Events collected before modal dispatch.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Ordered pending window events.
+    fn finish_native_events(&mut self, mut events: Vec<WindowEvent>) -> Vec<WindowEvent> {
+        let Self {
+            windows,
+            pending_events,
+            ..
+        } = self;
+        win32_drain_queued_events(windows, pending_events);
+        events.extend(take(pending_events));
+        events
     }
 
     /// Blocks via Win32 `MsgWaitForMultipleObjects` with zero CPU usage and zero idle wakeups until an OS message or explicit wakeup event arrives, then drains all messages.
@@ -901,5 +965,97 @@ impl PlatformBackend for WindowsPlatform {
             .map(WindowsWindowRecord::get_hwnd)
             .unwrap_or(0);
         win32_display_refresh_rate_hz(hwnd)
+    }
+
+    /// Configures DXGI swapchain presentation synchronization across all live Win32 windows (`Immediate` uncapped tearing, `Mailbox` zero-sync, or `VSync`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Windows platform.
+    /// - `PresentMode` - Requested presentation synchronization policy.
+    fn set_present_mode(&mut self, mode: PresentMode) {
+        self.set_active_present_mode(mode);
+        for rec in self.get_mut_windows().values_mut() {
+            let WindowsWindowRecord { d3d11, .. } = rec;
+            if let Some(sc_arc) = d3d11.as_ref()
+                && let Ok(mut sc) = sc_arc.lock()
+            {
+                sc.set_present_mode(mode);
+            }
+        }
+    }
+
+    /// Returns the active Win32 presentation synchronization mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PresentMode` - Active Win32 presentation synchronization policy.
+    fn present_mode(&self) -> PresentMode {
+        self.get_active_present_mode()
+    }
+
+    /// Resolves a managed `WindowId` matching raw Win32 `HWND` handle `native_window`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    /// - `usize` - Raw `HWND` address cast to `usize`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<WindowId>` - Matching managed window identifier when open.
+    fn window_id_for_native_handle(&self, native_window: usize) -> Option<WindowId> {
+        self.get_windows().iter().find_map(
+            |(id, rec): (&WindowId, &WindowsWindowRecord)| -> Option<WindowId> {
+                if (rec.get_hwnd() as usize) == native_window {
+                    Some(*id)
+                } else {
+                    None
+                }
+            },
+        )
+    }
+
+    /// Immediately synchronizes `WindowsWindowRecord` logical/physical dimensions during synchronous `WM_SIZE` / `WM_DPICHANGED` live resize callbacks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Windows platform.
+    /// - `WindowId` - Target window handle.
+    /// - `u32` - Logical width in DIPs.
+    /// - `u32` - Logical height in DIPs.
+    /// - `u32` - Physical width in device pixels.
+    /// - `u32` - Physical height in device pixels.
+    /// - `f32` - Active DPI scale factor.
+    fn sync_live_resize_surface(
+        &mut self,
+        id: WindowId,
+        logical_width: u32,
+        logical_height: u32,
+        physical_width: u32,
+        physical_height: u32,
+        scale_factor: f32,
+    ) {
+        let Some(rec) = self.get_mut_windows().get_mut(&id) else {
+            return;
+        };
+        let safe_scale: f32 = clamp_viewport_scale(scale_factor);
+        let safe_pw: u32 = physical_width.max(1);
+        let safe_ph: u32 = physical_height.max(1);
+        let safe_lw: u32 = logical_width.max(1);
+        let safe_lh: u32 = logical_height.max(1);
+        rec.get_mut_config().set_width(safe_lw);
+        rec.get_mut_config().set_height(safe_lh);
+        rec.get_mut_state().set_scale_factor(safe_scale);
+        rec.get_mut_state()
+            .set_logical_width(((safe_pw as f32) / safe_scale).max(1.0));
+        rec.get_mut_state()
+            .set_logical_height(((safe_ph as f32) / safe_scale).max(1.0));
+        rec.get_mut_state().set_physical_width(safe_pw);
+        rec.get_mut_state().set_physical_height(safe_ph);
     }
 }

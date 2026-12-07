@@ -294,3 +294,60 @@ fn blender_single_object_modeling_presets_turntable_and_material_controls_work_e
     assert_eq!(report.get_error_count(), 0);
     reset_reactive_runtime();
 }
+
+#[test]
+fn blender_studio_uncapped_update_steps_every_sub60hz_frame_and_reports_fps_above_480() {
+    reset_reactive_runtime();
+    set_reduced_motion(false);
+    let mut runtime: BlenderStudioRuntime = BlenderStudioRuntime::create();
+    let deg0: f32 = runtime.current_object_metrics().get_turntable_deg();
+    runtime.step_frame(0.0005, true, false, None);
+    let deg1: f32 = runtime.current_object_metrics().get_turntable_deg();
+    let delta_2000hz: f32 = (deg1 - deg0).rem_euclid(360.0);
+    runtime.step_frame(0.001, true, false, None);
+    let deg2: f32 = runtime.current_object_metrics().get_turntable_deg();
+    let delta_1000hz: f32 = (deg2 - deg1).rem_euclid(360.0);
+    assert!(
+        (delta_1000hz - delta_2000hz * 2.0).abs() < 0.01,
+        "sub-millisecond dt must advance proportionally without 0.001s clamp (2000Hz={delta_2000hz}, 1000Hz={delta_1000hz})"
+    );
+    runtime.ensure_stress_lab_ready();
+    for _ in 0..8usize {
+        runtime.step_frame(0.001, false, true, None);
+    }
+    let fps: f32 = runtime.get_telemetry().get_fps();
+    assert!(
+        fps > 600.0,
+        "Blender Studio telemetry FPS must be uncapped above 480 (got {fps})"
+    );
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
+    let _: bool = state.get_route().set_if_changed(ROUTE_BLENDER.to_string());
+    let _: FrameStats = step_blender_frames(&mut app, 4);
+    let mut prev_deg: f32 = state
+        .get_blender_runtime_cell()
+        .borrow()
+        .as_ref()
+        .expect("blender runtime")
+        .current_object_metrics()
+        .get_turntable_deg();
+    for frame_idx in 0..4usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 240.0).unwrap();
+        let next_deg: f32 = state
+            .get_blender_runtime_cell()
+            .borrow()
+            .as_ref()
+            .expect("blender runtime")
+            .current_object_metrics()
+            .get_turntable_deg();
+        let delta: f32 = (next_deg - prev_deg).rem_euclid(360.0);
+        assert!(
+            delta > 0.01 && delta < 5.0,
+            "sub-60Hz frame {frame_idx} at 240Hz must advance turntable smoothly (delta={delta})"
+        );
+        prev_deg = next_deg;
+    }
+    reset_reactive_runtime();
+}

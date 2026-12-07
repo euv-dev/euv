@@ -39,6 +39,46 @@ unsafe extern "C" {
     ///
     /// - `*mut c_void` - Pool token previously returned by `objc_autoreleasePoolPush`.
     fn objc_autoreleasePoolPop(pool: *mut c_void);
+    /// Allocates a new Objective-C runtime class pair subclassing `superclass`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Superclass `Class` pointer.
+    /// - `*const c_char` - Null-terminated class name.
+    /// - `usize` - Extra ivar bytes (`0`).
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Newly allocated `Class` pointer, or null on failure.
+    pub(crate) fn objc_allocateClassPair(
+        superclass: *mut c_void,
+        name: *const c_char,
+        extra_bytes: usize,
+    ) -> *mut c_void;
+    /// Registers an Objective-C class pair created by `objc_allocateClassPair`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Allocated `Class` pointer.
+    pub(crate) fn objc_registerClassPair(cls: *mut c_void);
+    /// Installs an Objective-C method implementation on `cls`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Target `Class` pointer.
+    /// - `*mut c_void` - Selector pointer (`SEL`).
+    /// - `*const c_void` - C function pointer (`IMP`).
+    /// - `*const c_char` - Objective-C type encoding string.
+    ///
+    /// # Returns
+    ///
+    /// - `i8` - Non-zero when the method was added.
+    pub(crate) fn class_addMethod(
+        cls: *mut c_void,
+        name: *mut c_void,
+        imp: *const c_void,
+        types: *const c_char,
+    ) -> i8;
 }
 
 #[link(name = "CoreVideo", kind = "framework")]
@@ -136,115 +176,6 @@ unsafe extern "C" {
     ///
     /// - `*const c_void` - CoreFoundation object pointer.
     fn CFRelease(cf: *const c_void);
-    /// Returns the current thread's `CFRunLoopRef`.
-    ///
-    /// # Returns
-    ///
-    /// - `*mut c_void` - Current `CFRunLoopRef`.
-    fn CFRunLoopGetCurrent() -> *mut c_void;
-    /// Returns current absolute CoreFoundation timestamp in seconds.
-    ///
-    /// # Returns
-    ///
-    /// - `f64` - Absolute time in seconds.
-    fn CFAbsoluteTimeGetCurrent() -> f64;
-    /// Creates a repeating `CFRunLoopTimerRef` capable of firing inside modal live-resize tracking loops.
-    ///
-    /// # Arguments
-    ///
-    /// - `*const c_void` - Allocator (`null`).
-    /// - `f64` - Initial fire date.
-    /// - `f64` - Repeat interval in seconds.
-    /// - `usize` - Flags (`0`).
-    /// - `isize` - Order (`0`).
-    /// - `unsafe extern "C" fn(*mut c_void, *mut c_void)` - Timer callback.
-    /// - `*mut CfRunLoopTimerContext` - Context carrying user info pointer.
-    ///
-    /// # Returns
-    ///
-    /// - `*mut c_void` - Retained `CFRunLoopTimerRef`.
-    fn CFRunLoopTimerCreate(
-        allocator: *const c_void,
-        fire_date: f64,
-        interval: f64,
-        flags: usize,
-        order: isize,
-        callout: unsafe extern "C" fn(*mut c_void, *mut c_void),
-        context: *mut CfRunLoopTimerContext,
-    ) -> *mut c_void;
-    /// Attaches a `CFRunLoopTimerRef` to `run_loop` under `mode` (e.g. `kCFRunLoopCommonModes`).
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Target `CFRunLoopRef`.
-    /// - `*mut c_void` - Timer handle.
-    /// - `*const c_void` - Run-loop mode `CFStringRef`.
-    fn CFRunLoopAddTimer(run_loop: *mut c_void, timer: *mut c_void, mode: *const c_void);
-    /// Invalidates a `CFRunLoopTimerRef` and removes it from all run-loop modes.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Timer handle.
-    fn CFRunLoopTimerInvalidate(timer: *mut c_void);
-    /// Updates the next fire date of a `CFRunLoopTimerRef` (set to distant future to pause with 0% CPU).
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Timer handle.
-    /// - `f64` - Next CoreFoundation absolute fire timestamp in seconds.
-    fn CFRunLoopTimerSetNextFireDate(timer: *mut c_void, fire_date: f64);
-    /// Creates a version-0 `CFRunLoopSourceRef` wakeable from CoreVideo `CVDisplayLink` callbacks.
-    ///
-    /// # Arguments
-    ///
-    /// - `*const c_void` - Allocator (`null`).
-    /// - `isize` - Source priority order (`0`).
-    /// - `*mut CfRunLoopSourceContext` - Run-loop source callback table.
-    ///
-    /// # Returns
-    ///
-    /// - `*mut c_void` - Retained `CFRunLoopSourceRef`.
-    fn CFRunLoopSourceCreate(
-        allocator: *const c_void,
-        order: isize,
-        context: *mut CfRunLoopSourceContext,
-    ) -> *mut c_void;
-    /// Attaches a `CFRunLoopSourceRef` to `run_loop` in `mode` (e.g. `kCFRunLoopCommonModes`).
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Target `CFRunLoopRef`.
-    /// - `*mut c_void` - Source handle.
-    /// - `*const c_void` - Run-loop mode `CFStringRef`.
-    fn CFRunLoopAddSource(run_loop: *mut c_void, source: *mut c_void, mode: *const c_void);
-    /// Removes a `CFRunLoopSourceRef` from `run_loop` in `mode`.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Target `CFRunLoopRef`.
-    /// - `*mut c_void` - Source handle.
-    /// - `*const c_void` - Run-loop mode `CFStringRef`.
-    fn CFRunLoopRemoveSource(run_loop: *mut c_void, source: *mut c_void, mode: *const c_void);
-    /// Marks a version-0 `CFRunLoopSourceRef` ready to execute on its target run loop.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Source handle.
-    fn CFRunLoopSourceSignal(source: *mut c_void);
-    /// Invalidates a `CFRunLoopSourceRef` so it never fires again.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Source handle.
-    fn CFRunLoopSourceInvalidate(source: *mut c_void);
-    /// Wakes a sleeping `CFRunLoopRef` immediately when a hardware VSync source is signaled.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Target `CFRunLoopRef`.
-    fn CFRunLoopWakeUp(run_loop: *mut c_void);
-    /// Global CoreFoundation constant for `kCFRunLoopCommonModes` (includes `NSEventTrackingRunLoopMode`).
-    static kCFRunLoopCommonModes: *const c_void;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -383,17 +314,6 @@ unsafe extern "C" fn macos_cv_display_link_callback(
                 / (timestamp_val.video_refresh_period as f64)) as f32;
             let clamped: f32 = hz.max(MIN_REFRESH_RATE_HZ);
             MACOS_CV_DISPLAY_LINK_HZ_BITS.store(u64::from(clamped.to_bits()), Ordering::Relaxed);
-        }
-    }
-    if let Ok(bridge) = MACOS_VSYNC_BRIDGE.try_lock()
-        && bridge.active
-        && bridge.source_addr != 0
-        && bridge.run_loop_addr != 0
-    {
-        // SAFETY: `bridge.source_addr` and `bridge.run_loop_addr` remain alive while registered under `MACOS_VSYNC_BRIDGE`.
-        unsafe {
-            CFRunLoopSourceSignal(bridge.source_addr as *mut c_void);
-            CFRunLoopWakeUp(bridge.run_loop_addr as *mut c_void);
         }
     }
     0
@@ -1027,21 +947,22 @@ pub(crate) fn macos_map_modifiers(flags: usize) -> Modifiers {
     )
 }
 
-/// Translates and forwards a single dequeued AppKit `NSEvent*` into `out_events` and AppKit's responder chain.
+/// Translates a single dequeued AppKit `NSEvent*` into `out_events` without invoking `-[NSApplication sendEvent:]`.
 ///
 /// # Arguments
 ///
-/// - `*mut c_void` - Shared `NSApplication*` pointer.
 /// - `*mut c_void` - Dequeued `NSEvent*` pointer.
 /// - `&HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
 /// - `&mut Vec<WindowEvent>` - Output event queue.
-fn macos_dispatch_single_event(
-    app: *mut c_void,
+///
+/// # Returns
+///
+/// - `bool` - `true` when AppKit should still receive `-[NSApplication sendEvent:]` for window chrome, focus, or resize tracking.
+pub(crate) fn macos_translate_single_event(
     event: *mut c_void,
     windows: &HashMap<WindowId, MacOsWindowRecord>,
     out_events: &mut Vec<WindowEvent>,
-) {
-    let send_sel: *mut c_void = objc_sel(OBJC_SEL_SEND_EVENT);
+) -> bool {
     let type_sel: *mut c_void = objc_sel(OBJC_SEL_TYPE);
     let win_sel: *mut c_void = objc_sel(OBJC_SEL_WINDOW);
     let loc_sel: *mut c_void = objc_sel(OBJC_SEL_LOCATION_IN_WINDOW);
@@ -1053,6 +974,9 @@ fn macos_dispatch_single_event(
     let scroll_y_sel: *mut c_void = objc_sel(OBJC_SEL_SCROLLING_DELTA_Y);
     let precise_scroll_sel: *mut c_void = objc_sel(OBJC_SEL_HAS_PRECISE_SCROLL);
     let ev_type: usize = objc_send_usize0(event, type_sel);
+    if ev_type == NS_EVENT_APPLICATION_DEFINED {
+        return false;
+    }
     let ev_win: usize = objc_send_ptr0(event, win_sel) as usize;
     let mods: Modifiers = macos_map_modifiers(objc_send_usize0(event, mod_sel));
     let matched: Option<(WindowId, f32)> = windows
@@ -1258,9 +1182,332 @@ fn macos_dispatch_single_event(
             _ => {}
         }
     }
-    if forward_to_appkit {
-        let _: *mut c_void = objc_send_ptr1(app, send_sel, event);
+    forward_to_appkit
+}
+
+/// Translates and forwards a single dequeued AppKit `NSEvent*` into `out_events` and AppKit's responder chain.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Shared `NSApplication*` pointer.
+/// - `*mut c_void` - Dequeued `NSEvent*` pointer.
+/// - `&HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
+/// - `&mut Vec<WindowEvent>` - Output event queue.
+pub(crate) fn macos_dispatch_single_event(
+    app: *mut c_void,
+    event: *mut c_void,
+    windows: &HashMap<WindowId, MacOsWindowRecord>,
+    out_events: &mut Vec<WindowEvent>,
+) {
+    if macos_translate_single_event(event, windows, out_events) {
+        let _: *mut c_void = objc_send_ptr1(app, objc_sel(OBJC_SEL_SEND_EVENT), event);
     }
+}
+
+/// Dequeues AppKit `NSEvent`s without invoking `sendEvent:`, retaining forwarded events as `NativeModalToken::MacOsEvent` for zero-aliasing modal dispatch.
+///
+/// # Arguments
+///
+/// - `&HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
+/// - `NativeEventWait` - Non-blocking poll or blocking wait policy.
+/// - `&mut Vec<WindowEvent>` - Sink receiving translated cross-platform events.
+/// - `&mut Vec<NativeModalToken>` - Sink receiving retained AppKit events awaiting `sendEvent:`.
+pub(crate) fn macos_dequeue_native_events(
+    windows: &HashMap<WindowId, MacOsWindowRecord>,
+    wait: NativeEventWait,
+    out_events: &mut Vec<WindowEvent>,
+    modal_tokens: &mut Vec<NativeModalToken>,
+) {
+    let app_cls: *mut c_void = objc_class(OBJC_CLS_NS_APPLICATION);
+    let app: *mut c_void = objc_send_ptr0(app_cls, objc_sel(OBJC_SEL_SHARED_APP));
+    if app.is_null() {
+        return;
+    }
+    let mode_ns: *mut c_void = macos_ns_string(NS_DEFAULT_RUN_LOOP_MODE);
+    let next_sel: *mut c_void = objc_sel(OBJC_SEL_NEXT_EVENT);
+    let retain_sel: *mut c_void = objc_sel(OBJC_SEL_RETAIN);
+    let first_until: *mut c_void = match wait {
+        NativeEventWait::Poll => null_mut(),
+        NativeEventWait::Infinite if !windows.is_empty() => {
+            let date_cls: *mut c_void = objc_class(OBJC_CLS_NS_DATE);
+            objc_send_ptr0(date_cls, objc_sel(OBJC_SEL_DISTANT_FUTURE))
+        }
+        NativeEventWait::Timeout(ms) if !windows.is_empty() => {
+            let date_cls: *mut c_void = objc_class(OBJC_CLS_NS_DATE);
+            let secs: f64 = f64::from(ms) * 0.001;
+            let date_sel: *mut c_void = objc_sel(OBJC_SEL_DATE_WITH_TIME_INTERVAL_SINCE_NOW);
+            // SAFETY: Invokes `+[NSDate dateWithTimeIntervalSinceNow:]` with finite `NSTimeInterval`.
+            unsafe {
+                let date_fn: unsafe extern "C" fn(*mut c_void, *mut c_void, f64) -> *mut c_void =
+                    transmute(objc_msgSend as *const ());
+                date_fn(date_cls, date_sel, secs)
+            }
+        }
+        _ => null_mut(),
+    };
+    let mut processed: usize = 0;
+    while processed < 64 {
+        let until_date: *mut c_void = if processed == 0 {
+            first_until
+        } else {
+            null_mut()
+        };
+        // SAFETY: Invokes `-[NSApplication nextEventMatchingMask:untilDate:inMode:dequeue:]`.
+        let event: *mut c_void = unsafe {
+            let next_fn: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                usize,
+                *mut c_void,
+                *mut c_void,
+                i8,
+            ) -> *mut c_void = transmute(objc_msgSend as *const ());
+            next_fn(app, next_sel, NS_EVENT_MASK_ANY, until_date, mode_ns, 1)
+        };
+        if event.is_null() {
+            break;
+        }
+        if macos_translate_single_event(event, windows, out_events) {
+            let retained: *mut c_void = objc_send_ptr0(event, retain_sel);
+            if !retained.is_null() {
+                modal_tokens.push(NativeModalToken::MacOsEvent(retained as usize));
+            }
+        }
+        processed += 1;
+    }
+}
+
+/// Forwards retained macOS modal events via `-[NSApplication sendEvent:]` and releases each event outside `&mut PlatformBackend` borrows.
+///
+/// # Arguments
+///
+/// - `&[NativeModalToken]` - Retained macOS event tokens produced by `macos_dequeue_native_events`.
+pub(crate) fn macos_dispatch_retained_modal_events(tokens: &[NativeModalToken]) {
+    if tokens.is_empty() {
+        return;
+    }
+    macos_with_autorelease_pool(|| {
+        let app_cls: *mut c_void = objc_class(OBJC_CLS_NS_APPLICATION);
+        let app: *mut c_void = objc_send_ptr0(app_cls, objc_sel(OBJC_SEL_SHARED_APP));
+        let send_sel: *mut c_void = objc_sel(OBJC_SEL_SEND_EVENT);
+        let release_sel: *mut c_void = objc_sel(OBJC_SEL_OBJC_RELEASE);
+        for &token in tokens.iter() {
+            if let NativeModalToken::MacOsEvent(ev_addr) = token
+                && ev_addr != 0
+            {
+                let ev_ptr: *mut c_void = ev_addr as *mut c_void;
+                if !app.is_null() {
+                    let _: *mut c_void = objc_send_ptr1(app, send_sel, ev_ptr);
+                }
+                let _: *mut c_void = objc_send_ptr0(ev_ptr, release_sel);
+            }
+        }
+        if !app.is_null() {
+            let _: *mut c_void = objc_send_ptr0(app, objc_sel(OBJC_SEL_UPDATE_WINDOWS));
+        }
+    });
+}
+
+/// Posts a lightweight synthetic `NSEventTypeApplicationDefined` event so idle `nextEventMatchingMask:` wakes immediately on external window resizes.
+pub(crate) fn macos_post_wakeup_event() {
+    let app_cls: *mut c_void = objc_class(OBJC_CLS_NS_APPLICATION);
+    let app: *mut c_void = objc_send_ptr0(app_cls, objc_sel(OBJC_SEL_SHARED_APP));
+    let ev_cls: *mut c_void = objc_class(OBJC_CLS_NS_EVENT);
+    if app.is_null() || ev_cls.is_null() {
+        return;
+    }
+    let other_sel: *mut c_void = objc_sel(OBJC_SEL_OTHER_EVENT);
+    // SAFETY: `+[NSEvent otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:]` matches 64-bit AppKit ABI.
+    let wake_ev: *mut c_void = unsafe {
+        let ctor: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            usize,
+            CgPoint,
+            usize,
+            f64,
+            isize,
+            *mut c_void,
+            i16,
+            isize,
+            isize,
+        ) -> *mut c_void = transmute(objc_msgSend as *const ());
+        ctor(
+            ev_cls,
+            other_sel,
+            NS_EVENT_APPLICATION_DEFINED,
+            CgPoint { x: 0.0, y: 0.0 },
+            0,
+            0.0,
+            0,
+            null_mut(),
+            0,
+            0,
+            0,
+        )
+    };
+    if !wake_ev.is_null() {
+        // SAFETY: `-[NSApplication postEvent:atStart:]` takes `(NSEvent*, BOOL)`.
+        unsafe {
+            let post_fn: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, i8) =
+                transmute(objc_msgSend as *const ());
+            post_fn(app, objc_sel(OBJC_SEL_POST_EVENT_AT_START), wake_ev, 1);
+        }
+    }
+}
+
+/// Objective-C `NSWindowDelegate` callback invoked when AppKit begins interactive live window border resizing.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvWindowDelegate` receiver.
+/// - `*mut c_void` - Objective-C selector.
+/// - `*mut c_void` - `NSNotification*` whose `object` is the resizing `NSWindow*`.
+pub(crate) unsafe extern "C" fn macos_delegate_will_start_live_resize(
+    _this: *mut c_void,
+    _cmd: *mut c_void,
+    notification: *mut c_void,
+) {
+    if notification.is_null() {
+        return;
+    }
+    let ns_window: *mut c_void = objc_send_ptr0(notification, objc_sel(OBJC_SEL_OBJECT));
+    if !ns_window.is_null() {
+        let _: bool = notify_native_live_resize(NativeLiveResizeAction::Begin {
+            native_window: ns_window as usize,
+        });
+    }
+}
+
+/// Objective-C `NSWindowDelegate` callback invoked synchronously on every pixel step of window resize or DPI backing scale change.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvWindowDelegate` receiver.
+/// - `*mut c_void` - Objective-C selector.
+/// - `*mut c_void` - `NSNotification*` whose `object` is the resized `NSWindow*`.
+pub(crate) unsafe extern "C" fn macos_delegate_did_resize(
+    _this: *mut c_void,
+    _cmd: *mut c_void,
+    notification: *mut c_void,
+) {
+    if notification.is_null() {
+        return;
+    }
+    let ns_window: *mut c_void = objc_send_ptr0(notification, objc_sel(OBJC_SEL_OBJECT));
+    if ns_window.is_null() {
+        return;
+    }
+    let ns_view: *mut c_void = objc_send_ptr0(ns_window, objc_sel(OBJC_SEL_CONTENT_VIEW));
+    let Some((lw_f64, lh_f64)) = macos_view_logical_size_f64(ns_view) else {
+        return;
+    };
+    let scale: f32 = macos_window_backing_scale(ns_window);
+    let phys_w: u32 = (lw_f64 * f64::from(scale)).round().max(1.0) as u32;
+    let phys_h: u32 = (lh_f64 * f64::from(scale)).round().max(1.0) as u32;
+    let log_w: u32 = lw_f64.round().max(1.0) as u32;
+    let log_h: u32 = lh_f64.round().max(1.0) as u32;
+    let handled: bool = notify_native_live_resize(NativeLiveResizeAction::Resize {
+        native_window: ns_window as usize,
+        logical_width: log_w,
+        logical_height: log_h,
+        physical_width: phys_w,
+        physical_height: phys_h,
+        scale_factor: scale,
+    });
+    if !handled {
+        macos_post_wakeup_event();
+    }
+}
+
+/// Objective-C `NSWindowDelegate` callback invoked when AppKit finishes interactive live window border resizing.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvWindowDelegate` receiver.
+/// - `*mut c_void` - Objective-C selector.
+/// - `*mut c_void` - `NSNotification*` whose `object` is the resized `NSWindow*`.
+pub(crate) unsafe extern "C" fn macos_delegate_did_end_live_resize(
+    _this: *mut c_void,
+    _cmd: *mut c_void,
+    notification: *mut c_void,
+) {
+    if notification.is_null() {
+        return;
+    }
+    let ns_window: *mut c_void = objc_send_ptr0(notification, objc_sel(OBJC_SEL_OBJECT));
+    if !ns_window.is_null() {
+        let handled: bool = notify_native_live_resize(NativeLiveResizeAction::End {
+            native_window: ns_window as usize,
+        });
+        if !handled {
+            macos_post_wakeup_event();
+        }
+    }
+}
+
+/// Registers (once) and allocates a retained `EuvWindowDelegate` instance handling macOS live resize and DPI notifications.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Retained `EuvWindowDelegate*` instance, or null on failure.
+pub(crate) fn macos_create_window_delegate() -> *mut c_void {
+    let cls_addr: usize = *MACOS_WINDOW_DELEGATE_CLASS.get_or_init(|| {
+        let existing: *mut c_void = objc_class(OBJC_CLS_EUV_WINDOW_DELEGATE);
+        if !existing.is_null() {
+            return existing as usize;
+        }
+        let super_cls: *mut c_void = objc_class(OBJC_CLS_NS_OBJECT);
+        if super_cls.is_null() {
+            return 0;
+        }
+        // SAFETY: Registers `EuvWindowDelegate : NSObject` once with standard AppKit notification method signatures.
+        unsafe {
+            let cls: *mut c_void = objc_allocateClassPair(
+                super_cls,
+                OBJC_CLS_EUV_WINDOW_DELEGATE.as_ptr().cast::<c_char>(),
+                0,
+            );
+            if cls.is_null() {
+                return 0;
+            }
+            let enc: *const c_char = OBJC_ENC_VOID_ID_SEL_ID.as_ptr().cast::<c_char>();
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel(OBJC_SEL_WINDOW_WILL_START_LIVE_RESIZE),
+                macos_delegate_will_start_live_resize as *const c_void,
+                enc,
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel(OBJC_SEL_WINDOW_DID_RESIZE),
+                macos_delegate_did_resize as *const c_void,
+                enc,
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel(OBJC_SEL_WINDOW_DID_END_LIVE_RESIZE),
+                macos_delegate_did_end_live_resize as *const c_void,
+                enc,
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel(OBJC_SEL_WINDOW_DID_CHANGE_BACKING),
+                macos_delegate_did_resize as *const c_void,
+                enc,
+            );
+            objc_registerClassPair(cls);
+            cls as usize
+        }
+    });
+    if cls_addr == 0 {
+        return null_mut();
+    }
+    let allocated: *mut c_void = objc_send_ptr0(cls_addr as *mut c_void, objc_sel(OBJC_SEL_ALLOC));
+    if allocated.is_null() {
+        return null_mut();
+    }
+    objc_send_ptr0(allocated, objc_sel(OBJC_SEL_INIT))
 }
 
 /// Pumps pending AppKit `NSEvent`s non-blockingly and translates mouse, scroll, and keyboard input into `WindowEvent`s.
@@ -1520,170 +1767,6 @@ pub fn macos_display_refresh_rate_hz() -> f32 {
     }
 }
 
-/// Installs a native-refresh-rate `CFRunLoopTimer` on `kCFRunLoopCommonModes` so live window border dragging repaints smoothly.
-///
-/// # Arguments
-///
-/// - `unsafe extern "C" fn(*mut c_void, *mut c_void)` - Callback invoked during modal resize tracking.
-/// - `*mut c_void` - Opaque user context pointer passed to `callout`.
-///
-/// # Returns
-///
-/// - `*mut c_void` - Retained `CFRunLoopTimerRef` handle to be released via `macos_remove_live_resize_timer`.
-pub(crate) fn macos_install_live_resize_timer(
-    callout: unsafe extern "C" fn(*mut c_void, *mut c_void),
-    info: *mut c_void,
-) -> *mut c_void {
-    let mut ctx: CfRunLoopTimerContext = CfRunLoopTimerContext {
-        version: 0,
-        info,
-        retain: null(),
-        release: null(),
-        copy_description: null(),
-    };
-    let interval: f64 =
-        1.0 / f64::from(macos_display_refresh_rate_hz().max(FALLBACK_REFRESH_RATE_HZ));
-    // SAFETY: CoreFoundation run-loop timer APIs called on the main AppKit thread.
-    unsafe {
-        let fire_date: f64 = CFAbsoluteTimeGetCurrent() + interval;
-        let timer: *mut c_void =
-            CFRunLoopTimerCreate(null(), fire_date, interval, 0, 0, callout, &mut ctx);
-        if !timer.is_null() {
-            let rl: *mut c_void = CFRunLoopGetCurrent();
-            if !rl.is_null() {
-                CFRunLoopAddTimer(rl, timer, kCFRunLoopCommonModes);
-            }
-        }
-        timer
-    }
-}
-
-/// Invalidates and releases a `CFRunLoopTimerRef` created by `macos_install_live_resize_timer`.
-///
-/// # Arguments
-///
-/// - `*mut c_void` - Timer handle.
-pub(crate) fn macos_remove_live_resize_timer(timer: *mut c_void) {
-    if timer.is_null() {
-        return;
-    }
-    // SAFETY: Valid `CFRunLoopTimerRef` owned by caller.
-    unsafe {
-        CFRunLoopTimerInvalidate(timer);
-        CFRelease(timer.cast_const());
-    }
-}
-
-/// Suspends or resumes a `CFRunLoopTimerRef` so backgrounded macOS apps wake 0 times per second.
-///
-/// # Arguments
-///
-/// - `*mut c_void` - Retained `CFRunLoopTimerRef` handle (no-op when null).
-/// - `bool` - `true` to push next fire date to distant future; `false` to resume at native refresh cadence.
-pub(crate) fn macos_set_live_resize_timer_paused(timer: *mut c_void, paused: bool) {
-    if timer.is_null() {
-        return;
-    }
-    let next_fire: f64 = if paused {
-        1.0e15
-    } else {
-        let interval: f64 =
-            1.0 / f64::from(macos_display_refresh_rate_hz().max(FALLBACK_REFRESH_RATE_HZ));
-        // SAFETY: `CFAbsoluteTimeGetCurrent` is thread-safe and returns monotonic CF seconds.
-        unsafe { CFAbsoluteTimeGetCurrent() + interval }
-    };
-    // SAFETY: Valid `CFRunLoopTimerRef` owned by caller on the main run-loop thread.
-    unsafe {
-        CFRunLoopTimerSetNextFireDate(timer, next_fire);
-    }
-}
-
-/// Installs a hardware `CVDisplayLink`-driven `CFRunLoopSource` on `kCFRunLoopCommonModes` so animations and live window border resizing wake on display VSync.
-///
-/// # Arguments
-///
-/// - `unsafe extern "C" fn(*mut c_void)` - Main-thread perform callback invoked when `CVDisplayLink` signals VSync.
-/// - `*mut c_void` - Opaque user info pointer forwarded to `perform`.
-///
-/// # Returns
-///
-/// - `*mut c_void` - Retained `CFRunLoopSourceRef` handle to be released via `macos_remove_vsync_runloop_source`.
-pub(crate) fn macos_install_vsync_runloop_source(
-    perform: unsafe extern "C" fn(*mut c_void),
-    info: *mut c_void,
-) -> *mut c_void {
-    let mut ctx: CfRunLoopSourceContext = CfRunLoopSourceContext {
-        version: 0,
-        info,
-        retain: null(),
-        release: null(),
-        copy_description: null(),
-        equal: null(),
-        hash: null(),
-        schedule: null(),
-        cancel: null(),
-        perform: Some(perform),
-    };
-    // SAFETY: CoreFoundation run-loop source registration executes on the main AppKit thread.
-    unsafe {
-        let source: *mut c_void = CFRunLoopSourceCreate(null(), 0, &mut ctx);
-        if source.is_null() {
-            return null_mut();
-        }
-        let run_loop: *mut c_void = CFRunLoopGetCurrent();
-        if run_loop.is_null() {
-            CFRelease(source.cast_const());
-            return null_mut();
-        }
-        CFRunLoopAddSource(run_loop, source, kCFRunLoopCommonModes);
-        if let Ok(mut bridge) = MACOS_VSYNC_BRIDGE.lock() {
-            bridge.source_addr = source as usize;
-            bridge.run_loop_addr = run_loop as usize;
-            bridge.active = true;
-        }
-        source
-    }
-}
-
-/// Enables or disables `CVDisplayLink` signaling of the main-thread `CFRunLoopSource` so foreground idle incurs zero VSync wakeups.
-///
-/// # Arguments
-///
-/// - `bool` - `true` to signal on every VSync; `false` to stay silent while parked on OS events.
-pub(crate) fn macos_set_vsync_runloop_source_active(active: bool) {
-    if let Ok(mut bridge) = MACOS_VSYNC_BRIDGE.lock() {
-        bridge.active = active;
-    }
-}
-
-/// Unregisters, invalidates, and releases a `CFRunLoopSourceRef` created by `macos_install_vsync_runloop_source`.
-///
-/// # Arguments
-///
-/// - `*mut c_void` - Source handle (`null` is a no-op).
-pub(crate) fn macos_remove_vsync_runloop_source(source: *mut c_void) {
-    if source.is_null() {
-        return;
-    }
-    let mut run_loop_addr: usize = 0;
-    if let Ok(mut bridge) = MACOS_VSYNC_BRIDGE.lock()
-        && bridge.source_addr == (source as usize)
-    {
-        run_loop_addr = bridge.run_loop_addr;
-        bridge.source_addr = 0;
-        bridge.run_loop_addr = 0;
-        bridge.active = false;
-    }
-    // SAFETY: `MACOS_VSYNC_BRIDGE` no longer exposes `source` to `CVDisplayLink`, so removing and releasing is race-free.
-    unsafe {
-        if run_loop_addr != 0 {
-            CFRunLoopRemoveSource(run_loop_addr as *mut c_void, source, kCFRunLoopCommonModes);
-        }
-        CFRunLoopSourceInvalidate(source);
-        CFRelease(source.cast_const());
-    }
-}
-
 /// Queries the macOS main display backing scale factor via `NSScreen.mainScreen.backingScaleFactor`.
 ///
 /// # Returns
@@ -1725,18 +1808,53 @@ pub fn macos_system_theme() -> ThemeMode {
     }
 }
 
+/// Applies anti-stretch top-left gravity, display sync mode, and initial transaction state onto a `CAMetalLayer*`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Target `CAMetalLayer*` pointer.
+/// - `PresentMode` - Requested initial swapchain presentation mode.
+pub(crate) fn macos_configure_metal_layer_defaults(
+    metal_layer: *mut c_void,
+    present_mode: PresentMode,
+) {
+    if metal_layer.is_null() {
+        return;
+    }
+    objc_send_void_bool(
+        metal_layer,
+        objc_sel(OBJC_SEL_SET_DISPLAY_SYNC_ENABLED),
+        metal_preferred_display_sync_enabled_for_mode(present_mode),
+    );
+    let gravity_ns: *mut c_void = macos_ns_string(CA_GRAVITY_TOP_LEFT);
+    if !gravity_ns.is_null() {
+        let _: *mut c_void = objc_send_ptr1(
+            metal_layer,
+            objc_sel(OBJC_SEL_SET_CONTENTS_GRAVITY),
+            gravity_ns,
+        );
+    }
+    objc_send_void_bool(
+        metal_layer,
+        objc_sel(OBJC_SEL_SET_PRESENTS_WITH_TRANSACTION),
+        false,
+    );
+}
+
 /// Creates a native `NSWindow` with an attached `CAMetalLayer` directly via AppKit + QuartzCore FFI.
 ///
 /// # Arguments
 ///
 /// - `&WindowConfig` - Declarative window configuration.
+/// - `PresentMode` - Initial swapchain presentation pacing mode.
 ///
 /// # Returns
 ///
-/// - `Result<(usize, usize, usize), PlatformError>` - Tuple `(ns_window, ns_view, metal_layer)`.
+/// - `Result<(usize, usize, usize, usize), PlatformError>` - Tuple `(ns_window, ns_view, metal_layer, ns_delegate)`.
 pub(crate) fn macos_create_native_window(
     config: &WindowConfig,
-) -> Result<(usize, usize, usize), PlatformError> {
+    present_mode: PresentMode,
+) -> Result<(usize, usize, usize, usize), PlatformError> {
     let app_cls: *mut c_void = objc_class(OBJC_CLS_NS_APPLICATION);
     let app: *mut c_void = objc_send_ptr0(app_cls, objc_sel(OBJC_SEL_SHARED_APP));
     if !app.is_null() {
@@ -1856,13 +1974,24 @@ pub(crate) fn macos_create_native_window(
             objc_sel(OBJC_SEL_SET_MAX_DRAWABLE_COUNT),
             MACOS_METAL_MAX_DRAWABLE_COUNT,
         );
-        objc_send_void_bool(
-            metal_layer,
-            objc_sel(OBJC_SEL_SET_DISPLAY_SYNC_ENABLED),
-            metal_preferred_display_sync_enabled(),
-        );
+        macos_configure_metal_layer_defaults(metal_layer, present_mode);
         let _: *mut c_void = objc_send_ptr1(ns_view, objc_sel(OBJC_SEL_SET_LAYER), metal_layer);
         objc_send_void_bool(ns_view, objc_sel(OBJC_SEL_SET_WANTS_LAYER), true);
+        objc_send_void_isize(
+            ns_view,
+            objc_sel(OBJC_SEL_SET_LAYER_CONTENTS_PLACEMENT),
+            NS_VIEW_LAYER_CONTENTS_PLACEMENT_TOP_LEFT,
+        );
+        objc_send_void_isize(
+            ns_view,
+            objc_sel(OBJC_SEL_SET_LAYER_CONTENTS_REDRAW_POLICY),
+            NS_VIEW_LAYER_CONTENTS_REDRAW_DURING_VIEW_RESIZE,
+        );
+    }
+    let ns_delegate: *mut c_void = macos_create_window_delegate();
+    if !ns_delegate.is_null() {
+        let _: *mut c_void =
+            objc_send_ptr1(ns_window, objc_sel(OBJC_SEL_SET_DELEGATE), ns_delegate);
     }
     if !ns_view.is_null() {
         MACOS_PRIMARY_CONTENT_VIEW.store(ns_view, Ordering::Release);
@@ -1878,7 +2007,12 @@ pub(crate) fn macos_create_native_window(
         objc_send_void_bool(ns_window, objc_sel(OBJC_SEL_SET_ACCEPTS_MOUSE_MOVED), true);
         let _: *mut c_void = objc_send_ptr0(ns_window, objc_sel(OBJC_SEL_CENTER));
     }
-    Ok((ns_window as usize, ns_view as usize, metal_layer as usize))
+    Ok((
+        ns_window as usize,
+        ns_view as usize,
+        metal_layer as usize,
+        ns_delegate as usize,
+    ))
 }
 
 /// Allocates a CoreGraphics device RGB color space pointer suitable for caching across frames.

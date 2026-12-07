@@ -30,8 +30,6 @@ pub(crate) const DIFF_GUTTER_TINT_ALPHA: u8 = 50;
 pub(crate) const DIFF_WORD_TINT_ALPHA: u8 = 76;
 /// Subtle blank filler tint opacity for unmatched Side-by-Side diff rows.
 pub(crate) const DIFF_BLANK_TINT_ALPHA: u8 = 38;
-/// Maximum DP cell budget before falling back to linear prefix/suffix matching on massive inputs.
-pub(crate) const DIFF_MAX_DP_CELLS: usize = 160_000;
 /// File extension suffix for Rust source files.
 pub(crate) const DIFF_EXT_RS: &str = ".rs";
 /// File extension suffix for JSON source files.

@@ -54,21 +54,73 @@ pub(crate) fn compute_anisotropic_scales(
     let search_r: f32 = radius * 1.5;
     let search_r_sq: f32 = search_r * search_r;
     let strength: f32 = config.get_anisotropy_strength().clamp(0.0, 0.85);
-    let max_sample_check: usize = positions.len().min(512);
+    let count: usize = positions.len();
+    let inv_cell: f32 = 1.0 / search_r.max(1e-4);
+    let bucket_count: usize = (count * 2).next_power_of_two().clamp(64, 32_768);
+    let bucket_mask: usize = bucket_count - 1;
+    let mut cell_counts: Vec<usize> = vec![0; bucket_count];
+    let mut particle_coords: Vec<[i32; 3]> = Vec::with_capacity(count);
+    let mut particle_buckets: Vec<usize> = Vec::with_capacity(count);
+    for &pi in positions.iter() {
+        let cx: i32 = (pi.get_x() * inv_cell).floor() as i32;
+        let cy: i32 = (pi.get_y() * inv_cell).floor() as i32;
+        let cz: i32 = (pi.get_z() * inv_cell).floor() as i32;
+        let h: usize = ((cx.wrapping_mul(73856093)
+            ^ cy.wrapping_mul(19349663)
+            ^ cz.wrapping_mul(83492791)) as usize)
+            & bucket_mask;
+        particle_coords.push([cx, cy, cz]);
+        particle_buckets.push(h);
+        cell_counts[h] += 1;
+    }
+    let mut cell_offsets: Vec<usize> = vec![0; bucket_count + 1];
+    let mut running: usize = 0;
+    for b_idx in 0..bucket_count {
+        cell_offsets[b_idx] = running;
+        running += cell_counts[b_idx];
+        cell_counts[b_idx] = cell_offsets[b_idx];
+    }
+    cell_offsets[bucket_count] = running;
+    let mut cell_particles: Vec<usize> = vec![0; count];
+    for (p_idx, &bucket) in particle_buckets.iter().enumerate() {
+        let dst: usize = cell_counts[bucket];
+        cell_counts[bucket] = dst + 1;
+        cell_particles[dst] = p_idx;
+    }
     for (idx, &pi) in positions.iter().enumerate() {
+        let [bcx, bcy, bcz]: [i32; 3] = particle_coords[idx];
         let mut var_x: f32 = 0.0;
         let mut var_y: f32 = 0.0;
         let mut var_z: f32 = 0.0;
         let mut w_sum: f32 = 0.0;
-        for &pj in positions.iter().take(max_sample_check) {
-            let diff: Vec3 = pj.sub(pi);
-            let d_sq: f32 = diff.length_sq();
-            if d_sq > 1e-10 && d_sq < search_r_sq {
-                let w: f32 = 1.0 - (d_sq / search_r_sq);
-                var_x += w * diff.get_x() * diff.get_x();
-                var_y += w * diff.get_y() * diff.get_y();
-                var_z += w * diff.get_z() * diff.get_z();
-                w_sum += w;
+        for dz in -1_i32..=1_i32 {
+            let cz: i32 = bcz + dz;
+            for dy in -1_i32..=1_i32 {
+                let cy: i32 = bcy + dy;
+                for dx in -1_i32..=1_i32 {
+                    let cx: i32 = bcx + dx;
+                    let h: usize = ((cx.wrapping_mul(73856093)
+                        ^ cy.wrapping_mul(19349663)
+                        ^ cz.wrapping_mul(83492791)) as usize)
+                        & bucket_mask;
+                    let start_o: usize = cell_offsets[h];
+                    let end_o: usize = cell_offsets[h + 1];
+                    for &other_idx in &cell_particles[start_o..end_o] {
+                        let oc: [i32; 3] = particle_coords[other_idx];
+                        if oc[0] != cx || oc[1] != cy || oc[2] != cz {
+                            continue;
+                        }
+                        let diff: Vec3 = positions[other_idx].sub(pi);
+                        let d_sq: f32 = diff.length_sq();
+                        if d_sq > 1e-10 && d_sq < search_r_sq {
+                            let w: f32 = 1.0 - (d_sq / search_r_sq);
+                            var_x += w * diff.get_x() * diff.get_x();
+                            var_y += w * diff.get_y() * diff.get_y();
+                            var_z += w * diff.get_z() * diff.get_z();
+                            w_sum += w;
+                        }
+                    }
+                }
             }
         }
         if w_sum > 1e-5 {

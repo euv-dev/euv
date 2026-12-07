@@ -264,4 +264,68 @@ impl Rect {
             height_val,
         )
     }
+
+    /// Tests whether the closed line segment `(p0, p1)` intersects `self` expanded by `pad` using Liang-Barsky slab clipping.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Target rectangle.
+    /// - `Point` - Segment start point.
+    /// - `Point` - Segment end point.
+    /// - `f32` - Outward expansion padding in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the segment enters or crosses the expanded rectangle.
+    #[must_use]
+    pub fn intersects_segment(&self, p0: Point, p1: Point, pad: f32) -> bool {
+        let min_x: f32 = self.get_x() - pad;
+        let max_x: f32 = self.right() + pad;
+        let min_y: f32 = self.get_y() - pad;
+        let max_y: f32 = self.bottom() + pad;
+        let seg_min_x: f32 = p0.get_x().min(p1.get_x());
+        let seg_max_x: f32 = p0.get_x().max(p1.get_x());
+        let seg_min_y: f32 = p0.get_y().min(p1.get_y());
+        let seg_max_y: f32 = p0.get_y().max(p1.get_y());
+        let miss_x: bool = seg_max_x < min_x || seg_min_x > max_x;
+        let miss_y: bool = seg_max_y < min_y || seg_min_y > max_y;
+        if miss_x || miss_y {
+            return false;
+        }
+        let dx: f32 = p1.get_x() - p0.get_x();
+        let dy: f32 = p1.get_y() - p0.get_y();
+        let mut t0: f32 = 0.0;
+        let mut t1: f32 = 1.0;
+        let slabs: [(f32, f32); 4] = [
+            (-dx, p0.get_x() - min_x),
+            (dx, max_x - p0.get_x()),
+            (-dy, p0.get_y() - min_y),
+            (dy, max_y - p0.get_y()),
+        ];
+        for (p_val, q_val) in slabs.into_iter() {
+            if p_val.abs() < 1e-6 {
+                if q_val < 0.0 {
+                    return false;
+                }
+            } else {
+                let ratio: f32 = q_val / p_val;
+                if p_val < 0.0 {
+                    if ratio > t1 {
+                        return false;
+                    }
+                    if ratio > t0 {
+                        t0 = ratio;
+                    }
+                } else {
+                    if ratio < t0 {
+                        return false;
+                    }
+                    if ratio < t1 {
+                        t1 = ratio;
+                    }
+                }
+            }
+        }
+        t0 <= t1
+    }
 }

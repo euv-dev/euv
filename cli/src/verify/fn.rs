@@ -52,29 +52,7 @@ pub fn load_verify_baseline(path: &Path) -> io::Result<VerifyBaselineV1> {
 ///
 /// - `io::Result<(String, String)>` - Tuple `(host_port, base_path_prefix)`.
 fn parse_verify_http_url(base_url: &str) -> io::Result<(String, String)> {
-    let trimmed: &str = base_url.trim().trim_end_matches('/');
-    let Some(rest) = trimmed.strip_prefix(VERIFY_HTTP_PREFIX) else {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            format!("{VERIFY_ERR_INVALID_URL}: `{base_url}`"),
-        ));
-    };
-    let (authority, prefix): (&str, &str) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx..]),
-        None => (rest, ""),
-    };
-    if authority.is_empty() {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            format!("{VERIFY_ERR_INVALID_URL}: `{base_url}`"),
-        ));
-    }
-    let host_port: String = if authority.contains(':') {
-        authority.to_string()
-    } else {
-        format!("{authority}:80")
-    };
-    Ok((host_port, prefix.to_string()))
+    parse_http_url_authority(base_url, VERIFY_ERR_INVALID_URL)
 }
 
 /// Queries a live `DevAutomationBridge` at `live_url` via `GET /euv/verify-protocol?suite=...`.

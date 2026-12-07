@@ -196,6 +196,9 @@ pub struct NativeGpuDriver {
     /// Most recent GPU execution duration in nanoseconds (`GPUEndTime - GPUStartTime`).
     #[get(type(copy))]
     pub(crate) last_gpu_exec_ns: u64,
+    /// When `true`, synchronizes Metal drawable presentation with the active CoreAnimation resize transaction (`commit` + `waitUntilScheduled` + `drawable.present`).
+    #[get(type(copy))]
+    pub(crate) present_with_transaction: bool,
     /// Scratch buffer packing 64-byte `GpuPrimitiveInstance` records when legacy batches lack pre-packed primitives.
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     #[get(skip)]
@@ -365,6 +368,10 @@ pub(crate) struct MetalSelectors {
     pub(crate) status: usize,
     /// Cached `waitUntilCompleted` selector address.
     pub(crate) wait_until_completed: usize,
+    /// Cached `waitUntilScheduled` selector address.
+    pub(crate) wait_until_scheduled: usize,
+    /// Cached `present` selector address on `MTLDrawable`.
+    pub(crate) present: usize,
     /// Cached `GPUStartTime` selector address.
     pub(crate) gpu_start_time: usize,
     /// Cached `GPUEndTime` selector address.

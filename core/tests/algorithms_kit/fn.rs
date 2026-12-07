@@ -1272,3 +1272,159 @@ fn kinematics_camera_rig_3d_spring_arm_orbit_fps_spline_and_trauma_shake() {
     assert!(rig.get_desired_pitch() <= fps_cfg.get_max_pitch());
     let _: CameraRigState = rig.update(1.0 / 60.0, subject, &[]);
 }
+
+#[test]
+fn acm_radix_sort_counting_flush_orca_grid_navmesh_hash_fluid_mesh_physics_and_primitives() {
+    fn id_u64(v: &u64) -> u64 {
+        *v
+    }
+    let mut empty_v: Vec<u64> = Vec::new();
+    let mut scratch_v: Vec<u64> = Vec::new();
+    radix_sort_by_u64_key(&mut empty_v, &mut scratch_v, id_u64);
+    let mut small_v: Vec<u64> = vec![9, 3, 7, 1, 5];
+    radix_sort_by_u64_key(&mut small_v, &mut scratch_v, id_u64);
+    assert_eq!(small_v, vec![1, 3, 5, 7, 9]);
+    let mut sorted_v: Vec<u64> = (0_u64..80_u64).collect();
+    radix_sort_by_u64_key(&mut sorted_v, &mut scratch_v, id_u64);
+    assert_eq!(sorted_v[79], 79);
+    let mut odd_pass_v: Vec<u64> = (0_u64..128_u64)
+        .map(|i: u64| ((127 - i) << 8) | 0x2A)
+        .collect();
+    radix_sort_by_u64_key(&mut odd_pass_v, &mut scratch_v, id_u64);
+    for w in odd_pass_v.windows(2) {
+        assert!(w[0] <= w[1]);
+    }
+    let mut multi_byte_v: Vec<u64> = (0_u64..200_u64)
+        .map(|i: u64| {
+            (i.wrapping_mul(2_654_435_761) << 16) ^ (i.wrapping_mul(11_400_714_819_323_198_485))
+        })
+        .collect();
+    let mut expected_v: Vec<u64> = multi_byte_v.clone();
+    expected_v.sort_unstable();
+    radix_sort_by_u64_key(&mut multi_byte_v, &mut scratch_v, id_u64);
+    assert_eq!(multi_byte_v, expected_v);
+
+    reset_reactive_runtime();
+    let root_sig: Signal<i32> = Signal::new(1);
+    let m1: Memo<i32> = Memo::new(move || root_sig.get() + 1);
+    let m2: Memo<i32> = Memo::new(move || m1.get() + 1);
+    let m3: Memo<i32> = Memo::new(move || m2.get() + 1);
+    let depths_fired: Rc<RefCell<Vec<u32>>> = Rc::new(RefCell::new(Vec::new()));
+    let mut effects_keep: Vec<Effect> = Vec::new();
+    for idx in 0..32_u32 {
+        let log_ref: Rc<RefCell<Vec<u32>>> = Rc::clone(&depths_fired);
+        let tier: u32 = 3 - (idx % 4);
+        let eff: Effect = Effect::new(move || {
+            let _: i32 = match tier {
+                0 => root_sig.get(),
+                1 => m1.get(),
+                2 => m2.get(),
+                _ => m3.get(),
+            };
+            log_ref.borrow_mut().push(tier);
+        });
+        effects_keep.push(eff);
+    }
+    depths_fired.borrow_mut().clear();
+    root_sig.set(2);
+    let fired_tiers: Vec<u32> = depths_fired.borrow().clone();
+    assert_eq!(fired_tiers.len(), 32);
+    for w in fired_tiers.windows(2) {
+        assert!(w[0] <= w[1]);
+    }
+    drop(effects_keep);
+
+    let mut orca: OrcaCrowdSolver = OrcaCrowdSolver::new(OrcaCrowdConfig::new(8.0, 2.0, 4));
+    for i in 0..36_usize {
+        let angle: f32 = (i as f32) * (TAU / 36.0);
+        let px: f32 = angle.cos() * 6.0;
+        let py: f32 = angle.sin() * 6.0;
+        let mut ag: OrcaAgent2D = OrcaAgent2D::new(Vec2::new(px, py), 0.35, 2.0);
+        ag.set_preferred_velocity(Vec2::new(-px * 0.25, -py * 0.25));
+        let _: usize = orca.add_agent(ag);
+    }
+    for _ in 0..6 {
+        orca.step(0.05);
+    }
+    for ag in orca.get_agents().iter() {
+        assert!(ag.get_position().get_x().is_finite() && ag.get_position().get_y().is_finite());
+    }
+
+    let mut grid_polys: Vec<NavPolygon2D> = Vec::new();
+    for gy in 0..5_usize {
+        for gx in 0..5_usize {
+            let x0: f32 = (gx as f32) * 2.0;
+            let y0: f32 = (gy as f32) * 2.0;
+            grid_polys.push(NavPolygon2D::new(
+                vec![
+                    Vec2::new(x0, y0),
+                    Vec2::new(x0 + 2.0, y0),
+                    Vec2::new(x0 + 2.0, y0 + 2.0),
+                    Vec2::new(x0, y0 + 2.0),
+                ],
+                1.0,
+            ));
+        }
+    }
+    let mut nav: NavMesh2D = NavMesh2D::from_polygons(grid_polys);
+    let nav_path: Vec<Vec2> = nav
+        .find_path(Vec2::new(0.5, 0.5), Vec2::new(9.5, 9.5))
+        .expect("connected 5x5 navmesh path");
+    assert!(nav_path.len() >= 2);
+
+    let mut phys: PhysicsWorld3D = PhysicsWorld3D::default();
+    let _: usize = phys.add_body(RigidBody3D::static_box(
+        Vec3::new(0.0, -1.0, 0.0),
+        Vec3::new(100.0, 1.0, 100.0),
+    ));
+    for i in 0..24_usize {
+        let fx: f32 = ((i % 6) as f32) * 0.9;
+        let fz: f32 = ((i / 6) as f32) * 0.9;
+        let _: usize = phys.add_body(RigidBody3D::dynamic_box(
+            Vec3::new(fx, 0.45, fz),
+            Vec3::new(0.5, 0.5, 0.5),
+            1.0,
+        ));
+    }
+    let hits: usize = phys.step(1.0 / 60.0);
+    assert!(hits > 0);
+
+    let mut particles: Vec<Vec3> = Vec::with_capacity(600);
+    for i in 0..600_usize {
+        let fx: f32 = (i as f32) * 0.04;
+        let fy: f32 = ((i % 4) as f32) * 0.005;
+        particles.push(Vec3::new(fx, fy, 0.0));
+    }
+    let mut mesher_cfg: LiquidMesherConfig = LiquidMesherConfig::default();
+    mesher_cfg.set_anisotropic(true);
+    mesher_cfg.set_anisotropy_strength(0.6);
+    let mut mesher: LiquidSurfaceMesher = LiquidSurfaceMesher::from_config(mesher_cfg);
+    let mesh_out: Mesh3D =
+        mesher.extract_mesh_from_positions(&particles, "aniso", PbrMaterial::default());
+    assert!(!mesh_out.get_vertices().is_empty());
+
+    let white_c: Color = Color::rgb(255, 255, 255);
+    let black_c: Color = Color::rgb(0, 0, 0);
+    let dark_c: Color = Color::rgb(8, 8, 8);
+    assert!((white_c.wcag_contrast_ratio(black_c) - 21.0).abs() < 0.05);
+    assert!(dark_c.relative_luminance() < 0.01);
+    let r_box: Rect = Rect::new(10.0, 10.0, 20.0, 20.0);
+    assert!(r_box.intersects_segment(Point::new(0.0, 20.0), Point::new(40.0, 20.0), 0.0));
+    assert!(r_box.intersects_segment(Point::new(20.0, 0.0), Point::new(20.0, 40.0), 0.0));
+    assert!(r_box.intersects_segment(Point::new(0.0, 0.0), Point::new(35.0, 35.0), 0.0));
+    assert!(!r_box.intersects_segment(Point::new(0.0, 0.0), Point::new(5.0, 30.0), 0.0));
+    assert!(!r_box.intersects_segment(Point::new(0.0, 5.0), Point::new(40.0, 5.0), 0.0));
+    assert!(r_box.intersects_segment(Point::new(15.0, 15.0), Point::new(15.0, 15.0), 0.0));
+
+    let src_rgba: Vec<u8> = vec![
+        200, 100, 50, 255, 10, 20, 30, 0, 0, 128, 255, 200, 255, 255, 255, 255,
+    ];
+    let same_px: Vec<u8> = resize_rgba_lanczos3(&src_rgba, 2, 2, 2, 2);
+    assert_eq!(same_px, src_rgba);
+    let up_px: Vec<u8> = resize_rgba_lanczos3(&src_rgba, 2, 2, 4, 3);
+    assert_eq!(up_px.len(), 4 * 3 * 4);
+    let down_px: Vec<u8> = resize_rgba_lanczos3(&up_px, 4, 3, 2, 2);
+    assert_eq!(down_px.len(), 2 * 2 * 4);
+    let empty_px: Vec<u8> = resize_rgba_lanczos3(&[], 2, 2, 2, 2);
+    assert_eq!(empty_px.len(), 16);
+}

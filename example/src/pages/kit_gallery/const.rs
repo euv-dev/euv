@@ -168,12 +168,11 @@ pub(crate) const KIT_TOUR_2_DESC: &str =
 /// Tour step 2 target badge.
 pub(crate) const KIT_TOUR_2_TARGET: &str = "Data & Kanban";
 /// Tour step 3 title.
-pub(crate) const KIT_TOUR_3_TITLE: &str = "3. Declarative Scene Studios";
+pub(crate) const KIT_TOUR_3_TITLE: &str = "3. Real-Time 3D & Fluid Engines";
 /// Tour step 3 description.
-pub(crate) const KIT_TOUR_3_DESC: &str =
-    "Jump to /engine-sandbox to test live ray tracing, fluid simulation, and 3D modeling.";
+pub(crate) const KIT_TOUR_3_DESC: &str = "Jump to /game3d, /blender, or /water to test live 3D PBR, streaming assets, and fluid physics.";
 /// Tour step 3 target badge.
-pub(crate) const KIT_TOUR_3_TARGET: &str = "Engine Sandbox";
+pub(crate) const KIT_TOUR_3_TARGET: &str = "3D & Blender";
 /// Cascader key for Americas region.
 pub(crate) const KIT_CASC_AMERICAS: &str = "americas";
 /// Cascader key for US West cluster.

@@ -83,6 +83,7 @@ impl NativeGpuDriver {
             staging_reallocations: 0,
             last_presented_time_ns: 0,
             last_gpu_exec_ns: 0,
+            present_with_transaction: false,
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             scratch_primitives: Vec::new(),
             #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -160,6 +161,23 @@ impl NativeGpuDriver {
         let layer_handle: usize = self.get_surface_layer_handle();
         if layer_handle != 0 {
             configure_native_metal_display_sync(layer_handle, enabled);
+        }
+    }
+
+    /// Toggles synchronous CoreAnimation transaction presentation on macOS (`CAMetalLayer.presentsWithTransaction`) for tear-free, zero-stretch live window resizing.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` during interactive OS live resize; `false` to restore uncapped asynchronous presentation.
+    pub fn set_present_with_transaction(&mut self, enabled: bool) {
+        let layer_handle: usize = self.get_surface_layer_handle();
+        let Self {
+            present_with_transaction,
+            ..
+        } = self;
+        *present_with_transaction = enabled;
+        if layer_handle != 0 {
+            configure_native_metal_presents_with_transaction(layer_handle, enabled);
         }
     }
 

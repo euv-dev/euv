@@ -626,7 +626,7 @@ fn runner_idle_has_pending_work_and_passive_hover_zero_dirty_paint() {
     let mut win_cfg: WindowConfig = WindowConfig::default();
     win_cfg.set_width(400);
     win_cfg.set_height(300);
-    win_cfg.set_render(RenderConfig::software_reference());
+    win_cfg.set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
     let mut app: App = App::headless(app_cfg).expect("headless app");
@@ -716,7 +716,7 @@ fn clipped_scroll_fast_path_ignores_non_intersecting_and_hidden_portals() {
     let mut win_cfg: WindowConfig = WindowConfig::default();
     win_cfg.set_width(400);
     win_cfg.set_height(400);
-    win_cfg.set_render(RenderConfig::software_reference());
+    win_cfg.set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
     let mut app: App = App::headless(app_cfg).expect("scroll app");

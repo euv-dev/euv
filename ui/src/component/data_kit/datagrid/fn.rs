@@ -1,35 +1,47 @@
 use super::*;
 
-/// Compares two data grid cell strings using numeric parsing when `numeric` is `true` or ASCII case-insensitive lexical ordering otherwise.
+/// Extracts a precomputed `(numeric_opt, lower_text)` Schwartzian sort key for one `EuvDataGrid` cell in `O(len)` time.
 ///
 /// # Arguments
 ///
-/// - `&str` - Left cell string.
-/// - `&str` - Right cell string.
-/// - `bool` - Whether to attempt numeric `f64` comparison first.
+/// - `&str` - Raw cell text.
+/// - `bool` - Whether numeric `f64` extraction is enabled for this column.
+///
+/// # Returns
+///
+/// - `GridCellSortKey` - Pre-parsed finite numeric value (when requested and valid) paired with lowercased lexical key.
+#[must_use]
+pub(crate) fn precompute_grid_cell_key(raw: &str, numeric: bool) -> GridCellSortKey {
+    let num_opt: Option<f64> = if numeric {
+        let cleaned: String = raw
+            .chars()
+            .filter(|ch: &char| ch.is_ascii_digit() || *ch == '.' || *ch == '-')
+            .collect();
+        cleaned.parse::<f64>().ok().filter(|v: &f64| v.is_finite())
+    } else {
+        None
+    };
+    (num_opt, raw.to_lowercase())
+}
+
+/// Compares two precomputed `EuvDataGrid` sort keys in zero-allocation `O(1)` numeric / lexical order.
+///
+/// # Arguments
+///
+/// - `&GridCellSortKey` - Left precomputed cell key.
+/// - `&GridCellSortKey` - Right precomputed cell key.
 ///
 /// # Returns
 ///
 /// - `Ordering` - Deterministic total ordering result.
-pub(crate) fn compare_grid_cells(lhs: &str, rhs: &str, numeric: bool) -> Ordering {
-    if numeric {
-        let lhs_clean: String = lhs
-            .chars()
-            .filter(|ch: &char| ch.is_ascii_digit() || *ch == '.' || *ch == '-')
-            .collect();
-        let rhs_clean: String = rhs
-            .chars()
-            .filter(|ch: &char| ch.is_ascii_digit() || *ch == '.' || *ch == '-')
-            .collect();
-        if let (Ok(num_a), Ok(num_b)) = (lhs_clean.parse::<f64>(), rhs_clean.parse::<f64>())
-            && let Some(ord) = num_a.partial_cmp(&num_b)
-        {
-            return ord;
-        }
+#[must_use]
+pub(crate) fn compare_grid_cell_keys(lhs: &GridCellSortKey, rhs: &GridCellSortKey) -> Ordering {
+    if let (Some(num_a), Some(num_b)) = (lhs.0, rhs.0)
+        && let Some(ord) = num_a.partial_cmp(&num_b)
+    {
+        return ord;
     }
-    let lhs_low: String = lhs.to_lowercase();
-    let rhs_low: String = rhs.to_lowercase();
-    lhs_low.cmp(&rhs_low)
+    lhs.1.cmp(&rhs.1)
 }
 
 /// Returns whether a column at `col` is currently visible given the active `hidden_keys` list.

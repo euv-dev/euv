@@ -60,7 +60,7 @@ fn build_kit_kanban_columns() -> Vec<EuvKanbanColumn> {
             .wip_limit(Some(5))
             .card(
                 EuvKanbanCard::new("k-3".to_string(), "34-Theme WCAG Audit".to_string())
-                    .description("Zero overlap and >= 4.5:1 contrast on 27 routes.")
+                    .description("Zero overlap and >= 4.5:1 contrast on 26 routes.")
                     .priority(EuvKanbanPriority::Urgent)
                     .assignee("EV")
                     .tags(vec!["UI".to_string(), "QA".to_string()]),

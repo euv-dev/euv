@@ -178,6 +178,11 @@ pub struct VsmCascade {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) active_depth: Vec<f32>,
+    /// Reusable per-mesh projected light-space vertex scratch eliminating redundant per-triangle transforms.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) projected_scratch: Vec<(f32, f32, f32)>,
 }
 
 /// 4-Cascade Practical Split Cascaded Shadow Map with texel-snapped static page caching, real-mesh rasterization, and rotated 16-tap Vogel-disk PCF.

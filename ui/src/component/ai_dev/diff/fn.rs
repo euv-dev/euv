@@ -58,7 +58,276 @@ fn coalesce_word_spans(spans: Vec<DiffWordSpan>) -> Vec<DiffWordSpan> {
     merged
 }
 
-/// Computes inline word-level diff spans between a paired removed line and added line using LCS.
+/// Finds the middle snake `(x0, y0, x1, y1)` of an optimal edit script between `lhs` and `rhs` using Myers bidirectional `O((N + M) D)` search in `O(N + M)` space.
+///
+/// # Arguments
+///
+/// - `&[Item]` - Left sequence slice.
+/// - `&[Item]` - Right sequence slice.
+/// - `&mut Vec<isize>` - Reusable forward frontier buffer `vf`.
+/// - `&mut Vec<isize>` - Reusable reverse frontier buffer `vb`.
+///
+/// # Returns
+///
+/// - `(usize, usize, usize, usize)` - Optimal middle snake `(x_start, y_start, x_end, y_end)` in local coordinates.
+#[must_use]
+fn myers_find_middle_snake<Item>(
+    lhs: &[Item],
+    rhs: &[Item],
+    vf: &mut Vec<isize>,
+    vb: &mut Vec<isize>,
+) -> (usize, usize, usize, usize)
+where
+    Item: Eq,
+{
+    let n_len: usize = lhs.len();
+    let m_len: usize = rhs.len();
+    let n_i: isize = n_len as isize;
+    let m_i: isize = m_len as isize;
+    let delta: isize = n_i - m_i;
+    let odd: bool = (delta & 1) != 0;
+    let max_d: isize = (n_i + m_i + 1) / 2;
+    let off: isize = max_d + 1;
+    let buf_len: usize = (2 * max_d + 3) as usize;
+    vf.clear();
+    vf.resize(buf_len, 0);
+    vb.clear();
+    vb.resize(buf_len, 0);
+    let mut d: isize = 0;
+    while d <= max_d {
+        let mut k: isize = -d;
+        while k <= d {
+            let x_init: isize =
+                if k == -d || (k != d && vf[(off + k - 1) as usize] < vf[(off + k + 1) as usize]) {
+                    vf[(off + k + 1) as usize]
+                } else {
+                    vf[(off + k - 1) as usize] + 1
+                };
+            let y_init: isize = x_init - k;
+            let mut x: isize = x_init;
+            let mut y: isize = y_init;
+            while x < n_i && y < m_i && lhs[x as usize] == rhs[y as usize] {
+                x += 1;
+                y += 1;
+            }
+            vf[(off + k) as usize] = x;
+            if odd && k >= delta - (d - 1) && k <= delta + (d - 1) {
+                let rk: isize = delta - k;
+                if x + vb[(off + rk) as usize] >= n_i {
+                    return (
+                        x_init.clamp(0, n_i) as usize,
+                        y_init.clamp(0, m_i) as usize,
+                        x.clamp(0, n_i) as usize,
+                        y.clamp(0, m_i) as usize,
+                    );
+                }
+            }
+            k += 2;
+        }
+        let mut c: isize = -d;
+        while c <= d {
+            let u_init: isize =
+                if c == -d || (c != d && vb[(off + c - 1) as usize] < vb[(off + c + 1) as usize]) {
+                    vb[(off + c + 1) as usize]
+                } else {
+                    vb[(off + c - 1) as usize] + 1
+                };
+            let v_init: isize = u_init - c;
+            let mut u: isize = u_init;
+            let mut v: isize = v_init;
+            while u < n_i && v < m_i && lhs[(n_i - 1 - u) as usize] == rhs[(m_i - 1 - v) as usize] {
+                u += 1;
+                v += 1;
+            }
+            vb[(off + c) as usize] = u;
+            if !odd && c >= delta - d && c <= delta + d {
+                let fk: isize = delta - c;
+                if vf[(off + fk) as usize] + u >= n_i {
+                    return (
+                        (n_i - u).clamp(0, n_i) as usize,
+                        (m_i - v).clamp(0, m_i) as usize,
+                        (n_i - u_init).clamp(0, n_i) as usize,
+                        (m_i - v_init).clamp(0, m_i) as usize,
+                    );
+                }
+            }
+            c += 2;
+        }
+        d += 1;
+    }
+    (n_len, m_len, n_len, m_len)
+}
+
+/// Recursively collects exact LCS matching index pairs `(a_idx, b_idx)` using linear-space Myers divide-and-conquer.
+///
+/// # Arguments
+///
+/// - `&[Item]` - Full left sequence.
+/// - `&[Item]` - Full right sequence.
+/// - `(usize, usize, usize, usize)` - Active half-open sub-range `(a_start, a_end, b_start, b_end)`.
+/// - `&mut Vec<isize>` - Reusable forward frontier buffer.
+/// - `&mut Vec<isize>` - Reusable reverse frontier buffer.
+/// - `&mut Vec<(usize, usize)>` - Output matched index pairs in strictly increasing order.
+fn myers_collect_matches<Item>(
+    lhs: &[Item],
+    rhs: &[Item],
+    bounds: (usize, usize, usize, usize),
+    vf: &mut Vec<isize>,
+    vb: &mut Vec<isize>,
+    out: &mut Vec<(usize, usize)>,
+) where
+    Item: Eq,
+{
+    let (mut a0, mut a1, mut b0, mut b1): (usize, usize, usize, usize) = bounds;
+    while a0 < a1 && b0 < b1 && lhs[a0] == rhs[b0] {
+        out.push((a0, b0));
+        a0 += 1;
+        b0 += 1;
+    }
+    let mut suffix_count: usize = 0;
+    while a1 > a0 && b1 > b0 && lhs[a1 - 1] == rhs[b1 - 1] {
+        a1 -= 1;
+        b1 -= 1;
+        suffix_count += 1;
+    }
+    if a0 < a1 && b0 < b1 {
+        let (sx0, sy0, sx1, sy1): (usize, usize, usize, usize) =
+            myers_find_middle_snake(&lhs[a0..a1], &rhs[b0..b1], vf, vb);
+        let mid_a0: usize = a0 + sx0;
+        let mid_b0: usize = b0 + sy0;
+        let mid_a1: usize = a0 + sx1;
+        let mid_b1: usize = b0 + sy1;
+        myers_collect_matches(lhs, rhs, (a0, mid_a0, b0, mid_b0), vf, vb, out);
+        let mut diag_a: usize = mid_a0;
+        let mut diag_b: usize = mid_b0;
+        while diag_a < mid_a1 && diag_b < mid_b1 {
+            out.push((diag_a, diag_b));
+            diag_a += 1;
+            diag_b += 1;
+        }
+        myers_collect_matches(lhs, rhs, (mid_a1, a1, mid_b1, b1), vf, vb, out);
+    }
+    for s_idx in 0..suffix_count {
+        out.push((a1 + s_idx, b1 + s_idx));
+    }
+}
+
+/// Computes `O(U log U)` Patience LIS anchors on unique common items and delegates residual gaps to linear-space Myers diff.
+///
+/// # Arguments
+///
+/// - `&[Item]` - Left sequence slice.
+/// - `&[Item]` - Right sequence slice.
+///
+/// # Returns
+///
+/// - `Vec<(usize, usize)>` - Strictly increasing matched index pairs `(a_idx, b_idx)`.
+#[must_use]
+fn patience_myers_matches<Item>(lhs: &[Item], rhs: &[Item]) -> Vec<(usize, usize)>
+where
+    Item: Eq + Hash,
+{
+    let mut out: Vec<(usize, usize)> = Vec::with_capacity(lhs.len().min(rhs.len()));
+    let mut a0: usize = 0;
+    let mut b0: usize = 0;
+    let mut a1: usize = lhs.len();
+    let mut b1: usize = rhs.len();
+    while a0 < a1 && b0 < b1 && lhs[a0] == rhs[b0] {
+        out.push((a0, b0));
+        a0 += 1;
+        b0 += 1;
+    }
+    let mut suffix_len: usize = 0;
+    while a1 > a0 && b1 > b0 && lhs[a1 - 1] == rhs[b1 - 1] {
+        a1 -= 1;
+        b1 -= 1;
+        suffix_len += 1;
+    }
+    if a0 < a1 && b0 < b1 {
+        let mut a_counts: HashMap<&Item, (usize, usize)> = HashMap::with_capacity(a1 - a0);
+        for (offset, item) in lhs[a0..a1].iter().enumerate() {
+            let entry: &mut (usize, usize) = a_counts.entry(item).or_insert((0, a0 + offset));
+            entry.0 += 1;
+        }
+        let mut b_counts: HashMap<&Item, (usize, usize)> = HashMap::with_capacity(b1 - b0);
+        for (offset, item) in rhs[b0..b1].iter().enumerate() {
+            let entry: &mut (usize, usize) = b_counts.entry(item).or_insert((0, b0 + offset));
+            entry.0 += 1;
+        }
+        let mut unique_pairs: Vec<(usize, usize)> = Vec::new();
+        for (offset, item) in lhs[a0..a1].iter().enumerate() {
+            if let (Some(&(ac, _)), Some(&(bc, bi))) = (a_counts.get(item), b_counts.get(item))
+                && ac == 1
+                && bc == 1
+            {
+                unique_pairs.push((a0 + offset, bi));
+            }
+        }
+        let mut vf: Vec<isize> = Vec::new();
+        let mut vb: Vec<isize> = Vec::new();
+        if !unique_pairs.is_empty() {
+            let u_len: usize = unique_pairs.len();
+            let mut tails: Vec<usize> = Vec::with_capacity(u_len);
+            let mut prev_link: Vec<usize> = vec![usize::MAX; u_len];
+            for (p_idx, &(_, bi)) in unique_pairs.iter().enumerate() {
+                let pos: usize =
+                    tails.partition_point(|&tail_i: &usize| unique_pairs[tail_i].1 < bi);
+                if pos > 0 {
+                    prev_link[p_idx] = tails[pos - 1];
+                }
+                if pos == tails.len() {
+                    tails.push(p_idx);
+                } else {
+                    tails[pos] = p_idx;
+                }
+            }
+            let mut anchors: Vec<(usize, usize)> = Vec::with_capacity(tails.len());
+            if let Some(&last_i) = tails.last() {
+                let mut cur_i: usize = last_i;
+                loop {
+                    anchors.push(unique_pairs[cur_i]);
+                    let prev_i: usize = prev_link[cur_i];
+                    if prev_i == usize::MAX {
+                        break;
+                    }
+                    cur_i = prev_i;
+                }
+                anchors.reverse();
+            }
+            let mut prev_a: usize = a0;
+            let mut prev_b: usize = b0;
+            for (anc_a, anc_b) in anchors.into_iter() {
+                myers_collect_matches(
+                    lhs,
+                    rhs,
+                    (prev_a, anc_a, prev_b, anc_b),
+                    &mut vf,
+                    &mut vb,
+                    &mut out,
+                );
+                out.push((anc_a, anc_b));
+                prev_a = anc_a + 1;
+                prev_b = anc_b + 1;
+            }
+            myers_collect_matches(
+                lhs,
+                rhs,
+                (prev_a, a1, prev_b, b1),
+                &mut vf,
+                &mut vb,
+                &mut out,
+            );
+        } else {
+            myers_collect_matches(lhs, rhs, (a0, a1, b0, b1), &mut vf, &mut vb, &mut out);
+        }
+    }
+    for s_idx in 0..suffix_len {
+        out.push((a1 + s_idx, b1 + s_idx));
+    }
+    out
+}
+
+/// Computes inline word-level diff spans between a paired removed line and added line using Patience LIS + linear-space Myers diff.
 ///
 /// # Arguments
 ///
@@ -77,48 +346,24 @@ pub fn compute_word_diff(old_line: &str, new_line: &str) -> (Vec<DiffWordSpan>, 
     if old_len == 0 && new_len == 0 {
         return (Vec::new(), Vec::new());
     }
-    if old_len.saturating_mul(new_len) > DIFF_MAX_DP_CELLS {
-        return (
-            vec![DiffWordSpan::new(old_line.to_string(), true)],
-            vec![DiffWordSpan::new(new_line.to_string(), true)],
-        );
-    }
-    let cols: usize = new_len + 1;
-    let mut lcs_table: Vec<usize> = vec![0; (old_len + 1) * cols];
-    let mut row_index: usize = old_len;
-    while row_index > 0 {
-        row_index -= 1;
-        let mut col_index: usize = new_len;
-        while col_index > 0 {
-            col_index -= 1;
-            let cur_idx: usize = row_index * cols + col_index;
-            if old_toks[row_index] == new_toks[col_index] {
-                lcs_table[cur_idx] = lcs_table[(row_index + 1) * cols + (col_index + 1)] + 1;
-            } else {
-                lcs_table[cur_idx] = lcs_table[(row_index + 1) * cols + col_index]
-                    .max(lcs_table[row_index * cols + (col_index + 1)]);
-            }
-        }
-    }
-    let mut old_spans: Vec<DiffWordSpan> = Vec::new();
-    let mut new_spans: Vec<DiffWordSpan> = Vec::new();
+    let matches: Vec<(usize, usize)> = patience_myers_matches(&old_toks, &new_toks);
+    let mut old_spans: Vec<DiffWordSpan> = Vec::with_capacity(old_len);
+    let mut new_spans: Vec<DiffWordSpan> = Vec::with_capacity(new_len);
     let mut old_index: usize = 0;
     let mut new_index: usize = 0;
-    while old_index < old_len && new_index < new_len {
-        if old_toks[old_index] == new_toks[new_index] {
-            old_spans.push(DiffWordSpan::new(old_toks[old_index].clone(), false));
-            new_spans.push(DiffWordSpan::new(new_toks[new_index].clone(), false));
-            old_index += 1;
-            new_index += 1;
-        } else if lcs_table[(old_index + 1) * cols + new_index]
-            >= lcs_table[old_index * cols + (new_index + 1)]
-        {
+    for (ma, mb) in matches.into_iter() {
+        while old_index < ma {
             old_spans.push(DiffWordSpan::new(old_toks[old_index].clone(), true));
             old_index += 1;
-        } else {
+        }
+        while new_index < mb {
             new_spans.push(DiffWordSpan::new(new_toks[new_index].clone(), true));
             new_index += 1;
         }
+        old_spans.push(DiffWordSpan::new(old_toks[ma].clone(), false));
+        new_spans.push(DiffWordSpan::new(new_toks[mb].clone(), false));
+        old_index = ma + 1;
+        new_index = mb + 1;
     }
     while old_index < old_len {
         old_spans.push(DiffWordSpan::new(old_toks[old_index].clone(), true));
@@ -134,7 +379,7 @@ pub fn compute_word_diff(old_line: &str, new_line: &str) -> (Vec<DiffWordSpan>, 
     )
 }
 
-/// Computes a minimal LCS line diff between `old_text` and `new_text` with paired inline word-level diff highlights.
+/// Computes a minimal line diff between `old_text` and `new_text` using Patience LIS anchors + linear-space Myers divide-and-conquer with paired inline word highlights.
 ///
 /// # Arguments
 ///
@@ -156,149 +401,65 @@ pub fn compute_line_diff(old_text: &str, new_text: &str) -> Vec<DiffLine> {
     } else {
         new_text.lines().collect()
     };
-    let mut prefix: usize = 0;
-    while prefix < old_lines.len()
-        && prefix < new_lines.len()
-        && old_lines[prefix] == new_lines[prefix]
-    {
-        prefix += 1;
-    }
-    let mut old_end: usize = old_lines.len();
-    let mut new_end: usize = new_lines.len();
-    while old_end > prefix && new_end > prefix && old_lines[old_end - 1] == new_lines[new_end - 1] {
-        old_end -= 1;
-        new_end -= 1;
-    }
+    let matches: Vec<(usize, usize)> = patience_myers_matches(&old_lines, &new_lines);
     let mut out: Vec<DiffLine> = Vec::with_capacity(old_lines.len().max(new_lines.len()));
-    let mut prefix_index: usize = 0;
-    while prefix_index < prefix {
-        let text: String = old_lines[prefix_index].to_string();
-        out.push(DiffLine::new(
-            DiffLineKind::Context,
-            Some(prefix_index + 1),
-            Some(prefix_index + 1),
-            text.clone(),
-            vec![DiffWordSpan::new(text, false)],
-        ));
-        prefix_index += 1;
-    }
-    let mid_old: &[&str] = &old_lines[prefix..old_end];
-    let mid_new: &[&str] = &new_lines[prefix..new_end];
-    let mid_old_len: usize = mid_old.len();
-    let mid_new_len: usize = mid_new.len();
-    if mid_old_len.saturating_mul(mid_new_len) <= DIFF_MAX_DP_CELLS {
-        let cols: usize = mid_new_len + 1;
-        let mut lcs_table: Vec<usize> = vec![0; (mid_old_len + 1) * cols];
-        let mut row_index: usize = mid_old_len;
-        while row_index > 0 {
-            row_index -= 1;
-            let mut col_index: usize = mid_new_len;
-            while col_index > 0 {
-                col_index -= 1;
-                let cell: usize = row_index * cols + col_index;
-                if mid_old[row_index] == mid_new[col_index] {
-                    lcs_table[cell] = lcs_table[(row_index + 1) * cols + (col_index + 1)] + 1;
-                } else {
-                    lcs_table[cell] = lcs_table[(row_index + 1) * cols + col_index]
-                        .max(lcs_table[row_index * cols + (col_index + 1)]);
-                }
-            }
-        }
-        let mut old_index: usize = 0;
-        let mut new_index: usize = 0;
-        while old_index < mid_old_len && new_index < mid_new_len {
-            if mid_old[old_index] == mid_new[new_index] {
-                let text: String = mid_old[old_index].to_string();
-                out.push(DiffLine::new(
-                    DiffLineKind::Context,
-                    Some(prefix + old_index + 1),
-                    Some(prefix + new_index + 1),
-                    text.clone(),
-                    vec![DiffWordSpan::new(text, false)],
-                ));
-                old_index += 1;
-                new_index += 1;
-            } else if lcs_table[(old_index + 1) * cols + new_index]
-                >= lcs_table[old_index * cols + (new_index + 1)]
-            {
-                let text: String = mid_old[old_index].to_string();
-                out.push(DiffLine::new(
-                    DiffLineKind::Removed,
-                    Some(prefix + old_index + 1),
-                    None,
-                    text.clone(),
-                    vec![DiffWordSpan::new(text, false)],
-                ));
-                old_index += 1;
-            } else {
-                let text: String = mid_new[new_index].to_string();
-                out.push(DiffLine::new(
-                    DiffLineKind::Added,
-                    None,
-                    Some(prefix + new_index + 1),
-                    text.clone(),
-                    vec![DiffWordSpan::new(text, false)],
-                ));
-                new_index += 1;
-            }
-        }
-        while old_index < mid_old_len {
-            let text: String = mid_old[old_index].to_string();
+    let mut old_index: usize = 0;
+    let mut new_index: usize = 0;
+    for (ma, mb) in matches.into_iter() {
+        while old_index < ma {
+            let text: String = old_lines[old_index].to_string();
             out.push(DiffLine::new(
                 DiffLineKind::Removed,
-                Some(prefix + old_index + 1),
+                Some(old_index + 1),
                 None,
                 text.clone(),
                 vec![DiffWordSpan::new(text, false)],
             ));
             old_index += 1;
         }
-        while new_index < mid_new_len {
-            let text: String = mid_new[new_index].to_string();
+        while new_index < mb {
+            let text: String = new_lines[new_index].to_string();
             out.push(DiffLine::new(
                 DiffLineKind::Added,
                 None,
-                Some(prefix + new_index + 1),
+                Some(new_index + 1),
                 text.clone(),
                 vec![DiffWordSpan::new(text, false)],
             ));
             new_index += 1;
         }
-    } else {
-        for (old_index, line_str) in mid_old.iter().enumerate() {
-            let text: String = (*line_str).to_string();
-            out.push(DiffLine::new(
-                DiffLineKind::Removed,
-                Some(prefix + old_index + 1),
-                None,
-                text.clone(),
-                vec![DiffWordSpan::new(text, false)],
-            ));
-        }
-        for (new_index, line_str) in mid_new.iter().enumerate() {
-            let text: String = (*line_str).to_string();
-            out.push(DiffLine::new(
-                DiffLineKind::Added,
-                None,
-                Some(prefix + new_index + 1),
-                text.clone(),
-                vec![DiffWordSpan::new(text, false)],
-            ));
-        }
-    }
-    let mut suffix_old: usize = old_end;
-    let mut suffix_new: usize = new_end;
-    while suffix_old < old_lines.len() && suffix_new < new_lines.len() {
-        let text: String = old_lines[suffix_old].to_string();
+        let text: String = old_lines[ma].to_string();
         out.push(DiffLine::new(
             DiffLineKind::Context,
-            Some(suffix_old + 1),
-            Some(suffix_new + 1),
+            Some(ma + 1),
+            Some(mb + 1),
             text.clone(),
             vec![DiffWordSpan::new(text, false)],
         ));
-        suffix_old += 1;
-        suffix_new += 1;
+        old_index = ma + 1;
+        new_index = mb + 1;
+    }
+    while old_index < old_lines.len() {
+        let text: String = old_lines[old_index].to_string();
+        out.push(DiffLine::new(
+            DiffLineKind::Removed,
+            Some(old_index + 1),
+            None,
+            text.clone(),
+            vec![DiffWordSpan::new(text, false)],
+        ));
+        old_index += 1;
+    }
+    while new_index < new_lines.len() {
+        let text: String = new_lines[new_index].to_string();
+        out.push(DiffLine::new(
+            DiffLineKind::Added,
+            None,
+            Some(new_index + 1),
+            text.clone(),
+            vec![DiffWordSpan::new(text, false)],
+        ));
+        new_index += 1;
     }
     attach_paired_word_diffs(&mut out);
     out
@@ -384,17 +545,20 @@ pub fn group_diff_hunks(lines: &[DiffLine], context_lines: usize) -> Vec<DiffHun
     } else {
         context_lines
     };
-    let mut keep: Vec<bool> = vec![false; lines.len()];
+    let mut diff_marks: Vec<isize> = vec![0; lines.len() + 1];
     for (idx, line) in lines.iter().enumerate() {
         if line.get_kind() != DiffLineKind::Context {
             let keep_start: usize = idx.saturating_sub(ctx);
             let keep_end: usize = (idx + ctx + 1).min(lines.len());
-            let mut keep_index: usize = keep_start;
-            while keep_index < keep_end {
-                keep[keep_index] = true;
-                keep_index += 1;
-            }
+            diff_marks[keep_start] += 1;
+            diff_marks[keep_end] -= 1;
         }
+    }
+    let mut keep: Vec<bool> = Vec::with_capacity(lines.len());
+    let mut running: isize = 0;
+    for &delta in diff_marks.iter().take(lines.len()) {
+        running += delta;
+        keep.push(running > 0);
     }
     let mut hunks: Vec<DiffHunk> = Vec::new();
     let mut cursor: usize = 0;

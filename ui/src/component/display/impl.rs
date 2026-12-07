@@ -287,8 +287,238 @@ impl EuvProgress {
     }
 }
 
+/// Fenwick Tree (BIT) `O(N)` build, `O(log N)` update/prefix-sum, and `O(log N)` binary-lifting scroll range queries.
+impl FenwickHeightTree {
+    /// Builds a uniform-height Fenwick tree of `count` items in `O(N)` linear time.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Total item count.
+    /// - `f32` - Uniform initial row height in logical pixels (`>= 1.0`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized Fenwick height tree.
+    #[must_use]
+    pub fn uniform(count: usize, item_height: f32) -> Self {
+        let clamped_h: f32 = item_height.max(1.0);
+        Self::from_heights(vec![clamped_h; count])
+    }
+
+    /// Builds a variable-height Fenwick tree from per-row heights in `O(N)` linear time.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec<f32>` - Per-row logical pixel heights (clamped to `>= 1.0`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized Fenwick height tree.
+    #[must_use]
+    pub fn from_heights(mut heights: Vec<f32>) -> Self {
+        let len: usize = heights.len();
+        let mut bit: Vec<f32> = vec![0.0; len + 1];
+        for (idx, h_slot) in heights.iter_mut().enumerate() {
+            let safe_h: f32 = if h_slot.is_finite() {
+                h_slot.max(1.0)
+            } else {
+                1.0
+            };
+            *h_slot = safe_h;
+            let bit_idx: usize = idx + 1;
+            bit[bit_idx] += safe_h;
+            let parent: usize = bit_idx + bit_idx.isolate_lowest_one();
+            if parent <= len {
+                bit[parent] += bit[bit_idx];
+            }
+        }
+        Self { heights, bit }
+    }
+
+    /// Returns the total number of indexed rows.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Row count.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.get_heights().len()
+    }
+
+    /// Returns `true` when the height tree contains zero rows.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.get_heights().is_empty()
+    }
+
+    /// Returns the stored logical height of row `index` in `O(1)` time.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Height tree reference.
+    /// - `usize` - Zero-based row index.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Row height in logical pixels (`0.0` if out of range).
+    #[must_use]
+    pub fn height_of(&self, index: usize) -> f32 {
+        self.get_heights().get(index).copied().unwrap_or(0.0)
+    }
+
+    /// Updates row `index` to `height` in `O(log N)` time.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable height tree.
+    /// - `usize` - Zero-based row index.
+    /// - `f32` - New row height in logical pixels (clamped to `>= 1.0`).
+    pub fn set_height(&mut self, index: usize, height: f32) {
+        let len: usize = self.get_heights().len();
+        if index >= len {
+            return;
+        }
+        let safe_h: f32 = if height.is_finite() {
+            height.max(1.0)
+        } else {
+            1.0
+        };
+        let old_h: f32 = self.get_heights()[index];
+        let delta: f32 = safe_h - old_h;
+        if delta.abs() <= f32::EPSILON {
+            return;
+        }
+        self.get_mut_heights()[index] = safe_h;
+        let mut bit_idx: usize = index + 1;
+        let bit_buf: &mut Vec<f32> = self.get_mut_bit();
+        while bit_idx <= len {
+            bit_buf[bit_idx] += delta;
+            bit_idx += bit_idx.isolate_lowest_one();
+        }
+    }
+
+    /// Computes the cumulative Y offset preceding row `index` (`sum(heights[0..index])`) in `O(log N)` time.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Height tree reference.
+    /// - `usize` - Exclusive row index (`0..=len()`).
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Exact top Y coordinate of row `index`.
+    #[must_use]
+    pub fn offset_of(&self, index: usize) -> f32 {
+        let mut bit_idx: usize = index.min(self.get_heights().len());
+        let bit_buf: &[f32] = self.get_bit().as_slice();
+        let mut sum: f32 = 0.0;
+        while bit_idx > 0 {
+            sum += bit_buf[bit_idx];
+            bit_idx &= bit_idx - 1;
+        }
+        sum
+    }
+
+    /// Returns the total summed height of all rows in `O(log N)` time.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Total logical scroll content height.
+    #[must_use]
+    pub fn total_height(&self) -> f32 {
+        self.offset_of(self.get_heights().len())
+    }
+
+    /// Finds the first row index whose bottom edge strictly exceeds `target_y` in `O(log N)` using single-pass Fenwick binary lifting.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Height tree reference.
+    /// - `f32` - Scroll Y offset in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - First row index intersecting or following `target_y` (`0..=len()`).
+    #[must_use]
+    pub fn lower_bound(&self, target_y: f32) -> usize {
+        let len: usize = self.get_heights().len();
+        if len == 0 || target_y <= 0.0 {
+            return 0;
+        }
+        let bit_buf: &[f32] = self.get_bit().as_slice();
+        let mut pos: usize = 0;
+        let mut acc: f32 = 0.0;
+        let mut step: usize = 1_usize << (usize::BITS - 1 - len.leading_zeros());
+        while step > 0 {
+            let next: usize = pos + step;
+            if next <= len && acc + bit_buf[next] <= target_y {
+                acc += bit_buf[next];
+                pos = next;
+            }
+            step >>= 1;
+        }
+        pos.min(len)
+    }
+
+    /// Computes the `(start_index, end_index_exclusive)` variable-height visible row window in `O(log N)` time.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Height tree reference.
+    /// - `f32` - Clamped scroll Y offset in logical pixels.
+    /// - `f32` - Visible viewport height in logical pixels.
+    /// - `usize` - Overscan row padding above and below the viewport.
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, usize)` - Half-open range of indices to materialize.
+    #[must_use]
+    pub fn visible_range(
+        &self,
+        scroll_y: f32,
+        viewport_height: f32,
+        overscan: usize,
+    ) -> (usize, usize) {
+        let len: usize = self.get_heights().len();
+        if len == 0 {
+            return (0, 0);
+        }
+        let clamped_y: f32 = scroll_y.max(0.0);
+        let first_vis: usize = self.lower_bound(clamped_y).min(len.saturating_sub(1));
+        let bottom_y: f32 = clamped_y + viewport_height.max(1.0);
+        let last_vis_excl: usize = (self.lower_bound(bottom_y) + 1).min(len);
+        let start: usize = first_vis.saturating_sub(overscan);
+        let end: usize = last_vis_excl.saturating_add(overscan).min(len);
+        (start, end)
+    }
+}
+
 /// Window calculation, clamped scrolling, and reactive mounting for `EuvVirtualList`.
 impl EuvVirtualList {
+    /// Attaches dynamic per-row heights backed by an `O(log N)` `FenwickHeightTree` fluently.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source virtual list.
+    /// - `Vec<f32>` - Per-row heights in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated virtual list configured for variable-height virtualization.
+    #[must_use]
+    pub fn with_item_heights(mut self, heights: Vec<f32>) -> Self {
+        let count: usize = heights.len();
+        self.set_total_items(count);
+        self.set_variable_heights(Some(Rc::new(RefCell::new(
+            FenwickHeightTree::from_heights(heights),
+        ))));
+        self
+    }
+
     /// Sets the visible scroll viewport height in logical pixels fluently.
     ///
     /// # Arguments
@@ -347,7 +577,11 @@ impl EuvVirtualList {
     /// - `f32` - Upper scroll bound `>= 0.0`.
     #[must_use]
     pub fn max_scroll_y(&self) -> f32 {
-        let total_h: f32 = (self.get_total_items() as f32) * self.get_item_height().max(1.0);
+        let total_h: f32 = if let Some(var_tree) = self.try_get_variable_heights().as_ref() {
+            var_tree.borrow().total_height()
+        } else {
+            (self.get_total_items() as f32) * self.get_item_height().max(1.0)
+        };
         (total_h - self.resolved_viewport_height().max(1.0)).max(0.0)
     }
 
@@ -389,6 +623,9 @@ impl EuvVirtualList {
         } else {
             self.get_overscan()
         };
+        if let Some(var_tree) = self.try_get_variable_heights().as_ref() {
+            return var_tree.borrow().visible_range(scroll_y, view_h, overscan);
+        }
         let first_vis: usize = (scroll_y / item_h).floor() as usize;
         let vis_count: usize = (view_h / item_h).ceil() as usize;
         let start: usize = first_vis.saturating_sub(overscan);
@@ -431,7 +668,13 @@ impl EuvVirtualList {
         let inner_view_h: f32 = (view_h - border_w * 2.0).max(1.0);
         let item_h: f32 = self.get_item_height().max(1.0);
         let vis_count: usize = (view_h / item_h).ceil() as usize;
-        let total_h: f32 = (total_items as f32) * item_h;
+        let var_heights: Option<Rc<RefCell<FenwickHeightTree>>> =
+            self.try_get_variable_heights().clone();
+        let total_h: f32 = if let Some(ref tree_rc) = var_heights {
+            tree_rc.borrow().total_height()
+        } else {
+            (total_items as f32) * item_h
+        };
         let max_scroll: f32 = (total_h - inner_view_h).max(0.0);
         let max_scroll_range: f32 = self.max_scroll_y();
         let on_vlist_scroll = move |ui_event: &UiEvent| {
@@ -487,19 +730,27 @@ impl EuvVirtualList {
             let mut built_prefix: Vec<(usize, Scope, NodeId)> = Vec::new();
             let mut built_suffix: Vec<(usize, Scope, NodeId)> = Vec::new();
             let mut next_children: Vec<NodeId> = Vec::new();
+            let var_heights_effect: Option<Rc<RefCell<FenwickHeightTree>>> = var_heights.clone();
             Effect::new(move || {
                 let raw_scroll: f32 = scroll_sig.get();
                 let cur_scroll: f32 = raw_scroll.clamp(0.0, max_scroll);
-                let (new_start, new_end): (usize, usize) = if total_items == 0 {
-                    (0, 0)
+                let (new_start, new_end, start_offset): (usize, usize, f32) = if total_items == 0 {
+                    (0, 0, 0.0)
+                } else if let Some(ref tree_rc) = var_heights_effect {
+                    let clamped_for_range: f32 = raw_scroll.clamp(0.0, max_scroll_range);
+                    let tree_ref: Ref<'_, FenwickHeightTree> = tree_rc.borrow();
+                    let (start, end): (usize, usize) =
+                        tree_ref.visible_range(clamped_for_range, view_h, overscan);
+                    let offset: f32 = tree_ref.offset_of(start);
+                    (start, end, offset)
                 } else {
                     let clamped_for_range: f32 = raw_scroll.clamp(0.0, max_scroll_range);
                     let first_vis: usize = (clamped_for_range / item_h).floor() as usize;
                     let start: usize = first_vis.saturating_sub(overscan);
                     let end: usize = (first_vis + vis_count + overscan).min(total_items);
-                    (start, end)
+                    (start, end, (start as f32) * item_h)
                 };
-                let local_scroll_y: f32 = (cur_scroll - (new_start as f32) * item_h).max(0.0);
+                let local_scroll_y: f32 = (cur_scroll - start_offset).max(0.0);
                 if initialized && (new_start, new_end) == current_range {
                     scene_for_rows.with_write(
                         |tree: &mut SceneTree| {

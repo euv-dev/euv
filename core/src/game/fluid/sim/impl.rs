@@ -243,6 +243,7 @@ impl InterpolatableState for FluidSimSnapshot {
             vel_y: ovy,
             density_ratio: odr,
             buoyant_bodies: obodies,
+            bubbles: obubbles,
             ..
         } = out;
         for item_index in 0..n_next {
@@ -273,6 +274,28 @@ impl InterpolatableState for FluidSimSnapshot {
             }
             body.set_angle(b0[idx].get_angle() + da * blend_factor);
             obodies[idx] = body;
+        }
+        let bub_count: usize = next
+            .get_bubble_count()
+            .min(self.get_bubble_count())
+            .min(FLUID_MAX_BUBBLES);
+        let bub0: &[FluidBubble] = self.get_bubbles();
+        let bub1: &[FluidBubble] = next.get_bubbles();
+        for idx in 0..bub_count {
+            let prev_b: FluidBubble = bub0[idx];
+            let next_b: FluidBubble = bub1[idx];
+            let continuous: bool = next_b.get_age() >= prev_b.get_age()
+                && (next_b.get_x() - prev_b.get_x()).abs() < 0.08
+                && (next_b.get_y() - prev_b.get_y()).abs() < 0.08;
+            if continuous {
+                let mut blended: FluidBubble = next_b;
+                blended.set_x(prev_b.get_x() * omt + next_b.get_x() * blend_factor);
+                blended.set_y(prev_b.get_y() * omt + next_b.get_y() * blend_factor);
+                blended.set_vx(prev_b.get_vx() * omt + next_b.get_vx() * blend_factor);
+                blended.set_vy(prev_b.get_vy() * omt + next_b.get_vy() * blend_factor);
+                blended.set_age(prev_b.get_age() * omt + next_b.get_age() * blend_factor);
+                obubbles[idx] = blended;
+            }
         }
     }
 }

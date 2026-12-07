@@ -47,8 +47,8 @@ pub(crate) struct MermaidOccupiedRects {
     pub(crate) arrowheads: Vec<Rect>,
     /// Registered placed edge label pills and text annotations.
     pub(crate) labels: Vec<Rect>,
-    /// Registered routed connector segments used to prefer segment-free label placements.
-    pub(crate) segments: Vec<(Point, Point)>,
+    /// Registered routed connector segments tagged by owning `edge_idx` so edge labels sit cleanly on their own edge while avoiding foreign edges.
+    pub(crate) segments: Vec<(usize, Point, Point)>,
 }
 
 /// Resolved orthogonal route geometry for one graph edge.

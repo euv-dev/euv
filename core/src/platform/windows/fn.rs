@@ -870,6 +870,19 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
         WM_ACTIVATEAPP => {
             win32_push_event(hwnd, Win32EventPayload::Activated(w_param != 0));
         }
+        WM_ERASEBKGND => {
+            return 1;
+        }
+        WM_ENTERSIZEMOVE => {
+            let _: bool = notify_native_live_resize(NativeLiveResizeAction::Begin {
+                native_window: hwnd as usize,
+            });
+        }
+        WM_EXITSIZEMOVE => {
+            let _: bool = notify_native_live_resize(NativeLiveResizeAction::End {
+                native_window: hwnd as usize,
+            });
+        }
         WM_SIZE => {
             if w_param == SIZE_MINIMIZED {
                 win32_push_event(hwnd, Win32EventPayload::Minimized(true));
@@ -879,12 +892,24 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
                 let phys_h: u32 = (((l_param >> 16) & 0xFFFF) as u32).max(1);
                 // SAFETY: Valid `HWND` passed by Win32.
                 let dpi: u32 = unsafe { GetDpiForWindow(hwnd) };
-                let scale: f32 = if dpi > 0 {
+                let scale: f32 = clamp_viewport_scale(if dpi > 0 {
                     (dpi as f32) / WIN32_DEFAULT_DPI
                 } else {
                     1.0
-                };
-                win32_push_event(hwnd, Win32EventPayload::Resized(phys_w, phys_h, scale));
+                });
+                let log_w: u32 = ((phys_w as f32) / scale).round().max(1.0) as u32;
+                let log_h: u32 = ((phys_h as f32) / scale).round().max(1.0) as u32;
+                let handled: bool = notify_native_live_resize(NativeLiveResizeAction::Resize {
+                    native_window: hwnd as usize,
+                    logical_width: log_w,
+                    logical_height: log_h,
+                    physical_width: phys_w,
+                    physical_height: phys_h,
+                    scale_factor: scale,
+                });
+                if !handled {
+                    win32_push_event(hwnd, Win32EventPayload::Resized(phys_w, phys_h, scale));
+                }
             }
         }
         WM_SETTINGCHANGE | WM_THEMECHANGED => {
@@ -933,7 +958,19 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
             let _: i32 = unsafe { GetClientRect(hwnd, &mut rect) };
             let phys_w: u32 = (rect.right - rect.left).max(1) as u32;
             let phys_h: u32 = (rect.bottom - rect.top).max(1) as u32;
-            win32_push_event(hwnd, Win32EventPayload::Resized(phys_w, phys_h, scale));
+            let log_w: u32 = ((phys_w as f32) / scale).round().max(1.0) as u32;
+            let log_h: u32 = ((phys_h as f32) / scale).round().max(1.0) as u32;
+            let handled: bool = notify_native_live_resize(NativeLiveResizeAction::Resize {
+                native_window: hwnd as usize,
+                logical_width: log_w,
+                logical_height: log_h,
+                physical_width: phys_w,
+                physical_height: phys_h,
+                scale_factor: scale,
+            });
+            if !handled {
+                win32_push_event(hwnd, Win32EventPayload::Resized(phys_w, phys_h, scale));
+            }
         }
         WM_DISPLAYCHANGE => {
             win32_push_event(hwnd, Win32EventPayload::DisplayChanged);
@@ -1115,44 +1152,6 @@ pub(crate) fn win32_create_window(
     }
 }
 
-/// Converts a sub-rectangle of an RGBA8 `Framebuffer` into tightly packed BGRA8 pixels for dirty-rect GDI fallback.
-///
-/// # Arguments
-///
-/// - `&Framebuffer` - Source RGBA8 framebuffer.
-/// - `u32` - Inclusive left pixel coordinate.
-/// - `u32` - Inclusive top pixel coordinate.
-/// - `u32` - Sub-rectangle width in pixels.
-/// - `u32` - Sub-rectangle height in pixels.
-///
-/// # Returns
-///
-/// - `Vec<u8>` - Tightly packed BGRA8 bytes (`width * height * 4`).
-fn win32_pack_bgra_subrect(
-    framebuffer: &Framebuffer,
-    x0: u32,
-    y0: u32,
-    width: u32,
-    height: u32,
-) -> Vec<u8> {
-    let fb_w: usize = framebuffer.get_width() as usize;
-    let src: &[u8] = framebuffer.get_pixels().as_slice();
-    let mut bgra: Vec<u8> = Vec::with_capacity((width as usize) * (height as usize) * 4);
-    for row in y0..(y0 + height) {
-        let row_start: usize = ((row as usize) * fb_w + (x0 as usize)) * 4;
-        let row_end: usize = row_start + (width as usize) * 4;
-        if row_end <= src.len() {
-            for px in src[row_start..row_end].as_chunks::<4>().0 {
-                bgra.push(px[2]);
-                bgra.push(px[1]);
-                bgra.push(px[0]);
-                bgra.push(px[3]);
-            }
-        }
-    }
-    bgra
-}
-
 /// Blits an RGBA8 `Framebuffer` (or only `dirty_rect` on 1:1 surfaces) onto a Win32 `HWND` via GDI `StretchDIBits`.
 ///
 /// # Arguments
@@ -1210,7 +1209,7 @@ pub(crate) fn win32_present_dib(
             if x1 > x0 && y1 > y0 {
                 let rw: u32 = x1 - x0;
                 let rh: u32 = y1 - y0;
-                let bgra: Vec<u8> = win32_pack_bgra_subrect(framebuffer, x0, y0, rw, rh);
+                let bgra: Vec<u8> = pack_bgra_subrect(framebuffer, x0, y0, rw, rh);
                 let info: BitmapInfo = BitmapInfo {
                     header: BitmapInfoHeader {
                         bi_size: size_of::<BitmapInfoHeader>() as u32,
@@ -2398,14 +2397,28 @@ pub(crate) fn win32_d3d11_present_batch(
             }
         }
         let present_fn: Win32DxgiSwapChainPresentVtableFn = transmute(win32_com_vtable_slot(sc, 8));
-        let pflags: u32 = swapchain.get_present_flags();
-        let mut pres_hr: i32 = present_fn(sc, 0, pflags);
-        if pres_hr < 0 && pflags != 0 {
-            pres_hr = present_fn(sc, 0, 0);
-        }
-        if pres_hr < 0 {
-            pres_hr = present_fn(sc, 1, 0);
-        }
+        let pres_hr: i32 = match swapchain.get_present_mode() {
+            PresentMode::VSync => present_fn(sc, 1, 0),
+            PresentMode::Mailbox => {
+                let first: i32 = present_fn(sc, 0, 0);
+                if first < 0 {
+                    present_fn(sc, 1, 0)
+                } else {
+                    first
+                }
+            }
+            PresentMode::Immediate => {
+                let pflags: u32 = swapchain.get_present_flags();
+                let mut hr: i32 = present_fn(sc, 0, pflags);
+                if hr < 0 && pflags != 0 {
+                    hr = present_fn(sc, 0, 0);
+                }
+                if hr < 0 {
+                    hr = present_fn(sc, 1, 0);
+                }
+                hr
+            }
+        };
         if pres_hr < 0 {
             return Err(PlatformError::SurfaceError(
                 ERR_WIN32_D3D11_PRESENT.to_string(),
@@ -5095,14 +5108,28 @@ pub(crate) fn win32_d3d11_present_submission(
             }
         }
         let present_fn: Win32DxgiSwapChainPresentVtableFn = transmute(win32_com_vtable_slot(sc, 8));
-        let pflags: u32 = swapchain.get_present_flags();
-        let mut pres_hr: i32 = present_fn(sc, 0, pflags);
-        if pres_hr < 0 && pflags != 0 {
-            pres_hr = present_fn(sc, 0, 0);
-        }
-        if pres_hr < 0 {
-            pres_hr = present_fn(sc, 1, 0);
-        }
+        let pres_hr: i32 = match swapchain.get_present_mode() {
+            PresentMode::VSync => present_fn(sc, 1, 0),
+            PresentMode::Mailbox => {
+                let first: i32 = present_fn(sc, 0, 0);
+                if first < 0 {
+                    present_fn(sc, 1, 0)
+                } else {
+                    first
+                }
+            }
+            PresentMode::Immediate => {
+                let pflags: u32 = swapchain.get_present_flags();
+                let mut hr: i32 = present_fn(sc, 0, pflags);
+                if hr < 0 && pflags != 0 {
+                    hr = present_fn(sc, 0, 0);
+                }
+                if hr < 0 {
+                    hr = present_fn(sc, 1, 0);
+                }
+                hr
+            }
+        };
         if pres_hr < 0 {
             return Err(PlatformError::SurfaceError(
                 ERR_WIN32_D3D11_PRESENT.to_string(),
@@ -5124,24 +5151,74 @@ pub(crate) fn win32_d3d11_present_submission(
     }
 }
 
-/// Pumps pending Win32 messages via `PeekMessageW` and drains events captured by `win32_wnd_proc`.
+/// Dequeues all pending Win32 messages via `PeekMessageW` without calling `DispatchMessageW` yet so modal resize loops execute without `&mut PlatformBackend` aliasing.
+///
+/// # Arguments
+///
+/// - `&mut Vec<NativeModalToken>` - Sink receiving dequeued Win32 message tokens.
+pub(crate) fn win32_dequeue_modal_tokens(out_tokens: &mut Vec<NativeModalToken>) {
+    let mut msg: Win32Msg = Win32Msg::default();
+    // SAFETY: Standard non-blocking Win32 message dequeue.
+    unsafe {
+        while PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) != 0 {
+            out_tokens.push(NativeModalToken::Win32Message {
+                hwnd: msg.hwnd,
+                message: msg.message,
+                w_param: msg.w_param,
+                l_param: msg.l_param,
+                time: msg.time,
+                pt_x: msg.pt_x,
+                pt_y: msg.pt_y,
+            });
+        }
+    }
+}
+
+/// Dispatches dequeued Win32 messages via `TranslateMessage` and `DispatchMessageW` outside `&mut PlatformBackend` borrows.
+///
+/// # Arguments
+///
+/// - `&[NativeModalToken]` - Dequeued Win32 modal tokens produced by `win32_dequeue_modal_tokens`.
+pub(crate) fn win32_dispatch_modal_tokens(tokens: &[NativeModalToken]) {
+    for &token in tokens.iter() {
+        if let NativeModalToken::Win32Message {
+            hwnd,
+            message,
+            w_param,
+            l_param,
+            time,
+            pt_x,
+            pt_y,
+        } = token
+        {
+            let msg: Win32Msg = Win32Msg {
+                hwnd,
+                message,
+                w_param,
+                l_param,
+                time,
+                pt_x,
+                pt_y,
+            };
+            // SAFETY: Standard Win32 message translation and dispatch on the window-owning thread.
+            unsafe {
+                let _: i32 = TranslateMessage(&msg);
+                let _: isize = DispatchMessageW(&msg);
+            }
+        }
+    }
+}
+
+/// Drains events previously captured by `win32_wnd_proc` into `events` and synchronizes cached `WindowsWindowRecord` state.
 ///
 /// # Arguments
 ///
 /// - `&mut HashMap<WindowId, WindowsWindowRecord>` - Active Win32 windows map.
 /// - `&mut Vec<WindowEvent>` - Event sink receiving translated window events.
-pub(crate) fn win32_pump_messages(
+pub(crate) fn win32_drain_queued_events(
     windows: &mut HashMap<WindowId, WindowsWindowRecord>,
     events: &mut Vec<WindowEvent>,
 ) {
-    let mut msg: Win32Msg = Win32Msg::default();
-    // SAFETY: Standard non-blocking Win32 message pump.
-    unsafe {
-        while PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) != 0 {
-            let _: i32 = TranslateMessage(&msg);
-            let _: isize = DispatchMessageW(&msg);
-        }
-    }
     let queued: Vec<Win32QueuedEvent> = WIN32_EVENT_QUEUE
         .try_with(|query_val: &RefCell<Vec<Win32QueuedEvent>>| {
             query_val

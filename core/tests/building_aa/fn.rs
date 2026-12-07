@@ -243,8 +243,8 @@ fn open_world_city_buildings_have_disjoint_footprints() {
 
 #[test]
 fn all_five_gpu_world3d_shaders_use_continuous_wall_tangent_and_toksvig_aa() {
-    let shaders: [(&str, &str); 5] = [
-        ("metal", MSL_GPU_SCENE_SHADER),
+    let glsl_shared: &str = include_str!("../../src/platform/backend/const.rs");
+    for &(name, alias_src) in [
         ("webgl2", include_str!("../../src/platform/web/const.rs")),
         (
             "linux_gles3",
@@ -254,6 +254,17 @@ fn all_five_gpu_world3d_shaders_use_continuous_wall_tangent_and_toksvig_aa() {
             "android_gles3",
             include_str!("../../src/platform/android/const.rs"),
         ),
+    ]
+    .iter()
+    {
+        assert!(
+            alias_src.contains("GLSL_ES3_SCENE_3D_MESH_FRAG"),
+            "{name} must bind canonical GLSL_ES3_SCENE_3D_MESH_FRAG"
+        );
+    }
+    let shaders: [(&str, &str); 3] = [
+        ("metal", MSL_GPU_SCENE_SHADER),
+        ("glsl_es300_shared", glsl_shared),
         (
             "windows_d3d11",
             include_str!("../../src/platform/windows/const.rs"),

@@ -939,3 +939,98 @@ fn windows_dxgi_direct_and_cpu_mirror_telemetry_contract() {
     assert!(plat.cpu_mirror_active(WindowId::new(999)));
     assert!(plat.last_present_telemetry(WindowId::new(999)).is_none());
 }
+
+#[test]
+fn headless_platform_present_mode_defaults_to_immediate_and_switches_cleanly() {
+    let mut headless: HeadlessPlatform = HeadlessPlatform::default();
+    assert_eq!(headless.present_mode(), PresentMode::Immediate);
+    headless.set_present_mode(PresentMode::Mailbox);
+    assert_eq!(headless.present_mode(), PresentMode::Mailbox);
+    headless.set_present_mode(PresentMode::VSync);
+    assert_eq!(headless.present_mode(), PresentMode::VSync);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn wayland_triple_buffered_shm_swapchain_sustains_uncapped_burst() {
+    let mut swapchain: WaylandShmSwapchain =
+        WaylandShmSwapchain::with_ring_slots(WL_SHM_FORMAT_XRGB8888, 3);
+    let mut fb: Framebuffer = Framebuffer::allocate(16, 16);
+    fb.clear(Color::rgba(32, 64, 96, 255));
+    struct BurstShmOps {
+        next_id: usize,
+        commits: usize,
+    }
+    impl WaylandShmCommitOps for BurstShmOps {
+        fn create_pool_and_buffer(
+            &mut self,
+            _desc: WaylandShmBufferDescriptor,
+        ) -> Result<(usize, usize), PlatformError> {
+            self.next_id += 1;
+            Ok((self.next_id, self.next_id + 1000))
+        }
+        fn attach_damage_commit_flush(
+            &mut self,
+            _buffer: usize,
+            _damage_rects: &[(i32, i32, i32, i32)],
+        ) -> Result<(), PlatformError> {
+            self.commits += 1;
+            Ok(())
+        }
+        fn dispatch_pending(&mut self) -> Result<(), PlatformError> {
+            Ok(())
+        }
+        fn destroy_pool_and_buffer(&mut self, _pool: usize, _buffer: usize) {}
+    }
+    let mut ops: BurstShmOps = BurstShmOps {
+        next_id: 0,
+        commits: 0,
+    };
+    for expected_slot in 0..3u8 {
+        let tel: LinuxPresentTelemetry = swapchain
+            .present_framebuffer(&fb, DamageRegion::full(), &mut ops)
+            .unwrap();
+        assert_eq!(tel.get_outcome(), LinuxPresentOutcome::Submitted);
+        assert_eq!(tel.get_committed_buffer_slot(), expected_slot);
+    }
+    assert_eq!(ops.commits, 3);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_uncapped_present_mode_defaults_to_non_blocking_display_sync_off() {
+    let mut plat: MacOsPlatform = MacOsPlatform::default();
+    assert_eq!(plat.present_mode(), PresentMode::Immediate);
+    assert!(!metal_preferred_display_sync_enabled_for_mode(
+        PresentMode::Immediate
+    ));
+    assert!(!metal_preferred_display_sync_enabled_for_mode(
+        PresentMode::Mailbox
+    ));
+    assert!(metal_preferred_display_sync_enabled_for_mode(
+        PresentMode::VSync
+    ));
+    plat.set_present_mode(PresentMode::VSync);
+    assert_eq!(plat.present_mode(), PresentMode::VSync);
+}
+
+#[test]
+fn native_live_resize_trampoline_and_terminal_timeout_contracts() {
+    assert!(!notify_native_live_resize(NativeLiveResizeAction::Begin {
+        native_window: 0x1234,
+    }));
+    let mut term: TerminalPlatform = TerminalPlatform::with_mode(TerminalHostMode::StaticCli);
+    let polled: Vec<WindowEvent> = term.wait_for_events_timeout(1);
+    assert!(polled.is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_metal_live_resize_transaction_flag_defaults_false_and_toggles() {
+    let mut driver: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
+    assert!(!driver.get_present_with_transaction());
+    driver.set_present_with_transaction(true);
+    assert!(driver.get_present_with_transaction());
+    driver.set_present_with_transaction(false);
+    assert!(!driver.get_present_with_transaction());
+}

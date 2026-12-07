@@ -340,14 +340,7 @@ impl EuvToast {
     /// - `SurfaceColors` - Contrast-safe surface color triple.
     #[must_use]
     pub fn surface_colors(palette: ThemePalette, tone: EuvTone) -> SurfaceColors {
-        let role: SurfaceRole = match tone {
-            EuvTone::Neutral => SurfaceRole::Secondary,
-            EuvTone::Primary => SurfaceRole::Primary,
-            EuvTone::Success => SurfaceRole::Success,
-            EuvTone::Warning => SurfaceRole::Warning,
-            EuvTone::Destructive => SurfaceRole::Destructive,
-        };
-        palette.surface(role)
+        palette.surface(tone_to_surface_role(tone))
     }
 }
 

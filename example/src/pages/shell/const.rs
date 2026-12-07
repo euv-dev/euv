@@ -80,10 +80,7 @@ pub(crate) const ROUTE_SUMMARY_AI_STUDIO: &str =
 pub(crate) const ROUTE_TAG_KIT_GALLERY: &str = "KG";
 pub(crate) const ROUTE_SUMMARY_KIT_GALLERY: &str =
     "25 enterprise forms, pickers, layout, DataGrid, Kanban & inspector widgets";
-pub(crate) const ROUTE_TAG_ENGINE_SANDBOX: &str = "EX";
-pub(crate) const ROUTE_SUMMARY_ENGINE_SANDBOX: &str =
-    "Live PBR path tracing, Ocean/SPH/MAC fluids, 3D modeling, sky & game AI";
-pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 27] = [
+pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 26] = [
     ShowcaseRouteSpec {
         path: ROUTE_OVERVIEW,
         label: NAV_LABEL_OVERVIEW,
@@ -308,15 +305,6 @@ pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 27] = [
         tag: ROUTE_TAG_WATER,
         summary: ROUTE_SUMMARY_WATER,
         mount: mount_water_page,
-    },
-    ShowcaseRouteSpec {
-        path: ROUTE_ENGINE_SANDBOX,
-        label: NAV_LABEL_ENGINE_SANDBOX,
-        title: NAV_TITLE_ENGINE_SANDBOX,
-        section: NAV_SEC_ENGINES,
-        tag: ROUTE_TAG_ENGINE_SANDBOX,
-        summary: ROUTE_SUMMARY_ENGINE_SANDBOX,
-        mount: mount_engine_sandbox_page,
     },
     ShowcaseRouteSpec {
         path: ROUTE_STRESS,

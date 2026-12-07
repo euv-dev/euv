@@ -803,6 +803,82 @@ pub(crate) struct WlRegistryBindState {
     pub(crate) compositor_version: u32,
     /// Bound `wl_shm*` proxy handle.
     pub(crate) shm: usize,
+    /// Bound `xdg_wm_base*` proxy handle.
+    pub(crate) xdg_wm_base: usize,
+}
+
+/// Thread-safe transparent wrapper around an immutable static `const struct wl_interface *`.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub(crate) struct WlInterfacePtr(pub(crate) *const WlInterfaceRaw);
+
+/// Raw C ABI layout matching `struct wl_message` from `wayland-util.h`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct WlMessageRaw {
+    /// Null-terminated request/event name.
+    pub(crate) name: *const c_char,
+    /// Null-terminated Wayland argument signature string.
+    pub(crate) signature: *const c_char,
+    /// Null-terminated or fixed-length array of `const struct wl_interface *`.
+    pub(crate) types: *const WlInterfacePtr,
+}
+
+/// Raw C ABI layout matching `struct wl_interface` from `wayland-util.h`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct WlInterfaceRaw {
+    /// Null-terminated interface name.
+    pub(crate) name: *const c_char,
+    /// Interface protocol version.
+    pub(crate) version: i32,
+    /// Number of client requests in `methods`.
+    pub(crate) method_count: i32,
+    /// Pointer to request descriptors.
+    pub(crate) methods: *const WlMessageRaw,
+    /// Number of compositor events in `events`.
+    pub(crate) event_count: i32,
+    /// Pointer to event descriptors.
+    pub(crate) events: *const WlMessageRaw,
+}
+
+/// Raw `xdg_wm_base_listener` ABI table answering compositor ping keepalives.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct XdgWmBaseListener {
+    /// Callback invoked on `xdg_wm_base.ping(serial)`.
+    pub(crate) ping: unsafe extern "C" fn(*mut c_void, *mut c_void, u32),
+}
+
+/// Raw `xdg_surface_listener` ABI table acknowledging compositor configure events.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct XdgSurfaceListener {
+    /// Callback invoked on `xdg_surface.configure(serial)`.
+    pub(crate) configure: unsafe extern "C" fn(*mut c_void, *mut c_void, u32),
+}
+
+/// Raw `xdg_toplevel_listener` ABI table receiving live compositor resize and close events.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct XdgToplevelListener {
+    /// Callback invoked on `xdg_toplevel.configure(width, height, states)`.
+    pub(crate) configure: unsafe extern "C" fn(*mut c_void, *mut c_void, i32, i32, *mut c_void),
+    /// Callback invoked on `xdg_toplevel.close()`.
+    pub(crate) close: unsafe extern "C" fn(*mut c_void, *mut c_void),
+}
+
+/// Shared atomic live-resize and close state populated by Wayland `xdg_surface` and `xdg_toplevel` callbacks.
+#[derive(Debug, Default)]
+pub(crate) struct WaylandXdgState {
+    /// Latest compositor-configured logical width (`0` means client chooses).
+    pub(crate) pending_width: AtomicU32,
+    /// Latest compositor-configured logical height (`0` means client chooses).
+    pub(crate) pending_height: AtomicU32,
+    /// Set to `true` when `xdg_surface.configure` commits a resize transaction.
+    pub(crate) configure_ready: AtomicBool,
+    /// Set to `true` when `xdg_toplevel.close` is received.
+    pub(crate) close_requested: AtomicBool,
 }
 
 /// Descriptor carrying POSIX shared-memory FD, geometry, format, and release flag pointer for `WaylandShmCommitOps`.
@@ -858,11 +934,11 @@ pub struct WaylandShmBufferSlot {
     pub(crate) has_full_copy: bool,
 }
 
-/// Double-buffered Wayland `wl_shm` software swapchain owning two POSIX shm mappings and dirty-rect tracking.
+/// Multi-buffered Wayland `wl_shm` software swapchain owning POSIX shm mappings and dirty-rect tracking.
 #[derive(Debug)]
 pub struct WaylandShmSwapchain {
-    /// Two ping-pong shared-memory slots enabling tear-free double-buffered Wayland commits.
-    pub(crate) slots: [WaylandShmBufferSlot; WL_SHM_SLOT_COUNT],
+    /// Ring of shared-memory slots (`2..=4`) enabling uncapped multi-buffered Wayland commits without stalls.
+    pub(crate) slots: Vec<WaylandShmBufferSlot>,
     /// Wayland shm pixel format (`WL_SHM_FORMAT_XRGB8888` or `WL_SHM_FORMAT_ARGB8888`).
     pub(crate) pixel_format: u32,
     /// Dirty rectangles from the immediately preceding submitted frame so double-buffered back slots stay coherent.
@@ -1106,6 +1182,18 @@ pub(crate) struct LinuxNativeWindowHandle {
     /// Negotiated Wayland `wl_surface` interface version (`0` on X11).
     #[get(type(copy))]
     pub(crate) wl_surface_version: u32,
+    /// Bound Wayland `xdg_wm_base*` proxy pointer (`0` when absent).
+    #[get(type(copy))]
+    pub(crate) xdg_wm_base: usize,
+    /// Created Wayland `xdg_surface*` proxy pointer (`0` when absent).
+    #[get(type(copy))]
+    pub(crate) xdg_surface: usize,
+    /// Created Wayland `xdg_toplevel*` proxy pointer (`0` when absent).
+    #[get(type(copy))]
+    pub(crate) xdg_toplevel: usize,
+    /// Heap-pinned `Arc<WaylandXdgState>` pointer registered with `xdg_surface` / `xdg_toplevel` listeners (`0` when absent).
+    #[get(type(copy))]
+    pub(crate) xdg_state_raw: usize,
 }
 
 /// Native Linux X11 / Wayland window record.
@@ -1186,6 +1274,20 @@ pub struct LinuxWindowRecord {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) egl_gles: Option<Arc<Mutex<LinuxEglGlesSurface>>>,
+    /// Bound Wayland `xdg_wm_base*` proxy pointer (`0` on X11).
+    #[get(type(copy))]
+    pub(crate) xdg_wm_base: usize,
+    /// Bound Wayland `xdg_surface*` proxy pointer (`0` on X11).
+    #[get(type(copy))]
+    pub(crate) xdg_surface: usize,
+    /// Bound Wayland `xdg_toplevel*` proxy pointer (`0` on X11).
+    #[get(type(copy))]
+    pub(crate) xdg_toplevel: usize,
+    /// Shared live-resize and close state populated by Wayland `xdg-shell` listeners.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) xdg_state: Option<Arc<WaylandXdgState>>,
 }
 
 /// Direct Linux X11 / Wayland (`dlopen`-loaded) + Vulkan platform backend.
@@ -1220,4 +1322,8 @@ pub struct LinuxPlatform {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) wake_write_fd: i32,
+    /// Active Linux EGL/Wayland presentation synchronization policy (`PresentMode::Immediate` uncapped default).
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) active_present_mode: PresentMode,
 }

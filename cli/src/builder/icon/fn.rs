@@ -325,92 +325,7 @@ pub fn resize_rgba(image: &RgbaImage, target_width: u32, target_height: u32) -> 
     if src_w == dst_w && src_h == dst_h {
         return image.clone();
     }
-    let src_w_usize: usize = src_w as usize;
-    let src_h_usize: usize = src_h as usize;
-    let dst_w_usize: usize = dst_w as usize;
-    let dst_h_usize: usize = dst_h as usize;
-    let src_pixels: &[u8] = image.get_pixels();
-    let srgb_lut: [f64; 256] = build_srgb_to_linear_lut();
-    let horiz_taps: Vec<(usize, Vec<f64>)> = build_lanczos3_taps(src_w_usize, dst_w_usize);
-    let vert_taps: Vec<(usize, Vec<f64>)> = build_lanczos3_taps(src_h_usize, dst_h_usize);
-    let mut inter: Vec<[f64; 4]> = vec![[0.0; 4]; dst_w_usize * src_h_usize];
-    let mut row_linear: Vec<[f64; 4]> = vec![[0.0; 4]; src_w_usize];
-    let mut sy: usize = 0;
-    while sy < src_h_usize {
-        let row_base: usize = sy * src_w_usize * 4;
-        let mut sx: usize = 0;
-        while sx < src_w_usize {
-            let off: usize = row_base + sx * 4;
-            let alpha: f64 = f64::from(src_pixels[off + 3]) / 255.0;
-            if alpha > 0.0 {
-                row_linear[sx] = [
-                    srgb_lut[usize::from(src_pixels[off])] * alpha,
-                    srgb_lut[usize::from(src_pixels[off + 1])] * alpha,
-                    srgb_lut[usize::from(src_pixels[off + 2])] * alpha,
-                    alpha,
-                ];
-            } else {
-                row_linear[sx] = [0.0; 4];
-            }
-            sx += 1;
-        }
-        let dst_row_off: usize = sy * dst_w_usize;
-        let mut dx: usize = 0;
-        while dx < dst_w_usize {
-            let (tap_start, weights): &(usize, Vec<f64>) = &horiz_taps[dx];
-            let mut acc_r: f64 = 0.0;
-            let mut acc_g: f64 = 0.0;
-            let mut acc_b: f64 = 0.0;
-            let mut acc_a: f64 = 0.0;
-            let mut k: usize = 0;
-            while k < weights.len() {
-                let wt: f64 = weights[k];
-                let px: [f64; 4] = row_linear[*tap_start + k];
-                acc_r += px[0] * wt;
-                acc_g += px[1] * wt;
-                acc_b += px[2] * wt;
-                acc_a += px[3] * wt;
-                k += 1;
-            }
-            inter[dst_row_off + dx] = [acc_r, acc_g, acc_b, acc_a];
-            dx += 1;
-        }
-        sy += 1;
-    }
-    let mut dst_pixels: Vec<u8> = vec![0u8; dst_w_usize * dst_h_usize * 4];
-    let mut dy: usize = 0;
-    while dy < dst_h_usize {
-        let (tap_start, weights): &(usize, Vec<f64>) = &vert_taps[dy];
-        let out_row_base: usize = dy * dst_w_usize * 4;
-        let mut dx: usize = 0;
-        while dx < dst_w_usize {
-            let mut acc_r: f64 = 0.0;
-            let mut acc_g: f64 = 0.0;
-            let mut acc_b: f64 = 0.0;
-            let mut acc_a: f64 = 0.0;
-            let mut k: usize = 0;
-            while k < weights.len() {
-                let wt: f64 = weights[k];
-                let px: [f64; 4] = inter[(*tap_start + k) * dst_w_usize + dx];
-                acc_r += px[0] * wt;
-                acc_g += px[1] * wt;
-                acc_b += px[2] * wt;
-                acc_a += px[3] * wt;
-                k += 1;
-            }
-            let alpha_out: f64 = acc_a.clamp(0.0, 1.0);
-            if alpha_out > LANCZOS_ALPHA_CUTOFF {
-                let inv_a: f64 = 1.0 / alpha_out;
-                let dst_off: usize = out_row_base + dx * 4;
-                dst_pixels[dst_off] = linear_to_srgb_u8((acc_r * inv_a).clamp(0.0, 1.0));
-                dst_pixels[dst_off + 1] = linear_to_srgb_u8((acc_g * inv_a).clamp(0.0, 1.0));
-                dst_pixels[dst_off + 2] = linear_to_srgb_u8((acc_b * inv_a).clamp(0.0, 1.0));
-                dst_pixels[dst_off + 3] = (alpha_out * 255.0).round().clamp(0.0, 255.0) as u8;
-            }
-            dx += 1;
-        }
-        dy += 1;
-    }
+    let dst_pixels: Vec<u8> = resize_rgba_lanczos3(image.get_pixels(), src_w, src_h, dst_w, dst_h);
     RgbaImage::new(dst_w, dst_h, dst_pixels)
 }
 
@@ -531,9 +446,9 @@ pub fn composite_rgba_on_background(image: &RgbaImage, bg_rgb: [u8; 3]) -> RgbaI
             let r_lin: f64 = lut[usize::from(pixels[off])] * a + bg_r * inv_a;
             let g_lin: f64 = lut[usize::from(pixels[off + 1])] * a + bg_g * inv_a;
             let b_lin: f64 = lut[usize::from(pixels[off + 2])] * a + bg_b * inv_a;
-            out[off] = linear_to_srgb_u8(r_lin);
-            out[off + 1] = linear_to_srgb_u8(g_lin);
-            out[off + 2] = linear_to_srgb_u8(b_lin);
+            out[off] = linear_f64_to_srgb_u8(r_lin);
+            out[off + 1] = linear_f64_to_srgb_u8(g_lin);
+            out[off + 2] = linear_f64_to_srgb_u8(b_lin);
             out[off + 3] = 255;
         }
         px_idx += 1;
@@ -1228,111 +1143,6 @@ fn resolve_env_icon_path() -> Option<PathBuf> {
         .filter(|path: &PathBuf| path.is_file())
 }
 
-/// Evaluates the Lanczos-3 reconstruction kernel at normalized offset `offset`.
-///
-/// # Arguments
-///
-/// - `f64` - Normalized sample offset relative to the kernel center.
-///
-/// # Returns
-///
-/// - `f64` - Lanczos-3 kernel weight.
-fn lanczos3_weight(offset: f64) -> f64 {
-    let abs_x: f64 = offset.abs();
-    if abs_x < LANCZOS_EPSILON {
-        return 1.0;
-    }
-    if abs_x >= LANCZOS_RADIUS {
-        return 0.0;
-    }
-    let pi_x: f64 = LANCZOS_PI * abs_x;
-    let pi_x_over_a: f64 = pi_x / LANCZOS_RADIUS;
-    (pi_x.sin() / pi_x) * (pi_x_over_a.sin() / pi_x_over_a)
-}
-
-/// Precomputes normalized 1D Lanczos-3 tap start indices and weights mapping `src_dim` to `dst_dim`.
-///
-/// # Arguments
-///
-/// - `usize` - Source axis length in pixels (`>= 1`).
-/// - `usize` - Destination axis length in pixels (`>= 1`).
-///
-/// # Returns
-///
-/// - `Vec<(usize, Vec<f64>)>` - Per-destination-pixel `(first_src_index, normalized_weights)` table.
-fn build_lanczos3_taps(src_dim: usize, dst_dim: usize) -> Vec<(usize, Vec<f64>)> {
-    let ratio: f64 = (src_dim as f64) / (dst_dim as f64);
-    let filter_scale: f64 = ratio.max(1.0);
-    let support: f64 = LANCZOS_RADIUS * filter_scale;
-    let max_idx: isize = (src_dim.saturating_sub(1)) as isize;
-    let mut taps: Vec<(usize, Vec<f64>)> = Vec::with_capacity(dst_dim);
-    let mut dst_idx: usize = 0;
-    while dst_idx < dst_dim {
-        let center: f64 = ((dst_idx as f64) + 0.5) * ratio - 0.5;
-        let start_i: isize = ((center - support).floor() as isize).clamp(0, max_idx);
-        let end_i: isize = ((center + support).ceil() as isize).clamp(0, max_idx);
-        let start_u: usize = start_i as usize;
-        let end_u: usize = end_i as usize;
-        let mut weights: Vec<f64> = Vec::with_capacity(end_u - start_u + 1);
-        let mut weight_sum: f64 = 0.0;
-        let mut src_idx: usize = start_u;
-        while src_idx <= end_u {
-            let wt: f64 = lanczos3_weight(((src_idx as f64) - center) / filter_scale);
-            weights.push(wt);
-            weight_sum += wt;
-            src_idx += 1;
-        }
-        if weight_sum.abs() > LANCZOS_EPSILON {
-            let inv_sum: f64 = 1.0 / weight_sum;
-            for wt in weights.iter_mut() {
-                *wt *= inv_sum;
-            }
-        }
-        taps.push((start_u, weights));
-        dst_idx += 1;
-    }
-    taps
-}
-
-/// Builds a 256-entry IEC 61966-2-1 sRGB-to-linear lookup table for fast resampling and compositing.
-///
-/// # Returns
-///
-/// - `[f64; 256]` - Exact linear-light radiance values for all 8-bit sRGB codes `0..=255`.
-fn build_srgb_to_linear_lut() -> [f64; 256] {
-    let mut lut: [f64; 256] = [0.0; 256];
-    let mut idx: usize = 0;
-    while idx < 256 {
-        let s: f64 = (idx as f64) / 255.0;
-        lut[idx] = if s <= 0.04045 {
-            s / 12.92
-        } else {
-            ((s + 0.055) / 1.055).powf(2.4)
-        };
-        idx += 1;
-    }
-    lut
-}
-
-/// Converts a linear-light channel value in `[0.0, 1.0]` to an 8-bit IEC 61966-2-1 sRGB byte.
-///
-/// # Arguments
-///
-/// - `f64` - Linear-light intensity value.
-///
-/// # Returns
-///
-/// - `u8` - Quantized sRGB channel byte in `0..=255`.
-fn linear_to_srgb_u8(linear: f64) -> u8 {
-    let clamped: f64 = linear.clamp(0.0, 1.0);
-    let srgb: f64 = if clamped <= 0.003_130_8 {
-        clamped * 12.92
-    } else {
-        1.055 * clamped.powf(1.0 / 2.4) - 0.055
-    };
-    (srgb * 255.0).round().clamp(0.0, 255.0) as u8
-}
-
 /// Filters raw image rows using per-scanline adaptive None/Sub/Up/Paeth selection for compact PNGs.
 ///
 /// # Arguments
@@ -1718,9 +1528,9 @@ fn blend_hairline_rgb(base_rgb: [u8; 3], rim_weight: f64, srgb_lut: &[f64; 256])
     let b_lin: f64 = srgb_lut[usize::from(STUDIO_HAIRLINE_RGB[2])] * a
         + srgb_lut[usize::from(base_rgb[2])] * inv_a;
     [
-        linear_to_srgb_u8(r_lin),
-        linear_to_srgb_u8(g_lin),
-        linear_to_srgb_u8(b_lin),
+        linear_f64_to_srgb_u8(r_lin),
+        linear_f64_to_srgb_u8(g_lin),
+        linear_f64_to_srgb_u8(b_lin),
     ]
 }
 
@@ -1782,9 +1592,9 @@ fn composite_layer_over_canvas(
                     let b_lin: f64 = (srgb_lut[usize::from(src_px[src_off + 2])] * sa
                         + srgb_lut[usize::from(canvas[dst_off + 2])] * da_wt)
                         * inv_out_a;
-                    canvas[dst_off] = linear_to_srgb_u8(r_lin);
-                    canvas[dst_off + 1] = linear_to_srgb_u8(g_lin);
-                    canvas[dst_off + 2] = linear_to_srgb_u8(b_lin);
+                    canvas[dst_off] = linear_f64_to_srgb_u8(r_lin);
+                    canvas[dst_off + 1] = linear_f64_to_srgb_u8(g_lin);
+                    canvas[dst_off + 2] = linear_f64_to_srgb_u8(b_lin);
                     canvas[dst_off + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
                 }
             }
@@ -1937,9 +1747,9 @@ fn compose_rounded_studio_tile_from_cropped(
                     let b_lin: f64 = (srgb_lut[usize::from(tile_rgb[2])] * tile_cov
                         + shadow_b_lin * bg_wt)
                         * inv_a;
-                    canvas[off] = linear_to_srgb_u8(r_lin);
-                    canvas[off + 1] = linear_to_srgb_u8(g_lin);
-                    canvas[off + 2] = linear_to_srgb_u8(b_lin);
+                    canvas[off] = linear_f64_to_srgb_u8(r_lin);
+                    canvas[off + 1] = linear_f64_to_srgb_u8(g_lin);
+                    canvas[off + 2] = linear_f64_to_srgb_u8(b_lin);
                     canvas[off + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
                 }
             }

@@ -268,13 +268,25 @@ impl App {
         let _: bool = context.get_window_focused().set(window_state.get_focused());
         let _: bool = context.get_immersive_fullscreen().set(init_fs);
         let _: bool = context.get_display_refresh_rate().set(native_hz);
-        let _: bool = context.get_live_fps().set(native_hz);
+        let initial_render_cfg: RenderConfig = config.get_window().get_render();
+        let initial_present_mode: PresentMode = initial_render_cfg.get_present_mode();
+        let initial_fps_limit: Option<u32> = initial_render_cfg.max_fps_limit();
+        platform.set_present_mode(initial_present_mode);
+        let _: bool = context.get_fps_limit().set(initial_fps_limit);
+        let initial_live_fps: f32 = match initial_fps_limit {
+            Some(cap) if initial_present_mode == PresentMode::VSync => {
+                (cap.max(1) as f32).min(native_hz)
+            }
+            Some(cap) => cap.max(1) as f32,
+            None => native_hz,
+        };
+        let _: bool = context.get_live_fps().set(initial_live_fps);
         let mut renderer: Renderer = Renderer::new(
             kind,
             caps,
             window_state.get_physical_width(),
             window_state.get_physical_height(),
-            config.get_window().get_render(),
+            initial_render_cfg,
         );
         renderer.set_display_refresh_rate_hz(native_hz);
         Ok(Self {
@@ -347,6 +359,7 @@ impl App {
             last_ime_node: None,
             last_frame_damage: DamageRegion::default(),
             display_refresh_rate_hz: native_hz,
+            active_present_mode: initial_present_mode,
             was_animating: false,
             system_event_normalizer: SystemEventNormalizer::default(),
             telemetry_enabled: false,
@@ -660,7 +673,7 @@ impl App {
         self.get_last_frame_telemetry()
     }
 
-    /// Returns the effective target frame cadence in Hertz considering both display refresh rate and `fps_limit`.
+    /// Returns the effective target frame cadence in Hertz considering display refresh rate, `present_mode`, and `fps_limit`.
     ///
     /// # Arguments
     ///
@@ -668,14 +681,47 @@ impl App {
     ///
     /// # Returns
     ///
-    /// - `f32` - Effective target refresh cadence in Hertz.
+    /// - `f32` - Effective target cadence in Hertz.
     #[must_use]
     pub fn target_hz(&self) -> f32 {
         let native_hz: f32 = self.get_display_refresh_rate_hz().max(MIN_REFRESH_RATE_HZ);
         match self.fps_limit() {
-            Some(cap) => (cap.max(1) as f32).min(native_hz),
+            Some(cap) => {
+                let cap_hz: f32 = cap.max(1) as f32;
+                if self.present_mode() == PresentMode::VSync {
+                    cap_hz.min(native_hz)
+                } else {
+                    cap_hz
+                }
+            }
             None => native_hz,
         }
+    }
+
+    /// Returns the active swapchain presentation synchronization mode (`PresentMode::Immediate` uncapped default).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PresentMode` - Active presentation synchronization policy.
+    #[must_use]
+    pub fn present_mode(&self) -> PresentMode {
+        self.get_active_present_mode()
+    }
+
+    /// Updates the swapchain presentation synchronization mode on both `App` and the underlying `PlatformBackend`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application.
+    /// - `PresentMode` - Desired presentation synchronization policy (`Immediate`, `Mailbox`, or `VSync`).
+    pub fn set_present_mode(&mut self, mode: PresentMode) {
+        self.set_active_present_mode(mode);
+        let Self { platform, .. } = self;
+        platform.set_present_mode(mode);
     }
 
     /// Returns the current hysteresis-stabilized offscreen 3D/water workload resolution scale (`1.0` = `100%` maximum visual quality).
@@ -1944,10 +1990,7 @@ impl App {
                 platform.apply_command(cmd)?;
             }
         }
-        let events: Vec<WindowEvent> = {
-            let Self { platform, .. } = self;
-            platform.wait_for_events()
-        };
+        let events: Vec<WindowEvent> = self.poll_or_wait_events(NativeEventWait::Infinite);
         if !events.is_empty() {
             self.dispatch_coalesced_events(events);
         }
@@ -2505,14 +2548,14 @@ impl App {
         let _: bool = dispatch_native_action(NATIVE_ACTION_IME, IME_ACTION_SHOW, &rect_csv);
     }
 
-    /// Configures the cross-platform maximum frame rate (`None` = unlimited maximum FPS, the default).
+    /// Configures the cross-platform maximum frame rate (`None` or `Some(0)` = uncapped unlimited FPS, the default).
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable application.
-    /// - `Option<u32>` - Target FPS cap (`Some(1..=1000)` or `None` for uncapped maximum FPS).
+    /// - `Option<u32>` - Optional explicit positive FPS cap, or `None` for uncapped maximum FPS.
     pub fn set_fps_limit(&mut self, limit: Option<u32>) {
-        let normalized: Option<u32> = limit.map(|item_val: u32| item_val.clamp(1, 1000));
+        let normalized: Option<u32> = limit.filter(|item_val: &u32| *item_val > 0);
         let _: bool = self
             .get_context()
             .get_fps_limit()
@@ -2838,7 +2881,7 @@ impl App {
     ///
     /// - `ViewportMetrics` - Exact logical, physical, and scale metrics for this app.
     #[must_use]
-    pub fn viewport_metrics(&self) -> ViewportMetrics {
+    pub(crate) fn viewport_metrics(&self) -> ViewportMetrics {
         let ws: WindowState = self.get_window_state();
         ViewportMetrics::from_exact(
             f64::from(ws.get_logical_width()),
@@ -3000,8 +3043,10 @@ impl App {
                             }
                         })
                 };
+                let mut dispatched_resize: bool = false;
                 if let Some((pw, ph)) = exact_plat {
                     self.set_exact_physical_viewport(pw, ph, safe_scale);
+                    dispatched_resize = true;
                 } else {
                     let next_logical_width: f32 = width.max(1) as f32;
                     let next_logical_height: f32 = height.max(1) as f32;
@@ -3084,12 +3129,14 @@ impl App {
                             self.dispatch_system_event(SystemEvent::SafeAreaChanged(sanitized));
                         }
                     }
-                    let ws: WindowState = self.get_window_state();
-                    self.dispatch_system_event(SystemEvent::Resize {
-                        width: ws.get_logical_width(),
-                        height: ws.get_logical_height(),
-                        scale_factor: ws.get_scale_factor(),
-                    });
+                    if !dispatched_resize {
+                        let ws: WindowState = self.get_window_state();
+                        self.dispatch_system_event(SystemEvent::Resize {
+                            width: ws.get_logical_width(),
+                            height: ws.get_logical_height(),
+                            scale_factor: ws.get_scale_factor(),
+                        });
+                    }
                     notify_frame_needed();
                 }
             }
@@ -3211,7 +3258,17 @@ impl App {
         }
     }
 
-    /// Dispatches a frame's polled `WindowEvent` stream while coalescing consecutive continuous `Scroll` and `PointerMove` events without losing discrete input edges.
+    /// Dispatches a frame's polled `WindowEvent` stream while coalescing consecutive continuous `Scroll`, `PointerMove`, and `Resized` events without losing discrete input edges.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    /// - `Vec<WindowEvent>` - Events polled during the current frame tick.
+    pub fn dispatch_coalesced_window_events(&mut self, events: Vec<WindowEvent>) {
+        self.dispatch_coalesced_events(events);
+    }
+
+    /// Dispatches a frame's polled `WindowEvent` stream while coalescing consecutive continuous `Scroll`, `PointerMove`, and `Resized` events without losing discrete input edges.
     ///
     /// # Arguments
     ///
@@ -3247,6 +3304,12 @@ impl App {
                 {
                     pending = Some(WindowEvent::PointerMove(w2, p2));
                 }
+                (
+                    Some(WindowEvent::Resized(w1, _, _, _)),
+                    WindowEvent::Resized(w2, width, height, scale),
+                ) if w1 == w2 => {
+                    pending = Some(WindowEvent::Resized(w2, width, height, scale));
+                }
                 (Some(prev), next) => {
                     self.dispatch_window_event(prev);
                     pending = Some(next);
@@ -3259,6 +3322,142 @@ impl App {
         if let Some(last) = pending {
             self.dispatch_window_event(last);
         }
+    }
+
+    /// Executes zero-aliasing two-phase OS event polling/waiting so modal native resize loops (`sendEvent:` / `DispatchMessageW`) can re-enter `App` synchronously.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application.
+    /// - `NativeEventWait` - Non-blocking poll or blocking kernel wait policy.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Ordered pending window events.
+    fn poll_or_wait_events(&mut self, wait: NativeEventWait) -> Vec<WindowEvent> {
+        let batch: NativeEventBatch = {
+            let Self { platform, .. } = self;
+            platform.dequeue_native_events(wait)
+        };
+        let NativeEventBatch {
+            events,
+            modal_tokens,
+            needs_post_sync,
+        } = batch;
+        if !modal_tokens.is_empty() {
+            let app_addr: usize = (self as *mut Self) as usize;
+            let _guard: LiveResizeTrampolineGuard =
+                install_live_resize_trampoline(Self::dispatch_live_resize_trampoline, app_addr);
+            dispatch_native_modal_tokens(modal_tokens);
+        }
+        if needs_post_sync {
+            let Self { platform, .. } = self;
+            platform.finish_native_events(events)
+        } else {
+            events
+        }
+    }
+
+    /// Thread-local trampoline routing synchronous OS window delegate live-resize actions back into `App` without `&mut PlatformBackend` aliasing.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Raw `*mut App` address owned exclusively by the active `poll_or_wait_events` call.
+    /// - `NativeLiveResizeAction` - Live-resize begin, geometry update, or end action.
+    pub(crate) fn dispatch_live_resize_trampoline(app_addr: usize, action: NativeLiveResizeAction) {
+        if app_addr == 0 {
+            return;
+        }
+        // SAFETY: `app_addr` points to the live `App` on the current thread while `poll_or_wait_events` holds no sub-borrows and `LIVE_RESIZE_IN_PROGRESS` prevents re-entrancy.
+        let app: &mut Self = unsafe { &mut *(app_addr as *mut Self) };
+        match action {
+            NativeLiveResizeAction::Begin { native_window } => {
+                let wid: WindowId = {
+                    let Self { platform, .. } = app;
+                    platform
+                        .window_id_for_native_handle(native_window)
+                        .unwrap_or_else(|| app.get_window_state().get_id())
+                };
+                let Self { platform, .. } = app;
+                platform.set_live_resize_active(wid, true);
+            }
+            NativeLiveResizeAction::Resize {
+                native_window,
+                logical_width,
+                logical_height,
+                physical_width,
+                physical_height,
+                scale_factor,
+            } => {
+                let wid: WindowId = {
+                    let Self { platform, .. } = app;
+                    platform
+                        .window_id_for_native_handle(native_window)
+                        .unwrap_or_else(|| app.get_window_state().get_id())
+                };
+                let _: Result<bool, PlatformError> = app.handle_live_resize_now(
+                    wid,
+                    logical_width,
+                    logical_height,
+                    physical_width,
+                    physical_height,
+                    scale_factor,
+                );
+            }
+            NativeLiveResizeAction::End { native_window } => {
+                let wid: WindowId = {
+                    let Self { platform, .. } = app;
+                    platform
+                        .window_id_for_native_handle(native_window)
+                        .unwrap_or_else(|| app.get_window_state().get_id())
+                };
+                let Self { platform, .. } = app;
+                platform.set_live_resize_active(wid, false);
+            }
+        }
+    }
+
+    /// Synchronously applies updated logical/physical window dimensions, flushes reactive layout effects, and renders + presents immediately during live resize.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application.
+    /// - `WindowId` - Resizing window identifier.
+    /// - `u32` - Updated logical width in points.
+    /// - `u32` - Updated logical height in points.
+    /// - `u32` - Updated physical surface width in pixels.
+    /// - `u32` - Updated physical surface height in pixels.
+    /// - `f32` - Updated display backing scale factor.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<bool, PlatformError>` - `Ok(true)` when the resized frame rendered synchronously; `Ok(false)` when frozen or stopped.
+    pub fn handle_live_resize_now(
+        &mut self,
+        wid: WindowId,
+        logical_width: u32,
+        logical_height: u32,
+        physical_width: u32,
+        physical_height: u32,
+        scale_factor: f32,
+    ) -> Result<bool, PlatformError> {
+        if self.get_background_frozen() || !self.get_running() {
+            return Ok(false);
+        }
+        let safe_lw: u32 = logical_width.max(1);
+        let safe_lh: u32 = logical_height.max(1);
+        let safe_pw: u32 = physical_width.max(1);
+        let safe_ph: u32 = physical_height.max(1);
+        let safe_scale: f32 = clamp_viewport_scale(scale_factor);
+        {
+            let Self { platform, .. } = self;
+            platform.sync_live_resize_surface(wid, safe_lw, safe_lh, safe_pw, safe_ph, safe_scale);
+        }
+        self.set_exact_physical_viewport(safe_pw, safe_ph, safe_scale);
+        self.set_idle_badge_paint_pending(false);
+        let phase_mark: PhaseMark = Self::phase_start(self.get_telemetry_enabled());
+        let _: FrameStats = self.step_frame_after_events(true, phase_mark)?;
+        Ok(true)
     }
 
     /// Executes one complete frame tick: poll events, flush commands, layout, paint, render, and present.
@@ -3280,18 +3479,35 @@ impl App {
             Some(self.is_idle()),
         );
         let telemetry_on: bool = self.get_telemetry_enabled();
-        let mut phase_mark: PhaseMark = Self::phase_start(telemetry_on);
+        let phase_mark: PhaseMark = Self::phase_start(telemetry_on);
         self.sync_immersive_fullscreen();
         self.flush_window_commands()?;
-        let events: Vec<WindowEvent> = {
-            let Self { platform, .. } = self;
-            platform.poll_events()
-        };
+        let events: Vec<WindowEvent> = self.poll_or_wait_events(NativeEventWait::Poll);
         let had_input_events: bool = !events.is_empty();
         if had_input_events {
             self.get_mut_route_prewarmer().preempt();
             self.dispatch_coalesced_events(events);
         }
+        self.step_frame_after_events(had_input_events, phase_mark)
+    }
+
+    /// Executes the post-event frame pipeline (reactive flush, animations, layout, paint, render, and present) without polling OS events.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    /// - `bool` - Whether input or live-resize events occurred on this tick.
+    /// - `PhaseMark` - Frame telemetry timer started at the beginning of the tick.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, PlatformError>` - Rendered frame telemetry.
+    fn step_frame_after_events(
+        &mut self,
+        had_input_events: bool,
+        mut phase_mark: PhaseMark,
+    ) -> Result<FrameStats, PlatformError> {
+        let telemetry_on: bool = self.get_telemetry_enabled();
         let input_us: u64 = Self::phase_lap_us(&mut phase_mark);
         if self.get_background_frozen() {
             return Ok(self.record_background_frozen_frame(input_us));
@@ -4414,40 +4630,6 @@ impl App {
         Ok(stats)
     }
 
-    /// CoreFoundation run-loop timer callback keeping macOS live window border dragging repainting smoothly at native refresh rate.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Unused `CFRunLoopTimerRef`.
-    /// - `*mut c_void` - Pointer to the active `App`.
-    #[cfg(target_os = "macos")]
-    unsafe extern "C" fn macos_live_resize_tick(_timer: *mut c_void, info: *mut c_void) {
-        if info.is_null() {
-            return;
-        }
-        // SAFETY: `info` points to the live `App` on the main thread for the exact duration of `run_frames`.
-        let app: &mut Self = unsafe { &mut *info.cast::<Self>() };
-        if !app.should_pump_frames() || app.get_in_step_frame() {
-            return;
-        }
-        app.set_in_step_frame(true);
-        let _: Result<FrameStats, PlatformError> = app.step_frame();
-        app.set_in_step_frame(false);
-    }
-
-    /// CoreFoundation `CFRunLoopSource` callback signaled directly by hardware `CVDisplayLink` on `kCFRunLoopCommonModes`.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Pointer to the active `App`.
-    #[cfg(target_os = "macos")]
-    unsafe extern "C" fn macos_vsync_source_perform(info: *mut c_void) {
-        // SAFETY: Delegates to `macos_live_resize_tick` with the same main-thread `App` pointer lifetime.
-        unsafe {
-            Self::macos_live_resize_tick(null_mut(), info);
-        }
-    }
-
     /// Blocks on OS events while foreground-idle with zero wakeups per second and dispatches waking events immediately.
     ///
     /// # Arguments
@@ -4465,10 +4647,7 @@ impl App {
                 platform.apply_command(cmd)?;
             }
         }
-        let events: Vec<WindowEvent> = {
-            let Self { platform, .. } = self;
-            platform.wait_for_events()
-        };
+        let events: Vec<WindowEvent> = self.poll_or_wait_events(NativeEventWait::Infinite);
         let received: bool = !events.is_empty();
         if received {
             self.dispatch_coalesced_events(events);
@@ -4494,10 +4673,8 @@ impl App {
                 platform.apply_command(cmd)?;
             }
         }
-        let events: Vec<WindowEvent> = {
-            let Self { platform, .. } = self;
-            platform.wait_for_events_timeout(timeout_ms)
-        };
+        let events: Vec<WindowEvent> =
+            self.poll_or_wait_events(NativeEventWait::Timeout(timeout_ms));
         let received: bool = !events.is_empty();
         if received {
             self.dispatch_coalesced_events(events);
@@ -4508,7 +4685,7 @@ impl App {
     /// Runs the interactive frame loop until `max_frames` is reached or the window closes.
     ///
     /// Parks cleanly on kernel OS events (`wait_for_events`) with zero wakeups per second whenever the foreground
-    /// scene is completely static (`!has_pending_work()`), waking immediately on OS input or hardware `CVDisplayLink`.
+    /// scene is completely static (`!has_pending_work()`), while OS window delegates drive synchronous zero-lag live resizing.
     ///
     /// # Arguments
     ///
@@ -4519,28 +4696,6 @@ impl App {
     ///
     /// - `Result<FrameStats, PlatformError>` - Telemetry from the final rendered frame.
     pub fn run_frames(&mut self, max_frames: Option<u64>) -> Result<FrameStats, PlatformError> {
-        #[cfg(target_os = "macos")]
-        let live_timer: *mut c_void =
-            if max_frames.is_none() && self.platform_kind() == PlatformKind::MacOs {
-                macos_install_live_resize_timer(
-                    Self::macos_live_resize_tick,
-                    (self as *mut Self).cast(),
-                )
-            } else {
-                null_mut()
-            };
-        #[cfg(target_os = "macos")]
-        let vsync_source: *mut c_void =
-            if max_frames.is_none() && self.platform_kind() == PlatformKind::MacOs {
-                macos_install_vsync_runloop_source(
-                    Self::macos_vsync_source_perform,
-                    (self as *mut Self).cast(),
-                )
-            } else {
-                null_mut()
-            };
-        #[cfg(target_os = "macos")]
-        let mut live_timer_paused: bool = false;
         let mut idle_pump_paused: bool = false;
         let mut last_stats: FrameStats = FrameStats::default();
         let mut rendered: u64 = 0;
@@ -4551,14 +4706,6 @@ impl App {
         let mut next_deadline: Instant = prev_instant;
         while self.get_running() {
             if self.get_background_frozen() && max_frames.is_none() {
-                #[cfg(target_os = "macos")]
-                if !live_timer_paused {
-                    if !live_timer.is_null() {
-                        macos_set_live_resize_timer_paused(live_timer, true);
-                    }
-                    macos_set_vsync_runloop_source_active(false);
-                    live_timer_paused = true;
-                }
                 self.set_in_step_frame(true);
                 let wait_res: Result<FrameStats, PlatformError> = self.wait_background_events();
                 self.set_in_step_frame(false);
@@ -4575,14 +4722,6 @@ impl App {
                     prev_instant = resume_now;
                     next_deadline = resume_now;
                 }
-                #[cfg(target_os = "macos")]
-                if !self.get_background_frozen() && live_timer_paused {
-                    if !live_timer.is_null() {
-                        macos_set_live_resize_timer_paused(live_timer, false);
-                    }
-                    macos_set_vsync_runloop_source_active(true);
-                    live_timer_paused = false;
-                }
                 continue;
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -4596,14 +4735,6 @@ impl App {
                     platform.set_frame_pump_paused(true);
                     idle_pump_paused = true;
                 }
-                #[cfg(target_os = "macos")]
-                if !live_timer_paused {
-                    if !live_timer.is_null() {
-                        macos_set_live_resize_timer_paused(live_timer, true);
-                    }
-                    macos_set_vsync_runloop_source_active(false);
-                    live_timer_paused = true;
-                }
                 let settle_delay: Option<u64> = self.idle_settle_delay_ms();
                 if settle_delay.is_some()
                     && self.has_idle_settle_elapsed()
@@ -4612,20 +4743,10 @@ impl App {
                     let wake_now: Instant = Instant::now();
                     prev_instant = wake_now;
                     next_deadline = wake_now;
-                    if self.get_running() && !self.get_background_frozen() {
-                        if idle_pump_paused {
-                            let Self { platform, .. } = self;
-                            platform.set_frame_pump_paused(false);
-                            idle_pump_paused = false;
-                        }
-                        #[cfg(target_os = "macos")]
-                        if live_timer_paused {
-                            if !live_timer.is_null() {
-                                macos_set_live_resize_timer_paused(live_timer, false);
-                            }
-                            macos_set_vsync_runloop_source_active(true);
-                            live_timer_paused = false;
-                        }
+                    if self.get_running() && !self.get_background_frozen() && idle_pump_paused {
+                        let Self { platform, .. } = self;
+                        platform.set_frame_pump_paused(false);
+                        idle_pump_paused = false;
                     }
                     continue;
                 }
@@ -4652,20 +4773,14 @@ impl App {
                 let wake_now: Instant = Instant::now();
                 prev_instant = wake_now;
                 next_deadline = wake_now;
-                if self.get_running() && !self.get_background_frozen() && self.has_pending_work() {
-                    if idle_pump_paused {
-                        let Self { platform, .. } = self;
-                        platform.set_frame_pump_paused(false);
-                        idle_pump_paused = false;
-                    }
-                    #[cfg(target_os = "macos")]
-                    if live_timer_paused {
-                        if !live_timer.is_null() {
-                            macos_set_live_resize_timer_paused(live_timer, false);
-                        }
-                        macos_set_vsync_runloop_source_active(true);
-                        live_timer_paused = false;
-                    }
+                if self.get_running()
+                    && !self.get_background_frozen()
+                    && self.has_pending_work()
+                    && idle_pump_paused
+                {
+                    let Self { platform, .. } = self;
+                    platform.set_frame_pump_paused(false);
+                    idle_pump_paused = false;
                 }
                 continue;
             }
@@ -4710,14 +4825,6 @@ impl App {
                 break;
             }
             if self.get_background_frozen() && max_frames.is_none() {
-                #[cfg(target_os = "macos")]
-                if !live_timer_paused {
-                    if !live_timer.is_null() {
-                        macos_set_live_resize_timer_paused(live_timer, true);
-                    }
-                    macos_set_vsync_runloop_source_active(false);
-                    live_timer_paused = true;
-                }
                 continue;
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -4734,7 +4841,15 @@ impl App {
                             next_deadline = now;
                         }
                     } else {
-                        sleep(next_deadline.duration_since(now));
+                        #[cfg(target_os = "windows")]
+                        {
+                            let wait_us: u64 = next_deadline.duration_since(now).as_micros() as u64;
+                            win32_sleep_precise_us(wait_us);
+                        }
+                        #[cfg(not(target_os = "windows"))]
+                        {
+                            sleep(next_deadline.duration_since(now));
+                        }
                     }
                 } else {
                     next_deadline = frame_start;
@@ -4744,14 +4859,6 @@ impl App {
         if idle_pump_paused && !self.get_background_frozen() {
             let Self { platform, .. } = self;
             platform.set_frame_pump_paused(false);
-        }
-        #[cfg(target_os = "macos")]
-        if !vsync_source.is_null() {
-            macos_remove_vsync_runloop_source(vsync_source);
-        }
-        #[cfg(target_os = "macos")]
-        if !live_timer.is_null() {
-            macos_remove_live_resize_timer(live_timer);
         }
         if let Some(err) = loop_err {
             return Err(err);
@@ -4764,7 +4871,7 @@ impl App {
     /// # Arguments
     ///
     /// - `&Self` - Mutable app.
-    pub fn cancel_all_active_pointers(&mut self) {
+    pub(crate) fn cancel_all_active_pointers(&mut self) {
         let had_pointers: bool = !self.get_active_pointers().is_empty();
         self.get_mut_active_pointers().clear();
         self.get_mut_active_pointer_devices().clear();

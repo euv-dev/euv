@@ -3625,6 +3625,25 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeSetSurface(
     }
     let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
     let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    if !surface.is_null() && phys_width > 0 && phys_height > 0 && !h.native_window.is_null() {
+        let candidate_win: *mut ANativeWindow = unsafe { ANativeWindow_fromSurface(env, surface) };
+        if !candidate_win.is_null() {
+            let same_surface: bool = candidate_win == h.native_window;
+            if same_surface && (h.egl.is_some() || h.egl_fallback_software) {
+                unsafe { ANativeWindow_release(candidate_win) };
+                let pw: u32 = phys_width.max(200) as u32;
+                let ph: u32 = phys_height.max(200) as u32;
+                let s: f32 = scale.clamp(0.25, 16.0);
+                let _: bool =
+                    euv::android_set_native_window_frame_rate(h.native_window as usize, h.target_refresh_hz);
+                h.surface_w = pw;
+                h.surface_h = ph;
+                h.app.set_exact_physical_viewport(pw, ph, s);
+                return;
+            }
+            unsafe { ANativeWindow_release(candidate_win) };
+        }
+    }
     h.surface_generation = h.surface_generation.wrapping_add(1);
     h.pending_retry_present = false;
     h.pending_retry_surface_gen = h.surface_generation;

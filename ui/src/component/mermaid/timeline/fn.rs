@@ -173,9 +173,21 @@ pub(crate) fn build_gantt_commands(
                 eva.get_control(),
                 1.2,
             );
+            let ms_w: f32 = mermaid_measure_line_width(
+                GANTT_MILESTONE_TAG,
+                TL_SMALL_FONT,
+                FontWeight::SemiBold,
+            );
+            let ms_pill: Rect = Rect::new(mx + 12.0, bar_cy - 9.0, ms_w + 10.0, 18.0);
+            local_dl.push(DrawCommand::FillRoundedRect {
+                rect: ms_pill,
+                color: eva.get_background(),
+                radius: CornerRadius::all(4.0),
+                border: Border::default(),
+            });
             let _: Rect = draw_mermaid_single_line(
                 &mut local_dl,
-                Rect::new(mx + 14.0, bar_cy - 8.0, 120.0, 16.0),
+                Rect::new(mx + 17.0, bar_cy - 8.0, ms_w + 4.0, 16.0),
                 GANTT_MILESTONE_TAG,
                 TL_SMALL_FONT,
                 FontWeight::SemiBold,
@@ -203,8 +215,8 @@ pub(crate) fn build_gantt_commands(
             if tag_w + 12.0 <= bar_w {
                 let text_col: Color = mermaid_contrast_text_color(
                     bar_col,
-                    palette.get_primary_foreground(),
-                    palette.get_foreground(),
+                    Color::rgb(250, 250, 252),
+                    Color::rgb(15, 23, 42),
                 );
                 let _: Rect = draw_mermaid_single_line(
                     &mut local_dl,
@@ -216,9 +228,21 @@ pub(crate) fn build_gantt_commands(
                     TextAlign::Center,
                 );
             } else {
+                let tag_pill: Rect = Rect::new(
+                    bar_r.right() + 5.0,
+                    bar_r.get_y() + 2.0,
+                    tag_w + 10.0,
+                    bar_h - 4.0,
+                );
+                local_dl.push(DrawCommand::FillRoundedRect {
+                    rect: tag_pill,
+                    color: eva.get_background(),
+                    radius: CornerRadius::all(4.0),
+                    border: Border::default(),
+                });
                 let _: Rect = draw_mermaid_single_line(
                     &mut local_dl,
-                    Rect::new(bar_r.right() + 8.0, bar_r.get_y(), tag_w + 4.0, bar_h),
+                    Rect::new(bar_r.right() + 9.0, bar_r.get_y(), tag_w + 4.0, bar_h),
                     &dur_tag,
                     TL_SMALL_FONT,
                     FontWeight::SemiBold,
@@ -315,7 +339,8 @@ pub(crate) fn build_timeline_commands(
         cursor_y += title_wrap.get_total_h() + 14.0;
     }
     if has_sections {
-        let sec_h: f32 = 24.0;
+        let mut sec_spans: Vec<(usize, f32, f32, MermaidWrappedText)> = Vec::new();
+        let mut sec_h: f32 = 24.0;
         let mut idx: usize = 0;
         while idx < count {
             let sec_name: &str = tl.get_events()[idx].get_section().as_str();
@@ -328,32 +353,36 @@ pub(crate) fn build_timeline_commands(
             if !sec_name.is_empty() {
                 let sx: f32 = col_xs[idx];
                 let sr: f32 = col_xs[end_idx] + cols[end_idx].get_col_w();
-                let sec_col: Color =
-                    Color::hex(MERMAID_PIE_PALETTE[idx % MERMAID_PIE_PALETTE.len()]);
-                let pill_r: Rect = Rect::new(sx, cursor_y, sr - sx, sec_h);
-                local_dl.push(DrawCommand::FillRoundedRect {
-                    rect: pill_r,
-                    color: sec_col.with_alpha(26),
-                    radius: CornerRadius::all(6.0),
-                    border: Border::new(1.1, sec_col.with_alpha(160)),
-                });
                 let sec_wrap: MermaidWrappedText = mermaid_wrap_text(
                     sec_name,
                     TL_SMALL_FONT,
                     FontWeight::Bold,
-                    (pill_r.get_width() - 16.0).max(40.0),
+                    (sr - sx - 16.0).max(40.0),
                 );
-                draw_mermaid_wrapped_text(
-                    &mut local_dl,
-                    pill_r,
-                    &sec_wrap,
-                    TL_SMALL_FONT,
-                    FontWeight::Bold,
-                    sec_col,
-                    TextAlign::Center,
-                );
+                sec_h = sec_h.max((sec_wrap.get_total_h() + 10.0).ceil());
+                sec_spans.push((idx, sx, sr, sec_wrap));
             }
             idx = end_idx + 1;
+        }
+        for (start_i, sx, sr, sec_wrap) in sec_spans.into_iter() {
+            let sec_col: Color =
+                Color::hex(MERMAID_PIE_PALETTE[start_i % MERMAID_PIE_PALETTE.len()]);
+            let pill_r: Rect = Rect::new(sx, cursor_y, sr - sx, sec_h);
+            local_dl.push(DrawCommand::FillRoundedRect {
+                rect: pill_r,
+                color: sec_col.with_alpha(26),
+                radius: CornerRadius::all(6.0),
+                border: Border::new(1.1, sec_col.with_alpha(160)),
+            });
+            draw_mermaid_wrapped_text(
+                &mut local_dl,
+                pill_r,
+                &sec_wrap,
+                TL_SMALL_FONT,
+                FontWeight::Bold,
+                sec_col,
+                TextAlign::Center,
+            );
         }
         cursor_y += sec_h + 12.0;
     }
@@ -545,8 +574,35 @@ pub(crate) fn build_mindmap_commands(
         } else {
             node.get_shape()
         };
-        let (sz, wrapped): (Size, MermaidWrappedText) =
-            mermaid_measure_node_box(eff_shape, node.get_label());
+        let (sz, wrapped): (Size, MermaidWrappedText) = if depth == 0 {
+            let (base_sz, _): (Size, MermaidWrappedText) =
+                mermaid_measure_node_box(eff_shape, node.get_label());
+            let root_wrap: MermaidWrappedText = mermaid_wrap_text(
+                node.get_label(),
+                12.0,
+                FontWeight::Bold,
+                mermaid_node_wrap_width(eff_shape),
+            );
+            let mut w: f32 = base_sz
+                .get_width()
+                .max((root_wrap.get_max_line_w() + 34.0).ceil());
+            let mut h: f32 = base_sz
+                .get_height()
+                .max((root_wrap.get_total_h() + 20.0).ceil());
+            if matches!(
+                eff_shape,
+                MermaidNodeShape::Circle | MermaidNodeShape::DoubleCircle
+            ) {
+                let diag: f32 =
+                    (root_wrap.get_max_line_w() + 22.0).hypot(root_wrap.get_total_h() + 22.0);
+                let diam: f32 = w.max(h).max(diag.ceil());
+                w = diam;
+                h = diam;
+            }
+            (Size::new(w, h), root_wrap)
+        } else {
+            mermaid_measure_node_box(eff_shape, node.get_label())
+        };
         while let Some(&(pd, _)) = parent_stack.last() {
             if pd >= depth {
                 let _: Option<(usize, usize)> = parent_stack.pop();
@@ -618,7 +674,7 @@ pub(crate) fn build_mindmap_commands(
             let c_rect: Rect = rects[c_idx];
             let c_cy: f32 = c_rect.get_y() + c_rect.get_height() * 0.5;
             let branch_col: Color =
-                Color::hex(MERMAID_PIE_PALETTE[c_idx % MERMAID_PIE_PALETTE.len()]);
+                Color::hex(MERMAID_PIE_PALETTE[(p_depth + 1) % MERMAID_PIE_PALETTE.len()]);
             local_dl.push(DrawCommand::Line {
                 from: Point::new(bus_x, c_cy),
                 to: Point::new(c_rect.get_x(), c_cy),
@@ -661,6 +717,18 @@ pub(crate) fn build_mindmap_commands(
                     radius: (rad - 1.8).max(2.0),
                     color: fill,
                 });
+                if node.get_shape() == MermaidNodeShape::DoubleCircle {
+                    local_dl.push(DrawCommand::Circle {
+                        center: Point::new(cx, cy),
+                        radius: (rad - 4.6).max(2.0),
+                        color: accent,
+                    });
+                    local_dl.push(DrawCommand::Circle {
+                        center: Point::new(cx, cy),
+                        radius: (rad - 6.1).max(1.5),
+                        color: fill,
+                    });
+                }
             }
             MermaidNodeShape::Hexagon | MermaidNodeShape::Diamond => {
                 let poly: Vec<Point> = mermaid_shape_polygon(nr, node.get_shape());
@@ -773,6 +841,65 @@ pub(crate) fn build_gitgraph_commands(
         lane_ys.push(ly);
         cursor_y = ly + below_pad + 12.0;
     }
+    let mut positions: Vec<Point> = Vec::with_capacity(c_cnt);
+    let mut lane_min_x: Vec<f32> = vec![f32::INFINITY; b_cnt];
+    let mut lane_max_x: Vec<f32> = vec![f32::NEG_INFINITY; b_cnt];
+    for (ci, commit) in git.get_commits().iter().enumerate() {
+        let lane_idx: usize = commit.get_lane().min(b_cnt - 1);
+        let pt: Point = Point::new(commit_xs[ci], lane_ys[lane_idx]);
+        positions.push(pt);
+        lane_min_x[lane_idx] = lane_min_x[lane_idx].min(pt.get_x());
+        lane_max_x[lane_idx] = lane_max_x[lane_idx].max(pt.get_x());
+    }
+    let mut fork_slots: Vec<usize> = vec![0; c_cnt];
+    let mut merge_slots: Vec<usize> = vec![0; c_cnt];
+    let mut fork_elbows: Vec<Option<(usize, f32)>> = vec![None; c_cnt];
+    let mut merge_joins: Vec<Option<(usize, usize, f32)>> = vec![None; c_cnt];
+    for (ci, commit) in git.get_commits().iter().enumerate() {
+        let lane_idx: usize = commit.get_lane().min(b_cnt - 1);
+        let pt: Point = positions[ci];
+        if let Some(pidx) = commit.get_parent_idx()
+            && let Some(&prev_pt) = positions.get(pidx)
+            && (prev_pt.get_y() - pt.get_y()).abs() >= 0.5
+        {
+            let next_i: usize = (pidx + 1).min(ci);
+            let gap_l: f32 = commit_xs[pidx] + half_extents[pidx] + 2.0;
+            let gap_r: f32 = commit_xs[next_i] - half_extents[next_i] - 2.0;
+            let slot: usize = fork_slots[pidx];
+            fork_slots[pidx] += 1;
+            let elbow_x: f32 = if gap_r > gap_l {
+                let mid: f32 = (gap_l + gap_r) * 0.5;
+                let off: f32 = ((slot as f32) * 3.0).min((gap_r - gap_l) * 0.4);
+                (mid + off).clamp(gap_l, gap_r)
+            } else {
+                (prev_pt.get_x() + commit_xs[next_i]) * 0.5
+            };
+            lane_min_x[lane_idx] = lane_min_x[lane_idx].min(elbow_x);
+            fork_elbows[ci] = Some((pidx, elbow_x));
+        }
+        if let Some(src_lane) = commit.get_merge_from_lane()
+            && let Some(src_i) = (0..ci)
+                .rev()
+                .find(|&prev_i: &usize| git.get_commits()[prev_i].get_lane() == src_lane)
+        {
+            let prev_i: usize = ci.saturating_sub(1);
+            let gap_l: f32 = commit_xs[prev_i] + half_extents[prev_i] + 2.0;
+            let gap_r: f32 = commit_xs[ci] - half_extents[ci] - 2.0;
+            let slot: usize = merge_slots[ci];
+            merge_slots[ci] += 1;
+            let join_x: f32 = if gap_r > gap_l {
+                let mid: f32 = (gap_l + gap_r) * 0.5;
+                let off: f32 = ((slot as f32) * 3.0).min((gap_r - gap_l) * 0.4);
+                (mid - off).clamp(gap_l, gap_r)
+            } else {
+                (positions[src_i].get_x() + pt.get_x()) * 0.5
+            };
+            if src_lane < b_cnt {
+                lane_max_x[src_lane] = lane_max_x[src_lane].max(join_x);
+            }
+            merge_joins[ci] = Some((src_lane, src_i, join_x));
+        }
+    }
     let mut local_dl: DisplayList = DisplayList::default();
     for (bi, bname) in git.get_branches().iter().enumerate() {
         let ly: f32 = lane_ys[bi];
@@ -793,65 +920,69 @@ pub(crate) fn build_gitgraph_commands(
             palette.get_foreground(),
             TextAlign::Center,
         );
-        local_dl.push(DrawCommand::Line {
-            from: Point::new(rail_start_x - 10.0, ly),
-            to: Point::new(track_end_x, ly),
-            color: col.with_alpha(110),
-            width: 2.0,
-        });
-    }
-    let mut positions: Vec<Point> = Vec::with_capacity(c_cnt);
-    for (ci, commit) in git.get_commits().iter().enumerate() {
-        let lane_idx: usize = commit.get_lane().min(b_cnt - 1);
-        let pt: Point = Point::new(commit_xs[ci], lane_ys[lane_idx]);
-        positions.push(pt);
-        let col: Color = Color::hex(MERMAID_PIE_PALETTE[lane_idx % MERMAID_PIE_PALETTE.len()]);
-        if let Some(pidx) = commit.get_parent_idx()
-            && let Some(&prev_pt) = positions.get(pidx)
-        {
-            if (prev_pt.get_y() - pt.get_y()).abs() < 0.5 {
+        if bi == 0 {
+            local_dl.push(DrawCommand::Line {
+                from: Point::new(rail_start_x - 10.0, ly),
+                to: Point::new(track_end_x, ly),
+                color: col.with_alpha(110),
+                width: 2.0,
+            });
+        } else if lane_min_x[bi].is_finite() && lane_max_x[bi] >= lane_min_x[bi] {
+            let lead_end: f32 = lane_min_x[bi].max(rail_start_x - 10.0);
+            if lead_end > rail_start_x - 10.0 {
                 local_dl.push(DrawCommand::Line {
-                    from: prev_pt,
-                    to: pt,
-                    color: col,
-                    width: 2.4,
-                });
-            } else {
-                let elbow_x: f32 =
-                    (prev_pt.get_x() + 18.0).min((prev_pt.get_x() + pt.get_x()) * 0.5);
-                local_dl.push(DrawCommand::Line {
-                    from: prev_pt,
-                    to: Point::new(elbow_x, prev_pt.get_y()),
-                    color: col,
-                    width: 2.2,
-                });
-                local_dl.push(DrawCommand::Line {
-                    from: Point::new(elbow_x, prev_pt.get_y()),
-                    to: Point::new(elbow_x, pt.get_y()),
-                    color: col,
-                    width: 2.2,
-                });
-                local_dl.push(DrawCommand::Line {
-                    from: Point::new(elbow_x, pt.get_y()),
-                    to: pt,
-                    color: col,
-                    width: 2.2,
+                    from: Point::new(rail_start_x - 10.0, ly),
+                    to: Point::new(lead_end, ly),
+                    color: col.with_alpha(36),
+                    width: 1.0,
                 });
             }
+            local_dl.push(DrawCommand::Line {
+                from: Point::new(lane_min_x[bi], ly),
+                to: Point::new(lane_max_x[bi], ly),
+                color: col.with_alpha(115),
+                width: 2.0,
+            });
         }
-        if let Some(src_lane) = commit.get_merge_from_lane()
-            && let Some(src_pt) = positions
-                .iter()
-                .enumerate()
-                .rev()
-                .find(|&(prev_i, _): &(usize, &Point)| {
-                    prev_i < ci && git.get_commits()[prev_i].get_lane() == src_lane
-                })
-                .map(|(_, &pos): (usize, &Point)| pos)
+    }
+    for (ci, commit) in git.get_commits().iter().enumerate() {
+        let lane_idx: usize = commit.get_lane().min(b_cnt - 1);
+        let pt: Point = positions[ci];
+        let col: Color = Color::hex(MERMAID_PIE_PALETTE[lane_idx % MERMAID_PIE_PALETTE.len()]);
+        if let Some((pidx, elbow_x)) = fork_elbows[ci] {
+            let prev_pt: Point = positions[pidx];
+            local_dl.push(DrawCommand::Line {
+                from: prev_pt,
+                to: Point::new(elbow_x, prev_pt.get_y()),
+                color: col,
+                width: 2.2,
+            });
+            local_dl.push(DrawCommand::Line {
+                from: Point::new(elbow_x, prev_pt.get_y()),
+                to: Point::new(elbow_x, pt.get_y()),
+                color: col,
+                width: 2.2,
+            });
+            local_dl.push(DrawCommand::Line {
+                from: Point::new(elbow_x, pt.get_y()),
+                to: pt,
+                color: col,
+                width: 2.2,
+            });
+        } else if let Some(pidx) = commit.get_parent_idx()
+            && let Some(&prev_pt) = positions.get(pidx)
         {
+            local_dl.push(DrawCommand::Line {
+                from: prev_pt,
+                to: pt,
+                color: col,
+                width: 2.4,
+            });
+        }
+        if let Some((src_lane, src_i, join_x)) = merge_joins[ci] {
+            let src_pt: Point = positions[src_i];
             let merge_col: Color =
                 Color::hex(MERMAID_PIE_PALETTE[src_lane % MERMAID_PIE_PALETTE.len()]);
-            let join_x: f32 = (pt.get_x() - 18.0).max((src_pt.get_x() + pt.get_x()) * 0.5);
             mermaid_draw_dashed_line(
                 &mut local_dl,
                 src_pt,

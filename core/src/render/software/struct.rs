@@ -28,6 +28,12 @@ pub(crate) struct BandTaskSlice {
     /// Horizontal byte length restored per row (`width * 4` for full-width contiguous restore).
     #[get(type(copy))]
     pub(crate) restore_row_bytes: usize,
+    /// Starting index inside the CSR band command index buffer (`usize::MAX` when unbinned).
+    #[get(type(copy))]
+    pub(crate) bin_start: usize,
+    /// Number of intersecting prepped command indices binned into this strip.
+    #[get(type(copy))]
+    pub(crate) bin_len: usize,
 }
 
 /// Optional base-scene backdrop restore and fused full-viewport scrim LUT specification for band dispatch.
@@ -54,6 +60,8 @@ pub(crate) struct BandAuxSlices<'a> {
     pub(crate) rounded_clips: &'a [RoundedClipMask],
     /// Cached quadrant corner anti-aliasing masks.
     pub(crate) corner_masks: &'a [CachedCornerMask],
+    /// Optional CSR-binned slice of `PreppedCommand` indices intersecting the current band.
+    pub(crate) band_indices: Option<&'a [u32]>,
 }
 
 /// Precomputed 1D horizontal edge pixel sample reused across every vertical interior scanline of a rounded rectangle.
@@ -252,6 +260,10 @@ pub(crate) struct BandJob {
     pub(crate) prepped_ptr: usize,
     /// Length of the pre-processed `PreppedCommand` slice.
     pub(crate) prepped_len: usize,
+    /// Optional base address of the CSR-binned `u32` prepped-command index buffer (`0` when unbinned).
+    pub(crate) bin_cmds_ptr: usize,
+    /// Length of the CSR-binned `u32` prepped-command index buffer.
+    pub(crate) bin_cmds_len: usize,
     /// Base address of the per-frame pre-positioned `PositionedGlyph` slice.
     pub(crate) glyphs_ptr: usize,
     /// Length of the per-frame pre-positioned `PositionedGlyph` slice.
@@ -284,12 +296,26 @@ pub(crate) struct BandJob {
     pub(crate) total_shaded: AlignedAtomicUsize,
 }
 
+/// Reusable CSR band-binning and task-slice scratch buffers guarded by `BandWorkerPool`.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Default)]
+pub(crate) struct BandDispatchScratch {
+    /// Reusable horizontal band task slices for the active frame.
+    pub(crate) tasks: Vec<BandTaskSlice>,
+    /// Difference-array / running-count workspace (`len = band_count + 1`).
+    pub(crate) diff_counts: Vec<isize>,
+    /// CSR prefix-sum write cursors per horizontal band (`len = band_count`).
+    pub(crate) bin_cursors: Vec<usize>,
+    /// Flat CSR command index buffer storing strictly intersecting `PreppedCommand` indices in paint order.
+    pub(crate) bin_cmds: Vec<u32>,
+}
+
 /// Software rasterizer band dispatcher delegating lock-free work execution to the unified `EngineWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub(crate) struct BandWorkerPool {
-    /// Non-blocking guard owning reusable horizontal band task slices across frames.
-    pub(crate) dispatch_tasks: Mutex<Vec<BandTaskSlice>>,
+    /// Non-blocking guard owning reusable horizontal band task slices and CSR binning buffers across frames.
+    pub(crate) dispatch_tasks: Mutex<BandDispatchScratch>,
 }
 
 /// Preprocessed draw-command metadata computed once on the main thread before parallel band rasterization.

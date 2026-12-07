@@ -38,7 +38,7 @@ Mandatory architecture boundaries, AI-native verification invariants, panic fore
 - **Mandatory Cross-Platform Panic Forensics**: Preserve always-active cold-path panic forensics (`install_panic_forensics_hook()`, zero hot-path locks/allocations) capturing forced stack backtraces, exact error messages, source locations, and thread metadata on every panic across all platforms (including unwind boundaries and restored terminals), with live scene/event breadcrumbs gated behind `devtools`; never silently swallow panics.
 - **Devtools Isolation & Strict `--release` Stripping Boundary**: Gate AI introspection, `DevAutomationBridge`, `window.__euvAiProtocol`, `euv_ai_protocol_dispatch_json`, and dev hooks strictly behind `#[cfg(any(debug_assertions, feature = "devtools"))]` / `#[cfg(not(any(debug_assertions, feature = "devtools")))]` (`default = []` across `euv-core`, `euv`, `euv-automation`, `euv-example`; enabled in debug builds automatically and opt-in for `--release` `euv-cli` `euv verify`) inside framework/component internals so business code calls normal APIs cleanly. All CI client/release builds compile strictly in `--release` without `devtools` (`debug_assertions = false`) and must contain zero dev/AI protocol markers.
 - **Test-First New Feature Discipline**: Before implementing any new feature or behavioral addition, first write and complete the corresponding unit tests in the target crate's `tests/` tree covering expected behavior, boundary conditions, and error/fallback branches.
-- **Full & Incremental Line + Branch Coverage Gate**: Every PR MUST pass `./scripts/test/coverage-gate.sh` (`cargo +nightly llvm-cov --all-features --workspace --branch`) enforcing ratcheted full-workspace and incremental line + branch coverage floors in `performance/observability/baselines/coverage-v1.json` toward the 100% line and branch coverage target in CI.
+- **Full & Incremental Line + Branch Coverage Gate**: Every PR MUST pass `crate coverage --profile coverage --line-threshold 78 --branch-threshold 58 --inc-line-threshold 90 --inc-branch-threshold 70 --base-ref origin/master --show-missed` via `crate-cli` (no standalone coverage scripts) enforcing full-workspace and incremental line + branch coverage toward the 100% target in CI.
 
 ---
 
@@ -67,7 +67,7 @@ Keep human-facing `README.md` and crate `README.md` files strictly free of AI/ag
    cargo run -p euv-cli -- verify --suite all
    cargo clippy -p euv-ui --no-default-features --all-targets -- -D warnings
    cargo clippy --all-features --workspace --all-targets -- -D warnings
-   ./scripts/test/coverage-gate.sh
+   crate coverage --profile coverage --line-threshold 78 --branch-threshold 58 --inc-line-threshold 90 --inc-branch-threshold 70 --base-ref origin/master --show-missed
    ./scripts/test/e2e-all.sh
    ```
    Pass all Rust, dependency-order, protocol-validator, and pure-English gates in `~/.agents/skills/rust-standards`, `~/.agents/skills/euv-verify-protocol`, and `~/.agents/skills/git-standards`.

@@ -18,24 +18,6 @@ impl ThemeKey {
         Self { scheme, mode }
     }
 
-    /// Extracts a 2-byte `ThemeKey` from an existing `ThemeTokens` bundle.
-    ///
-    /// # Arguments
-    ///
-    /// - `&ThemeTokens` - Source theme tokens.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Matching 2-byte theme key.
-    #[inline(always)]
-    #[must_use]
-    pub const fn from_tokens(tokens: &ThemeTokens) -> Self {
-        Self {
-            scheme: tokens.scheme,
-            mode: tokens.mode,
-        }
-    }
-
     /// Returns the canonical `0..34` index into `THEME_TOKENS_LUT`.
     ///
     /// # Arguments
@@ -74,21 +56,6 @@ impl ThemeKey {
             ThemeMode::Dark
         };
         Some(schemes[scheme_idx].theme_key(mode))
-    }
-
-    /// Resolves a zero-copy `'static` reference into `THEME_TOKENS_LUT` in O(1).
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Compact 2-byte theme key.
-    ///
-    /// # Returns
-    ///
-    /// - `&'static ThemeTokens` - Borrowed static token bundle.
-    #[inline(always)]
-    #[must_use]
-    pub fn resolve_static(self) -> &'static ThemeTokens {
-        ThemeTokens::resolve_static(self)
     }
 
     /// Copies the matching `ThemeTokens` bundle from `THEME_TOKENS_LUT` in O(1).
@@ -562,7 +529,7 @@ impl ThemeTokens {
     /// - `&'static Self` - Static reference into `THEME_TOKENS_LUT`.
     #[inline(always)]
     #[must_use]
-    pub fn resolve_static(key: ThemeKey) -> &'static Self {
+    pub(crate) fn resolve_static(key: ThemeKey) -> &'static Self {
         &THEME_TOKENS_LUT.get_or_init(Self::build_tokens_lut)[key.lut_index()]
     }
 
@@ -577,8 +544,8 @@ impl ThemeTokens {
     /// - `ThemeKey` - Compact 2-byte `(scheme, mode)` key.
     #[inline(always)]
     #[must_use]
-    pub const fn key(&self) -> ThemeKey {
-        ThemeKey::from_tokens(self)
+    pub fn key(&self) -> ThemeKey {
+        ThemeKey::new(self.get_scheme(), self.get_mode())
     }
 
     /// Resolves complete `ThemeTokens` for any `(DesignScheme, ThemeMode)` pair via O(1) static LUT lookup.

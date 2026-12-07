@@ -5631,8 +5631,8 @@ fn game_engine3d_pbr_six_backend_surface_materials_and_sky_clouds_parity() {
         assert_eq!(surface_detail_to_u8(mode), tag);
         assert_eq!(u8_to_surface_detail(tag), mode);
     }
-    let backend_shaders: [(&str, &str); 5] = [
-        ("Metal", include_str!("../../src/render/gpu/const.rs")),
+    let glsl_shared: &str = include_str!("../../src/platform/backend/const.rs");
+    for &(label, alias_src) in [
         ("WebGL2", include_str!("../../src/platform/web/const.rs")),
         (
             "AndroidGLES3",
@@ -5642,6 +5642,17 @@ fn game_engine3d_pbr_six_backend_surface_materials_and_sky_clouds_parity() {
             "LinuxGLES3",
             include_str!("../../src/platform/linux/const.rs"),
         ),
+    ]
+    .iter()
+    {
+        assert!(
+            alias_src.contains("GLSL_ES3_SCENE_3D_MESH_FRAG"),
+            "{label} must alias canonical GLSL_ES3_SCENE_3D_MESH_FRAG"
+        );
+    }
+    let backend_shaders: [(&str, &str); 3] = [
+        ("Metal", include_str!("../../src/render/gpu/const.rs")),
+        ("GlslEs300Shared", glsl_shared),
         (
             "WindowsD3D11",
             include_str!("../../src/platform/windows/const.rs"),
@@ -5901,8 +5912,8 @@ fn game_engine3d_volumetric_drift_smoke_alpha_billboards_and_clouds() {
         saw_smoke_quad,
         "GPU alpha pass must contain volumetric smoke billboard instances (detail_mode == 9.0)"
     );
-    let backend_shaders: [(&str, &str); 5] = [
-        ("Metal", include_str!("../../src/render/gpu/const.rs")),
+    let glsl_shared: &str = include_str!("../../src/platform/backend/const.rs");
+    for &(label, alias_src) in [
         ("WebGL2", include_str!("../../src/platform/web/const.rs")),
         (
             "AndroidGLES3",
@@ -5912,6 +5923,18 @@ fn game_engine3d_volumetric_drift_smoke_alpha_billboards_and_clouds() {
             "LinuxGLES3",
             include_str!("../../src/platform/linux/const.rs"),
         ),
+    ]
+    .iter()
+    {
+        assert!(
+            alias_src.contains("GLSL_ES3_SCENE_3D_SKY_FRAG")
+                && alias_src.contains("GLSL_ES3_SCENE_3D_MESH_FRAG"),
+            "{label} must alias canonical GLSL ES 3.00 3D sky and mesh shaders"
+        );
+    }
+    let backend_shaders: [(&str, &str); 3] = [
+        ("Metal", include_str!("../../src/render/gpu/const.rs")),
+        ("GlslEs300Shared", glsl_shared),
         (
             "WindowsD3D11",
             include_str!("../../src/platform/windows/const.rs"),
@@ -6546,4 +6569,212 @@ fn game_engine_host_freeze_and_resume_clean_zero_hitch_reentry() {
     assert_eq!(immediate_host.pending_resume_defer_frames(), 0);
     assert_eq!(immediate_host.step(1.0 / 60.0), 1);
     assert_eq!(immediate_steps.get(), 1);
+}
+
+#[test]
+fn render_particles_interpolated_tracks_subtick_alpha_smoothly() {
+    let mut particles: ParticleSystem = ParticleSystem::with_capacity(8);
+    let mut cfg: ParticleEmitterConfig = ParticleEmitterConfig::default();
+    cfg.set_base_angle(0.0)
+        .set_spread_rad(0.0)
+        .set_min_speed(120.0)
+        .set_max_speed(120.0)
+        .set_min_life(1.0)
+        .set_max_life(1.0)
+        .set_drag(0.0)
+        .set_start_size(4.0)
+        .set_end_size(8.0)
+        .set_start_color(Color::rgba(255, 255, 255, 255))
+        .set_end_color(Color::rgba(255, 255, 255, 255));
+    particles.emit_burst(Point::new(100.0, 60.0), 1, cfg);
+    let fixed_dt: f32 = 1.0 / 60.0;
+    let _: usize = particles.update(fixed_dt);
+    let mut cam: Camera2D = Camera2D::default();
+    cam.set_position(Point::new(100.0, 60.0)).set_zoom(1.0);
+    let bounds: Rect = Rect::new(0.0, 0.0, 400.0, 200.0);
+    let mut centers: [f32; 3] = [0.0; 3];
+    for (idx, alpha) in [0.0f32, 0.5f32, 1.0f32].into_iter().enumerate() {
+        let mut dl: DisplayList = DisplayList::default();
+        let mut ctx: GameRenderContext<'_> = GameRenderContext::new(bounds, &mut dl);
+        let drawn: usize = ctx.render_particles_interpolated(&particles, &cam, alpha, fixed_dt);
+        assert_eq!(drawn, 1);
+        let cx: f32 = dl
+            .get_commands()
+            .iter()
+            .find_map(|cmd: &DrawCommand| match cmd {
+                DrawCommand::Circle { center, .. } => Some(center.get_x()),
+                _ => None,
+            })
+            .expect("interpolated particle circle");
+        centers[idx] = cx;
+    }
+    assert!(centers[0] < centers[1] && centers[1] < centers[2]);
+    let expected_mid: f32 = (centers[0] + centers[2]) * 0.5;
+    assert!((centers[1] - expected_mid).abs() < 0.05);
+    assert!((centers[2] - centers[0] - 2.0).abs() < 0.05);
+}
+
+#[test]
+fn renderer3d_interpolated_tsr_into_pool_blends_camera_and_restores_world() {
+    let mut world: World3D = World3D::default();
+    let mesh_id: usize = world.register_mesh(MeshLodChain::single_level(Mesh3D::box_mesh(
+        "TestCube",
+        1.8,
+        1.8,
+        1.8,
+        false,
+        PbrMaterial::default(),
+    )));
+    let start_tr: Transform3D = Transform3D::new(Vec3::new(0.0, 0.0, -4.0), 0.0, Vec3::splat(1.0));
+    let obj_idx: usize =
+        world.spawn_object("DynCube", mesh_id, start_tr, PbrMaterial::default(), false);
+    world.get_mut_objects()[obj_idx].set_is_dynamic(true);
+    let mut cam0: Camera3D = Camera3D::default();
+    cam0.set_position(Vec3::new(-1.2, 0.4, 2.0));
+    world.set_camera(cam0);
+    let mut snaps: DoubleBufferedSnapshot<World3DSnapshot> =
+        DoubleBufferedSnapshot::new(World3DSnapshot::capture(&world, 0, false, vec![], vec![]));
+    let mut cam1: Camera3D = cam0;
+    cam1.set_position(Vec3::new(1.2, 0.4, 2.0));
+    world.set_camera(cam1);
+    let moved_tr: Transform3D = Transform3D::new(Vec3::new(1.6, 0.0, -4.0), 0.5, Vec3::splat(1.0));
+    world.get_mut_objects()[obj_idx].set_transform(moved_tr);
+    let next_snap: World3DSnapshot = World3DSnapshot::capture(&world, 1, false, vec![], vec![]);
+    snaps.commit(next_snap);
+    let mut quality: RenderQualityConfig = RenderQualityConfig::default();
+    quality
+        .set_anti_aliasing(AntiAliasingMode::Tsr)
+        .set_resolution_scale(0.67);
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let pool: RenderBufferPool = RenderBufferPool::with_capacity(2);
+    let lease_mid: PooledFrameLease = renderer
+        .render_world_interpolated_tsr_into_pool(
+            &mut world,
+            &snaps,
+            0.5,
+            (64, 48),
+            &quality,
+            (&pool, 1),
+        )
+        .expect("mid TSR lease");
+    assert_eq!(world.get_camera(), cam1);
+    assert_eq!(world.get_objects()[obj_idx].get_transform(), moved_tr);
+    let mid_pixels: Vec<u8> = lease_mid.as_slice().to_vec();
+    lease_mid.submit_in_flight();
+    let _: usize = pool.retire_fence(1);
+    let lease_end: PooledFrameLease = renderer
+        .render_world_interpolated_tsr_into_pool(
+            &mut world,
+            &snaps,
+            1.0,
+            (64, 48),
+            &quality,
+            (&pool, 2),
+        )
+        .expect("end TSR lease");
+    assert_ne!(mid_pixels.as_slice(), lease_end.as_slice());
+    lease_end.submit_in_flight();
+    let _: usize = pool.retire_fence(2);
+}
+
+#[test]
+fn world3d_gpu_scene_pass_interpolates_active_perspective_and_orthographic_scene_cameras() {
+    let mut world: World3D = World3D::default();
+    let mesh_id: usize = world.register_mesh(MeshLodChain::single_level(Mesh3D::box_mesh(
+        "cube",
+        1.0,
+        1.0,
+        1.0,
+        false,
+        PbrMaterial::default(),
+    )));
+    let _: usize = world.spawn_object(
+        "cube",
+        mesh_id,
+        Transform3D::default(),
+        PbrMaterial::default(),
+        false,
+    );
+    let mut cam0: Camera3D = Camera3D::default();
+    cam0.set_position(Vec3::new(0.0, 2.0, 8.0));
+    let mut cam1: Camera3D = cam0;
+    cam1.set_position(Vec3::new(4.0, 2.0, 8.0));
+    world.set_camera(cam0);
+    let persp_cam: SceneCamera3D = SceneCamera3D {
+        name: "persp".to_string(),
+        node_id: None,
+        position: Vec3::new(0.0, 2.0, 8.0),
+        rotation: Quat::default(),
+        projection: GltfCameraProjection::Perspective {
+            yfov_rad: 60.0_f32.to_radians(),
+            aspect_ratio: None,
+            znear: 0.1,
+            zfar: Some(100.0),
+        },
+    };
+    let ortho_cam: SceneCamera3D = SceneCamera3D {
+        name: "ortho".to_string(),
+        node_id: None,
+        position: Vec3::new(0.0, 2.0, 8.0),
+        rotation: Quat::default(),
+        projection: GltfCameraProjection::Orthographic {
+            xmag: 4.0,
+            ymag: 4.0,
+            znear: 0.1,
+            zfar: 100.0,
+        },
+    };
+    world.get_mut_scene_cameras().push(persp_cam);
+    world.get_mut_scene_cameras().push(ortho_cam);
+    let (mesh_buf, mesh_ranges): (Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) =
+        world.build_gpu_mesh_buffer(1);
+    let quality: RenderQualityConfig = RenderQualityConfig::default();
+
+    let static_snaps: DoubleBufferedSnapshot<World3DSnapshot> =
+        DoubleBufferedSnapshot::new(World3DSnapshot::capture(&world, 0, false, vec![], vec![]));
+
+    let mut moving_snaps: DoubleBufferedSnapshot<World3DSnapshot> =
+        DoubleBufferedSnapshot::new(World3DSnapshot::capture(&world, 0, false, vec![], vec![]));
+    world.set_camera(cam1);
+    moving_snaps.commit(World3DSnapshot::capture(&world, 1, false, vec![], vec![]));
+
+    assert!(world.set_active_scene_camera(Some(0)));
+    let pass_persp_static: GpuWorld3dScenePass = world.build_gpu_scene_pass(
+        &static_snaps,
+        0.5,
+        (128, 96),
+        &quality,
+        (&mesh_buf, &mesh_ranges),
+    );
+    let pass_persp_moving: GpuWorld3dScenePass = world.build_gpu_scene_pass(
+        &moving_snaps,
+        0.5,
+        (128, 96),
+        &quality,
+        (&mesh_buf, &mesh_ranges),
+    );
+    assert_ne!(
+        pass_persp_static.get_view_proj(),
+        pass_persp_moving.get_view_proj()
+    );
+
+    assert!(world.set_active_scene_camera(Some(1)));
+    let pass_ortho_static: GpuWorld3dScenePass = world.build_gpu_scene_pass(
+        &static_snaps,
+        0.5,
+        (128, 96),
+        &quality,
+        (&mesh_buf, &mesh_ranges),
+    );
+    let pass_ortho_moving: GpuWorld3dScenePass = world.build_gpu_scene_pass(
+        &moving_snaps,
+        0.5,
+        (128, 96),
+        &quality,
+        (&mesh_buf, &mesh_ranges),
+    );
+    assert_ne!(
+        pass_ortho_static.get_view_proj(),
+        pass_ortho_moving.get_view_proj()
+    );
 }

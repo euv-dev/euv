@@ -57,7 +57,7 @@ crate_bin = shutil.which("crate", path=env["PATH"])
 if crate_bin is None:
     print(
         "pre-commit (.githooks/euv): 'crate' not found on PATH. "
-        "Install with: cargo install crate-cli --version 11.2.0 --locked",
+        "Install with: cargo install crate-cli --version 11.3.0 --locked",
         file=sys.stderr,
     )
     sys.exit(1)
@@ -149,11 +149,29 @@ cargo clippy --manifest-path performance/Cargo.toml --all-targets --no-default-f
 echo "pre-commit (.githooks/euv): [CI tests] running workspace tests ..."
 cargo test --all-features --workspace
 
-# 5. CI `coverage` job: full + incremental line and branch coverage ratchet
-echo "pre-commit (.githooks/euv): [CI coverage] running scripts/test/coverage-gate.sh ..."
-EUV_COVERAGE_JSON="$TMP_HOOK_DIR/euv-cov.json" \
-    EUV_COVERAGE_REPORT_JSON="$TMP_HOOK_DIR/euv-cov-report.json" \
-    bash "$REPO_ROOT/scripts/test/coverage-gate.sh"
+# 5. CI `coverage` job: full + incremental line and branch coverage via crate-cli
+if git rev-parse --verify origin/master >/dev/null 2>&1; then
+    BASE_REF="origin/master"
+elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+    BASE_REF="HEAD~1"
+else
+    BASE_REF="HEAD"
+fi
+echo "pre-commit (.githooks/euv): [CI coverage] running crate coverage (base: $BASE_REF) ..."
+COV_TARGET_ARGS=()
+if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
+    COV_TARGET_ARGS+=(--target-dir "$CARGO_TARGET_DIR")
+fi
+crate coverage \
+    --profile coverage \
+    --line-threshold 78 \
+    --branch-threshold 58 \
+    --inc-line-threshold 90 \
+    --inc-branch-threshold 70 \
+    --base-ref "$BASE_REF" \
+    ${COV_TARGET_ARGS[@]+"${COV_TARGET_ARGS[@]}"} \
+    --json-out "$TMP_HOOK_DIR/euv-cov-report.json" \
+    --show-missed
 
 # 6. CI `build` job: 7-platform target checks (-D warnings), headless smoke, CLI verification, and stress benchmarks
 echo "pre-commit (.githooks/euv): [CI build] checking 7 platform targets (-D warnings) ..."

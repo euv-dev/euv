@@ -782,25 +782,7 @@ pub(crate) fn draw_gear_icon(bounds: Rect, display_list: &mut DisplayList, color
 ///
 /// - `&'static str` - Human-readable scheme title.
 pub(crate) fn scheme_display_label(scheme: DesignScheme) -> &'static str {
-    match scheme {
-        DesignScheme::Shadcn => "Shadcn",
-        DesignScheme::Cupertino => "Cupertino",
-        DesignScheme::Material => "Material",
-        DesignScheme::Fluent => "Fluent",
-        DesignScheme::AntDesign => "Ant Design",
-        DesignScheme::Bootstrap => "Bootstrap",
-        DesignScheme::DaisyUi => "DaisyUI",
-        DesignScheme::Geist => "Geist",
-        DesignScheme::HeroUi => "HeroUI",
-        DesignScheme::Linear => "Linear",
-        DesignScheme::Mantine => "Mantine",
-        DesignScheme::Monochrome => "Monochrome",
-        DesignScheme::Notion => "Notion",
-        DesignScheme::Park => "Park UI",
-        DesignScheme::Radix => "Radix",
-        DesignScheme::Stripe => "Stripe",
-        DesignScheme::Supabase => "Supabase",
-    }
+    scheme.display_label()
 }
 
 /// Renders a Lucide-grade 24×24 `Palette` vector icon with an active theme accent swatch dot into `dl`.

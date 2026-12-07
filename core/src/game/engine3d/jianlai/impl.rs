@@ -318,7 +318,7 @@ impl JianlaiClothSim {
         pelvis_world: Vec3,
         head_world: Vec3,
     ) -> (f32, f32, f32, f32) {
-        let dt: f32 = dt_secs.clamp(0.002, 0.033);
+        let dt: f32 = dt_secs.clamp(1.0e-5, 0.033);
         {
             let cloth: &mut VerletClothSolver = self.get_mut_robe_cloth();
             let _: &mut VerletClothSolver = cloth.set_wind(wind_accel);
@@ -805,7 +805,7 @@ impl JianlaiSceneController {
     /// - `f32` - Frame delta time in seconds.
     pub fn step(&mut self, world: &mut World3D, dt_secs: f32) {
         let dt: f32 = if dt_secs.is_finite() && dt_secs > 0.0 {
-            dt_secs.clamp(0.001, 0.05)
+            dt_secs.clamp(1.0e-6, 0.05)
         } else {
             1.0 / 60.0
         };

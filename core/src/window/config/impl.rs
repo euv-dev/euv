@@ -51,26 +51,7 @@ impl Default for WindowConfig {
 }
 
 /// Conversion and helper methods for `SafeAreaInsets`.
-impl SafeAreaInsets {
-    /// Converts safe-area insets directly into layout `Edges`.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Safe-area insets.
-    ///
-    /// # Returns
-    ///
-    /// - `Edges` - Equivalent padding edges.
-    #[must_use]
-    pub fn to_edges(&self) -> Edges {
-        Edges::new(
-            self.get_top(),
-            self.get_right(),
-            self.get_bottom(),
-            self.get_left(),
-        )
-    }
-}
+impl SafeAreaInsets {}
 
 /// Convenience setters and safe optional accessors for `WindowConfig`.
 impl WindowConfig {
@@ -87,36 +68,6 @@ impl WindowConfig {
     /// - `&mut Self` - Mutable reference for fluent setter chaining.
     pub fn set_size(&mut self, width: u32, height: u32) -> &mut Self {
         self.set_width(width.max(1)).set_height(height.max(1))
-    }
-
-    /// Returns the optional minimum size tuple.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Window configuration.
-    ///
-    /// # Returns
-    ///
-    /// - `Option<(u32, u32)>` - Minimum logical dimensions if set.
-    #[must_use]
-    pub fn min_size_value(&self) -> Option<(u32, u32)> {
-        let Self { min_size, .. } = self;
-        *min_size
-    }
-
-    /// Returns the optional maximum size tuple.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Window configuration.
-    ///
-    /// # Returns
-    ///
-    /// - `Option<(u32, u32)>` - Maximum logical dimensions if set.
-    #[must_use]
-    pub fn max_size_value(&self) -> Option<(u32, u32)> {
-        let Self { max_size, .. } = self;
-        *max_size
     }
 
     /// Returns the optional initial window position.
@@ -164,21 +115,6 @@ impl WindowConfig {
     pub fn icon_value(&self) -> Option<ImageBuffer> {
         let Self { icon, .. } = self;
         icon.clone()
-    }
-
-    /// Returns the optional application icon asset path.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Window configuration.
-    ///
-    /// # Returns
-    ///
-    /// - `Option<String>` - Configured icon asset path if set.
-    #[must_use]
-    pub fn icon_path_value(&self) -> Option<String> {
-        let Self { icon_path, .. } = self;
-        icon_path.clone()
     }
 }
 

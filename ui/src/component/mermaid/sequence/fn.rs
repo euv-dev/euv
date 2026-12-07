@@ -187,6 +187,16 @@ pub(crate) fn build_sequence_commands(
                     if lo < hi {
                         let slot: usize = lo * count + hi;
                         min_dist[slot] = min_dist[slot].max(nw - 36.0);
+                    } else {
+                        let half_need: f32 = nw.max(84.0) * 0.5 + 24.0;
+                        if lo > 0 {
+                            let left_slot: usize = (lo - 1) * count + lo;
+                            min_dist[left_slot] = min_dist[left_slot].max(half_need);
+                        }
+                        if lo + 1 < count {
+                            let right_slot: usize = lo * count + (lo + 1);
+                            min_dist[right_slot] = min_dist[right_slot].max(half_need);
+                        }
                     }
                 }
             }
@@ -342,6 +352,17 @@ pub(crate) fn build_sequence_commands(
         let inset: f32 = (blk.get_depth() as f32) * 10.0;
         let need_right: f32 = frame_left + inset + tab_w + lbl_w + 34.0 + inset;
         frame_right = frame_right.max(need_right);
+        for div in blk.get_dividers().iter() {
+            if !div.get_label().is_empty() {
+                let dl_w: f32 = mermaid_measure_line_width(
+                    div.get_label(),
+                    SEQ_BLOCK_TAB_FONT,
+                    FontWeight::SemiBold,
+                );
+                let div_need: f32 = frame_left + inset + dl_w + 30.0 + inset;
+                frame_right = frame_right.max(div_need);
+            }
+        }
         let _: usize = b_idx;
     }
     for (b_idx, blk) in seq.get_blocks().iter().enumerate() {
@@ -559,14 +580,21 @@ pub(crate) fn build_sequence_commands(
         {
             let ay: f32 = start_rl.get_top_y();
             let ah: f32 = (end_rl.get_bottom_y() - ay).max(20.0);
+            let act_rect: Rect = Rect::new(
+                cx - SEQ_ACTIVATION_HALF_W,
+                ay,
+                SEQ_ACTIVATION_HALF_W * 2.0,
+                ah,
+            );
             local_dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(
-                    cx - SEQ_ACTIVATION_HALF_W,
-                    ay,
-                    SEQ_ACTIVATION_HALF_W * 2.0,
-                    ah,
-                ),
-                color: eva.get_function().with_alpha(64),
+                rect: act_rect,
+                color: palette.get_card(),
+                radius: CornerRadius::all(3.0),
+                border: Border::default(),
+            });
+            local_dl.push(DrawCommand::FillRoundedRect {
+                rect: act_rect,
+                color: eva.get_function().with_alpha(58),
                 radius: CornerRadius::all(3.0),
                 border: Border::new(1.2, eva.get_function()),
             });

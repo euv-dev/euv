@@ -382,7 +382,7 @@ function scheduleNextFrame(cb) {
     rafId = requestAnimationFrame(cb);
   } else {
     rafIsTimeout = true;
-    rafId = setTimeout(() => cb(Date.now()), 16);
+    rafId = setTimeout(() => cb(Date.now()), 0);
   }
 }
 

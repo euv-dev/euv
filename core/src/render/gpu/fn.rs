@@ -332,6 +332,23 @@ pub(crate) fn configure_native_metal_display_sync(layer_handle: usize, enabled: 
     }
 }
 
+/// Configures `CAMetalLayer.presentsWithTransaction` on Apple platforms so live window resizes commit frames atomically with CoreAnimation transactions.
+///
+/// # Arguments
+///
+/// - `usize` - Raw `CAMetalLayer*` pointer.
+/// - `bool` - `true` while live resize is active; `false` for uncapped asynchronous submission.
+pub(crate) fn configure_native_metal_presents_with_transaction(layer_handle: usize, enabled: bool) {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        metal_set_layer_presents_with_transaction(layer_handle, enabled);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    {
+        let _: (usize, bool) = (layer_handle, enabled);
+    }
+}
+
 /// Uploads a dirty sub-rectangle of R8 or RGBA8 texels into a resident native GPU texture without full-texture reallocation.
 ///
 /// # Arguments
@@ -2178,6 +2195,8 @@ pub(crate) fn cached_metal_selectors() -> &'static MetalSelectors {
         responds_to_sel: mtl_sel_cstr(MTL_SEL_RESPONDS_TO_SEL) as usize,
         status: mtl_sel_cstr(MTL_SEL_STATUS) as usize,
         wait_until_completed: mtl_sel_cstr(MTL_SEL_WAIT_UNTIL_COMPLETED) as usize,
+        wait_until_scheduled: mtl_sel_cstr(MTL_SEL_WAIT_UNTIL_SCHEDULED) as usize,
+        present: mtl_sel_cstr(MTL_SEL_PRESENT) as usize,
         gpu_start_time: mtl_sel_cstr(MTL_SEL_GPU_START_TIME) as usize,
         gpu_end_time: mtl_sel_cstr(MTL_SEL_GPU_END_TIME) as usize,
         next_drawable: mtl_sel_cstr(MTL_SEL_NEXT_DRAWABLE) as usize,
@@ -2205,30 +2224,48 @@ pub(crate) fn cached_metal_selectors() -> &'static MetalSelectors {
     })
 }
 
-/// Resolves whether macOS `CAMetalLayer.displaySyncEnabled` should be active by default (`false` when uncapped throughput env flags are set).
+/// Resolves whether macOS `CAMetalLayer.displaySyncEnabled` should be active for `mode` (`Immediate`/`Mailbox` default `false` for uncapped throughput; env overrides respected).
+///
+/// # Arguments
+///
+/// - `PresentMode` - Requested swapchain presentation synchronization mode.
 ///
 /// # Returns
 ///
-/// - `bool` - `true` for tear-free native VRR sync; `false` when uncapped non-blocking presentation is requested.
+/// - `bool` - `true` for hardware display VSync; `false` for uncapped non-blocking presentation.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[must_use]
+pub fn metal_preferred_display_sync_enabled_for_mode(mode: PresentMode) -> bool {
+    if let Ok(val) = env::var(ENV_UNCAPPED_PRESENT) {
+        let trimmed: &str = val.trim();
+        if trimmed == MTL_ENV_VALUE_ON || trimmed.eq_ignore_ascii_case(MTL_ENV_VALUE_TRUE) {
+            return false;
+        }
+        if trimmed == MTL_ENV_VALUE_OFF || trimmed.eq_ignore_ascii_case(MTL_ENV_VALUE_FALSE) {
+            return true;
+        }
+    }
+    if let Ok(val) = env::var(ENV_METAL_DISPLAY_SYNC) {
+        let trimmed: &str = val.trim();
+        if trimmed == MTL_ENV_VALUE_OFF || trimmed.eq_ignore_ascii_case(MTL_ENV_VALUE_FALSE) {
+            return false;
+        }
+        if trimmed == MTL_ENV_VALUE_ON || trimmed.eq_ignore_ascii_case(MTL_ENV_VALUE_TRUE) {
+            return true;
+        }
+    }
+    mode == PresentMode::VSync
+}
+
+/// Resolves whether macOS `CAMetalLayer.displaySyncEnabled` should be active by default (`false` for uncapped default `PresentMode::Immediate`).
+///
+/// # Returns
+///
+/// - `bool` - `true` when display sync is explicitly forced; `false` for uncapped non-blocking presentation.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[must_use]
 pub(crate) fn metal_preferred_display_sync_enabled() -> bool {
-    let uncapped_env: bool = env::var(ENV_UNCAPPED_PRESENT)
-        .map(|val: String| {
-            let trimmed: &str = val.trim();
-            trimmed == MTL_ENV_VALUE_ON || trimmed.eq_ignore_ascii_case(MTL_ENV_VALUE_TRUE)
-        })
-        .unwrap_or(false);
-    if uncapped_env {
-        return false;
-    }
-    let sync_disabled: bool = env::var(ENV_METAL_DISPLAY_SYNC)
-        .map(|val: String| {
-            let trimmed: &str = val.trim();
-            trimmed == MTL_ENV_VALUE_OFF || trimmed.eq_ignore_ascii_case(MTL_ENV_VALUE_FALSE)
-        })
-        .unwrap_or(false);
-    !sync_disabled
+    metal_preferred_display_sync_enabled_for_mode(PresentMode::default())
 }
 
 /// Applies `CAMetalLayer.displaySyncEnabled` when supported by the host Apple OS layer (macOS).
@@ -2246,6 +2283,24 @@ fn metal_set_layer_display_sync(layer_handle: usize, enabled: bool) {
     let sel_sync: *mut c_void = mtl_sel_cstr(MTL_SEL_SET_DISPLAY_SYNC);
     if mtl_responds_to_sel(layer, sel_sync) {
         mtl_send_void_bool(layer, sel_sync, enabled);
+    }
+}
+
+/// Updates `CAMetalLayer.presentsWithTransaction` directly on an attached Apple Metal layer.
+///
+/// # Arguments
+///
+/// - `usize` - Target `CAMetalLayer*` pointer.
+/// - `bool` - `true` for synchronous CoreAnimation live-resize transaction commits; `false` for uncapped async draws.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn metal_set_layer_presents_with_transaction(layer_handle: usize, enabled: bool) {
+    if layer_handle == 0 {
+        return;
+    }
+    let layer: *mut c_void = layer_handle as *mut c_void;
+    let sel_tx: *mut c_void = mtl_sel_cstr(MTL_SEL_SET_PRESENTS_WITH_TRANSACTION);
+    if mtl_responds_to_sel(layer, sel_tx) {
+        mtl_send_void_bool(layer, sel_tx, enabled);
     }
 }
 
@@ -2437,6 +2492,7 @@ fn metal_submit_ring_frame(
                     prim_item.prim_kind() == PrimKind::BackdropBlur
                 })
         });
+    let present_with_transaction: bool = driver.get_present_with_transaction();
     let total_bytes: usize = total_instances.saturating_mul(size_of::<GpuPrimitiveInstance>());
     let NativeGpuDriver {
         ring_slots,
@@ -2562,6 +2618,7 @@ fn metal_submit_ring_frame(
         if mtl_responds_to_sel(cmd_buf, sel_completed) {
             mtl_send_void_ptr1(cmd_buf, sel_completed, metal_completed_block_ptr());
         }
+        let mut sync_present_drawable: *mut c_void = null_mut();
         if !layer_ptr.is_null() && !pipeline.is_null() {
             if width > 0
                 && height > 0
@@ -2849,7 +2906,11 @@ fn metal_submit_ring_frame(
                             mtl_send_void_ptr1(drawable, sel_pres, metal_presented_block_ptr());
                         }
                     }
-                    mtl_send_void_ptr1(cmd_buf, sel.present_drawable as *mut c_void, drawable);
+                    if present_with_transaction {
+                        sync_present_drawable = drawable;
+                    } else {
+                        mtl_send_void_ptr1(cmd_buf, sel.present_drawable as *mut c_void, drawable);
+                    }
                 }
             }
         }
@@ -2857,6 +2918,10 @@ fn metal_submit_ring_frame(
         slot.set_in_flight_cmd_buffer(retained_cmd);
         let _: u64 = SUBMITTED_GPU_FENCE.fetch_add(1, Ordering::AcqRel);
         mtl_send_void0(cmd_buf, sel.commit as *mut c_void);
+        if !sync_present_drawable.is_null() {
+            mtl_send_void0(cmd_buf, sel.wait_until_scheduled as *mut c_void);
+            mtl_send_void0(sync_present_drawable, sel.present as *mut c_void);
+        }
     }
     *ring_cursor = (slot_idx + 1) % GPU_DRIVER_RING_SLOTS;
     unsafe { objc_autoreleasePoolPop(pool) };

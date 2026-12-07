@@ -124,7 +124,7 @@ All crates share a unified version in root [`Cargo.toml`](./Cargo.toml) (Rust ed
 | [`euv-docs`](./docs/README.md)               | `docs/`        | Zero-JS static and multi-locale WASM documentation site generator and interactive viewer                 |
 | [`euv-automation`](./automation/README.md)   | `automation/`  | Headless UI automation, layout anomaly auditor, E2E record/replay, and debug-only AI Schema v2 bridge    |
 | [`euv-performance`](./performance/README.md) | `performance/` | Reproducible CPU/GPU/allocation/TTFF benchmarks, 240/360/480Hz stress matrix & observability reports     |
-| [`euv-example`](./example/README.md)         | `example/`     | 27-route modular showcase app exercising UI kits, streaming Markdown, 3D modeling/RT, fluids & media     |
+| [`euv-example`](./example/README.md)         | `example/`     | 26-route modular showcase app exercising UI kits, streaming Markdown, 3D/Blender/RT, fluids & media      |
 
 ---
 

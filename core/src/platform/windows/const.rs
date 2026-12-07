@@ -73,6 +73,15 @@ pub(crate) const WM_KILLFOCUS: u32 = 0x0008;
 /// Win32 `WM_PAINT` message constant.
 pub(crate) const WM_PAINT: u32 = 0x000F;
 
+/// Win32 `WM_ERASEBKGND` message constant suppressed to prevent GDI white flash during live resize.
+pub(crate) const WM_ERASEBKGND: u32 = 0x0014;
+
+/// Win32 `WM_ENTERSIZEMOVE` message constant emitted when Win32 enters the modal resize/move loop.
+pub(crate) const WM_ENTERSIZEMOVE: u32 = 0x0231;
+
+/// Win32 `WM_EXITSIZEMOVE` message constant emitted when Win32 exits the modal resize/move loop.
+pub(crate) const WM_EXITSIZEMOVE: u32 = 0x0232;
+
 /// Win32 `WM_CLOSE` message constant.
 pub(crate) const WM_CLOSE: u32 = 0x0010;
 

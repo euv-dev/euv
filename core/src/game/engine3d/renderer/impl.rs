@@ -16802,8 +16802,78 @@ impl Renderer3D {
         quality: &RenderQualityConfig,
         target_pool: (&RenderBufferPool, u64),
     ) -> Option<PooledFrameLease> {
+        self.render_world_interpolated_dispatch_into_pool(
+            world,
+            snapshots,
+            alpha,
+            viewport,
+            quality,
+            (target_pool.0, target_pool.1, false),
+        )
+    }
+
+    /// Renders `world` at sub-native resolution using discontinuity-safe snapshot interpolation at `alpha` and reconstructs native TSR output into `target_pool`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable 3D renderer.
+    /// - `&mut World3D` - 3D world holding shared mesh library, lighting, and BVH acceleration structures.
+    /// - `&DoubleBufferedSnapshot<World3DSnapshot>` - Immutable `(prev_state, curr_state)` snapshot buffer.
+    /// - `f32` - Normalized interpolation alpha in `[0.0, 1.0]`.
+    /// - `(u32, u32)` - Target native output `(width, height)` in pixels.
+    /// - `&RenderQualityConfig` - Runtime quality settings controlling internal TSR scale.
+    /// - `(&RenderBufferPool, u64)` - Bounded CPU output buffer pool and submission fence value.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PooledFrameLease>` - Rendered interpolated TSR frame lease, or `None` under pool backpressure.
+    #[must_use]
+    pub fn render_world_interpolated_tsr_into_pool(
+        &mut self,
+        world: &mut World3D,
+        snapshots: &DoubleBufferedSnapshot<World3DSnapshot>,
+        alpha: f32,
+        viewport: (u32, u32),
+        quality: &RenderQualityConfig,
+        target_pool: (&RenderBufferPool, u64),
+    ) -> Option<PooledFrameLease> {
+        self.render_world_interpolated_dispatch_into_pool(
+            world,
+            snapshots,
+            alpha,
+            viewport,
+            quality,
+            (target_pool.0, target_pool.1, true),
+        )
+    }
+
+    /// Applies discontinuity-safe snapshot interpolation to `world`, invokes either native or TSR pooled rendering, and restores `world` state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable 3D renderer.
+    /// - `&mut World3D` - 3D world updated temporarily during interpolated rendering.
+    /// - `&DoubleBufferedSnapshot<World3DSnapshot>` - Immutable `(prev_state, curr_state)` snapshot buffer.
+    /// - `f32` - Normalized interpolation alpha in `[0.0, 1.0]`.
+    /// - `(u32, u32)` - Target viewport `(width, height)` in pixels.
+    /// - `&RenderQualityConfig` - Runtime quality settings.
+    /// - `(&RenderBufferPool, u64, bool)` - Output buffer pool, submission fence value, and whether to dispatch through TSR (`true`) or native (`false`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PooledFrameLease>` - Rendered interpolated frame lease, or `None` under pool backpressure.
+    #[must_use]
+    fn render_world_interpolated_dispatch_into_pool(
+        &mut self,
+        world: &mut World3D,
+        snapshots: &DoubleBufferedSnapshot<World3DSnapshot>,
+        alpha: f32,
+        viewport: (u32, u32),
+        quality: &RenderQualityConfig,
+        target_pool: (&RenderBufferPool, u64, bool),
+    ) -> Option<PooledFrameLease> {
         let (viewport_w, viewport_h): (u32, u32) = viewport;
-        let (pool, fence_id): (&RenderBufferPool, u64) = target_pool;
+        let (pool, fence_id, use_tsr): (&RenderBufferPool, u64, bool) = target_pool;
         if quality.get_ray_tracing() != RayTracingMode::Off
             && (world.get_bvh_dirty() || world.get_dynamic_bvh_dirty())
         {
@@ -16886,8 +16956,16 @@ impl Renderer3D {
                 world.override_dynamic_instance_pose(obj_idx, blended_tr, world_b);
             }
         }
-        let result: Option<PooledFrameLease> =
-            self.render_world_into_pool(world, viewport_w, viewport_h, quality, pool, fence_id);
+        let result: Option<PooledFrameLease> = if use_tsr {
+            self.render_world_tsr_into_pool(
+                world,
+                (viewport_w, viewport_h),
+                quality,
+                (pool, fence_id),
+            )
+        } else {
+            self.render_world_into_pool(world, viewport_w, viewport_h, quality, pool, fence_id)
+        };
         world.set_camera(saved_cam);
         for &(idx, transform_val, wb) in saved_objs.iter() {
             let is_dyn: bool = world

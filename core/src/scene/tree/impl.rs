@@ -3165,7 +3165,7 @@ impl SceneTree {
         if len == 0 {
             return false;
         }
-        let step: f32 = dt_secs.clamp(0.001, 0.05);
+        let step: f32 = dt_secs.clamp(1.0e-6, 0.05);
         let mut any_updated: bool = false;
         let mut write_idx: usize = 0;
         for read_idx in 0..len {

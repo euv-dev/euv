@@ -31,6 +31,12 @@ pub use {
     platform::*, reactive::*, render::*, runtime::*, scene::*, style::*, system::*, window::*,
 };
 
+#[cfg(all(test, target_os = "linux"))]
+use platform::{
+    linux_drain_wayland_xdg_events, linux_wayland_destroy_xdg_proxies, linux_wayland_set_title,
+    linux_xdg_surface_configure, linux_xdg_toplevel_close, linux_xdg_toplevel_configure,
+    linux_xdg_wm_base_ping,
+};
 #[cfg(target_arch = "aarch64")]
 use std::arch::aarch64::{
     float32x4_t, uint32x4_t, vaddq_f32, vaddvq_f32, vaddvq_u32, vandq_u32, vcgeq_f32, vcleq_f32,
@@ -80,7 +86,7 @@ use std::{
     marker::PhantomData,
     mem::{MaybeUninit, align_of, size_of, swap, take, transmute},
     ops::{Add, Mul, Sub},
-    panic::{AssertUnwindSafe, PanicHookInfo, catch_unwind, set_hook, take_hook},
+    panic::{AssertUnwindSafe, PanicHookInfo, catch_unwind, resume_unwind, set_hook, take_hook},
     path::{Path, PathBuf},
     ptr::{drop_in_place, null_mut},
     rc::Rc,

@@ -42,6 +42,46 @@ impl StreamingMarkdownParser {
         }
     }
 
+    /// Returns the unconsumed tail slice starting at `tail_offset`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Incremental parser state.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Active unfinalized tail text slice.
+    #[must_use]
+    fn active_tail_slice(&self) -> &str {
+        let offset: usize = self.get_tail_offset();
+        let buf: &str = self.get_active_tail().as_str();
+        if offset >= buf.len() {
+            ""
+        } else {
+            &buf[offset..]
+        }
+    }
+
+    /// Advances the monotonic read cursor by `consumed` bytes and compacts `active_tail` in amortized `O(1)` time.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable incremental parser state.
+    /// - `usize` - Number of newly committed UTF-8 bytes consumed from the active tail.
+    fn advance_tail_offset(&mut self, consumed: usize) {
+        let next_off: usize = self.get_tail_offset().saturating_add(consumed);
+        let buf_len: usize = self.get_active_tail().len();
+        if next_off >= buf_len {
+            self.get_mut_active_tail().clear();
+            let _: &mut Self = self.set_tail_offset(0);
+        } else if next_off >= 4096 && next_off.saturating_mul(2) >= buf_len {
+            self.get_mut_active_tail().replace_range(..next_off, "");
+            let _: &mut Self = self.set_tail_offset(0);
+        } else {
+            let _: &mut Self = self.set_tail_offset(next_off);
+        }
+    }
+
     /// Appends one streaming UTF-8 text chunk in O(Δ) time, committing finalized prefix blocks without re-parsing prior blocks.
     ///
     /// # Arguments
@@ -70,7 +110,7 @@ impl StreamingMarkdownParser {
         loop {
             let elapsed_ms: u64 = self.get_thinking_elapsed_ms();
             let parsed_opt: Option<(StreamingMdBlockKind, usize, Option<StreamingFootnote>)> =
-                try_parse_one_block(self.get_active_tail().as_str(), false, false, elapsed_ms);
+                try_parse_one_block(self.active_tail_slice(), false, false, elapsed_ms);
             let Some((kind, consumed, foot_opt)) = parsed_opt else {
                 break;
             };
@@ -89,7 +129,7 @@ impl StreamingMarkdownParser {
             if let Some(foot) = foot_opt {
                 self.get_mut_footnotes().push(foot);
             }
-            let _: String = self.get_mut_active_tail().drain(..consumed).collect();
+            self.advance_tail_offset(consumed);
             newly_committed += 1;
         }
         let tail_changed: bool = self.rebuild_healed_tail();
@@ -116,7 +156,7 @@ impl StreamingMarkdownParser {
         loop {
             let elapsed_ms: u64 = self.get_thinking_elapsed_ms();
             let parsed_opt: Option<(StreamingMdBlockKind, usize, Option<StreamingFootnote>)> =
-                try_parse_one_block(self.get_active_tail().as_str(), true, false, elapsed_ms);
+                try_parse_one_block(self.active_tail_slice(), true, false, elapsed_ms);
             let Some((kind, consumed, foot_opt)) = parsed_opt else {
                 break;
             };
@@ -132,10 +172,11 @@ impl StreamingMarkdownParser {
             if let Some(foot) = foot_opt {
                 self.get_mut_footnotes().push(foot);
             }
-            let _: String = self.get_mut_active_tail().drain(..consumed).collect();
+            self.advance_tail_offset(consumed);
             newly_committed += 1;
         }
         self.get_mut_active_tail().clear();
+        let _: &mut Self = self.set_tail_offset(0);
         let had_tail: bool = !self.get_healed_tail_blocks().is_empty();
         self.get_mut_healed_tail_blocks().clear();
         let _: &mut Self = self.set_is_thinking_open(false);
@@ -157,6 +198,7 @@ impl StreamingMarkdownParser {
     pub fn reset(&mut self) {
         self.get_mut_committed_blocks().clear();
         self.get_mut_active_tail().clear();
+        let _: &mut Self = self.set_tail_offset(0);
         self.get_mut_healed_tail_blocks().clear();
         self.get_mut_footnotes().clear();
         let _: &mut Self = self.set_allocated_block_count(0);
@@ -176,15 +218,14 @@ impl StreamingMarkdownParser {
     ///
     /// - `bool` - `true` when the rebuilt healed tail blocks differ from the previous snapshot.
     fn rebuild_healed_tail(&mut self) -> bool {
-        let trimmed_empty: bool = self.get_active_tail().trim().is_empty();
+        let trimmed_empty: bool = self.active_tail_slice().trim().is_empty();
         if trimmed_empty {
             let changed: bool = !self.get_healed_tail_blocks().is_empty();
             self.get_mut_healed_tail_blocks().clear();
             let _: &mut Self = self.set_is_thinking_open(false);
             return changed;
         }
-        let healed_info: HealedMarkdownTail =
-            heal_streaming_markdown(self.get_active_tail().as_str());
+        let healed_info: HealedMarkdownTail = heal_streaming_markdown(self.active_tail_slice());
         let thinking_open: bool = healed_info.get_is_thinking_open();
         let _: &mut Self = self.set_is_thinking_open(thinking_open);
         let open_fence: bool = healed_info.get_is_open_code_fence();

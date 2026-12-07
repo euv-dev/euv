@@ -339,21 +339,40 @@ impl EuvDataGrid {
                 })
                 .collect();
             if !resolved_sorts.is_empty() {
-                indices.sort_by(|lhs: &usize, rhs: &usize| {
-                    for (ci, dir, is_num) in resolved_sorts.iter().copied() {
-                        let a_val: &str = rows[*lhs].get(ci).map(String::as_str).unwrap_or("");
-                        let b_val: &str = rows[*rhs].get(ci).map(String::as_str).unwrap_or("");
-                        let ord: Ordering = compare_grid_cells(a_val, b_val, is_num);
-                        let directed: Ordering = match dir {
-                            EuvDataGridSortDir::Ascending => ord,
-                            EuvDataGridSortDir::Descending => ord.reverse(),
-                        };
-                        if directed != Ordering::Equal {
-                            return directed;
+                let mut keyed: Vec<(usize, Vec<GridCellSortKey>)> = indices
+                    .iter()
+                    .map(|&row_idx: &usize| {
+                        let row_keys: Vec<GridCellSortKey> = resolved_sorts
+                            .iter()
+                            .map(|&(ci, _, is_num): &(usize, EuvDataGridSortDir, bool)| {
+                                let cell_val: &str =
+                                    rows[row_idx].get(ci).map(String::as_str).unwrap_or("");
+                                precompute_grid_cell_key(cell_val, is_num)
+                            })
+                            .collect();
+                        (row_idx, row_keys)
+                    })
+                    .collect();
+                keyed.sort_by(
+                    |lhs: &(usize, Vec<GridCellSortKey>), rhs: &(usize, Vec<GridCellSortKey>)| {
+                        for (k_idx, &(_, dir, _)) in resolved_sorts.iter().enumerate() {
+                            let ord: Ordering =
+                                compare_grid_cell_keys(&lhs.1[k_idx], &rhs.1[k_idx]);
+                            let directed: Ordering = match dir {
+                                EuvDataGridSortDir::Ascending => ord,
+                                EuvDataGridSortDir::Descending => ord.reverse(),
+                            };
+                            if directed != Ordering::Equal {
+                                return directed;
+                            }
                         }
-                    }
-                    lhs.cmp(rhs)
-                });
+                        lhs.0.cmp(&rhs.0)
+                    },
+                );
+                indices = keyed
+                    .into_iter()
+                    .map(|(row_idx, _): (usize, Vec<GridCellSortKey>)| row_idx)
+                    .collect();
             }
         }
         indices

@@ -135,7 +135,7 @@ fn all_showcase_fullscreen_pages_share_unified_icon_only_buttons_across_themes_a
         create_showcase_app(true, RenderMode::Software).expect("showcase app");
     let wid: WindowId = app.get_window_state().get_id();
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
-    let routes: [&str; 9] = [
+    let routes: [&str; 8] = [
         ROUTE_GAME,
         ROUTE_GAME_3D,
         ROUTE_WATER,
@@ -143,7 +143,6 @@ fn all_showcase_fullscreen_pages_share_unified_icon_only_buttons_across_themes_a
         ROUTE_MERMAID,
         ROUTE_MARKDOWN,
         ROUTE_DATA,
-        ROUTE_ENGINE_SANDBOX,
         ROUTE_BLENDER,
     ];
     let matrices: [(ThemeMode, u32, u32); 4] = [
