@@ -239,6 +239,10 @@ pub(crate) struct Viewport3DCanvasSpec {
     pub(crate) world: Option<Rc<RefCell<World3D>>>,
     /// Shared lazily allocated CPU fallback `Renderer3D` instance reused across inline and fullscreen viewports.
     pub(crate) renderer: Rc<RefCell<Option<Box<Renderer3D>>>>,
+    /// Shared last rendered CPU fallback framebuffer reused on deferred route-resume frames for zero-hitch re-entry.
+    pub(crate) last_cpu_frame: Rc<RefCell<Option<ImageBuffer>>>,
+    /// Optional owning `GameEngineHost` whose resume-deferral state gates synchronous frame-0 CPU re-rasterization.
+    pub(crate) defer_host: Option<GameEngineHost>,
     /// Shared frame-budgeted GPU staging belt enforcing `<= 4 MiB` and `<= 1.5 ms` upload caps.
     pub(crate) upload_belt: Rc<RefCell<GpuUploadBelt>>,
     /// Optional lock-free telemetry tap storing the latest `GpuPbrCullStats` produced by hardware PBR submission.
@@ -357,6 +361,10 @@ pub struct EuvViewport3D {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) world: Option<Rc<RefCell<World3D>>>,
+    /// Optional owning `GameEngineHost` whose route-resume deferral state lets this viewport blit its cached CPU frame hitch-free on frame 0.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) defer_host: Option<GameEngineHost>,
     /// Optional caller-owned `GpuUploadBelt` enforcing `<= 4 MiB` and `<= 1.5 ms` incremental upload budgets across frames.
     #[debug(skip)]
     #[get(skip)]

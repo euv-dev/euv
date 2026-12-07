@@ -437,3 +437,91 @@ fn viewport3d_raycast_click_to_pick_debug_views_and_theme_switch_work() {
     let dark_stats: FrameStats = app.step_frame().unwrap();
     assert_ne!(dark_stats.get_frame_hash(), 0);
 }
+
+#[test]
+fn viewport3d_defer_host_reuses_cached_cpu_frame_across_deferred_resume() {
+    struct NoopDeferredScene;
+    impl GameScene for NoopDeferredScene {
+        fn fixed_update(&mut self, _dt: f32, _input: &InputState) {}
+        fn render(&mut self, _alpha: f32, ctx: &mut GameRenderContext<'_>) {
+            ctx.clear(Color::hex(0x000000));
+        }
+    }
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut world: World3D = World3D::default();
+    let mesh: Mesh3D =
+        Mesh3D::box_mesh("DeferredCube", 1.2, 1.2, 1.2, false, PbrMaterial::default());
+    let mesh_id: usize = world.register_mesh(MeshLodChain::from_mesh(mesh));
+    let desc: SpawnObjectDesc = SpawnObjectDesc::new("DeferredCube", mesh_id).with_transform(
+        Transform3D::new(Vec3::new(0.0, 0.5, 0.0), 0.0, Vec3::new(1.0, 1.0, 1.0)),
+    );
+    let _: usize = world.spawn_with(&desc);
+    let world_rc: Rc<RefCell<World3D>> = Rc::new(RefCell::new(world));
+    let host: GameEngineHost = GameEngineHost::new(NoopDeferredScene, 1.0 / 60.0)
+        .with_resume_defer_frames(DEFAULT_DEFERRED_RESUME_FRAMES);
+    host.freeze();
+    host.resume_clean();
+    assert!(host.is_resume_defer_active());
+    let mut wcfg: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = wcfg.set_size(640, 400).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(wcfg);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    app.attach_game_host(host.clone());
+    let cam_sig: Signal<EuvViewport3DCameraState> =
+        Signal::new(EuvViewport3DCameraState::default());
+    let fs_sig: Signal<bool> = Signal::new(false);
+    let world_mount: Rc<RefCell<World3D>> = Rc::clone(&world_rc);
+    let host_mount: GameEngineHost = host.clone();
+    let _: NodeId = app.mount(move || {
+        let pump_style: Style = style! {
+            Width(Length::Px(1.0))
+            Height(Length::Px(1.0))
+        };
+        let root_style: Style = style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+        };
+        let pump_node: NodeId = host_mount.mount_viewport(pump_style);
+        view! {
+            column {
+                style: root_style
+                { pump_node }
+                EuvViewport3D {
+                    title: "Deferred Studio".to_string()
+                    camera: cam_sig
+                    fullscreen: fs_sig
+                    world: Some(world_mount)
+                    defer_host: Some(host_mount)
+                    tokens: tokens
+                }
+            }
+        }
+    });
+    let cold_stats: FrameStats = app.step_game_frame(1.0 / 60.0).expect("cold layout frame");
+    assert!(host.is_resume_defer_active());
+    assert_ne!(cold_stats.get_frame_hash(), 0);
+    let defer_step_stats: FrameStats = app
+        .step_game_frame(1.0 / 60.0)
+        .expect("cold deferred step frame");
+    assert!(host.is_resume_defer_active());
+    assert_ne!(defer_step_stats.get_frame_hash(), 0);
+    let live_stats: FrameStats = app.step_game_frame(1.0 / 60.0).expect("live render frame");
+    assert!(!host.is_resume_defer_active());
+    assert_ne!(live_stats.get_frame_hash(), 0);
+    host.freeze();
+    host.resume_clean();
+    assert!(host.is_resume_defer_active());
+    let cached_stats: FrameStats = app
+        .step_game_frame(1.0 / 60.0)
+        .expect("cached deferred resume frame");
+    assert!(host.is_resume_defer_active());
+    assert_eq!(cached_stats.get_frame_hash(), live_stats.get_frame_hash());
+    let post_resume_stats: FrameStats = app
+        .step_game_frame(1.0 / 60.0)
+        .expect("post-resume live frame");
+    assert!(!host.is_resume_defer_active());
+    assert_ne!(post_resume_stats.get_frame_hash(), 0);
+}

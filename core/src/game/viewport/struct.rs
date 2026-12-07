@@ -47,4 +47,9 @@ pub struct GameEngineHost {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) pending_resume_defer: Rc<Cell<u8>>,
+    /// Tracks whether the most recent host step consumed a resume-deferral frame so companion viewports reuse cached frames on the same paint pass.
+    #[debug(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_step_deferred: Rc<Cell<bool>>,
 }

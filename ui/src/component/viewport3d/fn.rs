@@ -546,6 +546,8 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
         picked_hit: picked_hit_sig,
         world: world_opt,
         renderer: renderer_cell,
+        last_cpu_frame,
+        defer_host: defer_host_opt,
         upload_belt: belt_cell,
         last_pbr_stats: stats_cell_opt,
         quality: quality_opt,
@@ -734,6 +736,27 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
             return;
         }
         if let Some(world_rc) = world_opt.as_ref() {
+            if !display_list.get_direct_gpu_scene_enabled()
+                && defer_host_opt
+                    .as_ref()
+                    .is_some_and(GameEngineHost::is_resume_defer_active)
+            {
+                let cached_opt: Option<ImageBuffer> = last_cpu_frame
+                    .try_borrow()
+                    .ok()
+                    .and_then(|slot: Ref<'_, Option<ImageBuffer>>| slot.clone());
+                if let Some(buffer) = cached_opt {
+                    display_list.push(DrawCommand::Image {
+                        rect: bounds,
+                        buffer,
+                        radius: CornerRadius::all(0.0),
+                    });
+                } else {
+                    draw_viewport3d_studio_grid(cam, bounds, display_list, live_tokens);
+                }
+                notify_frame_needed();
+                return;
+            }
             let quality: RenderQualityConfig = quality_opt
                 .and_then(|q_sig: Signal<RenderQualityConfig>| q_sig.try_get_untracked())
                 .unwrap_or_else(|| RenderQualityConfig::from_preset(QualityPreset::Medium));
@@ -743,6 +766,7 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
                 .get_untracked()
                 .map(|hit: ScenePickHit3D| hit.get_object_index())
                 .or_else(|| selected_node_sig.get_untracked().map(|id: u32| id as usize));
+            let cmd_before: usize = display_list.get_commands().len();
             render_viewport3d_world_frame(
                 world_rc,
                 &renderer_cell,
@@ -752,6 +776,18 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
                 (bounds, live_tokens, stats_cell_opt.as_ref()),
                 display_list,
             );
+            if let Some(DrawCommand::Image { buffer, .. }) = display_list
+                .get_commands()
+                .get(cmd_before..)
+                .and_then(|slice: &[DrawCommand]| {
+                    slice
+                        .iter()
+                        .find(|cmd: &&DrawCommand| matches!(cmd, DrawCommand::Image { .. }))
+                })
+                && let Ok(mut slot) = last_cpu_frame.try_borrow_mut()
+            {
+                *slot = Some(buffer.clone());
+            }
             return;
         }
         draw_viewport3d_studio_grid(cam, bounds, display_list, live_tokens);

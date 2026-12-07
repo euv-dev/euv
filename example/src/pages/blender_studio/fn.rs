@@ -1347,6 +1347,7 @@ fn mount_blender_studio_tab(
             picked_hit: picked_sig
             scene_summary: Some(signals.get_scene_summary())
             world: Some(Rc::clone(&studio_world))
+            defer_host: Some(state.get_blender_host().clone())
             upload_belt: Some(upload_belt)
             last_pbr_stats: Some(last_pbr_stats)
             style: Some(vp_fill_style)
@@ -1817,6 +1818,7 @@ fn mount_blender_stress_tab(
             fullscreen: signals.get_stress_fullscreen_open()
             debug_view: signals.get_debug_view()
             world: Some(stress_world)
+            defer_host: Some(state.get_blender_host().clone())
             upload_belt: Some(upload_belt)
             last_pbr_stats: Some(last_pbr_stats)
             style: Some(stress_vp_fill_style)
