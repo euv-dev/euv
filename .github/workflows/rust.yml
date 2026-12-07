@@ -63,12 +63,12 @@ jobs:
         uses: actions/cache@v3
         with:
           path: ~/.cargo/bin/crate
-          key: crate-cli-11.2.0-${{ runner.os }}
+          key: crate-cli-11.3.0-${{ runner.os }}
       - name: Install crate-cli
         if: steps.cache_crate_cli.outputs.cache-hit != 'true'
         run: |
           for i in 1 2 3 4 5 6 7 8; do
-            if cargo install crate-cli --version 11.2.0 --locked; then
+            if cargo install crate-cli --version 11.3.0 --locked; then
               break
             fi
             echo "Retrying..."
