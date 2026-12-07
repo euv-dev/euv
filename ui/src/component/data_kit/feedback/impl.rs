@@ -182,8 +182,6 @@ impl EuvDescriptions {
                 }
             };
             let copy_btn_opt: Option<NodeId> = if is_copyable {
-                let copy_hovered: Signal<bool> = Signal::new(false);
-                let copy_pressed: Signal<bool> = Signal::new(false);
                 let val_for_copy: String = val_txt.clone();
                 let ctx_copy: Context = ctx.clone();
                 let timer_for_copy: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
@@ -197,23 +195,6 @@ impl EuvDescriptions {
                         cb(&val_for_copy);
                     }
                 };
-                let on_c_enter = move |_: &UiEvent| {
-                    let _: bool = copy_hovered.set_if_changed(true);
-                };
-                let on_c_leave = move |_: &UiEvent| {
-                    let _: bool = copy_hovered.set_if_changed(false);
-                    let _: bool = copy_pressed.set_if_changed(false);
-                };
-                let on_c_down = move |_: &UiEvent| {
-                    let _: bool = copy_pressed.set_if_changed(true);
-                };
-                let on_c_up = move |_: &UiEvent| {
-                    let _: bool = copy_pressed.set_if_changed(false);
-                };
-                let copy_btn_style = move || -> Style {
-                    let live: ThemeTokens = use_live_tokens(base_tokens);
-                    toolbar_action_button_style(live, true, copy_hovered.get(), copy_pressed.get())
-                };
                 let paint_copy = move |bounds: Rect, display_list: &mut DisplayList| {
                     let live: ThemeTokens = live_tokens_untracked(base_tokens);
                     let live_palette: ThemePalette = live.get_palette();
@@ -224,34 +205,18 @@ impl EuvDescriptions {
                         EuvIconName::Copy
                     };
                     let fg: Color = if is_copied {
-                        live_palette.get_success()
+                        resolve_toolbar_success_icon_color(live_palette)
                     } else {
                         resolve_toolbar_action_surface(live_palette, false, false).get_fg()
                     };
                     draw_euv_icon(icon, bounds, display_list, fg);
                 };
-                let icon_box_style: Style = style! {
-                    Width(Length::Px(14.0))
-                    Height(Length::Px(14.0))
-                };
-                let mut copy_icon_node: NodeId = NodeId::default();
-                let copy_node: NodeId = view! {
-                    row {
-                        bind_style: copy_btn_style
-                        role: A11yRole::Button
-                        a11y_label: DESC_COPY_A11Y_LABEL.to_string()
-                        on_pointer_enter: on_c_enter
-                        on_pointer_leave: on_c_leave
-                        on_pointer_down: on_c_down
-                        on_pointer_up: on_c_up
-                        on_click: on_copy_click
-                        canvas {
-                            node_ref: copy_icon_node
-                            style: icon_box_style
-                            painter: paint_copy
-                        }
-                    }
-                };
+                let (copy_node, copy_icon_node): (NodeId, NodeId) = mount_toolbar_icon_button(
+                    base_tokens,
+                    DESC_COPY_A11Y_LABEL,
+                    on_copy_click,
+                    paint_copy,
+                );
                 copy_icon_nodes.push(copy_icon_node);
                 Some(copy_node)
             } else {

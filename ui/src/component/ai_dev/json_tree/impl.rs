@@ -93,10 +93,12 @@ impl EuvJsonTree {
         let init_pal: ThemePalette = init_tok.get_palette();
         let init_geom: ThemeGeometry = init_tok.get_geometry();
         let init_eva: CodeThemePalette = CodeThemePalette::resolve(init_tok.get_mode());
+        let init_header_surface: SurfaceColors = resolve_toolbar_header_surface(init_pal);
+        let init_action_surface: SurfaceColors =
+            resolve_toolbar_action_surface(init_pal, false, false);
         let border_width: f32 = init_geom.get_border_width().max(1.0);
         let outer_rad: f32 = init_geom.get_radius_md().max(0.0);
         let inner_rad: f32 = concentric_radius(outer_rad, border_width);
-        let ctrl_sm: f32 = init_geom.get_control_sm();
         let default_depth: usize = self.get_default_expand_depth();
         let show_search: bool = self.get_show_search();
         let Self {
@@ -121,7 +123,7 @@ impl EuvJsonTree {
             Gap(0.0)
             Padding(Edges::all(0.0))
             Background(init_eva.get_background())
-            Border::new(border_width, init_eva.get_border())
+            Border::new(border_width, init_pal.get_border())
             Radius(outer_rad)
             Overflow::Hidden
         }
@@ -134,7 +136,7 @@ impl EuvJsonTree {
             FlexWrap::Wrap
             Gap(SPACE_SM)
             Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-            Background(init_eva.get_header_bg())
+            Background(init_header_surface.get_bg())
             Overflow::Hidden
         };
         let _: &mut PaintStyle = header_st
@@ -180,33 +182,15 @@ impl EuvJsonTree {
             AlignSelf::Center
             FontSize(12.0)
             FontWeight::SemiBold
-            TextColor(init_eva.get_foreground())
+            TextColor(init_header_surface.get_fg())
             Overflow::Hidden
             TextOverflow::Ellipsis
         };
-        let lang_pill_st: Style = style! {
-            FlexDirection::Row
-            Height(Length::Px(ctrl_sm))
-            Padding(Edges::symmetric(0.0, SPACE_SM))
-            JustifyContent::Center
-            AlignItems::Center
-            Radius(init_geom.get_radius_sm())
-            Background(init_eva.get_background())
-            Border::new(1.0, init_eva.get_border())
-            Overflow::Hidden
-        };
-        let init_lang_fg: Color =
-            if contrast_ratio(init_eva.get_keyword(), init_eva.get_background())
-                >= CONTRAST_MIN_TEXT
-            {
-                init_eva.get_keyword()
-            } else {
-                init_pal.readable_foreground_with(init_eva.get_keyword(), init_eva.get_background())
-            };
+        let lang_pill_st: Style = toolbar_action_badge_style(init_tok);
         let lang_txt_st: Style = style! {
             FontSize(10.5)
             FontWeight::Bold
-            TextColor(init_lang_fg)
+            TextColor(init_action_surface.get_fg())
             TextOverflow::Clip
         };
         let btn_group_st: Style = style! {
@@ -220,7 +204,7 @@ impl EuvJsonTree {
             Width(Length::Percent(100.0))
             Height(Length::Px(1.0))
             FlexShrink(0.0)
-            Background(init_eva.get_border())
+            Background(init_pal.get_border())
         };
         let search_strip_st: Style = style! {
             Width(Length::Percent(100.0))
@@ -356,6 +340,9 @@ impl EuvJsonTree {
                 let pal: ThemePalette = tok.get_palette();
                 let geometry: ThemeGeometry = tok.get_geometry();
                 let eva: CodeThemePalette = CodeThemePalette::resolve(tok.get_mode());
+                let live_header_surface: SurfaceColors = resolve_toolbar_header_surface(pal);
+                let live_action_surface: SurfaceColors =
+                    resolve_toolbar_action_surface(pal, false, false);
                 let cur_border_width: f32 = geometry.get_border_width().max(1.0);
                 let cur_outer_radius: f32 = geometry.get_radius_md().max(0.0);
                 let cur_inner_radius: f32 = concentric_radius(cur_outer_radius, cur_border_width);
@@ -366,7 +353,7 @@ impl EuvJsonTree {
                                 .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(eva.get_background()))
-                                .set_border(Border::new(cur_border_width, eva.get_border()))
+                                .set_border(Border::new(cur_border_width, pal.get_border()))
                                 .set_radius(CornerRadius::all(cur_outer_radius));
                             tree.mark_dirty(root_node, DIRTY_PAINT);
                         }
@@ -374,7 +361,7 @@ impl EuvJsonTree {
                             let _: &mut PaintStyle = node
                                 .get_mut_style()
                                 .get_mut_paint()
-                                .set_background(Some(eva.get_header_bg()))
+                                .set_background(Some(live_header_surface.get_bg()))
                                 .set_radius(CornerRadius::new(
                                     cur_inner_radius,
                                     cur_inner_radius,
@@ -387,32 +374,26 @@ impl EuvJsonTree {
                             let _: &mut TextStyle = node
                                 .get_mut_style()
                                 .get_mut_text()
-                                .set_color(eva.get_foreground());
+                                .set_color(live_header_surface.get_fg());
                             tree.mark_dirty(title_node, DIRTY_PAINT);
                         }
                         if let Some(node) = tree.get_node_mut(lang_pill_node) {
                             let _: &mut PaintStyle = node
                                 .get_mut_style()
                                 .get_mut_paint()
-                                .set_background(Some(eva.get_background()))
-                                .set_border(Border::new(1.0, eva.get_border()))
+                                .set_background(Some(live_action_surface.get_bg()))
+                                .set_border(Border::new(
+                                    geometry.get_border_width(),
+                                    live_action_surface.get_border(),
+                                ))
                                 .set_radius(CornerRadius::all(geometry.get_radius_sm()));
                             tree.mark_dirty(lang_pill_node, DIRTY_PAINT);
                         }
-                        let live_lang_fg: Color =
-                            if contrast_ratio(eva.get_keyword(), eva.get_background())
-                                >= CONTRAST_MIN_TEXT
-                            {
-                                eva.get_keyword()
-                            } else {
-                                pal.readable_foreground_with(
-                                    eva.get_keyword(),
-                                    eva.get_background(),
-                                )
-                            };
                         if let Some(node) = tree.get_node_mut(lang_txt_node) {
-                            let _: &mut TextStyle =
-                                node.get_mut_style().get_mut_text().set_color(live_lang_fg);
+                            let _: &mut TextStyle = node
+                                .get_mut_style()
+                                .get_mut_text()
+                                .set_color(live_action_surface.get_fg());
                             tree.mark_dirty(lang_txt_node, DIRTY_PAINT);
                         }
                         for div_id in [div_top_node, div_search_node] {
@@ -422,7 +403,7 @@ impl EuvJsonTree {
                                 let _: &mut PaintStyle = node
                                     .get_mut_style()
                                     .get_mut_paint()
-                                    .set_background(Some(eva.get_border()));
+                                    .set_background(Some(pal.get_border()));
                                 tree.mark_dirty(div_id, DIRTY_PAINT);
                             }
                         }
