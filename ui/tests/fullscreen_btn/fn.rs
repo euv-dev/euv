@@ -816,3 +816,630 @@ fn fullscreen_portal_reduced_motion_and_modal_copy_auto_reset_cover_all_paths() 
     set_reduced_motion(false);
     reset_fullscreen_state();
 }
+
+#[test]
+fn code_block_and_mermaid_top_right_buttons_share_radius_colors_icon_size_order_and_live_theme_sync()
+ {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    set_reduced_motion(true);
+    let init_tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    provide_theme(theme_state.clone());
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(960, 800).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let code_root_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let code_root_write: Rc<Cell<NodeId>> = Rc::clone(&code_root_cell);
+    let mermaid_root_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let mermaid_root_write: Rc<Cell<NodeId>> = Rc::clone(&mermaid_root_cell);
+    let _: NodeId = app.mount(move || {
+        let code_node: NodeId = EuvCodeBlock::new(
+            "fn unify_buttons() -> usize {\n    42\n}".to_string(),
+            init_tokens,
+        )
+        .language("rust")
+        .filename("src/main.rs")
+        .mount();
+        let mermaid_node: NodeId = EuvMermaid::new(
+            "flowchart LR\nA[Code] --> B[Buttons]".to_string(),
+            init_tokens,
+        )
+        .mount();
+        code_root_write.set(code_node);
+        mermaid_root_write.set(mermaid_node);
+        let col_style: Style = style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Gap(SPACE_MD)
+            Padding(Edges::all(SPACE_MD))
+        };
+        view! {
+            column {
+                style: col_style
+                { code_node }
+                { mermaid_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let find_button_under: fn(&App, NodeId, &str) -> Option<NodeId> =
+        |host: &App, root: NodeId, label: &str| -> Option<NodeId> {
+            host.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let mut stack: Vec<NodeId> = vec![root];
+                    while let Some(nid) = stack.pop() {
+                        if let Some(node) = tree.get_node(nid) {
+                            if !node.get_alive() || !tree.is_node_visible(nid) {
+                                continue;
+                            }
+                            if node.a11y_props_ref().is_some_and(|props: &A11yProps| {
+                                props.get_role() == A11yRole::Button
+                                    && props.get_label().as_str() == label
+                            }) {
+                                return Some(nid);
+                            }
+                            stack.extend(tree.children_iter(nid));
+                        }
+                    }
+                    None
+                },
+                None,
+            )
+        };
+    let find_badge_by_text_under: fn(&App, NodeId, &str) -> Option<(NodeId, NodeId)> =
+        |host: &App, root: NodeId, badge_text: &str| -> Option<(NodeId, NodeId)> {
+            host.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let mut stack: Vec<NodeId> = vec![root];
+                    while let Some(nid) = stack.pop() {
+                        if let Some(node) = tree.get_node(nid) {
+                            if !node.get_alive() || !tree.is_node_visible(nid) {
+                                continue;
+                            }
+                            if let NodeKind::Text(txt) = node.get_kind()
+                                && txt.as_str() == badge_text
+                                && let Some(parent_id) = node.parent_id()
+                            {
+                                return Some((parent_id, nid));
+                            }
+                            stack.extend(tree.children_iter(nid));
+                        }
+                    }
+                    None
+                },
+                None,
+            )
+        };
+    let find_fs_portal_under: fn(&App, NodeId) -> NodeId = |host: &App, root: NodeId| -> NodeId {
+        host.get_scene().with_read(
+            |tree: &SceneTree| {
+                for cid in tree.children_iter(root) {
+                    if let Some(node) = tree.get_node(cid)
+                        && matches!(node.get_kind(), NodeKind::Portal)
+                    {
+                        return cid;
+                    }
+                }
+                NodeId::default()
+            },
+            NodeId::default(),
+        )
+    };
+    let assert_toolbar_icon_btn_spec: fn(&App, NodeId, ThemeTokens) =
+        |host: &App, btn_id: NodeId, expected_tok: ThemeTokens| {
+            let pal: ThemePalette = expected_tok.get_palette();
+            let geo: ThemeGeometry = expected_tok.get_geometry();
+            let idle_surf: SurfaceColors = resolve_toolbar_action_surface(pal, false, false);
+            let hover_paint: PaintStyle =
+                toolbar_action_button_style(expected_tok, true, true, false).get_paint();
+            host.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let node: &SceneNode = tree.get_node(btn_id).expect("toolbar icon btn");
+                    let st: &Style = node.style_ref();
+                    assert_eq!(count_text_descendants(tree, btn_id), 0);
+                    assert_eq!(count_canvas_children(tree, btn_id), 1);
+                    assert!(node.get_interaction().get_focusable());
+                    assert_eq!(
+                        st.get_layout().get_width(),
+                        Length::Px(geo.get_control_sm())
+                    );
+                    assert_eq!(
+                        st.get_layout().get_height(),
+                        Length::Px(geo.get_control_sm())
+                    );
+                    assert_eq!(
+                        st.get_paint().get_radius(),
+                        CornerRadius::all(geo.get_radius_sm())
+                    );
+                    assert_eq!(st.get_paint().background_color(), Some(idle_surf.get_bg()));
+                    assert_eq!(
+                        st.get_paint().get_border(),
+                        Border::new(geo.get_border_width(), idle_surf.get_border())
+                    );
+                    assert_eq!(st.get_paint().box_shadow(), Some(geo.get_shadow_xs()));
+                    assert_eq!(
+                        node.hover_paint()
+                            .and_then(|paint: PaintStyle| paint.background_color()),
+                        hover_paint.background_color()
+                    );
+                    assert_eq!(
+                        node.hover_paint()
+                            .map(|paint: PaintStyle| paint.get_border()),
+                        Some(hover_paint.get_border())
+                    );
+                    let canvas_id: NodeId = tree.children_iter(btn_id).next().expect("icon canvas");
+                    let canvas_node: &SceneNode = tree.get_node(canvas_id).expect("canvas node");
+                    assert_eq!(
+                        canvas_node.style_ref().get_layout().get_width(),
+                        Length::Px(FULLSCREEN_BTN_ICON_SIZE)
+                    );
+                    assert_eq!(
+                        canvas_node.style_ref().get_layout().get_height(),
+                        Length::Px(FULLSCREEN_BTN_ICON_SIZE)
+                    );
+                },
+                (),
+            );
+        };
+    let assert_toolbar_badge_spec: fn(&App, NodeId, NodeId, ThemeTokens) =
+        |host: &App, badge_id: NodeId, txt_id: NodeId, expected_tok: ThemeTokens| {
+            let pal: ThemePalette = expected_tok.get_palette();
+            let geo: ThemeGeometry = expected_tok.get_geometry();
+            let idle_surf: SurfaceColors = resolve_toolbar_action_surface(pal, false, false);
+            host.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let badge_node: &SceneNode = tree.get_node(badge_id).expect("badge node");
+                    let st: &Style = badge_node.style_ref();
+                    assert_eq!(
+                        st.get_layout().get_height(),
+                        Length::Px(geo.get_control_sm())
+                    );
+                    assert_eq!(
+                        st.get_paint().get_radius(),
+                        CornerRadius::all(geo.get_radius_sm())
+                    );
+                    assert_eq!(st.get_paint().background_color(), Some(idle_surf.get_bg()));
+                    assert_eq!(
+                        st.get_paint().get_border(),
+                        Border::new(geo.get_border_width(), idle_surf.get_border())
+                    );
+                    let txt_node: &SceneNode = tree.get_node(txt_id).expect("badge text node");
+                    assert_eq!(
+                        txt_node.style_ref().get_text().get_color(),
+                        idle_surf.get_fg()
+                    );
+                },
+                (),
+            );
+        };
+    let code_root: NodeId = code_root_cell.get();
+    let mermaid_root: NodeId = mermaid_root_cell.get();
+    let (lang_badge_id, lang_txt_id): (NodeId, NodeId) =
+        find_badge_by_text_under(&app, code_root, "RUST").expect("code lang badge");
+    let code_copy_btn: NodeId =
+        find_button_under(&app, code_root, "Copy").expect("inline code copy btn");
+    let code_fs_btn: NodeId =
+        find_button_under(&app, code_root, FULLSCREEN_BTN_ENTER_LABEL).expect("inline code fs btn");
+    let mermaid_copy_btn: NodeId =
+        find_button_under(&app, mermaid_root, "Copy").expect("inline mermaid copy btn");
+    let mermaid_fs_btn: NodeId = find_button_under(&app, mermaid_root, FULLSCREEN_BTN_ENTER_LABEL)
+        .expect("inline mermaid fs btn");
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let badge_x: f32 = tree
+                .node_screen_bounds(lang_badge_id)
+                .expect("badge bounds")
+                .get_x();
+            let copy_x: f32 = tree
+                .node_screen_bounds(code_copy_btn)
+                .expect("copy bounds")
+                .get_x();
+            let fs_x: f32 = tree
+                .node_screen_bounds(code_fs_btn)
+                .expect("fs bounds")
+                .get_x();
+            assert!(badge_x < copy_x && copy_x < fs_x);
+            let m_copy_x: f32 = tree
+                .node_screen_bounds(mermaid_copy_btn)
+                .expect("mermaid copy bounds")
+                .get_x();
+            let m_fs_x: f32 = tree
+                .node_screen_bounds(mermaid_fs_btn)
+                .expect("mermaid fs bounds")
+                .get_x();
+            assert!(m_copy_x < m_fs_x);
+        },
+        (),
+    );
+    let themes: [(DesignScheme, ThemeMode); 4] = [
+        (DesignScheme::Shadcn, ThemeMode::Light),
+        (DesignScheme::Stripe, ThemeMode::Dark),
+        (DesignScheme::Cupertino, ThemeMode::Light),
+        (DesignScheme::Linear, ThemeMode::Dark),
+    ];
+    for (scheme, mode) in themes {
+        theme_state.select_scheme(scheme);
+        let _: bool = theme_state.get_mode().set_if_changed(mode);
+        let _: FrameStats = app.step_frame().expect("theme switch frame");
+        let expected_tok: ThemeTokens = ThemeTokens::resolve(scheme, mode);
+        assert_toolbar_badge_spec(&app, lang_badge_id, lang_txt_id, expected_tok);
+        assert_toolbar_icon_btn_spec(&app, code_copy_btn, expected_tok);
+        assert_toolbar_icon_btn_spec(&app, code_fs_btn, expected_tok);
+        assert_toolbar_icon_btn_spec(&app, mermaid_copy_btn, expected_tok);
+        assert_toolbar_icon_btn_spec(&app, mermaid_fs_btn, expected_tok);
+    }
+    let active_tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, ThemeMode::Dark);
+    let active_pal: ThemePalette = active_tok.get_palette();
+    let active_geo: ThemeGeometry = active_tok.get_geometry();
+    let copy_center: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let bounds: Rect = tree
+                .node_screen_bounds(code_copy_btn)
+                .expect("code copy bounds");
+            Point::new(
+                bounds.get_x() + bounds.get_width() * 0.5,
+                bounds.get_y() + bounds.get_height() * 0.5,
+            )
+        },
+        Point::default(),
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    let copy_ptr: PointerEvent = PointerEvent::mouse(copy_center.get_x(), copy_center.get_y());
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, copy_ptr));
+    let _: FrameStats = app.step_frame().expect("copy hover frame");
+    let expected_hover_surf: SurfaceColors =
+        resolve_toolbar_action_surface(active_pal, true, false);
+    let expected_press_surf: SurfaceColors = resolve_toolbar_action_surface(active_pal, true, true);
+    let expected_idle_surf: SurfaceColors =
+        resolve_toolbar_action_surface(active_pal, false, false);
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let st: &Style = tree.get_node(code_copy_btn).expect("copy node").style_ref();
+            assert_eq!(
+                st.get_paint().background_color(),
+                Some(expected_hover_surf.get_bg())
+            );
+            assert_eq!(
+                st.get_paint().get_border(),
+                Border::new(
+                    active_geo.get_border_width(),
+                    expected_idle_surf.get_border()
+                )
+            );
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, copy_ptr));
+    let _: FrameStats = app.step_frame().expect("copy press frame");
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let st: &Style = tree.get_node(code_copy_btn).expect("copy node").style_ref();
+            assert_eq!(
+                st.get_paint().background_color(),
+                Some(expected_press_surf.get_bg())
+            );
+            assert_eq!(
+                st.get_paint().get_border(),
+                Border::new(
+                    active_geo.get_border_width(),
+                    expected_idle_surf.get_border()
+                )
+            );
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::PointerCancel(wid, copy_ptr.get_pointer_id()));
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(0.0, 0.0)));
+    let _: FrameStats = app.step_frame().expect("copy release frame");
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let st: &Style = tree.get_node(code_copy_btn).expect("copy node").style_ref();
+            assert_eq!(
+                st.get_paint().background_color(),
+                Some(expected_idle_surf.get_bg())
+            );
+        },
+        (),
+    );
+    click_node_center(&mut app, code_fs_btn);
+    assert!(is_fullscreen_active());
+    let code_portal: NodeId = find_fs_portal_under(&app, code_root);
+    let modal_copy_btn: NodeId =
+        find_button_under(&app, code_portal, "Copy").expect("modal code copy btn");
+    let modal_close_btn: NodeId =
+        find_button_under(&app, code_portal, "Close").expect("modal code close btn");
+    let (modal_lang_badge, modal_lang_txt): (NodeId, NodeId) =
+        find_badge_by_text_under(&app, code_portal, "RUST").expect("modal lang badge");
+    let (modal_lines_badge, modal_lines_txt): (NodeId, NodeId) =
+        find_badge_by_text_under(&app, code_portal, "3 L").expect("modal lines badge");
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let copy_x: f32 = tree
+                .node_screen_bounds(modal_copy_btn)
+                .expect("modal copy bounds")
+                .get_x();
+            let close_x: f32 = tree
+                .node_screen_bounds(modal_close_btn)
+                .expect("modal close bounds")
+                .get_x();
+            assert!(copy_x < close_x);
+        },
+        (),
+    );
+    assert_toolbar_badge_spec(&app, modal_lang_badge, modal_lang_txt, active_tok);
+    assert_toolbar_badge_spec(&app, modal_lines_badge, modal_lines_txt, active_tok);
+    assert_toolbar_icon_btn_spec(&app, modal_copy_btn, active_tok);
+    assert_toolbar_icon_btn_spec(&app, modal_close_btn, active_tok);
+    let modal_next_tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    theme_state.select_scheme(DesignScheme::Shadcn);
+    let _: bool = theme_state.get_mode().set_if_changed(ThemeMode::Light);
+    let _: FrameStats = app.step_frame().expect("modal live theme switch");
+    assert_toolbar_badge_spec(&app, modal_lang_badge, modal_lang_txt, modal_next_tok);
+    assert_toolbar_badge_spec(&app, modal_lines_badge, modal_lines_txt, modal_next_tok);
+    assert_toolbar_icon_btn_spec(&app, modal_copy_btn, modal_next_tok);
+    assert_toolbar_icon_btn_spec(&app, modal_close_btn, modal_next_tok);
+    click_node_center(&mut app, modal_close_btn);
+    assert!(!is_fullscreen_active());
+    click_node_center(&mut app, mermaid_fs_btn);
+    assert!(is_fullscreen_active());
+    let mermaid_portal: NodeId = find_fs_portal_under(&app, mermaid_root);
+    let modal_m_copy: NodeId =
+        find_button_under(&app, mermaid_portal, "Copy").expect("modal mermaid copy btn");
+    let modal_m_close: NodeId =
+        find_button_under(&app, mermaid_portal, "Close").expect("modal mermaid close btn");
+    assert_toolbar_icon_btn_spec(&app, modal_m_copy, modal_next_tok);
+    assert_toolbar_icon_btn_spec(&app, modal_m_close, modal_next_tok);
+    let mermaid_dark_tok: ThemeTokens =
+        ThemeTokens::resolve(DesignScheme::Supabase, ThemeMode::Dark);
+    theme_state.select_scheme(DesignScheme::Supabase);
+    let _: bool = theme_state.get_mode().set_if_changed(ThemeMode::Dark);
+    let _: FrameStats = app.step_frame().expect("mermaid modal theme switch");
+    assert_toolbar_icon_btn_spec(&app, modal_m_copy, mermaid_dark_tok);
+    assert_toolbar_icon_btn_spec(&app, modal_m_close, mermaid_dark_tok);
+    if let Some(zoom_reset_btn) = find_button_under(&app, mermaid_portal, "Reset Zoom") {
+        let zoom_hover: PaintStyle =
+            toolbar_action_button_style(mermaid_dark_tok, false, true, false).get_paint();
+        let zoom_center: Point = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let node: &SceneNode = tree.get_node(zoom_reset_btn).expect("zoom reset btn");
+                assert_eq!(
+                    node.hover_paint()
+                        .and_then(|paint: PaintStyle| paint.background_color()),
+                    zoom_hover.background_color()
+                );
+                let bounds: Rect = tree
+                    .node_screen_bounds(zoom_reset_btn)
+                    .expect("zoom reset bounds");
+                Point::new(
+                    bounds.get_x() + bounds.get_width() * 0.5,
+                    bounds.get_y() + bounds.get_height() * 0.5,
+                )
+            },
+            Point::default(),
+        );
+        let zoom_ptr: PointerEvent = PointerEvent::mouse(zoom_center.get_x(), zoom_center.get_y());
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, zoom_ptr));
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, zoom_ptr));
+        app.dispatch_window_event(WindowEvent::PointerCancel(wid, zoom_ptr.get_pointer_id()));
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(0.0, 0.0)));
+        let _: FrameStats = app.step_frame().expect("zoom reset cancel");
+    }
+    click_node_center(&mut app, modal_m_close);
+    assert!(!is_fullscreen_active());
+    set_reduced_motion(false);
+    clear_provided_theme();
+    reset_fullscreen_state();
+}
+
+#[test]
+fn diff_viewer_json_tree_and_success_icon_align_with_code_block_toolbar_spec() {
+    for scheme in DesignScheme::all() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
+            let palette: ThemePalette = tokens.get_palette();
+            let success_icon_fg: Color = resolve_toolbar_success_icon_color(palette);
+            for (hovered, pressed) in [(false, false), (true, false), (true, true)] {
+                let surface: SurfaceColors =
+                    resolve_toolbar_action_surface(palette, hovered, pressed);
+                let ratio: f32 = contrast_ratio(success_icon_fg, surface.get_bg());
+                assert!(
+                    ratio >= CONTRAST_MIN_TEXT,
+                    "success icon contrast {ratio:.2} < {CONTRAST_MIN_TEXT} on {scheme:?} {mode:?} hovered={hovered} pressed={pressed}"
+                );
+            }
+        }
+    }
+    let mut low_contrast_palette: ThemePalette =
+        ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light).get_palette();
+    let _: &mut ThemePalette = low_contrast_palette.set_success(low_contrast_palette.get_card());
+    let fallback_fg: Color = resolve_toolbar_success_icon_color(low_contrast_palette);
+    let fallback_bg: Color =
+        resolve_toolbar_action_surface(low_contrast_palette, true, true).get_bg();
+    assert!(contrast_ratio(fallback_fg, fallback_bg) >= CONTRAST_MIN_TEXT);
+    let mut empty_tree: SceneTree = SceneTree::default();
+    sync_toolbar_header_theme(
+        &mut empty_tree,
+        ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark),
+        (NodeId::default(), NodeId::default(), NodeId::default()),
+        &[(NodeId::default(), NodeId::default())],
+    );
+    reset_reactive_runtime();
+    clear_provided_theme();
+    let light_tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    provide_theme(theme_state.clone());
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(960, 800).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let diff_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let diff_write: Rc<Cell<NodeId>> = Rc::clone(&diff_cell);
+    let json_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let json_write: Rc<Cell<NodeId>> = Rc::clone(&json_cell);
+    let desc_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let desc_write: Rc<Cell<NodeId>> = Rc::clone(&desc_cell);
+    let _: NodeId = app.mount(move || {
+        let diff_node: NodeId = EuvDiffViewer::new(
+            "fn a() -> i32 { 1 }".to_string(),
+            "fn a() -> i32 { 2 }".to_string(),
+            light_tok,
+        )
+        .old_title("old.rs")
+        .new_title("new.rs")
+        .mount();
+        let json_node: NodeId =
+            EuvJsonTree::new("{\"ok\": true, \"count\": 3}".to_string(), light_tok).mount();
+        let desc_node: NodeId = EuvDescriptions::new(
+            vec![
+                EuvDescriptionItem::new("Token".to_string(), "euv_live_key".to_string())
+                    .copyable(true),
+            ],
+            light_tok,
+        )
+        .mount();
+        diff_write.set(diff_node);
+        json_write.set(json_node);
+        desc_write.set(desc_node);
+        let col_style: Style = style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Gap(SPACE_MD)
+            Padding(Edges::all(SPACE_MD))
+        };
+        view! {
+            column {
+                style: col_style
+                { diff_node }
+                { json_node }
+                { desc_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("init frame");
+    let find_text_parent: fn(&App, NodeId, &str) -> (NodeId, NodeId) =
+        |host: &App, root: NodeId, target: &str| -> (NodeId, NodeId) {
+            host.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let mut stack: Vec<NodeId> = vec![root];
+                    while let Some(nid) = stack.pop() {
+                        if let Some(node) = tree.get_node(nid) {
+                            if let NodeKind::Text(txt) = node.get_kind()
+                                && txt.as_str() == target
+                                && let Some(parent_id) = node.parent_id()
+                            {
+                                return (parent_id, nid);
+                            }
+                            stack.extend(tree.children_iter(nid));
+                        }
+                    }
+                    panic!("missing badge text {target}");
+                },
+                (NodeId::default(), NodeId::default()),
+            )
+        };
+    for (scheme, mode) in [
+        (DesignScheme::Shadcn, ThemeMode::Light),
+        (DesignScheme::Stripe, ThemeMode::Dark),
+    ] {
+        theme_state.select_scheme(scheme);
+        let _: bool = theme_state.get_mode().set_if_changed(mode);
+        let _: FrameStats = app.step_frame().expect("theme step");
+        let expected_tok: ThemeTokens = ThemeTokens::resolve(scheme, mode);
+        let pal: ThemePalette = expected_tok.get_palette();
+        let geo: ThemeGeometry = expected_tok.get_geometry();
+        let hdr_surf: SurfaceColors = resolve_toolbar_header_surface(pal);
+        let act_surf: SurfaceColors = resolve_toolbar_action_surface(pal, false, false);
+        let (diff_lang_pill, diff_lang_txt): (NodeId, NodeId) =
+            find_text_parent(&app, diff_cell.get(), "RUST");
+        let (diff_add_pill, diff_add_txt): (NodeId, NodeId) =
+            find_text_parent(&app, diff_cell.get(), "+1");
+        let (diff_del_pill, diff_del_txt): (NodeId, NodeId) =
+            find_text_parent(&app, diff_cell.get(), "-1");
+        let (json_lang_pill, json_lang_txt): (NodeId, NodeId) =
+            find_text_parent(&app, json_cell.get(), "JSON");
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                for root_id in [diff_cell.get(), json_cell.get()] {
+                    let root_node: &SceneNode = tree.get_node(root_id).expect("root node");
+                    assert_eq!(
+                        root_node.style_ref().get_paint().get_border(),
+                        Border::new(geo.get_border_width().max(1.0), pal.get_border())
+                    );
+                    let header_id: NodeId = tree.first_child(root_id).expect("header child");
+                    let header_node: &SceneNode = tree.get_node(header_id).expect("header node");
+                    assert_eq!(
+                        header_node.style_ref().get_paint().background_color(),
+                        Some(hdr_surf.get_bg())
+                    );
+                }
+                for (pill_id, txt_id, exact_action_fg) in [
+                    (diff_lang_pill, diff_lang_txt, true),
+                    (diff_add_pill, diff_add_txt, false),
+                    (diff_del_pill, diff_del_txt, false),
+                    (json_lang_pill, json_lang_txt, true),
+                ] {
+                    let pill_node: &SceneNode = tree.get_node(pill_id).expect("pill node");
+                    let st: &Style = pill_node.style_ref();
+                    assert_eq!(
+                        st.get_layout().get_height(),
+                        Length::Px(geo.get_control_sm())
+                    );
+                    assert_eq!(
+                        st.get_paint().get_radius(),
+                        CornerRadius::all(geo.get_radius_sm())
+                    );
+                    assert_eq!(st.get_paint().background_color(), Some(act_surf.get_bg()));
+                    assert_eq!(
+                        st.get_paint().get_border(),
+                        Border::new(geo.get_border_width(), act_surf.get_border())
+                    );
+                    let fg: Color = tree
+                        .get_node(txt_id)
+                        .expect("pill text")
+                        .style_ref()
+                        .get_text()
+                        .get_color();
+                    if exact_action_fg {
+                        assert_eq!(fg, act_surf.get_fg());
+                    } else {
+                        assert!(contrast_ratio(fg, act_surf.get_bg()) >= CONTRAST_MIN_TEXT);
+                    }
+                }
+                let mut stack: Vec<NodeId> = vec![desc_cell.get()];
+                let mut found_desc_copy: bool = false;
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if node.a11y_props_ref().is_some_and(|props: &A11yProps| {
+                            props.get_role() == A11yRole::Button
+                                && props.get_label() == "Copy value to clipboard"
+                        }) {
+                            let canvas_id: NodeId =
+                                tree.children_iter(nid).next().expect("desc copy canvas");
+                            let canvas_st: &Style =
+                                tree.get_node(canvas_id).expect("canvas").style_ref();
+                            assert_eq!(
+                                canvas_st.get_layout().get_width(),
+                                Length::Px(FULLSCREEN_BTN_ICON_SIZE)
+                            );
+                            assert_eq!(
+                                canvas_st.get_layout().get_height(),
+                                Length::Px(FULLSCREEN_BTN_ICON_SIZE)
+                            );
+                            found_desc_copy = true;
+                        }
+                        stack.extend(tree.children_iter(nid));
+                    }
+                }
+                assert!(found_desc_copy);
+            },
+            (),
+        );
+    }
+    clear_provided_theme();
+}

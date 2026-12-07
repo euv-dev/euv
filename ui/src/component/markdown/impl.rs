@@ -452,7 +452,7 @@ impl EuvCodeBlock {
                     EuvIconName::Check,
                     bounds,
                     display_list,
-                    cur_palette.get_success(),
+                    resolve_toolbar_success_icon_color(cur_palette),
                 );
             } else {
                 let icon_fg: Color =
@@ -460,6 +460,12 @@ impl EuvCodeBlock {
                 draw_euv_icon(EuvIconName::Copy, bounds, display_list, icon_fg);
             }
         };
+        let (modal_copy_btn, modal_copy_icon): (NodeId, NodeId) = mount_toolbar_icon_button(
+            tokens,
+            init_copy_label,
+            on_modal_copy,
+            paint_modal_copy_icon,
+        );
         let on_close_btn = move |_: &UiEvent| {
             let _: bool = fs_open.set_if_changed(false);
         };
@@ -480,9 +486,13 @@ impl EuvCodeBlock {
             .set_flex_direction(FlexDirection::Column)
             .set_align_items(AlignItems::Start);
         let mut top_bar_node: NodeId = NodeId::default();
+        let mut modal_title_node: NodeId = NodeId::default();
+        let mut modal_lang_badge_node: NodeId = NodeId::default();
+        let mut modal_lang_txt_node: NodeId = NodeId::default();
+        let mut modal_lines_badge_node: NodeId = NodeId::default();
+        let mut modal_lines_txt_node: NodeId = NodeId::default();
+        let mut modal_div_node: NodeId = NodeId::default();
         let mut body_scroll_node: NodeId = NodeId::default();
-        let mut modal_copy_btn: NodeId = NodeId::default();
-        let mut modal_copy_icon: NodeId = NodeId::default();
         let column_sixth_style: Style = style! {
             Width(Length::Percent(100.0))
             Height(Length::Percent(100.0))
@@ -566,13 +576,6 @@ impl EuvCodeBlock {
             TextColor(action_surface.get_fg())
             TextOverflow::Clip
         };
-        let row_thirteenth_style: Style = toolbar_action_button_style(live_tok, true, false, false);
-        let modal_copy_hover_paint: PaintStyle =
-            toolbar_action_button_style(live_tok, true, true, false).get_paint();
-        let canvas_secondary_style: Style = style! {
-            Width(Length::Px(14.0))
-            Height(Length::Px(14.0))
-        };
         let view_seventh_style: Style = style! {
             Width(Length::Percent(100.0))
             Height(Length::Px(1.0))
@@ -613,6 +616,7 @@ impl EuvCodeBlock {
                             }
                         }
                         text {
+                            node_ref: modal_title_node
                             style: text_fifth_style
                             { m_title }
                         }
@@ -620,35 +624,29 @@ impl EuvCodeBlock {
                     row {
                         style: row_eleventh_style
                         row {
+                            node_ref: modal_lang_badge_node
                             style: row_twelfth_style
                             text {
+                                node_ref: modal_lang_txt_node
                                 style: text_sixth_style
                                 { m_lang }
                             }
                         }
                         row {
+                            node_ref: modal_lines_badge_node
                             style: row_twelfth_style
                             text {
+                                node_ref: modal_lines_txt_node
                                 style: text_seventh_style
                                 { lines_badge }
                             }
                         }
-                        row {
-                            node_ref: modal_copy_btn
-                            style: row_thirteenth_style
-                            role: A11yRole::Button
-                            a11y_label: init_copy_label.to_string()
-                            on_click: on_modal_copy
-                            canvas {
-                                node_ref: modal_copy_icon
-                                style: canvas_secondary_style
-                                painter: paint_modal_copy_icon
-                            }
-                        }
+                        { modal_copy_btn }
                         { close_fs_btn }
                     }
                 }
                 view {
+                    node_ref: modal_div_node
                     style: view_seventh_style
                 }
                 scroll {
@@ -659,7 +657,37 @@ impl EuvCodeBlock {
             }
         };
         let handle_safe: SceneHandle = ctx.get_scene().clone();
+        let handle_modal_theme: SceneHandle = handle_safe.clone();
+        let modal_theme_first_run: Cell<bool> = Cell::new(true);
         let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let _: Effect = Effect::new(move || {
+                let next_tok: ThemeTokens = use_live_tokens(tokens);
+                if modal_theme_first_run.replace(false) {
+                    return;
+                }
+                let next_eva: CodeThemePalette = CodeThemePalette::resolve(next_tok.get_mode());
+                handle_modal_theme.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node) = tree.get_node_mut(card) {
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(next_eva.get_background()));
+                            tree.mark_dirty(card, DIRTY_PAINT);
+                        }
+                        sync_toolbar_header_theme(
+                            tree,
+                            next_tok,
+                            (top_bar_node, modal_title_node, modal_div_node),
+                            &[
+                                (modal_lang_badge_node, modal_lang_txt_node),
+                                (modal_lines_badge_node, modal_lines_txt_node),
+                            ],
+                        );
+                    },
+                    (),
+                );
+            });
             Effect::new(move || {
                 let fs_lay: FullscreenSafeLayout =
                     resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
@@ -693,9 +721,18 @@ impl EuvCodeBlock {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
-                if let Some(copy_node) = tree.get_node_mut(modal_copy_btn) {
-                    let _: &mut SceneNode = copy_node.set_hover_style(Some(modal_copy_hover_paint));
-                }
+                mark_theme_owned(
+                    tree,
+                    &[
+                        top_bar_node,
+                        modal_title_node,
+                        modal_lang_badge_node,
+                        modal_lang_txt_node,
+                        modal_lines_badge_node,
+                        modal_lines_txt_node,
+                        modal_div_node,
+                    ],
+                );
                 tree.attach_scope(card, safe_scope);
             },
             (),
@@ -916,36 +953,6 @@ impl EuvCodeBlock {
             .set_overflow(TextOverflow::Clip);
         let lang_txt: NodeId = tree.create_text(display_lang_rc.to_string(), lang_txt_st);
         tree.append_child(lang_badge, lang_txt);
-        let icon_btn_st: Style = toolbar_action_button_style(tokens, true, false, false);
-        let inline_copy_hover_paint: PaintStyle =
-            toolbar_action_button_style(tokens, true, true, false).get_paint();
-        let mut icon_st: Style = Style::default();
-        icon_st
-            .get_mut_layout()
-            .set_width(Length::Px(13.0))
-            .set_height(Length::Px(13.0));
-        let copy_btn: NodeId = tree.create_view(icon_btn_st);
-        let copied_for_icon: Rc<Cell<bool>> = Rc::clone(&copied_cell);
-        let paint_copy_icon: CanvasDrawCallback = Rc::new(RefCell::new(
-            move |bounds: Rect, draw_commands: &mut DisplayList| {
-                let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-                let cur_palette: ThemePalette = cur_tok.get_palette();
-                if copied_for_icon.get() {
-                    draw_euv_icon(
-                        EuvIconName::Check,
-                        bounds,
-                        draw_commands,
-                        cur_palette.get_success(),
-                    );
-                } else {
-                    let icon_fg: Color =
-                        resolve_toolbar_action_surface(cur_palette, false, false).get_fg();
-                    draw_euv_icon(EuvIconName::Copy, bounds, draw_commands, icon_fg);
-                }
-            },
-        ));
-        let copy_txt_node: NodeId = tree.create_canvas(icon_st, paint_copy_icon);
-        tree.append_child(copy_btn, copy_txt_node);
         tree.append_children(header_row, &[left_row, right_row]);
         let mut div_st: Style = Style::default();
         div_st
@@ -1012,6 +1019,9 @@ impl EuvCodeBlock {
         if let Some(node) = tree.get_node_mut(fs_portal) {
             node.get_mut_interaction().set_focusable(true);
         }
+        let inline_copy_slot: Rc<Cell<(NodeId, NodeId)>> =
+            Rc::new(Cell::new((NodeId::default(), NodeId::default())));
+        let inline_copy_slot_cb: Rc<Cell<(NodeId, NodeId)>> = Rc::clone(&inline_copy_slot);
         let ctx_copy: Context = ctx.clone();
         let on_copy_inline: Option<MarkdownStrCallback> = on_copy.clone();
         let code_for_copy: Rc<str> = Rc::clone(&code_rc);
@@ -1024,10 +1034,11 @@ impl EuvCodeBlock {
             let payload: String = selected_opt.unwrap_or_else(|| code_for_copy.to_string());
             let _: bool = ctx_copy.copy_to_clipboard(payload.as_str());
             copied_for_copy.set(true);
+            let (inline_btn, inline_icon): (NodeId, NodeId) = inline_copy_slot_cb.get();
             let (active_modal_btn, active_modal_icon): (NodeId, NodeId) = modal_slot_for_copy.get();
             ctx_copy.get_scene().with_write(
                 |scene_tree: &mut SceneTree| {
-                    if let Some(item_count) = scene_tree.get_node_mut(copy_btn) {
+                    if let Some(item_count) = scene_tree.get_node_mut(inline_btn) {
                         *item_count.get_mut_a11y() = Some(A11yProps::new(
                             A11yRole::Button,
                             CODE_BUTTON_COPIED.to_string(),
@@ -1041,7 +1052,7 @@ impl EuvCodeBlock {
                             CODE_BUTTON_COPIED.to_string(),
                         ));
                     }
-                    scene_tree.mark_dirty(copy_txt_node, DIRTY_PAINT);
+                    scene_tree.mark_dirty(inline_icon, DIRTY_PAINT);
                     if active_modal_icon != NodeId::default() {
                         scene_tree.mark_dirty(active_modal_icon, DIRTY_PAINT);
                     }
@@ -1051,12 +1062,14 @@ impl EuvCodeBlock {
             let reset_scene: SceneHandle = ctx_copy.get_scene().clone();
             let reset_copied: Rc<Cell<bool>> = Rc::clone(&copied_for_copy);
             let reset_modal_slot: Rc<Cell<(NodeId, NodeId)>> = Rc::clone(&modal_slot_for_copy);
+            let reset_inline_slot: Rc<Cell<(NodeId, NodeId)>> = Rc::clone(&inline_copy_slot_cb);
             schedule_copy_feedback_reset(&ctx_copy, &timer_for_copy, move || {
                 reset_copied.set(false);
+                let (reset_btn, reset_icon): (NodeId, NodeId) = reset_inline_slot.get();
                 let (modal_btn, modal_icon): (NodeId, NodeId) = reset_modal_slot.get();
                 reset_scene.with_write(
                     |scene_tree: &mut SceneTree| {
-                        if let Some(item_count) = scene_tree.get_node_mut(copy_btn) {
+                        if let Some(item_count) = scene_tree.get_node_mut(reset_btn) {
                             *item_count.get_mut_a11y() = Some(A11yProps::new(
                                 A11yRole::Button,
                                 CODE_BUTTON_COPY.to_string(),
@@ -1070,7 +1083,7 @@ impl EuvCodeBlock {
                                 CODE_BUTTON_COPY.to_string(),
                             ));
                         }
-                        scene_tree.mark_dirty(copy_txt_node, DIRTY_PAINT);
+                        scene_tree.mark_dirty(reset_icon, DIRTY_PAINT);
                         if modal_icon != NodeId::default() {
                             scene_tree.mark_dirty(modal_icon, DIRTY_PAINT);
                         }
@@ -1082,15 +1095,58 @@ impl EuvCodeBlock {
                 callback_fn(payload.as_str());
             }
         }));
-        if let Some(node) = tree.get_node_mut(copy_btn) {
-            node.get_mut_handlers().set_on_click(Some(on_copy_handler));
-            node.get_mut_interaction().set_focusable(true);
-            let _: &mut SceneNode = node.set_hover_style(Some(inline_copy_hover_paint));
-            *node.get_mut_a11y() = Some(A11yProps::new(
-                A11yRole::Button,
-                CODE_BUTTON_COPY.to_string(),
-            ));
-        }
+        let copied_for_icon: Rc<Cell<bool>> = Rc::clone(&copied_cell);
+        let paint_copy_icon = move |bounds: Rect, draw_commands: &mut DisplayList| {
+            let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+            let cur_palette: ThemePalette = cur_tok.get_palette();
+            if copied_for_icon.get() {
+                draw_euv_icon(
+                    EuvIconName::Check,
+                    bounds,
+                    draw_commands,
+                    resolve_toolbar_success_icon_color(cur_palette),
+                );
+            } else {
+                let icon_fg: Color =
+                    resolve_toolbar_action_surface(cur_palette, false, false).get_fg();
+                draw_euv_icon(EuvIconName::Copy, bounds, draw_commands, icon_fg);
+            }
+        };
+        let (copy_btn, copy_txt_node): (NodeId, NodeId) = mount_toolbar_icon_button_in_tree(
+            tree,
+            ctx.get_scene().clone(),
+            base_tokens,
+            CODE_BUTTON_COPY,
+            on_copy_handler,
+            paint_copy_icon,
+        );
+        inline_copy_slot.set((copy_btn, copy_txt_node));
+        let header_scene: SceneHandle = ctx.get_scene().clone();
+        let header_first_run: Cell<bool> = Cell::new(true);
+        let (header_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                if header_first_run.replace(false) {
+                    return;
+                }
+                header_scene.with_write(
+                    |scene_tree: &mut SceneTree| {
+                        sync_toolbar_header_theme(
+                            scene_tree,
+                            live_tok,
+                            (header_row, title_txt, div_node),
+                            &[(lang_badge, lang_txt)],
+                        );
+                    },
+                    (),
+                );
+            })
+        });
+        mark_theme_owned(
+            tree,
+            &[header_row, title_txt, lang_badge, lang_txt, div_node],
+        );
+        tree.attach_scope(header_row, header_scope);
         let modal_hl: Vec<usize> = if highlight_lines.is_empty() {
             Vec::new()
         } else {
@@ -1322,7 +1378,7 @@ impl EuvCodeBlock {
             .a11y_label(CODE_BUTTON_FULLSCREEN)
             .on_click_handler(on_open_fs_handler)
             .mount_in_tree(tree, ctx.get_scene().clone());
-        tree.append_children(right_row, &[lang_badge, fs_btn, copy_btn]);
+        tree.append_children(right_row, &[lang_badge, copy_btn, fs_btn]);
         tree.append_children(root, &[header_row, div_node, scroll_node, fs_portal]);
         root
     }

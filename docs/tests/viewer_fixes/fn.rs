@@ -1684,6 +1684,15 @@ fn docs_hover_invariance_css_and_toc_scroll_chain_consistency() {
     assert!(HTML_STYLES_AND_HEAD_END.contains(".nav-link:hover{background:var(--muted);"));
     assert!(HTML_STYLES_AND_HEAD_END.contains(".pager-card:hover{background:var(--muted);"));
     assert!(HTML_STYLES_AND_HEAD_END.contains(".toc a:hover{background:var(--muted);"));
+    assert!(HTML_STYLES_AND_HEAD_END.contains("--radius-sm:4px;--radius-md:6px;"));
+    assert!(HTML_STYLES_AND_HEAD_END.contains("--toolbar-hover:"));
+    assert!(HTML_STYLES_AND_HEAD_END.contains(
+        ".code-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;background:var(--muted);border-bottom:1px solid var(--border);font-size:12px;font-weight:600;color:var(--fg)}"
+    ));
+    assert!(HTML_STYLES_AND_HEAD_END.contains(
+        ".copy-btn{display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 8px;border:1px solid var(--border);background:var(--card);color:var(--fg);border-radius:var(--radius-sm);font-size:11px;font-weight:600;box-shadow:var(--shadow);cursor:pointer}"
+    ));
+    assert!(HTML_STYLES_AND_HEAD_END.contains(".copy-btn:hover{background:var(--toolbar-hover)}"));
     reset_reactive_runtime();
     let tmp_dir: PathBuf = env::temp_dir().join("euv_docs_hover_toc_consistency_test");
     let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);

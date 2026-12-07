@@ -91,7 +91,7 @@ impl EuvMermaid {
                     EuvIconName::Check,
                     bounds,
                     display_list,
-                    cur_palette.get_success(),
+                    resolve_toolbar_success_icon_color(cur_palette),
                 );
             } else {
                 let icon_fg: Color =
@@ -238,7 +238,7 @@ impl EuvMermaid {
                         EuvIconName::Check,
                         bounds,
                         draw_list,
-                        cur_palette.get_success(),
+                        resolve_toolbar_success_icon_color(cur_palette),
                     );
                 } else {
                     let icon_fg: Color =
@@ -333,8 +333,12 @@ impl EuvMermaid {
             let mut top_bar_node: NodeId = NodeId::default();
             let mut body_scroll_node: NodeId = NodeId::default();
             let mut modal_canvas_node: NodeId = NodeId::default();
-            let mut modal_copy_btn: NodeId = NodeId::default();
-            let mut modal_copy_icon: NodeId = NodeId::default();
+            let (modal_copy_btn, modal_copy_icon): (NodeId, NodeId) = mount_toolbar_icon_button(
+                base_tokens,
+                init_copy_a11y,
+                on_modal_copy,
+                paint_modal_copy_icon,
+            );
             let column_secondary_style: Style = style! {
                 Width(Length::Percent(100.0))
                 Height(Length::Percent(100.0))
@@ -385,13 +389,6 @@ impl EuvMermaid {
                 FlexShrink(0.0)
                 AlignItems::Center
                 Gap(SPACE_XS)
-            };
-            let row_tenth_style: Style = toolbar_action_button_style(live_tok, true, false, false);
-            let modal_copy_hover_paint: PaintStyle =
-                toolbar_action_button_style(live_tok, true, true, false).get_paint();
-            let canvas_tertiary_style: Style = style! {
-                Width(Length::Px(14.0))
-                Height(Length::Px(14.0))
             };
             let view_secondary_style: Style = style! {
                 Width(Length::Percent(100.0))
@@ -444,18 +441,7 @@ impl EuvMermaid {
                             { zoom_out_btn }
                             { zoom_reset_btn }
                             { zoom_in_btn }
-                            row {
-                                node_ref: modal_copy_btn
-                                style: row_tenth_style
-                                role: A11yRole::Button
-                                a11y_label: init_copy_a11y
-                                on_click: on_modal_copy
-                                canvas {
-                                    node_ref: modal_copy_icon
-                                    style: canvas_tertiary_style
-                                    painter: paint_modal_copy_icon
-                                }
-                            }
+                            { modal_copy_btn }
                             { close_fs_btn }
                         }
                     }
@@ -552,10 +538,6 @@ impl EuvMermaid {
             });
             ctx_fs_copy.get_scene().with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(copy_node) = tree.get_node_mut(modal_copy_btn) {
-                        let _: &mut SceneNode =
-                            copy_node.set_hover_style(Some(modal_copy_hover_paint));
-                    }
                     tree.attach_scope(modal_panel, safe_scope);
                 },
                 (),
@@ -565,8 +547,12 @@ impl EuvMermaid {
             modal_panel
         };
         let mut fs_portal: NodeId = NodeId::default();
-        let mut inline_copy_btn: NodeId = NodeId::default();
-        let mut inline_copy_icon: NodeId = NodeId::default();
+        let (inline_copy_btn, inline_copy_icon): (NodeId, NodeId) = mount_toolbar_icon_button(
+            base_tokens,
+            MERMAID_BUTTON_COPY,
+            on_copy_click,
+            paint_inline_copy_icon,
+        );
         let mut inline_scroll_st: Style = Style::default();
         inline_scroll_st
             .get_mut_layout()
@@ -616,13 +602,6 @@ impl EuvMermaid {
             FlexShrink(0.0)
             AlignItems::Center
             Gap(SPACE_XS)
-        };
-        let row_fifth_style: Style = toolbar_action_button_style(tokens, true, false, false);
-        let inline_copy_hover_paint: PaintStyle =
-            toolbar_action_button_style(tokens, true, true, false).get_paint();
-        let canvas_style: Style = style! {
-            Width(Length::Px(13.0))
-            Height(Length::Px(13.0))
         };
         let view_style: Style = style! {
             Width(Length::Percent(100.0))
@@ -688,19 +667,8 @@ impl EuvMermaid {
                     }
                     row {
                         style: row_quaternary_style
+                        { inline_copy_btn }
                         { inline_fs_btn }
-                        row {
-                            node_ref: inline_copy_btn
-                            style: row_fifth_style
-                            role: A11yRole::Button
-                            a11y_label: MERMAID_BUTTON_COPY.to_string()
-                            on_click: on_copy_click
-                            canvas {
-                                node_ref: inline_copy_icon
-                                style: canvas_style
-                                painter: paint_inline_copy_icon
-                            }
-                        }
                     }
                 }
                 view {
@@ -894,10 +862,6 @@ impl EuvMermaid {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
-                if let Some(copy_node) = tree.get_node_mut(inline_copy_btn) {
-                    let _: &mut SceneNode =
-                        copy_node.set_hover_style(Some(inline_copy_hover_paint));
-                }
                 tree.attach_scope(root, scope);
             },
             (),

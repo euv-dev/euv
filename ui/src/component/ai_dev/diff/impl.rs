@@ -610,10 +610,12 @@ impl EuvDiffViewer {
         let init_pal: ThemePalette = init_tok.get_palette();
         let init_geom: ThemeGeometry = init_tok.get_geometry();
         let init_eva: CodeThemePalette = CodeThemePalette::resolve(init_tok.get_mode());
+        let init_header_surface: SurfaceColors = resolve_toolbar_header_surface(init_pal);
+        let init_action_surface: SurfaceColors =
+            resolve_toolbar_action_surface(init_pal, false, false);
         let border_width: f32 = init_geom.get_border_width().max(1.0);
         let outer_rad: f32 = init_geom.get_radius_md().max(0.0);
         let inner_rad: f32 = concentric_radius(outer_rad, border_width);
-        let ctrl_sm: f32 = init_geom.get_control_sm();
         let context_lines: usize = self.get_context_lines();
         let collapse_unchanged: bool = self.get_collapse_unchanged();
         let init_mode: DiffViewMode = self.get_mode();
@@ -665,7 +667,7 @@ impl EuvDiffViewer {
             Gap(0.0)
             Padding(Edges::all(0.0))
             Background(init_eva.get_background())
-            Border::new(border_width, init_eva.get_border())
+            Border::new(border_width, init_pal.get_border())
             Radius(outer_rad)
             Overflow::Hidden
         }
@@ -678,7 +680,7 @@ impl EuvDiffViewer {
             FlexWrap::Wrap
             Gap(SPACE_SM)
             Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-            Background(init_eva.get_header_bg())
+            Background(init_header_surface.get_bg())
             Overflow::Hidden
         };
         let _: &mut PaintStyle = header_st
@@ -724,7 +726,7 @@ impl EuvDiffViewer {
             AlignSelf::Center
             FontSize(12.0)
             FontWeight::SemiBold
-            TextColor(init_eva.get_foreground())
+            TextColor(init_header_surface.get_fg())
             Overflow::Hidden
             TextOverflow::Ellipsis
         };
@@ -735,24 +737,9 @@ impl EuvDiffViewer {
             FlexWrap::Wrap
             Gap(SPACE_XS)
         };
-        let pill_st: Style = style! {
-            FlexDirection::Row
-            Height(Length::Px(ctrl_sm))
-            Padding(Edges::symmetric(0.0, SPACE_SM))
-            JustifyContent::Center
-            AlignItems::Center
-            Radius(init_geom.get_radius_sm())
-            Background(init_eva.get_background())
-            Border::new(1.0, init_eva.get_border())
-            Overflow::Hidden
-        };
-        let init_pill_bg: Color = init_eva.get_background();
-        let init_lang_fg: Color =
-            if contrast_ratio(init_eva.get_keyword(), init_pill_bg) >= CONTRAST_MIN_TEXT {
-                init_eva.get_keyword()
-            } else {
-                init_pal.readable_foreground_with(init_eva.get_keyword(), init_pill_bg)
-            };
+        let pill_st: Style = toolbar_action_badge_style(init_tok);
+        let init_pill_bg: Color = init_action_surface.get_bg();
+        let init_lang_fg: Color = init_action_surface.get_fg();
         let init_add_fg: Color =
             if contrast_ratio(init_eva.get_diff_add(), init_pill_bg) >= CONTRAST_MIN_TEXT {
                 init_eva.get_diff_add()
@@ -789,7 +776,7 @@ impl EuvDiffViewer {
             Width(Length::Percent(100.0))
             Height(Length::Px(1.0))
             FlexShrink(0.0)
-            Background(init_eva.get_border())
+            Background(init_pal.get_border())
         };
         let body_st: Style = style! {
             Width(Length::Percent(100.0))
@@ -940,13 +927,11 @@ impl EuvDiffViewer {
                 let live_pal: ThemePalette = tok.get_palette();
                 let geometry: ThemeGeometry = tok.get_geometry();
                 let eva: CodeThemePalette = CodeThemePalette::resolve(tok.get_mode());
-                let live_pill_bg: Color = eva.get_background();
-                let safe_lang_fg: Color =
-                    if contrast_ratio(eva.get_keyword(), live_pill_bg) >= CONTRAST_MIN_TEXT {
-                        eva.get_keyword()
-                    } else {
-                        live_pal.readable_foreground_with(eva.get_keyword(), live_pill_bg)
-                    };
+                let live_header_surface: SurfaceColors = resolve_toolbar_header_surface(live_pal);
+                let live_action_surface: SurfaceColors =
+                    resolve_toolbar_action_surface(live_pal, false, false);
+                let live_pill_bg: Color = live_action_surface.get_bg();
+                let safe_lang_fg: Color = live_action_surface.get_fg();
                 let safe_add_fg: Color =
                     if contrast_ratio(eva.get_diff_add(), live_pill_bg) >= CONTRAST_MIN_TEXT {
                         eva.get_diff_add()
@@ -969,7 +954,7 @@ impl EuvDiffViewer {
                                 .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(eva.get_background()))
-                                .set_border(Border::new(cur_border_width, eva.get_border()))
+                                .set_border(Border::new(cur_border_width, live_pal.get_border()))
                                 .set_radius(CornerRadius::all(cur_outer_radius));
                             tree.mark_dirty(root_node, DIRTY_PAINT);
                         }
@@ -977,7 +962,7 @@ impl EuvDiffViewer {
                             let _: &mut PaintStyle = node
                                 .get_mut_style()
                                 .get_mut_paint()
-                                .set_background(Some(eva.get_header_bg()))
+                                .set_background(Some(live_header_surface.get_bg()))
                                 .set_radius(CornerRadius::new(
                                     cur_inner_radius,
                                     cur_inner_radius,
@@ -990,7 +975,7 @@ impl EuvDiffViewer {
                             let _: &mut TextStyle = node
                                 .get_mut_style()
                                 .get_mut_text()
-                                .set_color(eva.get_foreground());
+                                .set_color(live_header_surface.get_fg());
                             tree.mark_dirty(title_node, DIRTY_PAINT);
                         }
                         for pill_id in [lang_pill_node, add_pill_node, del_pill_node] {
@@ -998,8 +983,11 @@ impl EuvDiffViewer {
                                 let _: &mut PaintStyle = node
                                     .get_mut_style()
                                     .get_mut_paint()
-                                    .set_background(Some(eva.get_background()))
-                                    .set_border(Border::new(1.0, eva.get_border()))
+                                    .set_background(Some(live_action_surface.get_bg()))
+                                    .set_border(Border::new(
+                                        geometry.get_border_width(),
+                                        live_action_surface.get_border(),
+                                    ))
                                     .set_radius(CornerRadius::all(geometry.get_radius_sm()));
                                 tree.mark_dirty(pill_id, DIRTY_PAINT);
                             }
@@ -1023,7 +1011,7 @@ impl EuvDiffViewer {
                             let _: &mut PaintStyle = node
                                 .get_mut_style()
                                 .get_mut_paint()
-                                .set_background(Some(eva.get_border()));
+                                .set_background(Some(live_pal.get_border()));
                             tree.mark_dirty(header_div_node, DIRTY_PAINT);
                         }
                     },

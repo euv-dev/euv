@@ -363,6 +363,31 @@ pub fn resolve_toolbar_action_surface(
     resolve_fullscreen_button_surface(palette, EuvFullscreenButtonMode::Enter, hovered, pressed)
 }
 
+/// Resolves a WCAG AA contrast-safe success icon foreground color (`Check`) across resting, hovered, and pressed toolbar action surfaces.
+///
+/// # Arguments
+///
+/// - `ThemePalette` - Live theme palette.
+///
+/// # Returns
+///
+/// - `Color` - Success icon foreground color achieving `>= CONTRAST_MIN_TEXT` across all toolbar button states.
+#[must_use]
+pub fn resolve_toolbar_success_icon_color(palette: ThemePalette) -> Color {
+    let idle: SurfaceColors = resolve_toolbar_action_surface(palette, false, false);
+    let hover: SurfaceColors = resolve_toolbar_action_surface(palette, true, false);
+    let pressed: SurfaceColors = resolve_toolbar_action_surface(palette, true, true);
+    let candidate: Color = palette.get_success();
+    let states_ok: bool = contrast_ratio(candidate, idle.get_bg()) >= CONTRAST_MIN_TEXT
+        && contrast_ratio(candidate, hover.get_bg()) >= CONTRAST_MIN_TEXT
+        && contrast_ratio(candidate, pressed.get_bg()) >= CONTRAST_MIN_TEXT;
+    if states_ok {
+        candidate
+    } else {
+        palette.readable_foreground_with(candidate, pressed.get_bg())
+    }
+}
+
 /// Builds a canonical non-interactive metadata pill style (`RUST`, `12 L`, `FLOWCHART`) harmonizing with `EuvFullscreenButton` in the same toolbar row.
 ///
 /// # Arguments
@@ -483,6 +508,10 @@ where
     let on_up = move |_: &UiEvent| {
         let _: bool = pressed_sig.set_if_changed(false);
     };
+    let on_cancel: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let _: bool = hovered_sig.set_if_changed(false);
+        let _: bool = pressed_sig.set_if_changed(false);
+    }));
     let btn_style = move || -> Style {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         toolbar_action_button_style(live_tok, square, hovered_sig.get(), pressed_sig.get())
@@ -522,15 +551,264 @@ where
     let hover_paint: PaintStyle =
         toolbar_action_button_style(init_tok, square, true, false).get_paint();
     let _: Color = init_surface.get_fg();
+    let scene_hover: SceneHandle = current_context().get_scene().clone();
+    let hover_first_run: Cell<bool> = Cell::new(true);
+    let (hover_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            if hover_first_run.replace(false) {
+                return;
+            }
+            let next_hover: PaintStyle =
+                toolbar_action_button_style(live_tok, square, true, false).get_paint();
+            scene_hover.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(btn_node) {
+                        let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
+                    }
+                },
+                (),
+            );
+        })
+    });
     current_context().get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(btn_node) {
+                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
                 let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+                let _: &mut EventHandlers = node
+                    .get_mut_handlers()
+                    .set_on_pointer_cancel(Some(on_cancel));
             }
+            mark_theme_owned(tree, &[btn_node, txt_node]);
+            tree.attach_scope(btn_node, hover_scope);
         },
         (),
     );
     (btn_node, txt_node)
+}
+
+/// Mounts a reactive hover/press/theme-aware square icon-only toolbar button directly inside an already-borrowed `SceneTree`, matching `EuvFullscreenButton` geometry, corner radius, shadow, icon box, and `OutlineSurface` colors across all 34 themes.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable borrowed scene tree.
+/// - `SceneHandle` - Scene handle used by reactive hover, press, and live theme updates.
+/// - `ThemeTokens` - Base theme tokens.
+/// - `LabelStr` - Initial accessible button label.
+/// - `UiEventHandler` - Shared click event handler.
+/// - `PaintFn` - Vector icon canvas draw callback.
+///
+/// # Returns
+///
+/// - `(NodeId, NodeId)` - Mounted `(button_root_node, icon_canvas_node)` handles.
+pub fn mount_toolbar_icon_button_in_tree<LabelStr, PaintFn>(
+    tree: &mut SceneTree,
+    scene: SceneHandle,
+    base_tokens: ThemeTokens,
+    a11y_label: LabelStr,
+    on_click: UiEventHandler,
+    paint_icon: PaintFn,
+) -> (NodeId, NodeId)
+where
+    LabelStr: Into<String>,
+    PaintFn: FnMut(Rect, &mut DisplayList) + 'static,
+{
+    let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+    let init_style: Style = toolbar_action_button_style(init_tok, true, false, false);
+    let init_hover_paint: PaintStyle =
+        toolbar_action_button_style(init_tok, true, true, false).get_paint();
+    let btn_node: NodeId = tree.create_view(init_style);
+    let canvas_style: Style = style! {
+        Width(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
+        Height(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
+        FlexShrink(0.0)
+    };
+    let paint_cb: CanvasDrawCallback = Rc::new(RefCell::new(paint_icon));
+    let icon_canvas: NodeId =
+        tree.create_canvas_with_caching(canvas_style, CanvasCaching::RetainedStatic, paint_cb);
+    tree.append_child(btn_node, icon_canvas);
+    let hovered_sig: Signal<bool> = Signal::new(false);
+    let pressed_sig: Signal<bool> = Signal::new(false);
+    let enter_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let _: bool = hovered_sig.set_if_changed(true);
+    }));
+    let leave_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let _: bool = hovered_sig.set_if_changed(false);
+        let _: bool = pressed_sig.set_if_changed(false);
+    }));
+    let down_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let _: bool = pressed_sig.set_if_changed(true);
+    }));
+    let up_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let _: bool = pressed_sig.set_if_changed(false);
+    }));
+    let cancel_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let _: bool = hovered_sig.set_if_changed(false);
+        let _: bool = pressed_sig.set_if_changed(false);
+    }));
+    if let Some(node) = tree.get_node_mut(btn_node) {
+        let _: &mut SceneNode =
+            node.set_a11y(Some(A11yProps::new(A11yRole::Button, a11y_label.into())));
+        let _: &mut SceneNode = node.set_hover_style(Some(init_hover_paint));
+        let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
+        let _: &mut EventHandlers = node
+            .get_mut_handlers()
+            .set_on_click(Some(on_click))
+            .set_on_pointer_enter(Some(enter_handler))
+            .set_on_pointer_leave(Some(leave_handler))
+            .set_on_pointer_down(Some(down_handler))
+            .set_on_pointer_up(Some(up_handler))
+            .set_on_pointer_cancel(Some(cancel_handler));
+    }
+    let first_run: Cell<bool> = Cell::new(true);
+    let prev_theme_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+    let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+            let is_hovered: bool = hovered_sig.get();
+            let is_pressed: bool = pressed_sig.get();
+            if first_run.replace(false) {
+                return;
+            }
+            let next_key: ThemeKey = live_tok.key();
+            let theme_changed: bool = prev_theme_key.replace(next_key) != next_key;
+            let live_p: ThemePalette = live_tok.get_palette();
+            let live_g: ThemeGeometry = live_tok.get_geometry();
+            let next_surface: SurfaceColors =
+                resolve_toolbar_action_surface(live_p, is_hovered, is_pressed);
+            let next_hover_paint: PaintStyle =
+                toolbar_action_button_style(live_tok, true, true, false).get_paint();
+            scene.with_write(
+                |scene_tree: &mut SceneTree| {
+                    if let Some(node) = scene_tree.get_node_mut(btn_node) {
+                        let st: &mut Style = node.get_mut_style();
+                        let _: &mut PaintStyle = st
+                            .get_mut_paint()
+                            .set_background(Some(next_surface.get_bg()))
+                            .set_border(Border::new(
+                                live_g.get_border_width(),
+                                next_surface.get_border(),
+                            ))
+                            .set_shadow(Some(live_g.get_shadow_xs()))
+                            .set_radius(CornerRadius::all(live_g.get_radius_sm()));
+                        let _: &mut SceneNode = node.set_hover_style(Some(next_hover_paint));
+                        scene_tree.mark_dirty(btn_node, DIRTY_PAINT);
+                    }
+                    if theme_changed {
+                        scene_tree.mark_dirty(icon_canvas, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    mark_theme_owned(tree, &[btn_node, icon_canvas]);
+    tree.attach_scope(btn_node, scope);
+    (btn_node, icon_canvas)
+}
+
+/// Mounts a reactive hover/press/theme-aware square icon-only toolbar button into the ambient `Context`, matching `EuvFullscreenButton` across all 34 themes.
+///
+/// # Arguments
+///
+/// - `ThemeTokens` - Base theme tokens.
+/// - `LabelStr` - Initial accessible button label.
+/// - `ClickFn` - Click event callback closure.
+/// - `PaintFn` - Vector icon canvas draw callback.
+///
+/// # Returns
+///
+/// - `(NodeId, NodeId)` - Mounted `(button_root_node, icon_canvas_node)` handles.
+pub fn mount_toolbar_icon_button<LabelStr, ClickFn, PaintFn>(
+    tokens: ThemeTokens,
+    a11y_label: LabelStr,
+    on_click: ClickFn,
+    paint_icon: PaintFn,
+) -> (NodeId, NodeId)
+where
+    LabelStr: Into<String>,
+    ClickFn: FnMut(&UiEvent) + 'static,
+    PaintFn: FnMut(Rect, &mut DisplayList) + 'static,
+{
+    let ctx: Context = current_context();
+    let scene: SceneHandle = ctx.get_scene().clone();
+    let label_owned: String = a11y_label.into();
+    let click_handler: UiEventHandler = Rc::new(RefCell::new(on_click));
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            mount_toolbar_icon_button_in_tree(
+                tree,
+                scene,
+                tokens,
+                label_owned,
+                click_handler,
+                paint_icon,
+            )
+        },
+        (NodeId::default(), NodeId::default()),
+    )
+}
+
+/// Synchronizes toolbar header chrome (`header`, `title`, `divider`, and `(badge, label)` pills) to `tokens` inside an already-borrowed `SceneTree`.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable borrowed scene tree.
+/// - `ThemeTokens` - Live theme tokens.
+/// - `(NodeId, NodeId, NodeId)` - Tuple `(header_node, title_text_node, divider_node)`.
+/// - `&[(NodeId, NodeId)]` - Slice of `(badge_container_node, badge_text_node)` pairs sharing `toolbar_action_badge_style`.
+pub fn sync_toolbar_header_theme(
+    tree: &mut SceneTree,
+    tokens: ThemeTokens,
+    chrome_nodes: (NodeId, NodeId, NodeId),
+    badge_pairs: &[(NodeId, NodeId)],
+) {
+    let (header_node, title_node, div_node): (NodeId, NodeId, NodeId) = chrome_nodes;
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
+    let hdr_surf: SurfaceColors = resolve_toolbar_header_surface(palette);
+    let act_surf: SurfaceColors = resolve_toolbar_action_surface(palette, false, false);
+    for (bg_id, bg_color) in [
+        (header_node, hdr_surf.get_bg()),
+        (div_node, palette.get_border()),
+    ] {
+        if let Some(node) = tree.get_node_mut(bg_id) {
+            let _: &mut PaintStyle = node
+                .get_mut_style()
+                .get_mut_paint()
+                .set_background(Some(bg_color));
+            tree.mark_dirty(bg_id, DIRTY_PAINT);
+        }
+    }
+    if let Some(node) = tree.get_node_mut(title_node) {
+        let _: &mut TextStyle = node
+            .get_mut_style()
+            .get_mut_text()
+            .set_color(hdr_surf.get_fg());
+        tree.mark_dirty(title_node, DIRTY_PAINT);
+    }
+    for &(badge_id, txt_id) in badge_pairs {
+        if let Some(node) = tree.get_node_mut(badge_id) {
+            let _: &mut PaintStyle = node
+                .get_mut_style()
+                .get_mut_paint()
+                .set_background(Some(act_surf.get_bg()))
+                .set_border(Border::new(
+                    geometry.get_border_width(),
+                    act_surf.get_border(),
+                ))
+                .set_radius(CornerRadius::all(geometry.get_radius_sm()));
+            tree.mark_dirty(badge_id, DIRTY_PAINT);
+        }
+        if let Some(node) = tree.get_node_mut(txt_id) {
+            let _: &mut TextStyle = node
+                .get_mut_style()
+                .get_mut_text()
+                .set_color(act_surf.get_fg());
+            tree.mark_dirty(txt_id, DIRTY_PAINT);
+        }
+    }
 }
 
 /// Starts the unified smooth monotonic enter transition (`opacity 0 -> 1`, `scale 0.96 -> 1.0`, `MOTION_EASE_ENTER`) on a fullscreen portal without disturbing descendant transitions.
