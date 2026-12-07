@@ -43,6 +43,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             engine3d_pipeline_handle: 0,
             ocean_pipeline_handle: 0,
             scene_ocean_pipeline_handle: 0,
+            scene_ocean_sky_pipeline_handle: 0,
             scene_boat_pipeline_handle: 0,
             scene_3d_sky_pipeline_handle: 0,
             scene_3d_mesh_pipeline_handle: 0,
@@ -74,6 +75,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
                 engine3d_pipeline_handle: 0,
                 ocean_pipeline_handle: 0,
                 scene_ocean_pipeline_handle: 0,
+                scene_ocean_sky_pipeline_handle: 0,
                 scene_boat_pipeline_handle: 0,
                 scene_3d_sky_pipeline_handle: 0,
                 scene_3d_mesh_pipeline_handle: 0,
@@ -104,6 +106,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             engine3d_pipeline_handle: 0,
             ocean_pipeline_handle: 0,
             scene_ocean_pipeline_handle: 0,
+            scene_ocean_sky_pipeline_handle: 0,
             scene_boat_pipeline_handle: 0,
             scene_3d_sky_pipeline_handle: 0,
             scene_3d_mesh_pipeline_handle: 0,
@@ -133,6 +136,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             engine3d_pipeline_handle: 0,
             ocean_pipeline_handle: 0,
             scene_ocean_pipeline_handle: 0,
+            scene_ocean_sky_pipeline_handle: 0,
             scene_boat_pipeline_handle: 0,
             scene_3d_sky_pipeline_handle: 0,
             scene_3d_mesh_pipeline_handle: 0,
@@ -156,6 +160,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             engine3d_pipeline_handle: 0,
             ocean_pipeline_handle: 0,
             scene_ocean_pipeline_handle: 0,
+            scene_ocean_sky_pipeline_handle: 0,
             scene_boat_pipeline_handle: 0,
             scene_3d_sky_pipeline_handle: 0,
             scene_3d_mesh_pipeline_handle: 0,
@@ -180,6 +185,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             engine3d_pipeline_handle: 0,
             ocean_pipeline_handle: 0,
             scene_ocean_pipeline_handle: 0,
+            scene_ocean_sky_pipeline_handle: 0,
             scene_boat_pipeline_handle: 0,
             scene_3d_sky_pipeline_handle: 0,
             scene_3d_mesh_pipeline_handle: 0,
@@ -236,6 +242,7 @@ pub fn submit_native_gpu_batches(
 /// - `u32` - Physical surface height in pixels.
 /// - `Color` - Surface clear color.
 /// - `&[GpuBatch]` - Ordered instanced draw batches.
+/// - `Option<&DirectGpuScenePass>` - Optional borrowed offscreen scene pass overriding staged pass without cloning.
 ///
 /// # Returns
 ///
@@ -246,14 +253,21 @@ pub(crate) fn submit_native_gpu_ring_frame(
     height: u32,
     clear_color: Color,
     batches: &[GpuBatch],
+    scene_pass: Option<&DirectGpuScenePass>,
 ) -> usize {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
-        metal_submit_ring_frame(driver, width, height, clear_color, batches)
+        metal_submit_ring_frame(driver, width, height, clear_color, batches, scene_pass)
     }
     #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     {
-        let _: (&mut NativeGpuDriver, u32, u32, Color) = (driver, width, height, clear_color);
+        let _: (
+            &mut NativeGpuDriver,
+            u32,
+            u32,
+            Color,
+            Option<&DirectGpuScenePass>,
+        ) = (driver, width, height, clear_color, scene_pass);
         batches
             .iter()
             .map(|blue_val: &GpuBatch| {
@@ -1815,6 +1829,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                     engine3d_pipeline: 0,
                     ocean_pipeline: 0,
                     scene_ocean_pipeline: 0,
+                    scene_ocean_sky_pipeline: 0,
                     scene_boat_pipeline: 0,
                     scene_3d_sky_pipeline: 0,
                     scene_3d_mesh_pipeline: 0,
@@ -1951,6 +1966,16 @@ pub(crate) fn init_apple_metal_shared_cache(
                         archive,
                         false,
                         MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+                    );
+                let (scene_ocean_sky_pipeline, _): (usize, bool) =
+                    metal_build_render_pipeline_with_depth(
+                        device,
+                        scene_lib,
+                        MTL_FN_SCENE_OCEAN_VERT,
+                        MTL_FN_SCENE_OCEAN_SKY_BAKE_FRAG,
+                        archive,
+                        false,
+                        0,
                     );
                 let (scene_boat_pipeline, _): (usize, bool) =
                     metal_build_render_pipeline_with_depth(
@@ -2100,6 +2125,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                     engine3d_pipeline,
                     ocean_pipeline,
                     scene_ocean_pipeline,
+                    scene_ocean_sky_pipeline,
                     scene_boat_pipeline,
                     scene_3d_sky_pipeline,
                     scene_3d_mesh_pipeline,
@@ -2146,6 +2172,7 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
         engine3d_pipeline_handle: mtl_retain_handle(cached.engine3d_pipeline),
         ocean_pipeline_handle: mtl_retain_handle(cached.ocean_pipeline),
         scene_ocean_pipeline_handle: mtl_retain_handle(cached.scene_ocean_pipeline),
+        scene_ocean_sky_pipeline_handle: mtl_retain_handle(cached.scene_ocean_sky_pipeline),
         scene_boat_pipeline_handle: mtl_retain_handle(cached.scene_boat_pipeline),
         scene_3d_sky_pipeline_handle: mtl_retain_handle(cached.scene_3d_sky_pipeline),
         scene_3d_mesh_pipeline_handle: mtl_retain_handle(cached.scene_3d_mesh_pipeline),
@@ -2428,6 +2455,7 @@ fn metal_upload_texture_dirty_rect(
 /// - `u32` - Physical surface height in pixels.
 /// - `Color` - Surface clear color.
 /// - `&[GpuBatch]` - Ordered GPU batches to encode and submit.
+/// - `Option<&DirectGpuScenePass>` - Optional borrowed offscreen scene pass overriding staged pass without cloning.
 ///
 /// # Returns
 ///
@@ -2439,6 +2467,7 @@ fn metal_submit_ring_frame(
     height: u32,
     clear_color: Color,
     batches: &[GpuBatch],
+    explicit_scene_pass: Option<&DirectGpuScenePass>,
 ) -> usize {
     let total_instances: usize = batches
         .iter()
@@ -2464,13 +2493,14 @@ fn metal_submit_ring_frame(
     let pipeline: *mut c_void = driver.get_pipeline_handle() as *mut c_void;
     let blur_down_pso: *mut c_void = driver.get_blur_pipeline_handle() as *mut c_void;
     let blur_up_pso: *mut c_void = driver.get_blur_up_pipeline_handle() as *mut c_void;
-    let scene_pipelines: [*mut c_void; 6] = [
+    let scene_pipelines: [*mut c_void; 7] = [
         driver.get_scene_ocean_pipeline_handle() as *mut c_void,
         driver.get_scene_boat_pipeline_handle() as *mut c_void,
         driver.get_scene_3d_sky_pipeline_handle() as *mut c_void,
         driver.get_scene_3d_mesh_pipeline_handle() as *mut c_void,
         driver.get_scene_depth_stencil_handle() as *mut c_void,
         driver.get_scene_3d_mesh_alpha_pipeline_handle() as *mut c_void,
+        driver.get_scene_ocean_sky_pipeline_handle() as *mut c_void,
     ];
     let layer_ptr: *mut c_void = layer_handle as *mut c_void;
     let tex_r8: *mut c_void = driver.get_glyph_r8_texture_handle() as *mut c_void;
@@ -2508,6 +2538,12 @@ fn metal_submit_ring_frame(
         blur_texture_dims,
         scene_color_texture_handle,
         scene_depth_texture_handle,
+        scene_color_texture_handles,
+        scene_depth_texture_handles,
+        scene_texture_dims_slots,
+        scene_ocean_sky_texture_handle,
+        scene_ocean_sky_last_time,
+        scene_ocean_sky_last_sun,
         scene_wake_texture_handle,
         scene_wake_texture_handles,
         scene_texture_dims,
@@ -2526,7 +2562,9 @@ fn metal_submit_ring_frame(
         pbr_scene_resources,
         ..
     } = driver;
-    let frame_scene_pass: Option<DirectGpuScenePass> = pending_gpu_scene_pass.take();
+    let taken_scene_pass: Option<DirectGpuScenePass> = pending_gpu_scene_pass.take();
+    let frame_scene_pass: Option<&DirectGpuScenePass> =
+        explicit_scene_pass.or(taken_scene_pass.as_ref());
     let slot: &mut NativeGpuRingSlot = &mut ring_slots[slot_idx];
     let prev_cmd: usize = slot.get_in_flight_cmd_buffer();
     if prev_cmd != 0 {
@@ -2730,7 +2768,7 @@ fn metal_submit_ring_frame(
                     } else {
                         drawable_tex
                     };
-                    if let Some(scene_pass) = frame_scene_pass.as_ref() {
+                    if let Some(scene_pass) = frame_scene_pass {
                         let mut scene_buf_handles: [usize; 6] = [
                             *scene_3d_vertex_buffer_handle,
                             *scene_3d_vertex_capacity,
@@ -2743,15 +2781,23 @@ fn metal_submit_ring_frame(
                             [cmd_buf, pass_cls, device],
                             scene_pipelines,
                             (
-                                scene_color_texture_handle,
-                                scene_depth_texture_handle,
+                                &mut scene_color_texture_handles[slot_idx],
+                                &mut scene_depth_texture_handles[slot_idx],
                                 &mut scene_wake_texture_handles[slot_idx],
-                                scene_texture_dims,
+                                &mut scene_texture_dims_slots[slot_idx],
+                            ),
+                            (
+                                scene_ocean_sky_texture_handle,
+                                scene_ocean_sky_last_time,
+                                scene_ocean_sky_last_sun,
                             ),
                             (&mut scene_buf_handles, scene_3d_vertex_revision),
                             (pbr_scene_resources, slot_idx, tex_rgba8),
                             scene_pass,
                         );
+                        *scene_color_texture_handle = scene_color_texture_handles[slot_idx];
+                        *scene_depth_texture_handle = scene_depth_texture_handles[slot_idx];
+                        *scene_texture_dims = scene_texture_dims_slots[slot_idx];
                         *scene_wake_texture_handle = scene_wake_texture_handles[slot_idx];
                         *scene_3d_vertex_buffer_handle = scene_buf_handles[0];
                         *scene_3d_vertex_capacity = scene_buf_handles[1];
@@ -3181,8 +3227,9 @@ fn metal_encode_fullscreen_blur_pass(
 /// # Arguments
 ///
 /// - `[*mut c_void; 3]` - Active Metal handles `[cmd_buf, pass_cls, device]`.
-/// - `[*mut c_void; 6]` - Pipeline handles `[ocean_pso, boat_pso, sky_pso, mesh_pso, depth_stencil, depth_ro_state]`.
+/// - `[*mut c_void; 7]` - Pipeline handles `[ocean_pso, boat_pso, sky_pso, mesh_pso, depth_stencil, alpha_mesh_pso, ocean_sky_bake_pso]`.
 /// - `(&mut usize, &mut usize, &mut usize, &mut (u32, u32))` - Offscreen color, depth, wake textures, and dimensions.
+/// - `(&mut usize, &mut f32, &mut [f32; 3])` - Cached ocean sky-cloud LUT texture handle, last bake timestamp, and sun direction.
 /// - `(&mut [usize; 6], &mut u64)` - Legacy `World3d`/boat vertex and instance buffers plus mesh revision.
 /// - `(&mut MetalPbrSceneResources, usize, *mut c_void)` - Resident `PbrScene` pipelines/buffers/mip pool, ring slot index, and fallback 1x1 RGBA8 texture.
 /// - `&DirectGpuScenePass` - Hardware scene pass payload to encode.
@@ -3193,8 +3240,9 @@ fn metal_encode_fullscreen_blur_pass(
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 fn metal_encode_gpu_scene_pass(
     mtl_handles: [*mut c_void; 3],
-    pipelines: [*mut c_void; 6],
+    pipelines: [*mut c_void; 7],
     textures: (&mut usize, &mut usize, &mut usize, &mut (u32, u32)),
+    ocean_sky_cache: (&mut usize, &mut f32, &mut [f32; 3]),
     buffers: (&mut [usize; 6], &mut u64),
     pbr_ctx: (&mut MetalPbrSceneResources, usize, *mut c_void),
     scene_pass: &DirectGpuScenePass,
@@ -3206,9 +3254,144 @@ fn metal_encode_gpu_scene_pass(
         &mut usize,
         &mut (u32, u32),
     ) = textures;
+    let (sky_tex_h, sky_last_time, sky_last_sun): (&mut usize, &mut f32, &mut [f32; 3]) =
+        ocean_sky_cache;
     let (buf_arr, v3d_rev): (&mut [usize; 6], &mut u64) = buffers;
     let [v3d_buf_h, v3d_cap, i3d_buf_h, i3d_cap, boat_buf_h, boat_cap]: &mut [usize; 6] = buf_arr;
     let sel: &MetalSelectors = cached_metal_selectors();
+    if let DirectGpuScenePass::OceanFluid(ocean) = scene_pass {
+        let sky_pso: *mut c_void = pipelines[6];
+        if !sky_pso.is_null() {
+            let sun: [f32; 3] = ocean.get_sun_dir();
+            let sun_delta: f32 = (sun[0] - sky_last_sun[0]).abs()
+                + (sun[1] - sky_last_sun[1]).abs()
+                + (sun[2] - sky_last_sun[2]).abs();
+            let sim_time: f32 = ocean.get_sim_time();
+            if *sky_tex_h == 0 || (sim_time - *sky_last_time).abs() >= 0.05 || sun_delta > 1.0e-3 {
+                if *sky_tex_h == 0 {
+                    let unified_mem: bool = cfg!(target_arch = "aarch64");
+                    *sky_tex_h = metal_create_offscreen_render_texture(
+                        device as usize,
+                        MTL_OCEAN_SKY_LUT_W,
+                        MTL_OCEAN_SKY_LUT_H,
+                        unified_mem,
+                    );
+                }
+                let sky_tex: *mut c_void = *sky_tex_h as *mut c_void;
+                if !sky_tex.is_null() {
+                    let sky_pass_desc: *mut c_void =
+                        mtl_send_ptr0(pass_cls, sel.render_pass_desc as *mut c_void);
+                    if !sky_pass_desc.is_null() {
+                        let sky_atts: *mut c_void =
+                            mtl_send_ptr0(sky_pass_desc, sel.color_attachments as *mut c_void);
+                        let sky_att0: *mut c_void = unsafe {
+                            let send_idx: unsafe extern "C" fn(
+                                *mut c_void,
+                                *mut c_void,
+                                usize,
+                            )
+                                -> *mut c_void = transmute(objc_msgSend as *const c_void);
+                            send_idx(sky_atts, sel.object_at_index as *mut c_void, 0)
+                        };
+                        if !sky_att0.is_null() {
+                            mtl_send_void_ptr1(sky_att0, sel.set_texture as *mut c_void, sky_tex);
+                            mtl_send_void_usize(
+                                sky_att0,
+                                sel.set_load_action as *mut c_void,
+                                MTL_LOAD_ACTION_DONT_CARE,
+                            );
+                            mtl_send_void_usize(
+                                sky_att0,
+                                sel.set_store_action as *mut c_void,
+                                MTL_STORE_ACTION_STORE,
+                            );
+                            let sky_enc: *mut c_void = mtl_send_ptr1(
+                                cmd_buf,
+                                sel.render_encoder as *mut c_void,
+                                sky_pass_desc,
+                            );
+                            if !sky_enc.is_null() {
+                                let sky_vp: MtlViewport = MtlViewport {
+                                    origin_x: 0.0,
+                                    origin_y: 0.0,
+                                    width: f64::from(MTL_OCEAN_SKY_LUT_W),
+                                    height: f64::from(MTL_OCEAN_SKY_LUT_H),
+                                    znear: 0.0,
+                                    zfar: 1.0,
+                                };
+                                let sky_uniform: [f32; 16] = [
+                                    sim_time,
+                                    ocean.get_agitation(),
+                                    ocean.get_horizon_v(),
+                                    ocean.get_aspect(),
+                                    ocean.get_roll_cos(),
+                                    ocean.get_roll_sin(),
+                                    0.0,
+                                    0.0,
+                                    sun[0],
+                                    sun[1],
+                                    sun[2],
+                                    0.0,
+                                    MTL_OCEAN_SKY_LUT_W as f32,
+                                    MTL_OCEAN_SKY_LUT_H as f32,
+                                    1.0 / (MTL_OCEAN_SKY_LUT_W as f32),
+                                    1.0 / (MTL_OCEAN_SKY_LUT_H as f32),
+                                ];
+                                mtl_send_void_ptr1(
+                                    sky_enc,
+                                    sel.set_pipeline_state as *mut c_void,
+                                    sky_pso,
+                                );
+                                unsafe {
+                                    let send_vp: unsafe extern "C" fn(
+                                        *mut c_void,
+                                        *mut c_void,
+                                        MtlViewport,
+                                    ) = transmute(objc_msgSend as *const c_void);
+                                    let send_fbytes: unsafe extern "C" fn(
+                                        *mut c_void,
+                                        *mut c_void,
+                                        *const c_void,
+                                        usize,
+                                        usize,
+                                    ) = transmute(objc_msgSend as *const c_void);
+                                    let send_draw: unsafe extern "C" fn(
+                                        *mut c_void,
+                                        *mut c_void,
+                                        usize,
+                                        usize,
+                                        usize,
+                                        usize,
+                                        usize,
+                                    ) = transmute(objc_msgSend as *const c_void);
+                                    send_vp(sky_enc, sel.set_viewport as *mut c_void, sky_vp);
+                                    send_fbytes(
+                                        sky_enc,
+                                        sel.set_fragment_bytes as *mut c_void,
+                                        sky_uniform.as_ptr().cast::<c_void>(),
+                                        size_of::<[f32; 16]>(),
+                                        0,
+                                    );
+                                    send_draw(
+                                        sky_enc,
+                                        sel.draw_primitives_instanced as *mut c_void,
+                                        MTL_PRIMITIVE_TYPE_TRIANGLE,
+                                        0,
+                                        3,
+                                        1,
+                                        0,
+                                    );
+                                }
+                                mtl_send_void0(sky_enc, sel.end_encoding as *mut c_void);
+                                *sky_last_time = sim_time;
+                                *sky_last_sun = sun;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     let (req_w, req_h, needs_depth): (u32, u32, bool) = match scene_pass {
         DirectGpuScenePass::OceanFluid(ocean) => (
             ocean.get_target_width().clamp(64, 16384),
@@ -3407,6 +3590,19 @@ fn metal_encode_gpu_scene_pass(
                             sel.set_fragment_texture as *mut c_void,
                             *wake_tex_h as *mut c_void,
                             0,
+                        );
+                    }
+                    let sky_bind: *mut c_void = if *sky_tex_h != 0 {
+                        *sky_tex_h as *mut c_void
+                    } else {
+                        pbr_ctx.2
+                    };
+                    if !sky_bind.is_null() {
+                        send_ftex(
+                            encoder,
+                            sel.set_fragment_texture as *mut c_void,
+                            sky_bind,
+                            1,
                         );
                     }
                     send_draw(

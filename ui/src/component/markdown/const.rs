@@ -286,7 +286,6 @@ pub(crate) const MD_LATEX_RIGHT: &str = "right";
 pub(crate) const MD_TABLE_COL_MIN_WIDTH: f32 = 104.0;
 pub(crate) const MD_TABLE_COL_MAX_WIDTH: f32 = 460.0;
 pub(crate) const MD_TABLE_CELL_H_PAD_ALLOWANCE: f32 = 38.0;
-pub(crate) const MD_TABLE_INLINE_MAX_HEIGHT: f32 = 360.0;
 pub(crate) const MD_TABLE_HEADER_FONT_SIZE: f32 = 12.5;
 pub(crate) const MD_TABLE_BODY_FONT_SIZE: f32 = 13.0;
 pub(crate) const MD_TABLE_HEADER_TITLE: &str = "Table";

@@ -5215,25 +5215,31 @@ impl Renderer3D {
             let near_river_zone: bool = wpx < -50.0 || abs_wpz > 235.0;
             let (d_river, bridge_deck, riv_water_w, wet_depth): (f32, f32, f32, f32) =
                 if near_river_zone {
+                    let r_mz: f32 = wpz.clamp(RIVER_JUNCTION_NORTH_Z, RIVER_JUNCTION_SOUTH_Z);
                     let r_cx: f32 = -92.0
-                        + 9.0 * Self::fast_sin_cos_3d(wpz * 0.022).0
-                        + 3.5 * Self::fast_sin_cos_3d(wpz * 0.048).1;
-                    let d_ns: f32 = if abs_wpz < 274.0 {
-                        (wpx - r_cx).abs()
+                        + 9.0 * Self::fast_sin_cos_3d(r_mz * 0.022).0
+                        + 3.5 * Self::fast_sin_cos_3d(r_mz * 0.048).1;
+                    let d_ns: f32 = (wpx - r_cx).hypot(wpz - r_mz);
+                    let d_riv: f32 = if abs_wpz > 225.0 {
+                        let r_enx: f32 = wpx.clamp(RIVER_JUNCTION_NORTH_X, 162.0);
+                        let r_enz: f32 = -266.0 + 4.5 * Self::fast_sin_cos_3d(r_enx * 0.032).0;
+                        let fl_nt: f32 = ((r_enx - 130.0) * (1.0 / 30.0)).clamp(0.0, 1.0);
+                        let fl_n: f32 = fl_nt * fl_nt * (3.0 - 2.0 * fl_nt) * 7.2;
+                        let d_en: f32 = ((wpx - r_enx).hypot(wpz - r_enz) - fl_n).max(0.0);
+                        let r_esx: f32 = wpx.clamp(RIVER_JUNCTION_SOUTH_X, 162.0);
+                        let r_esz: f32 = 266.0 + 4.5 * Self::fast_sin_cos_3d(r_esx * 0.032).0;
+                        let fl_st: f32 = ((r_esx - 130.0) * (1.0 / 30.0)).clamp(0.0, 1.0);
+                        let fl_s: f32 = fl_st * fl_st * (3.0 - 2.0 * fl_st) * 7.2;
+                        let d_es: f32 = ((wpx - r_esx).hypot(wpz - r_esz) - fl_s).max(0.0);
+                        let d_est: f32 = d_en.min(d_es);
+                        let h_fil: f32 = (0.5 + 0.5 * (d_est - d_ns) / RIVER_BEND_FILLET_RADIUS_M)
+                            .clamp(0.0, 1.0);
+                        (d_est + (d_ns - d_est) * h_fil
+                            - RIVER_BEND_FILLET_RADIUS_M * h_fil * (1.0 - h_fil))
+                            .max(0.0)
                     } else {
-                        999.0
+                        d_ns
                     };
-                    let (d_en, d_es): (f32, f32) =
-                        if abs_wpz > 235.0 && wpx >= r_cx - 6.0 && wpx <= 146.0 {
-                            let r_est_off: f32 = 4.5 * Self::fast_sin_cos_3d(wpx * 0.032).0;
-                            (
-                                (wpz - (-266.0 + r_est_off)).abs(),
-                                (wpz - (266.0 + r_est_off)).abs(),
-                            )
-                        } else {
-                            (999.0, 999.0)
-                        };
-                    let d_riv: f32 = d_ns.min(d_en.min(d_es));
                     let br_deck: f32 = if d_ns < 11.4 {
                         Self::box_band(wpz, -122.4, -113.6, fw_z)
                             .max(Self::box_band(wpz, -4.4, 4.4, fw_z))
@@ -5386,6 +5392,28 @@ impl Renderer3D {
                 let br_col: Vec3 =
                     Vec3::new(0.35, 0.34, 0.32).scale(cob_var * (1.0 - 0.28 * cob_joint));
                 land_col = land_col.lerp(br_col, bridge_deck);
+            }
+            let mtn_h: f32 = mountain_terrain_height(wpx, wpz);
+            if mtn_h > 0.12 {
+                let mtn_t: f32 = ((mtn_h - 0.12) * (1.0 / 3.08)).clamp(0.0, 1.0);
+                let mtn_w: f32 = mtn_t * mtn_t * (3.0 - 2.0 * mtn_t);
+                let rock_n1: f32 =
+                    Self::sky_value_noise(wpx * 0.045 + mtn_h * 0.12, wpz * 0.045 - mtn_h * 0.09);
+                let rock_n2: f32 =
+                    Self::sky_value_noise(wpx * 0.22 - 4.1, wpz * 0.22 + mtn_h * 0.48);
+                let strata: f32 = 0.5 + 0.5 * Self::fast_sin_cos_3d(mtn_h * 1.15 + rock_n1 * 3.8).0;
+                let veg_t: f32 = ((mtn_h - 10.0) * (1.0 / 18.0)).clamp(0.0, 1.0);
+                let veg_col: Vec3 =
+                    Vec3::new(0.095, 0.205, 0.072).lerp(Vec3::new(0.075, 0.148, 0.068), veg_t);
+                let granite_col: Vec3 = Vec3::new(0.22, 0.23, 0.25)
+                    .lerp(Vec3::new(0.42, 0.41, 0.39), rock_n1 * 0.55 + strata * 0.45)
+                    .scale(0.85 + 0.28 * rock_n2);
+                let rock_w: f32 =
+                    ((mtn_h + (rock_n1 - 0.5) * 8.0 - 22.0) * (1.0 / 24.0)).clamp(0.0, 1.0);
+                let mut mtn_col: Vec3 = veg_col.lerp(granite_col, rock_w);
+                let high_t: f32 = ((mtn_h - 46.0) * (1.0 / 14.0)).clamp(0.0, 1.0);
+                mtn_col = mtn_col.lerp(Vec3::new(0.68, 0.70, 0.72), high_t * 0.48);
+                land_col = land_col.lerp(mtn_col, mtn_w);
             }
             if wpx > 140.0 {
                 let est_off_bay: f32 = 4.5 * Self::fast_sin_cos_3d(wpx * 0.032).0;
@@ -10214,7 +10242,11 @@ impl Renderer3D {
                 .add(ray_dx.scale(last_off as f32))
                 .scale(run.depths[last_off]),
         );
-        if p0.get_x() <= 143.5 && p1.get_x() <= 143.5 {
+        let p0_ns_bay: bool =
+            p0.get_z().abs() > 319.5 && p0.get_x() > -12.5 && p0.get_y().abs() < 0.15;
+        let p1_ns_bay: bool =
+            p1.get_z().abs() > 319.5 && p1.get_x() > -12.5 && p1.get_y().abs() < 0.15;
+        if p0.get_x() <= 143.5 && p1.get_x() <= 143.5 && !p0_ns_bay && !p1_ns_bay {
             return Self::shade_run_32_loop::<1>(frame_context, tri, span, run, out);
         }
         let dx0: f32 = p0.get_x() - 64.0;
@@ -10223,7 +10255,11 @@ impl Renderer3D {
         let dz1: f32 = p1.get_z() - p1.get_z().clamp(-140.0, 140.0);
         let d0_sq: f32 = dx0 * dx0 + dz0 * dz0;
         let d1_sq: f32 = dx1 * dx1 + dz1 * dz1;
-        if p0.get_x() > 144.2 && p1.get_x() > 144.2 && d0_sq > 78.5 * 78.5 && d1_sq > 78.5 * 78.5 {
+        let p0_in_bay: bool = (p0.get_x() > 144.2 && d0_sq > 78.5 * 78.5)
+            || (p0.get_z().abs() > 320.5 && p0.get_x() > -11.5 && p0.get_y().abs() < 0.15);
+        let p1_in_bay: bool = (p1.get_x() > 144.2 && d1_sq > 78.5 * 78.5)
+            || (p1.get_z().abs() > 320.5 && p1.get_x() > -11.5 && p1.get_y().abs() < 0.15);
+        if p0_in_bay && p1_in_bay {
             return Self::shade_run_ocean_32(frame_context, tri, span, run, out);
         }
         let mut any_bloom: bool = Self::shade_run_32_loop::<1>(frame_context, tri, span, run, out);
@@ -10234,38 +10270,41 @@ impl Renderer3D {
             let depth: f32 = run.depths[off];
             let world_p: Vec3 = cam.add(raw_ray.scale(depth));
             let wpx: f32 = world_p.get_x();
-            if wpx > 144.0 {
-                let wpz: f32 = world_p.get_z();
+            let wpz: f32 = world_p.get_z();
+            let in_east_bay: bool = if wpx > 144.0 {
                 let dx_p: f32 = wpx - 64.0;
                 let dz_p: f32 = wpz - wpz.clamp(-140.0, 140.0);
-                if dx_p * dx_p + dz_p * dz_p > 78.2 * 78.2 {
-                    let px: usize = px_start + off;
-                    let view_dir: Vec3 = raw_ray.normalize().scale(-1.0);
-                    let rt_refl: Vec3 =
-                        Vec3::new(run.refl_r[off], run.refl_g[off], run.refl_b[off]);
-                    let radiance: Vec3 = Self::eval_ocean_water_radiance(
-                        frame_context,
-                        sky_lut,
-                        (world_p, view_dir, depth),
-                        (run.shadow[off], rt_refl),
-                    );
-                    let exposed: Vec3 = radiance.scale(frame_context.exposure_scale);
-                    let rgba: [u8; 4] = Self::lut_aces3d_rgba8(aces_lut, exposed);
-                    let cidx: usize = px * 4;
-                    out.color[cidx..(cidx + 4)].copy_from_slice(&rgba);
-                    out.luma[px] =
-                        (((rgba[0] as u32) * 77 + (rgba[1] as u32) * 150 + (rgba[2] as u32) * 29)
-                            >> 8) as u8;
-                    if out.write_bloom && (px & 3) == 0 {
-                        let bidx: usize = out.bloom_off + (px >> 2);
-                        if bidx < out.bloom_band.len() {
-                            let er: f32 = (exposed.get_x() - 1.15).max(0.0);
-                            let eg: f32 = (exposed.get_y() - 1.15).max(0.0);
-                            let eb: f32 = (exposed.get_z() - 1.15).max(0.0);
-                            out.bloom_band[bidx] = [er, eg, eb, 0.0];
-                            if er + eg + eb > 0.0 {
-                                any_bloom = true;
-                            }
+                dx_p * dx_p + dz_p * dz_p > 78.2 * 78.2
+            } else {
+                false
+            };
+            let in_ns_bay: bool = wpz.abs() > 320.0 && wpx > -12.0 && world_p.get_y().abs() < 0.15;
+            if in_east_bay || in_ns_bay {
+                let px: usize = px_start + off;
+                let view_dir: Vec3 = raw_ray.normalize().scale(-1.0);
+                let rt_refl: Vec3 = Vec3::new(run.refl_r[off], run.refl_g[off], run.refl_b[off]);
+                let radiance: Vec3 = Self::eval_ocean_water_radiance(
+                    frame_context,
+                    sky_lut,
+                    (world_p, view_dir, depth),
+                    (run.shadow[off], rt_refl),
+                );
+                let exposed: Vec3 = radiance.scale(frame_context.exposure_scale);
+                let rgba: [u8; 4] = Self::lut_aces3d_rgba8(aces_lut, exposed);
+                let cidx: usize = px * 4;
+                out.color[cidx..(cidx + 4)].copy_from_slice(&rgba);
+                out.luma[px] =
+                    (((rgba[0] as u32) * 77 + (rgba[1] as u32) * 150 + (rgba[2] as u32) * 29) >> 8)
+                        as u8;
+                if out.write_bloom && (px & 3) == 0 {
+                    let bidx: usize = out.bloom_off + (px >> 2);
+                    if bidx < out.bloom_band.len() {
+                        let er: f32 = (exposed.get_x() - 1.15).max(0.0);
+                        let eg: f32 = (exposed.get_y() - 1.15).max(0.0);
+                        let eb: f32 = (exposed.get_z() - 1.15).max(0.0);
+                        out.bloom_band[bidx] = [er, eg, eb, 0.0];
+                        if er + eg + eb > 0.0 {
+                            any_bloom = true;
                         }
                     }
                 }
@@ -10521,28 +10560,7 @@ impl Renderer3D {
                 let world_time: f32 = frame_context.world_time_secs;
                 let world_east: f32 = world_p.get_x();
                 let world_north: f32 = world_p.get_z();
-                let river_center: f32 = -92.0
-                    + 9.0 * Self::fast_sin_cos_3d(world_north * 0.022).0
-                    + 3.5 * Self::fast_sin_cos_3d(world_north * 0.048).1;
-                let dist_ns: f32 = if world_north.abs() < 274.0 {
-                    (world_east - river_center).abs()
-                } else {
-                    999.0
-                };
-                let est_offset: f32 = 4.5 * Self::fast_sin_cos_3d(world_east * 0.032).0;
-                let dist_est_north: f32 = if world_east >= river_center - 6.0 && world_east <= 146.0
-                {
-                    (world_north - (-266.0 + est_offset)).abs()
-                } else {
-                    999.0
-                };
-                let dist_est_south: f32 = if world_east >= river_center - 6.0 && world_east <= 146.0
-                {
-                    (world_north - (266.0 + est_offset)).abs()
-                } else {
-                    999.0
-                };
-                let dist_river: f32 = dist_ns.min(dist_est_north.min(dist_est_south));
+                let dist_river: f32 = river_channel_distance(world_east, world_north);
                 let bed_ratio: f32 = ((dist_river - 3.2) * (1.0 / 7.4)).clamp(0.0, 1.0);
                 let bed_elev: f32 = -2.20 * (1.0 - bed_ratio * bed_ratio * (3.0 - 2.0 * bed_ratio));
                 let riv_depth: f32 = (world_p.get_y() - bed_elev).max(0.0);
@@ -10643,6 +10661,13 @@ impl Renderer3D {
                 let shaft: f32 = sa2 * sa2 * fog_t * (0.35 + 0.65 * run.shadow[off]);
                 let fog_col: Vec3 = sky_horizon.add(sun_col.scale(shaft * 0.55));
                 radiance = radiance.lerp(fog_col, fog_t);
+            }
+            if is_cloud {
+                let edge_t: f32 = ((ndv - 0.08) * (1.0 / 0.66)).clamp(0.0, 1.0);
+                let cloud_a: f32 = (edge_t * edge_t * (3.0 - 2.0 * edge_t) * 0.80).clamp(0.0, 0.84);
+                let sky_bg: Vec3 =
+                    Self::sample_sky_lut(out.sky_lut, raw_ray.normalize(), &frame_context.sun);
+                radiance = sky_bg.lerp(radiance, cloud_a);
             }
             let exposed: Vec3 = radiance.scale(frame_context.exposure_scale);
             let rgba: [u8; 4] = Self::lut_aces3d_rgba8(aces_lut, exposed);
@@ -11017,7 +11042,7 @@ impl Renderer3D {
                 && tri.mat_emissive.length_sq() < 0.02
             {
                 2
-            } else if tri.surface_detail == SurfaceDetailMode::RoadSurface && sn.get_y() > 0.92 {
+            } else if tri.surface_detail == SurfaceDetailMode::RoadSurface && sn.get_y() > 0.25 {
                 1
             } else if matches!(
                 tri.surface_detail,
@@ -12024,9 +12049,7 @@ impl Renderer3D {
                             surf_emissive = ne;
                             surf_refl = nr;
                         }
-                        SurfaceDetailMode::RoadSurface
-                            if tri.shade_n.get_y() > 0.92 && world_p_px.get_y().abs() < 0.15 =>
-                        {
+                        SurfaceDetailMode::RoadSurface if tri.shade_n.get_y() > 0.25 => {
                             let (nb, nr): (Vec3, f32) = Self::eval_road_detail(
                                 (
                                     world_p_px.get_x(),
@@ -12066,13 +12089,12 @@ impl Renderer3D {
                         == SurfaceDetailMode::RoadSurface
                         && tri.shade_n.get_y() > 0.92
                         && world_p_px.get_y().abs() < 0.15
-                        && world_p_px.get_x() > 144.0
-                        && {
+                        && ((world_p_px.get_x() > 144.0 && {
                             let bay_spine_z: f32 = world_p_px.get_z().clamp(-140.0, 140.0);
                             let bay_dx: f32 = world_p_px.get_x() - 64.0;
                             let bay_dz: f32 = world_p_px.get_z() - bay_spine_z;
                             bay_dx * bay_dx + bay_dz * bay_dz > 78.2 * 78.2
-                        };
+                        }) || (world_p_px.get_z().abs() > 320.0 && world_p_px.get_x() > -12.0));
                     let radiance: Vec3 = if (tri.surface_detail == SurfaceDetailMode::OceanWater
                         && tri.shade_n.get_y() > 0.90)
                         || is_east_coastal_bay
@@ -14643,14 +14665,18 @@ impl Renderer3D {
                 return;
             }
         }
-        let Some(chain) = ctx.mesh_lib.get(obj.get_mesh_id()) else {
+        let resolved_mesh_id: usize = match ctx.cockpit_override {
+            Some((car_idx, cockpit_id)) if car_idx == obj_idx => cockpit_id,
+            _ => obj.get_mesh_id(),
+        };
+        let Some(chain) = ctx.mesh_lib.get(resolved_mesh_id) else {
             return;
         };
         out.visible_objects += 1;
         if let Some(unique_set) = out.unique_meshes.as_deref_mut() {
-            let _: bool = unique_set.insert(obj.get_mesh_id());
+            let _: bool = unique_set.insert(resolved_mesh_id);
         } else if let Some(mesh_ids) = out.mesh_ids.as_deref_mut() {
-            mesh_ids.push(obj.get_mesh_id());
+            mesh_ids.push(resolved_mesh_id);
         }
         let dist: f32 = dist_sq.sqrt();
         let obj_radius: f32 = obj.get_world_bounds().radius();
@@ -15420,6 +15446,15 @@ impl Renderer3D {
         let tiles_x: usize = w_usize.div_ceil(tile_px);
         let tiles_y: usize = h_usize.div_ceil(tile_px);
         let total_tiles: usize = tiles_x * tiles_y;
+        let prior_taa_acc: u32 = self.get_taa_accumulated_frames();
+        let static_tsr_converged: bool =
+            self.get_last_world_revision() == world_rev && prior_taa_acc >= 4 && {
+                let Self {
+                    last_quality_fingerprint,
+                    ..
+                } = self;
+                *last_quality_fingerprint == quality_fp
+            };
         let Self {
             color_buffer,
             aa_buffer,
@@ -15484,11 +15519,12 @@ impl Renderer3D {
             }
         }
         let cur_frame_idx: usize = *frame_index as usize;
-        let (jitter_x, jitter_y): (f32, f32) = if aa_mode == AntiAliasingMode::Tsr {
-            HALTON_JITTER_8[cur_frame_idx & 7]
-        } else {
-            (0.0, 0.0)
-        };
+        let (jitter_x, jitter_y): (f32, f32) =
+            if aa_mode == AntiAliasingMode::Tsr && !static_tsr_converged {
+                HALTON_JITTER_8[cur_frame_idx & 7]
+            } else {
+                (0.0, 0.0)
+            };
         *frame_index = frame_index.wrapping_add(1);
         if *reserved_object_cap < objects.len()
             || *reserved_mesh_cap < mesh_lib.len()
@@ -15636,7 +15672,11 @@ impl Renderer3D {
         shaded_tris.clear();
         smooth_tris.clear();
         raster_tris_scratch.clear();
-        let near_plane: f32 = cam.get_near().max(0.15);
+        let near_plane: f32 = if world.active_cockpit_mesh_override().is_some() {
+            cam.get_near().max(0.06)
+        } else {
+            cam.get_near().max(0.15)
+        };
         let w_f: f32 = span_width as f32;
         let h_f: f32 = span_height as f32;
         let w_max_i: i32 = (span_width as i32) - 1;
@@ -15744,6 +15784,7 @@ impl Renderer3D {
             frustum_on,
             hiz_active,
             use_rt_refl,
+            cockpit_override: world.active_cockpit_mesh_override(),
             use_agx_tonemap,
         };
         let vis_len: usize = visible_scratch.len();
@@ -16360,8 +16401,14 @@ impl Renderer3D {
                     * (AUTO_EXPOSURE_TARGET_LUMA / avg_luma))
                     .clamp(AUTO_EXPOSURE_MIN, AUTO_EXPOSURE_MAX);
                 let exp_delta: f32 = desired_exp - *adapted_exposure;
-                if exp_delta.abs() > 0.015 {
-                    *adapted_exposure += exp_delta * AUTO_EXPOSURE_ADAPT_RATE;
+                let deadband: f32 = if static_tsr_converged { 0.04 } else { 0.015 };
+                if exp_delta.abs() > deadband {
+                    let adapt_rate: f32 = if !*has_prev_vp || prior_taa_acc < 3 {
+                        0.75
+                    } else {
+                        AUTO_EXPOSURE_ADAPT_RATE
+                    };
+                    *adapted_exposure += exp_delta * adapt_rate;
                 }
             }
         }

@@ -60,10 +60,10 @@ impl EuvMermaid {
         } else {
             Some(Rc::from(title_raw))
         };
-        let inline_max_h: f32 =
+        let inline_max_h: Option<f32> =
             match style.map(|computed_style: Style| computed_style.get_layout().get_max_height()) {
-                Some(Length::Px(px)) if px > 0.0 => px,
-                _ => MERMAID_DEFAULT_MAX_HEIGHT,
+                Some(Length::Px(px)) if px > 0.0 => Some(px),
+                _ => None,
             };
         let copied_sig: Signal<bool> = Signal::new(false);
         let copy_timer_slot: Rc<Cell<u64>> = Rc::new(Cell::new(0));
@@ -557,6 +557,11 @@ impl EuvMermaid {
         inline_scroll_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column);
+        if let Some(max_h) = inline_max_h {
+            inline_scroll_st
+                .get_mut_layout()
+                .set_max_height(Length::Px(max_h));
+        }
         let column_style: Style = style! {
             Width(Length::Percent(100.0))
             Background(eva.get_background())
@@ -611,7 +616,6 @@ impl EuvMermaid {
         let scroll_style: Style = style! {
             inline_scroll_st
             Width(Length::Percent(100.0))
-            MaxHeight(Length::Px(inline_max_h))
             AlignItems::Start
         };
         let canvas_secondary_style: Style = style! {

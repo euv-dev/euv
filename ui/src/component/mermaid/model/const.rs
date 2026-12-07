@@ -1,5 +1,3 @@
-/// Default maximum height in logical pixels for inline scrollable Mermaid diagram viewports.
-pub(crate) const MERMAID_DEFAULT_MAX_HEIGHT: f32 = 420.0;
 /// Overlay stack identifier for the `EuvMermaid` fullscreen viewer modal.
 pub(crate) const MERMAID_FULLSCREEN_OVERLAY_NAME: &str = "EuvMermaidFullscreen";
 /// Header badge prefix displayed on Mermaid diagrams.

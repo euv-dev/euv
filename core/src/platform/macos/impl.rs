@@ -1352,7 +1352,7 @@ impl PlatformBackend for MacOsPlatform {
         if needs_attach && !self.attach_metal_direct_driver(id) {
             return Ok(GpuPresentReceipt::default());
         }
-        let driver_arc: Arc<Mutex<NativeGpuDriver>> = {
+        let (driver_arc, ns_window, should_reveal): (Arc<Mutex<NativeGpuDriver>>, usize, bool) = {
             let rec: &MacOsWindowRecord = self
                 .get_windows()
                 .get(&id)
@@ -1361,9 +1361,15 @@ impl PlatformBackend for MacOsPlatform {
             let Some(arc) = metal_driver.clone() else {
                 return Ok(GpuPresentReceipt::default());
             };
-            arc
+            (
+                arc,
+                rec.get_ns_window(),
+                !rec.get_revealed() && rec.get_config().get_visible(),
+            )
         };
-        let blur_draws: usize = match driver_arc.lock() {
+        let (blur_draws, presented_time_ns, gpu_exec_ns): (usize, u64, u64) = match driver_arc
+            .lock()
+        {
             Ok(mut drv) => {
                 if let Some(atlas) = submission.glyph_atlas_r8_ref()
                     && atlas.get_width() > 0
@@ -1452,8 +1458,18 @@ impl PlatformBackend for MacOsPlatform {
                 if submission.get_external_texture_handle() != 0 {
                     drv.set_external_texture(submission.get_external_texture_handle());
                 }
-                drv.set_pending_gpu_scene_pass(submission.gpu_scene_pass_ref().cloned());
-                submission.get_blur_passes().len()
+                let _: usize = drv.submit_batches_with_scene_pass(
+                    submission.get_width(),
+                    submission.get_height(),
+                    submission.get_clear_color(),
+                    submission.get_batches().as_slice(),
+                    submission.gpu_scene_pass_ref(),
+                )?;
+                (
+                    submission.get_blur_passes().len(),
+                    drv.get_last_presented_time_ns(),
+                    drv.get_last_gpu_exec_ns(),
+                )
             }
             Err(_) => {
                 return Err(PlatformError::SurfaceError(
@@ -1461,13 +1477,34 @@ impl PlatformBackend for MacOsPlatform {
                 ));
             }
         };
-        let tel: MacOsPresentTelemetry = self.present_metal_direct(
-            id,
-            submission.get_width(),
-            submission.get_height(),
-            submission.get_clear_color(),
-            submission.get_batches().as_slice(),
-        )?;
+        if should_reveal {
+            macos_with_autorelease_pool(|| {
+                macos_reveal_native_window(ns_window);
+            });
+        }
+        let timing_source: MacOsPresentTimingSource = if presented_time_ns > 0 {
+            MacOsPresentTimingSource::CompositorMeasured
+        } else {
+            MacOsPresentTimingSource::SubmissionProxy
+        };
+        let rec: &mut MacOsWindowRecord = self
+            .get_mut_windows()
+            .get_mut(&id)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        if should_reveal {
+            rec.set_revealed(true);
+        }
+        let mut tel: MacOsPresentTelemetry = rec.get_last_telemetry();
+        tel.set_path(MacOsPresentationPath::GpuDirect);
+        tel.set_cpu_mirror_active(false);
+        tel.set_timing_source(timing_source);
+        tel.set_presented_time_ns(presented_time_ns);
+        tel.set_gpu_exec_ns(gpu_exec_ns);
+        tel.set_upload_bytes(0);
+        tel.set_direct_gpu_frames(tel.get_direct_gpu_frames().saturating_add(1));
+        rec.set_presentation_path(MacOsPresentationPath::GpuDirect);
+        rec.set_cpu_mirror_active(false);
+        rec.set_last_telemetry(tel);
         Ok(GpuPresentReceipt::new(
             true,
             submission
@@ -1475,8 +1512,8 @@ impl PlatformBackend for MacOsPlatform {
                 .len()
                 .saturating_add(blur_draws.saturating_mul(2)),
             submission.total_primitive_count(),
-            tel.get_presented_time_ns(),
-            tel.get_gpu_exec_ns(),
+            presented_time_ns,
+            gpu_exec_ns,
             false,
         ))
     }

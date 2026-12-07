@@ -713,12 +713,53 @@ impl Mesh3D {
         quad: [Vec3; 4],
         mat_slot: u16,
     ) {
-        let edge_u: Vec3 = quad[1].sub(quad[0]);
-        let edge_v: Vec3 = quad[2].sub(quad[0]);
-        let face_normal: Vec3 = edge_u.cross(edge_v).normalize();
+        let raw_n0: Vec3 = quad[1].sub(quad[0]).cross(quad[2].sub(quad[0]));
+        let raw_n1: Vec3 = quad[2].sub(quad[0]).cross(quad[3].sub(quad[0]));
+        let len_sq_0: f32 = raw_n0.length_sq();
+        let len_sq_1: f32 = raw_n1.length_sq();
+        if len_sq_0 <= 1.0e-12 || len_sq_1 <= 1.0e-12 {
+            if len_sq_0 > 1.0e-12 {
+                Self::push_flat_tri(
+                    vertices,
+                    indices,
+                    tri_materials,
+                    (quad[0], quad[1], quad[2]),
+                    mat_slot,
+                );
+            }
+            if len_sq_1 > 1.0e-12 {
+                Self::push_flat_tri(
+                    vertices,
+                    indices,
+                    tri_materials,
+                    (quad[0], quad[2], quad[3]),
+                    mat_slot,
+                );
+            }
+            return;
+        }
+        let unit_n0: Vec3 = raw_n0.normalize();
+        let unit_n1: Vec3 = raw_n1.normalize();
+        if unit_n0.dot(unit_n1) < 0.9999 {
+            Self::push_flat_tri(
+                vertices,
+                indices,
+                tri_materials,
+                (quad[0], quad[1], quad[2]),
+                mat_slot,
+            );
+            Self::push_flat_tri(
+                vertices,
+                indices,
+                tri_materials,
+                (quad[0], quad[2], quad[3]),
+                mat_slot,
+            );
+            return;
+        }
         let base_idx: u32 = vertices.len() as u32;
         for corner in quad.into_iter() {
-            vertices.push(Vertex3D::new(corner, face_normal));
+            vertices.push(Vertex3D::new(corner, unit_n0));
         }
         indices.push([base_idx, base_idx + 1, base_idx + 2]);
         indices.push([base_idx, base_idx + 2, base_idx + 3]);
@@ -838,7 +879,7 @@ impl Mesh3D {
     /// - `&mut Vec<u16>` - Destination per-triangle material slot table.
     /// - `&[(&[Vec3], u16)]` - Ordered bottom-to-top CCW polygon rings paired with the material slot for the strip connecting the previous ring to the current ring.
     /// - `(u16, u16)` - `(bottom_cap_slot, top_cap_slot)` material slots for the outer base and roof caps.
-    fn push_stepped_polygon_shell(
+    pub(crate) fn push_stepped_polygon_shell(
         vertices: &mut Vec<Vertex3D>,
         indices: &mut Vec<[u32; 3]>,
         tri_materials: &mut Vec<u16>,
@@ -1352,7 +1393,7 @@ impl Mesh3D {
     /// # Returns
     ///
     /// - `[Vec3; 4]` - Four vertices ordered CCW when viewed from `+Y`.
-    fn building_rect_ring(
+    pub(crate) fn building_rect_ring(
         center_x: f32,
         y_val: f32,
         center_z: f32,
@@ -1683,8 +1724,8 @@ impl Mesh3D {
         let tier_2: [Vec3; 8] = Self::building_chamfered_ring(0.520, 0.360, 0.240, 0.32);
         let tier_3: [Vec3; 8] = Self::building_chamfered_ring(0.700, 0.310, 0.200, 0.48);
         let tier_4: [Vec3; 8] = Self::building_chamfered_ring(0.836, 0.260, 0.170, 0.62);
-        let glow_lo: [Vec3; 8] = Self::building_chamfered_ring(0.836, 0.278, 0.184, 0.62);
-        let glow_hi: [Vec3; 8] = Self::building_chamfered_ring(0.864, 0.278, 0.184, 0.62);
+        let glow_lo: [Vec3; 8] = Self::building_chamfered_ring(0.836, 0.292, 0.194, 0.62);
+        let glow_hi: [Vec3; 8] = Self::building_chamfered_ring(0.868, 0.292, 0.194, 0.62);
         let cap_hi: [Vec3; 8] = Self::building_chamfered_ring(0.892, 0.256, 0.168, 0.62);
         let shell_rings: [(&[Vec3], u16); 10] = [
             (&base_lo, slot_roof),
@@ -1705,16 +1746,16 @@ impl Mesh3D {
             &shell_rings,
             (slot_roof, slot_roof),
         );
-        let rib_anchor_bot: [Vec3; 8] = Self::building_chamfered_ring(0.105, 0.453, 0.302, 0.00);
+        let rib_anchor_bot: [Vec3; 8] = Self::building_chamfered_ring(0.100, 0.453, 0.302, 0.00);
         let rib_anchor_top: [Vec3; 8] = Self::building_chamfered_ring(0.850, 0.258, 0.169, 0.62);
         for rib_idx in [0usize, 2usize, 4usize, 6usize] {
             let rib_r0: [Vec3; 4] =
-                Self::building_rib_ring(rib_anchor_bot[rib_idx], 0.006, 0.018, 0.018);
-            let rib_r1: [Vec3; 4] = Self::building_rib_ring(tier_1[rib_idx], 0.006, 0.018, 0.018);
-            let rib_r2: [Vec3; 4] = Self::building_rib_ring(tier_2[rib_idx], 0.006, 0.018, 0.018);
-            let rib_r3: [Vec3; 4] = Self::building_rib_ring(tier_3[rib_idx], 0.006, 0.018, 0.018);
+                Self::building_rib_ring(rib_anchor_bot[rib_idx], -0.015, 0.037, 0.014);
+            let rib_r1: [Vec3; 4] = Self::building_rib_ring(tier_1[rib_idx], -0.015, 0.037, 0.014);
+            let rib_r2: [Vec3; 4] = Self::building_rib_ring(tier_2[rib_idx], -0.015, 0.037, 0.014);
+            let rib_r3: [Vec3; 4] = Self::building_rib_ring(tier_3[rib_idx], -0.015, 0.037, 0.014);
             let rib_r4: [Vec3; 4] =
-                Self::building_rib_ring(rib_anchor_top[rib_idx], 0.006, 0.018, 0.018);
+                Self::building_rib_ring(rib_anchor_top[rib_idx], -0.015, 0.037, 0.014);
             let rib_rings: [(&[Vec3], u16); 5] = [
                 (&rib_r0, slot_metal),
                 (&rib_r1, slot_metal),
@@ -1803,7 +1844,7 @@ impl Mesh3D {
             (&lower_r5, slot_facade),
             (&mid_r0, slot_glow),
             (&mid_r1, slot_glow),
-            (&mid_r2, slot_facade),
+            (&mid_r2, slot_glow),
             (&mid_r3, slot_facade),
             (&mid_r4, slot_frame),
             (&mid_r5, slot_frame),
@@ -1824,7 +1865,7 @@ impl Mesh3D {
         let upper_rings: [(&[Vec3], u16); 6] = [
             (&upper_r0, slot_glow),
             (&upper_r1, slot_glow),
-            (&upper_r2, slot_facade),
+            (&upper_r2, slot_glow),
             (&upper_r3, slot_facade),
             (&upper_r4, slot_roof),
             (&upper_r5, slot_roof),
@@ -2101,6 +2142,217 @@ impl Mesh3D {
         mesh
     }
 
+    /// Builds a watertight closed stepped-shell `LOD1` silhouette mesh matching building archetype index `0..=5` while preserving all sub-materials and zero open boundary edges.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Archetype index (`0` Art-Deco, `1` Chamfered, `2` Twisted, `3` Cantilever, `4` Cylindrical, `5` Boutique).
+    /// - `&Self` - Full-detail `LOD0` source mesh whose name, primary material, and sub-material table are preserved.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Watertight closed `LOD1` silhouette mesh with fewer triangles than `LOD0`.
+    #[must_use]
+    pub(crate) fn building_archetype_lod1(archetype_idx: usize, lod0: &Self) -> Self {
+        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(192);
+        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(112);
+        let mut tri_materials: Vec<u16> = Vec::with_capacity(112);
+        let slot_facade: u16 = 0;
+        let slot_trim: u16 = 1;
+        let slot_roof: u16 = 2;
+        let slot_metal: u16 = 3;
+        let slot_glow: u16 = 4;
+        match archetype_idx {
+            0 => {
+                let r0: [Vec3; 4] = Self::building_rect_ring(0.0, 0.000, 0.0, 0.480, 0.480);
+                let r1: [Vec3; 4] = Self::building_rect_ring(0.0, 0.188, 0.0, 0.480, 0.480);
+                let r2: [Vec3; 4] = Self::building_rect_ring(0.0, 0.188, 0.0, 0.425, 0.425);
+                let r3: [Vec3; 4] = Self::building_rect_ring(0.0, 0.578, 0.0, 0.425, 0.425);
+                let r4: [Vec3; 4] = Self::building_rect_ring(0.0, 0.578, 0.0, 0.335, 0.335);
+                let r5: [Vec3; 4] = Self::building_rect_ring(0.0, 0.870, 0.0, 0.335, 0.335);
+                let r6: [Vec3; 4] = Self::building_rect_ring(0.0, 0.870, 0.0, 0.160, 0.160);
+                let r7: [Vec3; 4] = Self::building_rect_ring(0.0, 0.932, 0.0, 0.160, 0.160);
+                let r8: [Vec3; 4] = Self::building_rect_ring(0.0, 1.000, 0.0, 0.020, 0.020);
+                let rings: [(&[Vec3], u16); 9] = [
+                    (&r0, slot_roof),
+                    (&r1, slot_trim),
+                    (&r2, slot_trim),
+                    (&r3, slot_facade),
+                    (&r4, slot_trim),
+                    (&r5, slot_facade),
+                    (&r6, slot_roof),
+                    (&r7, slot_glow),
+                    (&r8, slot_metal),
+                ];
+                Self::push_stepped_polygon_shell(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    &rings,
+                    (slot_roof, slot_glow),
+                );
+            }
+            1 => {
+                let r0: [Vec3; 8] = Self::building_chamfered_ring(0.000, 0.480, 0.315, 0.0);
+                let r1: [Vec3; 8] = Self::building_chamfered_ring(0.884, 0.480, 0.315, 0.0);
+                let r2: [Vec3; 8] = Self::building_chamfered_ring(0.912, 0.492, 0.324, 0.0);
+                let mut r3: [Vec3; 8] = Self::building_chamfered_ring(0.962, 0.475, 0.310, 0.0);
+                for corner in r3.iter_mut() {
+                    let slope_y: f32 = corner.get_y() + corner.get_x() * 0.075;
+                    corner.set_y(slope_y.min(1.0));
+                }
+                let rings: [(&[Vec3], u16); 4] = [
+                    (&r0, slot_roof),
+                    (&r1, slot_facade),
+                    (&r2, slot_glow),
+                    (&r3, slot_metal),
+                ];
+                Self::push_stepped_polygon_shell(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    &rings,
+                    (slot_roof, slot_roof),
+                );
+            }
+            2 => {
+                let r0: [Vec3; 8] = Self::building_chamfered_ring(0.000, 0.495, 0.335, 0.00);
+                let r1: [Vec3; 8] = Self::building_chamfered_ring(0.120, 0.450, 0.300, 0.00);
+                let r2: [Vec3; 8] = Self::building_chamfered_ring(0.520, 0.360, 0.240, 0.32);
+                let r3: [Vec3; 8] = Self::building_chamfered_ring(0.836, 0.260, 0.170, 0.62);
+                let r4: [Vec3; 8] = Self::building_chamfered_ring(0.892, 0.278, 0.184, 0.62);
+                let r5: [Vec3; 8] = Self::building_chamfered_ring(1.000, 0.140, 0.095, 0.62);
+                let rings: [(&[Vec3], u16); 6] = [
+                    (&r0, slot_roof),
+                    (&r1, slot_trim),
+                    (&r2, slot_facade),
+                    (&r3, slot_facade),
+                    (&r4, slot_glow),
+                    (&r5, slot_metal),
+                ];
+                Self::push_stepped_polygon_shell(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    &rings,
+                    (slot_roof, slot_roof),
+                );
+            }
+            3 => {
+                let l0: [Vec3; 4] = Self::building_rect_ring(0.0, 0.000, 0.0, 0.480, 0.480);
+                let l1: [Vec3; 4] = Self::building_rect_ring(0.0, 0.236, 0.0, 0.480, 0.480);
+                let l2: [Vec3; 4] = Self::building_rect_ring(0.0, 0.236, 0.0, 0.310, 0.310);
+                let l3: [Vec3; 4] = Self::building_rect_ring(0.0, 0.436, 0.0, 0.310, 0.310);
+                let l4: [Vec3; 4] = Self::building_rect_ring(-0.06, 0.436, 0.02, 0.420, 0.460);
+                let l5: [Vec3; 4] = Self::building_rect_ring(-0.06, 0.718, 0.02, 0.420, 0.460);
+                let lower_rings: [(&[Vec3], u16); 6] = [
+                    (&l0, slot_roof),
+                    (&l1, slot_facade),
+                    (&l2, slot_trim),
+                    (&l3, slot_facade),
+                    (&l4, slot_glow),
+                    (&l5, slot_facade),
+                ];
+                Self::push_stepped_polygon_shell(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    &lower_rings,
+                    (slot_roof, slot_trim),
+                );
+                let u0: [Vec3; 4] = Self::building_rect_ring(0.08, 0.700, -0.02, 0.400, 0.460);
+                let u1: [Vec3; 4] = Self::building_rect_ring(0.08, 0.950, -0.02, 0.400, 0.460);
+                let upper_rings: [(&[Vec3], u16); 2] = [(&u0, slot_glow), (&u1, slot_facade)];
+                Self::push_stepped_polygon_shell(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    &upper_rings,
+                    (slot_glow, slot_roof),
+                );
+            }
+            4 => {
+                /// Builds an 8-sided octagonal tower contour ring at `y_base` with optional X slope.
+                ///
+                /// # Arguments
+                ///
+                /// - `f32` - Ring base elevation.
+                /// - `f32` - Octagon circumradius.
+                /// - `f32` - Linear height slope along X.
+                ///
+                /// # Returns
+                ///
+                /// - `[Vec3; 8]` - Ordered octagonal ring vertices.
+                fn make_oct_ring(y_base: f32, radius: f32, slope_x: f32) -> [Vec3; 8] {
+                    let mut ring: [Vec3; 8] = [Vec3::zero(); 8];
+                    let step_rad: f32 = (2.0 * PI) / 8.0;
+                    for (idx, dst) in ring.iter_mut().enumerate() {
+                        let angle: f32 = (idx as f32) * step_rad;
+                        let (sin_a, cos_a): (f32, f32) = angle.sin_cos();
+                        *dst = Vec3::new(cos_a * radius, y_base + cos_a * slope_x, -sin_a * radius);
+                    }
+                    ring
+                }
+                let r0: [Vec3; 8] = make_oct_ring(0.000, 0.420, 0.0);
+                let r1: [Vec3; 8] = make_oct_ring(0.145, 0.420, 0.0);
+                let r2: [Vec3; 8] = make_oct_ring(0.145, 0.490, 0.0);
+                let r3: [Vec3; 8] = make_oct_ring(0.850, 0.490, 0.0);
+                let r4: [Vec3; 8] = make_oct_ring(0.875, 0.498, 0.0);
+                let r5: [Vec3; 8] = make_oct_ring(0.945, 0.460, 0.052);
+                let rings: [(&[Vec3], u16); 6] = [
+                    (&r0, slot_roof),
+                    (&r1, slot_trim),
+                    (&r2, slot_trim),
+                    (&r3, slot_facade),
+                    (&r4, slot_glow),
+                    (&r5, slot_metal),
+                ];
+                Self::push_stepped_polygon_shell(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    &rings,
+                    (slot_roof, slot_roof),
+                );
+            }
+            _ => {
+                let r0: [Vec3; 4] = Self::building_rect_ring(0.0, 0.000, 0.0, 0.480, 0.480);
+                let r1: [Vec3; 4] = Self::building_rect_ring(0.0, 0.310, 0.0, 0.480, 0.480);
+                let r2: [Vec3; 4] = Self::building_rect_ring(0.0, 0.310, 0.0, 0.460, 0.460);
+                let r3: [Vec3; 4] = Self::building_rect_ring(0.0, 0.780, 0.0, 0.460, 0.460);
+                let r4: [Vec3; 4] = Self::building_rect_ring(0.0, 0.780, 0.0, 0.340, 0.340);
+                let r5: [Vec3; 4] = Self::building_rect_ring(0.0, 0.954, 0.0, 0.340, 0.340);
+                let r6: [Vec3; 4] = Self::building_rect_ring(0.0, 0.982, 0.0, 0.320, 0.320);
+                let rings: [(&[Vec3], u16); 7] = [
+                    (&r0, slot_roof),
+                    (&r1, slot_trim),
+                    (&r2, slot_trim),
+                    (&r3, slot_facade),
+                    (&r4, slot_trim),
+                    (&r5, slot_facade),
+                    (&r6, slot_glow),
+                ];
+                Self::push_stepped_polygon_shell(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    &rings,
+                    (slot_roof, slot_roof),
+                );
+            }
+        }
+        let mut mesh: Self = Self::from_parts(
+            format!("{}_{MESH_LOD1_SUFFIX}", lod0.get_name()),
+            vertices,
+            indices,
+            lod0.get_material(),
+        );
+        mesh.set_sub_materials(lod0.get_sub_materials().clone());
+        mesh.set_tri_materials(tri_materials);
+        mesh.set_is_closed(true);
+        mesh
+    }
+
     /// Builds an instanced Vice Boulevard coastal palm tree with a gracefully leaning segmented trunk and seven arching multi-segment tropical fronds.
     ///
     /// # Arguments
@@ -2120,7 +2372,7 @@ impl Mesh3D {
         let crownshaft_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x3D6E3B), 0.72);
         let coconut_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x5A3A1E), 0.78);
         let sub_materials: Vec<PbrMaterial> =
-            vec![frond_top_mat, frond_under_mat, crownshaft_mat, coconut_mat];
+            vec![bark_mat, frond_under_mat, crownshaft_mat, coconut_mat];
         let mut vertices: Vec<Vertex3D> = Vec::with_capacity(2200);
         let mut indices: Vec<[u32; 3]> = Vec::with_capacity(2800);
         let mut tri_materials: Vec<u16> = Vec::with_capacity(2800);
@@ -2161,7 +2413,7 @@ impl Mesh3D {
         for ring in 0..trunk_rings {
             let ring_curr: u32 = (trunk_base + ring * trunk_segs) as u32;
             let ring_next: u32 = (trunk_base + (ring + 1) * trunk_segs) as u32;
-            let mat_slot: u16 = if ring >= trunk_rings - 2 { 3 } else { 0 };
+            let mat_slot: u16 = if ring >= trunk_rings - 2 { 3 } else { 1 };
             for side_idx in 0..trunk_segs {
                 let next: usize = (side_idx + 1) % trunk_segs;
                 let corner_bl: u32 = ring_curr + (side_idx as u32);
@@ -2247,7 +2499,11 @@ impl Mesh3D {
             };
             let tier_step: f32 = (2.0 * PI) / (tier_count as f32);
             let tier_yaw_off: f32 = if tier_idx == 0 { 0.18 } else { 0.56 };
-            let tier_origin: Vec3 = crown.add(Vec3::new(0.0, (tier_idx as f32) * 0.24, 0.0));
+            let tier_origin: Vec3 = crown.add(Vec3::new(
+                0.0,
+                if tier_idx == 0 { -0.04 } else { 0.08 },
+                0.0,
+            ));
             for frond_idx in 0..tier_count {
                 let yaw: f32 = (frond_idx as f32) * tier_step + tier_yaw_off;
                 let (sin_yaw, cos_yaw): (f32, f32) = yaw.sin_cos();
@@ -2258,8 +2514,8 @@ impl Mesh3D {
                 } else {
                     1.95 + ((frond_idx % 2) as f32) * 0.20
                 };
-                let arch_lift: f32 = if tier_idx == 0 { 0.68 } else { 1.18 };
-                let tip_drop: f32 = if tier_idx == 0 { -1.32 } else { -0.28 };
+                let arch_lift: f32 = if tier_idx == 0 { 0.78 } else { 1.12 };
+                let tip_drop: f32 = if tier_idx == 0 { -0.82 } else { -0.18 };
                 let spine_steps: usize = 8;
                 for step_idx in 0..spine_steps {
                     let ratio_curr: f32 = (step_idx as f32) / (spine_steps as f32);
@@ -2297,7 +2553,7 @@ impl Mesh3D {
                         let leaf_len: f32 = (if tier_idx == 0 { 0.72 } else { 0.54 }) * envelope;
                         let leaf_width: f32 = 0.085 * (0.55 + 0.45 * envelope);
                         let sweep_fwd: Vec3 = dir.scale(leaf_len * 0.42);
-                        let droop_elev: f32 = -leaf_len * (0.38 + 0.25 * ratio_mid);
+                        let droop_elev: f32 = -leaf_len * (0.20 + 0.14 * ratio_mid);
                         for side_sign in [-1.0_f32, 1.0_f32] {
                             let lat: Vec3 = right.scale(side_sign * leaf_len);
                             let base_curr: Vec3 = pt_curr.add(right.scale(side_sign * rib_width));
@@ -2317,14 +2573,14 @@ impl Mesh3D {
                                     &mut indices,
                                     &mut tri_materials,
                                     (base_curr, mid_bend, base_next),
-                                    1,
+                                    0,
                                 );
                                 Self::push_flat_tri(
                                     &mut vertices,
                                     &mut indices,
                                     &mut tri_materials,
                                     (base_next, mid_bend, tip),
-                                    1,
+                                    0,
                                 );
                                 Self::push_flat_tri(
                                     &mut vertices,
@@ -2346,14 +2602,14 @@ impl Mesh3D {
                                     &mut indices,
                                     &mut tri_materials,
                                     (base_curr, base_next, mid_bend),
-                                    1,
+                                    0,
                                 );
                                 Self::push_flat_tri(
                                     &mut vertices,
                                     &mut indices,
                                     &mut tri_materials,
                                     (base_next, tip, mid_bend),
-                                    1,
+                                    0,
                                 );
                                 Self::push_flat_tri(
                                     &mut vertices,
@@ -2375,7 +2631,7 @@ impl Mesh3D {
                 }
             }
         }
-        let mut mesh: Self = Self::from_parts(name.to_string(), vertices, indices, bark_mat);
+        let mut mesh: Self = Self::from_parts(name.to_string(), vertices, indices, frond_top_mat);
         mesh.set_sub_materials(sub_materials);
         mesh.set_tri_materials(tri_materials);
         mesh.set_is_closed(false);
@@ -2394,10 +2650,12 @@ impl Mesh3D {
     #[must_use]
     pub fn palm_tree_lod1(name: &str) -> Self {
         let bark_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x6B523E), 0.90);
-        let frond_sun_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x2F8546), 0.62);
-        let frond_shade_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x1E5E31), 0.68);
+        let frond_sun_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x2F8546), 0.62)
+            .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
+        let frond_shade_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x1E5E31), 0.68)
+            .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
         let crown_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x4D7838), 0.74);
-        let sub_materials: Vec<PbrMaterial> = vec![frond_sun_mat, frond_shade_mat, crown_mat];
+        let sub_materials: Vec<PbrMaterial> = vec![bark_mat, frond_shade_mat, crown_mat];
         let mut vertices: Vec<Vertex3D> = Vec::with_capacity(280);
         let mut indices: Vec<[u32; 3]> = Vec::with_capacity(240);
         let mut tri_materials: Vec<u16> = Vec::with_capacity(240);
@@ -2416,7 +2674,7 @@ impl Mesh3D {
             let mat_slot: u16 = if seg_idx + 2 >= trunk_rings.len() {
                 3
             } else {
-                0
+                1
             };
             for side_idx in 0..sides {
                 let ang_curr: f32 = (side_idx as f32) * TAU / (sides as f32);
@@ -2462,8 +2720,8 @@ impl Mesh3D {
             let dir: Vec3 = Vec3::new(cos_yaw, 0.0, sin_yaw);
             let right: Vec3 = Vec3::new(-sin_yaw, 0.0, cos_yaw);
             let reach: f32 = if is_upper { 2.0 } else { 2.75 };
-            let lift: f32 = if is_upper { 1.15 } else { 0.65 };
-            let drop_elev: f32 = if is_upper { -0.25 } else { -1.30 };
+            let lift: f32 = if is_upper { 1.12 } else { 0.76 };
+            let drop_elev: f32 = if is_upper { -0.18 } else { -0.82 };
             let steps: usize = 3;
             for step_idx in 0..steps {
                 let ratio_curr: f32 = (step_idx as f32) / (steps as f32);
@@ -2505,14 +2763,14 @@ impl Mesh3D {
                     &mut indices,
                     &mut tri_materials,
                     [left_curr, center_curr, center_next, left_next],
-                    1,
+                    0,
                 );
                 Self::push_flat_quad(
                     &mut vertices,
                     &mut indices,
                     &mut tri_materials,
                     [center_curr, right_curr, right_next, center_next],
-                    1,
+                    0,
                 );
                 Self::push_flat_quad(
                     &mut vertices,
@@ -2530,7 +2788,8 @@ impl Mesh3D {
                 );
             }
         }
-        let mut mesh: Self = Self::from_parts(format!("{name}_lod1"), vertices, indices, bark_mat);
+        let mut mesh: Self =
+            Self::from_parts(format!("{name}_lod1"), vertices, indices, frond_sun_mat);
         mesh.set_sub_materials(sub_materials);
         mesh.set_tri_materials(tri_materials);
         mesh.set_is_closed(false);
@@ -2605,6 +2864,15 @@ impl Mesh3D {
         for item_val in proxy.get_mut_vertices().iter_mut() {
             item_val.set_position(item_val.get_position().add(center));
         }
+        if !self.get_sub_materials().is_empty() {
+            let sub_mats: Vec<PbrMaterial> = self.get_sub_materials().clone();
+            let roof_slot: u16 = if sub_mats.len() >= 2 { 2 } else { 1 };
+            proxy.set_sub_materials(sub_mats);
+            proxy.set_tri_materials(vec![
+                0, 0, 0, 0, 0, 0, 0, 0, roof_slot, roof_slot, roof_slot, roof_slot,
+            ]);
+        }
+        proxy.set_is_closed(true);
         proxy.set_bounds(blue_val);
         let meshlets: Vec<Meshlet3D> =
             Self::build_meshlets_from_parts(proxy.get_vertices(), proxy.get_indices());
@@ -2727,6 +2995,24 @@ impl MeshLodChain {
     #[must_use]
     pub fn single_level(mesh: Mesh3D) -> Self {
         Self { levels: vec![mesh] }
+    }
+
+    /// Builds a watertight 3-tier LOD chain from an explicit full-detail `LOD0`, an explicit watertight `LOD1`, and a sub-material-preserving `LOD2` proxy.
+    ///
+    /// # Arguments
+    ///
+    /// - `Mesh3D` - Full-resolution `LOD0` mesh.
+    /// - `Mesh3D` - Explicit watertight `LOD1` silhouette mesh.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Three-tier watertight LOD chain.
+    #[must_use]
+    pub fn from_lod_levels(lod0: Mesh3D, lod1: Mesh3D) -> Self {
+        let lod2: Mesh3D = lod0.build_lod_proxy(MESH_LOD2_SUFFIX);
+        Self {
+            levels: vec![lod0, lod1, lod2],
+        }
     }
 
     /// Builds a 2-tier sculpted LOD chain (`LOD0` full -> `LOD1` dominant-triangle decimation) without introducing an opaque bounding-box proxy.

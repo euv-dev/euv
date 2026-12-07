@@ -630,9 +630,16 @@ pub fn decompress_docs_bytes(compressed: &[u8]) -> Result<Vec<u8>, DocsCodecErro
                     return Err(DocsCodecError::LengthMismatch);
                 }
                 let start: usize = out.len() - distance;
-                for offset in 0..length {
-                    let byte: u8 = out[start + offset];
-                    out.push(byte);
+                if distance >= length {
+                    out.extend_from_within(start..start + length);
+                } else {
+                    let mut remaining: usize = length;
+                    while remaining > 0 {
+                        let available: usize = out.len() - start;
+                        let chunk: usize = remaining.min(available);
+                        out.extend_from_within(start..start + chunk);
+                        remaining -= chunk;
+                    }
                 }
             } else {
                 return Err(DocsCodecError::InvalidSymbol);

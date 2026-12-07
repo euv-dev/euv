@@ -33,7 +33,7 @@ use std::{
     borrow::Cow,
     cell::{Cell, Ref, RefCell, RefMut},
     cmp::{Ordering, Reverse},
-    collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap},
+    collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet},
     f32::consts::{FRAC_PI_2, PI, TAU},
     ffi::{OsStr, OsString},
     fmt::{self, Write},

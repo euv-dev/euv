@@ -672,7 +672,7 @@ pub(crate) fn sample_projected_boat(
     } else {
         (-1.85, 0.90)
     };
-    let tris: [ProjectedBoatTri; BOAT_TRI_COUNT] = params.get_boat_tris();
+    let tris: &[ProjectedBoatTri; BOAT_TRI_COUNT] = params.get_boat_tris();
     let mut best_opaque_z: f32 = f32::INFINITY;
     let mut best_opaque: Option<[f32; 6]> = None;
     let mut front_z: f32 = f32::INFINITY;
@@ -1055,7 +1055,7 @@ pub(crate) fn sample_projected_buoy(
     if px < bbox[0] - pad || px > bbox[1] + pad || py < bbox[2] - pad || py > bbox[3] + pad {
         return None;
     }
-    let tris: [ProjectedBoatTri; BUOY_TRI_COUNT] = params.get_buoy_tris();
+    let tris: &[ProjectedBoatTri; BUOY_TRI_COUNT] = params.get_buoy_tris();
     let mut best_z: f32 = f32::INFINITY;
     let mut best_hit: Option<[f32; 5]> = None;
     let mut total_cov: f32 = 0.0;
@@ -1235,8 +1235,9 @@ pub(crate) fn shade_ocean_scanline(
                 wx = rx * dist_t;
                 wz = rz * dist_t;
                 if dist_true < 26.0 {
+                    let p_fade2: f32 = 1.0 - fluid_smoothstep(12.0, 26.0, dist_true);
                     let h1: f32 = eval_ocean_height_2oct(wx, wz, &wave_phases, agitation) * p_fade;
-                    let h_mid: f32 = h0 + (h1 - h0) * 0.62;
+                    let h_mid: f32 = h0 + (h1 - h0) * (0.62 * p_fade2);
                     dist_t = ((OCEAN_CAMERA_HEIGHT_M - h_mid) / neg_ry_true).clamp(0.45, 600.0);
                     wx = rx * dist_t;
                     wz = rz * dist_t;
@@ -1381,19 +1382,30 @@ pub(crate) fn shade_ocean_scanline(
                         * rip_aa;
                     let k_sl: f32 =
                         fast_sin_cos(d_arm * 6.5 - kx * 1.9 - sim_time * 3.4).1 * 0.26 * k_env;
-                    let ky_sgn: f32 = if ky >= 0.0 { 1.0 } else { -1.0 };
+                    let ky_sgn: f32 = (ky * 4.0).clamp(-1.0, 1.0);
                     dh_dx -= 0.34 * k_sl;
                     dh_dz += ky_sgn * k_sl;
                 }
             }
             let inv_nlen: f32 = 1.0 / (dh_dx * dh_dx + 1.0 + dh_dz * dh_dz).sqrt();
-            let nx: f32 = -dh_dx * inv_nlen;
-            let ny: f32 = inv_nlen;
-            let nz: f32 = -dh_dz * inv_nlen;
+            let mut nx: f32 = -dh_dx * inv_nlen;
+            let mut ny: f32 = inv_nlen;
+            let mut nz: f32 = -dh_dz * inv_nlen;
             let vx: f32 = -rx;
             let vy: f32 = -ry;
             let vz: f32 = -rz;
-            let ndv: f32 = (nx * vx + ny * vy + nz * vz).clamp(0.005, 1.0);
+            let raw_ndv: f32 = nx * vx + ny * vy + nz * vz;
+            if raw_ndv < 0.08 {
+                let bend: f32 = fluid_smoothstep(0.08, -0.15, raw_ndv) * 0.65;
+                let bx: f32 = nx * (1.0 - bend);
+                let by: f32 = ny * (1.0 - bend) + bend;
+                let bz: f32 = nz * (1.0 - bend);
+                let inv_b: f32 = 1.0 / (bx * bx + by * by + bz * bz).sqrt().max(1.0e-5);
+                nx = bx * inv_b;
+                ny = by * inv_b;
+                nz = bz * inv_b;
+            }
+            let ndv: f32 = (nx * vx + ny * vy + nz * vz).clamp(0.015, 1.0);
             let om_ndv: f32 = 1.0 - ndv;
             let om2: f32 = om_ndv * om_ndv;
             let fresnel: f32 = (WATER_FRESNEL_F0
@@ -1452,7 +1464,9 @@ pub(crate) fn shade_ocean_scanline(
             let vis2: f32 = 0.25 / ((ndv * (1.0 - k2) + k2) * (ndl * (1.0 - k2) + k2)).max(0.034);
             let core_e: f32 = (ndf1 * vis1 * ndl * fresnel_h).min(11.0);
             let sheen_e: f32 = (ndf2 * vis2 * ndl * fresnel_h).min(2.0);
-            let spec_scale: f32 = 0.50 + 0.50 * cloud_sun_vis;
+            let grazing_mask: f32 = fluid_smoothstep(-0.02, 0.07, raw_ndv)
+                * fluid_smoothstep(d_ry * 1.0, d_ry * 7.0, neg_ry_true);
+            let spec_scale: f32 = (0.50 + 0.50 * cloud_sun_vis) * grazing_mask;
             let spec_r: f32 = (core_e * 0.80 * 1.62 + sheen_e * 0.22 * 1.32) * spec_scale;
             let spec_g: f32 = (core_e * 0.80 * 1.44 + sheen_e * 0.22 * 0.98) * spec_scale;
             let spec_b: f32 = (core_e * 0.80 * 1.16 + sheen_e * 0.22 * 0.62) * spec_scale;
@@ -1539,11 +1553,12 @@ pub(crate) fn shade_ocean_scanline(
                     r_out *= 1.0 - buoy_ao;
                     g_out *= 1.0 - buoy_ao;
                     b_out *= 1.0 - buoy_ao;
+                    let buoy_aa: f32 = 1.0 - fluid_smoothstep(0.035, 0.28, px_span);
                     let b_ring: f32 = fluid_smoothstep(0.14, 0.45, buoy_d2)
                         * (1.0 - fluid_smoothstep(0.55, 1.85, buoy_d2));
                     let b_rip: f32 =
                         0.5 + 0.5 * fast_sin_cos(buoy_d2.sqrt() * 8.5 - sim_time * 3.8).1;
-                    let b_foam: f32 = b_ring * b_rip * 0.48;
+                    let b_foam: f32 = b_ring * b_rip * 0.48 * buoy_aa;
                     r_out = r_out * (1.0 - b_foam) + 0.92 * b_foam;
                     g_out = g_out * (1.0 - b_foam) + 0.96 * b_foam;
                     b_out = b_out * (1.0 - b_foam) + 1.00 * b_foam;

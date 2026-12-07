@@ -36,6 +36,16 @@ pub const RIVER_ROAD_BRIDGE_Z: [f32; 3] = [-118.0, 0.0, 118.0];
 pub const RIVER_FOOTBRIDGE_Z: f32 = -56.0;
 /// Northern and southern estuary centerline Z magnitude in meters connecting the river to the eastern ocean bay.
 pub const RIVER_ESTUARY_ABS_Z: f32 = 266.0;
+/// Exact world-space X coordinate in meters where the main winding river meets the northern estuary centerline.
+pub const RIVER_JUNCTION_NORTH_X: f32 = -85.21;
+/// Exact world-space Z coordinate in meters where the main winding river meets the northern estuary centerline.
+pub const RIVER_JUNCTION_NORTH_Z: f32 = -267.81;
+/// Exact world-space X coordinate in meters where the main winding river meets the southern estuary centerline.
+pub const RIVER_JUNCTION_SOUTH_X: f32 = -92.45;
+/// Exact world-space Z coordinate in meters where the main winding river meets the southern estuary centerline.
+pub const RIVER_JUNCTION_SOUTH_Z: f32 = 265.18;
+/// Smooth-minimum inner-bend fillet radius in meters uniting the main river and both estuaries without sharp kinks.
+pub const RIVER_BEND_FILLET_RADIUS_M: f32 = 2.4;
 /// Minimum safe horizontal AABB clearance margin in meters enforced between any two static scene objects.
 pub const CITY_ECO_STATIC_CLEARANCE_M: f32 = 0.14;
 /// Deterministic seed driving the sky bird `BoidsFlockSolver`.

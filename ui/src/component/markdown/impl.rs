@@ -976,12 +976,15 @@ impl EuvCodeBlock {
             inner_radius_px,
             inner_radius_px,
         ));
-        if constrain_height {
+        let scroll_node: NodeId = if constrain_height {
             scroll_st
                 .get_mut_layout()
                 .set_max_height(Length::Px(inline_max_h));
-        }
-        let scroll_node: NodeId = tree.create_scroll_view(scroll_st);
+            tree.create_scroll_view(scroll_st)
+        } else {
+            scroll_st.get_mut_layout().set_overflow(Overflow::Hidden);
+            tree.create_view(scroll_st)
+        };
         let (body_row, _, code_col): (NodeId, NodeId, NodeId) = mount_code_split_body_in_tree(
             tree,
             eva,
@@ -2006,12 +2009,13 @@ impl EuvMarkdownMath {
             formatted_lines
         };
         let mut line_base_st: Style = style! {
-            Width(Length::Percent(100.0))
             FontSize(16.0)
             FontFamily::Monospace
             FontWeight::Medium
             TextColor(palette.get_foreground())
             TextAlign::Center
+            TextOverflow::Clip
+            FlexShrink(0.0)
         };
         if let Some(mode) = math_select {
             line_base_st = line_base_st.text_select(mode);
@@ -2035,6 +2039,18 @@ impl EuvMarkdownMath {
             Border::new(1.0, eva.get_border())
             Radius(geometry.get_radius_md())
             Overflow::Hidden
+        };
+        let math_scroll_style: Style = style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            AlignItems::Start
+            Padding(Edges::new(0.0, 0.0, SPACE_XS, 0.0))
+        };
+        let math_inner_style: Style = style! {
+            MinWidth(Length::Percent(100.0))
+            AlignItems::Center
+            Gap(SPACE_XS)
+            FlexShrink(0.0)
         };
         let row_sixth_style: Style = style! {
             Width(Length::Percent(100.0))
@@ -2067,7 +2083,13 @@ impl EuvMarkdownMath {
                         }
                     }
                 }
-                ..line_nodes
+                scroll {
+                    style: math_scroll_style
+                    column {
+                        style: math_inner_style
+                        ..line_nodes
+                    }
+                }
             }
         }
     }
@@ -4758,7 +4780,7 @@ impl EuvMarkdownTable {
             .set_flex_direction(FlexDirection::Column)
             .set_align_items(AlignItems::Start)
             .set_width(Length::Percent(100.0))
-            .set_max_height(Length::Px(MD_TABLE_INLINE_MAX_HEIGHT));
+            .set_padding(Edges::new(0.0, 0.0, SPACE_XS, 0.0));
         let scroll_id: NodeId = tree.create_scroll_view(table_scroll_st);
         let inner_col: NodeId = Self::mount_table_grid_in_tree(
             tree,

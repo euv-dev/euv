@@ -6658,26 +6658,52 @@ impl App {
                         } else {
                             0.0
                         };
-                        let track_margin: f32 = 3.0;
+                        let h_only_drag: bool = max_y_ref <= 1.0;
+                        let track_margin: f32 =
+                            if drag_axis == SCROLLBAR_AXIS_HORIZONTAL && h_only_drag {
+                                4.0
+                            } else {
+                                3.0
+                            };
                         if drag_axis == SCROLLBAR_AXIS_HORIZONTAL {
                             let track_x: f32 = screen_outer.get_x() + border_w + track_margin;
                             let track_w: f32 =
                                 (inner_w - track_margin * 2.0 - corner_inset).max(16.0);
                             if max_x > 1.0 && track_w > 16.0 {
                                 let ratio: f32 = (view_w / total_w.max(view_w)).clamp(0.0, 1.0);
-                                let thumb_w: f32 =
-                                    (track_w * ratio).clamp(20.0_f32.min(track_w), track_w);
+                                let min_thumb_w: f32 = if h_only_drag {
+                                    24.0_f32.min(track_w)
+                                } else {
+                                    20.0_f32.min(track_w)
+                                };
+                                let thumb_w: f32 = (track_w * ratio).clamp(min_thumb_w, track_w);
                                 let travel: f32 = (track_w - thumb_w).max(1.0);
                                 let clamped_grab: f32 = grab_offset.clamp(0.0, thumb_w);
                                 let frac: f32 = ((pos.get_x() - track_x - clamped_grab) / travel)
                                     .clamp(0.0, 1.0);
+                                let prev_x: f32 = layout_box.get_scroll_offset().get_x();
+                                let next_x: f32 = frac * max_x;
+                                let delta_x: f32 = next_x - prev_x;
+                                let scroll_handler: Option<UiEventHandler> = if delta_x.abs() > 0.05
+                                {
+                                    node.get_handlers()
+                                        .handler_for(&UiEventKind::Scroll(Point::new(delta_x, 0.0)))
+                                } else {
+                                    None
+                                };
                                 tree.set_scroll_offset(
                                     pressed_id,
-                                    Point::new(
-                                        frac * max_x,
-                                        layout_box.get_scroll_offset().get_y(),
-                                    ),
+                                    Point::new(next_x, layout_box.get_scroll_offset().get_y()),
                                 );
+                                if let Some(handler_val) = scroll_handler {
+                                    out.push((
+                                        handler_val,
+                                        UiEvent::new(
+                                            pressed_id,
+                                            UiEventKind::Scroll(Point::new(delta_x, 0.0)),
+                                        ),
+                                    ));
+                                }
                             }
                         } else {
                             let track_y: f32 = screen_outer.get_y() + border_w + track_margin;
@@ -6721,13 +6747,30 @@ impl App {
                                     let frac: f32 = ((pos.get_y() - track_y - clamped_grab)
                                         / travel)
                                         .clamp(0.0, 1.0);
+                                    let prev_y: f32 = layout_box.get_scroll_offset().get_y();
+                                    let next_y: f32 = frac * max_y;
+                                    let delta_y: f32 = next_y - prev_y;
+                                    let scroll_handler: Option<UiEventHandler> =
+                                        if delta_y.abs() > 0.05 {
+                                            node.get_handlers().handler_for(&UiEventKind::Scroll(
+                                                Point::new(0.0, delta_y),
+                                            ))
+                                        } else {
+                                            None
+                                        };
                                     tree.set_scroll_offset(
                                         pressed_id,
-                                        Point::new(
-                                            layout_box.get_scroll_offset().get_x(),
-                                            frac * max_y,
-                                        ),
+                                        Point::new(layout_box.get_scroll_offset().get_x(), next_y),
                                     );
+                                    if let Some(handler_val) = scroll_handler {
+                                        out.push((
+                                            handler_val,
+                                            UiEvent::new(
+                                                pressed_id,
+                                                UiEventKind::Scroll(Point::new(0.0, delta_y)),
+                                            ),
+                                        ));
+                                    }
                                 }
                             }
                         }
@@ -7103,13 +7146,16 @@ impl App {
                             let total_w: f32 = layout_box.get_content_size().get_width();
                             let max_x: f32 = (total_w - view_w).max(0.0);
                             let max_y: f32 = (total_h - view_h).max(0.0);
-                            let has_v_bar: bool = max_y > 1.0;
-                            let has_h_bar: bool = max_x > 1.0 && screen_outer.get_width() > 24.0;
+                            let has_v_bar: bool = max_y > 1.0 && screen_outer.get_height() > 24.0;
+                            let has_h_bar: bool = max_x > 1.0
+                                && screen_outer.get_width() > 24.0
+                                && screen_outer.get_height() >= 16.0;
+                            let h_sb_hit_zone: f32 = if !has_v_bar { 12.0 } else { sb_hit_zone };
                             let corner_inset: f32 = if has_v_bar && has_h_bar { 6.0 } else { 0.0 };
                             if has_v_bar
                                 && pos.get_x() >= inner_right - sb_hit_zone
                                 && pos.get_x() <= screen_outer.right()
-                                && (!has_h_bar || pos.get_y() < inner_bottom - sb_hit_zone)
+                                && (!has_h_bar || pos.get_y() < inner_bottom - h_sb_hit_zone)
                             {
                                 let track_margin: f32 = 3.0;
                                 let track_y: f32 = screen_outer.get_y() + border_w + track_margin;
@@ -7143,16 +7189,20 @@ impl App {
                                 break;
                             }
                             if has_h_bar
-                                && pos.get_y() >= inner_bottom - sb_hit_zone
+                                && pos.get_y() >= inner_bottom - h_sb_hit_zone
                                 && pos.get_y() <= screen_outer.bottom()
                             {
-                                let track_margin: f32 = 3.0;
+                                let track_margin: f32 = if !has_v_bar { 4.0 } else { 3.0 };
                                 let track_x: f32 = screen_outer.get_x() + border_w + track_margin;
                                 let track_w: f32 =
                                     (inner_w - track_margin * 2.0 - corner_inset).max(16.0);
                                 let ratio: f32 = (view_w / total_w.max(view_w)).clamp(0.0, 1.0);
-                                let thumb_w: f32 =
-                                    (track_w * ratio).clamp(20.0_f32.min(track_w), track_w);
+                                let min_thumb_w: f32 = if !has_v_bar {
+                                    24.0_f32.min(track_w)
+                                } else {
+                                    20.0_f32.min(track_w)
+                                };
+                                let thumb_w: f32 = (track_w * ratio).clamp(min_thumb_w, track_w);
                                 let travel: f32 = (track_w - thumb_w).max(1.0);
                                 let cur_hx: f32 = layout_box.get_scroll_offset().get_x();
                                 let cur_frac: f32 = (cur_hx / max_x).clamp(0.0, 1.0);
@@ -7853,13 +7903,30 @@ impl App {
         let delta: Point = if sx.abs() > 0.01 && sy.abs() > 0.01 {
             if sx.abs() >= sy.abs() * GESTURE_AXIS_HYSTERESIS_RATIO {
                 Point::new(sx, 0.0)
-            } else if sy.abs() >= sx.abs() * GESTURE_AXIS_HYSTERESIS_RATIO {
-                Point::new(0.0, sy)
             } else {
                 let pos: Point = self.get_input_state().get_pointer_position();
-                let target_is_2d: bool = self.get_scene().with_read(
+                let (target_is_2d, target_is_h_only): (bool, bool) = self.get_scene().with_read(
                     |tree: &SceneTree| {
-                        find_scroll_chain_target(tree, hit_test(tree, pos), shifted)
+                        let hit: Option<NodeId> = hit_test(tree, pos);
+                        let is_h_only: bool = if sx.abs() >= sy.abs() * 0.45 {
+                            find_scroll_chain_target(tree, hit, Point::new(sx, 0.0))
+                                .and_then(|id: NodeId| tree.get_node(id))
+                                .map(|scene_node: &SceneNode| {
+                                    let metrics: ScrollAxisMetrics =
+                                        node_scroll_metrics(scene_node);
+                                    metrics.get_max_x() > SCROLL_OVERFLOW_EPS
+                                        && metrics.get_max_y() <= SCROLL_OVERFLOW_EPS
+                                        && axis_can_scroll(
+                                            metrics.get_cur_x(),
+                                            metrics.get_max_x(),
+                                            sx,
+                                        )
+                                })
+                                .unwrap_or(false)
+                        } else {
+                            false
+                        };
+                        let is_2d: bool = find_scroll_chain_target(tree, hit, shifted)
                             .and_then(|id: NodeId| tree.get_node(id))
                             .map(|scene_node: &SceneNode| {
                                 let matrix_elems: ScrollAxisMetrics =
@@ -7867,11 +7934,16 @@ impl App {
                                 matrix_elems.get_max_x() > SCROLL_OVERFLOW_EPS
                                     && matrix_elems.get_max_y() > SCROLL_OVERFLOW_EPS
                             })
-                            .unwrap_or(false)
+                            .unwrap_or(false);
+                        (is_2d, is_h_only)
                     },
-                    false,
+                    (false, false),
                 );
-                if target_is_2d {
+                if target_is_h_only {
+                    Point::new(sx, 0.0)
+                } else if sy.abs() >= sx.abs() * GESTURE_AXIS_HYSTERESIS_RATIO {
+                    Point::new(0.0, sy)
+                } else if target_is_2d {
                     shifted
                 } else if sx.abs() > sy.abs() {
                     Point::new(sx, 0.0)

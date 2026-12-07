@@ -2072,3 +2072,554 @@ fn docs_directory_locales_clean_urls_and_initial_route_cover_all_branches() {
         );
     }
 }
+
+#[test]
+fn docs_no_toc_expands_content_and_blocks_auto_expand_vertically_with_horizontal_scroll() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let long_code_line: String = "pub const HYPERLANE_SERVER_CONFIG_ENDPOINT_DEFAULT: &str = \"https://docs.ltpp.vip/hyperlane/configuration/server-runtime-tuning-and-http2-keepalive-pipeline?enable_tls=true&max_concurrent_streams=4096&keepalive_timeout_ms=60000&compression=zstd_brotli_gzip&zero_copy_sendfile=true\";".to_string();
+    let mut table_rows: String = String::from(
+        "| Option Key | Runtime Subsystem | Default Value | Minimum | Maximum | Hot Reload | Persistence | Notes |\n| :--- | :--- | :--- | ---: | ---: | :--- | :--- | :--- |\n",
+    );
+    for idx in 1..=14_usize {
+        table_rows.push_str(&format!(
+            "| hyperlane.runtime.worker_pool_lane_{idx:02} | AsyncExecutorPipeline | {idx}000ms | 10ms | 60000ms | Enabled | ConfigYaml | Dedicated high-throughput keepalive pipeline setting for lane {idx:02} |\n"
+        ));
+    }
+    let no_toc_md: String = format!(
+        "---\ntitle: Hyperlane Runtime Configuration\n---\n\n```rust\n{long_code_line}\nlet workers: usize = 16;\nlet backlog: usize = 4096;\nlet timeout_ms: u64 = 30000;\n```\n\n{table_rows}\n```mermaid\ngraph LR\n    A[Client Ingress Gateway] --> B[TLS Termination Proxy]\n    B --> C[HTTP2 Multiplexer]\n    C --> D[Hyperlane Router Core]\n    D --> E[Middleware Auth Filter]\n    E --> F[Async Worker Pool]\n    F --> G[Upstream Database Pool]\n    G --> H[Observability Metrics Sink]\n```\n\n$$\n\\sum_{{k=1}}^{{N}} \\frac{{\\alpha_k \\cdot \\beta_k + \\gamma_k \\cdot \\delta_k}}{{\\sqrt{{\\lambda_k^2 + \\mu_k^2 + \\nu_k^2 + \\omega_k^2}}}} = \\int_{{0}}^{{\\infty}} e^{{-s t}} \\cdot \\left( \\mathcal{{F}}(t) + \\mathcal{{G}}(t) + \\mathcal{{H}}(t) \\right) dt\n$$\n"
+    );
+    let no_toc_page: DocPage = parse_markdown_page("/hyperlane/config", "Hyperlane", &no_toc_md);
+    assert!(no_toc_page.get_toc().is_empty());
+    let site: DocSite = DocSite::new(
+        "Docs Hub".to_string(),
+        "docs".to_string(),
+        vec![no_toc_page],
+    );
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/hyperlane/config".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(1440, 800).clone());
+    let mut app: App = App::headless(config_spec).expect("headless no-toc docs app");
+    let st_mount: DocsViewerState = state.clone();
+    let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let _: FrameStats = app.step_frame().expect("settled frame");
+    let (outlet_bounds, h_scroll_list): (Rect, Vec<(NodeId, Rect, f32, f32)>) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let outlet_id: NodeId = state.get_outlet_root().get();
+                let outlet_r: Rect = tree.node_screen_bounds(outlet_id).unwrap_or_default();
+                let mut found: Vec<(NodeId, Rect, f32, f32)> = Vec::new();
+                let mut stack: Vec<NodeId> = vec![outlet_id];
+                while let Some(nid) = stack.pop() {
+                    let Some(node) = tree.get_node(nid) else {
+                        continue;
+                    };
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if matches!(node.get_kind(), NodeKind::ScrollView) {
+                        let lb: LayoutBox = node.get_layout_box();
+                        let max_x: f32 = (lb.get_content_size().get_width()
+                            - lb.get_content_bounds().get_width())
+                        .max(0.0);
+                        let max_y: f32 = (lb.get_content_size().get_height()
+                            - lb.get_content_bounds().get_height())
+                        .max(0.0);
+                        if max_x > 24.0
+                            && let Some(sb) = tree.node_screen_bounds(nid)
+                            && sb.get_width() > 200.0
+                        {
+                            found.push((nid, sb, max_x, max_y));
+                        }
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+                (outlet_r, found)
+            },
+            (Rect::default(), Vec::new()),
+        );
+    assert!(
+        h_scroll_list.len() >= 3,
+        "code block, table, and diagram/math must expose horizontal overflow scroll views (found={})",
+        h_scroll_list.len()
+    );
+    let widest_block_w: f32 = h_scroll_list
+        .iter()
+        .map(|(_, rect, _, _): &(NodeId, Rect, f32, f32)| rect.get_width())
+        .fold(0.0_f32, f32::max);
+    assert!(
+        widest_block_w > DOCS_ARTICLE_PROSE_MAX_WIDTH + 80.0,
+        "page without right TOC must expand content beyond {DOCS_ARTICLE_PROSE_MAX_WIDTH:.1}px (got {widest_block_w:.1}px, outlet={outlet_bounds:?})"
+    );
+    for (nid, rect, max_x, max_y) in h_scroll_list.iter() {
+        assert!(
+            *max_y <= 1.0,
+            "docs block {nid:?} must auto-expand vertically with zero vertical scroll trap (max_y={max_y:.1}, max_x={max_x:.1})"
+        );
+        let right_margin: f32 = outlet_bounds.right() - rect.right();
+        let left_margin: f32 = rect.get_x() - outlet_bounds.get_x();
+        assert!(
+            right_margin >= SPACE_MD - 1.0 && left_margin >= SPACE_MD - 1.0,
+            "expanded no-TOC block must preserve consistent left/right padding (left={left_margin:.1}, right={right_margin:.1})"
+        );
+    }
+    let (code_scroll_id, code_rect, _, _): (NodeId, Rect, f32, f32) = h_scroll_list
+        .iter()
+        .copied()
+        .min_by(
+            |a: &(NodeId, Rect, f32, f32), b: &(NodeId, Rect, f32, f32)| {
+                a.1.get_y().total_cmp(&b.1.get_y())
+            },
+        )
+        .expect("topmost horizontal scroll block");
+    let hover_pt: Point = Point::new(
+        code_rect.get_x() + code_rect.get_width() * 0.5,
+        code_rect.get_y() + (code_rect.get_height() * 0.5).min(36.0),
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(hover_pt.get_x(), hover_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(96.0, 0.0)));
+    let _: FrameStats = app.step_frame().expect("horizontal scroll frame");
+    let scrolled_x: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(code_scroll_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_x())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!(
+        scrolled_x > 30.0,
+        "horizontal wheel over docs code block must scroll horizontally (got {scrolled_x:.1})"
+    );
+    let thumb_y: f32 = code_rect.bottom() - 5.0;
+    let thumb_start_x: f32 = code_rect.get_x() + 28.0;
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(code_scroll_id, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().expect("reset scroll frame");
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(thumb_start_x, thumb_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(thumb_start_x + 140.0, thumb_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(thumb_start_x + 140.0, thumb_y),
+    ));
+    let _: FrameStats = app.step_frame().expect("thumb drag frame");
+    let dragged_x: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(code_scroll_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_x())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!(
+        dragged_x > 25.0,
+        "dragging horizontal code scrollbar thumb must scroll code block (got {dragged_x:.1})"
+    );
+}
+
+#[test]
+fn docs_multi_route_sticky_toc_viewport_clamp_section_pagination_home_directory_and_lazy_search() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed: Duration| elapsed.as_nanos())
+        .unwrap_or(0);
+    let src_dir: PathBuf = env::temp_dir().join(format!("euv_docs_full_ux_src_{stamp}"));
+    let out_dir: PathBuf = env::temp_dir().join(format!("euv_docs_full_ux_out_{stamp}"));
+    let _: io::Result<()> = fs::create_dir_all(src_dir.join("alpha"));
+    let _: io::Result<()> = fs::create_dir_all(src_dir.join("beta"));
+    let _: io::Result<()> = fs::create_dir_all(src_dir.join("gamma"));
+    let _: io::Result<()> = fs::write(
+        src_dir.join("README.md"),
+        "---\nhome: true\ntitle: Docs Hub\nheroText: Euv Multi-Project Docs\ntagline: Native Rust Documentation Runtime\nactions:\n  - text: Explore Alpha\n    link: /alpha\n    theme: primary\nstats:\n  - label: Crates\n    value: \"9\"\n    icon: \"*\"\nfeatures:\n  - title: Fast ScrollSpy\n    details: Cached O(log H) heading tracking\n    link: /alpha/guide-a\n  - title: GitHub Repository\n    details: Open source monorepo\n    link: https://github.com/euv-dev/euv\n---\n",
+    );
+    let _: io::Result<()> = fs::write(
+        src_dir.join("standalone-note.md"),
+        "---\ntitle: Standalone Note\n---\n## Note\n\nStandalone doc.\n",
+    );
+    let _: io::Result<()> = fs::write(
+        src_dir.join("alpha/README.md"),
+        "---\ntitle: Alpha Project\norder: 1\n---\n## Alpha Overview\n\nWelcome to Alpha.\n",
+    );
+    let mut long_body_a: String = String::from("---\ntitle: Alpha Guide A\norder: 2\n---\n");
+    let mut long_body_b: String = String::from("---\ntitle: Alpha Guide B\norder: 3\n---\n");
+    for sec in 1..=10_usize {
+        long_body_a.push_str(&format!(
+            "\n## Alpha Section {sec}\n\nParagraph content A{sec} line one.\n\nParagraph content A{sec} line two.\n\nParagraph content A{sec} line three.\n"
+        ));
+        long_body_b.push_str(&format!(
+            "\n## Beta Topic {sec}\n\nParagraph content B{sec} line one.\n\nParagraph content B{sec} line two.\n\nParagraph content B{sec} line three.\n"
+        ));
+    }
+    let _: io::Result<()> = fs::write(src_dir.join("alpha/guide-a.md"), &long_body_a);
+    let _: io::Result<()> = fs::write(src_dir.join("alpha/guide-b.md"), &long_body_b);
+    let _: io::Result<()> = fs::write(
+        src_dir.join("beta/README.md"),
+        "---\ntitle: Beta Solo\norder: 2\nindex: false\n---\n",
+    );
+    let _: io::Result<()> = fs::write(
+        src_dir.join("beta/only-page.md"),
+        "---\ntitle: Beta Only Page\norder: 1\n---\n## Single Section\n\nOnly page in beta.\n",
+    );
+    let _: io::Result<()> = fs::write(
+        src_dir.join("gamma/README.md"),
+        "---\ntitle: Gamma Docs\norder: 3\nindex: false\n---\n",
+    );
+    for idx in 1..=24_usize {
+        let _: io::Result<()> = fs::write(
+            src_dir.join(format!("gamma/page-{idx:02}.md")),
+            format!(
+                "---\ntitle: Gamma Page {idx:02}\norder: {idx}\n---\n## Gamma Heading {idx}\n\nContent {idx}.\n"
+            ),
+        );
+    }
+    let site: DocSite = load_doc_site(&src_dir).expect("load multi-project docs site");
+    assert_eq!(site.section_ordered_routes("/"), Vec::<String>::new());
+    assert_eq!(
+        site.section_ordered_routes(DOCS_DIRECTORY_ROUTE),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        site.section_ordered_routes("/alpha"),
+        vec![
+            "/alpha".to_string(),
+            "/alpha/guide-a".to_string(),
+            "/alpha/guide-b".to_string(),
+        ]
+    );
+    assert_eq!(
+        site.section_ordered_routes("/beta/only-page"),
+        vec!["/beta/only-page".to_string()]
+    );
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(
+        site.clone(),
+        Signal::new("/".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    assert_eq!(state.pager_links_for_route("/"), (None, None));
+    assert_eq!(
+        state.pager_links_for_route(DOCS_DIRECTORY_ROUTE),
+        (None, None)
+    );
+    assert_eq!(state.pager_links_for_route("/beta/only-page"), (None, None));
+    let (alpha_first_prev, alpha_first_next): (Option<EuvDocPagerLink>, Option<EuvDocPagerLink>) =
+        state.pager_links_for_route("/alpha");
+    assert!(alpha_first_prev.is_none());
+    assert_eq!(
+        alpha_first_next
+            .as_ref()
+            .map(|p: &EuvDocPagerLink| p.get_route().as_str()),
+        Some("/alpha/guide-a")
+    );
+    let (alpha_last_prev, alpha_last_next): (Option<EuvDocPagerLink>, Option<EuvDocPagerLink>) =
+        state.pager_links_for_route("/alpha/guide-b");
+    assert_eq!(
+        alpha_last_prev
+            .as_ref()
+            .map(|p: &EuvDocPagerLink| p.get_route().as_str()),
+        Some("/alpha/guide-a")
+    );
+    assert!(alpha_last_next.is_none());
+    let swipe_barriers: Vec<String> = state.swipe_routes_with_section_barriers();
+    assert!(swipe_barriers.iter().any(|s: &String| s.is_empty()));
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(1280, 760).clone());
+    let mut app: App = App::headless(config_spec).expect("headless multi-route app");
+    let st_mount: DocsViewerState = state.clone();
+    let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+    let _: FrameStats = app.step_frame().expect("home frame 1");
+    let home_texts: Vec<String> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<String> = Vec::new();
+            collect_texts_ordered(tree, root_id, &mut out);
+            out
+        },
+        Vec::new(),
+    );
+    assert!(
+        home_texts
+            .iter()
+            .any(|t: &String| t.contains("Euv Multi-Project Docs"))
+    );
+    assert!(
+        home_texts
+            .iter()
+            .any(|t: &String| t.contains("Alpha Project"))
+    );
+    assert!(
+        !home_texts
+            .iter()
+            .any(|t: &String| t.contains("euv-docs-catalog-card"))
+    );
+    let home_alpha_pt: Point =
+        find_visible_a11y_point(&app, "Alpha Project").expect("homepage alpha project hub card");
+    let home_wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        home_wid,
+        PointerEvent::mouse(home_alpha_pt.get_x(), home_alpha_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().expect("hover home project card");
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        home_wid,
+        PointerEvent::mouse(2.0, 2.0),
+    ));
+    let _: FrameStats = app.step_frame().expect("leave home project card");
+    click_point_headless(&mut app, home_alpha_pt);
+    assert_eq!(state.get_active_route().get_untracked(), "/alpha");
+    for _ in 0..16_usize {
+        let _: FrameStats = app.step_game_frame(0.025).expect("settle alpha index");
+    }
+    let child_guide_pt: Point =
+        find_visible_a11y_point(&app, "Alpha Guide A").expect("section index child card");
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        home_wid,
+        PointerEvent::mouse(child_guide_pt.get_x(), child_guide_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().expect("hover child card");
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        home_wid,
+        PointerEvent::mouse(2.0, 2.0),
+    ));
+    let _: FrameStats = app.step_frame().expect("leave child card");
+    click_point_headless(&mut app, child_guide_pt);
+    assert_eq!(state.get_active_route().get_untracked(), "/alpha/guide-a");
+    if let Ok(mut lock_slot) = state.get_toc_click_lock().try_borrow_mut() {
+        *lock_slot = Some((
+            "/alpha/guide-a".to_string(),
+            "alpha-section-1".to_string(),
+            0.0,
+        ));
+    }
+    navigate_doc_href_in_state("", &state);
+    navigate_doc_href_in_state("#alpha-section-5", &state);
+    let _: FrameStats = app.step_frame().expect("anchor scroll frame");
+    sync_docs_post_layout_positions(&state, app.get_scene());
+    navigate_doc_href_in_state("/alpha/guide-b#beta-topic-4", &state);
+    let _: FrameStats = app.step_frame().expect("cross-route anchor frame");
+    navigate_doc_href_in_state("/alpha/guide-b#beta-topic-7", &state);
+    let _: FrameStats = app.step_frame().expect("same-route anchor frame");
+    let sidebar_dir_label: String = format!("← {}", state.directory_page_title());
+    if let Some(sb_dir_pt) = find_visible_a11y_point(&app, &sidebar_dir_label) {
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            home_wid,
+            PointerEvent::mouse(sb_dir_pt.get_x(), sb_dir_pt.get_y()),
+        ));
+        let _: FrameStats = app.step_frame().expect("hover sidebar directory link");
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            home_wid,
+            PointerEvent::mouse(2.0, 2.0),
+        ));
+        let _: FrameStats = app.step_frame().expect("leave sidebar directory link");
+        click_point_headless(&mut app, sb_dir_pt);
+        assert_eq!(
+            state.get_active_route().get_untracked(),
+            DOCS_DIRECTORY_ROUTE
+        );
+        for _ in 0..16_usize {
+            let _: FrameStats = app.step_game_frame(0.025).expect("settle directory page");
+        }
+        if let Some(dir_alpha_pt) = find_visible_a11y_point(&app, "Alpha Project") {
+            app.dispatch_window_event(WindowEvent::PointerMove(
+                home_wid,
+                PointerEvent::mouse(dir_alpha_pt.get_x(), dir_alpha_pt.get_y()),
+            ));
+            let _: FrameStats = app.step_frame().expect("hover directory project head");
+            app.dispatch_window_event(WindowEvent::PointerMove(
+                home_wid,
+                PointerEvent::mouse(2.0, 2.0),
+            ));
+            let _: FrameStats = app.step_frame().expect("leave directory project head");
+        }
+    }
+    for route_target in ["/alpha/guide-a", "/alpha/guide-b", "/alpha/guide-a"] {
+        let _: bool = state
+            .get_active_route()
+            .set_if_changed(route_target.to_string());
+        for _ in 0..16_usize {
+            let _: FrameStats = app.step_game_frame(0.025).expect("settle route frame");
+        }
+        let page_scroll_id: NodeId = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let outlet_id: NodeId = state.get_outlet_root().get();
+                let mut best: Option<(NodeId, f32)> = None;
+                let mut stack: Vec<NodeId> = vec![outlet_id];
+                while let Some(nid) = stack.pop() {
+                    let Some(node) = tree.get_node(nid) else {
+                        continue;
+                    };
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if matches!(node.get_kind(), NodeKind::ScrollView) {
+                        let lb: LayoutBox = node.get_layout_box();
+                        let max_y: f32 = (lb.get_content_size().get_height()
+                            - lb.get_content_bounds().get_height())
+                        .max(0.0);
+                        if max_y > 100.0 && best.is_none_or(|(_, bm): (NodeId, f32)| max_y > bm) {
+                            best = Some((nid, max_y));
+                        }
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+                best.map(|(nid, _): (NodeId, f32)| nid).unwrap_or_default()
+            },
+            NodeId::default(),
+        );
+        assert_ne!(page_scroll_id, NodeId::default());
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.set_scroll_offset(page_scroll_id, Point::new(0.0, 560.0));
+            },
+            (),
+        );
+        let _: FrameStats = app.step_frame().expect("scrolled route frame");
+        sync_docs_post_layout_positions(&state, app.get_scene());
+        let _: FrameStats = app.step_frame().expect("sticky synced frame");
+        let toc_rect_opt: Option<Rect> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let outlet_id: NodeId = state.get_outlet_root().get();
+                let mut stack: Vec<NodeId> = vec![outlet_id];
+                while let Some(nid) = stack.pop() {
+                    let Some(node) = tree.get_node(nid) else {
+                        continue;
+                    };
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    let ty: f32 = node
+                        .style_ref()
+                        .get_paint()
+                        .get_transform()
+                        .get_translate_y();
+                    let w_val: f32 = node.get_layout_box().get_bounds().get_width();
+                    if (w_val - DOCS_RIGHT_TOC_WIDTH).abs() <= 2.0 && ty > 50.0 {
+                        return tree.node_screen_bounds(nid);
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+                None
+            },
+            None,
+        );
+        let toc_rect: Rect =
+            toc_rect_opt.expect("sticky right TOC must remain sticky after route switch");
+        assert!(
+            toc_rect.get_y() >= SHELL_DESKTOP_HEADER_HEIGHT - 1.0 && toc_rect.bottom() <= 762.0,
+            "sticky right TOC on {route_target} must stay within viewport, got {toc_rect:?}"
+        );
+    }
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 320, 1.0));
+    let _: FrameStats = app.step_frame().expect("short viewport frame");
+    sync_docs_post_layout_positions(&state, app.get_scene());
+    let _: FrameStats = app.step_frame().expect("short viewport synced frame");
+    let short_toc_rect: Rect = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                let outlet_id: NodeId = state.get_outlet_root().get();
+                let mut stack: Vec<NodeId> = vec![outlet_id];
+                while let Some(nid) = stack.pop() {
+                    let Some(node) = tree.get_node(nid) else {
+                        continue;
+                    };
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    let w_val: f32 = node.get_layout_box().get_bounds().get_width();
+                    if (w_val - DOCS_RIGHT_TOC_WIDTH).abs() <= 2.0
+                        && node
+                            .style_ref()
+                            .get_paint()
+                            .get_transform()
+                            .get_translate_y()
+                            > 50.0
+                    {
+                        return tree.node_screen_bounds(nid);
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+                None
+            },
+            None,
+        )
+        .expect("short viewport sticky TOC");
+    assert!(
+        short_toc_rect.get_y() >= SHELL_DESKTOP_HEADER_HEIGHT - 1.0
+            && short_toc_rect.bottom() <= 322.0,
+        "right TOC must stay clamped inside short 320px viewport, got {short_toc_rect:?}"
+    );
+    let _: bool = state
+        .get_active_route()
+        .set_if_changed("/alpha".to_string());
+    for _ in 0..16_usize {
+        let _: FrameStats = app.step_game_frame(0.025).expect("section index frame");
+    }
+    let section_texts: Vec<String> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<String> = Vec::new();
+            collect_texts_ordered(tree, root_id, &mut out);
+            out
+        },
+        Vec::new(),
+    );
+    assert!(
+        section_texts
+            .iter()
+            .any(|t: &String| t.contains("Alpha Guide A"))
+    );
+    let report: GeneratedSiteReport =
+        generate_static_docs(&site, &out_dir).expect("generate static site with 28 pages");
+    assert!(report.get_page_count() >= 25);
+    let search_idx_json: String =
+        fs::read_to_string(out_dir.join("search-index.json")).expect("lazy search-index.json");
+    assert!(search_idx_json.contains("/alpha/guide-a"));
+    let alpha_last_html: String =
+        fs::read_to_string(out_dir.join("alpha/guide-b.html")).expect("alpha last static html");
+    let beta_only_html: String =
+        fs::read_to_string(out_dir.join("beta/only-page.html")).expect("beta solo static html");
+    let dir_html: String =
+        fs::read_to_string(out_dir.join("directory.html")).expect("directory static html");
+    let _: io::Result<()> = fs::remove_dir_all(&src_dir);
+    let _: io::Result<()> = fs::remove_dir_all(&out_dir);
+    assert!(alpha_last_html.contains(".shell.no-toc .content"));
+    assert!(alpha_last_html.contains("100dvh"));
+    assert!(alpha_last_html.contains("justify-content:safe center"));
+    let pager_start: usize = alpha_last_html
+        .find("<nav class=\"pager\"")
+        .expect("alpha last pager nav");
+    let pager_slice: &str = &alpha_last_html[pager_start..];
+    assert!(pager_slice.contains("href=\"/alpha/guide-a/\""));
+    assert!(!pager_slice.contains("only-page"));
+    assert!(!pager_slice.contains("class=\"pager-next\""));
+    assert!(!beta_only_html.contains("class=\"pager\""));
+    assert!(dir_html.contains("id=\"euv-dir-filter\""));
+}

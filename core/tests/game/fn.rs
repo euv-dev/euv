@@ -6121,6 +6121,530 @@ fn game_engine3d_interactive_props_knock_lamps_bins_hydrants_and_crush_flora() {
 }
 
 #[test]
+fn game_engine3d_knocked_props_collide_with_buildings_and_never_clip_static_obstacles() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let actions: ActionMap = ActionMap::default();
+    let wid: WindowId = WindowId::new(1);
+    let mut forward_input: InputState = InputState::new();
+    forward_input.ingest(&WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let mut best_pair: Option<(usize, Vec3, Vec3)> = None;
+    let mut best_dist_sq: f32 = f32::INFINITY;
+    for prop in world.get_city_ecosystem().get_interactive_props().iter() {
+        if prop.is_crushable_flora() {
+            continue;
+        }
+        let p_pos: Vec3 = prop.get_position();
+        for obj in world.get_objects().iter() {
+            if !obj.get_solid_collider() || obj.get_is_dynamic() {
+                continue;
+            }
+            let name: &str = obj.get_name().as_str();
+            if !(name.starts_with("tower_")
+                || name.starts_with("landmark_tower_")
+                || name.starts_with("skyline_")
+                || name.starts_with("eco_perimeter_bldg_"))
+            {
+                continue;
+            }
+            let b_center: Vec3 = obj.get_world_bounds().center();
+            let dx: f32 = b_center.get_x() - p_pos.get_x();
+            let dz: f32 = b_center.get_z() - p_pos.get_z();
+            let d2: f32 = dx * dx + dz * dz;
+            if d2 > 16.0 && d2 < best_dist_sq {
+                best_dist_sq = d2;
+                best_pair = Some((prop.get_object_index(), p_pos, b_center));
+            }
+        }
+    }
+    let (prop_obj_idx, prop_pos, bldg_center): (usize, Vec3, Vec3) = best_pair.unwrap();
+    let to_bldg_x: f32 = bldg_center.get_x() - prop_pos.get_x();
+    let to_bldg_z: f32 = bldg_center.get_z() - prop_pos.get_z();
+    let to_bldg_len: f32 = to_bldg_x.hypot(to_bldg_z).max(1.0e-4);
+    let dir_x: f32 = to_bldg_x / to_bldg_len;
+    let dir_z: f32 = to_bldg_z / to_bldg_len;
+    let approach_yaw: f32 = (-dir_x).atan2(-dir_z);
+    let car_start: Vec3 = Vec3::new(
+        prop_pos.get_x() - dir_x * 6.5,
+        0.0,
+        prop_pos.get_z() - dir_z * 6.5,
+    );
+    assert!(world.teleport_object(
+        car_idx,
+        Transform3D::new(car_start, approach_yaw, Vec3::splat(1.1))
+    ));
+    let prop_mesh_id: usize = world.get_objects()[prop_obj_idx].get_mesh_id();
+    let prop_local: AxisAlignedBox3D =
+        world.get_mesh_library()[prop_mesh_id].get_levels()[0].get_bounds();
+    let mut moved: bool = false;
+    for step_idx in 0..160usize {
+        world.step_simulation(1.0 / 60.0, &forward_input, &actions);
+        let obj: &SceneObject3D = &world.get_objects()[prop_obj_idx];
+        let cur_tr: Transform3D = obj.get_transform();
+        if cur_tr.get_position().sub(prop_pos).length_sq() > 0.04 {
+            moved = true;
+        }
+        if moved {
+            let prop_obb: OrientedBox3D = cur_tr.to_oriented_box(prop_local);
+            if let Some(hit) = world.mesh_oriented_box_collision(prop_obb, Some(prop_obj_idx)) {
+                let hit_obj: &SceneObject3D = &world.get_objects()[hit.get_object_index()];
+                if !hit_obj.get_is_dynamic() {
+                    assert!(
+                        hit.get_penetration() <= 0.05,
+                        "step {step_idx}: knocked prop clipped into static obstacle `{}` (pen={:.4}m)",
+                        hit_obj.get_name(),
+                        hit.get_penetration()
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        moved,
+        "prop aimed toward building must be knocked by player vehicle"
+    );
+}
+
+#[test]
+fn game_engine3d_knocked_props_never_sink_below_ground_and_settle_flat_with_realistic_physics() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let actions: ActionMap = ActionMap::default();
+    let wid: WindowId = WindowId::new(1);
+    let mut forward_input: InputState = InputState::new();
+    forward_input.ingest(&WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let idle_input: InputState = InputState::new();
+    let targets: [(&str, Option<&str>, bool); 4] = [
+        ("lamp_pole_2", Some("lamp_head_2"), true),
+        ("eco_trash_bin_0", None, false),
+        ("eco_fire_hydrant_0", None, false),
+        ("eco_park_bench_0", None, false),
+    ];
+    for (target_name, attached_opt, expect_tip_horizontal) in targets.into_iter() {
+        let target_idx: usize = world
+            .get_objects()
+            .iter()
+            .position(|obj: &SceneObject3D| obj.get_name().as_str() == target_name)
+            .unwrap();
+        let attached_idx_opt: Option<usize> = attached_opt.map(|att_name: &str| {
+            world
+                .get_objects()
+                .iter()
+                .position(|obj: &SceneObject3D| obj.get_name().as_str() == att_name)
+                .unwrap()
+        });
+        let target_pos: Vec3 = world.get_objects()[target_idx]
+            .get_transform()
+            .get_position();
+        let approach_tr: Transform3D = Transform3D::new(
+            Vec3::new(target_pos.get_x(), 0.0, target_pos.get_z() + 5.2),
+            0.0,
+            Vec3::splat(1.1),
+        );
+        assert!(world.teleport_object(car_idx, approach_tr));
+        let target_mesh_id: usize = world.get_objects()[target_idx].get_mesh_id();
+        let target_local: AxisAlignedBox3D =
+            world.get_mesh_library()[target_mesh_id].get_levels()[0].get_bounds();
+        let attached_local_opt: Option<AxisAlignedBox3D> = attached_idx_opt.map(|a_idx: usize| {
+            let a_mesh: usize = world.get_objects()[a_idx].get_mesh_id();
+            world.get_mesh_library()[a_mesh].get_levels()[0].get_bounds()
+        });
+        for step_idx in 0..320usize {
+            let cur_in: &InputState = if step_idx < 36 {
+                &forward_input
+            } else {
+                &idle_input
+            };
+            world.step_simulation(1.0 / 60.0, cur_in, &actions);
+            let tr: Transform3D = world.get_objects()[target_idx].get_transform();
+            let obb: OrientedBox3D = tr.to_oriented_box(target_local);
+            let axes: [Vec3; 3] = obb.get_axes();
+            let half: Vec3 = obb.get_half_extents();
+            let center: Vec3 = obb.get_center();
+            for sx in [-1.0_f32, 1.0_f32] {
+                for sy in [-1.0_f32, 1.0_f32] {
+                    for sz in [-1.0_f32, 1.0_f32] {
+                        let corner: Vec3 = center
+                            .add(axes[0].scale(sx * half.get_x()))
+                            .add(axes[1].scale(sy * half.get_y()))
+                            .add(axes[2].scale(sz * half.get_z()));
+                        let floor_y: f32 = city_terrain_height(corner.get_x(), corner.get_z());
+                        assert!(
+                            corner.get_y() >= floor_y - 0.045,
+                            "step {step_idx}: `{target_name}` corner sank below ground ({:.3} < {:.3})",
+                            corner.get_y(),
+                            floor_y
+                        );
+                    }
+                }
+            }
+            if let (Some(att_idx), Some(att_local)) = (attached_idx_opt, attached_local_opt) {
+                let att_tr: Transform3D = world.get_objects()[att_idx].get_transform();
+                let att_obb: OrientedBox3D = att_tr.to_oriented_box(att_local);
+                let att_axes: [Vec3; 3] = att_obb.get_axes();
+                let att_half: Vec3 = att_obb.get_half_extents();
+                let att_center: Vec3 = att_obb.get_center();
+                for sx in [-1.0_f32, 1.0_f32] {
+                    for sy in [-1.0_f32, 1.0_f32] {
+                        for sz in [-1.0_f32, 1.0_f32] {
+                            let corner: Vec3 = att_center
+                                .add(att_axes[0].scale(sx * att_half.get_x()))
+                                .add(att_axes[1].scale(sy * att_half.get_y()))
+                                .add(att_axes[2].scale(sz * att_half.get_z()));
+                            let floor_y: f32 = city_terrain_height(corner.get_x(), corner.get_z());
+                            assert!(
+                                corner.get_y() >= floor_y - 0.045,
+                                "step {step_idx}: attached head of `{target_name}` sank below ground ({:.3} < {:.3})",
+                                corner.get_y(),
+                                floor_y
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let prop_entry: &InteractiveProp3D = world
+            .get_city_ecosystem()
+            .get_interactive_props()
+            .iter()
+            .find(|p: &&InteractiveProp3D| p.get_object_index() == target_idx)
+            .unwrap();
+        assert!(prop_entry.get_knocked(), "`{target_name}` must be knocked");
+        let q: Quat = prop_entry.get_rotation();
+        let q_len: f32 = (q.get_x() * q.get_x()
+            + q.get_y() * q.get_y()
+            + q.get_z() * q.get_z()
+            + q.get_w() * q.get_w())
+        .sqrt();
+        assert!(
+            (q_len - 1.0).abs() < 1.0e-3,
+            "`{target_name}` quaternion drifted from unit length: {q_len}"
+        );
+        if expect_tip_horizontal {
+            let world_up: Vec3 = q.rotate_vec3(Vec3::new(0.0, 1.0, 0.0));
+            assert!(
+                world_up.get_y().abs() < 0.30,
+                "tall `{target_name}` must topple flat onto the ground instead of freezing upright/tilted (up.y={:.3})",
+                world_up.get_y()
+            );
+        }
+    }
+}
+
+#[test]
+fn game_engine3d_interactive_props_use_real_vehicle_obb_and_proportional_impulse() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let actions: ActionMap = ActionMap::default();
+    let wid: WindowId = WindowId::new(1);
+    let mut forward_input: InputState = InputState::new();
+    forward_input.ingest(&WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let mut chosen: Option<(usize, Vec3, f32)> = None;
+    for (idx, obj) in world.get_objects().iter().enumerate() {
+        if !obj.get_name().starts_with("eco_trash_bin_") {
+            continue;
+        }
+        let bpos: Vec3 = obj.get_transform().get_position();
+        for &dir_z in &[1.0_f32, -1.0_f32] {
+            let z_lo: f32 = bpos.get_z().min(bpos.get_z() + dir_z * 17.5);
+            let z_hi: f32 = bpos.get_z().max(bpos.get_z() + dir_z * 17.5);
+            let blocked: bool = world.get_objects().iter().enumerate().any(
+                |(other_idx, other_obj): (usize, &SceneObject3D)| {
+                    if other_idx == idx
+                        || other_idx == car_idx
+                        || other_obj.get_is_dynamic()
+                        || !other_obj.get_solid_collider()
+                        || other_obj.get_name().as_str() == "city_ground"
+                    {
+                        return false;
+                    }
+                    let ob: AxisAlignedBox3D = other_obj.get_world_bounds();
+                    ob.get_max().get_y() > 0.08
+                        && ob.get_max().get_x() >= bpos.get_x() - 1.65
+                        && ob.get_min().get_x() <= bpos.get_x() + 1.65
+                        && ob.get_max().get_z() >= z_lo
+                        && ob.get_min().get_z() <= z_hi
+                },
+            );
+            if !blocked {
+                chosen = Some((idx, bpos, dir_z));
+                break;
+            }
+        }
+        if chosen.is_some() {
+            break;
+        }
+    }
+    let (bin_idx, bin_pos, approach_dir_z): (usize, Vec3, f32) =
+        chosen.expect("expected at least one trash bin with an unobstructed 17.5m runway");
+    let approach_yaw: f32 = if approach_dir_z > 0.0 { 0.0 } else { PI };
+    let side_pass_tr: Transform3D = Transform3D::new(
+        Vec3::new(
+            bin_pos.get_x() - 1.85,
+            0.0,
+            bin_pos.get_z() + approach_dir_z * 4.0,
+        ),
+        approach_yaw,
+        Vec3::splat(1.1),
+    );
+    assert!(world.teleport_object(car_idx, side_pass_tr));
+    for _ in 0..36usize {
+        world.step_simulation(1.0 / 60.0, &forward_input, &actions);
+    }
+    let bin_prop_after_pass: &InteractiveProp3D = world
+        .get_city_ecosystem()
+        .get_interactive_props()
+        .iter()
+        .find(|p: &&InteractiveProp3D| p.get_object_index() == bin_idx)
+        .unwrap();
+    assert!(
+        !bin_prop_after_pass.get_knocked(),
+        "driving 1.85m laterally beside trash bin must not phantom-trigger knock via oversized sphere"
+    );
+    let mut slow_world: World3D = World3D::create_open_world_city();
+    let slow_car: usize = slow_world.vehicle_index().unwrap();
+    let slow_tr: Transform3D = Transform3D::new(
+        Vec3::new(
+            bin_pos.get_x(),
+            0.0,
+            bin_pos.get_z() + approach_dir_z * 3.25,
+        ),
+        approach_yaw,
+        Vec3::splat(1.1),
+    );
+    assert!(slow_world.teleport_object(slow_car, slow_tr));
+    let mut slow_peak_speed: f32 = 0.0;
+    let mut slow_peak_up: f32 = 0.0;
+    for step_idx in 0..24usize {
+        let in_state: &InputState = if step_idx < 7 {
+            &forward_input
+        } else {
+            &InputState::new()
+        };
+        slow_world.step_simulation(1.0 / 60.0, in_state, &actions);
+        let p: &InteractiveProp3D = slow_world
+            .get_city_ecosystem()
+            .get_interactive_props()
+            .iter()
+            .find(|item: &&InteractiveProp3D| item.get_object_index() == bin_idx)
+            .unwrap();
+        slow_peak_speed = slow_peak_speed.max(p.get_velocity().length());
+        slow_peak_up = slow_peak_up.max(p.get_velocity().get_y());
+    }
+    let mut fast_world: World3D = World3D::create_open_world_city();
+    let fast_car: usize = fast_world.vehicle_index().unwrap();
+    let fast_tr: Transform3D = Transform3D::new(
+        Vec3::new(
+            bin_pos.get_x(),
+            0.0,
+            bin_pos.get_z() + approach_dir_z * 14.0,
+        ),
+        approach_yaw,
+        Vec3::splat(1.1),
+    );
+    assert!(fast_world.teleport_object(fast_car, fast_tr));
+    let mut fast_peak_speed: f32 = 0.0;
+    for _ in 0..75usize {
+        fast_world.step_simulation(1.0 / 60.0, &forward_input, &actions);
+        let p: &InteractiveProp3D = fast_world
+            .get_city_ecosystem()
+            .get_interactive_props()
+            .iter()
+            .find(|item: &&InteractiveProp3D| item.get_object_index() == bin_idx)
+            .unwrap();
+        fast_peak_speed = fast_peak_speed.max(p.get_velocity().length());
+    }
+    assert!(
+        slow_peak_up < 2.2,
+        "gentle low-speed tap must not catapult prop skyward (peak vy={slow_peak_up:.2})"
+    );
+    assert!(
+        fast_peak_speed > slow_peak_speed * 2.0 && fast_peak_speed > 8.0,
+        "high-speed crash must impart proportionally stronger impulse (fast={fast_peak_speed:.2}, slow={slow_peak_speed:.2})"
+    );
+}
+
+#[test]
+fn game_engine3d_knocked_props_collide_with_other_props_without_interpenetration() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let actions: ActionMap = ActionMap::default();
+    let wid: WindowId = WindowId::new(1);
+    let mut forward_input: InputState = InputState::new();
+    forward_input.ingest(&WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let idle_input: InputState = InputState::new();
+    let rigid_props: Vec<(usize, Vec3)> = world
+        .get_city_ecosystem()
+        .get_interactive_props()
+        .iter()
+        .filter(|p: &&InteractiveProp3D| !p.is_crushable_flora())
+        .map(|p: &InteractiveProp3D| (p.get_object_index(), p.get_position()))
+        .collect();
+    let mut close_pair: Option<(usize, Vec3, usize, Vec3)> = None;
+    let mut min_d2: f32 = f32::INFINITY;
+    for i in 0..rigid_props.len() {
+        let (idx_a, pos_a): (usize, Vec3) = rigid_props[i];
+        for &(idx_b, pos_b) in rigid_props.iter().skip(i + 1) {
+            let d2: f32 = pos_a.sub(pos_b).length_sq();
+            if d2 > 0.25 && d2 < min_d2 {
+                min_d2 = d2;
+                close_pair = Some((idx_a, pos_a, idx_b, pos_b));
+            }
+        }
+    }
+    let (idx_a, pos_a, idx_b, pos_b): (usize, Vec3, usize, Vec3) = close_pair.unwrap();
+    let dx: f32 = pos_b.get_x() - pos_a.get_x();
+    let dz: f32 = pos_b.get_z() - pos_a.get_z();
+    let len: f32 = dx.hypot(dz).max(1.0e-4);
+    let dir_x: f32 = dx / len;
+    let dir_z: f32 = dz / len;
+    let yaw: f32 = (-dir_x).atan2(-dir_z);
+    let car_start: Vec3 = Vec3::new(
+        pos_a.get_x() - dir_x * 6.0,
+        0.0,
+        pos_a.get_z() - dir_z * 6.0,
+    );
+    assert!(world.teleport_object(car_idx, Transform3D::new(car_start, yaw, Vec3::splat(1.1))));
+    let mesh_a: usize = world.get_objects()[idx_a].get_mesh_id();
+    let mesh_b: usize = world.get_objects()[idx_b].get_mesh_id();
+    let local_a: AxisAlignedBox3D = world.get_mesh_library()[mesh_a].get_levels()[0].get_bounds();
+    let local_b: AxisAlignedBox3D = world.get_mesh_library()[mesh_b].get_levels()[0].get_bounds();
+    for step_idx in 0..180usize {
+        let cur_in: &InputState = if step_idx < 30 {
+            &forward_input
+        } else {
+            &idle_input
+        };
+        world.step_simulation(1.0 / 60.0, cur_in, &actions);
+    }
+    let obb_a: OrientedBox3D = world.get_objects()[idx_a]
+        .get_transform()
+        .to_oriented_box(local_a);
+    let obb_b: OrientedBox3D = world.get_objects()[idx_b]
+        .get_transform()
+        .to_oriented_box(local_b);
+    if let Some((_, pen, _)) = obb_a.intersect_oriented_box_xz(&obb_b) {
+        assert!(
+            pen <= 0.05,
+            "adjacent knocked props must not interpenetrate (pen={pen:.4}m)"
+        );
+    }
+}
+
+#[test]
+fn game_engine3d_cockpit_camera_has_unobstructed_forward_view_and_interior_for_both_supercars() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let actions: ActionMap = ActionMap::default();
+    let idle_input: InputState = InputState::new();
+    let car_idx: usize = world.vehicle_index().unwrap();
+    world.set_camera_mode(CameraMode3D::Cockpit.as_u8());
+    for style in [
+        HeroVehicleStyle::AventadorV12,
+        HeroVehicleStyle::ShelbyCobra,
+    ] {
+        let _: bool = world.set_hero_vehicle_style(style);
+        world.step_simulation(1.0 / 60.0, &idle_input, &actions);
+        let cam: Camera3D = world.get_camera();
+        assert!(
+            cam.get_near() <= 0.10,
+            "cockpit camera near clip must stay <= 0.10m for {style:?}, got {}",
+            cam.get_near()
+        );
+        let (ov_obj_idx, cockpit_mesh_id): (usize, usize) =
+            world.active_cockpit_mesh_override().unwrap();
+        assert_eq!(ov_obj_idx, car_idx);
+        let cockpit_mesh: &Mesh3D = world.get_mesh_library()[cockpit_mesh_id]
+            .get_levels()
+            .first()
+            .unwrap();
+        let car_mat: Mat4 = world.get_objects()[car_idx].get_transform().to_mat4();
+        let eye: Vec3 = cam.get_position();
+        let fwd: Vec3 = cam.forward();
+        let right: Vec3 = cam.right();
+        let up: Vec3 = right.cross(fwd).normalize();
+        let verts: &[Vertex3D] = cockpit_mesh.get_vertices().as_slice();
+        let tris: &[[u32; 3]] = cockpit_mesh.get_indices().as_slice();
+        for &(ox, oy) in [
+            (0.0_f32, 0.0_f32),
+            (-0.18, 0.0),
+            (0.18, 0.0),
+            (0.0, 0.12),
+            (-0.14, 0.08),
+            (0.14, 0.08),
+        ]
+        .iter()
+        {
+            let ray_dir: Vec3 = fwd.add(right.scale(ox)).add(up.scale(oy)).normalize();
+            let mut blocked_dist: Option<f32> = None;
+            for &[i0, i1, i2] in tris.iter() {
+                let v0: Vec3 = car_mat.mul_point3(verts[i0 as usize].get_position());
+                let v1: Vec3 = car_mat.mul_point3(verts[i1 as usize].get_position());
+                let v2: Vec3 = car_mat.mul_point3(verts[i2 as usize].get_position());
+                let e1: Vec3 = v1.sub(v0);
+                let e2: Vec3 = v2.sub(v0);
+                let pvec: Vec3 = ray_dir.cross(e2);
+                let det: f32 = e1.dot(pvec);
+                if det.abs() < 1.0e-6 {
+                    continue;
+                }
+                let inv_det: f32 = 1.0 / det;
+                let tvec: Vec3 = eye.sub(v0);
+                let u_val: f32 = tvec.dot(pvec) * inv_det;
+                if !(0.0..=1.0).contains(&u_val) {
+                    continue;
+                }
+                let qvec: Vec3 = tvec.cross(e1);
+                let v_val: f32 = ray_dir.dot(qvec) * inv_det;
+                if v_val < 0.0 || u_val + v_val > 1.0 {
+                    continue;
+                }
+                let t_hit: f32 = e2.dot(qvec) * inv_det;
+                if t_hit > 0.02 && t_hit < 3.5 {
+                    blocked_dist = Some(blocked_dist.map_or(t_hit, |d: f32| d.min(t_hit)));
+                }
+            }
+            assert!(
+                blocked_dist.is_none(),
+                "cockpit forward view ray ({ox:.2}, {oy:.2}) for {style:?} must be 100% unobstructed, blocked at {:?}m",
+                blocked_dist
+            );
+        }
+        let mut renderer: Renderer3D = Renderer3D::default();
+        let quality: RenderQualityConfig = RenderQualityConfig::default();
+        let pixels: Vec<u8> = renderer
+            .render_world_rgba(&mut world, 160, 90, &quality)
+            .to_vec();
+        let mut bright_sky_or_road: usize = 0;
+        for row in 15..55usize {
+            for col in 30..130usize {
+                let px: usize = (row * 160 + col) * 4;
+                let luma: u32 =
+                    u32::from(pixels[px]) + u32::from(pixels[px + 1]) + u32::from(pixels[px + 2]);
+                if luma > 90 {
+                    bright_sky_or_road += 1;
+                }
+            }
+        }
+        assert!(
+            bright_sky_or_road > 1200,
+            "cockpit center viewport for {style:?} must show open sky and road, only {bright_sky_or_road} visible pixels"
+        );
+    }
+}
+
+#[test]
 fn game_engine3d_realistic_procedural_modeling_fidelity_for_trees_furniture_and_vehicles() {
     let world: World3D = World3D::create_open_world_city();
     let find_mesh_counts = move |obj_prefix: &str| -> (usize, usize) {
@@ -6777,4 +7301,273 @@ fn world3d_gpu_scene_pass_interpolates_active_perspective_and_orthographic_scene
         pass_ortho_static.get_view_proj(),
         pass_ortho_moving.get_view_proj()
     );
+}
+
+#[test]
+fn game_engine3d_river_bends_and_estuaries_have_continuous_water_coverage_and_no_ground_poking() {
+    let world: World3D = World3D::create_open_world_city();
+    let mut water_tris: Vec<[Vec3; 3]> = Vec::new();
+    for &obj_idx in world.get_city_ecosystem().get_river_water_objects().iter() {
+        let obj: &SceneObject3D = &world.get_objects()[obj_idx];
+        let tr: Transform3D = obj.get_transform();
+        let mesh: &Mesh3D = &world.get_mesh_library()[obj.get_mesh_id()].get_levels()[0];
+        let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
+        for &[i0, i1, i2] in mesh.get_indices().iter() {
+            let p0: Vec3 = tr.transform_point(verts[i0 as usize].get_position());
+            let p1: Vec3 = tr.transform_point(verts[i1 as usize].get_position());
+            let p2: Vec3 = tr.transform_point(verts[i2 as usize].get_position());
+            let cross_y: f32 = p1.sub(p0).cross(p2.sub(p0)).get_y();
+            assert!(
+                cross_y > 1.0e-5,
+                "every river water triangle must be upward-facing (+Y winding), got cross_y={cross_y:.6}"
+            );
+            water_tris.push([p0, p1, p2]);
+        }
+    }
+    fn point_in_tri_xz(px: f32, pz: f32, tri: &[Vec3; 3]) -> bool {
+        let (ax, az): (f32, f32) = (tri[0].get_x(), tri[0].get_z());
+        let (bx, bz): (f32, f32) = (tri[1].get_x(), tri[1].get_z());
+        let (cx, cz): (f32, f32) = (tri[2].get_x(), tri[2].get_z());
+        let e0: f32 = (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+        let e1: f32 = (cx - bx) * (pz - bz) - (cz - bz) * (px - bx);
+        let e2: f32 = (ax - cx) * (pz - cz) - (az - cz) * (px - cx);
+        let eps: f32 = 1.0e-3;
+        (e0 >= -eps && e1 >= -eps && e2 >= -eps) || (e0 <= eps && e1 <= eps && e2 <= eps)
+    }
+    let mut bend_probes: Vec<(f32, f32)> = Vec::new();
+    for &(jx, jz) in &[
+        (RIVER_JUNCTION_NORTH_X, RIVER_JUNCTION_NORTH_Z),
+        (RIVER_JUNCTION_SOUTH_X, RIVER_JUNCTION_SOUTH_Z),
+    ] {
+        for dx_i in -14..=18_i32 {
+            for dz_i in -14..=14_i32 {
+                let wx: f32 = jx + (dx_i as f32) * 0.9;
+                let wz: f32 = jz + (dz_i as f32) * 0.9;
+                if river_channel_distance(wx, wz) <= RIVER_WATER_HALF_WIDTH_M - 0.15 {
+                    bend_probes.push((wx, wz));
+                }
+            }
+        }
+    }
+    assert!(bend_probes.len() >= 200);
+    for &(wx, wz) in bend_probes.iter() {
+        let hit_count: usize = water_tris
+            .iter()
+            .filter(|tri: &&[Vec3; 3]| point_in_tri_xz(wx, wz, tri))
+            .count();
+        assert!(
+            hit_count >= 1,
+            "missing river water coverage at bend point ({wx:.2}, {wz:.2}), d_river={:.2}",
+            river_channel_distance(wx, wz)
+        );
+    }
+    for &sign_z in &[-1.0_f32, 1.0_f32] {
+        let prev_d: f32 = river_channel_distance(RIVER_JUNCTION_NORTH_X, sign_z * 273.5);
+        let next_d: f32 = river_channel_distance(RIVER_JUNCTION_NORTH_X, sign_z * 274.5);
+        assert!(
+            (next_d - prev_d).abs() < 1.25,
+            "river_channel_distance must be continuous across |z|=274 (prev={prev_d:.2}, next={next_d:.2})"
+        );
+        let signed_est: f32 = river_signed_distance(
+            40.0,
+            sign_z * RIVER_ESTUARY_ABS_Z + 4.5 * (40.0_f32 * 0.032).sin(),
+        );
+        assert!(
+            signed_est < -8.0,
+            "river_signed_distance must treat both north and south estuary centerlines as deep open water (sign={sign_z}, sd={signed_est:.2})"
+        );
+    }
+    let ground_obj: &SceneObject3D = world
+        .get_objects()
+        .iter()
+        .find(|obj: &&SceneObject3D| obj.get_name().as_str() == "city_ground")
+        .unwrap();
+    let ground_tr: Transform3D = ground_obj.get_transform();
+    let ground_mesh: &Mesh3D = &world.get_mesh_library()[ground_obj.get_mesh_id()].get_levels()[0];
+    let g_verts: &[Vertex3D] = ground_mesh.get_vertices().as_slice();
+    let mut ground_tris: Vec<[Vec3; 3]> = Vec::with_capacity(ground_mesh.get_indices().len());
+    for &[i0, i1, i2] in ground_mesh.get_indices().iter() {
+        ground_tris.push([
+            ground_tr.transform_point(g_verts[i0 as usize].get_position()),
+            ground_tr.transform_point(g_verts[i1 as usize].get_position()),
+            ground_tr.transform_point(g_verts[i2 as usize].get_position()),
+        ]);
+    }
+    fn sample_ground_mesh_y(ground_tris: &[[Vec3; 3]], wx: f32, wz: f32) -> Option<f32> {
+        for tri in ground_tris.iter() {
+            if !point_in_tri_xz(wx, wz, tri) {
+                continue;
+            }
+            let (ax, az): (f32, f32) = (tri[0].get_x(), tri[0].get_z());
+            let (bx, bz): (f32, f32) = (tri[1].get_x(), tri[1].get_z());
+            let (cx, cz): (f32, f32) = (tri[2].get_x(), tri[2].get_z());
+            let denom: f32 = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+            if denom.abs() < 1.0e-7 {
+                continue;
+            }
+            let w0: f32 = ((bz - cz) * (wx - cx) + (cx - bx) * (wz - cz)) / denom;
+            let w1: f32 = ((cz - az) * (wx - cx) + (ax - cx) * (wz - cz)) / denom;
+            let w2: f32 = 1.0 - w0 - w1;
+            return Some(w0 * tri[0].get_y() + w1 * tri[1].get_y() + w2 * tri[2].get_y());
+        }
+        None
+    }
+    for z_step in -260..=260_i32 {
+        if z_step % 8 != 0 {
+            continue;
+        }
+        let wz: f32 = z_step as f32;
+        let wx: f32 = river_center_x(wz);
+        let gy: f32 = sample_ground_mesh_y(&ground_tris, wx, wz).unwrap();
+        assert!(
+            gy < RIVER_WATER_SURFACE_ELEV - 0.5,
+            "city_ground mesh chord must not poke through main river water at ({wx:.2}, {wz:.2}): gy={gy:.3}"
+        );
+    }
+    for &sign_z in &[-1.0_f32, 1.0_f32] {
+        for x_step in -76..=152_i32 {
+            if x_step % 8 != 0 {
+                continue;
+            }
+            let wx: f32 = x_step as f32;
+            let wz: f32 = sign_z * RIVER_ESTUARY_ABS_Z + 4.5 * (wx * 0.032).sin();
+            let gy: f32 = sample_ground_mesh_y(&ground_tris, wx, wz).unwrap();
+            assert!(
+                gy < RIVER_WATER_SURFACE_ELEV - 0.08,
+                "city_ground mesh chord must stay below estuary water at ({wx:.2}, {wz:.2}): gy={gy:.3}"
+            );
+        }
+    }
+}
+
+#[test]
+fn game_engine3d_drivable_mountains_realistic_trees_clouds_and_granite_crags() {
+    assert_eq!(mountain_terrain_height(0.0, 0.0), 0.0);
+    assert_eq!(mountain_terrain_height(-92.0, 0.0), 0.0);
+    assert_eq!(mountain_terrain_height(200.0, 0.0), 0.0);
+    let mut peak_west: f32 = 0.0;
+    let mut peak_ns: f32 = 0.0;
+    let mut max_slope: f32 = 0.0;
+    let mut x_cur: f32 = -372.0;
+    while x_cur <= -148.0 {
+        let mut z_cur: f32 = -440.0;
+        while z_cur <= 440.0 {
+            let h: f32 = mountain_terrain_height(x_cur, z_cur);
+            peak_west = peak_west.max(h);
+            let dhx: f32 = (mountain_terrain_height(x_cur + 1.0, z_cur)
+                - mountain_terrain_height(x_cur - 1.0, z_cur))
+                * 0.5;
+            let dhz: f32 = (mountain_terrain_height(x_cur, z_cur + 1.0)
+                - mountain_terrain_height(x_cur, z_cur - 1.0))
+                * 0.5;
+            max_slope = max_slope.max(dhx.hypot(dhz));
+            z_cur += 12.0;
+        }
+        x_cur += 12.0;
+    }
+    for &z_head in &[-420.0_f32, 420.0_f32] {
+        for x_i in -120..=80_i32 {
+            if x_i % 20 == 0 {
+                peak_ns = peak_ns.max(mountain_terrain_height(x_i as f32, z_head));
+            }
+        }
+    }
+    assert!(
+        peak_west >= 46.0,
+        "western mountain range must reach >=46m summit height, got {peak_west:.2}"
+    );
+    assert!(
+        peak_ns >= 30.0,
+        "north/south headland mountains must reach >=30m height, got {peak_ns:.2}"
+    );
+    assert!(
+        max_slope <= 0.44,
+        "mountain slopes must stay smoothly climbable (<=24 deg), got max_slope={max_slope:.3}"
+    );
+    let mut world: World3D = World3D::create_open_world_city();
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let actions: ActionMap = ActionMap::default();
+    let wid: WindowId = WindowId::new(1);
+    let mut drive_input: InputState = InputState::new();
+    drive_input.ingest(&WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let pass_start: Transform3D =
+        Transform3D::new(Vec3::new(-118.0, 0.0, 0.0), FRAC_PI_2, Vec3::splat(1.1));
+    assert!(world.teleport_object(car_idx, pass_start));
+    let mut peak_car_y: f32 = 0.0;
+    let mut saw_positive_pitch: bool = false;
+    for _ in 0..320usize {
+        world.step_simulation(1.0 / 60.0, &drive_input, &actions);
+        let car_tr: Transform3D = world.get_objects()[car_idx].get_transform();
+        let car_pos: Vec3 = car_tr.get_position();
+        peak_car_y = peak_car_y.max(car_pos.get_y());
+        let fwd_world: Vec3 = car_tr.get_rotation().rotate_vec3(Vec3::new(0.0, 0.0, -1.0));
+        if fwd_world.get_y() > 0.08 {
+            saw_positive_pitch = true;
+        }
+        let cam_pos: Vec3 = world.get_camera().get_position();
+        let cam_ground: f32 = city_terrain_height(cam_pos.get_x(), cam_pos.get_z());
+        assert!(
+            cam_pos.get_y() >= cam_ground + 0.8,
+            "chase camera must never clip below mountain terrain (cam_y={:.2}, ground_y={:.2})",
+            cam_pos.get_y(),
+            cam_ground
+        );
+    }
+    assert!(
+        peak_car_y >= 15.0 && saw_positive_pitch,
+        "car must drive through open west pass and climb mountain slopes (peak_y={peak_car_y:.2}, pitch_ok={saw_positive_pitch})"
+    );
+    let mut cloud_min_y: f32 = f32::INFINITY;
+    let mut crag_count: usize = 0;
+    let mut boulder_count: usize = 0;
+    let mut palm_foliage_count: usize = 0;
+    for obj in world.get_objects().iter() {
+        let name: &str = obj.get_name().as_str();
+        if name.starts_with("eco_cloud_") {
+            cloud_min_y = cloud_min_y.min(obj.get_transform().get_position().get_y());
+        } else if name.starts_with("eco_coastal_hill_") {
+            crag_count += 1;
+            assert_eq!(
+                obj.get_material().get_surface_detail(),
+                SurfaceDetailMode::None,
+                "mountain granite crags must not use OrganicFoliage wind sway"
+            );
+        } else if name.starts_with("eco_river_boulder_") {
+            boulder_count += 1;
+            assert_eq!(
+                obj.get_material().get_surface_detail(),
+                SurfaceDetailMode::None,
+                "river boulders must not use StoneCobble brick grid detail"
+            );
+        } else if name.starts_with("palm_") {
+            assert_eq!(
+                obj.get_material().get_surface_detail(),
+                SurfaceDetailMode::OrganicFoliage,
+                "coastal palms must enable OrganicFoliage frond sway"
+            );
+            palm_foliage_count += 1;
+        }
+    }
+    assert!(
+        cloud_min_y >= 145.0,
+        "clouds must sit at realistic altitude >=145m, got {cloud_min_y:.1}"
+    );
+    assert!(
+        crag_count >= 8 && boulder_count >= 8 && palm_foliage_count >= 6,
+        "expected >=8 crags, >=8 boulders, >=6 palms, got crags={crag_count}, boulders={boulder_count}, palms={palm_foliage_count}"
+    );
+    assert!(
+        MSL_GPU_SCENE_SHADER
+            .contains("is_leaf = (v.color_submat.w < 0.5) || (v.color_submat.w > 2.5)")
+    );
+    assert!(
+        MSL_GPU_SCENE_SHADER.contains("in.detail_mode > 6.5 && in.detail_mode < 7.5 && !is_front")
+    );
+    let glsl_src: &str = include_str!("../../src/platform/backend/const.rs");
+    assert!(glsl_src.contains("v_detail_mode > 6.5 && v_detail_mode < 7.5 && !gl_FrontFacing"));
+    let hlsl_src: &str = include_str!("../../src/platform/windows/const.rs");
+    assert!(hlsl_src.contains("detail_mode > 6.5 && detail_mode < 7.5 && !is_front"));
 }

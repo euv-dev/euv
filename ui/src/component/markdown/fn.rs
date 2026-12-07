@@ -661,7 +661,7 @@ pub(crate) fn mount_code_split_body_in_tree(
         .set_flex_shrink(1.0)
         .set_min_width(Length::Px(0.0))
         .set_align_items(AlignItems::Start)
-        .set_padding(Edges::new(CODE_BODY_PAD_Y, 0.0, CODE_BODY_PAD_Y, 0.0));
+        .set_padding(Edges::new(CODE_BODY_PAD_Y, 0.0, CODE_BODY_PAD_Y + 4.0, 0.0));
     if fill_height {
         code_h_st
             .get_mut_layout()

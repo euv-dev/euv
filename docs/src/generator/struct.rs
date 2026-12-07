@@ -51,6 +51,9 @@ pub(crate) struct PageRenderContext<'a> {
     /// Pre-sorted and pre-escaped sidebar navigation entries shared across all pages.
     #[get(pub(crate), type(copy))]
     pub(crate) sidebar_entries: &'a [SidebarNavEntry<'a>],
+    /// Precomputed recursive directory catalog tree shared across all pages.
+    #[get(pub(crate), type(copy))]
+    pub(crate) catalog_tree: &'a [DocCatalogNode],
     /// Pre-escaped site title string.
     #[get(pub(crate), type(copy))]
     pub(crate) site_title_escaped: &'a str,

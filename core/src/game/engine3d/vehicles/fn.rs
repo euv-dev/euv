@@ -631,13 +631,147 @@ fn append_lamborghini_lights_v12_and_rear(builder: &mut VehicleMeshBuilder) {
     }
 }
 
-/// Populates a `VehicleMeshBuilder` with the sculpted Lamborghini chassis bodywork, canopy, V12 bay, lights, aero, exhausts, mirrors, and curved fender arches, optionally baking static wheels or stationary brake calipers.
+/// Appends a sleek open-windshield cockpit interior (sculpted dashboard cowl, digital gauge cluster visor, flat-bottom sport steering wheel, and upper windshield header bar) framed strictly outside the driver's forward road sightline.
+///
+/// # Arguments
+///
+/// - `&mut VehicleMeshBuilder` - Destination mesh builder.
+/// - `(f32, f32, f32)` - Dashboard `(half_width, top_y, center_z)` in vehicle local meters.
+/// - `(f32, f32, f32)` - Steering wheel center `(x, y, z)` in vehicle local meters.
+/// - `(f32, f32, f32)` - Upper windshield header bar `(half_width, y, z)` cleanly above eye line.
+/// - `(u16, u16, u16)` - `(trim_slot, accent_metal_slot, gauge_glow_slot)` material indices.
+fn append_hero_cockpit_interior(
+    builder: &mut VehicleMeshBuilder,
+    dash: (f32, f32, f32),
+    wheel_center: (f32, f32, f32),
+    header: (f32, f32, f32),
+    slots: (u16, u16, u16),
+) {
+    let (dash_hw, dash_y, dash_z): (f32, f32, f32) = dash;
+    let (wheel_x, wheel_y, wheel_z): (f32, f32, f32) = wheel_center;
+    let (header_hw, header_y, header_z): (f32, f32, f32) = header;
+    let (trim_slot, metal_slot, glow_slot): (u16, u16, u16) = slots;
+    let dash_spine: [Vec3; 3] = [
+        Vec3::new(-dash_hw, dash_y - 0.04, dash_z + 0.04),
+        Vec3::new(0.0, dash_y - 0.02, dash_z - 0.04),
+        Vec3::new(dash_hw, dash_y - 0.04, dash_z + 0.04),
+    ];
+    builder.push_curved_tube(
+        &dash_spine,
+        &[(0.11, 0.065), (0.13, 0.070), (0.11, 0.065)],
+        Vec3::new(0.0, 1.0, 0.0),
+        8,
+        trim_slot,
+        true,
+    );
+    let binnacle_spine: [Vec3; 3] = [
+        Vec3::new(wheel_x - 0.17, dash_y + 0.025, dash_z + 0.05),
+        Vec3::new(wheel_x, dash_y + 0.045, dash_z + 0.03),
+        Vec3::new(wheel_x + 0.17, dash_y + 0.025, dash_z + 0.05),
+    ];
+    builder.push_curved_tube(
+        &binnacle_spine,
+        &[(0.055, 0.022), (0.065, 0.026), (0.055, 0.022)],
+        Vec3::new(0.0, 1.0, 0.0),
+        6,
+        trim_slot,
+        true,
+    );
+    let gauge_bar: [Vec3; 2] = [
+        Vec3::new(wheel_x - 0.125, dash_y + 0.015, dash_z + 0.075),
+        Vec3::new(wheel_x + 0.125, dash_y + 0.015, dash_z + 0.075),
+    ];
+    builder.push_curved_tube(
+        &gauge_bar,
+        &[(0.012, 0.020), (0.012, 0.020)],
+        Vec3::new(0.0, 1.0, 0.0),
+        4,
+        glow_slot,
+        true,
+    );
+    let header_bar: [Vec3; 3] = [
+        Vec3::new(-header_hw, header_y - 0.012, header_z),
+        Vec3::new(0.0, header_y + 0.014, header_z - 0.03),
+        Vec3::new(header_hw, header_y - 0.012, header_z),
+    ];
+    builder.push_curved_tube(
+        &header_bar,
+        &[(0.022, 0.022), (0.024, 0.022), (0.022, 0.022)],
+        Vec3::new(0.0, 1.0, 0.0),
+        6,
+        trim_slot,
+        true,
+    );
+    let rim_segs: usize = 12;
+    let rim_r: f32 = 0.145;
+    let tilt_rad: f32 = 0.28;
+    let (sin_t, cos_t): (f32, f32) = tilt_rad.sin_cos();
+    let mut rim_pts: Vec<Vec3> = Vec::with_capacity(rim_segs + 1);
+    let mut rim_radii: Vec<(f32, f32)> = Vec::with_capacity(rim_segs + 1);
+    for seg in 0..=rim_segs {
+        let ang: f32 = (seg as f32) * (2.0 * PI) / (rim_segs as f32);
+        let (sa, ca): (f32, f32) = ang.sin_cos();
+        let local_x: f32 = ca * rim_r;
+        let raw_y: f32 = sa * rim_r;
+        let flat_y: f32 = raw_y.max(-rim_r * 0.80);
+        let py: f32 = wheel_y + flat_y * cos_t;
+        let pz: f32 = wheel_z - flat_y * sin_t;
+        rim_pts.push(Vec3::new(wheel_x + local_x, py, pz));
+        rim_radii.push((0.016, 0.016));
+    }
+    builder.push_curved_tube(
+        &rim_pts,
+        &rim_radii,
+        Vec3::new(0.0, 0.0, 1.0),
+        6,
+        trim_slot,
+        false,
+    );
+    let hub_pt: Vec3 = Vec3::new(wheel_x, wheel_y, wheel_z);
+    for spoke_end in [
+        Vec3::new(wheel_x - rim_r * 0.92, wheel_y, wheel_z),
+        Vec3::new(wheel_x + rim_r * 0.92, wheel_y, wheel_z),
+        Vec3::new(
+            wheel_x,
+            wheel_y - rim_r * 0.78 * cos_t,
+            wheel_z + rim_r * 0.78 * sin_t,
+        ),
+    ] {
+        builder.push_curved_tube(
+            &[hub_pt, spoke_end],
+            &[(0.022, 0.014), (0.014, 0.012)],
+            Vec3::new(0.0, 0.0, 1.0),
+            5,
+            metal_slot,
+            true,
+        );
+    }
+    let column_pts: [Vec3; 2] = [
+        Vec3::new(wheel_x, wheel_y - 0.01, wheel_z + 0.01),
+        Vec3::new(wheel_x, dash_y - 0.04, dash_z - 0.02),
+    ];
+    builder.push_curved_tube(
+        &column_pts,
+        &[(0.036, 0.036), (0.044, 0.044)],
+        Vec3::new(0.0, 1.0, 0.0),
+        6,
+        trim_slot,
+        true,
+    );
+}
+
+/// Populates a `VehicleMeshBuilder` with the sculpted Lamborghini chassis bodywork, canopy (or open-windshield cockpit interior), V12 bay, lights, aero, exhausts, mirrors, and curved fender arches.
 ///
 /// # Arguments
 ///
 /// - `&mut VehicleMeshBuilder` - Destination mesh builder.
 /// - `bool` - When `true`, bakes all four static wheels into the mesh; when `false`, leaves carved wheel arches open with stationary brake calipers for dynamic rotating/steering wheel objects.
-fn populate_lamborghini_chassis(builder: &mut VehicleMeshBuilder, include_wheels: bool) {
+/// - `bool` - When `true`, builds the closed exterior glass canopy; when `false`, builds an open-windshield cockpit interior for first-person driver camera views.
+fn populate_lamborghini_chassis(
+    builder: &mut VehicleMeshBuilder,
+    include_wheels: bool,
+    include_canopy: bool,
+) {
     let front_wheel: WheelArchSpec =
         WheelArchSpec::new(0.87, -1.39, 0.35, 0.25, 0.30, 0.055, 0.046);
     let rear_wheel: WheelArchSpec = WheelArchSpec::new(0.88, 1.39, 0.35, 0.25, 0.36, 0.075, 0.050);
@@ -742,7 +876,21 @@ fn populate_lamborghini_chassis(builder: &mut VehicleMeshBuilder, include_wheels
             (VEHICLE_SLOT_GLASS, VEHICLE_SLOT_BODY),
         ),
     ];
-    builder.push_curved_canopy(&canopy_controls, 4, VEHICLE_SLOT_UNDERBODY);
+    if include_canopy {
+        builder.push_curved_canopy(&canopy_controls, 4, VEHICLE_SLOT_UNDERBODY);
+    } else {
+        append_hero_cockpit_interior(
+            builder,
+            (0.72, 0.78, -0.68),
+            (-0.34, 0.74, -0.44),
+            (0.55, 1.24, -0.26),
+            (
+                VEHICLE_SLOT_TRIM,
+                LAMBO_SLOT_TITANIUM,
+                VEHICLE_SLOT_HEADLIGHT,
+            ),
+        );
+    }
     append_lamborghini_aero_and_intakes(builder);
     append_lamborghini_lights_v12_and_rear(builder);
     builder.push_aerodynamic_mirrors((0.86, 0.80, -0.44), (VEHICLE_SLOT_BODY, VEHICLE_SLOT_TRIM));
@@ -842,7 +990,7 @@ fn populate_lamborghini_chassis(builder: &mut VehicleMeshBuilder, include_wheels
 #[must_use]
 pub fn build_lamborghini_supercar(name: &str, material: PbrMaterial) -> Mesh3D {
     let mut builder: VehicleMeshBuilder = VehicleMeshBuilder::with_capacity(2800, 4200);
-    populate_lamborghini_chassis(&mut builder, true);
+    populate_lamborghini_chassis(&mut builder, true, true);
     builder.finish(name, material, lamborghini_sub_materials())
 }
 
@@ -859,7 +1007,24 @@ pub fn build_lamborghini_supercar(name: &str, material: PbrMaterial) -> Mesh3D {
 #[must_use]
 pub fn build_lamborghini_chassis_mesh(name: &str, material: PbrMaterial) -> Mesh3D {
     let mut builder: VehicleMeshBuilder = VehicleMeshBuilder::with_capacity(2000, 2900);
-    populate_lamborghini_chassis(&mut builder, false);
+    populate_lamborghini_chassis(&mut builder, false, true);
+    builder.finish(name, material, lamborghini_sub_materials())
+}
+
+/// Builds the open-windshield first-person cockpit variant of the Lamborghini chassis featuring an unobstructed forward sightline over the sculpted hood, A-pillars, side mirrors, dashboard cowl, glowing digital gauge cluster, and flat-bottom steering wheel.
+///
+/// # Arguments
+///
+/// - `&str` - Human-readable cockpit mesh name.
+/// - `PbrMaterial` - Primary metallic clearcoat paint PBR material (`slot 0`).
+///
+/// # Returns
+///
+/// - `Mesh3D` - Smooth-shaded open-windshield Lamborghini cockpit mesh.
+#[must_use]
+pub(crate) fn build_lamborghini_cockpit_mesh(name: &str, material: PbrMaterial) -> Mesh3D {
+    let mut builder: VehicleMeshBuilder = VehicleMeshBuilder::with_capacity(2000, 2900);
+    populate_lamborghini_chassis(&mut builder, false, false);
     builder.finish(name, material, lamborghini_sub_materials())
 }
 
@@ -1194,13 +1359,18 @@ fn append_mustang_s650_rear_and_exhaust(builder: &mut VehicleMeshBuilder) {
     }
 }
 
-/// Populates a `VehicleMeshBuilder` with the sculpted 2025/2026 Ford Mustang S650 chassis bodywork, fastback canopy, front grille/hood vent, concave rear decklid/tri-bar lights, quad exhausts, spoiler, mirrors, and curved fender arches, optionally baking static wheels or stationary red Brembo brake calipers.
+/// Populates a `VehicleMeshBuilder` with the sculpted 2025/2026 Ford Mustang S650 chassis bodywork, fastback canopy (or open-windshield cockpit interior), front grille/hood vent, concave rear decklid/tri-bar lights, quad exhausts, spoiler, mirrors, and curved fender arches.
 ///
 /// # Arguments
 ///
 /// - `&mut VehicleMeshBuilder` - Destination mesh builder.
 /// - `bool` - When `true`, bakes all four static wheels into the mesh; when `false`, leaves carved wheel arches open with stationary red Brembo calipers for dynamic rotating/steering wheel objects.
-fn populate_mustang_s650_chassis(builder: &mut VehicleMeshBuilder, include_wheels: bool) {
+/// - `bool` - When `true`, builds the closed exterior fastback canopy; when `false`, builds an open-windshield cockpit interior for first-person driver camera views.
+fn populate_mustang_s650_chassis(
+    builder: &mut VehicleMeshBuilder,
+    include_wheels: bool,
+    include_canopy: bool,
+) {
     let front_wheel: WheelArchSpec =
         WheelArchSpec::new(0.82, -1.36, 0.355, 0.25, 0.28, 0.046, 0.046);
     let rear_wheel: WheelArchSpec =
@@ -1310,7 +1480,21 @@ fn populate_mustang_s650_chassis(builder: &mut VehicleMeshBuilder, include_wheel
             (VEHICLE_SLOT_GLASS, VEHICLE_SLOT_BODY),
         ),
     ];
-    builder.push_curved_canopy(&canopy_controls, 4, VEHICLE_SLOT_UNDERBODY);
+    if include_canopy {
+        builder.push_curved_canopy(&canopy_controls, 4, VEHICLE_SLOT_UNDERBODY);
+    } else {
+        append_hero_cockpit_interior(
+            builder,
+            (0.74, 0.96, -0.48),
+            (-0.34, 0.92, -0.24),
+            (0.58, 1.44, -0.02),
+            (
+                MUSTANG_SLOT_GLOSS_BLACK,
+                MUSTANG_SLOT_DARK_CHROME,
+                VEHICLE_SLOT_HEADLIGHT,
+            ),
+        );
+    }
     append_mustang_s650_front_and_hood(builder);
     append_mustang_s650_rear_and_exhaust(builder);
     builder.push_aerodynamic_mirrors((0.84, 0.94, -0.32), (VEHICLE_SLOT_BODY, VEHICLE_SLOT_TRIM));
@@ -1410,7 +1594,7 @@ fn populate_mustang_s650_chassis(builder: &mut VehicleMeshBuilder, include_wheel
 #[must_use]
 pub fn build_mustang_s650_supercar(name: &str, material: PbrMaterial) -> Mesh3D {
     let mut builder: VehicleMeshBuilder = VehicleMeshBuilder::with_capacity(2800, 4200);
-    populate_mustang_s650_chassis(&mut builder, true);
+    populate_mustang_s650_chassis(&mut builder, true, true);
     builder.finish(name, material, mustang_s650_sub_materials())
 }
 
@@ -1427,7 +1611,24 @@ pub fn build_mustang_s650_supercar(name: &str, material: PbrMaterial) -> Mesh3D 
 #[must_use]
 pub fn build_mustang_s650_chassis_mesh(name: &str, material: PbrMaterial) -> Mesh3D {
     let mut builder: VehicleMeshBuilder = VehicleMeshBuilder::with_capacity(2000, 2900);
-    populate_mustang_s650_chassis(&mut builder, false);
+    populate_mustang_s650_chassis(&mut builder, false, true);
+    builder.finish(name, material, mustang_s650_sub_materials())
+}
+
+/// Builds the open-windshield first-person cockpit variant of the 2025/2026 Ford Mustang S650 featuring an unobstructed forward sightline over the power-bulge hood, A-pillars, mirrors, dashboard cowl, digital gauge cluster, and flat-bottom steering wheel.
+///
+/// # Arguments
+///
+/// - `&str` - Human-readable cockpit mesh name.
+/// - `PbrMaterial` - Primary metallic muscle-car paint PBR material (`slot 0`).
+///
+/// # Returns
+///
+/// - `Mesh3D` - Smooth-shaded open-windshield Mustang S650 cockpit mesh.
+#[must_use]
+pub(crate) fn build_mustang_s650_cockpit_mesh(name: &str, material: PbrMaterial) -> Mesh3D {
+    let mut builder: VehicleMeshBuilder = VehicleMeshBuilder::with_capacity(2000, 2900);
+    populate_mustang_s650_chassis(&mut builder, false, false);
     builder.finish(name, material, mustang_s650_sub_materials())
 }
 

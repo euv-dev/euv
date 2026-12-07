@@ -3057,7 +3057,8 @@ impl PaintPass {
             !tree.get_scrollbars_suppressed() && Self::viewport_shows_desktop_scrollbars(box_size);
         let wants_scrollbar: bool = show_scrollbar
             && layout.get_overflow() == Overflow::Scroll
-            && bounds.get_height() > 24.0;
+            && (bounds.get_height() > 24.0
+                || (bounds.get_height() >= 16.0 && bounds.get_width() > 24.0));
         let emit_clip: bool = clipped && (child_count > 0 || wants_scrollbar);
         let has_canvas_clip: bool =
             matches!(node.get_kind(), NodeKind::Canvas(_)) && node.canvas_callback().is_some();
@@ -3593,8 +3594,9 @@ impl PaintPass {
             let total_w: f32 = computed_box.get_content_size().get_width();
             let max_scroll_y: f32 = (total_h - view_h).max(0.0);
             let max_scroll_x: f32 = (total_w - view_w).max(0.0);
-            let has_v_bar: bool = max_scroll_y > 1.0;
-            let has_h_bar: bool = max_scroll_x > 1.0 && bounds.get_width() > 24.0;
+            let has_v_bar: bool = max_scroll_y > 1.0 && bounds.get_height() > 24.0;
+            let has_h_bar: bool =
+                max_scroll_x > 1.0 && bounds.get_width() > 24.0 && bounds.get_height() >= 16.0;
             let corner_inset: f32 = if has_v_bar && has_h_bar { 6.0 } else { 0.0 };
             if has_v_bar {
                 let track_margin: f32 = 3.0;
@@ -3632,22 +3634,52 @@ impl PaintPass {
                 });
             }
             if has_h_bar {
-                let track_margin: f32 = 3.0;
-                let edge_inset: f32 = 1.0;
-                let thumb_h: f32 = if hovered || pressed { 4.5 } else { 3.0 };
+                let h_only: bool = !has_v_bar;
+                let track_margin: f32 = if h_only { 4.0 } else { 3.0 };
+                let edge_inset: f32 = if h_only { 2.0 } else { 1.0 };
+                let thumb_h: f32 = if h_only {
+                    if hovered || pressed { 6.5 } else { 5.0 }
+                } else if hovered || pressed {
+                    4.5
+                } else {
+                    3.0
+                };
                 let track_y: f32 = (inner_y + inner_h - thumb_h - edge_inset).max(inner_y);
                 let track_x: f32 = inner_x + track_margin;
                 let track_w: f32 = (inner_w - track_margin * 2.0 - corner_inset).max(16.0);
                 let ratio: f32 = (view_w / total_w.max(view_w)).clamp(0.0, 1.0);
-                let min_thumb_w: f32 = 20.0_f32.min(track_w);
+                let min_thumb_w: f32 = 24.0_f32.min(track_w);
                 let thumb_w: f32 = (track_w * ratio).clamp(min_thumb_w, track_w);
                 let scroll_frac: f32 = (scroll_x / max_scroll_x).clamp(0.0, 1.0);
                 let thumb_x: f32 = track_x + (track_w - thumb_w) * scroll_frac;
+                let track_x_snapped: f32 = (track_x * scale).round() * inv_scale;
+                let track_w_snapped: f32 = (track_w * scale).round().max(1.0) * inv_scale;
                 let thumb_x_snapped: f32 = (thumb_x * scale).round() * inv_scale;
                 let thumb_y_snapped: f32 = (track_y * scale).round() * inv_scale;
                 let thumb_w_snapped: f32 = (thumb_w * scale).round().max(1.0) * inv_scale;
                 let thumb_h_snapped: f32 = (thumb_h * scale).round().max(1.0) * inv_scale;
-                let thumb_alpha: u8 = if pressed {
+                if h_only {
+                    display_list.push(DrawCommand::FillRoundedRect {
+                        rect: Rect::new(
+                            track_x_snapped,
+                            thumb_y_snapped,
+                            track_w_snapped,
+                            thumb_h_snapped,
+                        ),
+                        color: Color::rgba(113, 113, 122, 34).multiply_alpha(opacity),
+                        radius: CornerRadius::all(thumb_h * 0.5),
+                        border: Border::default(),
+                    });
+                }
+                let thumb_alpha: u8 = if h_only {
+                    if pressed {
+                        216
+                    } else if hovered {
+                        180
+                    } else {
+                        132
+                    }
+                } else if pressed {
                     188
                 } else if hovered {
                     148

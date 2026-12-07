@@ -14,14 +14,14 @@ pub const CITY_LOOP_ROAD_HALF_WIDTH: f32 = 10.2;
 pub const CITY_LOOP_SIDEWALK_HALF_WIDTH: f32 = 13.8;
 /// Total continuous centerline circumference in meters of the closed-loop circuit (`4 * 140 + 2 * PI * 64`).
 pub const CITY_LOOP_TOTAL_LENGTH: f32 = 560.0 + 2.0 * PI * 64.0;
-/// Westernmost X extent in meters of the extended closed-loop city ground plane.
-pub const CITY_GROUND_X_MIN: f32 = -160.0;
+/// Westernmost X extent in meters of the extended closed-loop city ground plane and Western Sierra mountain range.
+pub const CITY_GROUND_X_MIN: f32 = -380.0;
 /// Easternmost X extent in meters of the extended closed-loop city and coastal bay ground plane.
 pub const CITY_GROUND_X_MAX: f32 = 420.0;
-/// Northernmost Z extent in meters of the extended closed-loop city ground plane.
-pub const CITY_GROUND_Z_MIN: f32 = -320.0;
-/// Southernmost Z extent in meters of the extended closed-loop city ground plane.
-pub const CITY_GROUND_Z_MAX: f32 = 320.0;
+/// Northernmost Z extent in meters of the extended closed-loop city ground plane and northern coastal mountains.
+pub const CITY_GROUND_Z_MIN: f32 = -460.0;
+/// Southernmost Z extent in meters of the extended closed-loop city ground plane and southern coastal mountains.
+pub const CITY_GROUND_Z_MAX: f32 = 460.0;
 /// Eastern shoreline X threshold beyond which the open sunlit coastal ocean bay begins.
 pub const CITY_EAST_OCEAN_MIN_X: f32 = 144.0;
 /// Local-space central high-mounted twin exhaust tip coordinates `[x, y, z]` for Lamborghini supercars.
@@ -223,7 +223,7 @@ pub(crate) const CITY_ISLAND_Z_MAX: f32 = 82.0;
 /// Vertical world elevation in meters of the surrounding liquid ocean water surface below the island deck.
 pub(crate) const CITY_OCEAN_SURFACE_Y: f32 = -0.34;
 /// Horizontal span in meters of the surrounding liquid ocean surface extending to the horizon on all sides.
-pub(crate) const CITY_OCEAN_SPAN_M: f32 = 1_400.0;
+pub(crate) const CITY_OCEAN_SPAN_M: f32 = 1_800.0;
 /// Live-Link JSON delta discriminator for node transform updates.
 pub(crate) const LIVE_DELTA_KIND_TRANSFORM: &str = "node_transform";
 /// Live-Link JSON delta discriminator for Principled BSDF material updates.

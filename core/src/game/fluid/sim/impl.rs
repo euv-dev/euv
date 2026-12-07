@@ -213,7 +213,30 @@ impl InterpolatableState for FluidSimSnapshot {
             out.copy_from_snapshot(next);
             return;
         }
-        out.copy_from_snapshot(next);
+        let b_next: usize = next.get_buoyant_body_count().min(FLUID_MAX_BUOYANT_BODIES);
+        let bub_next: usize = next.get_bubble_count().min(FLUID_MAX_BUBBLES);
+        out.set_kernel_radius_m(next.get_kernel_radius_m());
+        out.set_particle_count(n_next);
+        out.set_buoyant_body_count(b_next);
+        out.set_bubble_count(bub_next);
+        if out.get_pos_x().len() < FLUID_MAX_PARTICLES {
+            out.get_mut_pos_x().resize(FLUID_MAX_PARTICLES, 0.0);
+            out.get_mut_pos_y().resize(FLUID_MAX_PARTICLES, 0.0);
+            out.get_mut_vel_x().resize(FLUID_MAX_PARTICLES, 0.0);
+            out.get_mut_vel_y().resize(FLUID_MAX_PARTICLES, 0.0);
+            out.get_mut_density_ratio().resize(FLUID_MAX_PARTICLES, 1.0);
+        }
+        if out.get_buoyant_bodies().len() < FLUID_MAX_BUOYANT_BODIES {
+            out.get_mut_buoyant_bodies()
+                .resize(FLUID_MAX_BUOYANT_BODIES, BuoyantBody::default());
+        }
+        if out.get_bubbles().len() < FLUID_MAX_BUBBLES {
+            out.get_mut_bubbles()
+                .resize(FLUID_MAX_BUBBLES, FluidBubble::default());
+        }
+        out.get_mut_buoyant_bodies()[..b_next]
+            .copy_from_slice(&next.get_buoyant_bodies()[..b_next]);
+        out.get_mut_bubbles()[..bub_next].copy_from_slice(&next.get_bubbles()[..bub_next]);
         out.set_vessel_width_m(
             self.get_vessel_width_m() * omt + next.get_vessel_width_m() * blend_factor,
         );
@@ -2097,7 +2120,7 @@ impl LiquidFluidSolver {
             let sub_err: f32 = (body.get_submerged_fraction() - target_sub).abs();
             if body.get_vx().abs() + body.get_vy().abs() >= 0.012
                 || body.get_omega().abs() >= 0.03
-                || sub_err > 0.14
+                || sub_err > 0.28
             {
                 bodies_settled = false;
                 break;

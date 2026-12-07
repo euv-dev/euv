@@ -39,6 +39,7 @@ impl NativeGpuDriver {
             engine3d_pipeline_handle: probed.engine3d_pipeline_handle,
             ocean_pipeline_handle: probed.ocean_pipeline_handle,
             scene_ocean_pipeline_handle: probed.scene_ocean_pipeline_handle,
+            scene_ocean_sky_pipeline_handle: probed.scene_ocean_sky_pipeline_handle,
             scene_boat_pipeline_handle: probed.scene_boat_pipeline_handle,
             scene_3d_sky_pipeline_handle: probed.scene_3d_sky_pipeline_handle,
             scene_3d_mesh_pipeline_handle: probed.scene_3d_mesh_pipeline_handle,
@@ -46,6 +47,13 @@ impl NativeGpuDriver {
             scene_depth_stencil_handle: probed.scene_depth_stencil_handle,
             scene_color_texture_handle: 0,
             scene_depth_texture_handle: 0,
+            scene_color_texture_handles: [0; GPU_DRIVER_RING_SLOTS],
+            scene_depth_texture_handles: [0; GPU_DRIVER_RING_SLOTS],
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            scene_texture_dims_slots: [(0, 0); GPU_DRIVER_RING_SLOTS],
+            scene_ocean_sky_texture_handle: 0,
+            scene_ocean_sky_last_time: -1.0e9,
+            scene_ocean_sky_last_sun: [0.0, 0.0, 0.0],
             scene_wake_texture_handle: 0,
             scene_wake_texture_handles: [0; GPU_DRIVER_RING_SLOTS],
             scene_texture_dims: (0, 0),
@@ -207,6 +215,52 @@ impl NativeGpuDriver {
         *pending_gpu_scene_pass = pass;
     }
 
+    /// Submits compiled GPU batches with an optional borrowed `DirectGpuScenePass`, avoiding per-frame scene-pass clones on the macOS direct presentation path.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable GPU driver.
+    /// - `u32` - Physical surface width in pixels.
+    /// - `u32` - Physical surface height in pixels.
+    /// - `Color` - Surface clear color.
+    /// - `&[GpuBatch]` - Compiled instanced draw batches.
+    /// - `Option<&DirectGpuScenePass>` - Optional borrowed offscreen Ocean or 3D scene pass executed before UI compositing.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<usize, PlatformError>` - Number of submitted GPU draw calls.
+    pub fn submit_batches_with_scene_pass(
+        &mut self,
+        width: u32,
+        height: u32,
+        clear_color: Color,
+        batches: &[GpuBatch],
+        scene_pass: Option<&DirectGpuScenePass>,
+    ) -> Result<usize, PlatformError> {
+        let uploaded: usize =
+            submit_native_gpu_ring_frame(self, width, height, clear_color, batches, scene_pass);
+        let frame_bytes: usize = uploaded.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
+        let Self {
+            submitted_frames,
+            uploaded_instances,
+            uploaded_bytes,
+            last_upload_bytes,
+            last_submitted_batches,
+            last_presented_time_ns,
+            last_gpu_exec_ns,
+            fallback,
+            ..
+        } = self;
+        *submitted_frames = submitted_frames.wrapping_add(1);
+        *uploaded_instances = uploaded_instances.wrapping_add(uploaded as u64);
+        *uploaded_bytes = uploaded_bytes.wrapping_add(frame_bytes as u64);
+        *last_upload_bytes = frame_bytes;
+        *last_submitted_batches = batches.len();
+        *last_presented_time_ns = native_gpu_last_presented_ns();
+        *last_gpu_exec_ns = native_gpu_last_exec_ns();
+        fallback.submit_batches(width, height, clear_color, batches)
+    }
+
     /// Uploads a dirty R8 or RGBA8 sub-rectangle to the resident glyph atlas or image texture on GPU.
     ///
     /// # Arguments
@@ -338,28 +392,7 @@ impl GpuDriver for NativeGpuDriver {
         clear_color: Color,
         batches: &[GpuBatch],
     ) -> Result<usize, PlatformError> {
-        let uploaded: usize =
-            submit_native_gpu_ring_frame(self, width, height, clear_color, batches);
-        let frame_bytes: usize = uploaded.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
-        let Self {
-            submitted_frames,
-            uploaded_instances,
-            uploaded_bytes,
-            last_upload_bytes,
-            last_submitted_batches,
-            last_presented_time_ns,
-            last_gpu_exec_ns,
-            fallback,
-            ..
-        } = self;
-        *submitted_frames = submitted_frames.wrapping_add(1);
-        *uploaded_instances = uploaded_instances.wrapping_add(uploaded as u64);
-        *uploaded_bytes = uploaded_bytes.wrapping_add(frame_bytes as u64);
-        *last_upload_bytes = frame_bytes;
-        *last_submitted_batches = batches.len();
-        *last_presented_time_ns = native_gpu_last_presented_ns();
-        *last_gpu_exec_ns = native_gpu_last_exec_ns();
-        fallback.submit_batches(width, height, clear_color, batches)
+        self.submit_batches_with_scene_pass(width, height, clear_color, batches, None)
     }
 }
 
@@ -377,6 +410,7 @@ impl Drop for NativeGpuDriver {
             engine3d_pipeline_handle,
             ocean_pipeline_handle,
             scene_ocean_pipeline_handle,
+            scene_ocean_sky_pipeline_handle,
             scene_boat_pipeline_handle,
             scene_3d_sky_pipeline_handle,
             scene_3d_mesh_pipeline_handle,
@@ -384,6 +418,9 @@ impl Drop for NativeGpuDriver {
             scene_depth_stencil_handle,
             scene_color_texture_handle,
             scene_depth_texture_handle,
+            scene_color_texture_handles,
+            scene_depth_texture_handles,
+            scene_ocean_sky_texture_handle,
             scene_wake_texture_handle,
             scene_wake_texture_handles,
             scene_3d_vertex_buffer_handle,
@@ -455,21 +492,28 @@ impl Drop for NativeGpuDriver {
             scene_boat_capacities[slot_idx] = 0;
             release_native_gpu_object(scene_wake_texture_handles[slot_idx]);
             scene_wake_texture_handles[slot_idx] = 0;
+            release_native_gpu_object(scene_color_texture_handles[slot_idx]);
+            scene_color_texture_handles[slot_idx] = 0;
+            release_native_gpu_object(scene_depth_texture_handles[slot_idx]);
+            scene_depth_texture_handles[slot_idx] = 0;
         }
         *scene_3d_instance_buffer_handle = 0;
         *scene_boat_buffer_handle = 0;
         *scene_wake_texture_handle = 0;
+        *scene_color_texture_handle = 0;
+        *scene_depth_texture_handle = 0;
+        release_native_gpu_object(*scene_ocean_sky_texture_handle);
+        *scene_ocean_sky_texture_handle = 0;
         release_native_gpu_object(*blur_scene_texture_handle);
         release_native_gpu_object(*blur_half_texture_handle);
         release_native_gpu_object(*blur_full_texture_handle);
-        release_native_gpu_object(*scene_color_texture_handle);
-        release_native_gpu_object(*scene_depth_texture_handle);
         release_native_gpu_object(*scene_3d_vertex_buffer_handle);
         release_native_gpu_object(*scene_depth_stencil_handle);
         release_native_gpu_object(*scene_3d_mesh_alpha_pipeline_handle);
         release_native_gpu_object(*scene_3d_mesh_pipeline_handle);
         release_native_gpu_object(*scene_3d_sky_pipeline_handle);
         release_native_gpu_object(*scene_boat_pipeline_handle);
+        release_native_gpu_object(*scene_ocean_sky_pipeline_handle);
         release_native_gpu_object(*scene_ocean_pipeline_handle);
         release_native_gpu_object(*glyph_r8_texture_handle);
         release_native_gpu_object(*glyph_rgba8_texture_handle);

@@ -1478,13 +1478,19 @@ impl EuvRouterOutlet {
                     let (dir, adj_opt, clamped_dx): (f32, Option<String>, f32) = if raw_dx < 0.0 {
                         (
                             1.0,
-                            route_order_drag.get(cur_idx + 1).cloned(),
+                            route_order_drag
+                                .get(cur_idx + 1)
+                                .filter(|path: &&String| !path.is_empty())
+                                .cloned(),
                             raw_dx.clamp(-width_val, 0.0),
                         )
                     } else {
                         let prev_r: Option<String> =
                             cur_idx.checked_sub(1).and_then(|item_index: usize| {
-                                route_order_drag.get(item_index).cloned()
+                                route_order_drag
+                                    .get(item_index)
+                                    .filter(|path: &&String| !path.is_empty())
+                                    .cloned()
                             });
                         (-1.0, prev_r, raw_dx.clamp(0.0, width_val))
                     };

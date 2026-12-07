@@ -487,7 +487,7 @@ impl LazyWaterScene {
             || (prev.get_fill_ratio() - next.get_fill_ratio()).abs() > 0.005
             || (prev.get_kinetic_energy_mj() - next.get_kinetic_energy_mj()).abs() > 0.08;
         let tick: u8 = self.get_stats_throttle_tick().get().wrapping_add(1);
-        if state_changed || tick >= 10 {
+        if state_changed || tick >= 12 {
             self.get_stats_throttle_tick().set(0);
             let _: bool = stats_sig.set_if_changed(next);
         } else {
@@ -576,7 +576,7 @@ impl GameScene for LazyWaterScene {
         self.sync_water_stats_throttled(scene.stats());
     }
 
-    /// Renders the optical liquid frame into `ctx` and mirrors updated frame timings into `/water` signals.
+    /// Renders the optical liquid frame into `ctx`.
     ///
     /// # Arguments
     ///
@@ -586,7 +586,6 @@ impl GameScene for LazyWaterScene {
     fn render(&mut self, alpha: f32, ctx: &mut GameRenderContext<'_>) {
         let mut scene: GyroLiquidGameScene = self.ensure_scene();
         scene.render(alpha, ctx);
-        self.sync_water_stats_throttled(scene.stats());
     }
 }
 
@@ -6310,7 +6309,8 @@ impl GameScene for DemoOpenWorld3DScene {
             }
         }
         let vehicle_idx: usize = signals.get_engine3d_vehicle_idx().get_untracked();
-        if vehicle_idx != self.get_last_vehicle_idx() {
+        let vehicle_changed: bool = vehicle_idx != self.get_last_vehicle_idx();
+        if vehicle_changed {
             let target_style: HeroVehicleStyle = if vehicle_idx == 1 {
                 HeroVehicleStyle::ShelbyCobra
             } else {
@@ -6337,7 +6337,7 @@ impl GameScene for DemoOpenWorld3DScene {
             let Self { world, actions, .. } = self;
             if !is_paused {
                 world.step_simulation(dt, &effective_input, actions);
-            } else if cam_cut {
+            } else if cam_cut || vehicle_changed {
                 let idle_in: InputState = InputState::new();
                 world.step_simulation(0.0001, &idle_in, actions);
             }

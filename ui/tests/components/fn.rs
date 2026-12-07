@@ -4868,11 +4868,23 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
         },
         Point::default(),
     );
+    let page_y_from_inline_wheel: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(page_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_y()
+        },
+        0.0,
+    );
     assert!(inline_wheel_off.get_x() > 30.0);
-    assert!(inline_wheel_off.get_y() > 30.0);
+    assert!(inline_wheel_off.get_y() <= 1.0);
+    assert!(page_y_from_inline_wheel > 30.0);
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.set_scroll_offset(mermaid_scroll_id, Point::default());
+            tree.set_scroll_offset(page_id, Point::default());
         },
         (),
     );
@@ -4914,9 +4926,9 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
         PointerEvent::touch(22, mermaid_center.get_x(), mermaid_center.get_y() - 90.0),
     ));
     let _: FrameStats = app.step_frame().unwrap();
-    let inline_touch_y: f32 = app.get_scene().with_read(
+    let page_y_from_inline_touch: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_node(mermaid_scroll_id)
+            tree.get_node(page_id)
                 .unwrap()
                 .get_layout_box()
                 .get_scroll_offset()
@@ -4924,10 +4936,11 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
         },
         0.0,
     );
-    assert!(inline_touch_y > 35.0);
+    assert!(page_y_from_inline_touch > 35.0);
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.set_scroll_offset(mermaid_scroll_id, Point::default());
+            tree.set_scroll_offset(page_id, Point::default());
         },
         (),
     );
@@ -4938,11 +4951,11 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
     ));
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
-        PointerEvent::mouse(mermaid_center.get_x() - 68.0, mermaid_center.get_y() - 64.0),
+        PointerEvent::mouse(mermaid_center.get_x() - 68.0, mermaid_center.get_y() - 12.0),
     ));
     app.dispatch_window_event(WindowEvent::PointerUp(
         wid,
-        PointerEvent::mouse(mermaid_center.get_x() - 68.0, mermaid_center.get_y() - 64.0),
+        PointerEvent::mouse(mermaid_center.get_x() - 68.0, mermaid_center.get_y() - 12.0),
     ));
     let _: FrameStats = app.step_frame().unwrap();
     let inline_mouse_off: Point = app.get_scene().with_read(
@@ -4955,10 +4968,9 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
         Point::default(),
     );
     assert!(inline_mouse_off.get_x() > 25.0);
-    assert!(inline_mouse_off.get_y() > 25.0);
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
-            tree.set_scroll_offset(mermaid_scroll_id, Point::new(0.0, 9999.0));
+            tree.set_scroll_offset(mermaid_scroll_id, Point::default());
             tree.set_scroll_offset(page_id, Point::default());
         },
         (),
