@@ -1,33 +1,6 @@
 use super::*;
 
-/// Collects an acyclic DFS edge subset for cycle-safe topological layering.
-///
-/// # Arguments
-///
-/// - `usize` - Current node index.
-/// - `&[Vec<usize>]` - Directed adjacency list.
-/// - `&mut [u8]` - Visitation state (`0 = unvisited`, `1 = active`, `2 = finished`).
-/// - `&mut Vec<(usize, usize)>` - Output acyclic edge pairs.
-fn dfs_collect_dag_edges(
-    node_idx: usize,
-    adj: &[Vec<usize>],
-    state: &mut [u8],
-    dag_edges: &mut Vec<(usize, usize)>,
-) {
-    state[node_idx] = 1;
-    for &next_idx in adj[node_idx].iter() {
-        if node_idx == next_idx || state[next_idx] == 1 {
-            continue;
-        }
-        dag_edges.push((node_idx, next_idx));
-        if state[next_idx] == 0 {
-            dfs_collect_dag_edges(next_idx, adj, state, dag_edges);
-        }
-    }
-    state[node_idx] = 2;
-}
-
-/// Computes cycle-safe topological layer indices for flowchart and state diagram nodes.
+/// Computes cycle-safe topological layer indices for flowchart and state diagram nodes via Tarjan SCC + Greedy FAS and `O(V + E)` Kahn tight layering.
 ///
 /// # Arguments
 ///
@@ -43,48 +16,55 @@ fn compute_flowchart_dag_layers(
     id_map: &HashMap<&str, usize>,
 ) -> Vec<usize> {
     let item_count: usize = fc.get_nodes().len();
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); item_count];
-    let mut in_deg: Vec<usize> = vec![0; item_count];
+    let mut dir_in_deg: Vec<usize> = vec![0; item_count];
+    for edge in fc.get_edges().iter() {
+        let is_sym: bool = matches!(
+            edge.get_style(),
+            MermaidEdgeStyle::Bidir
+                | MermaidEdgeStyle::DashedBidir
+                | MermaidEdgeStyle::ThickBidir
+                | MermaidEdgeStyle::CircleBoth
+                | MermaidEdgeStyle::CrossBoth
+        );
+        if !is_sym
+            && let (Some(&u_idx), Some(&v_idx)) = (
+                id_map.get(edge.get_from().as_str()),
+                id_map.get(edge.get_to().as_str()),
+            )
+            && u_idx != v_idx
+        {
+            dir_in_deg[v_idx] += 1;
+        }
+    }
+    let mut raw_edges: Vec<(usize, usize)> = Vec::with_capacity(fc.get_edges().len());
     for edge in fc.get_edges().iter() {
         if let (Some(&u_idx), Some(&v_idx)) = (
             id_map.get(edge.get_from().as_str()),
             id_map.get(edge.get_to().as_str()),
         ) && u_idx != v_idx
         {
-            adj[u_idx].push(v_idx);
-            in_deg[v_idx] += 1;
-        }
-    }
-    let mut state: Vec<u8> = vec![0; item_count];
-    let mut dag_edges: Vec<(usize, usize)> = Vec::with_capacity(fc.get_edges().len());
-    for (idx, node) in fc.get_nodes().iter().enumerate() {
-        if node.get_shape() == MermaidNodeShape::StateStart && state[idx] == 0 {
-            dfs_collect_dag_edges(idx, &adj, &mut state, &mut dag_edges);
-        }
-    }
-    for (idx, node) in fc.get_nodes().iter().enumerate() {
-        if in_deg[idx] == 0 && node.get_shape() != MermaidNodeShape::StateEnd && state[idx] == 0 {
-            dfs_collect_dag_edges(idx, &adj, &mut state, &mut dag_edges);
-        }
-    }
-    for idx in 0..item_count {
-        if state[idx] == 0 {
-            dfs_collect_dag_edges(idx, &adj, &mut state, &mut dag_edges);
-        }
-    }
-    let mut layers: Vec<usize> = vec![0; item_count];
-    for _ in 0..item_count {
-        let mut changed: bool = false;
-        for &(u_idx, v_idx) in dag_edges.iter() {
-            if layers[v_idx] <= layers[u_idx] && layers[u_idx] + 1 < item_count {
-                layers[v_idx] = layers[u_idx] + 1;
-                changed = true;
+            let is_sym: bool = matches!(
+                edge.get_style(),
+                MermaidEdgeStyle::Bidir
+                    | MermaidEdgeStyle::DashedBidir
+                    | MermaidEdgeStyle::ThickBidir
+                    | MermaidEdgeStyle::CircleBoth
+                    | MermaidEdgeStyle::CrossBoth
+            );
+            if is_sym && dir_in_deg[u_idx] > 0 && dir_in_deg[v_idx] > 0 {
+                continue;
             }
-        }
-        if !changed {
-            break;
+            raw_edges.push((u_idx, v_idx));
         }
     }
+    let pin_zero: Vec<bool> = fc
+        .get_nodes()
+        .iter()
+        .map(|node: &MermaidFlowNode| node.get_shape() == MermaidNodeShape::StateStart)
+        .collect();
+    let dag_edges: Vec<(usize, usize)> = mermaid_break_cycles_fas(item_count, &raw_edges);
+    let mut layers: Vec<usize> =
+        mermaid_assign_tight_layers(item_count, &dag_edges, Some(&pin_zero));
     for edge in fc.get_edges().iter() {
         if let (Some(&u_idx), Some(&v_idx)) = (
             id_map.get(edge.get_from().as_str()),
@@ -188,115 +168,195 @@ fn flowchart_subgraph_depth(subgraphs: &[MermaidSubgraph], idx: usize) -> usize 
     depth
 }
 
-/// Orders nodes within each layer via barycenter passes while keeping subgraph members contiguous.
+/// Aligns flowchart nodes across adjacent layers along the cross axis to maximize straight 0-bend edges while preserving sibling spacing and subgraph isolation.
 ///
 /// # Arguments
 ///
 /// - `&MermaidFlowchart` - Parsed flowchart graph.
-/// - `&HashMap<&str, usize>` - Node identifier lookup table.
-/// - `&mut [Vec<usize>]` - Mutable layer buckets ordered in visual rank order.
-fn order_flowchart_layer_buckets(
+/// - `&[Vec<usize>]` - Ordered node buckets per visual layer.
+/// - `&[usize]` - Visual layer index per node.
+/// - `&[FlowEdgePlan]` - Planned flowchart edges.
+/// - `&[Vec<f32>]` - Minimum sibling cross-axis gaps per layer.
+/// - `bool` - `true` for horizontal (`LR`/`RL`) flow, `false` for vertical (`TD`/`BT`) flow.
+/// - `&mut [Rect]` - Node rectangles adjusted in place along the cross axis.
+fn align_flowchart_cross_axis(
     fc: &MermaidFlowchart,
-    id_map: &HashMap<&str, usize>,
-    buckets: &mut [Vec<usize>],
+    buckets: &[Vec<usize>],
+    vis_layer: &[usize],
+    edge_plans: &[FlowEdgePlan],
+    layer_sibling_gaps: &[Vec<f32>],
+    horiz: bool,
+    rects: &mut [Rect],
 ) {
-    let node_count: usize = fc.get_nodes().len();
-    let mut neighbors: Vec<Vec<usize>> = vec![Vec::new(); node_count];
-    for edge in fc.get_edges().iter() {
-        if let (Some(&u_idx), Some(&v_idx)) = (
-            id_map.get(edge.get_from().as_str()),
-            id_map.get(edge.get_to().as_str()),
-        ) && u_idx != v_idx
-        {
-            neighbors[u_idx].push(v_idx);
-            neighbors[v_idx].push(u_idx);
+    let item_count: usize = rects.len();
+    let layer_count: usize = buckets.len();
+    if item_count <= 1 || layer_count <= 1 {
+        return;
+    }
+    let mut up_nb: Vec<Vec<usize>> = vec![Vec::new(); item_count];
+    let mut down_nb: Vec<Vec<usize>> = vec![Vec::new(); item_count];
+    for plan in edge_plans.iter() {
+        let u_idx: usize = plan.get_src_idx();
+        let v_idx: usize = plan.get_dst_idx();
+        if u_idx == v_idx {
+            continue;
+        }
+        let lu: usize = vis_layer[u_idx];
+        let lv: usize = vis_layer[v_idx];
+        if lv == lu + 1 {
+            down_nb[u_idx].push(v_idx);
+            up_nb[v_idx].push(u_idx);
+        } else if lu == lv + 1 {
+            up_nb[u_idx].push(v_idx);
+            down_nb[v_idx].push(u_idx);
         }
     }
-    let mut pos_in_layer: Vec<f32> = vec![0.0; node_count];
-    for bucket in buckets.iter() {
-        for (pos, &ni) in bucket.iter().enumerate() {
-            pos_in_layer[ni] = pos as f32;
-        }
-    }
-    for _ in 0..2 {
-        for bucket in buckets.iter_mut() {
-            if bucket.len() <= 1 {
+    let saved_rects: Vec<Rect> = rects.to_vec();
+    for pass in 0..3 {
+        let top_down: bool = pass % 2 == 0;
+        let layer_seq: Vec<usize> = if top_down {
+            (1..layer_count).collect()
+        } else {
+            (0..layer_count.saturating_sub(1)).rev().collect()
+        };
+        for l_idx in layer_seq.into_iter() {
+            let items: &[usize] = &buckets[l_idx];
+            if items.is_empty() {
                 continue;
             }
-            let mut bary: Vec<(usize, Option<usize>, f32)> = Vec::with_capacity(bucket.len());
-            for (orig_pos, &ni) in bucket.iter().enumerate() {
-                let mut sum: f32 = 0.0;
-                let mut cnt: usize = 0;
-                for &nb in neighbors[ni].iter() {
-                    sum += pos_in_layer[nb];
-                    cnt += 1;
-                }
-                let score: f32 = if cnt > 0 {
-                    sum / (cnt as f32)
+            let mut dims: Vec<f32> = Vec::with_capacity(items.len());
+            let mut desired: Vec<f32> = Vec::with_capacity(items.len());
+            let mut weights: Vec<f32> = Vec::with_capacity(items.len());
+            for &ni in items.iter() {
+                let nr: Rect = rects[ni];
+                let dim: f32 = if horiz {
+                    nr.get_height()
                 } else {
-                    orig_pos as f32
+                    nr.get_width()
                 };
-                let root_sg: Option<usize> =
-                    flowchart_root_subgraph(fc.get_subgraphs(), fc.get_nodes()[ni].get_subgraph());
-                bary.push((ni, root_sg, score));
+                let cur_c: f32 = if horiz {
+                    nr.get_y() + nr.get_height() * 0.5
+                } else {
+                    nr.get_x() + nr.get_width() * 0.5
+                };
+                let nb_list: &[usize] = if top_down { &up_nb[ni] } else { &down_nb[ni] };
+                let (des_c, w_val): (f32, f32) = if !nb_list.is_empty() {
+                    let mut coords: Vec<f32> = nb_list
+                        .iter()
+                        .map(|&nb: &usize| {
+                            let r_nb: Rect = rects[nb];
+                            if horiz {
+                                r_nb.get_y() + r_nb.get_height() * 0.5
+                            } else {
+                                r_nb.get_x() + r_nb.get_width() * 0.5
+                            }
+                        })
+                        .collect();
+                    coords.sort_by(|a: &f32, b: &f32| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+                    let mid: usize = coords.len() / 2;
+                    let target: f32 = if coords.len() % 2 == 1 {
+                        coords[mid]
+                    } else {
+                        (coords[mid - 1] + coords[mid]) * 0.5
+                    };
+                    (target, 2.0 + (nb_list.len().min(3) as f32) * 0.25)
+                } else {
+                    (cur_c, 0.2)
+                };
+                dims.push(dim);
+                desired.push(des_c);
+                weights.push(w_val);
             }
-            let mut sg_avg: HashMap<usize, f32> = HashMap::new();
-            let mut sg_cnt: HashMap<usize, usize> = HashMap::new();
-            for &(_, root_sg, score) in bary.iter() {
-                if let Some(sg_id) = root_sg {
-                    let cur_sum: f32 = sg_avg.get(&sg_id).copied().unwrap_or(0.0) + score;
-                    let cur_cnt: usize = sg_cnt.get(&sg_id).copied().unwrap_or(0) + 1;
-                    let _: Option<f32> = sg_avg.insert(sg_id, cur_sum);
-                    let _: Option<usize> = sg_cnt.insert(sg_id, cur_cnt);
-                }
-            }
-            for (&sg_id, sum_val) in sg_avg.iter_mut() {
-                let cnt: usize = sg_cnt.get(&sg_id).copied().unwrap_or(1).max(1);
-                *sum_val /= cnt as f32;
-            }
-            bary.sort_by(
-                |lhs: &(usize, Option<usize>, f32), rhs: &(usize, Option<usize>, f32)| {
-                    let lhs_group: f32 = lhs
-                        .1
-                        .and_then(|sg_id: usize| sg_avg.get(&sg_id).copied())
-                        .unwrap_or(lhs.2);
-                    let rhs_group: f32 = rhs
-                        .1
-                        .and_then(|sg_id: usize| sg_avg.get(&sg_id).copied())
-                        .unwrap_or(rhs.2);
-                    lhs_group
-                        .partial_cmp(&rhs_group)
-                        .unwrap_or(Ordering::Equal)
-                        .then_with(|| lhs.1.cmp(&rhs.1))
-                        .then_with(|| lhs.2.partial_cmp(&rhs.2).unwrap_or(Ordering::Equal))
-                        .then_with(|| lhs.0.cmp(&rhs.0))
-                },
+            let new_centers: Vec<f32> = mermaid_solve_isotonic_centers(
+                &dims,
+                &layer_sibling_gaps[l_idx],
+                &desired,
+                &weights,
             );
-            bucket.clear();
-            for (pos, (ni, _, _)) in bary.into_iter().enumerate() {
-                bucket.push(ni);
-                pos_in_layer[ni] = pos as f32;
+            for (pos, &ni) in items.iter().enumerate() {
+                let nr: Rect = rects[ni];
+                let nc: f32 = new_centers[pos];
+                rects[ni] = if horiz {
+                    Rect::new(
+                        nr.get_x(),
+                        nc - nr.get_height() * 0.5,
+                        nr.get_width(),
+                        nr.get_height(),
+                    )
+                } else {
+                    Rect::new(
+                        nc - nr.get_width() * 0.5,
+                        nr.get_y(),
+                        nr.get_width(),
+                        nr.get_height(),
+                    )
+                };
             }
         }
     }
-}
-
-/// Maps a `MermaidNodeFace` to its `[0..4)` array index.
-///
-/// # Arguments
-///
-/// - `MermaidNodeFace` - Cardinal node face.
-///
-/// # Returns
-///
-/// - `usize` - Slot index in `0..4`.
-#[must_use]
-fn flow_face_ordinal(face: MermaidNodeFace) -> usize {
-    match face {
-        MermaidNodeFace::Top => 0,
-        MermaidNodeFace::Bottom => 1,
-        MermaidNodeFace::Left => 2,
-        MermaidNodeFace::Right => 3,
+    let min_cross: f32 = rects
+        .iter()
+        .map(|nr: &Rect| if horiz { nr.get_y() } else { nr.get_x() })
+        .fold(f32::INFINITY, f32::min);
+    if min_cross.is_finite() && min_cross.abs() > 1e-3 {
+        for nr in rects.iter_mut() {
+            *nr = if horiz {
+                Rect::new(
+                    nr.get_x(),
+                    nr.get_y() - min_cross,
+                    nr.get_width(),
+                    nr.get_height(),
+                )
+            } else {
+                Rect::new(
+                    nr.get_x() - min_cross,
+                    nr.get_y(),
+                    nr.get_width(),
+                    nr.get_height(),
+                )
+            };
+        }
+    }
+    if !fc.get_subgraphs().is_empty() {
+        let mut sg_conflict: bool = false;
+        for (sg_idx, _) in fc.get_subgraphs().iter().enumerate() {
+            let mut min_x: f32 = f32::INFINITY;
+            let mut min_y: f32 = f32::INFINITY;
+            let mut max_x: f32 = f32::NEG_INFINITY;
+            let mut max_y: f32 = f32::NEG_INFINITY;
+            for (ni, node) in fc.get_nodes().iter().enumerate() {
+                if flowchart_subgraph_contains(fc.get_subgraphs(), node.get_subgraph(), sg_idx) {
+                    let nr: Rect = rects[ni];
+                    min_x = min_x.min(nr.get_x());
+                    min_y = min_y.min(nr.get_y());
+                    max_x = max_x.max(nr.right());
+                    max_y = max_y.max(nr.bottom());
+                }
+            }
+            if !min_x.is_finite() {
+                continue;
+            }
+            let sg_box: Rect = Rect::new(
+                min_x - FLOW_SUBGRAPH_PAD_X,
+                min_y - FLOW_SUBGRAPH_HEADER_H - 10.0,
+                (max_x - min_x) + FLOW_SUBGRAPH_PAD_X * 2.0,
+                (max_y - min_y) + FLOW_SUBGRAPH_HEADER_H + FLOW_SUBGRAPH_PAD_BOT + 10.0,
+            );
+            for (ni, node) in fc.get_nodes().iter().enumerate() {
+                if !flowchart_subgraph_contains(fc.get_subgraphs(), node.get_subgraph(), sg_idx)
+                    && mermaid_rects_overlap(sg_box, rects[ni], 4.0)
+                {
+                    sg_conflict = true;
+                    break;
+                }
+            }
+            if sg_conflict {
+                break;
+            }
+        }
+        if sg_conflict {
+            rects.copy_from_slice(&saved_rects);
+        }
     }
 }
 
@@ -372,7 +432,39 @@ fn compute_flowchart_layout_plan(fc: &MermaidFlowchart) -> FlowchartLayoutPlan {
         vis_layer[idx] = vl;
         buckets[vl].push(idx);
     }
-    order_flowchart_layer_buckets(fc, &id_map, &mut buckets);
+    let edge_pairs: Vec<(usize, usize)> = fc
+        .get_edges()
+        .iter()
+        .filter_map(|edge: &MermaidFlowEdge| {
+            let u_idx: usize = *id_map.get(edge.get_from().as_str())?;
+            let v_idx: usize = *id_map.get(edge.get_to().as_str())?;
+            Some((u_idx, v_idx))
+        })
+        .collect();
+    let root_sgs: Vec<Option<usize>> = fc
+        .get_nodes()
+        .iter()
+        .map(|node: &MermaidFlowNode| {
+            flowchart_root_subgraph(fc.get_subgraphs(), node.get_subgraph())
+        })
+        .collect();
+    mermaid_order_layer_buckets_bit(
+        item_count,
+        &edge_pairs,
+        &vis_layer,
+        Some(&root_sgs),
+        &mut buckets,
+    );
+    let mut pos_in_bucket: Vec<usize> = vec![0; item_count];
+    for bucket in buckets.iter() {
+        for (pos, &ni) in bucket.iter().enumerate() {
+            pos_in_bucket[ni] = pos;
+        }
+    }
+    let mut sibling_edge_gap: Vec<Vec<f32>> = buckets
+        .iter()
+        .map(|b: &Vec<usize>| vec![0.0; b.len().saturating_sub(1)])
+        .collect();
     let mut node_sizes: Vec<(f32, f32)> = Vec::with_capacity(item_count);
     let mut node_labels: Vec<MermaidWrappedText> = Vec::with_capacity(item_count);
     for node in fc.get_nodes().iter() {
@@ -434,6 +526,34 @@ fn compute_flowchart_layout_plan(fc: &MermaidFlowchart) -> FlowchartLayoutPlan {
             plan.set_src_face(loop_face)
                 .set_dst_face(loop_face)
                 .set_bypass_lane(Some(loop_idx));
+        } else if lu == lv && pos_in_bucket[u_idx].abs_diff(pos_in_bucket[v_idx]) == 1 {
+            let pos_u: usize = pos_in_bucket[u_idx];
+            let pos_v: usize = pos_in_bucket[v_idx];
+            let (sf, df): (MermaidNodeFace, MermaidNodeFace) = if horiz {
+                if pos_u < pos_v {
+                    (MermaidNodeFace::Bottom, MermaidNodeFace::Top)
+                } else {
+                    (MermaidNodeFace::Top, MermaidNodeFace::Bottom)
+                }
+            } else if pos_u < pos_v {
+                (MermaidNodeFace::Right, MermaidNodeFace::Left)
+            } else {
+                (MermaidNodeFace::Left, MermaidNodeFace::Right)
+            };
+            let gap_slot: usize = pos_u.min(pos_v);
+            let lbl_extent: f32 = if horiz { lbl_h } else { lbl_w };
+            let req_gap: f32 = if lbl_extent > 0.0 {
+                (lbl_extent + 44.0).max(FLOW_MIN_CROSS_GAP)
+            } else {
+                FLOW_MIN_CROSS_GAP.max(46.0)
+            };
+            sibling_edge_gap[lu][gap_slot] = sibling_edge_gap[lu][gap_slot].max(req_gap);
+            plan.set_src_face(sf)
+                .set_dst_face(df)
+                .set_exit_gutter(lu + 1)
+                .set_entry_gutter(lu + 1)
+                .set_exit_track(0)
+                .set_entry_track(0);
         } else if lu == lv {
             let side_face: MermaidNodeFace = if horiz {
                 MermaidNodeFace::Right
@@ -507,8 +627,8 @@ fn compute_flowchart_layout_plan(fc: &MermaidFlowchart) -> FlowchartLayoutPlan {
                 .set_entry_track(en_track)
                 .set_bypass_lane(Some(lane));
         }
-        face_port_counts[u_idx][flow_face_ordinal(plan.get_src_face())] += 1;
-        face_port_counts[v_idx][flow_face_ordinal(plan.get_dst_face())] += 1;
+        face_port_counts[u_idx][plan.get_src_face().ordinal()] += 1;
+        face_port_counts[v_idx][plan.get_dst_face().ordinal()] += 1;
         edge_plans.push(plan);
         edge_labels.push(wrapped_lbl);
     }
@@ -583,12 +703,19 @@ fn compute_flowchart_layout_plan(fc: &MermaidFlowchart) -> FlowchartLayoutPlan {
             }
         }
         let levels_f: f32 = chain_levels as f32;
-        let top_pad: f32 = levels_f * (FLOW_SUBGRAPH_HEADER_H + 14.0) + 8.0;
-        let bot_pad: f32 = levels_f * (FLOW_SUBGRAPH_PAD_BOT + 8.0) + 8.0;
+        let (start_pad, end_pad): (f32, f32) = if horiz {
+            let side_p: f32 = levels_f * (FLOW_SUBGRAPH_PAD_X + 10.0) + 6.0;
+            (side_p, side_p)
+        } else {
+            (
+                levels_f * (FLOW_SUBGRAPH_HEADER_H + 14.0) + 8.0,
+                levels_f * (FLOW_SUBGRAPH_PAD_BOT + 8.0) + 8.0,
+            )
+        };
         let start_g: usize = sg_min_layer[sg_idx];
         let end_g: usize = sg_max_layer[sg_idx] + 1;
-        gutter_sg_start_pad[start_g] = gutter_sg_start_pad[start_g].max(top_pad);
-        gutter_sg_end_pad[end_g] = gutter_sg_end_pad[end_g].max(bot_pad);
+        gutter_sg_start_pad[start_g] = gutter_sg_start_pad[start_g].max(start_pad);
+        gutter_sg_end_pad[end_g] = gutter_sg_end_pad[end_g].max(end_pad);
     }
     let mut gutter_sizes: Vec<f32> = vec![0.0; layer_count + 1];
     for g_idx in 0..=layer_count {
@@ -644,11 +771,18 @@ fn compute_flowchart_layout_plan(fc: &MermaidFlowchart) -> FlowchartLayoutPlan {
                 let sg_a: Option<usize> = fc.get_nodes()[ni].get_subgraph();
                 let sg_b: Option<usize> = fc.get_nodes()[next_ni].get_subgraph();
                 let sg_extra: f32 = if sg_a != sg_b {
-                    FLOW_SUBGRAPH_CROSS_EXTRA
+                    if horiz {
+                        FLOW_SUBGRAPH_HEADER_H + FLOW_SUBGRAPH_PAD_BOT + 22.0
+                    } else {
+                        FLOW_SUBGRAPH_CROSS_EXTRA
+                    }
                 } else {
                     0.0
                 };
-                let gap: f32 = (FLOW_MIN_CROSS_GAP + sg_extra).max(loop_extra + 26.0);
+                let direct_gap: f32 = sibling_edge_gap[l_idx][pos];
+                let gap: f32 = (FLOW_MIN_CROSS_GAP + sg_extra)
+                    .max(loop_extra + 26.0)
+                    .max(direct_gap);
                 gaps.push(gap);
                 sum_cross += gap;
             } else if loop_extra > 0.0 {
@@ -703,6 +837,15 @@ fn compute_flowchart_layout_plan(fc: &MermaidFlowchart) -> FlowchartLayoutPlan {
         main_cursor += gutter_sizes[l_idx + 1];
         gutter_end[l_idx + 1] = main_cursor;
     }
+    align_flowchart_cross_axis(
+        fc,
+        &buckets,
+        &vis_layer,
+        &edge_plans,
+        &layer_sibling_gaps,
+        horiz,
+        &mut rects,
+    );
     let sg_count: usize = fc.get_subgraphs().len();
     let mut sg_rects: Vec<Option<Rect>> = vec![None; sg_count];
     let mut sg_bottom_up: Vec<(usize, usize)> = (0..sg_count)
@@ -838,6 +981,26 @@ fn compute_flowchart_layout_plan(fc: &MermaidFlowchart) -> FlowchartLayoutPlan {
             plan.get_entry_gutter(),
             plan.get_entry_track(),
         );
+        let is_direct_sibling: bool = !is_self
+            && vis_layer[plan.get_src_idx()] == vis_layer[plan.get_dst_idx()]
+            && pos_in_bucket[plan.get_src_idx()].abs_diff(pos_in_bucket[plan.get_dst_idx()]) == 1;
+        let channel_coord: f32 = if is_direct_sibling {
+            let ra: Rect = rects[plan.get_src_idx()];
+            let rb: Rect = rects[plan.get_dst_idx()];
+            if horiz {
+                if pos_in_bucket[plan.get_src_idx()] < pos_in_bucket[plan.get_dst_idx()] {
+                    (ra.bottom() + rb.get_y()) * 0.5
+                } else {
+                    (rb.bottom() + ra.get_y()) * 0.5
+                }
+            } else if pos_in_bucket[plan.get_src_idx()] < pos_in_bucket[plan.get_dst_idx()] {
+                (ra.right() + rb.get_x()) * 0.5
+            } else {
+                (rb.right() + ra.get_x()) * 0.5
+            }
+        } else {
+            exit_ch
+        };
         let mut req: MermaidRouteRequest = MermaidRouteRequest::default();
         req.set_src_idx(plan.get_src_idx())
             .set_dst_idx(plan.get_dst_idx())
@@ -847,14 +1010,17 @@ fn compute_flowchart_layout_plan(fc: &MermaidFlowchart) -> FlowchartLayoutPlan {
             .set_dst_face(plan.get_dst_face())
             .set_src_frac(src_frac)
             .set_dst_frac(dst_frac)
-            .set_channel_coord(exit_ch)
+            .set_channel_coord(channel_coord)
             .set_exit_channel(exit_ch)
             .set_entry_channel(entry_ch)
             .set_bypass_coord(bypass_coord)
             .set_horiz(horiz)
             .set_use_bypass(use_bypass);
-        let route: MermaidRoutedEdge = mermaid_route_orthogonal_edge(req, &rects, fallback_bypass);
-        fallback_bypass += MERMAID_LANE_GAP;
+        let (route, used_fallback): (MermaidRoutedEdge, bool) =
+            mermaid_route_orthogonal_edge(req, &rects, fallback_bypass);
+        if used_fallback {
+            fallback_bypass += MERMAID_LANE_GAP;
+        }
         edge_routes.push(route);
     }
     let mut result: FlowchartLayoutPlan = FlowchartLayoutPlan::default();
@@ -1225,6 +1391,7 @@ pub(crate) fn build_flowchart_commands(
         .map(|sg_idx: usize| (flowchart_subgraph_depth(fc.get_subgraphs(), sg_idx), sg_idx))
         .collect();
     sg_top_down.sort_by_key(|&(depth, sg_idx): &(usize, usize)| (depth, sg_idx));
+    let mut sg_title_draws: Vec<(Rect, Rect, MermaidWrappedText, Color)> = Vec::new();
     for (depth, sg_idx) in sg_top_down.into_iter() {
         if let Some(box_r) = plan
             .get_subgraph_rects()
@@ -1255,22 +1422,15 @@ pub(crate) fn build_flowchart_commands(
                 title_wrap.get_max_line_w().min(box_r.get_width() - 20.0),
                 hdr_h,
             );
-            draw_mermaid_wrapped_text(
-                &mut local_dl,
-                Rect::new(
-                    box_r.get_x() + 10.0,
-                    box_r.get_y() + 5.0,
-                    (box_r.get_width() - 20.0).max(20.0),
-                    hdr_h,
-                ),
-                &title_wrap,
-                FLOW_SUBGRAPH_TITLE_FONT,
-                FontWeight::Bold,
-                tint_col,
-                TextAlign::Left,
+            let text_box: Rect = Rect::new(
+                box_r.get_x() + 10.0,
+                box_r.get_y() + 5.0,
+                (box_r.get_width() - 20.0).max(20.0),
+                hdr_h,
             );
             if hdr_rect.get_width() > 0.0 {
                 occupied.register_node(hdr_rect);
+                sg_title_draws.push((hdr_rect, text_box, title_wrap, tint_col));
             }
         }
     }
@@ -1280,6 +1440,7 @@ pub(crate) fn build_flowchart_commands(
         let route: &MermaidRoutedEdge = &plan.get_edge_routes()[p_idx];
         mermaid_draw_styled_polyline(
             &mut local_dl,
+            p_idx,
             route,
             edge.get_style(),
             edge_col,
@@ -1296,6 +1457,28 @@ pub(crate) fn build_flowchart_commands(
             eva,
         );
     }
+    for (hdr_rect, text_box, title_wrap, tint_col) in sg_title_draws.into_iter() {
+        local_dl.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(
+                hdr_rect.get_x() - 4.0,
+                hdr_rect.get_y() - 1.0,
+                hdr_rect.get_width() + 8.0,
+                hdr_rect.get_height() + 2.0,
+            ),
+            color: eva.get_header_bg(),
+            radius: CornerRadius::all(4.0),
+            border: Border::default(),
+        });
+        draw_mermaid_wrapped_text(
+            &mut local_dl,
+            text_box,
+            &title_wrap,
+            FLOW_SUBGRAPH_TITLE_FONT,
+            FontWeight::Bold,
+            tint_col,
+            TextAlign::Left,
+        );
+    }
     for (p_idx, edge_plan) in plan.get_edge_plans().iter().enumerate() {
         let wrapped: &MermaidWrappedText = &plan.get_edge_labels()[p_idx];
         if wrapped.get_lines().is_empty() {
@@ -1305,7 +1488,7 @@ pub(crate) fn build_flowchart_commands(
         let pill_w: f32 = edge_plan.get_label_w().max(30.0);
         let pill_h: f32 = edge_plan.get_label_h().max(20.0);
         let pill_rect: Rect =
-            occupied.place_label_along_path(pill_w, pill_h, route.get_points(), None);
+            occupied.place_label_along_path(p_idx, pill_w, pill_h, route.get_points(), None);
         local_dl.push(DrawCommand::FillRoundedRect {
             rect: pill_rect,
             color: eva.get_header_bg(),

@@ -1385,12 +1385,7 @@ impl UiAnomalyAuditor {
         } else {
             bg.blend_over(COLOR_WHITE)
         };
-        let blended_fg: Color = fg.blend_over(opaque_bg);
-        let l1: f64 = Self::relative_luminance(blended_fg);
-        let l2: f64 = Self::relative_luminance(opaque_bg);
-        let hi: f64 = l1.max(l2);
-        let lo: f64 = l1.min(l2);
-        ((hi + 0.05) / (lo + 0.05)) as f32
+        fg.blend_over(opaque_bg).wcag_contrast_ratio(opaque_bg)
     }
 
     /// Runs the full recursive scene-tree audit (Rules 1-7) into `findings`.
@@ -2852,42 +2847,6 @@ impl UiAnomalyAuditor {
             }
         }
         dst_bg
-    }
-
-    /// Computes WCAG 2.1 relative luminance (`0.0..=1.0`) for an opaque sRGB `Color`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Color` - Opaque sRGB color.
-    ///
-    /// # Returns
-    ///
-    /// - `f64` - Relative luminance in `[0.0, 1.0]`.
-    #[must_use]
-    fn relative_luminance(color: Color) -> f64 {
-        let red_val: f64 = Self::srgb_channel_to_linear(color.get_red());
-        let green_val: f64 = Self::srgb_channel_to_linear(color.get_green());
-        let blue_val: f64 = Self::srgb_channel_to_linear(color.get_blue());
-        0.2126 * red_val + 0.7152 * green_val + 0.0722 * blue_val
-    }
-
-    /// Converts an 8-bit sRGB channel to linear light per WCAG 2.1.
-    ///
-    /// # Arguments
-    ///
-    /// - `u8` - sRGB channel value in `0..=255`.
-    ///
-    /// # Returns
-    ///
-    /// - `f64` - Linear channel value in `[0.0, 1.0]`.
-    #[must_use]
-    fn srgb_channel_to_linear(channel: u8) -> f64 {
-        let source_val: f64 = (channel as f64) / 255.0;
-        if source_val <= 0.04045 {
-            source_val / 12.92
-        } else {
-            ((source_val + 0.055) / 1.055).powf(2.4)
-        }
     }
 
     /// Computes maximum vertical scroll offset for `node` across standard and virtual scroll boxes.

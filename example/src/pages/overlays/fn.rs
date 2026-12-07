@@ -79,6 +79,62 @@ where
     ensure_mounted
 }
 
+/// Builds the shared descriptive body and close-button footer used by lazy showcase overlay portals.
+///
+/// # Arguments
+///
+/// - `Signal<bool>` - Controlled overlay visibility signal.
+/// - `&'static str` - Body copy text.
+/// - `&'static str` - Close action button label.
+/// - `ThemeTokens` - Active design tokens at first open.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted overlay body column handle.
+fn build_lazy_overlay_body(
+    open_sig: Signal<bool>,
+    body_text: &'static str,
+    close_label: &'static str,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let palette: ThemePalette = tokens.get_palette();
+    let on_close = move |_: &UiEvent| {
+        let _: bool = open_sig.set_if_changed(false);
+    };
+    let col_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let body_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.0)
+        TextColor(palette.get_muted_foreground())
+    };
+    let action_row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        JustifyContent::End
+    };
+    view! {
+        column {
+            style: col_style
+            text {
+                style: body_style
+                { body_text }
+            }
+            row {
+                style: action_row_style
+                EuvButton {
+                    label: close_label.to_string()
+                    tokens: tokens
+                    outline()
+                    small()
+                    on_click: on_close
+                }
+            }
+        }
+    }
+}
+
 /// Builds the lazily mounted `EuvModal` portal subtree on first open.
 ///
 /// # Arguments
@@ -90,42 +146,12 @@ where
 ///
 /// - `NodeId` - Mounted `EuvModal` portal handle.
 pub(crate) fn build_lazy_modal(modal_open: Signal<bool>, tokens: ThemeTokens) -> NodeId {
-    let palette: ThemePalette = tokens.get_palette();
-    let on_close = move |_: &UiEvent| {
-        let _: bool = modal_open.set_if_changed(false);
-    };
-    let column_seventh_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
-    };
-    let text_sixth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.0)
-        TextColor(palette.get_muted_foreground())
-    };
-    let row_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        JustifyContent::End
-    };
-    let modal_body: NodeId = view! {
-        column {
-            style: column_seventh_style
-            text {
-                style: text_sixth_style
-                { OVERLAYS_MODAL_BODY }
-            }
-            row {
-                style: row_tertiary_style
-                EuvButton {
-                    label: OVERLAYS_BTN_CLOSE_MODAL.to_string()
-                    tokens: tokens
-                    outline()
-                    small()
-                    on_click: on_close
-                }
-            }
-        }
-    };
+    let modal_body: NodeId = build_lazy_overlay_body(
+        modal_open,
+        OVERLAYS_MODAL_BODY,
+        OVERLAYS_BTN_CLOSE_MODAL,
+        tokens,
+    );
     view! {
         EuvModal {
             open: modal_open
@@ -147,42 +173,12 @@ pub(crate) fn build_lazy_modal(modal_open: Signal<bool>, tokens: ThemeTokens) ->
 ///
 /// - `NodeId` - Mounted `EuvDrawer` portal handle.
 pub(crate) fn build_lazy_drawer(drawer_open: Signal<bool>, tokens: ThemeTokens) -> NodeId {
-    let palette: ThemePalette = tokens.get_palette();
-    let on_close = move |_: &UiEvent| {
-        let _: bool = drawer_open.set_if_changed(false);
-    };
-    let column_sixth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
-    };
-    let text_fifth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.0)
-        TextColor(palette.get_muted_foreground())
-    };
-    let row_secondary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        JustifyContent::End
-    };
-    let drawer_body: NodeId = view! {
-        column {
-            style: column_sixth_style
-            text {
-                style: text_fifth_style
-                { OVERLAYS_DRAWER_BODY }
-            }
-            row {
-                style: row_secondary_style
-                EuvButton {
-                    label: OVERLAYS_BTN_CLOSE_DRAWER.to_string()
-                    tokens: tokens
-                    outline()
-                    small()
-                    on_click: on_close
-                }
-            }
-        }
-    };
+    let drawer_body: NodeId = build_lazy_overlay_body(
+        drawer_open,
+        OVERLAYS_DRAWER_BODY,
+        OVERLAYS_BTN_CLOSE_DRAWER,
+        tokens,
+    );
     view! {
         EuvDrawer {
             open: drawer_open
@@ -204,42 +200,12 @@ pub(crate) fn build_lazy_drawer(drawer_open: Signal<bool>, tokens: ThemeTokens) 
 ///
 /// - `NodeId` - Mounted `EuvSheet` portal handle.
 pub(crate) fn build_lazy_sheet(sheet_open: Signal<bool>, tokens: ThemeTokens) -> NodeId {
-    let palette: ThemePalette = tokens.get_palette();
-    let on_close = move |_: &UiEvent| {
-        let _: bool = sheet_open.set_if_changed(false);
-    };
-    let column_fifth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
-    };
-    let text_quaternary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.0)
-        TextColor(palette.get_muted_foreground())
-    };
-    let row_style: Style = style! {
-        Width(Length::Percent(100.0))
-        JustifyContent::End
-    };
-    let sheet_body: NodeId = view! {
-        column {
-            style: column_fifth_style
-            text {
-                style: text_quaternary_style
-                { OVERLAYS_SHEET_BODY }
-            }
-            row {
-                style: row_style
-                EuvButton {
-                    label: OVERLAYS_BTN_CLOSE_SHEET.to_string()
-                    tokens: tokens
-                    outline()
-                    small()
-                    on_click: on_close
-                }
-            }
-        }
-    };
+    let sheet_body: NodeId = build_lazy_overlay_body(
+        sheet_open,
+        OVERLAYS_SHEET_BODY,
+        OVERLAYS_BTN_CLOSE_SHEET,
+        tokens,
+    );
     view! {
         EuvSheet {
             open: sheet_open

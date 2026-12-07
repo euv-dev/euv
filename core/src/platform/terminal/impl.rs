@@ -1375,6 +1375,36 @@ impl PlatformBackend for TerminalPlatform {
         self.poll_events()
     }
 
+    /// Blocks in kernel `poll(stdin_fd, sigwinch_pipe)` until PTY input, `SIGWINCH`, or `timeout_ms` elapses, then drains events.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable terminal platform.
+    /// - `u32` - Maximum wait duration in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Ordered pending events upon wake (empty on timeout).
+    fn wait_for_events_timeout(&mut self, timeout_ms: u32) -> Vec<WindowEvent> {
+        let next_calls: u64 = self.get_wait_calls().saturating_add(1);
+        self.set_wait_calls(next_calls);
+        if self.get_pending_events().is_empty()
+            && self.get_resolved_mode() == TerminalHostMode::InteractiveTui
+        {
+            let live_raw: bool = {
+                let Self { raw_guard, .. } = self;
+                raw_guard
+                    .as_ref()
+                    .is_some_and(TerminalRawGuard::get_os_raw_active)
+            };
+            if live_raw && terminal_fd_is_tty(UNIX_STDIN_FD) {
+                let clamped_ms: i32 = timeout_ms.min(i32::MAX as u32) as i32;
+                let _: bool = terminal_wait_pty_event(clamped_ms);
+            }
+        }
+        self.poll_events()
+    }
+
     /// Updates frame pump pause state for suspend/background freeze.
     ///
     /// # Arguments

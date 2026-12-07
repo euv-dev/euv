@@ -720,6 +720,8 @@ pub(crate) struct GeomPassContext<'a> {
     pub(crate) hiz_active: bool,
     /// Whether ray-traced reflections are enabled.
     pub(crate) use_rt_refl: bool,
+    /// Optional `(player_obj_idx, cockpit_mesh_id)` override when `CameraMode3D::Cockpit` is active.
+    pub(crate) cockpit_override: Option<(usize, usize)>,
     /// Whether Blender AgX tonemapping is active (forces smooth shading path for Principled parity).
     pub(crate) use_agx_tonemap: bool,
 }

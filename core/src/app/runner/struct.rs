@@ -291,6 +291,9 @@ pub struct App {
     /// Detected native hardware display refresh rate in Hertz (`60.0` fallback, `120.0`/`144.0`/`180.0`+ on high-refresh screens).
     #[get(type(copy))]
     pub(crate) display_refresh_rate_hz: f32,
+    /// Active swapchain presentation synchronization policy (`PresentMode::Immediate` uncapped default).
+    #[get(type(copy))]
+    pub(crate) active_present_mode: PresentMode,
     /// Whether motion animations, smooth scrolling, inertia, or active games were running on the previous frame.
     #[get(type(copy))]
     pub(crate) was_animating: bool,

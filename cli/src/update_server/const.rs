@@ -271,15 +271,6 @@ pub(crate) const EXT_JSON_DOT: &str = ".json";
 /// File extension for JSONL event history files.
 pub(crate) const EXT_JSONL_DOT: &str = ".jsonl";
 
-/// Allowed ASCII hyphen byte in store identifiers.
-pub(crate) const ASCII_HYPHEN: u8 = b'-';
-
-/// Allowed ASCII underscore byte in store identifiers.
-pub(crate) const ASCII_UNDERSCORE: u8 = b'_';
-
-/// Allowed ASCII period byte in store identifiers.
-pub(crate) const ASCII_DOT: u8 = b'.';
-
 /// Error string when an identifier contains unsafe path characters.
 pub(crate) const ERR_INVALID_STORE_IDENT: &str =
     "store identifier must contain only ASCII alphanumerics, '-', '_', or '.' without traversal";

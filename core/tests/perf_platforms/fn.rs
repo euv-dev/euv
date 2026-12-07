@@ -76,15 +76,24 @@ fn docs_and_web_js_bridge_zero_dom_thrash_and_demand_driven_raf_contracts() {
     assert!(docs_bundle.contains("wakeRaf"));
     assert!(docs_bundle.contains("hasPendingMove"));
     assert!(docs_bundle.contains("hasPendingWheel"));
+    let macos_fn: &str = include_str!("../../src/platform/macos/fn.rs");
+    let macos_const: &str = include_str!("../../src/platform/macos/const.rs");
+    let runner_impl: &str = include_str!("../../src/app/runner/impl.rs");
     assert!(!example_const.contains("setInterval("));
     assert!(example_const.contains("devicePixelContentBoxSize"));
-    assert!(example_const.contains("MACOS_EVENT_TRACKING_RUN_LOOP_MODE"));
     assert!(example_fn.contains("WEB_PENDING_POINTER_MOVE"));
     assert!(example_fn.contains("WEB_PENDING_SCROLL"));
     assert!(example_fn.contains("WEB_PENDING_RESIZE"));
     assert!(example_fn.contains("sync_showcase_adaptive_if_changed"));
     assert!(example_fn.contains("euv_host_needs_frame"));
-    assert!(example_main.contains("macos_install_tracking_resize_timer"));
+    assert!(!example_main.contains("macos_install_tracking_resize_timer"));
+    assert!(macos_const.contains("EuvWindowDelegate"));
+    assert!(macos_const.contains("windowDidResize:"));
+    assert!(macos_const.contains("setPresentsWithTransaction:"));
+    assert!(macos_fn.contains("macos_delegate_did_resize"));
+    assert!(macos_fn.contains("macos_dequeue_native_events"));
+    assert!(runner_impl.contains("fn handle_live_resize_now"));
+    assert!(runner_impl.contains("fn poll_or_wait_events"));
     assert!(example_main.contains("sync_showcase_adaptive_if_changed"));
     assert!(example_main.contains("wait_background_events"));
 }

@@ -428,7 +428,6 @@ fn showcase_navbar_transitions_to_idle_when_static_and_stays_idle_after_benign_e
         ROUTE_SETTINGS,
         ROUTE_FORMS,
         ROUTE_AI_STUDIO,
-        ROUTE_ENGINE_SANDBOX,
         ROUTE_CHARTS,
         ROUTE_RENDER,
         ROUTE_WINDOW,

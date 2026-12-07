@@ -23,9 +23,10 @@ pub use {
 
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
-    cmp::Ordering,
-    collections::{HashMap, VecDeque},
+    cmp::{Ordering, Reverse},
+    collections::{BinaryHeap, HashMap, VecDeque},
     f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI, TAU},
+    hash::Hash,
     mem::{replace, take},
     rc::Rc,
     str::Chars,

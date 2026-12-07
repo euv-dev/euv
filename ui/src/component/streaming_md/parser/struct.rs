@@ -94,6 +94,10 @@ pub struct StreamingMarkdownParser {
     /// Unfinalized active tail bytes waiting for a deterministic block boundary.
     #[new(skip)]
     pub(crate) active_tail: String,
+    /// Monotonic read cursor inside `active_tail` avoiding `O(N^2)` front-drains on large streams.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) tail_offset: usize,
     /// Live blocks parsed solely from `heal_streaming_markdown(&active_tail)`.
     #[new(skip)]
     pub(crate) healed_tail_blocks: Vec<StreamingMdBlock>,

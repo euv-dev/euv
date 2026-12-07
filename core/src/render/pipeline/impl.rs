@@ -663,7 +663,7 @@ impl Renderer {
         capabilities: PlatformCapabilities,
         candidate: RenderBackendCandidate,
     ) {
-        let direct_gpu: bool = self.get_config().resolve_direct_gpu_present(candidate);
+        let direct_gpu: bool = candidate.is_direct_gpu();
         let mut config_spec: RenderConfig = self.get_config();
         config_spec.set_direct_gpu_present(direct_gpu);
         self.set_config(config_spec);

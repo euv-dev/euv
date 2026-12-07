@@ -13,7 +13,12 @@ impl BandWorkerPool {
     pub(crate) fn new() -> Self {
         let initial_cap: usize = ENGINE_WORKER_MAX_THREADS.saturating_mul(2);
         Self {
-            dispatch_tasks: Mutex::new(Vec::with_capacity(initial_cap)),
+            dispatch_tasks: Mutex::new(BandDispatchScratch {
+                tasks: Vec::with_capacity(initial_cap),
+                diff_counts: Vec::with_capacity(initial_cap + 1),
+                bin_cursors: Vec::with_capacity(initial_cap),
+                bin_cmds: Vec::new(),
+            }),
         }
     }
 
@@ -113,6 +118,7 @@ impl BandWorkerPool {
             caret_rects,
             rounded_clips,
             corner_masks,
+            ..
         } = aux;
         let (scale, aa, restore): (f32, AntialiasingMode, BandRestoreSpec<'_>) = render_opts;
         let fb_w: u32 = framebuffer.get_width();
@@ -141,7 +147,7 @@ impl BandWorkerPool {
                 (scale, aa, restore),
             );
         }
-        let Ok(mut tasks) = dispatch_tasks.try_lock() else {
+        let Ok(mut scratch) = dispatch_tasks.try_lock() else {
             return Self::execute_serial(
                 (slice, fb_w, start_y, total_rows, start_byte),
                 commands,
@@ -151,6 +157,12 @@ impl BandWorkerPool {
                 (scale, aa, restore),
             );
         };
+        let BandDispatchScratch {
+            tasks,
+            diff_counts,
+            bin_cursors,
+            bin_cmds,
+        } = &mut *scratch;
         tasks.clear();
         let rx0_clamped: u32 = restore.x0.min(fb_w);
         let rx1_clamped: u32 = restore.x1.clamp(rx0_clamped, fb_w);
@@ -183,9 +195,85 @@ impl BandWorkerPool {
                 base_src_ptr: base_ptr,
                 restore_x0_bytes,
                 restore_row_bytes,
+                bin_start: usize::MAX,
+                bin_len: 0,
             });
             cur_y += chunk_rows;
             cur_byte_off += chunk_len;
+        }
+        let num_bands: usize = tasks.len();
+        let mut use_csr_bins: bool = false;
+        if prepped.len() >= 24 && num_bands >= 2 {
+            diff_counts.clear();
+            diff_counts.resize(num_bands + 1, 0);
+            let mut p_idx: usize = 0;
+            let p_len: usize = prepped.len();
+            while p_idx < p_len {
+                let item: &PreppedCommand = &prepped[p_idx];
+                if item.get_cmd_index() == usize::MAX {
+                    if item.get_y1() <= start_y || item.get_y0() >= end_y {
+                        p_idx += (item.get_skip_delta() as usize).max(1);
+                    } else {
+                        p_idx += 1;
+                    }
+                    continue;
+                }
+                p_idx += 1;
+                let iy0: u32 = item.get_y0();
+                let iy1: u32 = item.get_y1();
+                if iy1 <= start_y || iy0 >= end_y {
+                    continue;
+                }
+                let cy0: u32 = iy0.max(start_y) - start_y;
+                let cy1: u32 = iy1.min(end_y).saturating_sub(start_y).saturating_sub(1);
+                let b0: usize = ((cy0 as usize) / rows_per).min(num_bands - 1);
+                let b1: usize = ((cy1 as usize) / rows_per).min(num_bands - 1);
+                diff_counts[b0] += 1;
+                diff_counts[b1 + 1] -= 1;
+            }
+            bin_cursors.clear();
+            bin_cursors.resize(num_bands, 0);
+            let mut active_count: isize = 0;
+            let mut total_binned: usize = 0;
+            for b_idx in 0..num_bands {
+                active_count += diff_counts[b_idx];
+                let c_band: usize = active_count.max(0) as usize;
+                bin_cursors[b_idx] = total_binned;
+                tasks[b_idx].bin_start = total_binned;
+                tasks[b_idx].bin_len = c_band;
+                total_binned += c_band;
+            }
+            bin_cmds.clear();
+            bin_cmds.resize(total_binned, 0);
+            let mut p_fill: usize = 0;
+            while p_fill < p_len {
+                let item: &PreppedCommand = &prepped[p_fill];
+                if item.get_cmd_index() == usize::MAX {
+                    if item.get_y1() <= start_y || item.get_y0() >= end_y {
+                        p_fill += (item.get_skip_delta() as usize).max(1);
+                    } else {
+                        p_fill += 1;
+                    }
+                    continue;
+                }
+                let cur_p: u32 = p_fill as u32;
+                p_fill += 1;
+                let iy0: u32 = item.get_y0();
+                let iy1: u32 = item.get_y1();
+                if iy1 <= start_y || iy0 >= end_y {
+                    continue;
+                }
+                let cy0: u32 = iy0.max(start_y) - start_y;
+                let cy1: u32 = iy1.min(end_y).saturating_sub(start_y).saturating_sub(1);
+                let b0: usize = ((cy0 as usize) / rows_per).min(num_bands - 1);
+                let b1: usize = ((cy1 as usize) / rows_per).min(num_bands - 1);
+                for cursor_slot in bin_cursors.iter_mut().take(b1 + 1).skip(b0) {
+                    let dst: usize = *cursor_slot;
+                    *cursor_slot = dst + 1;
+                    bin_cmds[dst] = cur_p;
+                }
+            }
+            use_csr_bins = true;
         }
         let scrim_luts_ptr: usize = restore.scrim_luts.map_or(0, |luts: &[[u8; 256]; 4]| {
             (luts as *const [[u8; 256]; 4]) as usize
@@ -198,6 +286,12 @@ impl BandWorkerPool {
             commands_len: commands.len(),
             prepped_ptr: prepped.as_ptr() as usize,
             prepped_len: prepped.len(),
+            bin_cmds_ptr: if use_csr_bins {
+                bin_cmds.as_ptr() as usize
+            } else {
+                0
+            },
+            bin_cmds_len: if use_csr_bins { bin_cmds.len() } else { 0 },
             glyphs_ptr: positioned_glyphs.as_ptr() as usize,
             glyphs_len: positioned_glyphs.len(),
             caret_rects_ptr: caret_rects.as_ptr() as usize,
@@ -250,6 +344,8 @@ impl BandWorkerPool {
             commands_len: 0,
             prepped_ptr: 0,
             prepped_len: 0,
+            bin_cmds_ptr: 0,
+            bin_cmds_len: 0,
             glyphs_ptr: 0,
             glyphs_len: 0,
             caret_rects_ptr: 0,
@@ -307,6 +403,8 @@ impl BandWorkerPool {
             commands_len: total_tiles,
             prepped_ptr: dirty_bits.map_or(0, |blue_val: &[u64]| blue_val.as_ptr() as usize),
             prepped_len: tiles_x as usize,
+            bin_cmds_ptr: 0,
+            bin_cmds_len: 0,
             glyphs_ptr: 0,
             glyphs_len: 0,
             caret_rects_ptr: 0,
@@ -2719,6 +2817,7 @@ impl SoftwareRenderer {
             caret_rects: caret_rects_scratch.as_slice(),
             rounded_clips: rounded_clips_scratch.as_slice(),
             corner_masks: corner_mask_cache.entries(),
+            band_indices: None,
         };
         let atlas_ref: &GlyphAtlas = glyph_atlas;
         let restore_spec: BandRestoreSpec<'_> = BandRestoreSpec {
@@ -5284,6 +5383,7 @@ impl SoftwareRenderer {
             caret_rects,
             rounded_clips,
             corner_masks,
+            band_indices,
         } = aux;
         let (scale, aa): (f32, AntialiasingMode) = render_opts;
         let band_y0: u32 = band.y_offset();
@@ -5307,21 +5407,29 @@ impl SoftwareRenderer {
         };
         let mut shaded: usize = 0;
         let prepped_len: usize = prepped.len();
+        let total_iters: usize = band_indices.map_or(prepped_len, |idxs: &[u32]| idxs.len());
         let mut idx: usize = 0;
-        while idx < prepped_len {
-            let item: &PreppedCommand = &prepped[idx];
-            if item.get_cmd_index() == usize::MAX {
-                if item.get_y1() <= band_y0 || item.get_y0() >= band_y1 {
-                    idx += (item.get_skip_delta() as usize).max(1);
-                } else {
-                    idx += 1;
+        while idx < total_iters {
+            let item: &PreppedCommand = if let Some(idxs) = band_indices {
+                let p_idx: usize = idxs[idx] as usize;
+                idx += 1;
+                &prepped[p_idx]
+            } else {
+                let cur_item: &PreppedCommand = &prepped[idx];
+                if cur_item.get_cmd_index() == usize::MAX {
+                    if cur_item.get_y1() <= band_y0 || cur_item.get_y0() >= band_y1 {
+                        idx += (cur_item.get_skip_delta() as usize).max(1);
+                    } else {
+                        idx += 1;
+                    }
+                    continue;
                 }
-                continue;
-            }
-            idx += 1;
-            if item.get_y1() <= band_y0 || item.get_y0() >= band_y1 {
-                continue;
-            }
+                idx += 1;
+                if cur_item.get_y1() <= band_y0 || cur_item.get_y0() >= band_y1 {
+                    continue;
+                }
+                cur_item
+            };
             let Some(active_clip) = item.get_active_clip().intersect(band_rect) else {
                 continue;
             };

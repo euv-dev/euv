@@ -760,23 +760,26 @@ impl DocCatalogNode {
         None
     }
 
-    /// Appends every readable page route inside this subtree in canonical depth-first catalog order.
+    /// Appends every readable page route inside this subtree in canonical depth-first catalog order using O(1) deduplication.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Catalog node reference.
+    /// - `&mut HashSet<String>` - Already-emitted route set for O(1) deduplication.
     /// - `&mut Vec<String>` - Output ordered route list.
-    pub(crate) fn collect_readable_routes(&self, out: &mut Vec<String>) {
+    pub(crate) fn collect_readable_routes_unique(
+        &self,
+        seen: &mut HashSet<String>,
+        out: &mut Vec<String>,
+    ) {
         if self.get_has_own_content()
             && let Some(red_val) = self.try_get_route().as_deref()
-            && !out
-                .iter()
-                .any(|existing: &String| existing.as_str() == red_val)
+            && seen.insert(red_val.to_string())
         {
             out.push(red_val.to_string());
         }
         for child in self.get_children().iter() {
-            child.collect_readable_routes(out);
+            child.collect_readable_routes_unique(seen, out);
         }
     }
 }
@@ -1105,21 +1108,109 @@ impl DocSite {
     ///
     /// # Returns
     ///
-    /// - `Vec<String>` - Ordered readable canonical routes suitable for swipe routing and prev/next pagination.
+    /// - `Vec<String>` - Ordered readable canonical routes across the entire site.
     #[must_use]
     pub fn catalog_ordered_routes(&self) -> Vec<String> {
         let tree: Vec<DocCatalogNode> = self.catalog_tree();
         let mut out: Vec<String> = Vec::with_capacity(self.get_pages().len());
+        let mut seen: HashSet<String> = HashSet::with_capacity(self.get_pages().len());
         for node in tree.iter() {
-            node.collect_readable_routes(&mut out);
+            node.collect_readable_routes_unique(&mut seen, &mut out);
         }
         if out.is_empty() {
             for page in self.get_pages().iter() {
-                if !page.get_hide_sidebar() {
+                if !page.get_hide_sidebar() && seen.insert(page.get_route().clone()) {
                     out.push(page.get_route().clone());
                 }
             }
         }
         out
+    }
+
+    /// Returns ordered readable routes strictly scoped to the top-level directory owning `route` using a precomputed `catalog` tree.
+    ///
+    /// Home (`/`), directory (`/directory`), and pages inside a single-page section return no cross-directory neighbors so pagination never crosses top-level project boundaries.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation site reference.
+    /// - `&[DocCatalogNode]` - Precomputed top-level directory catalog tree.
+    /// - `&str` - Active canonical route path.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Strictly section-scoped canonical route list in reading order.
+    #[must_use]
+    pub fn section_ordered_routes_from_tree(
+        &self,
+        catalog: &[DocCatalogNode],
+        route: &str,
+    ) -> Vec<String> {
+        if route == "/" || route == DOCS_DIRECTORY_ROUTE {
+            return Vec::new();
+        }
+        if self
+            .find_by_route(route)
+            .is_some_and(|page: &DocPage| page.get_is_home())
+        {
+            return Vec::new();
+        }
+        let first_seg: Option<&str> = route
+            .trim_start_matches('/')
+            .split('/')
+            .next()
+            .filter(|seg: &&str| !seg.is_empty());
+        for node in catalog.iter() {
+            if !node.get_is_dir() {
+                continue;
+            }
+            let seg_matched: bool =
+                first_seg.is_some_and(|seg: &str| seg == node.get_key().as_str());
+            if node.contains_route(route) || seg_matched {
+                let mut out: Vec<String> = Vec::new();
+                let mut seen: HashSet<String> = HashSet::new();
+                node.collect_readable_routes_unique(&mut seen, &mut out);
+                return out;
+            }
+        }
+        let mut standalone: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for node in catalog.iter() {
+            if node.get_is_dir() {
+                continue;
+            }
+            if node.try_get_route().as_deref() == Some("/") {
+                continue;
+            }
+            if let Some(r) = node.try_get_route().as_deref()
+                && !self
+                    .find_by_route(r)
+                    .is_some_and(|page: &DocPage| page.get_is_home())
+                && seen.insert(r.to_string())
+            {
+                standalone.push(r.to_string());
+            }
+        }
+        if standalone.len() <= 1 {
+            Vec::new()
+        } else {
+            standalone
+        }
+    }
+
+    /// Returns ordered readable routes strictly scoped to the top-level directory owning `route`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation site reference.
+    /// - `&str` - Active canonical route path.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Strictly section-scoped canonical route list in reading order.
+    #[must_use]
+    pub fn section_ordered_routes(&self, route: &str) -> Vec<String> {
+        let catalog: Vec<DocCatalogNode> = self.catalog_tree();
+        self.section_ordered_routes_from_tree(&catalog, route)
     }
 }

@@ -407,24 +407,28 @@ impl TextShapingCache {
         }
     }
 
-    /// Inserts `(hash, slot_idx)` into `shape_index`, rehashing at 75% load (in-place when tombstones dominate).
+    /// Inserts `(hash, slot_idx)` into an open-addressed index table, rehashing at 75% load (in-place when tombstones dominate).
     ///
     /// # Arguments
     ///
-    /// - `&mut Vec<u64>` - Open-addressed shaping index table.
+    /// - `&mut Vec<u64>` - Open-addressed index table.
     /// - `&mut usize` - Live plus tombstone slot counter.
-    /// - `usize` - Live shaping entry count.
-    /// - `&[ShapingRunSlot]` - Contiguous shaping slot arena used during rehash.
+    /// - `usize` - Live entry count.
+    /// - `&[SlotType]` - Contiguous slot arena used during rehash.
     /// - `u64` - Precomputed key hash.
     /// - `u32` - Arena slot index to insert.
-    fn insert_shape_index(
+    /// - `MetaFn` - Extractor returning `(occupied, hash)` for each arena slot.
+    fn insert_open_addressed_index<SlotType, MetaFn>(
         index: &mut Vec<u64>,
         occupied: &mut usize,
         live_count: usize,
-        slots: &[ShapingRunSlot],
+        slots: &[SlotType],
         hash: u64,
         slot_idx: u32,
-    ) {
+        slot_meta: MetaFn,
+    ) where
+        MetaFn: Fn(&SlotType) -> (bool, u64),
+    {
         let cap: usize = index.len();
         if cap == 0 {
             index.resize(SHAPING_INDEX_INIT_CAP, SHAPING_INDEX_EMPTY);
@@ -435,73 +439,15 @@ impl TextShapingCache {
             let mut rebuilt: Vec<u64> = vec![SHAPING_INDEX_EMPTY; next_cap];
             let mut rebuilt_count: usize = 0;
             for (item_index, slot) in slots.iter().enumerate() {
-                if !slot.occupied {
+                let (is_occ, slot_hash): (bool, u64) = slot_meta(slot);
+                if !is_occ {
                     continue;
                 }
-                let mut dst: usize = (slot.hash as usize) & next_mask;
+                let mut dst: usize = (slot_hash as usize) & next_mask;
                 while rebuilt[dst] != SHAPING_INDEX_EMPTY {
                     dst = (dst + 1) & next_mask;
                 }
-                rebuilt[dst] = Self::pack_index_slot(slot.hash, item_index as u32);
-                rebuilt_count += 1;
-            }
-            *index = rebuilt;
-            *occupied = rebuilt_count;
-            return;
-        }
-        let mask: usize = index.len() - 1;
-        let mut idx: usize = (hash as usize) & mask;
-        loop {
-            let existing: u64 = index[idx];
-            if existing == SHAPING_INDEX_EMPTY {
-                index[idx] = Self::pack_index_slot(hash, slot_idx);
-                *occupied = occupied.saturating_add(1);
-                return;
-            }
-            if existing == SHAPING_INDEX_TOMBSTONE {
-                index[idx] = Self::pack_index_slot(hash, slot_idx);
-                return;
-            }
-            idx = (idx + 1) & mask;
-        }
-    }
-
-    /// Inserts `(hash, slot_idx)` into `line_break_index`, rehashing at 75% load (in-place when tombstones dominate).
-    ///
-    /// # Arguments
-    ///
-    /// - `&mut Vec<u64>` - Open-addressed line-break index table.
-    /// - `&mut usize` - Live plus tombstone slot counter.
-    /// - `usize` - Live line-break entry count.
-    /// - `&[LineBreakSlot]` - Contiguous line-break slot arena used during rehash.
-    /// - `u64` - Precomputed key hash.
-    /// - `u32` - Arena slot index to insert.
-    fn insert_line_break_index(
-        index: &mut Vec<u64>,
-        occupied: &mut usize,
-        live_count: usize,
-        slots: &[LineBreakSlot],
-        hash: u64,
-        slot_idx: u32,
-    ) {
-        let cap: usize = index.len();
-        if cap == 0 {
-            index.resize(SHAPING_INDEX_INIT_CAP, SHAPING_INDEX_EMPTY);
-            *occupied = 0;
-        } else if (*occupied + 1) * 4 >= cap * 3 {
-            let next_cap: usize = if live_count * 2 < cap { cap } else { cap * 2 };
-            let next_mask: usize = next_cap - 1;
-            let mut rebuilt: Vec<u64> = vec![SHAPING_INDEX_EMPTY; next_cap];
-            let mut rebuilt_count: usize = 0;
-            for (item_index, slot) in slots.iter().enumerate() {
-                if !slot.occupied {
-                    continue;
-                }
-                let mut dst: usize = (slot.hash as usize) & next_mask;
-                while rebuilt[dst] != SHAPING_INDEX_EMPTY {
-                    dst = (dst + 1) & next_mask;
-                }
-                rebuilt[dst] = Self::pack_index_slot(slot.hash, item_index as u32);
+                rebuilt[dst] = Self::pack_index_slot(slot_hash, item_index as u32);
                 rebuilt_count += 1;
             }
             *index = rebuilt;
@@ -891,13 +837,14 @@ impl TextShapingCache {
         };
         Self::lru_push_front(shape_slots, line_break_slots, lru_head, lru_tail, slot);
         *shape_count = shape_count.saturating_add(1);
-        Self::insert_shape_index(
+        Self::insert_open_addressed_index(
             shape_index,
             shape_occupied,
             *shape_count,
             shape_slots,
             hash,
             slot,
+            |entry: &ShapingRunSlot| (entry.occupied, entry.hash),
         );
         *resident_bytes = resident_bytes.saturating_add(entry_bytes);
         &shape_slots[slot as usize].run
@@ -991,13 +938,14 @@ impl TextShapingCache {
         let handle: u32 = slot | SHAPING_LRU_LINE_BREAK_BIT;
         Self::lru_push_front(shape_slots, line_break_slots, lru_head, lru_tail, handle);
         *line_break_count = line_break_count.saturating_add(1);
-        Self::insert_line_break_index(
+        Self::insert_open_addressed_index(
             line_break_index,
             line_break_occupied,
             *line_break_count,
             line_break_slots,
             hash,
             slot,
+            |entry: &LineBreakSlot| (entry.occupied, entry.hash),
         );
         *resident_bytes = resident_bytes.saturating_add(entry_bytes);
         &line_break_slots[slot as usize].layout

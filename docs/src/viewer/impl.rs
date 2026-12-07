@@ -38,6 +38,23 @@ impl DocsViewerState {
             EuvRouter::new(&initial_path).with_default_retention(PageRetention::Freeze);
         let theme: UiThemeState = UiThemeState::new(tokens.get_scheme(), tokens.get_mode());
         let catalog_tree: Rc<Vec<DocCatalogNode>> = Rc::new(site.catalog_tree());
+        let mut route_index_map: HashMap<String, usize> =
+            HashMap::with_capacity(site.get_pages().len());
+        for (idx, page) in site.get_pages().iter().enumerate() {
+            let _: Option<usize> = route_index_map.insert(page.get_route().clone(), idx);
+        }
+        let mut ordered_routes_vec: Vec<String> = Vec::with_capacity(site.get_pages().len());
+        let mut seen_ordered: HashSet<String> = HashSet::with_capacity(site.get_pages().len());
+        for node in catalog_tree.iter() {
+            node.collect_readable_routes_unique(&mut seen_ordered, &mut ordered_routes_vec);
+        }
+        if ordered_routes_vec.is_empty() {
+            for page in site.get_pages().iter() {
+                if !page.get_hide_sidebar() && seen_ordered.insert(page.get_route().clone()) {
+                    ordered_routes_vec.push(page.get_route().clone());
+                }
+            }
+        }
         Self {
             site: Rc::new(site),
             theme,
@@ -62,6 +79,10 @@ impl DocsViewerState {
             outlet_root: Rc::new(Cell::new(NodeId::default())),
             pending_post_layout_sync: Rc::new(Cell::new(true)),
             catalog_tree,
+            route_index: Rc::new(route_index_map),
+            ordered_routes_cache: Rc::new(ordered_routes_vec),
+            hooked_page_scrolls: Rc::new(RefCell::new(Vec::new())),
+            last_persisted_scroll: Rc::new(RefCell::new((String::new(), -1000.0, String::new()))),
             catalog_items: Signal::new(Vec::new()),
             catalog_loading: Signal::new(false),
             catalog_error: Signal::new(false),
@@ -99,6 +120,48 @@ impl DocsViewerState {
         let _: bool = self.get_theme().get_mode().set_if_changed(next);
     }
 
+    /// Looks up a page by canonical route in O(1) via `route_index`, falling back to normalized lookup on `site`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    /// - `&str` - Canonical or normalized route string.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&DocPage>` - Matching documentation page if present.
+    #[must_use]
+    pub fn find_page_fast(&self, route: &str) -> Option<&DocPage> {
+        if let Some(&idx) = self.get_route_index().get(route) {
+            return self.get_site().get_pages().get(idx);
+        }
+        self.get_site().find_by_route(route)
+    }
+
+    /// Returns whether `route` should display a non-empty left sidebar without cloning catalog subtrees.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    /// - `&str` - Active canonical route path.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the scoped left sidebar has at least one visible entry on `route`.
+    #[must_use]
+    pub fn has_scoped_sidebar(&self, route: &str) -> bool {
+        if self.is_sidebar_hidden_route(route) {
+            return false;
+        }
+        if self.active_project_key(route).is_some() {
+            return true;
+        }
+        let home_path: String = self.home_route();
+        self.get_catalog_tree().iter().any(|node: &DocCatalogNode| {
+            !node.get_is_dir() && node.try_get_route().as_deref() != Some(home_path.as_str())
+        })
+    }
+
     /// Formats the persistent top-bar context breadcrumb string for `route`.
     ///
     /// # Arguments
@@ -115,8 +178,7 @@ impl DocsViewerState {
             return self.directory_page_title().to_string();
         }
         if let Some(page) = self
-            .get_site()
-            .find_by_route(route)
+            .find_page_fast(route)
             .or_else(|| self.get_site().get_pages().first())
         {
             if page.get_section().eq_ignore_ascii_case(page.get_title()) {
@@ -127,7 +189,7 @@ impl DocsViewerState {
         self.get_site().get_title().clone()
     }
 
-    /// Returns all visible readable page routes in canonical directory-tree order for swipe navigation and pagination.
+    /// Returns all visible readable page routes in canonical directory-tree order.
     ///
     /// # Arguments
     ///
@@ -138,18 +200,172 @@ impl DocsViewerState {
     /// - `Vec<String>` - Ordered canonical route strings.
     #[must_use]
     pub fn ordered_routes(&self) -> Vec<String> {
-        let mut out: Vec<String> = Vec::with_capacity(self.get_site().get_pages().len());
-        for node in self.get_catalog_tree().iter() {
-            node.collect_readable_routes(&mut out);
-        }
-        if out.is_empty() {
-            for page in self.get_site().get_pages().iter() {
-                if !page.get_hide_sidebar() {
-                    out.push(page.get_route().clone());
-                }
+        self.get_ordered_routes_cache().as_ref().clone()
+    }
+
+    /// Returns ordered readable routes strictly scoped to the top-level directory owning `route`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    /// - `&str` - Active canonical route path.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Section-scoped canonical routes that never cross major directory boundaries.
+    #[must_use]
+    pub fn section_ordered_routes(&self, route: &str) -> Vec<String> {
+        self.get_site()
+            .section_ordered_routes_from_tree(self.get_catalog_tree(), route)
+    }
+
+    /// Builds horizontal swipe route sequence with empty-string barriers between top-level projects so swipes never cross major directories.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Ordered swipe route list partitioned by empty-string section barriers.
+    #[must_use]
+    pub fn swipe_routes_with_section_barriers(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let home_path: String = self.home_route();
+        for top_node in self.get_catalog_tree().iter() {
+            if !top_node.get_is_dir() {
+                continue;
+            }
+            let start_len: usize = out.len();
+            top_node.collect_readable_routes_unique(&mut seen, &mut out);
+            if out.len() > start_len {
+                out.push(String::new());
             }
         }
+        let standalone_start: usize = out.len();
+        for top_node in self.get_catalog_tree().iter() {
+            if !top_node.get_is_dir()
+                && top_node.try_get_route().as_deref() != Some(home_path.as_str())
+            {
+                top_node.collect_readable_routes_unique(&mut seen, &mut out);
+            }
+        }
+        if out.len() > standalone_start {
+            out.push(String::new());
+        }
+        if out.last().is_some_and(|entry: &String| entry.is_empty()) {
+            let _: Option<String> = out.pop();
+        }
         out
+    }
+
+    /// Returns localized heading label for the homepage highlights section.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Localized highlights section title.
+    #[must_use]
+    pub fn home_features_title(&self) -> &'static str {
+        let lang_lower: String = self.get_site().resolved_lang().to_ascii_lowercase();
+        if lang_lower.starts_with(DOCS_LANG_PREFIX_ZH) {
+            DOCS_HOME_FEATURES_TITLE_ZH
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_JA) {
+            DOCS_HOME_FEATURES_TITLE_JA
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_KO) {
+            DOCS_HOME_FEATURES_TITLE_KO
+        } else {
+            DOCS_HOME_FEATURES_TITLE
+        }
+    }
+
+    /// Returns localized heading label for the homepage documentation projects hub.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Localized projects hub heading.
+    #[must_use]
+    pub fn home_projects_title(&self) -> &'static str {
+        let lang_lower: String = self.get_site().resolved_lang().to_ascii_lowercase();
+        if lang_lower.starts_with(DOCS_LANG_PREFIX_ZH) {
+            DOCS_HOME_PROJECTS_TITLE_ZH
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_JA) {
+            DOCS_HOME_PROJECTS_TITLE_JA
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_KO) {
+            DOCS_HOME_PROJECTS_TITLE_KO
+        } else {
+            DOCS_HOME_PROJECTS_TITLE_EN
+        }
+    }
+
+    /// Returns localized heading label for child-page grids on directory index (`README.md`) pages.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Localized section index heading.
+    #[must_use]
+    pub fn section_index_title(&self) -> &'static str {
+        let lang_lower: String = self.get_site().resolved_lang().to_ascii_lowercase();
+        if lang_lower.starts_with(DOCS_LANG_PREFIX_ZH) {
+            DOCS_SECTION_INDEX_TITLE_ZH
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_JA) {
+            DOCS_SECTION_INDEX_TITLE_JA
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_KO) {
+            DOCS_SECTION_INDEX_TITLE_KO
+        } else {
+            DOCS_SECTION_INDEX_TITLE_EN
+        }
+    }
+
+    /// Returns localized `(projects, articles, languages)` metric labels for auto-generated homepage stat tiles.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `[&'static str; 3]` - Localized homepage stat labels.
+    #[must_use]
+    pub fn home_stat_labels(&self) -> [&'static str; 3] {
+        let lang_lower: String = self.get_site().resolved_lang().to_ascii_lowercase();
+        if lang_lower.starts_with(DOCS_LANG_PREFIX_ZH) {
+            [
+                DOCS_HOME_STAT_PROJECTS_ZH,
+                DOCS_HOME_STAT_PAGES_ZH,
+                DOCS_HOME_STAT_LOCALES_ZH,
+            ]
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_JA) {
+            [
+                DOCS_HOME_STAT_PROJECTS_JA,
+                DOCS_HOME_STAT_PAGES_JA,
+                DOCS_HOME_STAT_LOCALES_JA,
+            ]
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_KO) {
+            [
+                DOCS_HOME_STAT_PROJECTS_KO,
+                DOCS_HOME_STAT_PAGES_KO,
+                DOCS_HOME_STAT_LOCALES_KO,
+            ]
+        } else {
+            [
+                DOCS_HOME_STAT_PROJECTS_EN,
+                DOCS_HOME_STAT_PAGES_EN,
+                DOCS_HOME_STAT_LOCALES_EN,
+            ]
+        }
     }
 
     /// Returns whether `secret` has already been unlocked in this viewer session.
@@ -381,8 +597,7 @@ impl DocsViewerState {
         if route == home_path {
             return true;
         }
-        self.get_site()
-            .find_by_route(route)
+        self.find_page_fast(route)
             .is_some_and(|page: &DocPage| page.get_is_home())
     }
 
@@ -497,7 +712,9 @@ impl DocsViewerState {
         (match_count, groups)
     }
 
-    /// Resolves the previous and next neighbor pages surrounding `route` in canonical reading order.
+    /// Resolves previous and next neighbor pages surrounding `route` strictly within the active top-level directory.
+    ///
+    /// Returns `(None, None)` on home, directory, or single-page sections, hides Previous on the first page of a directory, and hides Next on the last page so pagination never crosses major directory boundaries.
     ///
     /// # Arguments
     ///
@@ -506,13 +723,13 @@ impl DocsViewerState {
     ///
     /// # Returns
     ///
-    /// - `(Option<EuvDocPagerLink>, Option<EuvDocPagerLink>)` - Previous and next pager link descriptors.
+    /// - `(Option<EuvDocPagerLink>, Option<EuvDocPagerLink>)` - Section-scoped previous and next pager link descriptors.
     #[must_use]
     pub fn pager_links_for_route(
         &self,
         route: &str,
     ) -> (Option<EuvDocPagerLink>, Option<EuvDocPagerLink>) {
-        let ordered: Vec<String> = self.ordered_routes();
+        let ordered: Vec<String> = self.section_ordered_routes(route);
         let pos: Option<usize> = ordered
             .iter()
             .position(|text_value: &String| text_value.as_str() == route);
@@ -521,23 +738,20 @@ impl DocsViewerState {
         };
         let prev: Option<EuvDocPagerLink> = if idx > 0 {
             ordered.get(idx - 1).and_then(|label_str: &String| {
-                self.get_site()
-                    .find_by_route(label_str)
-                    .map(|point_val: &DocPage| {
-                        EuvDocPagerLink::new(
-                            point_val.get_route().clone(),
-                            point_val.get_title().clone(),
-                            point_val.get_section().clone(),
-                        )
-                    })
+                self.find_page_fast(label_str).map(|point_val: &DocPage| {
+                    EuvDocPagerLink::new(
+                        point_val.get_route().clone(),
+                        point_val.get_title().clone(),
+                        point_val.get_section().clone(),
+                    )
+                })
             })
         } else {
             None
         };
         let next: Option<EuvDocPagerLink> =
             ordered.get(idx + 1).and_then(|content_text: &String| {
-                self.get_site()
-                    .find_by_route(content_text)
+                self.find_page_fast(content_text)
                     .map(|palette_val: &DocPage| {
                         EuvDocPagerLink::new(
                             palette_val.get_route().clone(),
@@ -574,8 +788,7 @@ impl DocsViewerState {
     /// - `String` - Canonical home route path.
     #[must_use]
     pub fn home_route(&self) -> String {
-        self.get_site()
-            .find_by_route("/")
+        self.find_page_fast("/")
             .or_else(|| {
                 self.get_site()
                     .get_pages()

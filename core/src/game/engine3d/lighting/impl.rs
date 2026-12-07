@@ -885,6 +885,7 @@ impl VsmCascade {
             static_valid: false,
             static_depth: vec![1.0; total],
             active_depth: vec![1.0; total],
+            projected_scratch: Vec::new(),
         }
     }
 
@@ -987,44 +988,127 @@ impl VsmCascade {
     #[cfg_attr(not(target_arch = "wasm32"), inline)]
     fn rasterize_shadow_tri(depth_buf: &mut [f32], res: usize, verts: [(f32, f32, f32); 3]) {
         let res_f: f32 = res as f32;
-        let x0: f32 = verts[0].0 * res_f;
-        let y0: f32 = verts[0].1 * res_f;
-        let z0: f32 = verts[0].2;
-        let x1: f32 = verts[1].0 * res_f;
-        let y1: f32 = verts[1].1 * res_f;
-        let z1: f32 = verts[1].2;
-        let x2: f32 = verts[2].0 * res_f;
-        let y2: f32 = verts[2].1 * res_f;
-        let z2: f32 = verts[2].2;
+        let mut pts: [(f32, f32, f32); 3] = [
+            (verts[0].0 * res_f, verts[0].1 * res_f, verts[0].2),
+            (verts[1].0 * res_f, verts[1].1 * res_f, verts[1].2),
+            (verts[2].0 * res_f, verts[2].1 * res_f, verts[2].2),
+        ];
+        if pts[1].1 < pts[0].1 {
+            pts.swap(0, 1);
+        }
+        if pts[2].1 < pts[1].1 {
+            pts.swap(1, 2);
+        }
+        if pts[1].1 < pts[0].1 {
+            pts.swap(0, 1);
+        }
+        let (x0, y0, z0): (f32, f32, f32) = pts[0];
+        let (x1, y1, z1): (f32, f32, f32) = pts[1];
+        let (x2, y2, z2): (f32, f32, f32) = pts[2];
         let area: f32 = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
         if area.abs() < 0.05 {
             return;
         }
         let max_i: i32 = (res as i32) - 1;
-        let min_x: i32 = (x0.min(x1).min(x2).floor() as i32).max(0);
-        let max_x: i32 = (x0.max(x1).max(x2).ceil() as i32).min(max_i);
-        let min_y: i32 = (y0.min(y1).min(y2).floor() as i32).max(0);
-        let max_y: i32 = (y0.max(y1).max(y2).ceil() as i32).min(max_i);
-        if min_x > max_x || min_y > max_y {
+        let min_y: i32 = ((y0 - 0.5).ceil() as i32).max(0);
+        let max_y: i32 = ((y2 - 0.5).floor() as i32).min(max_i);
+        if min_y > max_y {
             return;
         }
         let inv_area: f32 = 1.0 / area;
+        let dz_dx: f32 = ((z1 - z0) * (y2 - y0) - (z2 - z0) * (y1 - y0)) * inv_area;
+        let dz_dy: f32 = ((x1 - x0) * (z2 - z0) - (x2 - x0) * (z1 - z0)) * inv_area;
+        let dy02: f32 = y2 - y0;
+        let inv_dy02: f32 = if dy02 > 1.0e-5 { 1.0 / dy02 } else { 0.0 };
+        let dx02_dy: f32 = (x2 - x0) * inv_dy02;
+        let dy01: f32 = y1 - y0;
+        let inv_dy01: f32 = if dy01 > 1.0e-5 { 1.0 / dy01 } else { 0.0 };
+        let dx01_dy: f32 = (x1 - x0) * inv_dy01;
+        let dy12: f32 = y2 - y1;
+        let inv_dy12: f32 = if dy12 > 1.0e-5 { 1.0 / dy12 } else { 0.0 };
+        let dx12_dy: f32 = (x2 - x1) * inv_dy12;
         for py in min_y..=max_y {
             let fy: f32 = (py as f32) + 0.5;
-            let row_off: usize = (py as usize) * res;
-            for px in min_x..=max_x {
-                let fx: f32 = (px as f32) + 0.5;
-                let w0: f32 = ((x1 - fx) * (y2 - fy) - (y1 - fy) * (x2 - fx)) * inv_area;
-                let w1: f32 = ((x2 - fx) * (y0 - fy) - (y2 - fy) * (x0 - fx)) * inv_area;
-                let w2: f32 = 1.0 - w0 - w1;
-                if w0 >= -1.0e-4 && w1 >= -1.0e-4 && w2 >= -1.0e-4 {
-                    let depth_val: f32 = (w0 * z0 + w1 * z1 + w2 * z2).clamp(0.0, 1.0);
-                    let slot: &mut f32 = &mut depth_buf[row_off + (px as usize)];
-                    if depth_val < *slot {
-                        *slot = depth_val;
-                    }
+            let xa: f32 = x0 + (fy - y0) * dx02_dy;
+            let xb: f32 = if fy < y1 {
+                if dy01 > 1.0e-5 {
+                    x0 + (fy - y0) * dx01_dy
+                } else {
+                    x1
                 }
+            } else if dy12 > 1.0e-5 {
+                x1 + (fy - y1) * dx12_dy
+            } else {
+                x2
+            };
+            let (xl, xr): (f32, f32) = if xa <= xb { (xa, xb) } else { (xb, xa) };
+            let px_start: i32 = ((xl - 0.5).ceil() as i32).max(0);
+            let px_end: i32 = ((xr - 0.5).floor() as i32).min(max_i);
+            if px_start > px_end {
+                continue;
             }
+            let row_off: usize = (py as usize) * res;
+            let fx0: f32 = (px_start as f32) + 0.5;
+            let mut z_cur: f32 = z0 + (fx0 - x0) * dz_dx + (fy - y0) * dz_dy;
+            for px in px_start..=px_end {
+                let depth_val: f32 = z_cur.clamp(0.0, 1.0);
+                let slot: &mut f32 = &mut depth_buf[row_off + (px as usize)];
+                if depth_val < *slot {
+                    *slot = depth_val;
+                }
+                z_cur += dz_dx;
+            }
+        }
+    }
+
+    /// Pre-projects every vertex of `mesh` once into `projected_scratch` and scanline-rasterizes all triangles into `depth_buf`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [f32]` - Target shadow map depth buffer (`res * res`).
+    /// - `&mut Vec<(f32, f32, f32)>` - Reusable projected-vertex scratch buffer.
+    /// - `usize` - Shadow map edge resolution.
+    /// - `&Mesh3D` - Source mesh triangles.
+    /// - `Mat4` - World model transform matrix.
+    /// - `(Vec3, Vec3, Vec3, Vec3)` - Light-space `(snapped_center, right, up, forward)`.
+    /// - `(f32, f32, f32)` - `(inv_span, depth_max, inv_depth_span)`.
+    fn rasterize_mesh_to_shadow_depth(
+        depth_buf: &mut [f32],
+        projected: &mut Vec<(f32, f32, f32)>,
+        res: usize,
+        mesh: &Mesh3D,
+        model: Mat4,
+        basis: (Vec3, Vec3, Vec3, Vec3),
+        scales: (f32, f32, f32),
+    ) {
+        let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
+        let indices: &[[u32; 3]] = mesh.get_indices().as_slice();
+        let (center, right, up, fwd): (Vec3, Vec3, Vec3, Vec3) = basis;
+        let (inv_span, depth_max, inv_depth_span): (f32, f32, f32) = scales;
+        projected.clear();
+        if projected.capacity() < verts.len() {
+            projected.reserve(verts.len() - projected.len());
+        }
+        for vert in verts.iter() {
+            let world_rel: Vec3 = model.mul_point3(vert.get_position()).sub(center);
+            projected.push((
+                world_rel.dot(right) * inv_span + 0.5,
+                world_rel.dot(up) * inv_span + 0.5,
+                (depth_max - world_rel.dot(fwd)) * inv_depth_span,
+            ));
+        }
+        let proj_len: usize = projected.len();
+        for tri in indices.iter() {
+            let (i0, i1, i2): (usize, usize, usize) =
+                (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            if i0 >= proj_len || i1 >= proj_len || i2 >= proj_len {
+                continue;
+            }
+            Self::rasterize_shadow_tri(
+                depth_buf,
+                res,
+                [projected[i0], projected[i1], projected[i2]],
+            );
         }
     }
 
@@ -1046,7 +1130,11 @@ impl VsmCascade {
         let depth_max: f32 = self.get_depth_max();
         let inv_depth_span: f32 = 1.0 / (depth_max - self.get_depth_min()).max(1.0);
         {
-            let Self { static_depth, .. } = self;
+            let Self {
+                static_depth,
+                projected_scratch,
+                ..
+            } = self;
             static_depth.fill(1.0);
             for (obj_idx, obj) in objects.iter().enumerate() {
                 if !obj.get_ray_trace_caster()
@@ -1056,10 +1144,9 @@ impl VsmCascade {
                     continue;
                 }
                 let wb: AxisAlignedBox3D = obj.get_world_bounds();
-                let obj_center: Vec3 = wb.center();
-                let rel_c: Vec3 = obj_center.sub(center);
+                let rel_c: Vec3 = wb.center().sub(center);
                 let limit: f32 = reach + wb.radius();
-                if rel_c.get_x().abs() > limit && rel_c.get_z().abs() > limit {
+                if rel_c.get_x().abs() > limit || rel_c.get_z().abs() > limit {
                     continue;
                 }
                 let Some(mesh) = world.deformed_mesh_for_object(obj_idx).or_else(|| {
@@ -1069,36 +1156,15 @@ impl VsmCascade {
                 }) else {
                     continue;
                 };
-                let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
-                let indices: &[[u32; 3]] = mesh.get_indices().as_slice();
-                let model: Mat4 = obj.get_transform().to_mat4();
-                for tri in indices.iter() {
-                    let (i0, i1, i2): (usize, usize, usize) =
-                        (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                    let out_01: bool = i0 >= verts.len() || i1 >= verts.len();
-                    if out_01 || i2 >= verts.len() {
-                        continue;
-                    }
-                    let w0: Vec3 = model.mul_point3(verts[i0].get_position()).sub(center);
-                    let w1: Vec3 = model.mul_point3(verts[i1].get_position()).sub(center);
-                    let w2: Vec3 = model.mul_point3(verts[i2].get_position()).sub(center);
-                    let p0: (f32, f32, f32) = (
-                        w0.dot(right) * inv_span + 0.5,
-                        w0.dot(up) * inv_span + 0.5,
-                        (depth_max - w0.dot(fwd)) * inv_depth_span,
-                    );
-                    let p1: (f32, f32, f32) = (
-                        w1.dot(right) * inv_span + 0.5,
-                        w1.dot(up) * inv_span + 0.5,
-                        (depth_max - w1.dot(fwd)) * inv_depth_span,
-                    );
-                    let p2: (f32, f32, f32) = (
-                        w2.dot(right) * inv_span + 0.5,
-                        w2.dot(up) * inv_span + 0.5,
-                        (depth_max - w2.dot(fwd)) * inv_depth_span,
-                    );
-                    Self::rasterize_shadow_tri(static_depth.as_mut_slice(), res, [p0, p1, p2]);
-                }
+                Self::rasterize_mesh_to_shadow_depth(
+                    static_depth.as_mut_slice(),
+                    projected_scratch,
+                    res,
+                    mesh,
+                    obj.get_transform().to_mat4(),
+                    (center, right, up, fwd),
+                    (inv_span, depth_max, inv_depth_span),
+                );
             }
         }
         self.set_static_valid(true);
@@ -1114,6 +1180,7 @@ impl VsmCascade {
         let mesh_lib: &[MeshLodChain] = world.get_mesh_library().as_slice();
         let res: usize = self.get_resolution();
         let center: Vec3 = self.get_snapped_center();
+        let reach: f32 = self.get_half_extent_m() * 1.5;
         let right: Vec3 = self.get_light_right();
         let up: Vec3 = self.get_light_up();
         let fwd: Vec3 = self.get_light_forward();
@@ -1123,6 +1190,7 @@ impl VsmCascade {
         let Self {
             static_depth,
             active_depth,
+            projected_scratch,
             ..
         } = self;
         active_depth.copy_from_slice(static_depth.as_slice());
@@ -1133,6 +1201,12 @@ impl VsmCascade {
             {
                 continue;
             }
+            let wb: AxisAlignedBox3D = obj.get_world_bounds();
+            let rel_c: Vec3 = wb.center().sub(center);
+            let limit: f32 = reach + wb.radius();
+            if rel_c.get_x().abs() > limit || rel_c.get_z().abs() > limit {
+                continue;
+            }
             let Some(mesh) = world.deformed_mesh_for_object(obj_idx).or_else(|| {
                 mesh_lib
                     .get(obj.get_mesh_id())
@@ -1140,36 +1214,15 @@ impl VsmCascade {
             }) else {
                 continue;
             };
-            let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
-            let indices: &[[u32; 3]] = mesh.get_indices().as_slice();
-            let model: Mat4 = obj.get_transform().to_mat4();
-            for tri in indices.iter() {
-                let (i0, i1, i2): (usize, usize, usize) =
-                    (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                let out_01: bool = i0 >= verts.len() || i1 >= verts.len();
-                if out_01 || i2 >= verts.len() {
-                    continue;
-                }
-                let w0: Vec3 = model.mul_point3(verts[i0].get_position()).sub(center);
-                let w1: Vec3 = model.mul_point3(verts[i1].get_position()).sub(center);
-                let w2: Vec3 = model.mul_point3(verts[i2].get_position()).sub(center);
-                let p0: (f32, f32, f32) = (
-                    w0.dot(right) * inv_span + 0.5,
-                    w0.dot(up) * inv_span + 0.5,
-                    (depth_max - w0.dot(fwd)) * inv_depth_span,
-                );
-                let p1: (f32, f32, f32) = (
-                    w1.dot(right) * inv_span + 0.5,
-                    w1.dot(up) * inv_span + 0.5,
-                    (depth_max - w1.dot(fwd)) * inv_depth_span,
-                );
-                let p2: (f32, f32, f32) = (
-                    w2.dot(right) * inv_span + 0.5,
-                    w2.dot(up) * inv_span + 0.5,
-                    (depth_max - w2.dot(fwd)) * inv_depth_span,
-                );
-                Self::rasterize_shadow_tri(active_depth.as_mut_slice(), res, [p0, p1, p2]);
-            }
+            Self::rasterize_mesh_to_shadow_depth(
+                active_depth.as_mut_slice(),
+                projected_scratch,
+                res,
+                mesh,
+                obj.get_transform().to_mat4(),
+                (center, right, up, fwd),
+                (inv_span, depth_max, inv_depth_span),
+            );
         }
     }
 

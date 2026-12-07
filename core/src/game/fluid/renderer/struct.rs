@@ -64,6 +64,30 @@ pub struct LiquidOpticalRenderer {
     /// Exponentially damped sailboat angular sway offset derived from buoyant physics.
     #[get(type(copy))]
     pub(crate) cam_sway_angle: f32,
+    /// Cached simulation timestamp in seconds for the most recent PBF wake rasterization.
+    #[get(type(copy))]
+    pub(crate) last_wake_sim_time: f32,
+    /// Cached raw agitation multiplier from the most recent PBF wake rasterization.
+    #[get(type(copy))]
+    pub(crate) last_wake_agitation: f32,
+    /// Cached raw fill elevation shift from the most recent PBF wake rasterization.
+    #[get(type(copy))]
+    pub(crate) last_wake_fill_shift: f32,
+    /// Cached active-wake flag from the most recent PBF wake rasterization.
+    #[get(type(copy))]
+    pub(crate) last_wake_active: bool,
+    /// Cached `(field_w, field_h)` grid dimensions for the most recent PBF wake rasterization.
+    #[get(type(copy))]
+    pub(crate) last_wake_field_dims: (usize, usize),
+    /// Cached particle count from the most recent PBF wake rasterization.
+    #[get(type(copy))]
+    pub(crate) last_wake_particle_count: usize,
+    /// Cached bubble count from the most recent PBF wake rasterization.
+    #[get(type(copy))]
+    pub(crate) last_wake_bubble_count: usize,
+    /// Whether `wake_rgba8` is already populated with neutral `[128, 128, 0, 255]` bytes for calm frames.
+    #[get(type(copy))]
+    pub(crate) wake_neutral_ready: bool,
 }
 
 /// Pre-projected screen-space 3D origami paper boat triangle ready for per-pixel barycentric depth shading and wave-warped water reflection.
@@ -171,7 +195,7 @@ pub(crate) struct OceanShadeParams {
     #[set(pub(crate))]
     pub(crate) boat_bbox: [f32; 4],
     /// Pre-projected origami paper boat triangles ready for per-pixel shading and water reflection.
-    #[get(pub(crate), type(copy))]
+    #[get(pub(crate))]
     #[set(pub(crate))]
     pub(crate) boat_tris: [ProjectedBoatTri; BOAT_TRI_COUNT],
     /// Overall projected screen bounding box `[min_x, max_x, min_y, max_y]` of the floating coastal navigation buoy in pixels.
@@ -179,7 +203,7 @@ pub(crate) struct OceanShadeParams {
     #[set(pub(crate))]
     pub(crate) buoy_bbox: [f32; 4],
     /// Pre-projected floating coastal navigation buoy triangles ready for per-pixel depth shading.
-    #[get(pub(crate), type(copy))]
+    #[get(pub(crate))]
     #[set(pub(crate))]
     pub(crate) buoy_tris: [ProjectedBoatTri; BUOY_TRI_COUNT],
     /// Precomputed per-frame wave temporal phase offsets `sim_time * speed[i]` for all 8 wave trains.

@@ -487,7 +487,7 @@ impl LazyWaterScene {
             || (prev.get_fill_ratio() - next.get_fill_ratio()).abs() > 0.005
             || (prev.get_kinetic_energy_mj() - next.get_kinetic_energy_mj()).abs() > 0.08;
         let tick: u8 = self.get_stats_throttle_tick().get().wrapping_add(1);
-        if state_changed || tick >= 10 {
+        if state_changed || tick >= 12 {
             self.get_stats_throttle_tick().set(0);
             let _: bool = stats_sig.set_if_changed(next);
         } else {
@@ -576,7 +576,7 @@ impl GameScene for LazyWaterScene {
         self.sync_water_stats_throttled(scene.stats());
     }
 
-    /// Renders the optical liquid frame into `ctx` and mirrors updated frame timings into `/water` signals.
+    /// Renders the optical liquid frame into `ctx`.
     ///
     /// # Arguments
     ///
@@ -586,7 +586,6 @@ impl GameScene for LazyWaterScene {
     fn render(&mut self, alpha: f32, ctx: &mut GameRenderContext<'_>) {
         let mut scene: GyroLiquidGameScene = self.ensure_scene();
         scene.render(alpha, ctx);
-        self.sync_water_stats_throttled(scene.stats());
     }
 }
 
@@ -5896,13 +5895,16 @@ impl GameScene for DemoPhysicsScene {
         }
         let shockwave_copy: [(f32, f32, f32, f32); 16] = *self.get_shockwaves();
         let zoom: f32 = cam.get_zoom();
+        let shock_back_dt: f32 = (1.0 - alpha.clamp(0.0, 1.0)) * (1.0 / 60.0);
         for &(wx, wy, rad_w, life) in shockwave_copy.iter() {
             if life <= 0.01 {
                 continue;
             }
             let sc: Point = cam.world_to_screen(Point::new(wx, wy), size);
-            let sr: f32 = rad_w * zoom;
-            let ring_alpha: u8 = (life * 92.0).clamp(0.0, 120.0) as u8;
+            let interp_rad: f32 = (rad_w - 210.0 * shock_back_dt).max(4.0);
+            let interp_life: f32 = (life + 2.35 * shock_back_dt).clamp(0.0, 1.0);
+            let sr: f32 = interp_rad * zoom;
+            let ring_alpha: u8 = (interp_life * 92.0).clamp(0.0, 120.0) as u8;
             ctx.fill_circle(sc, sr, Color::rgba(56, 189, 248, ring_alpha / 3));
             let segs: usize = 16;
             let step: f32 = (2.0 * PI) / (segs as f32);
@@ -5918,7 +5920,8 @@ impl GameScene for DemoPhysicsScene {
             Some(snap) => self.render_layered_entities(ctx, snap, size, phase_secs),
             None => 0,
         };
-        let drawn_particles: usize = ctx.render_particles(self.get_particles(), &cam);
+        let drawn_particles: usize =
+            ctx.render_particles_interpolated(self.get_particles(), &cam, alpha, 1.0 / 60.0);
         if self.get_show_colliders() {
             ctx.draw_debug_colliders(self.get_world(), &cam);
         }
@@ -6306,7 +6309,8 @@ impl GameScene for DemoOpenWorld3DScene {
             }
         }
         let vehicle_idx: usize = signals.get_engine3d_vehicle_idx().get_untracked();
-        if vehicle_idx != self.get_last_vehicle_idx() {
+        let vehicle_changed: bool = vehicle_idx != self.get_last_vehicle_idx();
+        if vehicle_changed {
             let target_style: HeroVehicleStyle = if vehicle_idx == 1 {
                 HeroVehicleStyle::ShelbyCobra
             } else {
@@ -6333,7 +6337,7 @@ impl GameScene for DemoOpenWorld3DScene {
             let Self { world, actions, .. } = self;
             if !is_paused {
                 world.step_simulation(dt, &effective_input, actions);
-            } else if cam_cut {
+            } else if cam_cut || vehicle_changed {
                 let idle_in: InputState = InputState::new();
                 world.step_simulation(0.0001, &idle_in, actions);
             }
@@ -6619,8 +6623,10 @@ impl GameScene for DemoOpenWorld3DScene {
                     ..
                 } = self;
                 if use_tsr_upscale {
-                    renderer.render_world_tsr_into_pool(
+                    renderer.render_world_interpolated_tsr_into_pool(
                         world,
+                        snapshots,
+                        alpha,
                         (vw, vh),
                         &quality,
                         (frame_pool, next_fence),

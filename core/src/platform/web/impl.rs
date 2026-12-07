@@ -857,6 +857,8 @@ impl WindowController for WebPlatform {
                 rec.get_mut_state().set_physical_width(phys_w);
                 rec.get_mut_state().set_physical_height(phys_h);
                 self.sync_safe_area();
+                self.get_mut_pending_events()
+                    .push(WindowEvent::Resized(id, span_width, height_val, live_dpr));
                 Ok(())
             }
             WindowCommand::SetFullscreen(id, mode) => {

@@ -552,8 +552,8 @@ impl Quadtree2D {
         scratch.best_items.clear();
         let nodes: &[QuadtreeNode2D] = self.get_nodes();
         let root_dist_sq: f32 = nodes[0].bounds.min_dist_sq_to_point(center);
-        spatial_heap_push(&mut scratch.node_heap, root_dist_sq, 0);
-        while let Some((node_dist_sq, node_idx)) = spatial_heap_pop(&mut scratch.node_heap) {
+        min_heap_push(&mut scratch.node_heap, root_dist_sq, 0);
+        while let Some((node_dist_sq, node_idx)) = min_heap_pop(&mut scratch.node_heap) {
             if scratch.best_items.len() == k
                 && let Some(&(worst_sq, _)) = scratch.best_items.last()
                 && node_dist_sq > worst_sq
@@ -573,7 +573,7 @@ impl Quadtree2D {
                         false
                     };
                     if !prune {
-                        spatial_heap_push(&mut scratch.node_heap, child_dist_sq, child);
+                        min_heap_push(&mut scratch.node_heap, child_dist_sq, child);
                     }
                 }
             } else {

@@ -734,10 +734,24 @@ fn fluid_origami_boat_watertight_geometry_and_per_pixel_depth_occlusion() {
 
 #[test]
 fn fluid_ocean_realism_and_coastal_horizon_parity_across_all_gpu_backends() {
+    let glsl_shared: &str = include_str!("../../src/platform/backend/const.rs");
     let web_shader: &str = include_str!("../../src/platform/web/const.rs");
     let linux_shader: &str = include_str!("../../src/platform/linux/const.rs");
     let android_shader: &str = include_str!("../../src/platform/android/const.rs");
     let windows_shader: &str = include_str!("../../src/platform/windows/const.rs");
+    for &(name, alias_src) in [
+        ("webgl2", web_shader),
+        ("linux_gles3", linux_shader),
+        ("android_gles3", android_shader),
+    ]
+    .iter()
+    {
+        assert!(
+            alias_src.contains("GLSL_ES3_SCENE_OCEAN_FRAG")
+                && alias_src.contains("GLSL_ES3_SCENE_BOAT_VERT"),
+            "{name} must bind canonical GLSL ES 3.00 ocean and boat shaders"
+        );
+    }
     let metal_fn: &str = include_str!("../../src/render/gpu/fn.rs");
     let web_fn: &str = include_str!("../../src/platform/web/fn.rs");
     let linux_fn: &str = include_str!("../../src/platform/linux/fn.rs");
@@ -762,11 +776,9 @@ fn fluid_ocean_realism_and_coastal_horizon_parity_across_all_gpu_backends() {
         "128.0 / 255.0",
         "edge_win",
     ];
-    let backend_shaders: [(&str, &str); 5] = [
+    let backend_shaders: [(&str, &str); 3] = [
         ("metal", MSL_GPU_SCENE_SHADER),
-        ("webgl2", web_shader),
-        ("linux_gles3", linux_shader),
-        ("android_gles3", android_shader),
+        ("glsl_es300_shared", glsl_shared),
         ("windows_hlsl", windows_shader),
     ];
     for &(name, src) in backend_shaders.iter() {
@@ -786,9 +798,7 @@ fn fluid_ocean_realism_and_coastal_horizon_parity_across_all_gpu_backends() {
         );
     }
     assert!(MSL_GPU_SCENE_SHADER.contains("v.pos_ndc.z * w, w"));
-    assert!(web_shader.contains("(a_pos_ndc.z * 2.0 - 1.0) * w, w"));
-    assert!(linux_shader.contains("(a_pos_ndc.z * 2.0 - 1.0) * w, w"));
-    assert!(android_shader.contains("(a_pos_ndc.z * 2.0 - 1.0) * w, w"));
+    assert!(glsl_shared.contains("(a_pos_ndc.z * 2.0 - 1.0) * w, w"));
     assert!(windows_shader.contains("v.pos_ndc.z * w, w"));
     assert!(metal_fn.contains("MTL_PIXEL_FORMAT_DEPTH32_FLOAT"));
     assert!(web_fn.contains("DEPTH_TEST"));
@@ -802,4 +812,167 @@ fn fluid_ocean_realism_and_coastal_horizon_parity_across_all_gpu_backends() {
     assert!(left_headland > 0.020);
     assert!(right_headland > 0.025);
     assert!(lighthouse_bluff > 0.020);
+}
+
+#[test]
+fn fluid_snapshot_interpolation_smoothly_blends_continuous_bubbles_and_guards_recycled_slots() {
+    let mut prev: FluidSimSnapshot = FluidSimSnapshot::default();
+    let mut next: FluidSimSnapshot = FluidSimSnapshot::default();
+    prev.set_vessel_width_m(0.10)
+        .set_vessel_height_m(0.18)
+        .set_particle_count(1)
+        .set_bubble_count(2);
+    next.set_vessel_width_m(0.10)
+        .set_vessel_height_m(0.18)
+        .set_particle_count(1)
+        .set_bubble_count(2);
+    let mut b0_prev: FluidBubble = FluidBubble::default();
+    b0_prev
+        .set_x(0.040)
+        .set_y(0.120)
+        .set_vx(0.01)
+        .set_vy(-0.08)
+        .set_radius(0.002)
+        .set_age(0.10)
+        .set_lifetime(1.0);
+    let mut b0_next: FluidBubble = b0_prev;
+    b0_next.set_x(0.044).set_y(0.112).set_age(0.12);
+    let mut b1_prev: FluidBubble = FluidBubble::default();
+    b1_prev
+        .set_x(0.010)
+        .set_y(0.150)
+        .set_age(0.95)
+        .set_lifetime(1.0);
+    let mut b1_next: FluidBubble = FluidBubble::default();
+    b1_next
+        .set_x(0.085)
+        .set_y(0.025)
+        .set_age(0.01)
+        .set_lifetime(1.0);
+    prev.get_mut_bubbles()[0] = b0_prev;
+    prev.get_mut_bubbles()[1] = b1_prev;
+    next.get_mut_bubbles()[0] = b0_next;
+    next.get_mut_bubbles()[1] = b1_next;
+    let mut out: FluidSimSnapshot = FluidSimSnapshot::default();
+    prev.interpolate_into(&next, 0.5, &mut out);
+    assert!((out.get_bubbles()[0].get_x() - 0.042).abs() < 1.0e-5);
+    assert!((out.get_bubbles()[0].get_y() - 0.116).abs() < 1.0e-5);
+    assert!((out.get_bubbles()[0].get_age() - 0.11).abs() < 1.0e-5);
+    assert!((out.get_bubbles()[1].get_x() - 0.085).abs() < 1.0e-5);
+    assert!((out.get_bubbles()[1].get_y() - 0.025).abs() < 1.0e-5);
+}
+
+#[test]
+fn fluid_water_eliminates_flashing_white_lines_and_enables_fast_gpu_and_wake_caching() {
+    let glsl_shared: &str = include_str!("../../src/platform/backend/const.rs");
+    let windows_shader: &str = include_str!("../../src/platform/windows/const.rs");
+    let metal_ocean_idx: usize = MSL_GPU_SCENE_SHADER
+        .find("euv_scene_ocean_frag")
+        .expect("metal ocean fragment shader must exist");
+    let metal_ocean_end: usize = MSL_GPU_SCENE_SHADER
+        .find("euv_scene_boat_vert")
+        .expect("metal boat vertex shader must exist");
+    let metal_ocean_body: &str = &MSL_GPU_SCENE_SHADER[metal_ocean_idx..metal_ocean_end];
+    let glsl_ocean_end: usize = glsl_shared
+        .find("GLSL_ES3_SCENE_BOAT_VERT")
+        .expect("glsl boat shader marker must exist");
+    let glsl_ocean_body: &str = &glsl_shared[..glsl_ocean_end];
+    let hlsl_ocean_idx: usize = windows_shader
+        .find("float4 OceanPS")
+        .expect("hlsl ocean pixel shader must exist");
+    let hlsl_ocean_end: usize = windows_shader
+        .find("HLSL_SCENE_BOAT_SHADER")
+        .expect("hlsl boat shader marker must exist");
+    let hlsl_ocean_body: &str = &windows_shader[hlsl_ocean_idx..hlsl_ocean_end];
+    assert!(MSL_GPU_SCENE_SHADER.contains("euv_scene_ocean_sky_bake_frag"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("euv_sample_sky_lut"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("isfinite(hdr)"));
+    assert!(metal_ocean_body.contains("wake_tex.sample(s_lin, wake_uv, level(0.0))"));
+    assert!(glsl_ocean_body.contains("textureLod(u_wake_tex, wake_uv, 0.0)"));
+    assert!(hlsl_ocean_body.contains("WakeTex.SampleLevel(LinearSampler, wake_uv, 0.0)"));
+    assert!(!metal_ocean_body.contains("dfdx(norm)"));
+    assert!(!metal_ocean_body.contains("dfdy(norm)"));
+    assert!(!glsl_ocean_body.contains("dFdx(norm)"));
+    assert!(!glsl_ocean_body.contains("dFdy(norm)"));
+    assert!(!hlsl_ocean_body.contains("ddx(norm)"));
+    assert!(!hlsl_ocean_body.contains("ddy(norm)"));
+    for &(name, src) in [
+        ("metal", metal_ocean_body),
+        ("glsl", glsl_ocean_body),
+        ("hlsl", hlsl_ocean_body),
+    ]
+    .iter()
+    {
+        assert!(
+            src.contains("p_fade2"),
+            "{name} missing smooth p_fade2 parallax blend"
+        );
+        assert!(
+            src.contains("grazing_mask"),
+            "{name} missing grazing_mask white-line guard"
+        );
+        assert!(
+            src.contains("raw_ndv"),
+            "{name} missing raw_ndv back-facing crest guard"
+        );
+        assert!(
+            src.contains("curv * curv"),
+            "{name} missing analytical wave curvature variance"
+        );
+        assert!(
+            src.contains("tail_rms") || src.contains("EUV_OCEAN_TAIL_RMS"),
+            "{name} missing early Nyquist tail_rms break"
+        );
+        assert!(
+            !src.contains("sign(ky)"),
+            "{name} still uses discontinuous sign(ky) in Kelvin wake"
+        );
+    }
+    let mut sim: LiquidFluidSolver = LiquidFluidSolver::with_config(GyroLiquidConfig::default());
+    for _ in 0..30usize {
+        sim.step(1.0 / 60.0);
+    }
+    let mut snap: FluidSimSnapshot = FluidSimSnapshot::default();
+    sim.capture_snapshot_into(&mut snap);
+    let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
+    let mut gpu_pass: GpuOceanScenePass = GpuOceanScenePass::default();
+    renderer.build_gpu_ocean_pass_into(&snap, 640, 360, &mut gpu_pass);
+    assert_eq!(gpu_pass.get_wake_rgba8().len(), 96 * 72 * 4);
+    assert_eq!(gpu_pass.get_wake_rgba8()[0], 128);
+    assert_eq!(gpu_pass.get_wake_rgba8()[1], 128);
+    assert_eq!(gpu_pass.get_wake_rgba8()[2], 0);
+    assert_eq!(gpu_pass.get_wake_rgba8()[3], 255);
+    let first_verts: usize = gpu_pass.get_boat_vertices().len();
+    assert!(first_verts > 0);
+    renderer.build_gpu_ocean_pass_into(&snap, 640, 360, &mut gpu_pass);
+    assert_eq!(gpu_pass.get_wake_rgba8()[0], 128);
+    assert_eq!(gpu_pass.get_boat_vertices().len(), first_verts);
+    let mut frame: Vec<u8> = Vec::new();
+    let (rw, rh): (u32, u32) = renderer.render_snapshot_into_vec(&snap, 320, 180, &mut frame);
+    assert_eq!((rw, rh), (320, 180));
+    let mut max_row_jump: f32 = 0.0;
+    let horizon_row: usize = ((rh as f32) * 0.58) as usize;
+    let bottom_row: usize = (rh as usize).saturating_sub(4);
+    for y in horizon_row..bottom_row {
+        let mut luma_a: f32 = 0.0;
+        let mut luma_b: f32 = 0.0;
+        let mut count: f32 = 0.0;
+        for x in 40..((rw as usize).saturating_sub(40)) {
+            let i0: usize = (y * (rw as usize) + x) * 4;
+            let i1: usize = ((y + 1) * (rw as usize) + x) * 4;
+            luma_a += f32::from(frame[i0]) * 0.2126
+                + f32::from(frame[i0 + 1]) * 0.7152
+                + f32::from(frame[i0 + 2]) * 0.0722;
+            luma_b += f32::from(frame[i1]) * 0.2126
+                + f32::from(frame[i1 + 1]) * 0.7152
+                + f32::from(frame[i1 + 2]) * 0.0722;
+            count += 1.0;
+        }
+        let row_diff: f32 = ((luma_a - luma_b) / count.max(1.0)).abs();
+        max_row_jump = max_row_jump.max(row_diff);
+    }
+    assert!(
+        max_row_jump < 18.0,
+        "ocean scanlines must stay smooth with zero horizontal discontinuity jumps, got {max_row_jump:.2}"
+    );
 }

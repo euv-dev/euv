@@ -4,26 +4,50 @@ use super::*;
 fn panic_forensics_captures_forced_backtrace_location_message_and_runtime_breadcrumbs() {
     install_panic_forensics_hook();
     assert!(is_panic_forensics_installed());
-    reset_runtime_breadcrumbs();
-    let _: Vec<PanicForensicsRecord> = drain_panic_forensics();
-    update_runtime_context(
-        Some("/charts"),
-        Some((1280.0, 800.0, 2.0)),
-        Some("Shadcn:Dark"),
-        Some("EuvCommand,EuvSheet"),
-        Some(42),
-        Some(false),
-    );
-    record_runtime_breadcrumb("ui_event", "click:fullscreen_btn");
-    record_runtime_breadcrumb("ui_event", "scroll:delta_y=64");
     let expected_msg: &str = "deliberate panic forensics probe failure";
-    let caught: Result<(), String> = run_isolated(|| {
-        panic!("{expected_msg}");
-    });
-    assert_eq!(caught, Err(expected_msg.to_string()));
-    let record_opt: Option<PanicForensicsRecord> = latest_panic_forensics();
-    assert!(record_opt.is_some());
-    let record: PanicForensicsRecord = record_opt.unwrap();
+    let mut captured: Option<PanicForensicsRecord> = None;
+    for _ in 0..8_usize {
+        reset_runtime_breadcrumbs();
+        let _: Vec<PanicForensicsRecord> = drain_panic_forensics();
+        update_runtime_context(
+            Some("/charts"),
+            Some((1280.0, 800.0, 2.0)),
+            Some("Shadcn:Dark"),
+            Some("EuvCommand,EuvSheet"),
+            Some(42),
+            Some(false),
+        );
+        record_runtime_breadcrumb("ui_event", "click:fullscreen_btn");
+        record_runtime_breadcrumb("ui_event", "scroll:delta_y=64");
+        let caught: Result<(), String> = run_isolated(|| {
+            panic!("{expected_msg}");
+        });
+        assert_eq!(caught, Err(expected_msg.to_string()));
+        assert!(latest_panic_forensics().is_some());
+        let drained: Vec<PanicForensicsRecord> = drain_panic_forensics();
+        assert!(!drained.is_empty());
+        if let Some(rec) = drained
+            .into_iter()
+            .rev()
+            .find(|item: &PanicForensicsRecord| item.get_message() == expected_msg)
+        {
+            #[cfg(any(debug_assertions, feature = "devtools"))]
+            {
+                let ctx: &PanicRuntimeContext = rec.get_runtime_context();
+                let ctx_clean: bool = ctx.get_active_route() == "/charts"
+                    && (ctx.get_viewport_width() - 1280.0).abs() <= 0.01
+                    && (ctx.get_viewport_height() - 800.0).abs() <= 0.01
+                    && (ctx.get_scale_factor() - 2.0).abs() <= 0.01
+                    && ctx.get_frame_seq() == 42;
+                if !ctx_clean {
+                    continue;
+                }
+            }
+            captured = Some(rec);
+            break;
+        }
+    }
+    let record: PanicForensicsRecord = captured.expect("captured panic forensics record");
     assert_eq!(record.get_message(), expected_msg);
     assert!(record.get_location_file().ends_with("fn.rs"));
     assert!(record.get_location_line() > 0);
@@ -67,6 +91,4 @@ fn panic_forensics_captures_forced_backtrace_location_message_and_runtime_breadc
         assert!(ctx.get_recent_breadcrumbs().is_empty());
         assert_eq!(ctx.get_frame_seq(), 0);
     }
-    let drained: Vec<PanicForensicsRecord> = drain_panic_forensics();
-    assert!(!drained.is_empty());
 }

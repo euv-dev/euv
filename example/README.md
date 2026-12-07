@@ -4,7 +4,7 @@
 
 # euv-example
 
-**27-Route Modular Cross-Platform Reference Showcase, AI/Kit Studios & Interactive Stress Lab**
+**26-Route Modular Cross-Platform Reference Showcase, AI/Kit Studios & Interactive Stress Lab**
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv-example)](https://crates.io/crates/euv-example)
 [![Docs.rs](https://img.shields.io/docsrs/euv-example?style=flat-square)](https://docs.rs/euv-example)
@@ -20,7 +20,7 @@
 
 ## Overview
 
-`euv-example` is the official cross-platform reference showcase exercising [`euv`](../README.md) and [`euv-ui`](../ui/README.md) across desktop, mobile, web, wearable, and terminal targets. It spans 27 interactive routes including `/ai-studio` (streaming Markdown, AI chat, diff, JSON & 10k virtual logs), `/kit-gallery` (enterprise forms, layout, DataGrid, Kanban & inspector), `/engine-sandbox` (live 3D modeling, PBR ray tracing, Ocean/SPH/MAC fluids, lighting & game algorithms), all 17 Light/Dark themes, ECharts, 3D open-world driving, 6-DOF water physics, media playback, OTA updates, and interactive stress testing.
+`euv-example` is the official cross-platform reference showcase exercising [`euv`](../README.md) and [`euv-ui`](../ui/README.md) across desktop, mobile, web, wearable, and terminal targets. It spans 26 interactive routes including `/ai-studio` (streaming Markdown, AI chat, diff, JSON & 10k virtual logs), `/kit-gallery` (enterprise forms, layout, DataGrid, Kanban & inspector), all 17 Light/Dark themes, ECharts, 3D open-world driving, Blender 3D Studio, 6-DOF water physics, media playback, OTA updates, and interactive stress testing.
 
 ## Installation
 

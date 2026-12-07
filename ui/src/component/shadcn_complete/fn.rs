@@ -83,74 +83,7 @@ pub(crate) fn compute_data_table_column_widths(
     headers: &[String],
     rows: &[Vec<String>],
 ) -> (Vec<f32>, f32) {
-    let mut col_count: usize = headers.len();
-    for row in rows.iter() {
-        if row.len() > col_count {
-            col_count = row.len();
-        }
-    }
-    if col_count == 0 {
-        return (Vec::new(), 0.0);
-    }
-    let mut widths: Vec<f32> = Vec::with_capacity(col_count);
-    let mut total: f32 = 0.0;
-    for ci in 0..col_count {
-        let mut max_w: f32 = headers
-            .get(ci)
-            .map(|height_val: &String| estimate_data_cell_width(height_val.as_str(), 12.0, true))
-            .unwrap_or(0.0);
-        for row in rows.iter() {
-            if let Some(cell) = row.get(ci) {
-                let cw: f32 = estimate_data_cell_width(cell.as_str(), 13.0, false);
-                if cw > max_w {
-                    max_w = cw;
-                }
-            }
-        }
-        let col_w: f32 = (max_w + 38.0).clamp(96.0, 460.0);
-        widths.push(col_w);
-        total += col_w;
-    }
-    (widths, total)
-}
-
-/// Estimates single-line horizontal width of a `EuvDataTable` cell string in logical pixels.
-///
-/// # Arguments
-///
-/// - `&str` - Cell text content.
-/// - `f32` - Font size in logical pixels.
-/// - `bool` - Whether bold/semi-bold weight is used.
-///
-/// # Returns
-///
-/// - `f32` - Estimated single-line width in logical pixels.
-#[must_use]
-fn estimate_data_cell_width(text: &str, font_size: f32, is_bold: bool) -> f32 {
-    let weight_scale: f32 = if is_bold { 1.08 } else { 1.0 };
-    let mut best_w: f32 = 0.0;
-    for line in text.split('\n') {
-        let mut width_val: f32 = 0.0;
-        for ch in line.chars() {
-            let factor: f32 = if !ch.is_ascii() {
-                1.15
-            } else if matches!(
-                ch,
-                'i' | 'l' | 'I' | '1' | '.' | ',' | ':' | ';' | '|' | '!' | '\'' | ' '
-            ) {
-                0.38
-            } else if ch.is_ascii_uppercase() || matches!(ch, 'w' | 'm' | '@' | '%' | '#' | '&') {
-                0.76
-            } else {
-                0.60
-            };
-            width_val += font_size * factor * weight_scale;
-        }
-        if width_val > best_w {
-            best_w = width_val;
-        }
-    }
-    best_w
+    compute_table_column_widths_bounded(headers, rows, (12.0, 13.0), (38.0, 96.0, 460.0))
 }
 
 /// Parses an optional numeric or currency/percentage string into a finite `f64` for `EuvDataTable` sorting.
@@ -186,47 +119,97 @@ fn parse_sortable_number(raw: &str) -> Option<f64> {
     parsed.filter(|item_val: &f64| item_val.is_finite())
 }
 
-/// Compares two `EuvDataTable` cell strings using numeric-aware, case-insensitive ordering.
+/// Compares two pre-parsed `EuvDataTable` cell keys `(numeric_opt, raw_str, unicode_lower_opt)` in `O(1)` numeric / zero-allocation ASCII order.
 ///
 /// # Arguments
 ///
-/// - `&str` - First cell text.
-/// - `&str` - Second cell text.
+/// - `&(Option<f64>, &str, Option<String>)` - Left precomputed sort key.
+/// - `&(Option<f64>, &str, Option<String>)` - Right precomputed sort key.
 ///
 /// # Returns
 ///
 /// - `Ordering` - Deterministic ordering between the two cells.
 #[must_use]
-pub(crate) fn compare_data_table_cells(text_value: &str, label_str: &str) -> Ordering {
-    if let (Some(na), Some(nb)) = (
-        parse_sortable_number(text_value),
-        parse_sortable_number(label_str),
-    ) {
+fn compare_precomputed_data_table_keys(
+    lhs: &(Option<f64>, &str, Option<String>),
+    rhs: &(Option<f64>, &str, Option<String>),
+) -> Ordering {
+    if let (Some(na), Some(nb)) = (lhs.0, rhs.0) {
         let num_ord: Ordering = na.total_cmp(&nb);
         if num_ord != Ordering::Equal {
             return num_ord;
         }
     }
-    if text_value.is_ascii() && label_str.is_ascii() {
-        for (ba, bb) in text_value.bytes().zip(label_str.bytes()) {
+    if lhs.2.is_none() && rhs.2.is_none() {
+        for (ba, bb) in lhs.1.bytes().zip(rhs.1.bytes()) {
             let ord: Ordering = ba.to_ascii_lowercase().cmp(&bb.to_ascii_lowercase());
             if ord != Ordering::Equal {
                 return ord;
             }
         }
-        let len_ord: Ordering = text_value.len().cmp(&label_str.len());
+        let len_ord: Ordering = lhs.1.len().cmp(&rhs.1.len());
         if len_ord != Ordering::Equal {
             return len_ord;
         }
-        return text_value.cmp(label_str);
+        return lhs.1.cmp(rhs.1);
     }
-    let la: String = text_value.to_lowercase();
-    let lb: String = label_str.to_lowercase();
-    let ord: Ordering = la.cmp(&lb);
+    let la_owned: Option<String> = if lhs.2.is_none() {
+        Some(lhs.1.to_lowercase())
+    } else {
+        None
+    };
+    let lb_owned: Option<String> = if rhs.2.is_none() {
+        Some(rhs.1.to_lowercase())
+    } else {
+        None
+    };
+    let la: &str = lhs.2.as_deref().or(la_owned.as_deref()).unwrap_or(lhs.1);
+    let lb: &str = rhs.2.as_deref().or(lb_owned.as_deref()).unwrap_or(rhs.1);
+    let ord: Ordering = la.cmp(lb);
     if ord != Ordering::Equal {
         return ord;
     }
-    text_value.cmp(label_str)
+    lhs.1.cmp(rhs.1)
+}
+
+/// Computes ascending and descending row index permutations for column `col_idx` using an `O(N)` Schwartzian key precomputation pass.
+///
+/// # Arguments
+///
+/// - `&[Vec<String>]` - Table row matrix.
+/// - `usize` - Target column index.
+///
+/// # Returns
+///
+/// - `(Vec<usize>, Vec<usize>)` - Stable `(ascending_indices, descending_indices)` permutations.
+#[must_use]
+pub(crate) fn compute_data_table_col_orders(
+    rows: &[Vec<String>],
+    col_idx: usize,
+) -> (Vec<usize>, Vec<usize>) {
+    let row_count: usize = rows.len();
+    let keys: Vec<(Option<f64>, &str, Option<String>)> = rows
+        .iter()
+        .map(|row: &Vec<String>| {
+            let raw: &str = row.get(col_idx).map(String::as_str).unwrap_or("");
+            let num: Option<f64> = parse_sortable_number(raw);
+            let lower: Option<String> = if raw.is_ascii() {
+                None
+            } else {
+                Some(raw.to_lowercase())
+            };
+            (num, raw, lower)
+        })
+        .collect();
+    let mut asc_idx: Vec<usize> = (0..row_count).collect();
+    asc_idx.sort_by(|&a_i: &usize, &b_i: &usize| {
+        compare_precomputed_data_table_keys(&keys[a_i], &keys[b_i]).then_with(|| a_i.cmp(&b_i))
+    });
+    let mut desc_idx: Vec<usize> = (0..row_count).collect();
+    desc_idx.sort_by(|&a_i: &usize, &b_i: &usize| {
+        compare_precomputed_data_table_keys(&keys[b_i], &keys[a_i]).then_with(|| a_i.cmp(&b_i))
+    });
+    (asc_idx, desc_idx)
 }
 
 /// Maps `EuvTone` to the matching contrast-guaranteed `SurfaceRole`.

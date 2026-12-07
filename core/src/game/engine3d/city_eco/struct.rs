@@ -161,6 +161,24 @@ pub struct InteractiveProp3D {
     /// Short cooldown in seconds preventing repeated impact particle bursts on consecutive frames.
     #[get(type(copy))]
     pub(crate) burst_cooldown_secs: f32,
+    /// Exact local-space mesh bounding box for OBB rigid-body collision and 8-corner ground contact.
+    #[get(type(copy))]
+    pub(crate) local_bounds: AxisAlignedBox3D,
+    /// Local-space bounding box of `attached_obj_index` when present.
+    #[get(type(copy))]
+    pub(crate) attached_local_bounds: AxisAlignedBox3D,
+    /// Unrotated world-scale center-of-mass offset from the mesh pivot base.
+    #[get(type(copy))]
+    pub(crate) com_offset_scaled: Vec3,
+    /// Rigid-body mass in kilograms used for authentic momentum transfer and recoil feedback.
+    #[get(type(copy))]
+    pub(crate) mass_kg: f32,
+    /// Principal local-space inverse moments of inertia `(1/Ix, 1/Iy, 1/Iz)` in `1/(kg*m^2)`.
+    #[get(type(copy))]
+    pub(crate) inv_inertia_local: Vec3,
+    /// Consecutive seconds this knocked prop has remained resting stably on ground below sleep thresholds.
+    #[get(type(copy))]
+    pub(crate) sleep_timer_secs: f32,
 }
 
 /// Aggregated inventory telemetry summarizing populated city ecosystem, street furniture, and perimeter skyline counts.

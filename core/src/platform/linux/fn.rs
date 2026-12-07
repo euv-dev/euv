@@ -4295,6 +4295,41 @@ pub(crate) fn linux_egl_present_submission(
     }
 }
 
+/// Updates `eglSwapInterval` on an existing `LinuxEglGlesSurface` (`0` = uncapped non-blocking, `1` = VSync).
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSurface` - Active EGL/GLES3 surface.
+/// - `i32` - EGL swap interval (`0` for uncapped, `1` for VSync).
+pub(crate) fn linux_egl_set_swap_interval(surface: &LinuxEglGlesSurface, interval: i32) {
+    let syms: &LinuxEglGlesSyms = linux_egl_gles_syms();
+    let dpy: *mut c_void = surface.get_egl_display() as *mut c_void;
+    let ctx: *mut c_void = surface.get_egl_context() as *mut c_void;
+    let surf: *mut c_void = surface.get_egl_surface() as *mut c_void;
+    if dpy.is_null()
+        || ctx.is_null()
+        || surf.is_null()
+        || syms.get_egl_make_current() == 0
+        || syms.get_egl_swap_interval() == 0
+    {
+        return;
+    }
+    // SAFETY: Invokes validated dynamically loaded `eglMakeCurrent` and `eglSwapInterval` symbols.
+    unsafe {
+        let make_current: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+        ) -> u32 = transmute(syms.get_egl_make_current() as *const c_void);
+        if make_current(dpy, surf, surf, ctx) != 0 {
+            let swap_interval: unsafe extern "C" fn(*mut c_void, i32) -> u32 =
+                transmute(syms.get_egl_swap_interval() as *const c_void);
+            let _: u32 = swap_interval(dpy, interval);
+        }
+    }
+}
+
 /// Releases all GLES3 textures/buffers/program, EGL surface/context/display, and `wl_egl_window` owned by `surface`.
 ///
 /// # Arguments
@@ -4536,6 +4571,19 @@ pub(crate) unsafe extern "C" fn linux_wl_registry_global(
                 null_mut(),
             );
             state.shm = proxy as usize;
+        } else if iface_str == WL_IFACE_XDG_WM_BASE && state.xdg_wm_base == 0 {
+            let proxy: *mut c_void = marshal_bind(
+                registry,
+                WL_OPCODE_REGISTRY_BIND,
+                (&raw const XDG_WM_BASE_INTERFACE).cast::<c_void>(),
+                1,
+                0,
+                name,
+                interface,
+                1,
+                null_mut(),
+            );
+            state.xdg_wm_base = proxy as usize;
         }
     }
 }
@@ -4571,16 +4619,217 @@ pub(crate) unsafe extern "C" fn linux_wl_buffer_release(data: *mut c_void, _buff
     }
 }
 
-/// Binds `wl_compositor` and `wl_shm` via `wl_display.get_registry` and creates a live `wl_surface`.
+/// Wayland `xdg_wm_base.ping` callback replying immediately with `pong(serial)` so compositors never flag the app as unresponsive.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Unused listener userdata.
+/// - `*mut c_void` - Live `xdg_wm_base*` proxy.
+/// - `u32` - Compositor ping serial number.
+pub(crate) unsafe extern "C" fn linux_xdg_wm_base_ping(
+    _data: *mut c_void,
+    wm_base: *mut c_void,
+    serial: u32,
+) {
+    if wm_base.is_null() {
+        return;
+    }
+    let wl: &LinuxWaylandSyms = linux_wayland_syms();
+    if wl.proxy_marshal_flags == 0 {
+        return;
+    }
+    // SAFETY: Standard `xdg_wm_base.pong(serial)` reply on live proxy.
+    unsafe {
+        let marshal_pong: unsafe extern "C" fn(
+            *mut c_void,
+            u32,
+            *const c_void,
+            u32,
+            u32,
+            u32,
+        ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+        let _: *mut c_void = marshal_pong(wm_base, XDG_WM_BASE_OPCODE_PONG, null(), 1, 0, serial);
+    }
+}
+
+/// Wayland `xdg_surface.configure` callback acknowledging the configure serial and signaling pending live resize.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Pointer to `WaylandXdgState`.
+/// - `*mut c_void` - Live `xdg_surface*` proxy.
+/// - `u32` - Compositor configure serial number.
+pub(crate) unsafe extern "C" fn linux_xdg_surface_configure(
+    data: *mut c_void,
+    xdg_surface: *mut c_void,
+    serial: u32,
+) {
+    let wl: &LinuxWaylandSyms = linux_wayland_syms();
+    if !xdg_surface.is_null() && wl.proxy_marshal_flags != 0 {
+        // SAFETY: Standard `xdg_surface.ack_configure(serial)` reply on live proxy.
+        unsafe {
+            let marshal_ack: unsafe extern "C" fn(
+                *mut c_void,
+                u32,
+                *const c_void,
+                u32,
+                u32,
+                u32,
+            ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+            let _: *mut c_void = marshal_ack(
+                xdg_surface,
+                XDG_SURFACE_OPCODE_ACK_CONFIGURE,
+                null(),
+                1,
+                0,
+                serial,
+            );
+        }
+    }
+    if !data.is_null() {
+        // SAFETY: `data` points to the heap-allocated `WaylandXdgState` kept alive by `LinuxWindowRecord`.
+        let st: &WaylandXdgState = unsafe { &*data.cast::<WaylandXdgState>() };
+        st.configure_ready.store(true, Ordering::Release);
+    }
+}
+
+/// Wayland `xdg_toplevel.configure` callback recording compositor-requested live window dimensions.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Pointer to `WaylandXdgState`.
+/// - `*mut c_void` - Live `xdg_toplevel*` proxy.
+/// - `i32` - Configured logical width (`0` when client chooses).
+/// - `i32` - Configured logical height (`0` when client chooses).
+/// - `*mut c_void` - Compositor state array (`wl_array*`).
+pub(crate) unsafe extern "C" fn linux_xdg_toplevel_configure(
+    data: *mut c_void,
+    _toplevel: *mut c_void,
+    width: i32,
+    height: i32,
+    _states: *mut c_void,
+) {
+    if data.is_null() {
+        return;
+    }
+    // SAFETY: `data` points to the heap-allocated `WaylandXdgState` kept alive by `LinuxWindowRecord`.
+    let st: &WaylandXdgState = unsafe { &*data.cast::<WaylandXdgState>() };
+    if width > 0 && height > 0 {
+        st.pending_width.store(width as u32, Ordering::Release);
+        st.pending_height.store(height as u32, Ordering::Release);
+    }
+}
+
+/// Wayland `xdg_toplevel.close` callback signaling graceful window close.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Pointer to `WaylandXdgState`.
+/// - `*mut c_void` - Live `xdg_toplevel*` proxy.
+pub(crate) unsafe extern "C" fn linux_xdg_toplevel_close(
+    data: *mut c_void,
+    _toplevel: *mut c_void,
+) {
+    if data.is_null() {
+        return;
+    }
+    // SAFETY: `data` points to the heap-allocated `WaylandXdgState` kept alive by `LinuxWindowRecord`.
+    let st: &WaylandXdgState = unsafe { &*data.cast::<WaylandXdgState>() };
+    st.close_requested.store(true, Ordering::Release);
+}
+
+/// Destroys Wayland `xdg_toplevel` and `xdg_surface` proxies cleanly prior to dropping `WaylandXdgState`.
+///
+/// # Arguments
+///
+/// - `usize` - `xdg_toplevel*` proxy (`0` ignored).
+/// - `usize` - `xdg_surface*` proxy (`0` ignored).
+pub(crate) fn linux_wayland_destroy_xdg_proxies(xdg_toplevel: usize, xdg_surface: usize) {
+    let wl: &LinuxWaylandSyms = linux_wayland_syms();
+    if wl.proxy_marshal_flags == 0 {
+        return;
+    }
+    // SAFETY: Destroys valid `xdg_toplevel` and `xdg_surface` proxies using `WL_MARSHAL_FLAG_DESTROY`.
+    unsafe {
+        let marshal_destroy: unsafe extern "C" fn(
+            *mut c_void,
+            u32,
+            *const c_void,
+            u32,
+            u32,
+        ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+        if xdg_toplevel != 0 {
+            let _: *mut c_void = marshal_destroy(
+                xdg_toplevel as *mut c_void,
+                XDG_TOPLEVEL_OPCODE_DESTROY,
+                null(),
+                1,
+                WL_MARSHAL_FLAG_DESTROY,
+            );
+        }
+        if xdg_surface != 0 {
+            let _: *mut c_void = marshal_destroy(
+                xdg_surface as *mut c_void,
+                XDG_SURFACE_OPCODE_DESTROY,
+                null(),
+                1,
+                WL_MARSHAL_FLAG_DESTROY,
+            );
+        }
+    }
+}
+
+/// Sets the Wayland `xdg_toplevel` title string when an `xdg_toplevel` proxy is active.
+///
+/// # Arguments
+///
+/// - `usize` - Live `xdg_toplevel*` proxy pointer.
+/// - `&str` - Desired UTF-8 window title.
+pub(crate) fn linux_wayland_set_title(xdg_toplevel: usize, title: &str) {
+    if xdg_toplevel == 0 {
+        return;
+    }
+    let wl: &LinuxWaylandSyms = linux_wayland_syms();
+    if wl.proxy_marshal_flags == 0 {
+        return;
+    }
+    if let Ok(c_title) = CString::new(title) {
+        // SAFETY: Standard `xdg_toplevel.set_title(title)` request on live proxy.
+        unsafe {
+            let marshal_title: unsafe extern "C" fn(
+                *mut c_void,
+                u32,
+                *const c_void,
+                u32,
+                u32,
+                *const c_char,
+            ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+            let _: *mut c_void = marshal_title(
+                xdg_toplevel as *mut c_void,
+                XDG_TOPLEVEL_OPCODE_SET_TITLE,
+                null(),
+                1,
+                0,
+                c_title.as_ptr(),
+            );
+        }
+    }
+}
+
+/// Binds `wl_compositor`, `wl_shm`, and `xdg_wm_base` via `wl_display.get_registry`, creating a live `wl_surface` plus `xdg_surface` and `xdg_toplevel` configure listeners.
 ///
 /// # Arguments
 ///
 /// - `*mut c_void` - Live `wl_display*` connection pointer.
+/// - `&str` - Initial window title string.
 ///
 /// # Returns
 ///
-/// - `(usize, usize, u64, u32)` - `(wl_compositor*, wl_shm*, wl_surface*, surface_version)`.
-fn linux_wayland_bind_globals(wl_display: *mut c_void) -> (usize, usize, u64, u32) {
+/// - `(usize, usize, u64, u32, usize, usize, usize, usize)` - `(wl_compositor*, wl_shm*, wl_surface*, surface_version, xdg_wm_base*, xdg_surface*, xdg_toplevel*, xdg_state_raw)`.
+fn linux_wayland_bind_globals(
+    wl_display: *mut c_void,
+    title: &str,
+) -> (usize, usize, u64, u32, usize, usize, usize, usize) {
     let wl: &LinuxWaylandSyms = linux_wayland_syms();
     if wl_display.is_null()
         || wl.proxy_marshal_flags == 0
@@ -4588,9 +4837,9 @@ fn linux_wayland_bind_globals(wl_display: *mut c_void) -> (usize, usize, u64, u3
         || wl.display_roundtrip == 0
         || wl.registry_interface == 0
     {
-        return (0, 0, 0, 0);
+        return (0, 0, 0, 0, 0, 0, 0, 0);
     }
-    // SAFETY: Invokes standard Wayland `wl_display.get_registry`, attaches `WL_REGISTRY_LISTENER`, roundtrips, and creates a `wl_surface`.
+    // SAFETY: Invokes standard Wayland `wl_display.get_registry`, attaches `WL_REGISTRY_LISTENER`, roundtrips, and creates `wl_surface` + `xdg_toplevel`.
     unsafe {
         let marshal_get_reg: unsafe extern "C" fn(
             *mut c_void,
@@ -4613,7 +4862,7 @@ fn linux_wayland_bind_globals(wl_display: *mut c_void) -> (usize, usize, u64, u3
             null_mut(),
         );
         if registry.is_null() {
-            return (0, 0, 0, 0);
+            return (0, 0, 0, 0, 0, 0, 0, 0);
         }
         let mut bind_state: WlRegistryBindState = WlRegistryBindState::default();
         let _: i32 = add_listener(
@@ -4629,6 +4878,9 @@ fn linux_wayland_bind_globals(wl_display: *mut c_void) -> (usize, usize, u64, u3
         }
         let mut surface: u64 = 0;
         let mut surface_version: u32 = bind_state.compositor_version;
+        let mut xdg_surface_addr: usize = 0;
+        let mut xdg_toplevel_addr: usize = 0;
+        let mut xdg_state_raw: usize = 0;
         if bind_state.compositor != 0 && wl.surface_interface != 0 {
             let marshal_create_surface: unsafe extern "C" fn(
                 *mut c_void,
@@ -4652,12 +4904,95 @@ fn linux_wayland_bind_globals(wl_display: *mut c_void) -> (usize, usize, u64, u3
                     transmute(wl.proxy_get_version as *const c_void);
                 surface_version = get_ver(wl_surface);
             }
+            if !wl_surface.is_null() && bind_state.xdg_wm_base != 0 {
+                let wm_base: *mut c_void = bind_state.xdg_wm_base as *mut c_void;
+                let _: i32 = add_listener(
+                    wm_base,
+                    (&raw const XDG_WM_BASE_LISTENER).cast::<c_void>(),
+                    null_mut(),
+                );
+                let marshal_get_xdg_surface: unsafe extern "C" fn(
+                    *mut c_void,
+                    u32,
+                    *const c_void,
+                    u32,
+                    u32,
+                    *mut c_void,
+                    *mut c_void,
+                ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+                let xdg_surf: *mut c_void = marshal_get_xdg_surface(
+                    wm_base,
+                    XDG_WM_BASE_OPCODE_GET_XDG_SURFACE,
+                    (&raw const XDG_SURFACE_INTERFACE).cast::<c_void>(),
+                    1,
+                    0,
+                    null_mut(),
+                    wl_surface,
+                );
+                if !xdg_surf.is_null() {
+                    let state_arc: Arc<WaylandXdgState> = Arc::new(WaylandXdgState::default());
+                    let state_ptr: *mut c_void =
+                        Arc::into_raw(state_arc).cast_mut().cast::<c_void>();
+                    xdg_state_raw = state_ptr as usize;
+                    xdg_surface_addr = xdg_surf as usize;
+                    let _: i32 = add_listener(
+                        xdg_surf,
+                        (&raw const XDG_SURFACE_LISTENER).cast::<c_void>(),
+                        state_ptr,
+                    );
+                    let marshal_get_toplevel: unsafe extern "C" fn(
+                        *mut c_void,
+                        u32,
+                        *const c_void,
+                        u32,
+                        u32,
+                        *mut c_void,
+                    )
+                        -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+                    let toplevel: *mut c_void = marshal_get_toplevel(
+                        xdg_surf,
+                        XDG_SURFACE_OPCODE_GET_TOPLEVEL,
+                        (&raw const XDG_TOPLEVEL_INTERFACE).cast::<c_void>(),
+                        1,
+                        0,
+                        null_mut(),
+                    );
+                    if !toplevel.is_null() {
+                        xdg_toplevel_addr = toplevel as usize;
+                        let _: i32 = add_listener(
+                            toplevel,
+                            (&raw const XDG_TOPLEVEL_LISTENER).cast::<c_void>(),
+                            state_ptr,
+                        );
+                        linux_wayland_set_title(xdg_toplevel_addr, title);
+                    }
+                    let marshal_commit: unsafe extern "C" fn(
+                        *mut c_void,
+                        u32,
+                        *const c_void,
+                        u32,
+                        u32,
+                    ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+                    let _: *mut c_void = marshal_commit(
+                        wl_surface,
+                        WL_OPCODE_SURFACE_COMMIT,
+                        null(),
+                        surface_version.max(1),
+                        0,
+                    );
+                    let _: i32 = roundtrip(wl_display);
+                }
+            }
         }
         (
             bind_state.compositor,
             bind_state.shm,
             surface,
             surface_version,
+            bind_state.xdg_wm_base,
+            xdg_surface_addr,
+            xdg_toplevel_addr,
+            xdg_state_raw,
         )
     }
 }
@@ -4838,12 +5173,17 @@ pub(crate) fn linux_create_native_window(
                     transmute(wl.display_connect as *const c_void);
                 let wl_display: *mut c_void = wl_connect(null());
                 if !wl_display.is_null() {
-                    let (wl_compositor, wl_shm, wl_surface, wl_surface_version): (
-                        usize,
-                        usize,
-                        u64,
-                        u32,
-                    ) = linux_wayland_bind_globals(wl_display);
+                    let (
+                        wl_compositor,
+                        wl_shm,
+                        wl_surface,
+                        wl_surface_version,
+                        xdg_wm_base,
+                        xdg_surface,
+                        xdg_toplevel,
+                        xdg_state_raw,
+                    ): (usize, usize, u64, u32, usize, usize, usize, usize) =
+                        linux_wayland_bind_globals(wl_display, config.get_title());
                     let scale_factor: f32 = linux_x11_query_scale_factor(null_mut());
                     return Ok(LinuxNativeWindowHandle {
                         lib: wl.lib,
@@ -4861,6 +5201,10 @@ pub(crate) fn linux_create_native_window(
                         wl_compositor,
                         wl_shm,
                         wl_surface_version,
+                        xdg_wm_base,
+                        xdg_surface,
+                        xdg_toplevel,
+                        xdg_state_raw,
                     });
                 }
             }
@@ -4970,6 +5314,10 @@ pub(crate) fn linux_create_native_window(
                     wl_compositor: 0,
                     wl_shm: 0,
                     wl_surface_version: 0,
+                    xdg_wm_base: 0,
+                    xdg_surface: 0,
+                    xdg_toplevel: 0,
+                    xdg_state_raw: 0,
                 });
             }
         }
@@ -4979,12 +5327,17 @@ pub(crate) fn linux_create_native_window(
                 transmute(wl.display_connect as *const c_void);
             let wl_display: *mut c_void = wl_connect(null());
             if !wl_display.is_null() {
-                let (wl_compositor, wl_shm, wl_surface, wl_surface_version): (
-                    usize,
-                    usize,
-                    u64,
-                    u32,
-                ) = linux_wayland_bind_globals(wl_display);
+                let (
+                    wl_compositor,
+                    wl_shm,
+                    wl_surface,
+                    wl_surface_version,
+                    xdg_wm_base,
+                    xdg_surface,
+                    xdg_toplevel,
+                    xdg_state_raw,
+                ): (usize, usize, u64, u32, usize, usize, usize, usize) =
+                    linux_wayland_bind_globals(wl_display, config.get_title());
                 return Ok(LinuxNativeWindowHandle {
                     lib: wl.lib,
                     is_wayland: true,
@@ -5001,6 +5354,10 @@ pub(crate) fn linux_create_native_window(
                     wl_compositor,
                     wl_shm,
                     wl_surface_version,
+                    xdg_wm_base,
+                    xdg_surface,
+                    xdg_toplevel,
+                    xdg_state_raw,
                 });
             }
         }
@@ -5035,44 +5392,6 @@ pub(crate) fn linux_x11_map_window(display: usize, window: u64) {
             let _: i32 = x_flush(display as *mut c_void);
         }
     }
-}
-
-/// Packs a dirty sub-rectangle of an RGBA8 `Framebuffer` into contiguous BGRA8 pixels for X11 sub-rect `XPutImage`.
-///
-/// # Arguments
-///
-/// - `&Framebuffer` - Source RGBA8 framebuffer.
-/// - `u32` - Inclusive left pixel coordinate.
-/// - `u32` - Inclusive top pixel coordinate.
-/// - `u32` - Sub-rectangle width in pixels.
-/// - `u32` - Sub-rectangle height in pixels.
-///
-/// # Returns
-///
-/// - `Vec<u8>` - Packed BGRA8 sub-rectangle bytes.
-fn linux_pack_bgra_subrect(
-    framebuffer: &Framebuffer,
-    x0: u32,
-    y0: u32,
-    width: u32,
-    height: u32,
-) -> Vec<u8> {
-    let fb_w: usize = framebuffer.get_width() as usize;
-    let src: &[u8] = framebuffer.get_pixels().as_slice();
-    let mut bgra: Vec<u8> = Vec::with_capacity((width as usize) * (height as usize) * 4);
-    for row in y0..(y0 + height) {
-        let row_start: usize = ((row as usize) * fb_w + (x0 as usize)) * 4;
-        let row_end: usize = row_start + (width as usize) * 4;
-        if row_end <= src.len() {
-            for px in src[row_start..row_end].as_chunks::<4>().0 {
-                bgra.push(px[2]);
-                bgra.push(px[1]);
-                bgra.push(px[0]);
-                bgra.push(px[3]);
-            }
-        }
-    }
-    bgra
 }
 
 /// Normalizes a `DamageRegion` into clamped non-empty physical pixel rectangles `(x, y, width, height)` for Wayland/X11 submission.
@@ -5342,7 +5661,7 @@ fn linux_x11_present_framebuffer_region(
             let mut bgra: Vec<u8> = if x0 == 0 && y0 == 0 && rw == fb_w && rh == fb_h {
                 framebuffer.to_bgra_bytes()
             } else {
-                linux_pack_bgra_subrect(framebuffer, x0, y0, rw, rh)
+                pack_bgra_subrect(framebuffer, x0, y0, rw, rh)
             };
             let stride: i32 = (rw as i32) * 4;
             let img: *mut c_void = x_create_img(
@@ -5720,6 +6039,58 @@ unsafe fn linux_x11_handle_raw_event(
     }
 }
 
+/// Drains pending Wayland `xdg_surface.configure` and `xdg_toplevel.close` state transitions from `windows` into `out_events`.
+///
+/// # Arguments
+///
+/// - `&mut HashMap<WindowId, LinuxWindowRecord>` - Active Linux window records updated in place on resize.
+/// - `&mut Vec<WindowEvent>` - Sink receiving translated `CloseRequested` and `Resized` window events.
+pub(crate) fn linux_drain_wayland_xdg_events(
+    windows: &mut HashMap<WindowId, LinuxWindowRecord>,
+    out_events: &mut Vec<WindowEvent>,
+) {
+    for (&wid, rec) in windows.iter_mut() {
+        if !rec.get_is_wayland() {
+            continue;
+        }
+        let (close_now, configured_dims): (bool, Option<(u32, u32)>) = {
+            let LinuxWindowRecord { xdg_state, .. } = rec;
+            if let Some(st) = xdg_state.as_ref() {
+                let closing: bool = st.close_requested.swap(false, Ordering::AcqRel);
+                let dims: Option<(u32, u32)> = if st.configure_ready.swap(false, Ordering::AcqRel) {
+                    let w: u32 = st.pending_width.load(Ordering::Acquire);
+                    let h: u32 = st.pending_height.load(Ordering::Acquire);
+                    if w > 0 && h > 0 { Some((w, h)) } else { None }
+                } else {
+                    None
+                };
+                (closing, dims)
+            } else {
+                (false, None)
+            }
+        };
+        if close_now {
+            out_events.push(WindowEvent::CloseRequested(wid));
+        }
+        if let Some((log_w, log_h)) = configured_dims {
+            let scale: f32 = clamp_viewport_scale(rec.get_state().get_scale_factor());
+            let prev_w: u32 = rec.get_state().get_logical_width().round().max(1.0) as u32;
+            let prev_h: u32 = rec.get_state().get_logical_height().round().max(1.0) as u32;
+            if log_w != prev_w || log_h != prev_h {
+                let phys_w: u32 = compute_lossless_physical_dim(f64::from(log_w), scale);
+                let phys_h: u32 = compute_lossless_physical_dim(f64::from(log_h), scale);
+                rec.get_mut_config().set_width(log_w);
+                rec.get_mut_config().set_height(log_h);
+                rec.get_mut_state().set_logical_width(log_w as f32);
+                rec.get_mut_state().set_logical_height(log_h as f32);
+                rec.get_mut_state().set_physical_width(phys_w);
+                rec.get_mut_state().set_physical_height(phys_h);
+                out_events.push(WindowEvent::Resized(wid, log_w, log_h, scale));
+            }
+        }
+    }
+}
+
 /// Pumps all queued X11 and Wayland events non-blockingly using cached symbols (zero per-frame `dlsym`).
 ///
 /// # Arguments
@@ -5753,6 +6124,7 @@ pub(crate) fn linux_x11_pump_events(
             }
         }
     }
+    linux_drain_wayland_xdg_events(windows, out_events);
     let syms: &LinuxX11Syms = linux_x11_syms();
     if syms.pending == 0 || syms.next_event == 0 {
         return;

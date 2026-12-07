@@ -41,12 +41,12 @@ pub enum GraphicsBackend {
 /// Swapchain presentation synchronization mode.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum PresentMode {
-    /// Synchronized to display VBlank (tear-free, energy efficient).
-    #[default]
+    /// Synchronized to display VBlank (tear-free, display-refresh bounded).
     VSync,
-    /// Immediate unsynchronized presentation for lowest latency.
+    /// Immediate unsynchronized uncapped presentation for device-max and beyond throughput (default).
+    #[default]
     Immediate,
-    /// Triple-buffered mailbox presentation for tear-free low latency.
+    /// Triple-buffered mailbox presentation for tear-free low-latency uncapped rendering.
     Mailbox,
 }
 

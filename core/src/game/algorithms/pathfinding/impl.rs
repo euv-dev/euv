@@ -365,7 +365,7 @@ impl GridPathfinder {
         } else {
             0.0
         };
-        min_heap_f32_push(&mut scratch.open_heap, start_h, start_idx);
+        min_heap_push(&mut scratch.open_heap, start_h, start_idx);
         let dirs_4: [(isize, isize, f32); 4] =
             [(1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0)];
         let dirs_8: [(isize, isize, f32); 8] = [
@@ -384,7 +384,7 @@ impl GridPathfinder {
         };
         let mut nodes_expanded: usize = 0;
         let mut found: bool = false;
-        while let Some((_, current_idx)) = min_heap_f32_pop(&mut scratch.open_heap) {
+        while let Some((_, current_idx)) = min_heap_pop(&mut scratch.open_heap) {
             if scratch.closed_gen[current_idx] == gen_id {
                 continue;
             }
@@ -428,7 +428,7 @@ impl GridPathfinder {
                     } else {
                         0.0
                     };
-                    min_heap_f32_push(&mut scratch.open_heap, tentative_g + heuristic, next_idx);
+                    min_heap_push(&mut scratch.open_heap, tentative_g + heuristic, next_idx);
                 }
             }
         }
@@ -501,7 +501,7 @@ impl GridPathfinder {
         scratch.seen_gen[start_idx] = gen_id;
         scratch.g_scores[start_idx] = 0.0;
         scratch.came_from[start_idx] = usize::MAX;
-        min_heap_f32_push(&mut scratch.open_heap, 0.0, start_idx);
+        min_heap_push(&mut scratch.open_heap, 0.0, start_idx);
         let dirs_4: [(isize, isize, f32); 4] =
             [(1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0)];
         let dirs_8: [(isize, isize, f32); 8] = [
@@ -520,7 +520,7 @@ impl GridPathfinder {
         };
         let mut nodes_expanded: usize = 0;
         let mut reached_goal: Option<usize> = None;
-        while let Some((_, current_idx)) = min_heap_f32_pop(&mut scratch.open_heap) {
+        while let Some((_, current_idx)) = min_heap_pop(&mut scratch.open_heap) {
             if scratch.closed_gen[current_idx] == gen_id {
                 continue;
             }
@@ -556,7 +556,7 @@ impl GridPathfinder {
                     scratch.seen_gen[next_idx] = gen_id;
                     scratch.g_scores[next_idx] = tentative_g;
                     scratch.came_from[next_idx] = current_idx;
-                    min_heap_f32_push(&mut scratch.open_heap, tentative_g, next_idx);
+                    min_heap_push(&mut scratch.open_heap, tentative_g, next_idx);
                 }
             }
         }
@@ -846,7 +846,7 @@ impl GridPathfinder {
         scratch.seen_gen[start_idx] = gen_id;
         scratch.g_scores[start_idx] = 0.0;
         scratch.came_from[start_idx] = usize::MAX;
-        min_heap_f32_push(
+        min_heap_push(
             &mut scratch.open_heap,
             grid_heuristic(start, goal, connectivity, unit_cost),
             start_idx,
@@ -854,7 +854,7 @@ impl GridPathfinder {
         let mut nodes_expanded: usize = 0;
         let mut found: bool = false;
         let mut dir_buf: [(isize, isize); 8] = [(0, 0); 8];
-        while let Some((_, current_idx)) = min_heap_f32_pop(&mut scratch.open_heap) {
+        while let Some((_, current_idx)) = min_heap_pop(&mut scratch.open_heap) {
             if scratch.closed_gen[current_idx] == gen_id {
                 continue;
             }
@@ -892,7 +892,7 @@ impl GridPathfinder {
                         scratch.g_scores[jump_idx] = tentative_g;
                         scratch.came_from[jump_idx] = current_idx;
                         let h_val: f32 = grid_heuristic(jump_coord, goal, connectivity, unit_cost);
-                        min_heap_f32_push(&mut scratch.open_heap, tentative_g + h_val, jump_idx);
+                        min_heap_push(&mut scratch.open_heap, tentative_g + h_val, jump_idx);
                     }
                 }
             }
@@ -1029,35 +1029,41 @@ impl NavMesh2D {
         let count: usize = polygons.len();
         let mut adjacency: Vec<Vec<NavPortal2D>> = vec![Vec::new(); count];
         let eps_sq: f32 = NAV_EDGE_EPSILON * NAV_EDGE_EPSILON;
-        for poly_a in 0..count {
-            let verts_a: &[Vec2] = polygons[poly_a].get_vertices();
-            let len_a: usize = verts_a.len();
-            if len_a < 3 {
+        let quant_scale: f32 = 1.0 / (NAV_EDGE_EPSILON * 8.0);
+        let mut edge_buckets: HashMap<[i64; 4], Vec<(usize, Vec2, Vec2)>> =
+            HashMap::with_capacity(count.saturating_mul(4));
+        for (poly_idx, poly) in polygons.iter().enumerate() {
+            let verts: &[Vec2] = poly.get_vertices();
+            let vlen: usize = verts.len();
+            if vlen < 3 {
                 continue;
             }
-            for poly_b in (poly_a + 1)..count {
-                let verts_b: &[Vec2] = polygons[poly_b].get_vertices();
-                let len_b: usize = verts_b.len();
-                if len_b < 3 {
-                    continue;
-                }
-                for ea in 0..len_a {
-                    let a0: Vec2 = verts_a[ea];
-                    let a1: Vec2 = verts_a[(ea + 1) % len_a];
-                    for eb in 0..len_b {
-                        let b0: Vec2 = verts_b[eb];
-                        let b1: Vec2 = verts_b[(eb + 1) % len_b];
+            for e_idx in 0..vlen {
+                let a0: Vec2 = verts[e_idx];
+                let a1: Vec2 = verts[(e_idx + 1) % vlen];
+                let key: [i64; 4] = quantize_nav_edge_key(a0, a1, quant_scale);
+                if let Some(existing) = edge_buckets.get(&key) {
+                    for &(other_poly, b0, b1) in existing.iter() {
+                        if other_poly == poly_idx {
+                            continue;
+                        }
                         let match_opp: bool =
                             pf_vec2_dist_sq(a0, b1) <= eps_sq && pf_vec2_dist_sq(a1, b0) <= eps_sq;
                         let match_same: bool =
                             pf_vec2_dist_sq(a0, b0) <= eps_sq && pf_vec2_dist_sq(a1, b1) <= eps_sq;
                         if match_opp || match_same {
                             let midpoint: Vec2 = pf_vec2_scale(pf_vec2_add(a0, a1), 0.5);
-                            adjacency[poly_a].push(NavPortal2D::new(poly_b, a1, a0, midpoint));
-                            adjacency[poly_b].push(NavPortal2D::new(poly_a, a0, a1, midpoint));
+                            adjacency[other_poly]
+                                .push(NavPortal2D::new(poly_idx, b1, b0, midpoint));
+                            adjacency[poly_idx]
+                                .push(NavPortal2D::new(other_poly, b0, b1, midpoint));
                         }
                     }
                 }
+                edge_buckets
+                    .entry(key)
+                    .or_default()
+                    .push((poly_idx, a0, a1));
             }
         }
         let scratch: NavMeshScratch = NavMeshScratch {
@@ -1166,13 +1172,13 @@ impl NavMesh2D {
         scratch.came_from_poly[start_poly] = usize::MAX;
         scratch.came_from_portal[start_poly] = usize::MAX;
         let start_center: Vec2 = self.get_polygons()[start_poly].get_center();
-        min_heap_f32_push(
+        min_heap_push(
             &mut scratch.open_heap,
             pf_vec2_dist(start_center, goal),
             start_poly,
         );
         let mut found: bool = false;
-        while let Some((_, current_poly)) = min_heap_f32_pop(&mut scratch.open_heap) {
+        while let Some((_, current_poly)) = min_heap_pop(&mut scratch.open_heap) {
             if scratch.closed_gen[current_poly] == gen_id {
                 continue;
             }
@@ -1205,7 +1211,7 @@ impl NavMesh2D {
                     scratch.came_from_poly[neighbor] = current_poly;
                     scratch.came_from_portal[neighbor] = portal_idx;
                     let heuristic: f32 = pf_vec2_dist(portal.get_midpoint(), goal);
-                    min_heap_f32_push(&mut scratch.open_heap, tentative_g + heuristic, neighbor);
+                    min_heap_push(&mut scratch.open_heap, tentative_g + heuristic, neighbor);
                 }
             }
         }
@@ -1315,7 +1321,7 @@ impl FlowFieldGrid {
                 let idx: usize = goal.get_y() * width + goal.get_x();
                 if costs[idx] < FLOW_IMPASSABLE {
                     integration[idx] = 0;
-                    min_heap_u32_push(&mut scratch.open_heap, 0, idx);
+                    min_heap_push(&mut scratch.open_heap, 0, idx);
                 }
             }
         }
@@ -1329,7 +1335,7 @@ impl FlowFieldGrid {
             (-1, 1, 14),
             (-1, -1, 14),
         ];
-        while let Some((dist, current_idx)) = min_heap_u32_pop(&mut scratch.open_heap) {
+        while let Some((dist, current_idx)) = min_heap_pop(&mut scratch.open_heap) {
             if dist > integration[current_idx] {
                 continue;
             }
@@ -1359,7 +1365,7 @@ impl FlowFieldGrid {
                     dist.saturating_add(base_step.saturating_mul(cell_cost as u32));
                 if next_dist < integration[next_idx] {
                     integration[next_idx] = next_dist;
-                    min_heap_u32_push(&mut scratch.open_heap, next_dist, next_idx);
+                    min_heap_push(&mut scratch.open_heap, next_dist, next_idx);
                 }
             }
         }
@@ -1585,6 +1591,10 @@ impl OrcaCrowdSolver {
                 proj_lines: Vec::with_capacity(32),
                 new_velocities: Vec::with_capacity(64),
                 neighbor_indices: Vec::with_capacity(32),
+                cell_counts: Vec::new(),
+                cell_offsets: Vec::new(),
+                cell_agents: Vec::new(),
+                agent_buckets: Vec::new(),
             },
         }
     }
@@ -1643,6 +1653,48 @@ impl OrcaCrowdSolver {
         scratch.new_velocities.clear();
         scratch.new_velocities.resize(count, Vec2::zero());
         let agents: &[OrcaAgent2D] = self.get_agents();
+        let use_spatial_grid: bool = count >= 24;
+        let mut cell_size: f32 = 1.0;
+        let mut bucket_mask: usize = 0;
+        if use_spatial_grid {
+            let mut max_nb_dist: f32 = self.get_config().get_default_neighbor_dist().max(1.0);
+            for agent in agents.iter() {
+                max_nb_dist = max_nb_dist.max(agent.get_neighbor_dist());
+            }
+            cell_size = max_nb_dist.max(1.0);
+            let inv_cell: f32 = 1.0 / cell_size;
+            let bucket_count: usize = (count * 2).next_power_of_two().clamp(64, 16_384);
+            bucket_mask = bucket_count - 1;
+            scratch.cell_counts.clear();
+            scratch.cell_counts.resize(bucket_count, 0);
+            scratch.agent_buckets.clear();
+            scratch.agent_buckets.reserve(count);
+            for agent in agents.iter() {
+                let cx: i32 = (agent.get_position().get_x() * inv_cell).floor() as i32;
+                let cy: i32 = (agent.get_position().get_y() * inv_cell).floor() as i32;
+                let h: usize = ((cx.wrapping_mul(73856093) ^ cy.wrapping_mul(19349663)) as usize)
+                    & bucket_mask;
+                scratch.agent_buckets.push(h);
+                scratch.cell_counts[h] += 1;
+            }
+            scratch.cell_offsets.clear();
+            scratch.cell_offsets.resize(bucket_count + 1, 0);
+            let mut running: usize = 0;
+            for b_idx in 0..bucket_count {
+                scratch.cell_offsets[b_idx] = running;
+                running += scratch.cell_counts[b_idx];
+                scratch.cell_counts[b_idx] = scratch.cell_offsets[b_idx];
+            }
+            scratch.cell_offsets[bucket_count] = running;
+            scratch.cell_agents.clear();
+            scratch.cell_agents.resize(count, 0);
+            for (a_idx, &bucket) in scratch.agent_buckets.iter().enumerate() {
+                let dst: usize = scratch.cell_counts[bucket];
+                scratch.cell_counts[bucket] = dst + 1;
+                scratch.cell_agents[dst] = a_idx;
+            }
+        }
+        let inv_cell: f32 = 1.0 / cell_size;
         for idx in 0..count {
             let agent_i: OrcaAgent2D = agents[idx];
             let pos_i: Vec2 = agent_i.get_position();
@@ -1651,22 +1703,65 @@ impl OrcaCrowdSolver {
                 pf_vec2_clamp_len(agent_i.get_preferred_velocity(), agent_i.get_max_speed());
             let rad_i: f32 = agent_i.get_radius();
             let max_speed_i: f32 = agent_i.get_max_speed();
-            let neighbor_dist_sq: f32 = agent_i.get_neighbor_dist() * agent_i.get_neighbor_dist();
+            let nb_dist: f32 = agent_i.get_neighbor_dist();
+            let neighbor_dist_sq: f32 = nb_dist * nb_dist;
             let inv_tau: f32 = 1.0 / agent_i.get_time_horizon().max(dt);
             scratch.neighbor_indices.clear();
-            for (other_idx, other) in agents.iter().enumerate() {
-                if other_idx == idx {
-                    continue;
+            if use_spatial_grid {
+                let cx0: i32 = ((pos_i.get_x() - nb_dist) * inv_cell).floor() as i32;
+                let cx1: i32 = ((pos_i.get_x() + nb_dist) * inv_cell).floor() as i32;
+                let cy0: i32 = ((pos_i.get_y() - nb_dist) * inv_cell).floor() as i32;
+                let cy1: i32 = ((pos_i.get_y() + nb_dist) * inv_cell).floor() as i32;
+                for cy in cy0..=cy1 {
+                    for cx in cx0..=cx1 {
+                        let h: usize = ((cx.wrapping_mul(73856093) ^ cy.wrapping_mul(19349663))
+                            as usize)
+                            & bucket_mask;
+                        let start_o: usize = scratch.cell_offsets[h];
+                        let end_o: usize = scratch.cell_offsets[h + 1];
+                        for &other_idx in &scratch.cell_agents[start_o..end_o] {
+                            if other_idx == idx {
+                                continue;
+                            }
+                            let other_pos: Vec2 = agents[other_idx].get_position();
+                            let ox: i32 = (other_pos.get_x() * inv_cell).floor() as i32;
+                            let oy: i32 = (other_pos.get_y() * inv_cell).floor() as i32;
+                            if ox != cx || oy != cy {
+                                continue;
+                            }
+                            let d_sq: f32 = pf_vec2_dist_sq(pos_i, other_pos);
+                            if d_sq <= neighbor_dist_sq {
+                                scratch.neighbor_indices.push((d_sq, other_idx));
+                            }
+                        }
+                    }
                 }
-                let d_sq: f32 = pf_vec2_dist_sq(pos_i, other.get_position());
-                if d_sq <= neighbor_dist_sq {
-                    scratch.neighbor_indices.push((d_sq, other_idx));
+            } else {
+                for (other_idx, other) in agents.iter().enumerate() {
+                    if other_idx == idx {
+                        continue;
+                    }
+                    let d_sq: f32 = pf_vec2_dist_sq(pos_i, other.get_position());
+                    if d_sq <= neighbor_dist_sq {
+                        scratch.neighbor_indices.push((d_sq, other_idx));
+                    }
                 }
+            }
+            let active_neighbors: usize = scratch.neighbor_indices.len().min(max_neighbors);
+            if scratch.neighbor_indices.len() > max_neighbors {
+                scratch.neighbor_indices.select_nth_unstable_by(
+                    max_neighbors,
+                    |lhs: &(f32, usize), rhs: &(f32, usize)| {
+                        lhs.0.total_cmp(&rhs.0).then_with(|| lhs.1.cmp(&rhs.1))
+                    },
+                );
+                scratch.neighbor_indices.truncate(max_neighbors);
             }
             scratch
                 .neighbor_indices
-                .sort_by(|lhs: &(f32, usize), rhs: &(f32, usize)| lhs.0.total_cmp(&rhs.0));
-            let active_neighbors: usize = scratch.neighbor_indices.len().min(max_neighbors);
+                .sort_unstable_by(|lhs: &(f32, usize), rhs: &(f32, usize)| {
+                    lhs.0.total_cmp(&rhs.0).then_with(|| lhs.1.cmp(&rhs.1))
+                });
             scratch.orca_lines.clear();
             let mut has_head_on: bool = false;
             for n_slot in 0..active_neighbors {

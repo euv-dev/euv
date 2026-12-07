@@ -44,6 +44,40 @@ fn relax_pie_callout_column(items: &mut [PieCalloutItem], min_y: f32, center_y: 
     }
 }
 
+/// Assigns disjoint monotonic vertical bus lane indices separating falling and rising pie leader elbows so vertical drops never collide.
+///
+/// # Arguments
+///
+/// - `&[PieCalloutItem]` - Top-to-bottom sorted callout items for one side column.
+/// - `f32` - Pie center Y coordinate.
+/// - `f32` - Pie outer radius.
+///
+/// # Returns
+///
+/// - `Vec<usize>` - Unique vertical lane index per callout item in `[0, items.len())`.
+#[must_use]
+fn assign_pie_column_lanes(items: &[PieCalloutItem], cy: f32, base_radius: f32) -> Vec<usize> {
+    let mut falling: Vec<usize> = Vec::new();
+    let mut rising: Vec<usize> = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        let p1_y: f32 = cy + item.get_mid_angle().sin() * (base_radius + PIE_LEADER_RADIAL_OUT);
+        if item.get_settled_y() > p1_y + 0.5 {
+            falling.push(idx);
+        } else if item.get_settled_y() < p1_y - 0.5 {
+            rising.push(idx);
+        }
+    }
+    let mut lanes: Vec<usize> = vec![0; items.len()];
+    let f_cnt: usize = falling.len();
+    for (rank, &idx) in falling.iter().enumerate() {
+        lanes[idx] = f_cnt.saturating_sub(1).saturating_sub(rank);
+    }
+    for (rank, &idx) in rising.iter().enumerate() {
+        lanes[idx] = f_cnt + rank;
+    }
+    lanes
+}
+
 /// Builds local-space zero-overlap vector draw commands for a Mermaid `pie` chart with exterior relaxed callouts and non-crossing elbow leaders.
 ///
 /// # Arguments
@@ -213,7 +247,7 @@ pub(crate) fn build_pie_commands(
         color: eva.get_background(),
     });
     let right_col_x: f32 = cx + base_radius + elbow_total;
-    let right_cnt: usize = right_items.len();
+    let right_lanes: Vec<usize> = assign_pie_column_lanes(&right_items, cy, base_radius);
     for (r_idx, item) in right_items.iter().enumerate() {
         let ang: f32 = item.get_mid_angle();
         let p0: Point = Point::new(cx + ang.cos() * base_radius, cy + ang.sin() * base_radius);
@@ -221,11 +255,7 @@ pub(crate) fn build_pie_commands(
             cx + ang.cos() * (base_radius + PIE_LEADER_RADIAL_OUT),
             cy + ang.sin() * (base_radius + PIE_LEADER_RADIAL_OUT),
         );
-        let lane_rank: usize = if item.get_settled_y() > p1.get_y() + 0.5 {
-            right_cnt.saturating_sub(1).saturating_sub(r_idx)
-        } else {
-            r_idx
-        };
+        let lane_rank: usize = right_lanes[r_idx];
         let turn_x: f32 =
             cx + base_radius + PIE_LEADER_RADIAL_OUT + 6.0 + (lane_rank as f32) * lane_pitch;
         let p_mid: Point = Point::new(turn_x, p1.get_y());
@@ -281,7 +311,7 @@ pub(crate) fn build_pie_commands(
         );
     }
     let left_col_end_x: f32 = cx - base_radius - elbow_total;
-    let left_cnt: usize = left_items.len();
+    let left_lanes: Vec<usize> = assign_pie_column_lanes(&left_items, cy, base_radius);
     for (l_idx, item) in left_items.iter().enumerate() {
         let ang: f32 = item.get_mid_angle();
         let p0: Point = Point::new(cx + ang.cos() * base_radius, cy + ang.sin() * base_radius);
@@ -289,11 +319,7 @@ pub(crate) fn build_pie_commands(
             cx + ang.cos() * (base_radius + PIE_LEADER_RADIAL_OUT),
             cy + ang.sin() * (base_radius + PIE_LEADER_RADIAL_OUT),
         );
-        let lane_rank: usize = if item.get_settled_y() > p1.get_y() + 0.5 {
-            left_cnt.saturating_sub(1).saturating_sub(l_idx)
-        } else {
-            l_idx
-        };
+        let lane_rank: usize = left_lanes[l_idx];
         let turn_x: f32 =
             cx - base_radius - PIE_LEADER_RADIAL_OUT - 6.0 - (lane_rank as f32) * lane_pitch;
         let p_mid: Point = Point::new(turn_x, p1.get_y());
@@ -457,16 +483,22 @@ pub(crate) fn build_xychart_commands(
         cursor_y += title_wrap.get_total_h() + 10.0;
     }
     if !xy.get_y_label().is_empty() {
-        let y_cap_r: Rect = draw_mermaid_single_line(
-            &mut local_dl,
-            Rect::new(0.0, cursor_y, plot_r, 16.0),
+        let y_wrap: MermaidWrappedText = mermaid_wrap_text(
             xy.get_y_label(),
+            XY_AXIS_FONT,
+            FontWeight::SemiBold,
+            (plot_r - 8.0).max(160.0),
+        );
+        draw_mermaid_wrapped_text(
+            &mut local_dl,
+            Rect::new(0.0, cursor_y, plot_r, y_wrap.get_total_h()),
+            &y_wrap,
             XY_AXIS_FONT,
             FontWeight::SemiBold,
             eva.get_line_number(),
             TextAlign::Left,
         );
-        cursor_y += y_cap_r.get_height() + 8.0;
+        cursor_y += y_wrap.get_total_h() + 8.0;
     }
     let plot_t: f32 = cursor_y + 10.0;
     let plot_h: f32 = XY_PLOT_HEIGHT;

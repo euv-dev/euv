@@ -295,6 +295,11 @@ pub struct World3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) hero_vehicle_meshes: [Option<(usize, PbrMaterial)>; 2],
+    /// Pre-registered open-windshield cockpit `mesh_id` handles indexed by `HeroVehicleStyle` swapped in during `CameraMode3D::Cockpit`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) hero_cockpit_meshes: [Option<usize>; 2],
     /// Pre-registered rotating wheel `(mesh_id, rim_material)` handles indexed by `HeroVehicleStyle` for zero-allocation live car switching.
     #[get(skip)]
     #[get_mut(skip)]

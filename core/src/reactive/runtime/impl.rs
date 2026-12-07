@@ -169,6 +169,7 @@ impl Default for ReactiveRuntime {
             dirty_queue: Vec::with_capacity(INITIAL_DIRTY_QUEUE_CAPACITY),
             check_scratch: Vec::new(),
             flush_batch_scratch: Vec::new(),
+            flush_sort_scratch: Vec::new(),
             scope_stack_scratch: Vec::new(),
             dispose_effects_scratch: Vec::new(),
             dispose_memos_scratch: Vec::new(),
@@ -1672,6 +1673,7 @@ impl ReactiveRuntime {
         let Self {
             effects,
             pending_effects,
+            flush_sort_scratch,
             ..
         } = self;
         batch.clear();
@@ -1679,6 +1681,8 @@ impl ReactiveRuntime {
             batch.reserve(pending_effects.len() - batch.capacity());
         }
         let mut prev_depth: u32 = 0;
+        let mut min_depth: u32 = u32::MAX;
+        let mut max_depth: u32 = 0;
         let mut is_sorted: bool = true;
         for eff_id in pending_effects.drain(..) {
             let slot: SlotId = eff_id.slot();
@@ -1690,9 +1694,39 @@ impl ReactiveRuntime {
                 if depth < prev_depth {
                     is_sorted = false;
                 }
+                if depth < min_depth {
+                    min_depth = depth;
+                }
+                if depth > max_depth {
+                    max_depth = depth;
+                }
                 prev_depth = depth;
                 batch.push((depth, eff_id));
             }
+        }
+        if !is_sorted && batch.len() > 24 && max_depth.saturating_sub(min_depth) <= 255 {
+            let span: usize = (max_depth - min_depth) as usize + 1;
+            let mut counts: [usize; 256] = [0; 256];
+            for &(depth, _) in batch.iter() {
+                counts[(depth - min_depth) as usize] += 1;
+            }
+            let mut offset: usize = 0;
+            for count_slot in counts.iter_mut().take(span) {
+                let c_val: usize = *count_slot;
+                *count_slot = offset;
+                offset += c_val;
+            }
+            let total_len: usize = batch.len();
+            flush_sort_scratch.clear();
+            flush_sort_scratch.resize(total_len, batch[0]);
+            for &(depth, eff_id) in batch.iter() {
+                let bucket: usize = (depth - min_depth) as usize;
+                let dst: usize = counts[bucket];
+                counts[bucket] = dst + 1;
+                flush_sort_scratch[dst] = (depth, eff_id);
+            }
+            swap(&mut batch, flush_sort_scratch);
+            is_sorted = true;
         }
         if batch.is_empty() {
             if batch.capacity() > self.get_flush_batch_scratch().capacity() {

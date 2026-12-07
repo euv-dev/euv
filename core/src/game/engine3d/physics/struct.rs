@@ -88,4 +88,14 @@ pub struct PhysicsWorld3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) pair_scratch: Vec<(usize, usize)>,
+    /// Reusable per-body integer cell bounds `[min_cx, min_cy, min_cz, max_cx, max_cy, max_cz]` for O(1) canonical min-cell deduplication.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) body_cell_bounds: Vec<[i32; 6]>,
+    /// Reusable list of oversized static/kinematic bodies separated from the regular uniform hash grid.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) large_bodies: Vec<usize>,
 }

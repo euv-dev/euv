@@ -336,7 +336,7 @@ static bool initEglLocked(void *native_window) {
         eglTerminate(dpy);
         return false;
     }
-    eglSwapInterval(dpy, 1);
+    eglSwapInterval(dpy, 0);
     GLuint vs = compileShader(GL_VERTEX_SHADER, kBlitVs);
     GLuint fs = compileShader(GL_FRAGMENT_SHADER, kBlitFs);
     GLuint prog = glCreateProgram();
@@ -528,7 +528,7 @@ static void onVsyncCallback(long long timestamp_ns, void * /*data*/) {
     float dt = 1.0f / 60.0f;
     if (g_last_vsync_ns > 0 && timestamp_ns > g_last_vsync_ns) {
         dt = static_cast<float>(timestamp_ns - g_last_vsync_ns) / 1.0e9f;
-        if (dt < 0.002f) dt = 0.002f;
+        if (dt < 1.0e-6f) dt = 1.0e-6f;
         if (dt > 0.05f) dt = 0.05f;
     }
     g_last_vsync_ns = timestamp_ns;
@@ -584,6 +584,27 @@ static void onSurfaceChangedCB(OH_NativeXComponent *component, void *window) {
     OH_NativeXComponent_GetXComponentSize(component, window, &w, &h);
     if (g_active_host) {
         euv_harmony_host_attach_surface(g_active_host, window, component, static_cast<uint32_t>(w), static_cast<uint32_t>(h));
+        if (euv_harmony_host_is_paused(g_active_host) == 0 && w > 0 && h > 0) {
+            const float sync_dt = 1.0e-6f;
+            if (g_egl.ready) {
+                ensureDirectPipelineLocked(g_active_host);
+                if (g_egl.direct_ready) {
+                    EuvHarmonyDirectFrameDesc desc{};
+                    if (euv_harmony_host_step_direct_gpu(g_active_host, sync_dt, &desc) > 0) {
+                        presentDirectGpuLocked(desc);
+                    }
+                } else {
+                    const uint8_t *px = nullptr;
+                    uint32_t rw = 0, rh = 0, dx = 0, dy = 0, dw = 0, dh = 0;
+                    if (euv_harmony_host_render_rgba(g_active_host, sync_dt, &px, &rw, &rh, &dx, &dy, &dw, &dh) > 0 && px != nullptr) {
+                        presentEglLocked(px, rw, rh, dx, dy, dw, dh);
+                    }
+                }
+            } else {
+                euv_harmony_host_step_frame(g_active_host, sync_dt);
+            }
+            notifyPendingCommandsLocked();
+        }
     }
     armVsyncLocked();
 }

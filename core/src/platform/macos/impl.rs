@@ -37,6 +37,7 @@ impl Default for MacOsPlatform {
                 pump_paused: false,
                 display_link: 0,
                 cached_refresh_hz: initial_hz,
+                active_present_mode: PresentMode::Immediate,
                 last_system_poll: Instant::now(),
             }
         })
@@ -487,6 +488,8 @@ impl WindowController for MacOsPlatform {
                 record.get_mut_state().set_scale_factor(scale);
                 record.get_mut_state().set_physical_width(phys_w);
                 record.get_mut_state().set_physical_height(phys_h);
+                self.get_mut_pending_events()
+                    .push(WindowEvent::Resized(id, width_val, height_val, scale));
                 Ok(())
             }
             WindowCommand::SetAlwaysOnTop(id, on_top) => {
@@ -721,9 +724,20 @@ impl WindowController for MacOsPlatform {
                     MACOS_PRIMARY_CONTENT_VIEW.store(null_mut(), Ordering::Release);
                 }
                 if record.get_ns_window() != 0 {
+                    let _: *mut c_void = objc_send_ptr1(
+                        record.get_ns_window() as *mut c_void,
+                        objc_sel(OBJC_SEL_SET_DELEGATE),
+                        null_mut(),
+                    );
                     let _: *mut c_void = objc_send_ptr0(
                         record.get_ns_window() as *mut c_void,
                         objc_sel(OBJC_SEL_CLOSE),
+                    );
+                }
+                if record.get_ns_delegate() != 0 {
+                    let _: *mut c_void = objc_send_ptr0(
+                        record.get_ns_delegate() as *mut c_void,
+                        objc_sel(OBJC_SEL_OBJC_RELEASE),
                     );
                 }
                 if self.get_windows().is_empty() && self.get_display_link() != 0 {
@@ -860,8 +874,8 @@ impl PlatformBackend for MacOsPlatform {
     /// - `Result<WindowState, PlatformError>` - Initial window state.
     fn create_window(&mut self, config: &WindowConfig) -> Result<WindowState, PlatformError> {
         macos_with_autorelease_pool(|| -> Result<WindowState, PlatformError> {
-            let (ns_window, ns_view, metal_layer): (usize, usize, usize) =
-                macos_create_native_window(config)?;
+            let (ns_window, ns_view, metal_layer, ns_delegate): (usize, usize, usize, usize) =
+                macos_create_native_window(config, self.get_active_present_mode())?;
             if self.get_display_link() == 0 {
                 let display_list: usize = macos_create_display_link();
                 self.set_display_link(display_list);
@@ -934,6 +948,7 @@ impl PlatformBackend for MacOsPlatform {
                     ns_window,
                     ns_view,
                     metal_layer,
+                    ns_delegate,
                     revealed: false,
                     last_screen_ptr: screen_ptr,
                     saved_windowed_frame: None,
@@ -1005,9 +1020,58 @@ impl PlatformBackend for MacOsPlatform {
     ///
     /// - `Vec<WindowEvent>` - Pending events.
     fn poll_events(&mut self) -> Vec<WindowEvent> {
-        macos_with_autorelease_pool(|| -> Vec<WindowEvent> {
-            let mut pumped: Vec<WindowEvent> = Vec::new();
+        let mut pumped: Vec<WindowEvent> = Vec::new();
+        macos_with_autorelease_pool(|| {
             macos_pump_events(self.get_windows(), &mut pumped);
+        });
+        self.finish_native_events(pumped)
+    }
+
+    /// Phase-1 two-phase AppKit event dequeue separating `nextEventMatchingMask:` from modal `sendEvent:`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable macOS platform.
+    /// - `NativeEventWait` - Non-blocking poll or kernel blocking wait policy.
+    ///
+    /// # Returns
+    ///
+    /// - `NativeEventBatch` - Translated events plus retained `NSEvent*` modal tokens.
+    fn dequeue_native_events(&mut self, wait: NativeEventWait) -> NativeEventBatch {
+        let mut events: Vec<WindowEvent> = Vec::new();
+        let mut modal_tokens: Vec<NativeModalToken> = Vec::new();
+        let effective_wait: NativeEventWait = if self.get_pending_events().is_empty() {
+            wait
+        } else {
+            NativeEventWait::Poll
+        };
+        macos_with_autorelease_pool(|| {
+            macos_dequeue_native_events(
+                self.get_windows(),
+                effective_wait,
+                &mut events,
+                &mut modal_tokens,
+            );
+        });
+        NativeEventBatch {
+            events,
+            modal_tokens,
+            needs_post_sync: true,
+        }
+    }
+
+    /// Phase-3 post-modal AppKit synchronization scanning focus, resize, close, theme, and pasteboard transitions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable macOS platform.
+    /// - `Vec<WindowEvent>` - Events collected during Phase-1 dequeue.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Combined ordered pending window events.
+    fn finish_native_events(&mut self, pumped: Vec<WindowEvent>) -> Vec<WindowEvent> {
+        macos_with_autorelease_pool(|| -> Vec<WindowEvent> {
             let mut resized_events: Vec<(WindowId, u32, u32, f32)> = Vec::new();
             let mut focus_events: Vec<(WindowId, bool)> = Vec::new();
             let mut closed_ids: Vec<WindowId> = Vec::new();
@@ -1288,7 +1352,7 @@ impl PlatformBackend for MacOsPlatform {
         if needs_attach && !self.attach_metal_direct_driver(id) {
             return Ok(GpuPresentReceipt::default());
         }
-        let driver_arc: Arc<Mutex<NativeGpuDriver>> = {
+        let (driver_arc, ns_window, should_reveal): (Arc<Mutex<NativeGpuDriver>>, usize, bool) = {
             let rec: &MacOsWindowRecord = self
                 .get_windows()
                 .get(&id)
@@ -1297,9 +1361,15 @@ impl PlatformBackend for MacOsPlatform {
             let Some(arc) = metal_driver.clone() else {
                 return Ok(GpuPresentReceipt::default());
             };
-            arc
+            (
+                arc,
+                rec.get_ns_window(),
+                !rec.get_revealed() && rec.get_config().get_visible(),
+            )
         };
-        let blur_draws: usize = match driver_arc.lock() {
+        let (blur_draws, presented_time_ns, gpu_exec_ns): (usize, u64, u64) = match driver_arc
+            .lock()
+        {
             Ok(mut drv) => {
                 if let Some(atlas) = submission.glyph_atlas_r8_ref()
                     && atlas.get_width() > 0
@@ -1388,8 +1458,18 @@ impl PlatformBackend for MacOsPlatform {
                 if submission.get_external_texture_handle() != 0 {
                     drv.set_external_texture(submission.get_external_texture_handle());
                 }
-                drv.set_pending_gpu_scene_pass(submission.gpu_scene_pass_ref().cloned());
-                submission.get_blur_passes().len()
+                let _: usize = drv.submit_batches_with_scene_pass(
+                    submission.get_width(),
+                    submission.get_height(),
+                    submission.get_clear_color(),
+                    submission.get_batches().as_slice(),
+                    submission.gpu_scene_pass_ref(),
+                )?;
+                (
+                    submission.get_blur_passes().len(),
+                    drv.get_last_presented_time_ns(),
+                    drv.get_last_gpu_exec_ns(),
+                )
             }
             Err(_) => {
                 return Err(PlatformError::SurfaceError(
@@ -1397,13 +1477,34 @@ impl PlatformBackend for MacOsPlatform {
                 ));
             }
         };
-        let tel: MacOsPresentTelemetry = self.present_metal_direct(
-            id,
-            submission.get_width(),
-            submission.get_height(),
-            submission.get_clear_color(),
-            submission.get_batches().as_slice(),
-        )?;
+        if should_reveal {
+            macos_with_autorelease_pool(|| {
+                macos_reveal_native_window(ns_window);
+            });
+        }
+        let timing_source: MacOsPresentTimingSource = if presented_time_ns > 0 {
+            MacOsPresentTimingSource::CompositorMeasured
+        } else {
+            MacOsPresentTimingSource::SubmissionProxy
+        };
+        let rec: &mut MacOsWindowRecord = self
+            .get_mut_windows()
+            .get_mut(&id)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        if should_reveal {
+            rec.set_revealed(true);
+        }
+        let mut tel: MacOsPresentTelemetry = rec.get_last_telemetry();
+        tel.set_path(MacOsPresentationPath::GpuDirect);
+        tel.set_cpu_mirror_active(false);
+        tel.set_timing_source(timing_source);
+        tel.set_presented_time_ns(presented_time_ns);
+        tel.set_gpu_exec_ns(gpu_exec_ns);
+        tel.set_upload_bytes(0);
+        tel.set_direct_gpu_frames(tel.get_direct_gpu_frames().saturating_add(1));
+        rec.set_presentation_path(MacOsPresentationPath::GpuDirect);
+        rec.set_cpu_mirror_active(false);
+        rec.set_last_telemetry(tel);
         Ok(GpuPresentReceipt::new(
             true,
             submission
@@ -1411,8 +1512,8 @@ impl PlatformBackend for MacOsPlatform {
                 .len()
                 .saturating_add(blur_draws.saturating_mul(2)),
             submission.total_primitive_count(),
-            tel.get_presented_time_ns(),
-            tel.get_gpu_exec_ns(),
+            presented_time_ns,
+            gpu_exec_ns,
             false,
         ))
     }
@@ -1486,5 +1587,135 @@ impl PlatformBackend for MacOsPlatform {
             .map(|rec: &MacOsWindowRecord| rec.get_ns_window() as *mut c_void)
             .unwrap_or(null_mut());
         macos_window_refresh_rate_hz(win_ptr)
+    }
+
+    /// Configures `CAMetalLayer.displaySyncEnabled` across all open macOS windows to honor `mode`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable macOS platform.
+    /// - `PresentMode` - Requested presentation synchronization policy.
+    fn set_present_mode(&mut self, mode: PresentMode) {
+        self.set_active_present_mode(mode);
+        let sync_enabled: bool = metal_preferred_display_sync_enabled_for_mode(mode);
+        let ids: Vec<WindowId> = self.get_windows().keys().copied().collect();
+        for wid in ids.into_iter() {
+            let _: Result<(), PlatformError> = self.set_display_sync_enabled(wid, sync_enabled);
+        }
+    }
+
+    /// Returns the active macOS presentation synchronization mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PresentMode` - Active macOS presentation synchronization policy.
+    fn present_mode(&self) -> PresentMode {
+        self.get_active_present_mode()
+    }
+
+    /// Resolves a managed `WindowId` matching raw `NSWindow*` address `native_window`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    /// - `usize` - Raw `NSWindow*` pointer address.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<WindowId>` - Matching window identifier when open.
+    fn window_id_for_native_handle(&self, native_window: usize) -> Option<WindowId> {
+        self.get_windows().iter().find_map(
+            |(id, rec): (&WindowId, &MacOsWindowRecord)| -> Option<WindowId> {
+                if rec.get_ns_window() == native_window {
+                    Some(*id)
+                } else {
+                    None
+                }
+            },
+        )
+    }
+
+    /// Updates `CAMetalLayer.presentsWithTransaction` and the attached Metal driver during interactive macOS live window resizing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable macOS platform.
+    /// - `WindowId` - Target window handle.
+    /// - `bool` - `true` while interactive live resize is active; `false` when finished.
+    fn set_live_resize_active(&mut self, id: WindowId, active: bool) {
+        let Some(rec) = self.get_mut_windows().get_mut(&id) else {
+            return;
+        };
+        let layer_ptr: *mut c_void = rec.get_metal_layer() as *mut c_void;
+        if !layer_ptr.is_null() {
+            objc_send_void_bool(
+                layer_ptr,
+                objc_sel(OBJC_SEL_SET_PRESENTS_WITH_TRANSACTION),
+                active,
+            );
+        }
+        let MacOsWindowRecord { metal_driver, .. } = rec;
+        if let Some(driver_arc) = metal_driver.as_ref()
+            && let Ok(mut drv) = driver_arc.lock()
+        {
+            drv.set_present_with_transaction(active);
+        }
+    }
+
+    /// Immediately updates `CAMetalLayer` scale/drawableSize and `MacOsWindowRecord` geometry during synchronous macOS live resize callbacks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable macOS platform.
+    /// - `WindowId` - Target window handle.
+    /// - `u32` - Logical content width in points.
+    /// - `u32` - Logical content height in points.
+    /// - `u32` - Physical surface width in pixels.
+    /// - `u32` - Physical surface height in pixels.
+    /// - `f32` - Display backing scale factor.
+    fn sync_live_resize_surface(
+        &mut self,
+        id: WindowId,
+        logical_width: u32,
+        logical_height: u32,
+        physical_width: u32,
+        physical_height: u32,
+        scale_factor: f32,
+    ) {
+        let Some(rec) = self.get_mut_windows().get_mut(&id) else {
+            return;
+        };
+        let safe_lw: u32 = logical_width.max(1);
+        let safe_lh: u32 = logical_height.max(1);
+        let safe_pw: u32 = physical_width.max(1);
+        let safe_ph: u32 = physical_height.max(1);
+        let safe_scale: f32 = clamp_viewport_scale(scale_factor);
+        let layer_ptr: *mut c_void = rec.get_metal_layer() as *mut c_void;
+        if !layer_ptr.is_null() {
+            objc_send_void_f64(
+                layer_ptr,
+                objc_sel(OBJC_SEL_SET_CONTENTS_SCALE),
+                f64::from(safe_scale),
+            );
+            objc_send_void_size(
+                layer_ptr,
+                objc_sel(OBJC_SEL_SET_DRAWABLE_SIZE),
+                CgSize {
+                    width: f64::from(safe_pw),
+                    height: f64::from(safe_ph),
+                },
+            );
+        }
+        rec.get_mut_config().set_width(safe_lw);
+        rec.get_mut_config().set_height(safe_lh);
+        rec.get_mut_state().set_logical_width(safe_lw as f32);
+        rec.get_mut_state().set_logical_height(safe_lh as f32);
+        rec.get_mut_state().set_scale_factor(safe_scale);
+        rec.get_mut_state().set_physical_width(safe_pw);
+        rec.get_mut_state().set_physical_height(safe_ph);
     }
 }

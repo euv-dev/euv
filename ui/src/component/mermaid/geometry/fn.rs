@@ -262,7 +262,7 @@ pub(crate) fn draw_mermaid_single_line(
     out_rect
 }
 
-/// Selects the highest-contrast text color (`light_fg` or `dark_fg`) against background `bg` via relative luminance.
+/// Selects the highest-contrast text color (`light_fg` or `dark_fg`) against background `bg` via exact WCAG 2.1 contrast ratio.
 ///
 /// # Arguments
 ///
@@ -275,10 +275,13 @@ pub(crate) fn draw_mermaid_single_line(
 /// - `Color` - Foreground color maximizing WCAG contrast ratio.
 #[must_use]
 pub(crate) fn mermaid_contrast_text_color(bg: Color, light_fg: Color, dark_fg: Color) -> Color {
-    let luma: f32 = 0.2126 * (bg.get_red() as f32)
-        + 0.7152 * (bg.get_green() as f32)
-        + 0.0722 * (bg.get_blue() as f32);
-    if luma < 145.0 { light_fg } else { dark_fg }
+    let light_ratio: f32 = bg.wcag_contrast_ratio(light_fg);
+    let dark_ratio: f32 = bg.wcag_contrast_ratio(dark_fg);
+    if light_ratio >= dark_ratio {
+        light_fg
+    } else {
+        dark_fg
+    }
 }
 
 /// Returns the canonical node typography font size for a `MermaidNodeShape`.
@@ -838,45 +841,7 @@ pub(crate) fn mermaid_segment_intersects_rect(
     rect: Rect,
     pad: f32,
 ) -> bool {
-    let min_x: f32 = rect.get_x() - pad;
-    let max_x: f32 = rect.right() + pad;
-    let min_y: f32 = rect.get_y() - pad;
-    let max_y: f32 = rect.bottom() + pad;
-    let dx: f32 = seg_b.get_x() - seg_a.get_x();
-    let dy: f32 = seg_b.get_y() - seg_a.get_y();
-    let mut t0: f32 = 0.0;
-    let mut t1: f32 = 1.0;
-    let clips: [(f32, f32); 4] = [
-        (-dx, seg_a.get_x() - min_x),
-        (dx, max_x - seg_a.get_x()),
-        (-dy, seg_a.get_y() - min_y),
-        (dy, max_y - seg_a.get_y()),
-    ];
-    for (p_val, q_val) in clips.into_iter() {
-        if p_val.abs() < 1e-6 {
-            if q_val < 0.0 {
-                return false;
-            }
-        } else {
-            let ratio: f32 = q_val / p_val;
-            if p_val < 0.0 {
-                if ratio > t1 {
-                    return false;
-                }
-                if ratio > t0 {
-                    t0 = ratio;
-                }
-            } else {
-                if ratio < t0 {
-                    return false;
-                }
-                if ratio < t1 {
-                    t1 = ratio;
-                }
-            }
-        }
-    }
-    t0 <= t1
+    rect.intersects_segment(seg_a, seg_b, pad)
 }
 
 /// Tests whether any segment of polyline `pts` intersects any unrelated obstacle rectangle in `obstacles`.
@@ -1235,56 +1200,47 @@ pub(crate) fn mermaid_draw_uml_diamond(
 ///
 /// # Arguments
 ///
-/// - `&mut Vec<Point>` - Polyline vertices modified in place.
+/// - `&mut [Point]` - Polyline vertices modified in place.
 /// - `f32` - Trim distance in logical pixels.
 /// - `bool` - When `true`, trims from the start of the polyline; otherwise trims from the end.
-fn mermaid_trim_polyline_end(pts: &mut Vec<Point>, distance: f32, from_start: bool) {
+pub(crate) fn mermaid_trim_polyline_end(pts: &mut [Point], distance: f32, from_start: bool) {
     if distance <= 0.0 || pts.len() < 2 {
         return;
     }
-    let mut remaining: f32 = distance;
     if from_start {
-        while pts.len() >= 2 && remaining > 0.0 {
-            let p0: Point = pts[0];
-            let p1: Point = pts[1];
-            let seg_len: f32 = (p1.get_x() - p0.get_x()).hypot(p1.get_y() - p0.get_y());
-            if seg_len <= remaining + 0.25 && pts.len() > 2 {
-                let _: Point = pts.remove(0);
-                remaining -= seg_len;
-            } else {
-                let frac: f32 = if seg_len > 1e-4 {
-                    (remaining / seg_len).min(0.95)
-                } else {
-                    0.0
-                };
-                pts[0] = Point::new(
-                    p0.get_x() + (p1.get_x() - p0.get_x()) * frac,
-                    p0.get_y() + (p1.get_y() - p0.get_y()) * frac,
-                );
-                break;
-            }
+        let p0: Point = pts[0];
+        let p1: Point = pts[1];
+        let seg_len: f32 = (p1.get_x() - p0.get_x()).hypot(p1.get_y() - p0.get_y());
+        let max_trim: f32 = if pts.len() > 2 {
+            (seg_len - 1.5).max(0.0)
+        } else {
+            seg_len * 0.95
+        };
+        let eff: f32 = distance.min(max_trim);
+        if seg_len > 1e-4 && eff > 0.0 {
+            let frac: f32 = eff / seg_len;
+            pts[0] = Point::new(
+                p0.get_x() + (p1.get_x() - p0.get_x()) * frac,
+                p0.get_y() + (p1.get_y() - p0.get_y()) * frac,
+            );
         }
     } else {
-        while pts.len() >= 2 && remaining > 0.0 {
-            let last_idx: usize = pts.len() - 1;
-            let p1: Point = pts[last_idx];
-            let p0: Point = pts[last_idx - 1];
-            let seg_len: f32 = (p1.get_x() - p0.get_x()).hypot(p1.get_y() - p0.get_y());
-            if seg_len <= remaining + 0.25 && pts.len() > 2 {
-                let _: Option<Point> = pts.pop();
-                remaining -= seg_len;
-            } else {
-                let frac: f32 = if seg_len > 1e-4 {
-                    (remaining / seg_len).min(0.95)
-                } else {
-                    0.0
-                };
-                pts[last_idx] = Point::new(
-                    p1.get_x() - (p1.get_x() - p0.get_x()) * frac,
-                    p1.get_y() - (p1.get_y() - p0.get_y()) * frac,
-                );
-                break;
-            }
+        let last_idx: usize = pts.len() - 1;
+        let p1: Point = pts[last_idx];
+        let p0: Point = pts[last_idx - 1];
+        let seg_len: f32 = (p1.get_x() - p0.get_x()).hypot(p1.get_y() - p0.get_y());
+        let max_trim: f32 = if pts.len() > 2 {
+            (seg_len - 1.5).max(0.0)
+        } else {
+            seg_len * 0.95
+        };
+        let eff: f32 = distance.min(max_trim);
+        if seg_len > 1e-4 && eff > 0.0 {
+            let frac: f32 = eff / seg_len;
+            pts[last_idx] = Point::new(
+                p1.get_x() - (p1.get_x() - p0.get_x()) * frac,
+                p1.get_y() - (p1.get_y() - p0.get_y()) * frac,
+            );
         }
     }
 }
@@ -1294,12 +1250,14 @@ fn mermaid_trim_polyline_end(pts: &mut Vec<Point>, distance: f32, from_start: bo
 /// # Arguments
 ///
 /// - `&mut DisplayList` - Active draw command buffer.
+/// - `usize` - Edge index tagging segments for foreign-edge-only label collision scoring.
 /// - `&MermaidRoutedEdge` - Routed polyline vertices and endpoint clearances.
 /// - `MermaidEdgeStyle` - Stroke width, dash pattern, and endpoint marker style.
 /// - `Color` - Stroke and marker color.
 /// - `&mut MermaidOccupiedRects` - Obstacle registry receiving arrowhead bounds and middle segments.
 pub(crate) fn mermaid_draw_styled_polyline(
     display_list: &mut DisplayList,
+    edge_idx: usize,
     route: &MermaidRoutedEdge,
     style: MermaidEdgeStyle,
     color: Color,
@@ -1399,7 +1357,7 @@ pub(crate) fn mermaid_draw_styled_polyline(
                 width: stroke_w,
             });
         }
-        occupied.register_segment(seg_a, seg_b);
+        occupied.register_segment(edge_idx, seg_a, seg_b);
     }
     if end_arrow {
         let tip: Point = Point::new(
@@ -1512,6 +1470,13 @@ pub(crate) fn mermaid_assign_face_port_fractions(
         });
         if cnt == 1 {
             slots[group[0]].set_fraction(0.5);
+        } else if cnt == 2 {
+            slots[group[0]].set_fraction(0.34);
+            slots[group[1]].set_fraction(0.66);
+        } else if cnt == 3 {
+            slots[group[0]].set_fraction(0.24);
+            slots[group[1]].set_fraction(0.50);
+            slots[group[2]].set_fraction(0.76);
         } else {
             let span: f32 = MERMAID_PORT_RANGE_MAX - MERMAID_PORT_RANGE_MIN;
             for (pos, &slot_idx) in group.iter().enumerate() {
@@ -1607,23 +1572,914 @@ fn mermaid_build_bypass_polyline(
     }
 }
 
-/// Routes a single obstacle-free orthogonal polyline between `req.src_idx` and `req.dst_idx`.
+/// Returns `true` when candidate orthogonal route `cand` clears every non-endpoint obstacle rectangle in `rects`.
+///
+/// # Arguments
+///
+/// - `&[Point]` - Candidate polyline vertices.
+/// - `&[Rect]` - Obstacle node rectangles.
+/// - `MermaidRouteRequest` - Active routing request specifying endpoint indices.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `cand` does not intersect any intermediate obstacle.
+#[must_use]
+fn mermaid_route_path_clear(cand: &[Point], rects: &[Rect], req: MermaidRouteRequest) -> bool {
+    !mermaid_polyline_hits_any_rect(cand, rects, req.get_src_idx(), req.get_dst_idx(), 4.0)
+}
+
+/// Runs iterative Tarjan DFS to decompose directed graph `adj` into strongly connected components in `O(V + E)` time.
+///
+/// # Arguments
+///
+/// - `usize` - Total vertex count.
+/// - `&[Vec<usize>]` - Directed adjacency list per vertex.
+///
+/// # Returns
+///
+/// - `Vec<Vec<usize>>` - List of strongly connected components.
+#[must_use]
+fn mermaid_tarjan_sccs(node_count: usize, adj: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let mut disc: Vec<usize> = vec![usize::MAX; node_count];
+    let mut low: Vec<usize> = vec![0; node_count];
+    let mut on_stack: Vec<bool> = vec![false; node_count];
+    let mut tarjan_stack: Vec<usize> = Vec::with_capacity(node_count);
+    let mut call_stack: Vec<(usize, usize)> = Vec::with_capacity(node_count);
+    let mut sccs: Vec<Vec<usize>> = Vec::new();
+    let mut timer: usize = 0;
+    for start in 0..node_count {
+        if disc[start] != usize::MAX {
+            continue;
+        }
+        disc[start] = timer;
+        low[start] = timer;
+        timer += 1;
+        on_stack[start] = true;
+        tarjan_stack.push(start);
+        call_stack.push((start, 0));
+        while let Some((u_idx, next_edge)) = call_stack.last_mut() {
+            let cur_u: usize = *u_idx;
+            if *next_edge < adj[cur_u].len() {
+                let v_idx: usize = adj[cur_u][*next_edge];
+                *next_edge += 1;
+                if disc[v_idx] == usize::MAX {
+                    disc[v_idx] = timer;
+                    low[v_idx] = timer;
+                    timer += 1;
+                    on_stack[v_idx] = true;
+                    tarjan_stack.push(v_idx);
+                    call_stack.push((v_idx, 0));
+                } else if on_stack[v_idx] {
+                    low[cur_u] = low[cur_u].min(disc[v_idx]);
+                }
+            } else {
+                if low[cur_u] == disc[cur_u] {
+                    let mut comp: Vec<usize> = Vec::new();
+                    while let Some(member) = tarjan_stack.pop() {
+                        on_stack[member] = false;
+                        comp.push(member);
+                        if member == cur_u {
+                            break;
+                        }
+                    }
+                    sccs.push(comp);
+                }
+                let finished_low: usize = low[cur_u];
+                let _: Option<(usize, usize)> = call_stack.pop();
+                if let Some(&(parent_u, _)) = call_stack.last() {
+                    low[parent_u] = low[parent_u].min(finished_low);
+                }
+            }
+        }
+    }
+    sccs
+}
+
+/// Breaks directed cycles via Tarjan SCC decomposition and Eades-Lin-Smyth Greedy Feedback Arc Set in `O(V + E)` outside cyclic components.
+///
+/// # Arguments
+///
+/// - `usize` - Total node count.
+/// - `&[(usize, usize)]` - Directed edges `(u, v)`.
+///
+/// # Returns
+///
+/// - `Vec<(usize, usize)>` - Acyclic DAG edge subset retaining a maximal-direction acyclic orientation.
+#[must_use]
+pub(crate) fn mermaid_break_cycles_fas(
+    node_count: usize,
+    edges: &[(usize, usize)],
+) -> Vec<(usize, usize)> {
+    if node_count == 0 || edges.is_empty() {
+        return Vec::new();
+    }
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); node_count];
+    for &(u_idx, v_idx) in edges.iter() {
+        if u_idx < node_count && v_idx < node_count && u_idx != v_idx {
+            adj[u_idx].push(v_idx);
+        }
+    }
+    let sccs: Vec<Vec<usize>> = mermaid_tarjan_sccs(node_count, &adj);
+    let mut comp_id: Vec<usize> = vec![0; node_count];
+    for (cid, comp) in sccs.iter().enumerate() {
+        for &node in comp.iter() {
+            comp_id[node] = cid;
+        }
+    }
+    let mut scc_order: Vec<usize> = vec![0; node_count];
+    for (cid, comp) in sccs.iter().enumerate() {
+        if comp.len() <= 1 {
+            continue;
+        }
+        let k_len: usize = comp.len();
+        let mut sorted_comp: Vec<usize> = comp.clone();
+        sorted_comp.sort_unstable();
+        let mut local_idx: HashMap<usize, usize> = HashMap::with_capacity(k_len);
+        for (li, &node) in sorted_comp.iter().enumerate() {
+            let _: Option<usize> = local_idx.insert(node, li);
+        }
+        let mut local_out: Vec<Vec<usize>> = vec![Vec::new(); k_len];
+        let mut local_in: Vec<Vec<usize>> = vec![Vec::new(); k_len];
+        for &(u_idx, v_idx) in edges.iter() {
+            if u_idx < node_count
+                && v_idx < node_count
+                && u_idx != v_idx
+                && comp_id[u_idx] == cid
+                && comp_id[v_idx] == cid
+                && let (Some(&lu), Some(&lv)) = (local_idx.get(&u_idx), local_idx.get(&v_idx))
+            {
+                local_out[lu].push(lv);
+                local_in[lv].push(lu);
+            }
+        }
+        let mut out_deg: Vec<usize> = local_out.iter().map(Vec::len).collect();
+        let mut in_deg: Vec<usize> = local_in.iter().map(Vec::len).collect();
+        let mut active: Vec<bool> = vec![true; k_len];
+        let mut rem: usize = k_len;
+        let mut left_seq: Vec<usize> = Vec::with_capacity(k_len);
+        let mut right_seq: Vec<usize> = Vec::with_capacity(k_len);
+        while rem > 0 {
+            let mut progressed: bool = true;
+            while progressed && rem > 0 {
+                progressed = false;
+                for li in 0..k_len {
+                    if active[li] && out_deg[li] == 0 {
+                        active[li] = false;
+                        rem -= 1;
+                        right_seq.push(li);
+                        for &pred in local_in[li].iter() {
+                            if active[pred] {
+                                out_deg[pred] = out_deg[pred].saturating_sub(1);
+                            }
+                        }
+                        progressed = true;
+                    }
+                }
+                for li in 0..k_len {
+                    if active[li] && in_deg[li] == 0 {
+                        active[li] = false;
+                        rem -= 1;
+                        left_seq.push(li);
+                        for &succ in local_out[li].iter() {
+                            if active[succ] {
+                                in_deg[succ] = in_deg[succ].saturating_sub(1);
+                            }
+                        }
+                        progressed = true;
+                    }
+                }
+            }
+            if rem > 0 {
+                let mut best_li: usize = 0;
+                let mut best_delta: isize = isize::MIN;
+                for li in 0..k_len {
+                    if !active[li] {
+                        continue;
+                    }
+                    let delta: isize = (out_deg[li] as isize) - (in_deg[li] as isize);
+                    if delta > best_delta {
+                        best_delta = delta;
+                        best_li = li;
+                    }
+                }
+                active[best_li] = false;
+                rem -= 1;
+                left_seq.push(best_li);
+                for &succ in local_out[best_li].iter() {
+                    if active[succ] {
+                        in_deg[succ] = in_deg[succ].saturating_sub(1);
+                    }
+                }
+                for &pred in local_in[best_li].iter() {
+                    if active[pred] {
+                        out_deg[pred] = out_deg[pred].saturating_sub(1);
+                    }
+                }
+            }
+        }
+        let mut rank: usize = 0;
+        for &li in left_seq.iter() {
+            scc_order[sorted_comp[li]] = rank;
+            rank += 1;
+        }
+        for &li in right_seq.iter().rev() {
+            scc_order[sorted_comp[li]] = rank;
+            rank += 1;
+        }
+    }
+    let mut dag_edges: Vec<(usize, usize)> = Vec::with_capacity(edges.len());
+    for &(u_idx, v_idx) in edges.iter() {
+        if u_idx >= node_count || v_idx >= node_count || u_idx == v_idx {
+            continue;
+        }
+        if comp_id[u_idx] != comp_id[v_idx] || scc_order[u_idx] < scc_order[v_idx] {
+            dag_edges.push((u_idx, v_idx));
+        }
+    }
+    dag_edges
+}
+
+/// Assigns compact topological layer ranks in `O(V + E)` via Kahn longest-path layering and reverse edge-span tightening.
+///
+/// # Arguments
+///
+/// - `usize` - Total node count.
+/// - `&[(usize, usize)]` - Acyclic DAG edge pairs `(u, v)`.
+/// - `Option<&[bool]>` - Optional mask pinning marked vertices strictly to layer `0`.
+///
+/// # Returns
+///
+/// - `Vec<usize>` - Zero-based tight topological layer index per node.
+#[must_use]
+pub(crate) fn mermaid_assign_tight_layers(
+    node_count: usize,
+    dag_edges: &[(usize, usize)],
+    pin_zero: Option<&[bool]>,
+) -> Vec<usize> {
+    if node_count == 0 {
+        return Vec::new();
+    }
+    let mut out_adj: Vec<Vec<usize>> = vec![Vec::new(); node_count];
+    let mut in_deg: Vec<usize> = vec![0; node_count];
+    let mut in_count: Vec<usize> = vec![0; node_count];
+    for &(u_idx, v_idx) in dag_edges.iter() {
+        if u_idx < node_count && v_idx < node_count && u_idx != v_idx {
+            out_adj[u_idx].push(v_idx);
+            in_deg[v_idx] += 1;
+            in_count[v_idx] += 1;
+        }
+    }
+    let mut queue: VecDeque<usize> = VecDeque::with_capacity(node_count);
+    for (idx, &deg) in in_deg.iter().enumerate() {
+        if deg == 0 {
+            queue.push_back(idx);
+        }
+    }
+    let mut layers: Vec<usize> = vec![0; node_count];
+    let mut topo: Vec<usize> = Vec::with_capacity(node_count);
+    while let Some(u_idx) = queue.pop_front() {
+        topo.push(u_idx);
+        let next_layer: usize = layers[u_idx] + 1;
+        for &v_idx in out_adj[u_idx].iter() {
+            if layers[v_idx] < next_layer {
+                layers[v_idx] = next_layer;
+            }
+            in_deg[v_idx] = in_deg[v_idx].saturating_sub(1);
+            if in_deg[v_idx] == 0 {
+                queue.push_back(v_idx);
+            }
+        }
+    }
+    for &u_idx in topo.iter().rev() {
+        let is_pinned: bool =
+            pin_zero.is_some_and(|mask: &[bool]| mask.get(u_idx).copied().unwrap_or(false));
+        if is_pinned || out_adj[u_idx].is_empty() || out_adj[u_idx].len() <= in_count[u_idx] {
+            continue;
+        }
+        let mut min_child: usize = usize::MAX;
+        for &v_idx in out_adj[u_idx].iter() {
+            min_child = min_child.min(layers[v_idx]);
+        }
+        if min_child > 0 && min_child < usize::MAX {
+            let tightened: usize = min_child - 1;
+            if tightened > layers[u_idx] {
+                layers[u_idx] = tightened;
+            }
+        }
+    }
+    layers
+}
+
+/// Counts exact bilayer edge crossings between `upper` and `lower` in `O(E log |lower|)` using a Fenwick Tree (Binary Indexed Tree).
+///
+/// # Arguments
+///
+/// - `&[usize]` - Ordered node indices in the upper layer.
+/// - `&[usize]` - Ordered node indices in the lower layer.
+/// - `&[Vec<usize>]` - Adjacency list mapping each upper node to its adjacent lower-layer neighbors.
+/// - `&mut [usize]` - Reusable zero-initialized node-index scratch buffer (`len >= node_count`).
+/// - `&mut Vec<usize>` - Reusable Fenwick Tree buffer.
+/// - `&mut Vec<usize>` - Reusable per-node neighbor-position sort buffer.
+///
+/// # Returns
+///
+/// - `usize` - Exact bilayer crossing count.
+#[must_use]
+pub(crate) fn mermaid_count_bilayer_crossings(
+    upper: &[usize],
+    lower: &[usize],
+    edges_by_upper: &[Vec<usize>],
+    pos_scratch: &mut [usize],
+    bit_scratch: &mut Vec<usize>,
+    neigh_scratch: &mut Vec<usize>,
+) -> usize {
+    let lower_len: usize = lower.len();
+    if upper.len() <= 1 || lower_len <= 1 {
+        return 0;
+    }
+    for (idx, &v_idx) in lower.iter().enumerate() {
+        pos_scratch[v_idx] = idx + 1;
+    }
+    bit_scratch.clear();
+    bit_scratch.resize(lower_len + 1, 0);
+    let mut inserted: usize = 0;
+    let mut crossings: usize = 0;
+    for &u_idx in upper.iter() {
+        neigh_scratch.clear();
+        for &v_idx in edges_by_upper[u_idx].iter() {
+            let pos: usize = pos_scratch[v_idx];
+            if pos > 0 {
+                neigh_scratch.push(pos);
+            }
+        }
+        if neigh_scratch.len() > 1 {
+            neigh_scratch.sort_unstable();
+        }
+        for &pos in neigh_scratch.iter() {
+            let mut prefix_sum: usize = 0;
+            let mut query_i: usize = pos;
+            while query_i > 0 {
+                prefix_sum += bit_scratch[query_i];
+                query_i &= query_i - 1;
+            }
+            crossings += inserted - prefix_sum;
+            let mut upd_i: usize = pos;
+            while upd_i <= lower_len {
+                bit_scratch[upd_i] += 1;
+                upd_i += upd_i.isolate_lowest_one();
+            }
+            inserted += 1;
+        }
+    }
+    for &v_idx in lower.iter() {
+        pos_scratch[v_idx] = 0;
+    }
+    crossings
+}
+
+/// Computes total adjacent-layer crossings across all layer pairs using Fenwick Tree counting.
+///
+/// # Arguments
+///
+/// - `&[Vec<usize>]` - Current ordered layer buckets.
+/// - `&[Vec<usize>]` - Next-layer adjacency per node.
+/// - `&mut [usize]` - Reusable zero-initialized scratch table.
+/// - `&mut Vec<usize>` - Reusable BIT array.
+/// - `&mut Vec<usize>` - Reusable neighbor position scratch.
+///
+/// # Returns
+///
+/// - `usize` - Total crossing count summed over every adjacent layer pair.
+#[must_use]
+fn mermaid_total_layer_crossings(
+    buckets: &[Vec<usize>],
+    next_nb: &[Vec<usize>],
+    pos_scratch: &mut [usize],
+    bit_scratch: &mut Vec<usize>,
+    neigh_scratch: &mut Vec<usize>,
+) -> usize {
+    let mut total: usize = 0;
+    for l_idx in 0..buckets.len().saturating_sub(1) {
+        total += mermaid_count_bilayer_crossings(
+            &buckets[l_idx],
+            &buckets[l_idx + 1],
+            next_nb,
+            pos_scratch,
+            bit_scratch,
+            neigh_scratch,
+        );
+    }
+    total
+}
+
+/// Minimizes edge crossings across layered buckets via alternating barycenter sweeps, exact Fenwick Tree crossing scoring, and adjacent-transpose local search.
+///
+/// # Arguments
+///
+/// - `usize` - Total node count.
+/// - `&[(usize, usize)]` - Graph edges `(u, v)`.
+/// - `&[usize]` - Visual layer index per node.
+/// - `Option<&[Option<usize>]>` - Optional contiguous group/subgraph id per node.
+/// - `&mut [Vec<usize>]` - Mutable layer buckets refined in place.
+pub(crate) fn mermaid_order_layer_buckets_bit(
+    node_count: usize,
+    edges: &[(usize, usize)],
+    vis_layer: &[usize],
+    group_ids: Option<&[Option<usize>]>,
+    buckets: &mut [Vec<usize>],
+) {
+    let layer_count: usize = buckets.len();
+    if node_count <= 1 || layer_count <= 1 {
+        return;
+    }
+    let mut prev_nb: Vec<Vec<usize>> = vec![Vec::new(); node_count];
+    let mut next_nb: Vec<Vec<usize>> = vec![Vec::new(); node_count];
+    for &(u_idx, v_idx) in edges.iter() {
+        if u_idx >= node_count || v_idx >= node_count || u_idx == v_idx {
+            continue;
+        }
+        let lu: usize = vis_layer[u_idx];
+        let lv: usize = vis_layer[v_idx];
+        if lv == lu + 1 {
+            next_nb[u_idx].push(v_idx);
+            prev_nb[v_idx].push(u_idx);
+        } else if lu == lv + 1 {
+            prev_nb[u_idx].push(v_idx);
+            next_nb[v_idx].push(u_idx);
+        }
+    }
+    let mut pos_scratch: Vec<usize> = vec![0; node_count];
+    let mut bit_scratch: Vec<usize> = Vec::new();
+    let mut neigh_scratch: Vec<usize> = Vec::new();
+    let mut best_crossings: usize = mermaid_total_layer_crossings(
+        buckets,
+        &next_nb,
+        &mut pos_scratch,
+        &mut bit_scratch,
+        &mut neigh_scratch,
+    );
+    let mut best_buckets: Vec<Vec<usize>> = buckets.to_vec();
+    let mut norm_pos: Vec<f32> = vec![0.5; node_count];
+    for bucket in buckets.iter() {
+        let len_f: f32 = bucket.len().max(1) as f32;
+        for (pos, &ni) in bucket.iter().enumerate() {
+            norm_pos[ni] = (pos as f32 + 0.5) / len_f;
+        }
+    }
+    for sweep in 0..6 {
+        let top_down: bool = sweep % 2 == 0;
+        let layer_order: Vec<usize> = if top_down {
+            (0..layer_count).collect()
+        } else {
+            (0..layer_count).rev().collect()
+        };
+        for l_idx in layer_order.into_iter() {
+            let bucket: &mut Vec<usize> = &mut buckets[l_idx];
+            if bucket.len() <= 1 {
+                continue;
+            }
+            let len_f: f32 = bucket.len() as f32;
+            let mut bary: Vec<(usize, Option<usize>, f32)> = Vec::with_capacity(bucket.len());
+            for (orig_pos, &ni) in bucket.iter().enumerate() {
+                let ref_list: &[usize] = if top_down { &prev_nb[ni] } else { &next_nb[ni] };
+                let score: f32 = if !ref_list.is_empty() {
+                    let sum: f32 = ref_list.iter().map(|&nb: &usize| norm_pos[nb]).sum::<f32>();
+                    sum / (ref_list.len() as f32)
+                } else {
+                    (orig_pos as f32 + 0.5) / len_f
+                };
+                let grp: Option<usize> = group_ids.and_then(|g: &[Option<usize>]| g[ni]);
+                bary.push((ni, grp, score));
+            }
+            if group_ids.is_some() {
+                let mut sg_avg: HashMap<usize, f32> = HashMap::new();
+                let mut sg_cnt: HashMap<usize, usize> = HashMap::new();
+                for &(_, grp, score) in bary.iter() {
+                    if let Some(sg_id) = grp {
+                        let cur_sum: f32 = sg_avg.get(&sg_id).copied().unwrap_or(0.0) + score;
+                        let cur_cnt: usize = sg_cnt.get(&sg_id).copied().unwrap_or(0) + 1;
+                        let _: Option<f32> = sg_avg.insert(sg_id, cur_sum);
+                        let _: Option<usize> = sg_cnt.insert(sg_id, cur_cnt);
+                    }
+                }
+                for (&sg_id, sum_val) in sg_avg.iter_mut() {
+                    let cnt: usize = sg_cnt.get(&sg_id).copied().unwrap_or(1).max(1);
+                    *sum_val /= cnt as f32;
+                }
+                bary.sort_by(
+                    |lhs: &(usize, Option<usize>, f32), rhs: &(usize, Option<usize>, f32)| {
+                        let lhs_group: f32 = lhs
+                            .1
+                            .and_then(|sg_id: usize| sg_avg.get(&sg_id).copied())
+                            .unwrap_or(lhs.2);
+                        let rhs_group: f32 = rhs
+                            .1
+                            .and_then(|sg_id: usize| sg_avg.get(&sg_id).copied())
+                            .unwrap_or(rhs.2);
+                        lhs_group
+                            .partial_cmp(&rhs_group)
+                            .unwrap_or(Ordering::Equal)
+                            .then_with(|| lhs.1.cmp(&rhs.1))
+                            .then_with(|| lhs.2.partial_cmp(&rhs.2).unwrap_or(Ordering::Equal))
+                            .then_with(|| lhs.0.cmp(&rhs.0))
+                    },
+                );
+            } else {
+                bary.sort_by(
+                    |lhs: &(usize, Option<usize>, f32), rhs: &(usize, Option<usize>, f32)| {
+                        lhs.2
+                            .partial_cmp(&rhs.2)
+                            .unwrap_or(Ordering::Equal)
+                            .then_with(|| lhs.0.cmp(&rhs.0))
+                    },
+                );
+            }
+            bucket.clear();
+            for (pos, (ni, _, _)) in bary.into_iter().enumerate() {
+                bucket.push(ni);
+                norm_pos[ni] = (pos as f32 + 0.5) / len_f;
+            }
+        }
+        for l_idx in 0..layer_count {
+            let blen: usize = buckets[l_idx].len();
+            if blen <= 1 || blen > 24 {
+                continue;
+            }
+            for _ in 0..2 {
+                let mut improved: bool = false;
+                for pos in 0..blen - 1 {
+                    let a_node: usize = buckets[l_idx][pos];
+                    let b_node: usize = buckets[l_idx][pos + 1];
+                    let same_group: bool =
+                        group_ids.is_none_or(|g: &[Option<usize>]| g[a_node] == g[b_node]);
+                    if !same_group {
+                        continue;
+                    }
+                    let before: usize = (if l_idx > 0 {
+                        mermaid_count_bilayer_crossings(
+                            &buckets[l_idx - 1],
+                            &buckets[l_idx],
+                            &next_nb,
+                            &mut pos_scratch,
+                            &mut bit_scratch,
+                            &mut neigh_scratch,
+                        )
+                    } else {
+                        0
+                    }) + (if l_idx + 1 < layer_count {
+                        mermaid_count_bilayer_crossings(
+                            &buckets[l_idx],
+                            &buckets[l_idx + 1],
+                            &next_nb,
+                            &mut pos_scratch,
+                            &mut bit_scratch,
+                            &mut neigh_scratch,
+                        )
+                    } else {
+                        0
+                    });
+                    if before == 0 {
+                        break;
+                    }
+                    buckets[l_idx].swap(pos, pos + 1);
+                    let after: usize = (if l_idx > 0 {
+                        mermaid_count_bilayer_crossings(
+                            &buckets[l_idx - 1],
+                            &buckets[l_idx],
+                            &next_nb,
+                            &mut pos_scratch,
+                            &mut bit_scratch,
+                            &mut neigh_scratch,
+                        )
+                    } else {
+                        0
+                    }) + (if l_idx + 1 < layer_count {
+                        mermaid_count_bilayer_crossings(
+                            &buckets[l_idx],
+                            &buckets[l_idx + 1],
+                            &next_nb,
+                            &mut pos_scratch,
+                            &mut bit_scratch,
+                            &mut neigh_scratch,
+                        )
+                    } else {
+                        0
+                    });
+                    if after < before {
+                        improved = true;
+                    } else {
+                        buckets[l_idx].swap(pos, pos + 1);
+                    }
+                }
+                if !improved {
+                    break;
+                }
+            }
+            let len_f: f32 = blen as f32;
+            for (pos, &ni) in buckets[l_idx].iter().enumerate() {
+                norm_pos[ni] = (pos as f32 + 0.5) / len_f;
+            }
+        }
+        let cur_crossings: usize = mermaid_total_layer_crossings(
+            buckets,
+            &next_nb,
+            &mut pos_scratch,
+            &mut bit_scratch,
+            &mut neigh_scratch,
+        );
+        if cur_crossings < best_crossings {
+            best_crossings = cur_crossings;
+            best_buckets = buckets.to_vec();
+            if best_crossings == 0 {
+                break;
+            }
+        }
+    }
+    for (dst, src) in buckets.iter_mut().zip(best_buckets) {
+        *dst = src;
+    }
+}
+
+/// Solves a 1D weighted isotonic packing problem (Pool Adjacent Violators) along one layer's cross axis in `O(K)` time, preserving minimum sibling gaps.
+///
+/// # Arguments
+///
+/// - `&[f32]` - Cross-axis dimension of each node in the layer.
+/// - `&[f32]` - Minimum sibling gaps between consecutive nodes (`len == dims.len().saturating_sub(1)`).
+/// - `&[f32]` - Desired cross-axis center coordinate per node.
+/// - `&[f32]` - Optimization weight per node (higher weights anchor connected nodes).
+///
+/// # Returns
+///
+/// - `Vec<f32>` - Optimal non-overlapping cross-axis centers honoring all minimum sibling gaps.
+#[must_use]
+pub(crate) fn mermaid_solve_isotonic_centers(
+    dims: &[f32],
+    gaps: &[f32],
+    desired: &[f32],
+    weights: &[f32],
+) -> Vec<f32> {
+    let cnt: usize = dims.len();
+    if cnt == 0 {
+        return Vec::new();
+    }
+    let mut cum: Vec<f32> = vec![0.0; cnt];
+    for idx in 1..cnt {
+        let sep: f32 = dims[idx - 1] * 0.5 + gaps[idx - 1] + dims[idx] * 0.5;
+        cum[idx] = cum[idx - 1] + sep;
+    }
+    let mut blocks: Vec<(usize, usize, f32, f32)> = Vec::with_capacity(cnt);
+    for idx in 0..cnt {
+        let w_val: f32 = weights[idx].max(0.05);
+        let u_target: f32 = desired[idx] - cum[idx];
+        blocks.push((idx, idx, w_val, w_val * u_target));
+        while blocks.len() >= 2 {
+            let blen: usize = blocks.len();
+            let prev: (usize, usize, f32, f32) = blocks[blen - 2];
+            let curr: (usize, usize, f32, f32) = blocks[blen - 1];
+            if prev.3 / prev.2 > curr.3 / curr.2 {
+                let _: Option<(usize, usize, f32, f32)> = blocks.pop();
+                blocks[blen - 2] = (prev.0, curr.1, prev.2 + curr.2, prev.3 + curr.3);
+            } else {
+                break;
+            }
+        }
+    }
+    let mut centers: Vec<f32> = vec![0.0; cnt];
+    for (start_i, end_i, w_sum, wu_sum) in blocks.into_iter() {
+        let u_opt: f32 = wu_sum / w_sum;
+        for idx in start_i..=end_i {
+            centers[idx] = u_opt + cum[idx];
+        }
+    }
+    centers
+}
+
+/// Finds the index in sorted slice `coords` closest to `target`.
+///
+/// # Arguments
+///
+/// - `&[f32]` - Sorted coordinate slice.
+/// - `f32` - Query coordinate.
+///
+/// # Returns
+///
+/// - `usize` - Nearest element index in `coords`.
+#[must_use]
+fn mermaid_hanan_nearest_idx(coords: &[f32], target: f32) -> usize {
+    let mut best_i: usize = 0;
+    let mut best_d: f32 = f32::INFINITY;
+    for (idx, &val) in coords.iter().enumerate() {
+        let dist: f32 = (val - target).abs();
+        if dist < best_d {
+            best_d = dist;
+            best_i = idx;
+        }
+    }
+    best_i
+}
+
+/// Routes an obstacle-free minimum-bend orthogonal polyline through the compressed Hanan visibility grid via multi-objective Dijkstra `(vertex, direction)`.
+///
+/// # Arguments
+///
+/// - `Point` - Source perimeter anchor point.
+/// - `Point` - Destination perimeter anchor point.
+/// - `MermaidRouteRequest` - Active routing request specifying endpoint indices and port normals.
+/// - `&[Rect]` - Obstacle node rectangles.
+///
+/// # Returns
+///
+/// - `Option<Vec<Point>>` - Shortest minimum-bend interior orthogonal polyline, or `None` if no interior grid corridor exists.
+#[must_use]
+pub(crate) fn mermaid_route_hanan_dijkstra(
+    p_start: Point,
+    p_end: Point,
+    req: MermaidRouteRequest,
+    rects: &[Rect],
+) -> Option<Vec<Point>> {
+    let stub_len: f32 = 14.0;
+    let n_start: Point = req.get_src_face().normal_vec();
+    let n_end: Point = req.get_dst_face().normal_vec();
+    let stub_start: Point = Point::new(
+        p_start.get_x() + n_start.get_x() * stub_len,
+        p_start.get_y() + n_start.get_y() * stub_len,
+    );
+    let stub_end: Point = Point::new(
+        p_end.get_x() + n_end.get_x() * stub_len,
+        p_end.get_y() + n_end.get_y() * stub_len,
+    );
+    if mermaid_polyline_hits_any_rect(
+        &[p_start, stub_start],
+        rects,
+        req.get_src_idx(),
+        req.get_dst_idx(),
+        3.5,
+    ) || mermaid_polyline_hits_any_rect(
+        &[stub_end, p_end],
+        rects,
+        req.get_src_idx(),
+        req.get_dst_idx(),
+        3.5,
+    ) {
+        return None;
+    }
+    let margin: f32 = 10.0;
+    let mut xs: Vec<f32> = Vec::with_capacity(rects.len() * 2 + 6);
+    let mut ys: Vec<f32> = Vec::with_capacity(rects.len() * 2 + 6);
+    xs.push(stub_start.get_x());
+    xs.push(stub_end.get_x());
+    ys.push(stub_start.get_y());
+    ys.push(stub_end.get_y());
+    if req.get_horiz() {
+        xs.push(req.get_exit_channel());
+        xs.push(req.get_entry_channel());
+    } else {
+        ys.push(req.get_exit_channel());
+        ys.push(req.get_entry_channel());
+    }
+    for (idx, rect) in rects.iter().enumerate() {
+        if idx == req.get_src_idx() || idx == req.get_dst_idx() {
+            continue;
+        }
+        xs.push(rect.get_x() - margin);
+        xs.push(rect.right() + margin);
+        ys.push(rect.get_y() - margin);
+        ys.push(rect.bottom() + margin);
+    }
+    xs.sort_by(|a: &f32, b: &f32| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+    ys.sort_by(|a: &f32, b: &f32| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+    let mut ux: Vec<f32> = Vec::with_capacity(xs.len());
+    for x in xs.into_iter() {
+        if ux.last().is_none_or(|&prev: &f32| (x - prev).abs() > 1.5) {
+            ux.push(x);
+        }
+    }
+    let mut uy: Vec<f32> = Vec::with_capacity(ys.len());
+    for y in ys.into_iter() {
+        if uy.last().is_none_or(|&prev: &f32| (y - prev).abs() > 1.5) {
+            uy.push(y);
+        }
+    }
+    let nx: usize = ux.len();
+    let ny: usize = uy.len();
+    if nx == 0 || ny == 0 || nx * ny > 2500 {
+        return None;
+    }
+    let sx: usize = mermaid_hanan_nearest_idx(&ux, stub_start.get_x());
+    let sy: usize = mermaid_hanan_nearest_idx(&uy, stub_start.get_y());
+    let tx: usize = mermaid_hanan_nearest_idx(&ux, stub_end.get_x());
+    let ty: usize = mermaid_hanan_nearest_idx(&uy, stub_end.get_y());
+    let init_dir: usize = match req.get_src_face() {
+        MermaidNodeFace::Right => 0,
+        MermaidNodeFace::Left => 1,
+        MermaidNodeFace::Bottom => 2,
+        MermaidNodeFace::Top => 3,
+    };
+    let state_count: usize = nx * ny * 4;
+    let mut dist: Vec<u64> = vec![u64::MAX; state_count];
+    let mut prev: Vec<usize> = vec![usize::MAX; state_count];
+    let start_state: usize = ((sy * nx) + sx) * 4 + init_dir;
+    dist[start_state] = 0;
+    let mut heap: BinaryHeap<Reverse<(u64, usize)>> = BinaryHeap::new();
+    heap.push(Reverse((0, start_state)));
+    let mut goal_state: Option<usize> = None;
+    let bend_cost: u64 = 576;
+    while let Some(Reverse((cur_d, st))) = heap.pop() {
+        if cur_d > dist[st] {
+            continue;
+        }
+        let cur_dir: usize = st & 3;
+        let cell: usize = st >> 2;
+        let cy: usize = cell / nx;
+        let cx: usize = cell % nx;
+        if cx == tx && cy == ty {
+            goal_state = Some(st);
+            break;
+        }
+        let p_cur: Point = Point::new(ux[cx], uy[cy]);
+        let neighbors: [(bool, usize, usize, usize); 4] = [
+            (cx + 1 < nx, cx + 1, cy, 0),
+            (cx > 0, cx.saturating_sub(1), cy, 1),
+            (cy + 1 < ny, cx, cy + 1, 2),
+            (cy > 0, cx, cy.saturating_sub(1), 3),
+        ];
+        for (valid, ncx, ncy, ndir) in neighbors.into_iter() {
+            if !valid {
+                continue;
+            }
+            let p_next: Point = Point::new(ux[ncx], uy[ncy]);
+            let mut blocked: bool = false;
+            for (r_idx, &rect) in rects.iter().enumerate() {
+                if r_idx == req.get_src_idx() || r_idx == req.get_dst_idx() {
+                    continue;
+                }
+                if rect.intersects_segment(p_cur, p_next, 4.0) {
+                    blocked = true;
+                    break;
+                }
+            }
+            if blocked {
+                continue;
+            }
+            let seg_len: f32 =
+                (p_next.get_x() - p_cur.get_x()).abs() + (p_next.get_y() - p_cur.get_y()).abs();
+            let step_cost: u64 =
+                ((seg_len * 16.0).round() as u64) + if ndir == cur_dir { 0 } else { bend_cost };
+            let next_st: usize = ((ncy * nx) + ncx) * 4 + ndir;
+            let cand_d: u64 = cur_d.saturating_add(step_cost);
+            if cand_d < dist[next_st] {
+                dist[next_st] = cand_d;
+                prev[next_st] = st;
+                heap.push(Reverse((cand_d, next_st)));
+            }
+        }
+    }
+    let mut cur_st: usize = goal_state?;
+    let mut rev_pts: Vec<Point> = Vec::new();
+    rev_pts.push(p_end);
+    rev_pts.push(stub_end);
+    loop {
+        let cell: usize = cur_st >> 2;
+        let cy: usize = cell / nx;
+        let cx: usize = cell % nx;
+        rev_pts.push(Point::new(ux[cx], uy[cy]));
+        if cur_st == start_state {
+            break;
+        }
+        cur_st = prev[cur_st];
+        if cur_st == usize::MAX {
+            return None;
+        }
+    }
+    rev_pts.push(stub_start);
+    rev_pts.push(p_start);
+    rev_pts.reverse();
+    let simplified: Vec<Point> = mermaid_simplify_polyline(rev_pts);
+    if mermaid_route_path_clear(&simplified, rects, req) {
+        Some(simplified)
+    } else {
+        None
+    }
+}
+
+/// Routes a single obstacle-free orthogonal polyline between `req.src_idx` and `req.dst_idx`, preferring 0-bend straight segments and clean 1-bend elbows over outer detours.
 ///
 /// # Arguments
 ///
 /// - `MermaidRouteRequest` - Port faces, slot fractions, channel hints, and bypass lane coordinate.
-/// - `&[Rect]` - All placed node bounding boxes.
+/// - `&[Rect]` - All placed node bounding boxes (plus optional extra obstacle rectangles).
 /// - `f32` - Minimum graph-wide fallback outer bypass coordinate used if direct channels hit any obstacle.
 ///
 /// # Returns
 ///
-/// - `MermaidRoutedEdge` - Guaranteed obstacle-free orthogonal polyline and exact endpoint setbacks.
+/// - `(MermaidRoutedEdge, bool)` - Guaranteed obstacle-free orthogonal polyline and whether `fallback_bypass` was consumed.
 #[must_use]
 pub(crate) fn mermaid_route_orthogonal_edge(
     req: MermaidRouteRequest,
     rects: &[Rect],
     fallback_bypass: f32,
-) -> MermaidRoutedEdge {
+) -> (MermaidRoutedEdge, bool) {
     let src_rect: Rect = rects[req.get_src_idx()];
     let dst_rect: Rect = rects[req.get_dst_idx()];
     let src_face: MermaidNodeFace = req.get_src_face();
@@ -1671,11 +2527,101 @@ pub(crate) fn mermaid_route_orthogonal_edge(
             .set_points(pts)
             .set_start_setback(start_setback)
             .set_end_setback(end_setback);
-        return route;
+        return (route, false);
     }
     let direct_horiz: bool = !src_face.is_horizontal() && !dst_face.is_horizontal();
+    let direct_vert: bool = src_face.is_horizontal() && dst_face.is_horizontal();
+    let aligned_straight: Option<Vec<Point>> = if direct_vert
+        && src_face != dst_face
+        && (p_start.get_x() - p_end.get_x()).abs() <= 1.5
+        && ((src_face == MermaidNodeFace::Bottom && p_end.get_y() > p_start.get_y() + 18.0)
+            || (src_face == MermaidNodeFace::Top && p_start.get_y() > p_end.get_y() + 18.0))
+    {
+        let avg_x: f32 = (p_start.get_x() + p_end.get_x()) * 0.5;
+        Some(vec![
+            Point::new(avg_x, p_start.get_y()),
+            Point::new(avg_x, p_end.get_y()),
+        ])
+    } else if direct_horiz
+        && src_face != dst_face
+        && (p_start.get_y() - p_end.get_y()).abs() <= 1.5
+        && ((src_face == MermaidNodeFace::Right && p_end.get_x() > p_start.get_x() + 18.0)
+            || (src_face == MermaidNodeFace::Left && p_start.get_x() > p_end.get_x() + 18.0))
+    {
+        let avg_y: f32 = (p_start.get_y() + p_end.get_y()) * 0.5;
+        Some(vec![
+            Point::new(p_start.get_x(), avg_y),
+            Point::new(p_end.get_x(), avg_y),
+        ])
+    } else {
+        None
+    };
+    if let Some(straight) = aligned_straight
+        && mermaid_route_path_clear(&straight, rects, req)
+    {
+        let mut route: MermaidRoutedEdge = MermaidRoutedEdge::default();
+        route
+            .set_points(straight)
+            .set_start_setback(start_setback)
+            .set_end_setback(end_setback);
+        return (route, false);
+    }
     let candidate: Vec<Point> = if req.get_use_bypass() {
-        mermaid_build_bypass_polyline(p_start, p_end, req, req.get_bypass_coord())
+        let mut inner_opt: Option<Vec<Point>> = None;
+        if !req.get_horiz()
+            && src_face == MermaidNodeFace::Bottom
+            && dst_face == MermaidNodeFace::Top
+        {
+            let ex: f32 = req.get_exit_channel();
+            let en: f32 = req.get_entry_channel();
+            let probe_xs: [f32; 3] = [
+                p_start.get_x(),
+                p_end.get_x(),
+                (p_start.get_x() + p_end.get_x()) * 0.5,
+            ];
+            for px in probe_xs.into_iter() {
+                let probe: Vec<Point> = mermaid_simplify_polyline(vec![
+                    p_start,
+                    Point::new(p_start.get_x(), ex),
+                    Point::new(px, ex),
+                    Point::new(px, en),
+                    Point::new(p_end.get_x(), en),
+                    p_end,
+                ]);
+                if mermaid_route_path_clear(&probe, rects, req) {
+                    inner_opt = Some(probe);
+                    break;
+                }
+            }
+        } else if req.get_horiz()
+            && src_face == MermaidNodeFace::Right
+            && dst_face == MermaidNodeFace::Left
+        {
+            let ex: f32 = req.get_exit_channel();
+            let en: f32 = req.get_entry_channel();
+            let probe_ys: [f32; 3] = [
+                p_start.get_y(),
+                p_end.get_y(),
+                (p_start.get_y() + p_end.get_y()) * 0.5,
+            ];
+            for py in probe_ys.into_iter() {
+                let probe: Vec<Point> = mermaid_simplify_polyline(vec![
+                    p_start,
+                    Point::new(ex, p_start.get_y()),
+                    Point::new(ex, py),
+                    Point::new(en, py),
+                    Point::new(en, p_end.get_y()),
+                    p_end,
+                ]);
+                if mermaid_route_path_clear(&probe, rects, req) {
+                    inner_opt = Some(probe);
+                    break;
+                }
+            }
+        }
+        inner_opt.unwrap_or_else(|| {
+            mermaid_build_bypass_polyline(p_start, p_end, req, req.get_bypass_coord())
+        })
     } else if direct_horiz {
         let mid_x: f32 = req.get_channel_coord();
         mermaid_simplify_polyline(vec![
@@ -1693,38 +2639,30 @@ pub(crate) fn mermaid_route_orthogonal_edge(
             p_end,
         ])
     };
-    let final_pts: Vec<Point> = if !mermaid_polyline_hits_any_rect(
-        &candidate,
-        rects,
-        req.get_src_idx(),
-        req.get_dst_idx(),
-        4.0,
-    ) {
-        candidate
-    } else {
-        let mut safe_lane: f32 = fallback_bypass;
-        let mut chosen: Vec<Point> = mermaid_build_bypass_polyline(p_start, p_end, req, safe_lane);
-        for _ in 0..8 {
-            if !mermaid_polyline_hits_any_rect(
-                &chosen,
-                rects,
-                req.get_src_idx(),
-                req.get_dst_idx(),
-                4.0,
-            ) {
-                break;
+    let (final_pts, used_fallback): (Vec<Point>, bool) =
+        if mermaid_route_path_clear(&candidate, rects, req) {
+            (candidate, false)
+        } else if let Some(hanan_pts) = mermaid_route_hanan_dijkstra(p_start, p_end, req, rects) {
+            (hanan_pts, false)
+        } else {
+            let mut safe_lane: f32 = fallback_bypass;
+            let mut chosen: Vec<Point> =
+                mermaid_build_bypass_polyline(p_start, p_end, req, safe_lane);
+            for _ in 0..8 {
+                if mermaid_route_path_clear(&chosen, rects, req) {
+                    break;
+                }
+                safe_lane += MERMAID_LANE_GAP;
+                chosen = mermaid_build_bypass_polyline(p_start, p_end, req, safe_lane);
             }
-            safe_lane += MERMAID_LANE_GAP;
-            chosen = mermaid_build_bypass_polyline(p_start, p_end, req, safe_lane);
-        }
-        chosen
-    };
+            (chosen, true)
+        };
     let mut route: MermaidRoutedEdge = MermaidRoutedEdge::default();
     route
         .set_points(final_pts)
         .set_start_setback(start_setback)
         .set_end_setback(end_setback);
-    route
+    (route, used_fallback)
 }
 
 /// Computes the exact union bounding box across all emitted vector and text `DrawCommand`s.
@@ -1912,7 +2850,12 @@ pub(crate) fn mermaid_transform_commands(
             }
             DrawCommand::TextRun { rect, style, .. } => {
                 *rect = mermaid_affine_rect(*rect, src_origin, dst_origin, scale);
-                style.set_font_size((style.get_font_size() * scale).clamp(3.0, 48.0));
+                let max_h_font: f32 = (rect.get_height() * 0.94).max(1.0);
+                style.set_font_size(
+                    (style.get_font_size() * scale)
+                        .min(max_h_font)
+                        .clamp(1.0, 48.0),
+                );
             }
             DrawCommand::Line {
                 from, to, width, ..

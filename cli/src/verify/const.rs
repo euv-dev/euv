@@ -2,7 +2,6 @@
 pub const DEFAULT_VERIFY_BASELINE_PATH: &str = "performance/observability/baselines/v1.json";
 
 pub(crate) const VERIFY_HTTP_PATH: &str = "/euv/verify-protocol";
-pub(crate) const VERIFY_HTTP_PREFIX: &str = "http://";
 pub(crate) const VERIFY_HTTP_HDR_SEP: &[u8] = b"\r\n\r\n";
 pub(crate) const VERIFY_GIT_PROGRAM: &str = "git";
 pub(crate) const VERIFY_GIT_ARG_REV: &str = "rev-parse";

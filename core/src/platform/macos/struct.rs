@@ -30,59 +30,6 @@ pub(crate) struct CgRect {
     pub(crate) size: CgSize,
 }
 
-/// CoreFoundation timer context ABI layout matching `CFRunLoopTimerContext`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct CfRunLoopTimerContext {
-    /// Structure version (`0`).
-    pub(crate) version: isize,
-    /// Opaque user info pointer forwarded to timer callout.
-    pub(crate) info: *mut c_void,
-    /// Optional retain callback (`null`).
-    pub(crate) retain: *const c_void,
-    /// Optional release callback (`null`).
-    pub(crate) release: *const c_void,
-    /// Optional copyDescription callback (`null`).
-    pub(crate) copy_description: *const c_void,
-}
-
-/// CoreFoundation version-0 run-loop source context ABI layout matching `CFRunLoopSourceContext`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct CfRunLoopSourceContext {
-    /// Structure version (`0`).
-    pub(crate) version: isize,
-    /// Opaque user info pointer forwarded to `perform`.
-    pub(crate) info: *mut c_void,
-    /// Optional retain callback (`null`).
-    pub(crate) retain: *const c_void,
-    /// Optional release callback (`null`).
-    pub(crate) release: *const c_void,
-    /// Optional copyDescription callback (`null`).
-    pub(crate) copy_description: *const c_void,
-    /// Optional equality callback (`null`).
-    pub(crate) equal: *const c_void,
-    /// Optional hash callback (`null`).
-    pub(crate) hash: *const c_void,
-    /// Optional schedule callback (`null`).
-    pub(crate) schedule: *const c_void,
-    /// Optional cancel callback (`null`).
-    pub(crate) cancel: *const c_void,
-    /// Run-loop source perform callback invoked on the main thread when signaled by `CVDisplayLink`.
-    pub(crate) perform: Option<unsafe extern "C" fn(*mut c_void)>,
-}
-
-/// Synchronized bridge connecting CoreVideo `CVDisplayLink` callbacks to the main-thread `CFRunLoopSource`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct MacOsVsyncBridge {
-    /// Raw `CFRunLoopSourceRef` address (`0` when uninstalled).
-    pub(crate) source_addr: usize,
-    /// Raw main-thread `CFRunLoopRef` address (`0` when uninstalled).
-    pub(crate) run_loop_addr: usize,
-    /// Whether `CVDisplayLink` ticks should signal and wake the main run loop.
-    pub(crate) active: bool,
-}
-
 /// CoreVideo `CVTime` ABI layout returned by `CVDisplayLinkGetNominalOutputVideoRefreshPeriod`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -174,6 +121,9 @@ pub struct MacOsWindowRecord {
     /// Raw `CAMetalLayer*` pointer attached to `ns_view`.
     #[get(type(copy))]
     pub(crate) metal_layer: usize,
+    /// Retained `EuvWindowDelegate*` pointer attached as `ns_window.delegate`.
+    #[get(type(copy))]
+    pub(crate) ns_delegate: usize,
     /// Whether the native `NSWindow` has been ordered front after Frame 1 presentation.
     #[get(type(copy))]
     pub(crate) revealed: bool,
@@ -257,6 +207,10 @@ pub struct MacOsPlatform {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) cached_refresh_hz: f32,
+    /// Active swapchain presentation synchronization policy (`PresentMode::Immediate` uncapped default).
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) active_present_mode: PresentMode,
     /// Timestamp of the last slow system metadata poll (throttling `NSPasteboard` Mach IPC).
     #[get(skip)]
     pub(crate) last_system_poll: Instant,

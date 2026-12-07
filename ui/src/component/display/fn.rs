@@ -39,25 +39,27 @@ pub(crate) fn estimate_table_text_width(text: &str, font_size: f32, is_bold: boo
     best_line_w
 }
 
-/// Computes dynamic per-column widths and total natural table width from headers and all row cells.
+/// Computes dynamic per-column widths and total natural table width with caller-specified font sizes and `(padding, min_w, max_w)` bounds.
 ///
 /// # Arguments
 ///
 /// - `&[String]` - Column header labels.
 /// - `&[Vec<String>]` - Table row matrix.
-/// - `f32` - Header font size in logical pixels.
-/// - `f32` - Body cell font size in logical pixels.
+/// - `(f32, f32)` - `(header_font, body_font)` sizes in logical pixels.
+/// - `(f32, f32, f32)` - `(pad_allowance, min_col_width, max_col_width)` bounds in logical pixels.
 ///
 /// # Returns
 ///
 /// - `(Vec<f32>, f32)` - Per-column pixel widths and their sum.
 #[must_use]
-pub(crate) fn compute_table_column_widths(
+pub(crate) fn compute_table_column_widths_bounded(
     headers: &[String],
     rows: &[Vec<String>],
-    header_font: f32,
-    body_font: f32,
+    fonts: (f32, f32),
+    bounds: (f32, f32, f32),
 ) -> (Vec<f32>, f32) {
+    let (header_font, body_font): (f32, f32) = fonts;
+    let (pad_allowance, min_w, max_w): (f32, f32, f32) = bounds;
     let mut col_count: usize = headers.len();
     for row in rows.iter() {
         if row.len() > col_count {
@@ -84,10 +86,40 @@ pub(crate) fn compute_table_column_widths(
                 }
             }
         }
-        let col_w: f32 = (max_text_w + TABLE_CELL_H_PAD_ALLOWANCE)
-            .clamp(TABLE_COL_MIN_WIDTH, TABLE_COL_MAX_WIDTH);
+        let col_w: f32 = (max_text_w + pad_allowance).clamp(min_w, max_w);
         widths.push(col_w);
         total += col_w;
     }
     (widths, total)
+}
+
+/// Computes dynamic per-column widths and total natural table width from headers and all row cells.
+///
+/// # Arguments
+///
+/// - `&[String]` - Column header labels.
+/// - `&[Vec<String>]` - Table row matrix.
+/// - `f32` - Header font size in logical pixels.
+/// - `f32` - Body cell font size in logical pixels.
+///
+/// # Returns
+///
+/// - `(Vec<f32>, f32)` - Per-column pixel widths and their sum.
+#[must_use]
+pub(crate) fn compute_table_column_widths(
+    headers: &[String],
+    rows: &[Vec<String>],
+    header_font: f32,
+    body_font: f32,
+) -> (Vec<f32>, f32) {
+    compute_table_column_widths_bounded(
+        headers,
+        rows,
+        (header_font, body_font),
+        (
+            TABLE_CELL_H_PAD_ALLOWANCE,
+            TABLE_COL_MIN_WIDTH,
+            TABLE_COL_MAX_WIDTH,
+        ),
+    )
 }

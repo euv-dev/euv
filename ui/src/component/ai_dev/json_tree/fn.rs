@@ -398,19 +398,25 @@ pub fn serialize_json_compact(value: &JsonNodeValue) -> String {
     }
 }
 
-/// Returns `true` when `value` or any descendant matches the case-insensitive search `filter`.
+/// Returns `true` when this single node's path, key, or primitive scalar value matches the case-insensitive search `filter` in `O(1)` without descending into children.
 ///
 /// # Arguments
 ///
 /// - `&str` - Node JSONPath.
 /// - `&str` - Node key label.
-/// - `&JsonNodeValue` - Node value subtree.
+/// - `&JsonNodeValue` - Node value.
 /// - `&str` - Non-empty search query string.
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when this node or any descendant matches `filter`.
-fn subtree_matches_filter(path: &str, key: &str, value: &JsonNodeValue, filter: &str) -> bool {
+/// - `bool` - `true` when this node directly matches `filter`.
+#[must_use]
+fn node_directly_matches_filter(
+    path: &str,
+    key: &str,
+    value: &JsonNodeValue,
+    filter: &str,
+) -> bool {
     if contains_ascii_ignore_case(path, filter) || contains_ascii_ignore_case(key, filter) {
         return true;
     }
@@ -422,24 +428,11 @@ fn subtree_matches_filter(path: &str, key: &str, value: &JsonNodeValue, filter: 
         }
         JsonNodeValue::Number(num) => contains_ascii_ignore_case(num.as_str(), filter),
         JsonNodeValue::String(val) => contains_ascii_ignore_case(val.as_str(), filter),
-        JsonNodeValue::Array(items) => {
-            items
-                .iter()
-                .enumerate()
-                .any(|(idx, item): (usize, &JsonNodeValue)| {
-                    let idx_str: String = idx.to_string();
-                    let child_path: String = format_json_path(path, idx_str.as_str(), true);
-                    subtree_matches_filter(child_path.as_str(), idx_str.as_str(), item, filter)
-                })
-        }
-        JsonNodeValue::Object(entries) => entries.iter().any(|(k, v): &(String, JsonNodeValue)| {
-            let child_path: String = format_json_path(path, k.as_str(), false);
-            subtree_matches_filter(child_path.as_str(), k.as_str(), v, filter)
-        }),
+        JsonNodeValue::Array(_) | JsonNodeValue::Object(_) => false,
     }
 }
 
-/// Recursively flattens `value` into visible `JsonFlatRow` items honoring collapse states and search filters.
+/// Flattens `value` into visible `JsonFlatRow` items in a single `O(N)` post-order tree DP pass, pruning non-matching subtrees via `out.truncate(mark)`.
 ///
 /// # Arguments
 ///
@@ -449,6 +442,10 @@ fn subtree_matches_filter(path: &str, key: &str, value: &JsonNodeValue, filter: 
 /// - `&JsonNodeValue` - Current value node.
 /// - `(&HashMap<String, bool>, &str, usize)` - `(collapsed_map, filter_query, default_expand_depth)`.
 /// - `&mut Vec<JsonFlatRow>` - Destination row list.
+///
+/// # Returns
+///
+/// - `bool` - `true` when this node or at least one descendant survived filtering.
 fn collect_flat_rows(
     path: &str,
     key_label: &str,
@@ -456,10 +453,14 @@ fn collect_flat_rows(
     value: &JsonNodeValue,
     opts: (&HashMap<String, bool>, &str, usize),
     out: &mut Vec<JsonFlatRow>,
-) {
+) -> bool {
     let (collapsed_map, filter, default_depth): (&HashMap<String, bool>, &str, usize) = opts;
-    if !filter.is_empty() && !subtree_matches_filter(path, key_label, value, filter) {
-        return;
+    let has_filter: bool = !filter.is_empty();
+    let self_matches: bool =
+        !has_filter || node_directly_matches_filter(path, key_label, value, filter);
+    let is_container: bool = matches!(value, JsonNodeValue::Array(_) | JsonNodeValue::Object(_));
+    if has_filter && !self_matches && !is_container {
+        return false;
     }
     let (kind, summary, copy_value, child_count): (JsonValueKind, String, String, usize) =
         match value {
@@ -484,19 +485,19 @@ fn collect_flat_rows(
             JsonNodeValue::Array(items) => (
                 JsonValueKind::Array,
                 format!("[{}]", items.len()),
-                serialize_json_compact(value),
+                String::new(),
                 items.len(),
             ),
             JsonNodeValue::Object(entries) => (
                 JsonValueKind::Object,
                 format!("{{{}}}", entries.len()),
-                serialize_json_compact(value),
+                String::new(),
                 entries.len(),
             ),
         };
     let expandable: bool = child_count > 0;
     let default_collapsed: bool = expandable && depth >= default_depth;
-    let is_collapsed: bool = if !filter.is_empty() {
+    let is_collapsed: bool = if has_filter {
         false
     } else {
         collapsed_map
@@ -504,6 +505,7 @@ fn collect_flat_rows(
             .copied()
             .unwrap_or(default_collapsed)
     };
+    let mark: usize = out.len();
     out.push(JsonFlatRow {
         path: path.to_string(),
         depth,
@@ -515,32 +517,44 @@ fn collect_flat_rows(
         expandable,
         collapsed: is_collapsed,
     });
-    if !expandable || is_collapsed {
-        return;
-    }
-    match value {
-        JsonNodeValue::Array(items) => {
-            for (idx, item) in items.iter().enumerate() {
-                let idx_lbl: String = format!("[{idx}]");
-                let child_path: String = format_json_path(path, idx.to_string().as_str(), true);
-                collect_flat_rows(
-                    child_path.as_str(),
-                    idx_lbl.as_str(),
-                    depth + 1,
-                    item,
-                    opts,
-                    out,
-                );
+    let mut child_matched: bool = false;
+    if expandable && !is_collapsed {
+        match value {
+            JsonNodeValue::Array(items) => {
+                for (idx, item) in items.iter().enumerate() {
+                    let idx_lbl: String = format!("[{idx}]");
+                    let child_path: String = format_json_path(path, idx.to_string().as_str(), true);
+                    if collect_flat_rows(
+                        child_path.as_str(),
+                        idx_lbl.as_str(),
+                        depth + 1,
+                        item,
+                        opts,
+                        out,
+                    ) {
+                        child_matched = true;
+                    }
+                }
             }
-        }
-        JsonNodeValue::Object(entries) => {
-            for (k, v) in entries.iter() {
-                let child_path: String = format_json_path(path, k.as_str(), false);
-                collect_flat_rows(child_path.as_str(), k.as_str(), depth + 1, v, opts, out);
+            JsonNodeValue::Object(entries) => {
+                for (k, v) in entries.iter() {
+                    let child_path: String = format_json_path(path, k.as_str(), false);
+                    if collect_flat_rows(child_path.as_str(), k.as_str(), depth + 1, v, opts, out) {
+                        child_matched = true;
+                    }
+                }
             }
+            _ => {}
         }
-        _ => {}
     }
+    if has_filter && !self_matches && !child_matched {
+        out.truncate(mark);
+        return false;
+    }
+    if is_container {
+        out[mark].set_copy_value(serialize_json_compact(value));
+    }
+    true
 }
 
 /// Flattens a parsed `JsonNodeValue` tree into visible interactive rows matching `filter` and `collapsed` state.
@@ -568,7 +582,7 @@ pub fn flatten_json_tree(
         default_expand_depth
     };
     let mut rows: Vec<JsonFlatRow> = Vec::new();
-    collect_flat_rows(
+    let _: bool = collect_flat_rows(
         JSON_ROOT_PATH,
         JSON_ROOT_PATH,
         0,

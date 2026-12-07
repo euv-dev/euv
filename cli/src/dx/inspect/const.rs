@@ -2,7 +2,6 @@ pub(crate) const PATH_AI_HEALTH: &str = "/ai/health";
 pub(crate) const PATH_AI_SNAPSHOT_V2: &str = "/ai/snapshot/v2";
 pub(crate) const PATH_AI_SNAPSHOT: &str = "/ai/snapshot";
 pub(crate) const PATH_AI_SCHEMA: &str = "/ai/schema";
-pub(crate) const HTTP_SCHEME_PREFIX: &str = "http://";
 pub(crate) const HTTP_HEADER_DELIM: &[u8] = b"\r\n\r\n";
 pub(crate) const HTTP_CRLF_BYTES: &[u8] = b"\r\n";
 pub(crate) const ERR_MALFORMED_HTTP_RESPONSE: &str = "malformed HTTP response";

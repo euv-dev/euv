@@ -310,3 +310,25 @@ fn jianlai_stress_vortex_has_256_sculpted_non_box_entities_and_blend_report_summ
     assert!(report.capability_summary().contains("Freestyle"));
     assert!(report.capability_summary().contains("shape keys"));
 }
+
+#[test]
+fn jianlai_step_and_cloth_physics_support_uncapped_sub_millisecond_dt() {
+    let (mut world, mut ctrl): (World3D, JianlaiSceneController) = build_jianlai_hero_scene();
+    let start_t: f32 = ctrl.get_total_time_secs();
+    for _ in 0..10usize {
+        ctrl.step(&mut world, 0.0005);
+    }
+    let elapsed: f32 = ctrl.get_total_time_secs() - start_t;
+    assert!(
+        (elapsed - 0.005).abs() < 1.0e-4,
+        "2000Hz stepping must not clamp dt up to 0.001 (elapsed={elapsed})"
+    );
+    let mut cloth: JianlaiClothSim = JianlaiClothSim::create();
+    let (pitch, roll, hair_l, hair_r): (f32, f32, f32, f32) = cloth.step_physics(
+        0.0005,
+        Vec3::new(0.8, 0.0, 1.2),
+        Vec3::new(0.0, 0.96, 0.0),
+        Vec3::new(0.0, 1.62, 0.0),
+    );
+    assert!(pitch.is_finite() && roll.is_finite() && hair_l.is_finite() && hair_r.is_finite());
+}

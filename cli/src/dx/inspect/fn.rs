@@ -423,29 +423,7 @@ fn describe_anomaly_value(value: &Value) -> String {
 ///
 /// - `io::Result<(String, String)>` - Socket address target and path prefix.
 fn parse_http_base_url(base_url: &str) -> io::Result<(String, String)> {
-    let trimmed: &str = base_url.trim().trim_end_matches('/');
-    let Some(rest) = trimmed.strip_prefix(HTTP_SCHEME_PREFIX) else {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            format!("{ERR_INVALID_INSPECT_URL}: `{base_url}`"),
-        ));
-    };
-    let (authority, prefix): (&str, &str) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx..]),
-        None => (rest, ""),
-    };
-    if authority.is_empty() {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            format!("{ERR_INVALID_INSPECT_URL}: `{base_url}`"),
-        ));
-    }
-    let host_port: String = if authority.contains(':') {
-        authority.to_string()
-    } else {
-        format!("{authority}:80")
-    };
-    Ok((host_port, prefix.to_string()))
+    parse_http_url_authority(base_url, ERR_INVALID_INSPECT_URL)
 }
 
 /// Performs a pure-std HTTP/1.1 `GET` request and returns `(status_code, utf8_body)`.

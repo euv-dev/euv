@@ -702,6 +702,119 @@ pub fn pack_pbr_sort_key(
     hi_bits.wrapping_add(mid_bits).wrapping_add(depth_bits)
 }
 
+/// Sorts `items` in ascending `u64` key order using adaptive 256-bucket LSD radix sort into caller-supplied ping-pong slice `scratch` with zero heap allocations.
+///
+/// # Arguments
+///
+/// - `&mut [T]` - Mutable slice of `Copy` records sorted in place.
+/// - `&mut [T]` - Caller-supplied ping-pong buffer (`scratch.len() >= items.len()`).
+/// - `KeyFn` - Key extractor mapping each element to an unsigned 64-bit sort key.
+pub(crate) fn radix_sort_by_u64_key_slice<T, KeyFn>(
+    items: &mut [T],
+    scratch: &mut [T],
+    key_fn: KeyFn,
+) where
+    T: Copy,
+    KeyFn: Fn(&T) -> u64,
+{
+    let len: usize = items.len();
+    if len <= 1 {
+        return;
+    }
+    if len < 48 {
+        items.sort_unstable_by_key(|item: &T| key_fn(item));
+        return;
+    }
+    let first_key: u64 = key_fn(&items[0]);
+    let mut diff_mask: u64 = 0;
+    let mut prev_key: u64 = first_key;
+    let mut already_sorted: bool = true;
+    for item in items.iter().skip(1) {
+        let cur_key: u64 = key_fn(item);
+        diff_mask |= cur_key ^ first_key;
+        if cur_key < prev_key {
+            already_sorted = false;
+        }
+        prev_key = cur_key;
+    }
+    if already_sorted || diff_mask == 0 {
+        return;
+    }
+    let work: &mut [T] = &mut scratch[..len];
+    let mut in_scratch: bool = false;
+    for byte_idx in 0..8_u32 {
+        let shift: u32 = byte_idx * 8;
+        if ((diff_mask >> shift) & 0xFF) == 0 {
+            continue;
+        }
+        let mut counts: [usize; 256] = [0; 256];
+        if in_scratch {
+            for item in work.iter() {
+                let bucket: usize = ((key_fn(item) >> shift) & 0xFF) as usize;
+                counts[bucket] += 1;
+            }
+            let mut offset: usize = 0;
+            for slot in counts.iter_mut() {
+                let c_val: usize = *slot;
+                *slot = offset;
+                offset += c_val;
+            }
+            for item in work.iter() {
+                let bucket: usize = ((key_fn(item) >> shift) & 0xFF) as usize;
+                let dst: usize = counts[bucket];
+                counts[bucket] = dst + 1;
+                items[dst] = *item;
+            }
+        } else {
+            for item in items.iter() {
+                let bucket: usize = ((key_fn(item) >> shift) & 0xFF) as usize;
+                counts[bucket] += 1;
+            }
+            let mut offset: usize = 0;
+            for slot in counts.iter_mut() {
+                let c_val: usize = *slot;
+                *slot = offset;
+                offset += c_val;
+            }
+            for item in items.iter() {
+                let bucket: usize = ((key_fn(item) >> shift) & 0xFF) as usize;
+                let dst: usize = counts[bucket];
+                counts[bucket] = dst + 1;
+                work[dst] = *item;
+            }
+        }
+        in_scratch = !in_scratch;
+    }
+    if in_scratch {
+        items.copy_from_slice(work);
+    }
+}
+
+/// Sorts `items` in ascending `u64` key order using adaptive 256-bucket LSD radix sort skipping invariant byte lanes, falling back to comparison sort for small slices.
+///
+/// # Arguments
+///
+/// - `&mut [T]` - Mutable slice of `Copy` records sorted in place.
+/// - `&mut Vec<T>` - Reusable ping-pong scratch buffer (zero steady-state heap allocations).
+/// - `KeyFn` - Key extractor mapping each element to an unsigned 64-bit sort key.
+pub(crate) fn radix_sort_by_u64_key<T, KeyFn>(items: &mut [T], scratch: &mut Vec<T>, key_fn: KeyFn)
+where
+    T: Copy,
+    KeyFn: Fn(&T) -> u64,
+{
+    let len: usize = items.len();
+    if len <= 1 {
+        return;
+    }
+    if len < 48 {
+        items.sort_unstable_by_key(|item: &T| key_fn(item));
+        return;
+    }
+    scratch.clear();
+    scratch.resize(len, items[0]);
+    radix_sort_by_u64_key_slice(items, scratch.as_mut_slice(), key_fn);
+}
+
 /// Sorts `scratch.entries` by their 64-bit state key and coalesces adjacent identical `(alpha | pso | material | mesh | lod)` instances into hardware instanced `GpuPbrDrawBatch`es with zero steady-state heap allocations.
 ///
 /// # Arguments
@@ -718,8 +831,15 @@ pub fn coalesce_pbr_batches_into(
     instances_out: &mut Vec<GpuPbrInstance3D>,
     batches_out: &mut Vec<GpuPbrDrawBatch>,
 ) -> u32 {
-    let entries: &mut Vec<PbrSortEntry3D> = scratch.get_mut_entries();
-    entries.sort_unstable_by_key(|entry: &PbrSortEntry3D| entry.get_sort_key());
+    let GpuPbrBatcherScratch3D {
+        entries,
+        sort_scratch,
+    } = scratch;
+    radix_sort_by_u64_key(
+        entries.as_mut_slice(),
+        sort_scratch,
+        PbrSortEntry3D::get_sort_key,
+    );
     instances_out.clear();
     batches_out.clear();
     if instances_out.capacity() < entries.len() {

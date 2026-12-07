@@ -590,24 +590,26 @@ impl GestureArena {
         }
     }
 
-    /// Finds the innermost vertically scrollable ancestor with remaining travel in the drag direction up to any Tier 0 overlay or scroll-lock barrier.
+    /// Shared axis-parameterized scroll-winner resolver unifying vertical and horizontal ancestor/descendant search.
     ///
     /// # Arguments
     ///
     /// - `&SceneTree` - Live retained scene tree.
     /// - `Option<NodeId>` - Starting hit node handle.
-    /// - `f32` - Vertical finger displacement (`pos.y - origin.y`; negative drags content down).
+    /// - `f32` - Finger displacement along the target axis.
+    /// - `bool` - `true` for vertical (`Y`) axis, `false` for horizontal (`X`) axis.
     ///
     /// # Returns
     ///
-    /// - `Option<NodeId>` - Winning vertical scroll container handle, if any.
+    /// - `Option<NodeId>` - Winning scroll container handle along the requested axis.
     #[must_use]
-    pub(crate) fn find_vertical_scroll_winner(
+    fn find_axis_scroll_winner(
         tree: &SceneTree,
         start: Option<NodeId>,
-        finger_dy: f32,
+        finger_delta: f32,
+        vertical: bool,
     ) -> Option<NodeId> {
-        let scroll_dy: f32 = -finger_dy;
+        let scroll_delta: f32 = -finger_delta;
         let mut first_scroll_box: Option<NodeId> = None;
         let mut first_overflowing_box: Option<NodeId> = None;
         let mut cursor: Option<NodeId> = start;
@@ -616,11 +618,16 @@ impl GestureArena {
                 break;
             };
             let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
+            let (cur_val, max_val): (f32, f32) = if vertical {
+                (metrics.get_cur_y(), metrics.get_max_y())
+            } else {
+                (metrics.get_cur_x(), metrics.get_max_x())
+            };
             if metrics.get_is_scroll_box() {
-                if metrics.get_max_y() > SCROLL_OVERFLOW_EPS && first_overflowing_box.is_none() {
+                if max_val > SCROLL_OVERFLOW_EPS && first_overflowing_box.is_none() {
                     first_overflowing_box = Some(aid);
                 }
-                if axis_can_scroll(metrics.get_cur_y(), metrics.get_max_y(), scroll_dy) {
+                if axis_can_scroll(cur_val, max_val, scroll_delta) {
                     return Some(aid);
                 }
                 if first_scroll_box.is_none() {
@@ -629,7 +636,7 @@ impl GestureArena {
             }
             if is_overlay_scroll_barrier(node)
                 || (node.style_ref().paint_ref().get_stop_scroll_propagation()
-                    && (!metrics.get_is_scroll_box() || metrics.get_max_y() > SCROLL_OVERFLOW_EPS))
+                    && (!metrics.get_is_scroll_box() || max_val > SCROLL_OVERFLOW_EPS))
             {
                 break;
             }
@@ -657,67 +664,79 @@ impl GestureArena {
                             FlexDirection::Row | FlexDirection::RowReverse
                         )
                     });
-            let allow_child_y: bool = match first_scroll_box
+            let allow_child_axis: bool = match first_scroll_box
                 .and_then(|id: NodeId| tree.get_node(id))
                 .map(node_scroll_metrics)
             {
-                Some(matrix_elems) => matrix_elems.get_max_y() <= SCROLL_OVERFLOW_EPS,
+                Some(m) => {
+                    let max_m: f32 = if vertical {
+                        m.get_max_y()
+                    } else {
+                        m.get_max_x()
+                    };
+                    max_m <= SCROLL_OVERFLOW_EPS
+                }
                 None => true,
             };
-            if allow_descendant_fallback && allow_child_y {
-                for child_id in tree.children_iter(container_id).rev() {
+            if allow_descendant_fallback && allow_child_axis {
+                let mut child_ids: Vec<NodeId> = tree.children_iter(container_id).collect();
+                if vertical {
+                    child_ids.reverse();
+                }
+                for child_id in child_ids.into_iter() {
                     if !tree.is_node_visible(child_id) {
                         continue;
                     }
-                    if let Some(child) = tree.get_node(child_id) {
-                        let computed_style: &Style = child.style_ref();
-                        let blocked: bool = computed_style.paint_ref().get_pointer_events()
-                            == PointerEvents::None
-                            || is_overlay_scroll_barrier(child);
-                        if blocked {
+                    let Some(child) = tree.get_node(child_id) else {
+                        continue;
+                    };
+                    if child.style_ref().paint_ref().get_pointer_events() == PointerEvents::None
+                        || is_overlay_scroll_barrier(child)
+                    {
+                        continue;
+                    }
+                    let cmetrics: ScrollAxisMetrics = node_scroll_metrics(child);
+                    if cmetrics.get_is_scroll_box() {
+                        let (c_cur, c_max): (f32, f32) = if vertical {
+                            (cmetrics.get_cur_y(), cmetrics.get_max_y())
+                        } else {
+                            (cmetrics.get_cur_x(), cmetrics.get_max_x())
+                        };
+                        if c_max > SCROLL_OVERFLOW_EPS && descendant_overflowing_box.is_none() {
+                            descendant_overflowing_box = Some(child_id);
+                        }
+                        if axis_can_scroll(c_cur, c_max, scroll_delta) {
+                            return Some(child_id);
+                        }
+                    }
+                    let mut grand_ids: Vec<NodeId> = tree.children_iter(child_id).collect();
+                    if vertical {
+                        grand_ids.reverse();
+                    }
+                    for grand_id in grand_ids.into_iter() {
+                        if !tree.is_node_visible(grand_id) {
                             continue;
                         }
-                        let cmetrics: ScrollAxisMetrics = node_scroll_metrics(child);
-                        if cmetrics.get_is_scroll_box() {
-                            if cmetrics.get_max_y() > SCROLL_OVERFLOW_EPS
-                                && descendant_overflowing_box.is_none()
-                            {
-                                descendant_overflowing_box = Some(child_id);
-                            }
-                            if axis_can_scroll(
-                                cmetrics.get_cur_y(),
-                                cmetrics.get_max_y(),
-                                scroll_dy,
-                            ) {
-                                return Some(child_id);
-                            }
+                        let Some(grand) = tree.get_node(grand_id) else {
+                            continue;
+                        };
+                        if grand.style_ref().paint_ref().get_pointer_events() == PointerEvents::None
+                            || is_overlay_scroll_barrier(grand)
+                        {
+                            continue;
                         }
-                        for grand_id in tree.children_iter(child_id).rev() {
-                            if !tree.is_node_visible(grand_id) {
-                                continue;
+                        let gmetrics: ScrollAxisMetrics = node_scroll_metrics(grand);
+                        if gmetrics.get_is_scroll_box() {
+                            let (g_cur, g_max): (f32, f32) = if vertical {
+                                (gmetrics.get_cur_y(), gmetrics.get_max_y())
+                            } else {
+                                (gmetrics.get_cur_x(), gmetrics.get_max_x())
+                            };
+                            if g_max > SCROLL_OVERFLOW_EPS && descendant_overflowing_box.is_none() {
+                                descendant_overflowing_box = Some(grand_id);
                             }
-                            if let Some(grand) = tree.get_node(grand_id) {
-                                let gstyle: &Style = grand.style_ref();
-                                let gblocked: bool = gstyle.paint_ref().get_pointer_events()
-                                    == PointerEvents::None
-                                    || is_overlay_scroll_barrier(grand);
-                                if !gblocked {
-                                    let gmetrics: ScrollAxisMetrics = node_scroll_metrics(grand);
-                                    if gmetrics.get_is_scroll_box() {
-                                        if gmetrics.get_max_y() > SCROLL_OVERFLOW_EPS
-                                            && descendant_overflowing_box.is_none()
-                                        {
-                                            descendant_overflowing_box = Some(grand_id);
-                                        }
-                                        if axis_can_scroll(
-                                            gmetrics.get_cur_y(),
-                                            gmetrics.get_max_y(),
-                                            scroll_dy,
-                                        ) {
-                                            return Some(grand_id);
-                                        }
-                                    }
-                                }
+                            if axis_can_scroll(g_cur, g_max, scroll_delta) {
+                                return Some(grand_id);
                             }
                         }
                     }
@@ -725,6 +744,26 @@ impl GestureArena {
             }
         }
         first_overflowing_box.or(descendant_overflowing_box)
+    }
+
+    /// Finds the innermost vertically scrollable ancestor with remaining extent in the drag direction.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Live retained scene tree.
+    /// - `Option<NodeId>` - Starting hit node handle.
+    /// - `f32` - Vertical finger displacement (`pos.y - origin.y`; negative drags content down).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Winning vertical scroll container handle, if any.
+    #[must_use]
+    pub(crate) fn find_vertical_scroll_winner(
+        tree: &SceneTree,
+        start: Option<NodeId>,
+        finger_dy: f32,
+    ) -> Option<NodeId> {
+        Self::find_axis_scroll_winner(tree, start, finger_dy, true)
     }
 
     /// Finds the innermost horizontally scrollable ancestor with remaining extent in the drag direction.
@@ -744,119 +783,6 @@ impl GestureArena {
         start: Option<NodeId>,
         finger_dx: f32,
     ) -> Option<NodeId> {
-        let scroll_dx: f32 = -finger_dx;
-        let mut cursor: Option<NodeId> = start;
-        let mut fallback_container: Option<NodeId> = None;
-        let mut first_overflowing_box: Option<NodeId> = None;
-        while let Some(aid) = cursor {
-            let Some(node) = tree.get_node(aid) else {
-                break;
-            };
-            let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
-            if metrics.get_is_scroll_box() {
-                if metrics.get_max_x() > SCROLL_OVERFLOW_EPS && first_overflowing_box.is_none() {
-                    first_overflowing_box = Some(aid);
-                }
-                if axis_can_scroll(metrics.get_cur_x(), metrics.get_max_x(), scroll_dx) {
-                    return Some(aid);
-                }
-                if fallback_container.is_none() {
-                    fallback_container = Some(aid);
-                }
-            }
-            if is_overlay_scroll_barrier(node)
-                || (node.style_ref().paint_ref().get_stop_scroll_propagation()
-                    && (!metrics.get_is_scroll_box() || metrics.get_max_x() > SCROLL_OVERFLOW_EPS))
-            {
-                break;
-            }
-            cursor = node.parent_id();
-        }
-        let mut descendant_overflowing_box: Option<NodeId> = None;
-        if let Some(container_id) = fallback_container.or(start) {
-            let active_child_count: usize = tree
-                .children_iter(container_id)
-                .filter(|&cid: &NodeId| {
-                    tree.is_node_visible(cid)
-                        && tree.get_node(cid).is_some_and(|cn: &SceneNode| {
-                            cn.style_ref().paint_ref().get_pointer_events() != PointerEvents::None
-                        })
-                })
-                .count();
-            let allow_descendant_fallback: bool = active_child_count <= 1
-                || tree
-                    .get_node(container_id)
-                    .is_some_and(|scene_node: &SceneNode| {
-                        matches!(
-                            scene_node.style_ref().get_layout().get_flex_direction(),
-                            FlexDirection::Row | FlexDirection::RowReverse
-                        )
-                    });
-            let allow_child_x: bool = match fallback_container
-                .and_then(|id: NodeId| tree.get_node(id))
-                .map(node_scroll_metrics)
-            {
-                Some(matrix_elems) => matrix_elems.get_max_x() <= SCROLL_OVERFLOW_EPS,
-                None => true,
-            };
-            if allow_descendant_fallback && allow_child_x {
-                for child_id in tree.children_iter(container_id) {
-                    if !tree.is_node_visible(child_id) {
-                        continue;
-                    }
-                    if let Some(child) = tree.get_node(child_id) {
-                        if child.style_ref().paint_ref().get_pointer_events() == PointerEvents::None
-                            || is_overlay_scroll_barrier(child)
-                        {
-                            continue;
-                        }
-                        let cmetrics: ScrollAxisMetrics = node_scroll_metrics(child);
-                        if cmetrics.get_is_scroll_box() {
-                            if cmetrics.get_max_x() > SCROLL_OVERFLOW_EPS
-                                && descendant_overflowing_box.is_none()
-                            {
-                                descendant_overflowing_box = Some(child_id);
-                            }
-                            if axis_can_scroll(
-                                cmetrics.get_cur_x(),
-                                cmetrics.get_max_x(),
-                                scroll_dx,
-                            ) {
-                                return Some(child_id);
-                            }
-                        }
-                        for grand_id in tree.children_iter(child_id) {
-                            if !tree.is_node_visible(grand_id) {
-                                continue;
-                            }
-                            if let Some(grand) = tree.get_node(grand_id) {
-                                if grand.style_ref().paint_ref().get_pointer_events()
-                                    == PointerEvents::None
-                                    || is_overlay_scroll_barrier(grand)
-                                {
-                                    continue;
-                                }
-                                let gmetrics: ScrollAxisMetrics = node_scroll_metrics(grand);
-                                if gmetrics.get_is_scroll_box() {
-                                    if gmetrics.get_max_x() > SCROLL_OVERFLOW_EPS
-                                        && descendant_overflowing_box.is_none()
-                                    {
-                                        descendant_overflowing_box = Some(grand_id);
-                                    }
-                                    if axis_can_scroll(
-                                        gmetrics.get_cur_x(),
-                                        gmetrics.get_max_x(),
-                                        scroll_dx,
-                                    ) {
-                                        return Some(grand_id);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        first_overflowing_box.or(descendant_overflowing_box)
+        Self::find_axis_scroll_winner(tree, start, finger_dx, false)
     }
 }

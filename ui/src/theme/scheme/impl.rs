@@ -62,6 +62,38 @@ impl DesignScheme {
         }
     }
 
+    /// Returns the human-readable display title for this design scheme shown in theme selectors.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Design scheme variant.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Clean human-readable scheme label.
+    #[must_use]
+    pub const fn display_label(&self) -> &'static str {
+        match *self {
+            Self::Shadcn => "Shadcn",
+            Self::Cupertino => "Cupertino",
+            Self::Material => "Material",
+            Self::Fluent => "Fluent",
+            Self::AntDesign => "Ant Design",
+            Self::Bootstrap => "Bootstrap",
+            Self::DaisyUi => "DaisyUI",
+            Self::Geist => "Geist",
+            Self::HeroUi => "HeroUI",
+            Self::Linear => "Linear",
+            Self::Mantine => "Mantine",
+            Self::Monochrome => "Monochrome",
+            Self::Notion => "Notion",
+            Self::Park => "Park UI",
+            Self::Radix => "Radix",
+            Self::Stripe => "Stripe",
+            Self::Supabase => "Supabase",
+        }
+    }
+
     /// Constructs the compact `ThemeKey` pairing this design scheme with `mode`.
     ///
     /// # Arguments

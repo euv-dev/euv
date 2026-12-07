@@ -10,26 +10,7 @@ use super::*;
 ///
 /// - `io::Result<()>` - `Ok(())` when safe, or `InvalidInput`.
 pub fn validate_store_identifier(ident: &str) -> io::Result<()> {
-    let all_allowed: bool = ident.bytes().all(|byte: u8| {
-        byte.is_ascii_alphanumeric()
-            || byte == ASCII_HYPHEN
-            || byte == ASCII_UNDERSCORE
-            || byte == ASCII_DOT
-    });
-    if ident.is_empty()
-        || ident == "."
-        || ident == ".."
-        || ident.contains("..")
-        || ident.contains('/')
-        || ident.contains('\\')
-        || !all_allowed
-    {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            format!("{ERR_INVALID_STORE_IDENT}: `{ident}`"),
-        ));
-    }
-    Ok(())
+    validate_safe_identifier(ident, ERR_INVALID_STORE_IDENT)
 }
 
 /// Resolves the external proxy-aware base URL from `--proxy-base` or incoming reverse-proxy headers (`X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Prefix`).

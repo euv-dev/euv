@@ -978,7 +978,7 @@ pub(crate) fn record_android_sdk_tool(
 /// # Returns
 ///
 /// - `Option<PathBuf>` - Existing binary path if found.
-fn find_executable_in_dir(dir: &Path, tool_name: &str) -> Option<PathBuf> {
+pub(crate) fn find_executable_in_dir(dir: &Path, tool_name: &str) -> Option<PathBuf> {
     if cfg!(windows) {
         for suffix in [MOBILE_WIN_EXE_EXT, MOBILE_WIN_CMD_EXT, MOBILE_WIN_BAT_EXT] {
             let with_ext: PathBuf = dir.join(format!("{tool_name}{suffix}"));
@@ -1023,4 +1023,73 @@ pub(crate) fn resolve_first_env(keys: &[&str]) -> Option<String> {
         }
     }
     None
+}
+
+/// Validates that a CLI path component contains only safe ASCII filename characters (`[A-Za-z0-9._-]`) with zero path traversal.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate identifier segment.
+/// - `&str` - Error prefix message included on failure.
+///
+/// # Returns
+///
+/// - `io::Result<()>` - `Ok(())` when safe, or `ErrorKind::InvalidInput`.
+pub(crate) fn validate_safe_identifier(ident: &str, err_prefix: &str) -> io::Result<()> {
+    let all_allowed: bool = ident.bytes().all(|byte: u8| {
+        byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte == b'.'
+    });
+    if ident.is_empty()
+        || ident == "."
+        || ident == ".."
+        || ident.contains("..")
+        || ident.contains('/')
+        || ident.contains('\\')
+        || !all_allowed
+    {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("{err_prefix}: `{ident}`"),
+        ));
+    }
+    Ok(())
+}
+
+/// Parses an `http://host[:port][/prefix]` base URL into `(host_port, base_path_prefix)`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw HTTP URL string.
+/// - `&str` - Error prefix message included on failure.
+///
+/// # Returns
+///
+/// - `io::Result<(String, String)>` - Socket address target and path prefix.
+pub(crate) fn parse_http_url_authority(
+    base_url: &str,
+    err_prefix: &str,
+) -> io::Result<(String, String)> {
+    let trimmed: &str = base_url.trim().trim_end_matches('/');
+    let Some(rest) = trimmed.strip_prefix("http://") else {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("{err_prefix}: `{base_url}`"),
+        ));
+    };
+    let (authority, prefix): (&str, &str) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+    if authority.is_empty() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("{err_prefix}: `{base_url}`"),
+        ));
+    }
+    let host_port: String = if authority.contains(':') {
+        authority.to_string()
+    } else {
+        format!("{authority}:80")
+    };
+    Ok((host_port, prefix.to_string()))
 }

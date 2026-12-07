@@ -67,26 +67,6 @@ impl Color {
         }
     }
 
-    /// Constructs a color from a packed `0xRRGGBBAA` integer literal.
-    ///
-    /// # Arguments
-    ///
-    /// - `u32` - Packed 32-bit RGBA hexadecimal value.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Constructed RGBA color.
-    #[must_use]
-    #[inline(always)]
-    pub const fn hexa(rgba: u32) -> Self {
-        Self {
-            red: ((rgba >> 24) & 0xFF) as u8,
-            green: ((rgba >> 16) & 0xFF) as u8,
-            blue: ((rgba >> 8) & 0xFF) as u8,
-            alpha: (rgba & 0xFF) as u8,
-        }
-    }
-
     /// Computes exact rounded integer multiplication `(a * b + 127) / 255` for 8-bit channels without division.
     ///
     /// # Arguments
@@ -99,8 +79,60 @@ impl Color {
     /// - `u8` - Exact rounded 8-bit product.
     #[must_use]
     #[inline(always)]
-    pub const fn mul_channel_u8(alpha_val: u8, blue_val: u8) -> u8 {
+    pub(crate) const fn mul_channel_u8(alpha_val: u8, blue_val: u8) -> u8 {
         ((((alpha_val as u32) * (blue_val as u32) + 128) * 257) >> 16) as u8
+    }
+
+    /// Computes exact WCAG 2.1 relative luminance (`0.0..=1.0`) using IEC 61966-2-1 sRGB linearization (`0.04045` knee).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Source sRGB color.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - WCAG 2.1 relative luminance in `[0.0, 1.0]`.
+    #[must_use]
+    pub fn relative_luminance(&self) -> f32 {
+        /// Linearizes one 8-bit sRGB color channel per IEC 61966-2-1 / WCAG 2.1.
+        ///
+        /// # Arguments
+        ///
+        /// - `u8` - sRGB channel value in `0..=255`.
+        ///
+        /// # Returns
+        ///
+        /// - `f32` - Linearized channel luminance in `[0.0, 1.0]`.
+        fn channel_to_linear(channel: u8) -> f32 {
+            let s: f32 = f32::from(channel) / 255.0;
+            if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * channel_to_linear(self.get_red())
+            + 0.7152 * channel_to_linear(self.get_green())
+            + 0.0722 * channel_to_linear(self.get_blue())
+    }
+
+    /// Computes the exact WCAG 2.1 contrast ratio (`1.0..=21.0`) between `self` and `other`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - First color.
+    /// - `Self` - Second color.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Contrast ratio `(L_max + 0.05) / (L_min + 0.05)`.
+    #[must_use]
+    pub fn wcag_contrast_ratio(&self, other: Self) -> f32 {
+        let la: f32 = self.relative_luminance();
+        let lb: f32 = other.relative_luminance();
+        let hi: f32 = la.max(lb);
+        let lo: f32 = la.min(lb);
+        (hi + 0.05) / (lo + 0.05)
     }
 
     /// Returns a copy of this color with its alpha replaced by `alpha`.
@@ -250,56 +282,6 @@ impl Color {
             self.get_red(),
             self.get_alpha(),
         ]
-    }
-
-    /// Linearly interpolates between `self` and `other` using an exact 8-bit integer weight `0..=255`.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Start color at `weight = 0`.
-    /// - `Self` - End color at `weight = 255`.
-    /// - `u8` - Integer interpolation weight in `0..=255`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Interpolated RGBA color.
-    #[must_use]
-    #[inline(always)]
-    pub const fn lerp_u8(&self, other: Self, weight: u8) -> Self {
-        if weight == 0 {
-            return *self;
-        }
-        if weight == 255 {
-            return other;
-        }
-        let Self {
-            red: r0,
-            green: g0,
-            blue: b0,
-            alpha: a0,
-        } = *self;
-        let Self {
-            red: r1,
-            green: g1,
-            blue: b1,
-            alpha: a1,
-        } = other;
-        let weight_u32: u32 = weight as u32;
-        let inv_weight: u32 = 255 - weight_u32;
-        let red: u8 =
-            ((((r0 as u32) * inv_weight + (r1 as u32) * weight_u32 + 128) * 257) >> 16) as u8;
-        let green: u8 =
-            ((((g0 as u32) * inv_weight + (g1 as u32) * weight_u32 + 128) * 257) >> 16) as u8;
-        let blue: u8 =
-            ((((b0 as u32) * inv_weight + (b1 as u32) * weight_u32 + 128) * 257) >> 16) as u8;
-        let alpha: u8 =
-            ((((a0 as u32) * inv_weight + (a1 as u32) * weight_u32 + 128) * 257) >> 16) as u8;
-        Self {
-            red,
-            green,
-            blue,
-            alpha,
-        }
     }
 
     /// Linearly interpolates between `self` and `other` by factor `t` in `[0.0, 1.0]`.

@@ -424,3 +424,22 @@ pub struct GpuPresentReceipt {
     #[get(type(copy))]
     pub(crate) device_lost: bool,
 }
+
+/// Two-phase native event dequeue result separating OS event polling from modal dispatch (`sendEvent:` / `DispatchMessageW`).
+#[derive(Clone, Data, Debug, Default)]
+pub struct NativeEventBatch {
+    /// Already translated cross-platform `WindowEvent`s.
+    pub(crate) events: Vec<WindowEvent>,
+    /// Deferred native OS event tokens dispatched after releasing `&mut PlatformBackend`.
+    pub(crate) modal_tokens: Vec<NativeModalToken>,
+    /// Whether `PlatformBackend::finish_native_events` must run after modal token dispatch.
+    #[get(type(copy))]
+    pub(crate) needs_post_sync: bool,
+}
+
+/// RAII scope guard installing a thread-local synchronous live-resize trampoline and restoring the prior callback on drop or unwind.
+#[derive(Debug)]
+pub struct LiveResizeTrampolineGuard {
+    /// Previously registered `(callback, context_addr)` restored when this guard drops.
+    pub(crate) previous: Option<LiveResizeTrampolineEntry>,
+}

@@ -65,6 +65,9 @@ pub struct NativeGpuDriver {
     /// Opaque hardware GPU Ocean scene render pipeline handle (`id<MTLRenderPipelineState>`).
     #[get(type(copy))]
     pub(crate) scene_ocean_pipeline_handle: usize,
+    /// Opaque hardware GPU Ocean sky-cloud hemisphere LUT bake pipeline handle (`id<MTLRenderPipelineState>`).
+    #[get(type(copy))]
+    pub(crate) scene_ocean_sky_pipeline_handle: usize,
     /// Opaque hardware GPU Origami Boat overlay pipeline handle (`id<MTLRenderPipelineState>`).
     #[get(type(copy))]
     pub(crate) scene_boat_pipeline_handle: usize,
@@ -80,12 +83,31 @@ pub struct NativeGpuDriver {
     /// Opaque Metal depth-stencil state (`Less`, depth write enabled) for 3D Z-buffered rendering.
     #[get(type(copy))]
     pub(crate) scene_depth_stencil_handle: usize,
-    /// Resident offscreen GPU scene color target `MTLTexture` (`BGRA8Unorm`, bound to UI slot `3`).
+    /// Resident offscreen GPU scene color target `MTLTexture` mirror for the active ring slot (`BGRA8Unorm`, bound to UI slot `3`).
     #[get(type(copy))]
     pub(crate) scene_color_texture_handle: usize,
-    /// Resident offscreen GPU scene depth target `MTLTexture` (`Depth32Float`).
+    /// Resident offscreen GPU scene depth target `MTLTexture` mirror for the active ring slot (`Depth32Float`).
     #[get(type(copy))]
     pub(crate) scene_depth_texture_handle: usize,
+    /// Triple-buffered offscreen GPU scene color `MTLTexture` handles eliminating cross-frame write-after-read hazards.
+    #[get(skip)]
+    pub(crate) scene_color_texture_handles: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Triple-buffered offscreen GPU scene depth `MTLTexture` handles paired with `scene_color_texture_handles`.
+    #[get(skip)]
+    pub(crate) scene_depth_texture_handles: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Triple-buffered `(width, height)` dimensions paired with `scene_color_texture_handles`.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[get(skip)]
+    pub(crate) scene_texture_dims_slots: [(u32, u32); GPU_DRIVER_RING_SLOTS],
+    /// Resident GPU Ocean sky-cloud hemisphere LUT `MTLTexture` (`256x128`, `BGRA8Unorm`, re-baked at ~20 Hz).
+    #[get(type(copy))]
+    pub(crate) scene_ocean_sky_texture_handle: usize,
+    /// Last simulation timestamp in seconds at which `scene_ocean_sky_texture_handle` was baked.
+    #[get(type(copy))]
+    pub(crate) scene_ocean_sky_last_time: f32,
+    /// Last sun direction vector at which `scene_ocean_sky_texture_handle` was baked.
+    #[get(type(copy))]
+    pub(crate) scene_ocean_sky_last_sun: [f32; 3],
     /// Resident GPU PBF interactive wake `MTLTexture` mirror for the active ring slot (`RGBA8Unorm`, `96x72`).
     #[get(type(copy))]
     pub(crate) scene_wake_texture_handle: usize,
@@ -196,6 +218,9 @@ pub struct NativeGpuDriver {
     /// Most recent GPU execution duration in nanoseconds (`GPUEndTime - GPUStartTime`).
     #[get(type(copy))]
     pub(crate) last_gpu_exec_ns: u64,
+    /// When `true`, synchronizes Metal drawable presentation with the active CoreAnimation resize transaction (`commit` + `waitUntilScheduled` + `drawable.present`).
+    #[get(type(copy))]
+    pub(crate) present_with_transaction: bool,
     /// Scratch buffer packing 64-byte `GpuPrimitiveInstance` records when legacy batches lack pre-packed primitives.
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     #[get(skip)]
@@ -297,6 +322,8 @@ pub(crate) struct NativeGpuProbeOutput {
     pub(crate) ocean_pipeline_handle: usize,
     /// Retained GPU Ocean scene render pipeline handle (`0` when headless).
     pub(crate) scene_ocean_pipeline_handle: usize,
+    /// Retained GPU Ocean sky-cloud LUT bake pipeline handle (`0` when headless).
+    pub(crate) scene_ocean_sky_pipeline_handle: usize,
     /// Retained GPU Origami Boat overlay pipeline handle (`0` when headless).
     pub(crate) scene_boat_pipeline_handle: usize,
     /// Retained GPU 3D Sky gradient pipeline handle (`0` when headless).
@@ -365,6 +392,10 @@ pub(crate) struct MetalSelectors {
     pub(crate) status: usize,
     /// Cached `waitUntilCompleted` selector address.
     pub(crate) wait_until_completed: usize,
+    /// Cached `waitUntilScheduled` selector address.
+    pub(crate) wait_until_scheduled: usize,
+    /// Cached `present` selector address on `MTLDrawable`.
+    pub(crate) present: usize,
     /// Cached `GPUStartTime` selector address.
     pub(crate) gpu_start_time: usize,
     /// Cached `GPUEndTime` selector address.
@@ -450,6 +481,8 @@ pub(crate) struct MetalSharedPipelineCache {
     pub(crate) ocean_pipeline: usize,
     /// Retained `id<MTLRenderPipelineState>` handle for the GPU Ocean scene pass.
     pub(crate) scene_ocean_pipeline: usize,
+    /// Retained `id<MTLRenderPipelineState>` handle for the GPU Ocean sky-cloud LUT bake pass.
+    pub(crate) scene_ocean_sky_pipeline: usize,
     /// Retained `id<MTLRenderPipelineState>` handle for the GPU Origami Boat overlay pass.
     pub(crate) scene_boat_pipeline: usize,
     /// Retained `id<MTLRenderPipelineState>` handle for the GPU 3D Sky pass.

@@ -380,12 +380,3 @@ pub(crate) const BLENDER_PACK_MIP_TAIL_SUFFIX: &str = ".miptails";
 /// Error returned when `euv blender pack` is invoked with zero input files.
 pub(crate) const ERR_BLENDER_PACK_NO_INPUTS: &str =
     "At least one input asset path is required for `euv blender pack`";
-
-/// ASCII hyphen byte permitted in Blender Live-Link asset identifiers.
-pub(crate) const BLENDER_ID_BYTE_DASH: u8 = b'-';
-
-/// ASCII underscore byte permitted in Blender Live-Link asset identifiers.
-pub(crate) const BLENDER_ID_BYTE_UNDERSCORE: u8 = b'_';
-
-/// ASCII dot byte permitted in Blender Live-Link asset identifiers.
-pub(crate) const BLENDER_ID_BYTE_DOT: u8 = b'.';

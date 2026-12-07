@@ -19,9 +19,5 @@ pub(crate) static MACOS_WEBVIEW_HOST_VIEW: AtomicPtr<c_void> = AtomicPtr::new(nu
 pub(crate) static MACOS_WEBVIEW_FRAME_CACHE: Mutex<Option<MacOsWebViewFrameCache>> =
     Mutex::new(None);
 
-/// Synchronized `CVDisplayLink` -> `CFRunLoopSource` wake bridge shared between CoreVideo and the main thread.
-pub(crate) static MACOS_VSYNC_BRIDGE: Mutex<MacOsVsyncBridge> = Mutex::new(MacOsVsyncBridge {
-    source_addr: 0,
-    run_loop_addr: 0,
-    active: false,
-});
+/// Process-wide cached Objective-C `Class` pointer for the dynamically registered `EuvWindowDelegate`.
+pub(crate) static MACOS_WINDOW_DELEGATE_CLASS: OnceLock<usize> = OnceLock::new();

@@ -172,14 +172,17 @@ pub(crate) fn pf_tri_area_2(point_a: Vec2, point_b: Vec2, point_c: Vec2) -> f32 
     pf_vec2_det(ab, ac)
 }
 
-/// Pushes `(priority, index)` onto an in-place binary min-heap stored in `heap`.
+/// Pushes `(priority, index)` onto an in-place generic binary min-heap stored in `heap`.
 ///
 /// # Arguments
 ///
-/// - `&mut Vec<(f32, usize)>` - Reusable min-heap buffer.
-/// - `f32` - Priority key (smaller values pop first).
+/// - `&mut Vec<(K, usize)>` - Reusable min-heap buffer.
+/// - `K` - Priority key (smaller values pop first).
 /// - `usize` - Payload node index.
-pub(crate) fn min_heap_f32_push(heap: &mut Vec<(f32, usize)>, priority: f32, index: usize) {
+pub(crate) fn min_heap_push<K>(heap: &mut Vec<(K, usize)>, priority: K, index: usize)
+where
+    K: PartialOrd,
+{
     let mut pos: usize = heap.len();
     heap.push((priority, index));
     while pos > 0 {
@@ -193,78 +196,23 @@ pub(crate) fn min_heap_f32_push(heap: &mut Vec<(f32, usize)>, priority: f32, ind
     }
 }
 
-/// Pops the smallest-priority `(priority, index)` pair from an in-place binary min-heap.
+/// Pops the smallest-priority `(priority, index)` pair from an in-place generic binary min-heap.
 ///
 /// # Arguments
 ///
-/// - `&mut Vec<(f32, usize)>` - Reusable min-heap buffer.
+/// - `&mut Vec<(K, usize)>` - Reusable min-heap buffer.
 ///
 /// # Returns
 ///
-/// - `Option<(f32, usize)>` - Minimum-priority entry if the heap is non-empty.
-pub(crate) fn min_heap_f32_pop(heap: &mut Vec<(f32, usize)>) -> Option<(f32, usize)> {
+/// - `Option<(K, usize)>` - Minimum-priority entry if the heap is non-empty.
+pub(crate) fn min_heap_pop<K>(heap: &mut Vec<(K, usize)>) -> Option<(K, usize)>
+where
+    K: PartialOrd,
+{
     if heap.is_empty() {
         return None;
     }
-    let top: (f32, usize) = heap.swap_remove(0);
-    let len: usize = heap.len();
-    let mut pos: usize = 0;
-    loop {
-        let left: usize = (pos << 1) + 1;
-        if left >= len {
-            break;
-        }
-        let right: usize = left + 1;
-        let smallest: usize = if right < len && heap[right].0 < heap[left].0 {
-            right
-        } else {
-            left
-        };
-        if heap[smallest].0 < heap[pos].0 {
-            heap.swap(pos, smallest);
-            pos = smallest;
-        } else {
-            break;
-        }
-    }
-    Some(top)
-}
-
-/// Pushes `(priority, index)` onto an in-place integer binary min-heap stored in `heap`.
-///
-/// # Arguments
-///
-/// - `&mut Vec<(u32, usize)>` - Reusable integer min-heap buffer.
-/// - `u32` - Priority key (smaller values pop first).
-/// - `usize` - Payload cell index.
-pub(crate) fn min_heap_u32_push(heap: &mut Vec<(u32, usize)>, priority: u32, index: usize) {
-    let mut pos: usize = heap.len();
-    heap.push((priority, index));
-    while pos > 0 {
-        let parent: usize = (pos - 1) >> 1;
-        if heap[pos].0 < heap[parent].0 {
-            heap.swap(pos, parent);
-            pos = parent;
-        } else {
-            break;
-        }
-    }
-}
-
-/// Pops the smallest-priority `(priority, index)` pair from an in-place integer binary min-heap.
-///
-/// # Arguments
-///
-/// - `&mut Vec<(u32, usize)>` - Reusable integer min-heap buffer.
-///
-/// # Returns
-///
-/// - `Option<(u32, usize)>` - Minimum-priority entry if the heap is non-empty.
-pub(crate) fn min_heap_u32_pop(heap: &mut Vec<(u32, usize)>) -> Option<(u32, usize)> {
-    if heap.is_empty() {
-        return None;
-    }
-    let top: (u32, usize) = heap.swap_remove(0);
+    let top: (K, usize) = heap.swap_remove(0);
     let len: usize = heap.len();
     let mut pos: usize = 0;
     loop {
@@ -575,5 +523,33 @@ pub(crate) fn orca_linear_program3(
                 pf_vec2_sub(line_i.get_point(), *result),
             );
         }
+    }
+}
+
+/// Computes a canonical undirected quantized key for a navigation polygon edge `(a0, a1)`.
+///
+/// # Arguments
+///
+/// - `Vec2` - First edge endpoint.
+/// - `Vec2` - Second edge endpoint.
+/// - `f32` - Reciprocal quantization grid scale.
+///
+/// # Returns
+///
+/// - `[i64; 4]` - Lexicographically ordered quantized endpoint pair `[x0, y0, x1, y1]`.
+#[must_use]
+pub(crate) fn quantize_nav_edge_key(a0: Vec2, a1: Vec2, scale: f32) -> [i64; 4] {
+    let q0: (i64, i64) = (
+        (a0.get_x() * scale).round() as i64,
+        (a0.get_y() * scale).round() as i64,
+    );
+    let q1: (i64, i64) = (
+        (a1.get_x() * scale).round() as i64,
+        (a1.get_y() * scale).round() as i64,
+    );
+    if q0 <= q1 {
+        [q0.0, q0.1, q1.0, q1.1]
+    } else {
+        [q1.0, q1.1, q0.0, q0.1]
     }
 }

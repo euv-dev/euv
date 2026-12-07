@@ -931,20 +931,46 @@ impl<'a> GameRenderContext<'a> {
     ///
     /// - `usize` - Number of visible particles rendered.
     pub fn render_particles(&mut self, particles: &ParticleSystem, camera: &Camera2D) -> usize {
+        self.render_particles_interpolated(particles, camera, 1.0, 0.0)
+    }
+
+    /// Renders all active pooled particles in `particles` through `camera` with phase-locked sub-tick interpolation for uncapped refresh rates.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable render context.
+    /// - `&ParticleSystem` - Active particle system advanced at `fixed_dt`.
+    /// - `&Camera2D` - Active 2D world camera.
+    /// - `f32` - Normalized render interpolation alpha in `[0.0, 1.0]`.
+    /// - `f32` - Fixed simulation timestep duration in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of visible particles rendered.
+    pub fn render_particles_interpolated(
+        &mut self,
+        particles: &ParticleSystem,
+        camera: &Camera2D,
+        alpha: f32,
+        fixed_dt: f32,
+    ) -> usize {
         let box_size: Size = self.viewport_size();
         let vis: Rect = camera.visible_world_rect(box_size);
         let (cam_x, cam_y, zoom, half_w, half_h): (f32, f32, f32, f32, f32) =
             camera.projection_params(box_size);
+        let back_dt: f32 = (1.0 - alpha.clamp(0.0, 1.0)) * fixed_dt.clamp(0.0, 0.05);
         let item_count: usize = particles.get_active_count();
         let mut count: usize = 0;
         for item_index in 0..item_count {
-            let pos: Point = Point::new(particles.pos_x[item_index], particles.pos_y[item_index]);
+            let eff_x: f32 = particles.pos_x[item_index] - particles.vel_x[item_index] * back_dt;
+            let eff_y: f32 = particles.pos_y[item_index] - particles.vel_y[item_index] * back_dt;
+            let pos: Point = Point::new(eff_x, eff_y);
             if !vis.contains(pos) {
                 continue;
             }
-            let blend_factor: f32 = (particles.age[item_index]
-                / particles.lifetime[item_index].max(0.001))
-            .clamp(0.0, 1.0);
+            let eff_age: f32 = (particles.age[item_index] - back_dt).max(0.0);
+            let blend_factor: f32 =
+                (eff_age / particles.lifetime[item_index].max(0.001)).clamp(0.0, 1.0);
             let s0: f32 = particles.start_size[item_index];
             let s1: f32 = particles.end_size[item_index];
             let red_val: f32 = ((s0 + (s1 - s0) * blend_factor) * zoom).max(0.8);

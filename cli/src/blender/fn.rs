@@ -10,26 +10,7 @@ use super::*;
 ///
 /// - `io::Result<()>` - `Ok(())` when safe, or `ErrorKind::InvalidInput`.
 pub fn validate_blender_asset_id(asset_id: &str) -> io::Result<()> {
-    let all_allowed: bool = asset_id.bytes().all(|byte: u8| {
-        byte.is_ascii_alphanumeric()
-            || byte == BLENDER_ID_BYTE_DASH
-            || byte == BLENDER_ID_BYTE_UNDERSCORE
-            || byte == BLENDER_ID_BYTE_DOT
-    });
-    if asset_id.is_empty()
-        || asset_id == "."
-        || asset_id == ".."
-        || asset_id.contains("..")
-        || asset_id.contains('/')
-        || asset_id.contains('\\')
-        || !all_allowed
-    {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            format!("{ERR_BLENDER_INVALID_ASSET_ID}: `{asset_id}`"),
-        ));
-    }
-    Ok(())
+    validate_safe_identifier(asset_id, ERR_BLENDER_INVALID_ASSET_ID)
 }
 
 /// Detects the 3D asset container format from leading magic bytes first, falling back to file extension.
@@ -1099,21 +1080,29 @@ pub fn import_blender_asset(config: &BlenderImportConfig) -> io::Result<BlenderI
     })
 }
 
-/// Compiles a `.blend`, `.glb`, `.gltf`, or `.obj` source into a zero-copy 64-byte-aligned `.euv3d` package with QEM LODs, spatial meshlets, and SIMD BVH4.
+/// Shared `.euv3d` v1/v2 asset bake pipeline returning verified metrics for `bake_blender_asset` and `cook_blender_asset`.
 ///
 /// # Arguments
 ///
-/// - `&BlenderBakeConfig` - Input path, output `.euv3d` file, LOD depth, meshlet/BVH4 flags, and optional `--plan`.
+/// - `&Path` - Source 3D asset path.
+/// - `&Path` - Target `.euv3d` output file path.
+/// - `(usize, bool, bool, bool)` - `(lods, build_meshlets, bake_bvh4, plan_only)`.
+/// - `(bool, Option<&Path>, bool)` - `(use_blender_cli, blender_bin, emit_v2)`.
 ///
 /// # Returns
 ///
-/// - `io::Result<BlenderBakeReport>` - Verified archive metrics and checksum report.
-pub fn bake_blender_asset(config: &BlenderBakeConfig) -> io::Result<BlenderBakeReport> {
+/// - `io::Result<BlenderCookReport>` - Verified archive report shared across v1 bake and v2 cook flows.
+fn execute_blender_euv3d_pipeline(
+    input: &Path,
+    out_file: &Path,
+    opts: (usize, bool, bool, bool),
+    cli_opts: (bool, Option<&Path>, bool),
+) -> io::Result<BlenderCookReport> {
     let started: Instant = Instant::now();
-    let input: &Path = config.get_input();
-    let out_file: &Path = config.get_out_file();
-    let lods: usize = config.get_lods().clamp(1, EUV3D_DEFAULT_LOD_LEVELS);
-    if config.get_plan() {
+    let (raw_lods, build_meshlets, bake_bvh4, plan_only): (usize, bool, bool, bool) = opts;
+    let (use_blender_cli, blender_bin, emit_v2): (bool, Option<&Path>, bool) = cli_opts;
+    let lods: usize = raw_lods.clamp(1, EUV3D_DEFAULT_LOD_LEVELS);
+    if plan_only {
         let preview: Vec<u8> = if input.is_file() {
             fs::read(input)?
         } else {
@@ -1124,96 +1113,8 @@ pub fn bake_blender_asset(config: &BlenderBakeConfig) -> io::Result<BlenderBakeR
             planned_blend_command(
                 input,
                 &out_file.with_extension(BLENDER_EXT_GLB),
-                config.get_use_blender_cli(),
-                config.try_get_blender_bin().as_deref(),
-            )
-        } else {
-            Vec::new()
-        };
-        return Ok(BlenderBakeReport {
-            input_path: input.display().to_string(),
-            input_format,
-            out_file: out_file.display().to_string(),
-            input_bytes: preview.len() as u64,
-            output_bytes: 0,
-            lod_levels: lods,
-            meshlets_enabled: config.get_build_meshlets(),
-            bvh4_enabled: config.get_bake_bvh4(),
-            content_crc32: 0,
-            digest_fnv1a: 0,
-            section_count: 0,
-            scene: None,
-            planned_command,
-            elapsed_ms: started.elapsed().as_millis() as u64,
-        });
-    }
-    let (input_format, mut scene, planned_command, input_bytes): (
-        BlenderAssetFormat,
-        ImportedScene3D,
-        Vec<String>,
-        u64,
-    ) = load_scene_for_pipeline(
-        input,
-        config.get_use_blender_cli(),
-        config.try_get_blender_bin().as_deref(),
-    )?;
-    sanitize_scene_for_euv3d_bake(&mut scene);
-    let mut bake_cfg: Euv3dBakeConfig = Euv3dBakeConfig::default();
-    let _: &mut Euv3dBakeConfig = bake_cfg
-        .set_lod_levels(lods)
-        .set_build_meshlets(config.get_build_meshlets())
-        .set_bake_bvh4(config.get_bake_bvh4());
-    let euv3d_bytes: Vec<u8> = Euv3dPackage::bake_from_scene(&scene, &bake_cfg)
-        .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
-    let view: Euv3dPackageView<'_> = Euv3dPackageView::from_bytes(&euv3d_bytes)
-        .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
-    atomic_write_synced(out_file, &euv3d_bytes)?;
-    let header: Euv3dHeader = view.get_header();
-    Ok(BlenderBakeReport {
-        input_path: input.display().to_string(),
-        input_format,
-        out_file: out_file.display().to_string(),
-        input_bytes,
-        output_bytes: euv3d_bytes.len() as u64,
-        lod_levels: lods,
-        meshlets_enabled: config.get_build_meshlets(),
-        bvh4_enabled: config.get_bake_bvh4(),
-        content_crc32: header.get_content_crc32(),
-        digest_fnv1a: header.get_digest_fnv1a(),
-        section_count: view.get_sections().len(),
-        scene: Some(BlenderSceneSummary::from_imported_scene(&scene)),
-        planned_command,
-        elapsed_ms: started.elapsed().as_millis() as u64,
-    })
-}
-
-/// Cooks a `.blend`, `.glb`, `.gltf`, `.obj`, or `.euv3d` source into a quantized `.euv3d` v2 archive with 24B vertices, 64-triangle meshlets with normal cones, QEM LODs, BVH4, and mip-tail-first textures.
-///
-/// # Arguments
-///
-/// - `&BlenderCookConfig` - Input path, output `.euv3d` file, LOD depth, meshlet/BVH4 flags, and optional `--plan`.
-///
-/// # Returns
-///
-/// - `io::Result<BlenderCookReport>` - Verified v2 archive metrics, mip-tail byte count, and checksum report.
-pub fn cook_blender_asset(config: &BlenderCookConfig) -> io::Result<BlenderCookReport> {
-    let started: Instant = Instant::now();
-    let input: &Path = config.get_input();
-    let out_file: &Path = config.get_out_file();
-    let lods: usize = config.get_lods().clamp(1, EUV3D_DEFAULT_LOD_LEVELS);
-    if config.get_plan() {
-        let preview: Vec<u8> = if input.is_file() {
-            fs::read(input)?
-        } else {
-            Vec::new()
-        };
-        let input_format: BlenderAssetFormat = detect_blender_asset_format(input, &preview)?;
-        let planned_command: Vec<String> = if input_format == BlenderAssetFormat::Blend {
-            planned_blend_command(
-                input,
-                &out_file.with_extension(BLENDER_EXT_GLB),
-                config.get_use_blender_cli(),
-                config.try_get_blender_bin().as_deref(),
+                use_blender_cli,
+                blender_bin,
             )
         } else {
             Vec::new()
@@ -1226,8 +1127,8 @@ pub fn cook_blender_asset(config: &BlenderCookConfig) -> io::Result<BlenderCookR
             input_bytes: preview.len() as u64,
             output_bytes: 0,
             lod_levels: lods,
-            meshlets_enabled: config.get_build_meshlets(),
-            bvh4_enabled: config.get_bake_bvh4(),
+            meshlets_enabled: build_meshlets,
+            bvh4_enabled: bake_bvh4,
             mip_tail_bytes: 0,
             content_crc32: 0,
             digest_fnv1a: 0,
@@ -1242,22 +1143,26 @@ pub fn cook_blender_asset(config: &BlenderCookConfig) -> io::Result<BlenderCookR
         ImportedScene3D,
         Vec<String>,
         u64,
-    ) = load_scene_for_pipeline(
-        input,
-        config.get_use_blender_cli(),
-        config.try_get_blender_bin().as_deref(),
-    )?;
+    ) = load_scene_for_pipeline(input, use_blender_cli, blender_bin)?;
     sanitize_scene_for_euv3d_bake(&mut scene);
     let mut bake_cfg: Euv3dBakeConfig = Euv3dBakeConfig::default();
     let _: &mut Euv3dBakeConfig = bake_cfg
         .set_lod_levels(lods)
-        .set_build_meshlets(config.get_build_meshlets())
-        .set_bake_bvh4(config.get_bake_bvh4());
-    let euv3d_bytes: Vec<u8> = Euv3dPackage::bake_v2_from_scene(&scene, &bake_cfg)
-        .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
+        .set_build_meshlets(build_meshlets)
+        .set_bake_bvh4(bake_bvh4);
+    let euv3d_bytes: Vec<u8> = if emit_v2 {
+        Euv3dPackage::bake_v2_from_scene(&scene, &bake_cfg)
+    } else {
+        Euv3dPackage::bake_from_scene(&scene, &bake_cfg)
+    }
+    .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
     let view: Euv3dPackageView<'_> = Euv3dPackageView::from_bytes(&euv3d_bytes)
         .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
-    let mip_tail_bytes: u64 = view.mip_tail_bytes().unwrap_or(&[]).len() as u64;
+    let mip_tail_bytes: u64 = if emit_v2 {
+        view.mip_tail_bytes().unwrap_or(&[]).len() as u64
+    } else {
+        0
+    };
     atomic_write_synced(out_file, &euv3d_bytes)?;
     let header: Euv3dHeader = view.get_header();
     Ok(BlenderCookReport {
@@ -1268,8 +1173,8 @@ pub fn cook_blender_asset(config: &BlenderCookConfig) -> io::Result<BlenderCookR
         input_bytes,
         output_bytes: euv3d_bytes.len() as u64,
         lod_levels: lods,
-        meshlets_enabled: config.get_build_meshlets(),
-        bvh4_enabled: config.get_bake_bvh4(),
+        meshlets_enabled: build_meshlets,
+        bvh4_enabled: bake_bvh4,
         mip_tail_bytes,
         content_crc32: header.get_content_crc32(),
         digest_fnv1a: header.get_digest_fnv1a(),
@@ -1278,6 +1183,76 @@ pub fn cook_blender_asset(config: &BlenderCookConfig) -> io::Result<BlenderCookR
         planned_command,
         elapsed_ms: started.elapsed().as_millis() as u64,
     })
+}
+
+/// Compiles a `.blend`, `.glb`, `.gltf`, or `.obj` source into a zero-copy 64-byte-aligned `.euv3d` package with QEM LODs, spatial meshlets, and SIMD BVH4.
+///
+/// # Arguments
+///
+/// - `&BlenderBakeConfig` - Input path, output `.euv3d` file, LOD depth, meshlet/BVH4 flags, and optional `--plan`.
+///
+/// # Returns
+///
+/// - `io::Result<BlenderBakeReport>` - Verified archive metrics and checksum report.
+pub fn bake_blender_asset(config: &BlenderBakeConfig) -> io::Result<BlenderBakeReport> {
+    let rep: BlenderCookReport = execute_blender_euv3d_pipeline(
+        config.get_input(),
+        config.get_out_file(),
+        (
+            config.get_lods(),
+            config.get_build_meshlets(),
+            config.get_bake_bvh4(),
+            config.get_plan(),
+        ),
+        (
+            config.get_use_blender_cli(),
+            config.try_get_blender_bin().as_deref(),
+            false,
+        ),
+    )?;
+    Ok(BlenderBakeReport {
+        input_path: rep.input_path,
+        input_format: rep.input_format,
+        out_file: rep.out_file,
+        input_bytes: rep.input_bytes,
+        output_bytes: rep.output_bytes,
+        lod_levels: rep.lod_levels,
+        meshlets_enabled: rep.meshlets_enabled,
+        bvh4_enabled: rep.bvh4_enabled,
+        content_crc32: rep.content_crc32,
+        digest_fnv1a: rep.digest_fnv1a,
+        section_count: rep.section_count,
+        scene: rep.scene,
+        planned_command: rep.planned_command,
+        elapsed_ms: rep.elapsed_ms,
+    })
+}
+
+/// Cooks a `.blend`, `.glb`, `.gltf`, `.obj`, or `.euv3d` source into a quantized `.euv3d` v2 archive with 24B vertices, 64-triangle meshlets with normal cones, QEM LODs, BVH4, and mip-tail-first textures.
+///
+/// # Arguments
+///
+/// - `&BlenderCookConfig` - Input path, output `.euv3d` file, LOD depth, meshlet/BVH4 flags, and optional `--plan`.
+///
+/// # Returns
+///
+/// - `io::Result<BlenderCookReport>` - Verified v2 archive metrics, mip-tail byte count, and checksum report.
+pub fn cook_blender_asset(config: &BlenderCookConfig) -> io::Result<BlenderCookReport> {
+    execute_blender_euv3d_pipeline(
+        config.get_input(),
+        config.get_out_file(),
+        (
+            config.get_lods(),
+            config.get_build_meshlets(),
+            config.get_bake_bvh4(),
+            config.get_plan(),
+        ),
+        (
+            config.get_use_blender_cli(),
+            config.try_get_blender_bin().as_deref(),
+            true,
+        ),
+    )
 }
 
 /// Packs one or more 3D assets (`.blend`, `.glb`, `.gltf`, `.obj`, `.euv3d`) or raw binary files into a 64-byte-aligned `.euvpak` virtual filesystem bundle with contiguous mip-tail superblock promotion.

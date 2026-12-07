@@ -659,6 +659,143 @@ impl OrientedBox3D {
         true
     }
 
+    /// Computes a full 3D 15-axis Separating Axis Theorem contact manifold between two arbitrary oriented bounding boxes (`self` = `A`, `other` = `B`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Second oriented bounding box (`B`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(Vec3, f32, Vec3)>` - `(unit_normal_b_to_a, penetration_m, world_contact_point)` when overlapping.
+    #[must_use]
+    pub fn intersect_oriented_box_3d(&self, other: &Self) -> Option<(Vec3, f32, Vec3)> {
+        let a_axes: [Vec3; 3] = self.get_axes();
+        let b_axes: [Vec3; 3] = other.get_axes();
+        let a_ext: [f32; 3] = [
+            self.get_half_extents().get_x(),
+            self.get_half_extents().get_y(),
+            self.get_half_extents().get_z(),
+        ];
+        let b_ext: [f32; 3] = [
+            other.get_half_extents().get_x(),
+            other.get_half_extents().get_y(),
+            other.get_half_extents().get_z(),
+        ];
+        let delta_ba: Vec3 = self.get_center().sub(other.get_center());
+        let mut best_pen: f32 = f32::INFINITY;
+        let mut best_score: f32 = f32::INFINITY;
+        let mut best_normal: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+        /// Tests a single candidate SAT separating axis between two OBBs and tracks minimum penetration.
+        ///
+        /// # Arguments
+        ///
+        /// - `(&[Vec3; 3], &[f32; 3], &[Vec3; 3], &[f32; 3], Vec3)` - Axes, half-extents, and center delta.
+        /// - `(Vec3, f32)` - Candidate raw separating axis and cross-axis bias multiplier.
+        /// - `(&mut f32, &mut f32, &mut Vec3)` - Best penetration, score, and normal outputs.
+        ///
+        /// # Returns
+        ///
+        /// - `bool` - `true` when boxes overlap on the tested axis.
+        fn test_sat_axis(
+            boxes: (&[Vec3; 3], &[f32; 3], &[Vec3; 3], &[f32; 3], Vec3),
+            candidate: (Vec3, f32),
+            best: (&mut f32, &mut f32, &mut Vec3),
+        ) -> bool {
+            let (a_axes, a_ext, b_axes, b_ext, delta_ba): (
+                &[Vec3; 3],
+                &[f32; 3],
+                &[Vec3; 3],
+                &[f32; 3],
+                Vec3,
+            ) = boxes;
+            let (raw_axis, bias): (Vec3, f32) = candidate;
+            let (best_pen_ref, best_score_ref, best_n_ref): (&mut f32, &mut f32, &mut Vec3) = best;
+            let len_sq: f32 = raw_axis.length_sq();
+            if len_sq < 1.0e-7 {
+                return true;
+            }
+            let axis: Vec3 = raw_axis.scale(1.0 / len_sq.sqrt());
+            let ra: f32 = a_ext[0] * a_axes[0].dot(axis).abs()
+                + a_ext[1] * a_axes[1].dot(axis).abs()
+                + a_ext[2] * a_axes[2].dot(axis).abs();
+            let rb: f32 = b_ext[0] * b_axes[0].dot(axis).abs()
+                + b_ext[1] * b_axes[1].dot(axis).abs()
+                + b_ext[2] * b_axes[2].dot(axis).abs();
+            let dist: f32 = delta_ba.dot(axis);
+            let overlap: f32 = (ra + rb) - dist.abs();
+            if overlap <= 1.0e-5 {
+                return false;
+            }
+            let score: f32 = overlap * bias;
+            if score < *best_score_ref {
+                *best_score_ref = score;
+                *best_pen_ref = overlap;
+                *best_n_ref = if dist >= 0.0 { axis } else { axis.scale(-1.0) };
+            }
+            true
+        }
+        let sat_boxes: (&[Vec3; 3], &[f32; 3], &[Vec3; 3], &[f32; 3], Vec3) =
+            (&a_axes, &a_ext, &b_axes, &b_ext, delta_ba);
+        for axis in a_axes.iter().copied() {
+            if !test_sat_axis(
+                sat_boxes,
+                (axis, 1.0),
+                (&mut best_pen, &mut best_score, &mut best_normal),
+            ) {
+                return None;
+            }
+        }
+        for axis in b_axes.iter().copied() {
+            if !test_sat_axis(
+                sat_boxes,
+                (axis, 1.0),
+                (&mut best_pen, &mut best_score, &mut best_normal),
+            ) {
+                return None;
+            }
+        }
+        for ax in a_axes.iter().copied() {
+            for bx in b_axes.iter().copied() {
+                if !test_sat_axis(
+                    sat_boxes,
+                    (ax.cross(bx), 1.03),
+                    (&mut best_pen, &mut best_score, &mut best_normal),
+                ) {
+                    return None;
+                }
+            }
+        }
+        let mut support_a: Vec3 = self.get_center();
+        let mut support_b: Vec3 = other.get_center();
+        for idx in 0..3usize {
+            let dot_a: f32 = a_axes[idx].dot(best_normal);
+            if dot_a.abs() >= 0.08 {
+                let sign_a: f32 = if dot_a > 0.0 { -1.0 } else { 1.0 };
+                support_a = support_a.add(a_axes[idx].scale(sign_a * a_ext[idx]));
+            }
+            let dot_b: f32 = b_axes[idx].dot(best_normal);
+            if dot_b.abs() >= 0.08 {
+                let sign_b: f32 = if dot_b > 0.0 { 1.0 } else { -1.0 };
+                support_b = support_b.add(b_axes[idx].scale(sign_b * b_ext[idx]));
+            }
+        }
+        let rel_b_on_a: Vec3 = support_b.sub(self.get_center());
+        let clamped_b_in_a: Vec3 = self
+            .get_center()
+            .add(a_axes[0].scale(rel_b_on_a.dot(a_axes[0]).clamp(-a_ext[0], a_ext[0])))
+            .add(a_axes[1].scale(rel_b_on_a.dot(a_axes[1]).clamp(-a_ext[1], a_ext[1])))
+            .add(a_axes[2].scale(rel_b_on_a.dot(a_axes[2]).clamp(-a_ext[2], a_ext[2])));
+        let rel_a_on_b: Vec3 = support_a.sub(other.get_center());
+        let clamped_a_in_b: Vec3 = other
+            .get_center()
+            .add(b_axes[0].scale(rel_a_on_b.dot(b_axes[0]).clamp(-b_ext[0], b_ext[0])))
+            .add(b_axes[1].scale(rel_a_on_b.dot(b_axes[1]).clamp(-b_ext[1], b_ext[1])))
+            .add(b_axes[2].scale(rel_a_on_b.dot(b_axes[2]).clamp(-b_ext[2], b_ext[2])));
+        let contact: Vec3 = clamped_b_in_a.add(clamped_a_in_b).scale(0.5);
+        Some((best_normal, best_pen, contact))
+    }
+
     /// Computes the four horizontal XZ corner coordinates of an oriented box centered at `center`.
     ///
     /// # Arguments
@@ -1590,6 +1727,7 @@ impl Default for World3D {
             player_vehicle_index: None,
             hero_vehicle_style: HeroVehicleStyle::AventadorV12,
             hero_vehicle_meshes: [None, None],
+            hero_cockpit_meshes: [None, None],
             hero_wheel_meshes: [None, None],
             player_wheel_objects: [None; 4],
             imported_model_count: 0,
@@ -3175,24 +3313,39 @@ impl World3D {
     /// - `[usize; 6]` - Registered mesh indices `[art_deco, chamfered, twisted, cantilever, cylinder, boutique]`.
     fn register_building_archetypes(&mut self) -> [usize; 6] {
         let base_mat: PbrMaterial = PbrMaterial::default();
-        let art_deco: usize = self.register_mesh(MeshLodChain::from_mesh(
-            Mesh3D::building_art_deco_tower(CITY_MESH_ART_DECO, base_mat),
+        let art_deco_lod0: Mesh3D = Mesh3D::building_art_deco_tower(CITY_MESH_ART_DECO, base_mat);
+        let art_deco_lod1: Mesh3D = Mesh3D::building_archetype_lod1(0, &art_deco_lod0);
+        let art_deco: usize =
+            self.register_mesh(MeshLodChain::from_lod_levels(art_deco_lod0, art_deco_lod1));
+        let chamfered_lod0: Mesh3D =
+            Mesh3D::building_chamfered_glass_tower(CITY_MESH_CHAMFERED, base_mat);
+        let chamfered_lod1: Mesh3D = Mesh3D::building_archetype_lod1(1, &chamfered_lod0);
+        let chamfered: usize = self.register_mesh(MeshLodChain::from_lod_levels(
+            chamfered_lod0,
+            chamfered_lod1,
         ));
-        let chamfered: usize = self.register_mesh(MeshLodChain::from_mesh(
-            Mesh3D::building_chamfered_glass_tower(CITY_MESH_CHAMFERED, base_mat),
+        let twisted_lod0: Mesh3D =
+            Mesh3D::building_twisted_spire_tower(CITY_MESH_TWISTED, base_mat);
+        let twisted_lod1: Mesh3D = Mesh3D::building_archetype_lod1(2, &twisted_lod0);
+        let twisted: usize =
+            self.register_mesh(MeshLodChain::from_lod_levels(twisted_lod0, twisted_lod1));
+        let cantilever_lod0: Mesh3D =
+            Mesh3D::building_cantilever_tech_tower(CITY_MESH_CANTILEVER, base_mat);
+        let cantilever_lod1: Mesh3D = Mesh3D::building_archetype_lod1(3, &cantilever_lod0);
+        let cantilever: usize = self.register_mesh(MeshLodChain::from_lod_levels(
+            cantilever_lod0,
+            cantilever_lod1,
         ));
-        let twisted: usize = self.register_mesh(MeshLodChain::from_mesh(
-            Mesh3D::building_twisted_spire_tower(CITY_MESH_TWISTED, base_mat),
-        ));
-        let cantilever: usize = self.register_mesh(MeshLodChain::from_mesh(
-            Mesh3D::building_cantilever_tech_tower(CITY_MESH_CANTILEVER, base_mat),
-        ));
-        let cylinder: usize = self.register_mesh(MeshLodChain::from_mesh(
-            Mesh3D::building_cylindrical_landmark(CITY_MESH_CYLINDER, base_mat),
-        ));
-        let boutique: usize = self.register_mesh(MeshLodChain::from_mesh(
-            Mesh3D::building_boutique_podium_block(CITY_MESH_BOUTIQUE, base_mat),
-        ));
+        let cylinder_lod0: Mesh3D =
+            Mesh3D::building_cylindrical_landmark(CITY_MESH_CYLINDER, base_mat);
+        let cylinder_lod1: Mesh3D = Mesh3D::building_archetype_lod1(4, &cylinder_lod0);
+        let cylinder: usize =
+            self.register_mesh(MeshLodChain::from_lod_levels(cylinder_lod0, cylinder_lod1));
+        let boutique_lod0: Mesh3D =
+            Mesh3D::building_boutique_podium_block(CITY_MESH_BOUTIQUE, base_mat);
+        let boutique_lod1: Mesh3D = Mesh3D::building_archetype_lod1(5, &boutique_lod0);
+        let boutique: usize =
+            self.register_mesh(MeshLodChain::from_lod_levels(boutique_lod0, boutique_lod1));
         [art_deco, chamfered, twisted, cantilever, cylinder, boutique]
     }
 
@@ -3263,6 +3416,31 @@ impl World3D {
             hero_vehicle_meshes[slot_idx] = Some((new_mesh_id, sig_mat));
             (new_mesh_id, sig_mat)
         };
+        let has_cockpit: bool = {
+            let Self {
+                hero_cockpit_meshes,
+                ..
+            } = self;
+            hero_cockpit_meshes[slot_idx].is_some()
+        };
+        if !has_cockpit {
+            let cockpit_mesh: Mesh3D = match style {
+                HeroVehicleStyle::AventadorV12 => build_lamborghini_cockpit_mesh(
+                    &format!("{CITY_MESH_AVENTADOR}_cockpit"),
+                    target_mat,
+                ),
+                HeroVehicleStyle::ShelbyCobra => build_mustang_s650_cockpit_mesh(
+                    &format!("{CITY_MESH_SHELBY}_cockpit"),
+                    target_mat,
+                ),
+            };
+            let cockpit_id: usize = self.register_mesh(MeshLodChain::single_level(cockpit_mesh));
+            let Self {
+                hero_cockpit_meshes,
+                ..
+            } = self;
+            hero_cockpit_meshes[slot_idx] = Some(cockpit_id);
+        }
         let already_active: bool = self.get_hero_vehicle_style() == style
             && self
                 .get_objects()
@@ -3739,7 +3917,7 @@ impl World3D {
                 let _: usize = world.spawn_object(
                     &format!("{CITY_SEAWALL_MESH_NAME}_{wall_serial}"),
                     unit_box,
-                    Transform3D::new(Vec3::new(wx, 0.0, wz), wall_yaw, Vec3::new(2.2, 1.15, 10.6)),
+                    Transform3D::new(Vec3::new(wx, 0.0, wz), wall_yaw, Vec3::new(2.2, 1.15, 8.05)),
                     seawall_mat,
                     true,
                 );
@@ -3752,7 +3930,8 @@ impl World3D {
             .get_mut_levels()
             .push(Mesh3D::palm_tree_lod1(CITY_PALM_MESH_NAME));
         let palm_mesh: usize = world.register_mesh(palm_chain);
-        let palm_bark_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x4E392B), 0.88);
+        let palm_frond_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x237B47), 0.05, 0.56, 0.08)
+            .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
         let palm_z_positions: [f32; 6] = [-102.0, -74.0, -46.0, -18.0, 10.0, 38.0];
         for (palm_row, &palm_z) in palm_z_positions.iter().enumerate() {
             for side_idx in 0..2usize {
@@ -3769,7 +3948,7 @@ impl World3D {
                         yaw_palm,
                         Vec3::splat(scale_palm),
                     ),
-                    palm_bark_mat,
+                    palm_frond_mat,
                     true,
                 );
             }
@@ -3782,7 +3961,7 @@ impl World3D {
                 &format!("waterfront_palm_{coast_i}"),
                 palm_mesh,
                 Transform3D::new(Vec3::new(139.8, 0.0, cz), yaw_p, Vec3::splat(scale_p)),
-                palm_bark_mat,
+                palm_frond_mat,
                 true,
             );
         }
@@ -3819,7 +3998,7 @@ impl World3D {
                     Transform3D::new(
                         Vec3::new(side * 11.2, 0.0, arch_z),
                         0.0,
-                        Vec3::new(0.58, 13.4, 0.68),
+                        Vec3::new(0.58, 13.385, 0.64),
                     ),
                     arch_frame_mat,
                     true,
@@ -3834,6 +4013,14 @@ impl World3D {
         ));
         let shelby_mesh: usize = world.register_mesh(MeshLodChain::with_mid_lod(
             build_mustang_s650_chassis_mesh(CITY_MESH_SHELBY, shelby_mat),
+        ));
+        let aventador_cockpit_mesh: usize =
+            world.register_mesh(MeshLodChain::single_level(build_lamborghini_cockpit_mesh(
+                &format!("{CITY_MESH_AVENTADOR}_cockpit"),
+                aventador_mat,
+            )));
+        let shelby_cockpit_mesh: usize = world.register_mesh(MeshLodChain::single_level(
+            build_mustang_s650_cockpit_mesh(&format!("{CITY_MESH_SHELBY}_cockpit"), shelby_mat),
         ));
         let npc_default_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x38BDF8), 0.84, 0.13, 0.76);
         let npc_sedan_mesh: usize =
@@ -3876,11 +4063,14 @@ impl World3D {
         {
             let Self {
                 hero_vehicle_meshes,
+                hero_cockpit_meshes,
                 hero_wheel_meshes,
                 ..
             } = &mut world;
             hero_vehicle_meshes[0] = Some((aventador_mesh, aventador_mat));
             hero_vehicle_meshes[1] = Some((shelby_mesh, shelby_mat));
+            hero_cockpit_meshes[0] = Some(aventador_cockpit_mesh);
+            hero_cockpit_meshes[1] = Some(shelby_cockpit_mesh);
             hero_wheel_meshes[0] = Some((lambo_wheel_mesh, lambo_wheel_mat));
             hero_wheel_meshes[1] = Some((mustang_wheel_mesh, mustang_wheel_mat));
         }
@@ -4153,7 +4343,7 @@ impl World3D {
                 Transform3D::new(
                     Vec3::new(side * 10.65, 0.0, z_pos),
                     0.0,
-                    Vec3::new(0.20, 6.2, 0.20),
+                    Vec3::new(0.20, 6.26, 0.20),
                 ),
                 arch_frame_mat,
                 true,
@@ -4644,7 +4834,7 @@ impl World3D {
             .count()
     }
 
-    /// Returns the live world-space `(position, velocity)` of traffic vehicle `slot_idx` when valid.
+    /// Returns the live world-space `(oriented_box, velocity)` of traffic vehicle `slot_idx` when valid.
     ///
     /// # Arguments
     ///
@@ -4653,15 +4843,52 @@ impl World3D {
     ///
     /// # Returns
     ///
-    /// - `Option<(Vec3, Vec3)>` - Vehicle position and linear velocity in meters per second.
+    /// - `Option<(OrientedBox3D, Vec3)>` - Vehicle oriented bounding box and linear velocity in meters per second.
     #[must_use]
-    pub(crate) fn traffic_vehicle_kinematics(&self, slot_idx: usize) -> Option<(Vec3, Vec3)> {
+    pub(crate) fn traffic_vehicle_obb_kinematics(
+        &self,
+        slot_idx: usize,
+    ) -> Option<(OrientedBox3D, Vec3)> {
         let Self {
             traffic_vehicles, ..
         } = self;
         let npc: &NpcVehicle3D = traffic_vehicles.get(slot_idx)?;
         let obj: &SceneObject3D = self.get_objects().get(npc.get_object_index())?;
-        Some((obj.get_transform().get_position(), npc.get_vel()))
+        let local_bounds: AxisAlignedBox3D = self
+            .get_mesh_library()
+            .get(obj.get_mesh_id())
+            .and_then(|chain: &MeshLodChain| chain.get_levels().first())
+            .map(Mesh3D::get_bounds)
+            .unwrap_or_else(|| {
+                AxisAlignedBox3D::new(Vec3::new(-0.95, 0.0, -2.2), Vec3::new(0.95, 1.4, 2.2))
+            });
+        Some((
+            obj.get_transform().to_oriented_box(local_bounds),
+            npc.get_vel(),
+        ))
+    }
+
+    /// Returns the active `(player_obj_idx, cockpit_mesh_id)` override when `CameraMode3D::Cockpit` is active so both GPU and CPU renderers swap in the open-windshield cockpit interior mesh.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(usize, usize)>` - `(player_object_index, cockpit_mesh_id)` when cockpit mode is active and registered.
+    #[must_use]
+    pub(crate) fn active_cockpit_mesh_override(&self) -> Option<(usize, usize)> {
+        if self.active_camera_mode() != CameraMode3D::Cockpit {
+            return None;
+        }
+        let car_idx: usize = self.vehicle_index()?;
+        let slot_idx: usize = match self.get_hero_vehicle_style() {
+            HeroVehicleStyle::AventadorV12 => 0,
+            HeroVehicleStyle::ShelbyCobra => 1,
+        };
+        let Self {
+            hero_cockpit_meshes,
+            ..
+        } = self;
+        let cockpit_id: usize = hero_cockpit_meshes[slot_idx]?;
+        Some((car_idx, cockpit_id))
     }
 
     /// Applies subtle tactile momentum drag and camera shake feedback when the player vehicle knocks over a street prop.
@@ -4889,13 +5116,41 @@ impl World3D {
         );
         self.get_mut_niagara().clear();
         let mut reset_cam: Camera3D = self.get_camera();
-        let eye_pos: Vec3 = Vec3::new(0.0, 4.25, 9.8);
-        let look_target: Vec3 = Vec3::new(0.0, 2.40, -16.0);
+        let (eye_pos, look_target, fov_deg, near_plane): (Vec3, Vec3, f32, f32) =
+            match self.active_camera_mode() {
+                CameraMode3D::Cockpit => {
+                    let (eye_y, eye_z): (f32, f32) =
+                        if self.get_hero_vehicle_style() == HeroVehicleStyle::ShelbyCobra {
+                            (1.22, 0.14)
+                        } else {
+                            (1.04, -0.04)
+                        };
+                    (
+                        Vec3::new(-0.34 * 1.1, eye_y * 1.1, eye_z * 1.1),
+                        Vec3::new(-0.22 * 1.1, (eye_y - 0.10) * 1.1, -26.0),
+                        CAMERA_BASE_FOV_DEG + 4.0,
+                        0.08,
+                    )
+                }
+                CameraMode3D::Hood => (
+                    Vec3::new(0.0, 1.28, -1.55),
+                    Vec3::new(0.0, 1.15, -24.0),
+                    CAMERA_BASE_FOV_DEG,
+                    0.30,
+                ),
+                _ => (
+                    Vec3::new(0.0, 4.25, 9.8),
+                    Vec3::new(0.0, 2.40, -16.0),
+                    CAMERA_BASE_FOV_DEG,
+                    0.30,
+                ),
+            };
         let look_dir: Vec3 = look_target.sub(eye_pos).normalize();
         reset_cam.set_position(eye_pos);
         reset_cam.set_yaw(look_dir.get_z().atan2(look_dir.get_x()));
         reset_cam.set_pitch(look_dir.get_y().clamp(-0.92, 0.92).asin());
-        reset_cam.set_fov_deg(CAMERA_BASE_FOV_DEG);
+        reset_cam.set_fov_deg(fov_deg);
+        reset_cam.set_near(near_plane);
         self.set_camera(reset_cam);
         self.bump_world_revision();
         true
@@ -5647,6 +5902,24 @@ impl World3D {
             Color::hex(0xA855F7),
             Color::hex(0x34D399),
         ];
+        let mut occupied_footprints: Vec<(f32, f32, f32, f32)> = Vec::new();
+        for existing in world.get_objects().iter() {
+            let name: &str = existing.get_name();
+            let is_building: bool = name.starts_with("tower_")
+                || name.starts_with("landmark_tower_")
+                || name.starts_with("skyline_")
+                || name.starts_with("rim_tower_")
+                || name.starts_with("eco_perimeter_bldg_");
+            if is_building {
+                let wb: AxisAlignedBox3D = existing.get_world_bounds();
+                occupied_footprints.push((
+                    wb.get_min().get_x(),
+                    wb.get_max().get_x(),
+                    wb.get_min().get_z(),
+                    wb.get_max().get_z(),
+                ));
+            }
+        }
         let mut serial: usize = 0;
         for bx in -radius..=radius {
             for bz in -radius..=radius {
@@ -5666,6 +5939,22 @@ impl World3D {
                     }
                     let height_m: f32 = 16.0 + (((serial * 11 + sub * 7) % 6) as f32) * 8.0;
                     let width_m: f32 = 8.0 + ((serial % 3) as f32) * 1.4;
+                    let cand_min_x: f32 = px - width_m * 0.5;
+                    let cand_max_x: f32 = px + width_m * 0.5;
+                    let cand_min_z: f32 = pz - 4.5;
+                    let cand_max_z: f32 = pz + 4.5;
+                    let overlaps_existing: bool = occupied_footprints.iter().any(
+                        |&(min_x, max_x, min_z, max_z): &(f32, f32, f32, f32)| {
+                            cand_max_x + 0.25 > min_x
+                                && max_x + 0.25 > cand_min_x
+                                && cand_max_z + 0.25 > min_z
+                                && max_z + 0.25 > cand_min_z
+                        },
+                    );
+                    if overlaps_existing {
+                        continue;
+                    }
+                    occupied_footprints.push((cand_min_x, cand_max_x, cand_min_z, cand_max_z));
                     let mat: PbrMaterial = facades[serial % facades.len()];
                     let mesh_id: usize = if sub % 2 == 0 {
                         dense_occluder
@@ -5987,20 +6276,51 @@ impl World3D {
         ignore_idx: Option<usize>,
         static_only: bool,
     ) -> Option<MeshCollisionHit3D> {
-        let query_bounds: AxisAlignedBox3D = candidate.to_world_bounds();
-        let mut deepest: Option<MeshCollisionHit3D> = None;
         let objects: &[SceneObject3D] = self.get_objects().as_slice();
         let mesh_lib: &[MeshLodChain] = self.get_mesh_library().as_slice();
         let Self {
             static_collider_grid,
             ..
         } = self;
-        let grid: &StaticColliderGrid3D = static_collider_grid.as_ref();
-        if !self.get_bvh_dirty()
-            && grid.object_count == objects.len()
-            && grid.cols > 0
-            && grid.rows > 0
-        {
+        Self::query_obb_collision_from_parts(
+            objects,
+            mesh_lib,
+            static_collider_grid.as_ref(),
+            self.get_bvh_dirty(),
+            candidate,
+            ignore_idx,
+            static_only,
+        )
+    }
+
+    /// Evaluates O(1) spatial-grid-accelerated `OrientedBox3D` collision directly from borrowed world slices without requiring `&World3D`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[SceneObject3D]` - World object slice.
+    /// - `&[MeshLodChain]` - Registered mesh library slice.
+    /// - `&StaticColliderGrid3D` - Prebuilt static collider spatial hash grid.
+    /// - `bool` - Whether the static BVH/grid is currently dirty.
+    /// - `OrientedBox3D` - Candidate oriented bounding box in world space.
+    /// - `Option<usize>` - Optional scene object index to exclude.
+    /// - `bool` - When `true`, skips all dynamic (`is_dynamic == true`) objects.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<MeshCollisionHit3D>` - Deepest real-mesh triangle or closed-volume collision contact, or `None` when clear.
+    #[must_use]
+    pub(crate) fn query_obb_collision_from_parts(
+        objects: &[SceneObject3D],
+        mesh_lib: &[MeshLodChain],
+        grid: &StaticColliderGrid3D,
+        bvh_dirty: bool,
+        candidate: OrientedBox3D,
+        ignore_idx: Option<usize>,
+        static_only: bool,
+    ) -> Option<MeshCollisionHit3D> {
+        let query_bounds: AxisAlignedBox3D = candidate.to_world_bounds();
+        let mut deepest: Option<MeshCollisionHit3D> = None;
+        if !bvh_dirty && grid.object_count == objects.len() && grid.cols > 0 && grid.rows > 0 {
             let inv_cell: f32 = 1.0 / grid.cell_size;
             let raw_col_min: i32 = (query_bounds.get_min().get_x() * inv_cell).floor() as i32;
             let raw_col_max: i32 = (query_bounds.get_max().get_x() * inv_cell).floor() as i32;
@@ -7008,8 +7328,13 @@ impl World3D {
                 cur_pos.get_y(),
                 cur_pos.get_z() + step_dz,
             );
-            let next_pos: Vec3 =
+            let mut next_pos: Vec3 =
                 Self::clamp_horizontal_to_ground(raw_next, ground_limits, ground_margin);
+            next_pos.set_y(self.sample_ground_elevation(
+                next_pos.get_x(),
+                next_pos.get_z(),
+                cur_pos.get_y(),
+            ));
             if (next_pos.get_x() - raw_next.get_x()).abs() > 1.0e-4 {
                 vel.set_x(-vel.get_x() * COLLISION_WALL_RESTITUTION);
             }
@@ -7817,50 +8142,64 @@ impl World3D {
         let Self {
             traffic_vehicles, ..
         } = self;
-        for (other_idx, other_obj) in objects.iter().enumerate() {
-            let is_player: bool = player_opt == Some(other_idx);
-            let is_traffic_npc: bool = !is_player
-                && traffic_vehicles
-                    .iter()
-                    .any(|npc_car: &NpcVehicle3D| npc_car.get_object_index() == other_idx);
-            if other_idx == npc_idx || (!is_player && !is_traffic_npc) {
-                continue;
+        /// Evaluates collision and overtaking avoidance for one candidate obstacle relative to `npc_idx`.
+        ///
+        /// # Arguments
+        ///
+        /// - `&[SceneObject3D]` - Scene object slice containing vehicle transforms.
+        /// - `usize` - Current NPC vehicle index.
+        /// - `(Vec3, Vec3, Vec3)` - NPC `(position, forward, right)` world basis.
+        /// - `f32` - NPC forward speed in meters per second.
+        /// - `(bool, bool)` - Free-lane flags `(left_open, right_open)`.
+        /// - `(usize, bool, Vec3)` - Target `(object_index, is_player, velocity)`.
+        /// - `(&mut Option<f32>, &mut f32, &mut f32)` - Mutable `(stationary_gap, steer, speed_scale)` accumulators.
+        fn eval_target(
+            objects: &[SceneObject3D],
+            npc_idx: usize,
+            npc_frame: (Vec3, Vec3, Vec3),
+            npc_fwd_speed: f32,
+            side_open: (bool, bool),
+            other_spec: (usize, bool, Vec3),
+            out_state: (&mut Option<f32>, &mut f32, &mut f32),
+        ) {
+            let (pos, fwd, right): (Vec3, Vec3, Vec3) = npc_frame;
+            let (left_open, right_open): (bool, bool) = side_open;
+            let (other_idx, is_player, other_vel): (usize, bool, Vec3) = other_spec;
+            let (stationary_gap, steer, spd_scale): (&mut Option<f32>, &mut f32, &mut f32) =
+                out_state;
+            if other_idx == npc_idx {
+                return;
             }
+            let Some(other_obj) = objects.get(other_idx) else {
+                return;
+            };
             let other_tr: Transform3D = other_obj.get_transform();
             let other_pos: Vec3 = other_tr.get_position();
-            let diff: Vec3 = Vec3::new(
-                other_pos.get_x() - pos.get_x(),
-                0.0,
-                other_pos.get_z() - pos.get_z(),
-            );
+            let dx: f32 = other_pos.get_x() - pos.get_x();
+            let dz: f32 = other_pos.get_z() - pos.get_z();
+            if dx.abs() > 18.5 || dz.abs() > 18.5 {
+                return;
+            }
+            let diff: Vec3 = Vec3::new(dx, 0.0, dz);
             let fwd_d: f32 = diff.dot(fwd);
             if fwd_d <= 0.35 || fwd_d >= 18.0 {
-                continue;
+                return;
             }
             let lat_signed: f32 = diff.dot(right);
             let lat_abs: f32 = lat_signed.abs();
             if lat_abs > 3.6 {
-                continue;
+                return;
             }
-            let other_vel: Vec3 = if is_player {
-                player_vel
-            } else {
-                traffic_vehicles
-                    .iter()
-                    .find(|n: &&NpcVehicle3D| n.get_object_index() == other_idx)
-                    .map(NpcVehicle3D::get_vel)
-                    .unwrap_or_else(Vec3::zero)
-            };
             let other_speed: f32 = (other_vel.get_x() * other_vel.get_x()
                 + other_vel.get_z() * other_vel.get_z())
             .sqrt();
             if is_player && other_speed < 0.8 && fwd_d < 16.0 && lat_abs <= 2.75 {
-                stationary_player_gap = Some(
-                    stationary_player_gap
+                *stationary_gap = Some(
+                    (*stationary_gap)
                         .map(|prev: f32| prev.min(fwd_d))
                         .unwrap_or(fwd_d),
                 );
-                continue;
+                return;
             }
             let other_yaw: f32 = other_tr.get_yaw_rad();
             let other_fwd: Vec3 = Vec3::new(-other_yaw.sin(), 0.0, -other_yaw.cos());
@@ -7873,17 +8212,16 @@ impl World3D {
                     -1.0
                 } else if lat_signed > 0.65 {
                     1.0
-                } else if lat_signed < -0.65 {
-                    -1.0
                 } else {
-                    if right_open || npc_idx < other_idx {
+                    let steer_right: bool = lat_signed < -0.65 || right_open;
+                    if steer_right || npc_idx < other_idx {
                         -1.0
                     } else {
                         1.0
                     }
                 };
-                steer_bias += avoid_sign * (0.55 + 0.65 * urgency);
-                speed_scale = speed_scale.min(0.76 - 0.16 * urgency);
+                *steer += avoid_sign * (0.55 + 0.65 * urgency);
+                *spd_scale = (*spd_scale).min(0.76 - 0.16 * urgency);
             } else if fwd_d < 15.0 && lat_abs < 2.85 {
                 let other_fwd_speed: f32 = other_vel.dot(fwd);
                 if other_fwd_speed < npc_fwd_speed - 0.5 || other_speed < 1.8 {
@@ -7897,15 +8235,49 @@ impl World3D {
                         0.0
                     };
                     if pass_sign != 0.0 {
-                        steer_bias += pass_sign * (0.48 + 0.52 * urgency);
-                        speed_scale = speed_scale.min(0.84 - 0.18 * urgency);
+                        *steer += pass_sign * (0.48 + 0.52 * urgency);
+                        *spd_scale = (*spd_scale).min(0.84 - 0.18 * urgency);
                     } else if fwd_d < 7.0 {
-                        speed_scale = speed_scale.min(((fwd_d - 4.0) / 3.0).clamp(0.18, 0.70));
+                        *spd_scale = (*spd_scale).min(((fwd_d - 4.0) / 3.0).clamp(0.18, 0.70));
                     } else {
-                        speed_scale = speed_scale.min(0.65);
+                        *spd_scale = (*spd_scale).min(0.65);
                     }
                 }
             }
+        }
+        if let Some(p_idx) = player_opt {
+            eval_target(
+                objects,
+                npc_idx,
+                (pos, fwd, right),
+                npc_fwd_speed,
+                (left_open, right_open),
+                (p_idx, true, player_vel),
+                (
+                    &mut stationary_player_gap,
+                    &mut steer_bias,
+                    &mut speed_scale,
+                ),
+            );
+        }
+        for npc_car in traffic_vehicles.iter() {
+            let other_idx: usize = npc_car.get_object_index();
+            if player_opt == Some(other_idx) {
+                continue;
+            }
+            eval_target(
+                objects,
+                npc_idx,
+                (pos, fwd, right),
+                npc_fwd_speed,
+                (left_open, right_open),
+                (other_idx, false, npc_car.get_vel()),
+                (
+                    &mut stationary_player_gap,
+                    &mut steer_bias,
+                    &mut speed_scale,
+                ),
+            );
         }
         (
             stationary_player_gap,
@@ -7938,9 +8310,94 @@ impl World3D {
         let mut player_peak_contact: Vec3 = Vec3::zero();
         let mut player_peak_normal: Vec3 = Vec3::new(0.0, 0.0, 1.0);
         let player_offset: usize = usize::from(player_opt.is_some());
+        let mut sap_stack: [(f32, f32, f32, f32, usize, usize); 64] =
+            [(0.0, 0.0, 0.0, 0.0, 0, 0); 64];
+        let mut sap_heap: Vec<(f32, f32, f32, f32, usize, usize)> = Vec::new();
+        let mut pair_stack: [(usize, usize); 128] = [(0, 0); 128];
+        let mut pair_heap: Vec<(usize, usize)> = Vec::new();
         for _ in 0..2_usize {
-            for idx_a in 0..total_bodies {
-                for idx_b in (idx_a + 1)..total_bodies {
+            let mut sap_len: usize = 0;
+            sap_heap.clear();
+            let use_sap_heap: bool = total_bodies > 64;
+            for body_slot in 0..total_bodies {
+                let obj_idx: usize = if player_opt.is_some() && body_slot == 0 {
+                    match player_opt {
+                        Some(p_idx) => p_idx,
+                        None => continue,
+                    }
+                } else {
+                    match self.traffic_vehicle_object_index(body_slot - player_offset) {
+                        Some(n_idx) => n_idx,
+                        None => continue,
+                    }
+                };
+                if let Some(obj) = self.get_objects().get(obj_idx) {
+                    let wb: AxisAlignedBox3D = obj.get_world_bounds();
+                    let entry: (f32, f32, f32, f32, usize, usize) = (
+                        wb.get_min().get_x() - 0.35,
+                        wb.get_max().get_x() + 0.35,
+                        wb.get_min().get_z() - 0.35,
+                        wb.get_max().get_z() + 0.35,
+                        body_slot,
+                        obj_idx,
+                    );
+                    if use_sap_heap {
+                        sap_heap.push(entry);
+                    } else {
+                        sap_stack[sap_len] = entry;
+                        sap_len += 1;
+                    }
+                }
+            }
+            let sap_slice: &mut [(f32, f32, f32, f32, usize, usize)] = if use_sap_heap {
+                sap_heap.as_mut_slice()
+            } else {
+                &mut sap_stack[..sap_len]
+            };
+            sap_slice.sort_unstable_by(
+                |lhs: &(f32, f32, f32, f32, usize, usize),
+                 rhs: &(f32, f32, f32, f32, usize, usize)| {
+                    lhs.0.total_cmp(&rhs.0)
+                },
+            );
+            let mut pair_stack_len: usize = 0;
+            pair_heap.clear();
+            let active_sap_len: usize = sap_slice.len();
+            for i in 0..active_sap_len {
+                let (_, max_x_i, min_z_i, max_z_i, slot_i, _): (f32, f32, f32, f32, usize, usize) =
+                    sap_slice[i];
+                for &(min_x_j, _, min_z_j, max_z_j, slot_j, _) in
+                    sap_slice.iter().take(active_sap_len).skip(i + 1)
+                {
+                    if min_x_j > max_x_i {
+                        break;
+                    }
+                    if max_z_i < min_z_j || max_z_j < min_z_i {
+                        continue;
+                    }
+                    let pair: (usize, usize) = if slot_i < slot_j {
+                        (slot_i, slot_j)
+                    } else {
+                        (slot_j, slot_i)
+                    };
+                    if pair_stack_len < 128 && pair_heap.is_empty() {
+                        pair_stack[pair_stack_len] = pair;
+                        pair_stack_len += 1;
+                    } else {
+                        if pair_heap.is_empty() {
+                            pair_heap.extend_from_slice(&pair_stack[..pair_stack_len]);
+                        }
+                        pair_heap.push(pair);
+                    }
+                }
+            }
+            let pairs_slice: &[(usize, usize)] = if pair_heap.is_empty() {
+                &pair_stack[..pair_stack_len]
+            } else {
+                pair_heap.as_slice()
+            };
+            for &(idx_a, idx_b) in pairs_slice.iter() {
+                {
                     let is_a_player: bool = player_opt.is_some() && idx_a == 0;
                     let obj_a: usize = if is_a_player {
                         match player_opt {
@@ -8435,7 +8892,25 @@ impl World3D {
                         + VEHICLE_AERO_DRAG * v_fwd * v_fwd.abs();
                     -drag
                 };
-                v_fwd += long_accel * sub_dt;
+                let (_, terrain_pitch_slope, _): (f32, f32, f32) = self
+                    .sample_vehicle_terrain_pose(
+                        (
+                            flat_tr.get_position().get_x(),
+                            flat_tr.get_position().get_z(),
+                            flat_tr.get_position().get_y(),
+                        ),
+                        yaw_now,
+                        Self::hero_wheel_layout(self.get_hero_vehicle_style()),
+                        flat_tr.get_scale().get_x().max(0.5),
+                    );
+                let hill_hold: bool =
+                    eff_throttle.abs() <= 0.05 && v_fwd.abs() < 0.25 && v_lat.abs() < 0.25;
+                let slope_gravity_accel: f32 = if on_water_now || hill_hold {
+                    0.0
+                } else {
+                    -9.81 * 0.42 * terrain_pitch_slope.sin()
+                };
+                v_fwd += (long_accel + slope_gravity_accel) * sub_dt;
                 if water_drag_ratio > 0.01 {
                     let hydro_cruise_cap: f32 = if boost_active { 34.0 } else { 24.0 };
                     let water_cap: f32 = hydro_cruise_cap.max(VEHICLE_WATER_TOP_SPEED_MPS);
@@ -9391,39 +9866,31 @@ impl World3D {
             let is_interior_cam: bool =
                 matches!(cam_mode_enum, CameraMode3D::Hood | CameraMode3D::Cockpit);
             let car_elev: f32 = car_pos.get_y();
+            let car_rot: Quat = final_car_tr.get_rotation();
+            let car_scale: f32 = final_car_tr.get_scale().get_x().max(0.5);
             let water_cam_floor: f32 = RIVER_WATER_SURFACE_ELEV + 1.15;
             let (mut desired_eye, look_target, desired_fov): (Vec3, Vec3, f32) = match cam_mode_enum
             {
                 CameraMode3D::Hood => {
-                    let eye: Vec3 = Vec3::new(
-                        car_pos.get_x() - yaw.sin() * 1.55,
-                        car_elev + 1.28,
-                        car_pos.get_z() - yaw.cos() * 1.55,
-                    );
-                    let tgt: Vec3 = Vec3::new(
-                        car_pos.get_x() - yaw.sin() * 24.0,
-                        car_elev + 1.15,
-                        car_pos.get_z() - yaw.cos() * 24.0,
-                    );
+                    let local_eye: Vec3 = Vec3::new(0.0, 1.18 * car_scale, -1.42 * car_scale);
+                    let local_tgt: Vec3 = Vec3::new(0.0, 1.06 * car_scale, -24.0);
+                    let eye: Vec3 = car_pos.add(car_rot.rotate_vec3(local_eye));
+                    let tgt: Vec3 = car_pos.add(car_rot.rotate_vec3(local_tgt));
                     (eye, tgt, CAMERA_BASE_FOV_DEG + fov_boost * 1.15)
                 }
                 CameraMode3D::Cockpit => {
-                    let eye_height: f32 =
+                    let (eye_y, eye_z): (f32, f32) =
                         if self.get_hero_vehicle_style() == HeroVehicleStyle::ShelbyCobra {
-                            1.28
+                            (1.22, 0.14)
                         } else {
-                            1.16
+                            (1.04, -0.04)
                         };
-                    let eye: Vec3 = Vec3::new(
-                        car_pos.get_x() - yaw.sin() * 0.25 - car_right.get_x() * 0.36,
-                        car_elev + eye_height,
-                        car_pos.get_z() - yaw.cos() * 0.25 - car_right.get_z() * 0.36,
-                    );
-                    let tgt: Vec3 = Vec3::new(
-                        car_pos.get_x() - yaw.sin() * 28.0 - car_right.get_x() * 0.20,
-                        car_elev + eye_height - 0.12,
-                        car_pos.get_z() - yaw.cos() * 28.0 - car_right.get_z() * 0.20,
-                    );
+                    let local_eye: Vec3 =
+                        Vec3::new(-0.34 * car_scale, eye_y * car_scale, eye_z * car_scale);
+                    let local_tgt: Vec3 =
+                        Vec3::new(-0.22 * car_scale, (eye_y - 0.10) * car_scale, -26.0);
+                    let eye: Vec3 = car_pos.add(car_rot.rotate_vec3(local_eye));
+                    let tgt: Vec3 = car_pos.add(car_rot.rotate_vec3(local_tgt));
                     (eye, tgt, CAMERA_BASE_FOV_DEG + 4.0 + fov_boost * 1.2)
                 }
                 CameraMode3D::Orbit => {
@@ -9524,9 +9991,10 @@ impl World3D {
             };
             let shake_amp: f32 = phys.get_camera_shake();
             if shake_amp > 0.005 && !is_city_cam {
+                let shake_scale: f32 = if is_interior_cam { 0.12 } else { 1.0 };
                 let phase: f32 = world_t * 54.0;
-                let sx: f32 = phase.sin() * shake_amp * 0.34;
-                let sy: f32 = (phase * 1.37).cos() * shake_amp * 0.22;
+                let sx: f32 = phase.sin() * shake_amp * 0.34 * shake_scale;
+                let sy: f32 = (phase * 1.37).cos() * shake_amp * 0.22 * shake_scale;
                 desired_eye = desired_eye
                     .add(car_right.scale(sx))
                     .add(Vec3::new(0.0, sy, 0.0));
@@ -9547,6 +10015,30 @@ impl World3D {
                 }
             }
             if !is_interior_cam {
+                let has_terrain: bool = !self
+                    .get_city_ecosystem()
+                    .get_river_water_objects()
+                    .is_empty();
+                if has_terrain {
+                    let eye_ground: f32 =
+                        city_terrain_height(desired_eye.get_x(), desired_eye.get_z());
+                    if desired_eye.get_y() < eye_ground + 1.65 {
+                        desired_eye.set_y(eye_ground + 1.65);
+                    }
+                    if !is_city_cam {
+                        let boom_mid: Vec3 = Vec3::new(
+                            (car_pos.get_x() + desired_eye.get_x()) * 0.5,
+                            (car_pos.get_y() + 1.8 + desired_eye.get_y()) * 0.5,
+                            (car_pos.get_z() + desired_eye.get_z()) * 0.5,
+                        );
+                        let mid_ground: f32 =
+                            city_terrain_height(boom_mid.get_x(), boom_mid.get_z());
+                        if boom_mid.get_y() < mid_ground + 1.25 {
+                            let lift_needed: f32 = (mid_ground + 1.25 - boom_mid.get_y()) * 1.65;
+                            desired_eye.set_y(desired_eye.get_y() + lift_needed);
+                        }
+                    }
+                }
                 let cam_probe: OrientedBox3D = OrientedBox3D::from_bounds(AxisAlignedBox3D::new(
                     desired_eye.sub(Vec3::splat(0.45)),
                     desired_eye.add(Vec3::splat(0.45)),
@@ -9576,6 +10068,11 @@ impl World3D {
             cam.set_yaw(look_dir.get_z().atan2(look_dir.get_x()));
             cam.set_pitch(look_dir.get_y().clamp(-0.92, 0.92).asin());
             cam.set_fov_deg(desired_fov);
+            cam.set_near(if cam_mode_enum == CameraMode3D::Cockpit {
+                0.08
+            } else {
+                0.30
+            });
             self.set_camera(cam);
             if cam != prev_cam {
                 self.bump_world_revision();
@@ -11217,35 +11714,57 @@ impl World3D {
                 continue;
             };
             let mat_slot: usize = tri_mats.get(tri_idx).copied().unwrap_or(0) as usize;
-            let color_submat: [f32; 4] = if mat_slot > 0
+            let (color_submat, packed_met, packed_rough): ([f32; 4], f32, f32) = if mat_slot > 0
                 && let Some(sub_mat) = sub_mats.get(mat_slot - 1)
             {
                 let base_color: Vec3 = sub_mat.get_base_color();
                 let emissive_color: Vec3 = sub_mat.get_emissive();
+                let met_val: f32 = sub_mat.get_metallic().clamp(0.0, 1.0);
+                let rough_val: f32 = sub_mat.get_roughness().clamp(0.05, 1.0);
                 if emissive_color.length_sq() > 0.01 {
-                    [
-                        base_color.get_x() + emissive_color.get_x() * 1.4,
-                        base_color.get_y() + emissive_color.get_y() * 1.4,
-                        base_color.get_z() + emissive_color.get_z() * 1.4,
-                        2.0,
-                    ]
+                    let eff: Vec3 = if base_color.length_sq() > 0.01 {
+                        base_color
+                    } else {
+                        emissive_color
+                    };
+                    let peak: f32 = eff.get_x().max(eff.get_y()).max(eff.get_z()).max(1.0);
+                    (
+                        [
+                            (eff.get_x() / peak).clamp(0.0, 1.0),
+                            (eff.get_y() / peak).clamp(0.0, 1.0),
+                            (eff.get_z() / peak).clamp(0.0, 1.0),
+                            2.0,
+                        ],
+                        met_val,
+                        rough_val,
+                    )
                 } else {
-                    [
-                        base_color.get_x(),
-                        base_color.get_y(),
-                        base_color.get_z(),
-                        1.0,
-                    ]
+                    let sub_mode: f32 =
+                        if sub_mat.get_surface_detail() == SurfaceDetailMode::OrganicFoliage {
+                            3.0
+                        } else {
+                            1.0
+                        };
+                    (
+                        [
+                            base_color.get_x().clamp(0.0, 1.0),
+                            base_color.get_y().clamp(0.0, 1.0),
+                            base_color.get_z().clamp(0.0, 1.0),
+                            sub_mode,
+                        ],
+                        met_val,
+                        rough_val,
+                    )
                 }
             } else {
-                [1.0, 1.0, 1.0, 0.0]
+                ([1.0, 1.0, 1.0, 0.0], -1.0, -1.0)
             };
             for vert in [vert_first, vert_second, vert_third] {
                 let pos: Vec3 = vert.get_position();
                 let nrm: Vec3 = vert.get_normal();
                 vertices.push(GpuWorld3dVertex::new(
-                    [pos.get_x(), pos.get_y(), pos.get_z(), 1.0],
-                    [nrm.get_x(), nrm.get_y(), nrm.get_z(), 0.0],
+                    [pos.get_x(), pos.get_y(), pos.get_z(), packed_met],
+                    [nrm.get_x(), nrm.get_y(), nrm.get_z(), packed_rough],
                     color_submat,
                 ));
             }
@@ -11340,17 +11859,40 @@ impl World3D {
                 .lerp(curr_snap.get_camera(), blend_alpha)
         };
         let aspect: f32 = (target_width.max(1) as f32) / (target_height.max(1) as f32);
-        if aspect > 3.5 {
+        let is_interior_cam: bool = matches!(
+            self.active_camera_mode(),
+            CameraMode3D::Hood | CameraMode3D::Cockpit
+        );
+        if aspect > 3.5 && !is_interior_cam {
             let pull_back: f32 = ((aspect - 3.5) * 0.42).min(1.6);
             let shifted_pos: Vec3 = interp_cam
                 .get_position()
                 .sub(interp_cam.forward().scale(pull_back));
             interp_cam.set_position(shifted_pos);
         }
+        let cam_moving: bool =
+            !curr_snap.get_camera_cut() && prev_snap.get_camera() != curr_snap.get_camera();
         let view_proj_mat: Mat4 = if let Some(cam_idx) = self.active_scene_camera_index()
             && let Some(scene_cam) = self.get_scene_cameras().get(cam_idx)
         {
-            scene_cam.view_projection(aspect)
+            if !cam_moving {
+                scene_cam.view_projection(aspect)
+            } else if let GltfCameraProjection::Orthographic {
+                xmag,
+                ymag,
+                znear,
+                zfar,
+            } = scene_cam.get_projection()
+            {
+                let pos: Vec3 = interp_cam.get_position();
+                let view: Mat4 =
+                    Mat4::look_at(pos, pos.add(interp_cam.forward()), Vec3::new(0.0, 1.0, 0.0));
+                let proj: Mat4 =
+                    Mat4::orthographic_mag(xmag, ymag, znear.max(0.01), zfar.max(znear + 1.0));
+                proj.mul(view)
+            } else {
+                interp_cam.view_projection(aspect)
+            }
         } else {
             interp_cam.view_projection(aspect)
         };
@@ -11414,11 +11956,15 @@ impl World3D {
         scratch.alpha_visible_scratch.clear();
         let principled_mats: &[PrincipledMaterial3D] = self.get_principled_materials().as_slice();
         let mesh_lib: &[MeshLodChain] = self.get_mesh_library().as_slice();
+        let cockpit_override: Option<(usize, usize)> = self.active_cockpit_mesh_override();
         for (obj_idx, obj) in self.get_objects().iter().enumerate() {
             if !self.is_object_visible(obj_idx) {
                 continue;
             }
-            let mesh_id: usize = obj.get_mesh_id();
+            let mesh_id: usize = match cockpit_override {
+                Some((car_idx, cockpit_id)) if car_idx == obj_idx => cockpit_id,
+                _ => obj.get_mesh_id(),
+            };
             let Some(&(_, vert_count)) = mesh_ranges.get(mesh_id) else {
                 continue;
             };
@@ -11558,20 +12104,20 @@ impl World3D {
             ));
             cursor = cursor.saturating_add(count);
         }
-        for (mesh_id, &(vertex_start, vertex_count)) in mesh_ranges.iter().enumerate() {
-            let count: u32 = scratch.alpha_mesh_counts[mesh_id];
-            scratch.alpha_mesh_cursors[mesh_id] = cursor;
-            if count == 0 {
-                continue;
-            }
-            out.alpha_draw_batches.push(GpuWorld3dMeshRange::new(
-                vertex_start,
-                vertex_count,
-                cursor,
-                count,
-            ));
-            cursor = cursor.saturating_add(count);
-        }
+        scratch.alpha_visible_scratch.sort_by(
+            |a: &(u32, GpuWorld3dInstance), b: &(u32, GpuWorld3dInstance)| {
+                let ma: [f32; 16] = a.1.get_model();
+                let mb: [f32; 16] = b.1.get_model();
+                let da: f32 = (ma[12] - cam_pos.get_x()).powi(2)
+                    + (ma[13] - cam_pos.get_y()).powi(2)
+                    + (ma[14] - cam_pos.get_z()).powi(2);
+                let db: f32 = (mb[12] - cam_pos.get_x()).powi(2)
+                    + (mb[13] - cam_pos.get_y()).powi(2)
+                    + (mb[14] - cam_pos.get_z()).powi(2);
+                db.total_cmp(&da)
+            },
+        );
+        let alpha_inst_base: u32 = cursor;
         out.instances
             .resize(total_mesh_instances, GpuWorld3dInstance::default());
         for &(mesh_id_raw, inst) in scratch.visible_scratch.iter() {
@@ -11587,12 +12133,43 @@ impl World3D {
                 scratch.lod1_mesh_cursors[mesh_id].saturating_add(1);
             out.instances[dst_idx] = inst;
         }
+        let mut alpha_cursor: u32 = alpha_inst_base;
+        let mut run_mesh: Option<usize> = None;
+        let mut run_start: u32 = alpha_cursor;
+        let mut run_count: u32 = 0;
         for &(mesh_id_raw, inst) in scratch.alpha_visible_scratch.iter() {
             let mesh_id: usize = mesh_id_raw as usize;
-            let dst_idx: usize = scratch.alpha_mesh_cursors[mesh_id] as usize;
-            scratch.alpha_mesh_cursors[mesh_id] =
-                scratch.alpha_mesh_cursors[mesh_id].saturating_add(1);
-            out.instances[dst_idx] = inst;
+            out.instances[alpha_cursor as usize] = inst;
+            if run_mesh == Some(mesh_id) {
+                run_count = run_count.saturating_add(1);
+            } else {
+                if let Some(prev_mesh) = run_mesh
+                    && run_count > 0
+                    && let Some(&(vertex_start, vertex_count)) = mesh_ranges.get(prev_mesh)
+                {
+                    out.alpha_draw_batches.push(GpuWorld3dMeshRange::new(
+                        vertex_start,
+                        vertex_count,
+                        run_start,
+                        run_count,
+                    ));
+                }
+                run_mesh = Some(mesh_id);
+                run_start = alpha_cursor;
+                run_count = 1;
+            }
+            alpha_cursor = alpha_cursor.saturating_add(1);
+        }
+        if let Some(prev_mesh) = run_mesh
+            && run_count > 0
+            && let Some(&(vertex_start, vertex_count)) = mesh_ranges.get(prev_mesh)
+        {
+            out.alpha_draw_batches.push(GpuWorld3dMeshRange::new(
+                vertex_start,
+                vertex_count,
+                run_start,
+                run_count,
+            ));
         }
         let particle_mesh_idx: usize = mesh_lib.len();
         if self.get_niagara().get_active_count() > 0
@@ -12044,6 +12621,7 @@ impl World3D {
         let lod_bias: f32 = quality.get_lod_bias();
         let inv_far: f32 = 1.0 / cam_far.max(draw_dist).max(1.0);
         let objects: &[SceneObject3D] = self.get_objects().as_slice();
+        let cockpit_override: Option<(usize, usize)> = self.active_cockpit_mesh_override();
         let scene_graph: &SceneGraph3D = self.get_scene_graph();
         let skins: &[Skin3D] = self.get_skins().as_slice();
         let total_objs: usize = objects.len();
@@ -12096,7 +12674,10 @@ impl World3D {
             for lane in 0..chunk {
                 let obj_idx: usize = base_idx + lane;
                 let obj: &SceneObject3D = &objects[obj_idx];
-                let mesh_id: usize = obj.get_mesh_id();
+                let mesh_id: usize = match cockpit_override {
+                    Some((car_idx, cockpit_id)) if car_idx == obj_idx => cockpit_id,
+                    _ => obj.get_mesh_id(),
+                };
                 let Some(chain) = mesh_lib.get(mesh_id) else {
                     continue;
                 };

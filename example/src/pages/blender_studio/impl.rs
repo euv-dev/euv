@@ -424,7 +424,7 @@ impl BlenderStudioRuntime {
         stress_cam_sig: Option<Signal<EuvViewport3DCameraState>>,
     ) {
         let clamped_dt: f32 = if dt_secs.is_finite() && dt_secs > 0.0 {
-            dt_secs.clamp(0.001, 0.05)
+            dt_secs.clamp(1.0e-6, 0.05)
         } else {
             1.0 / 60.0
         };
@@ -618,7 +618,7 @@ impl BlenderStudioRuntime {
     /// - `usize` - Latest frame upload belt staged bytes.
     /// - `u64` - Latest frame upload belt CPU time in microseconds.
     pub(crate) fn refresh_telemetry(&mut self, dt_secs: f32, staged_bytes: usize, staged_us: u64) {
-        let frame_ms: f32 = (dt_secs * 1000.0).clamp(0.5, 50.0);
+        let frame_ms: f32 = (dt_secs * 1000.0).clamp(0.001, 50.0);
         let cursor: usize = self.get_frame_ms_cursor();
         let mut ring: [f32; 32] = self.get_frame_ms_ring();
         ring[cursor] = frame_ms;
@@ -630,8 +630,8 @@ impl BlenderStudioRuntime {
             .set_frame_ms_count(next_count);
         let (p50_ms, p95_ms, p99_ms): (f32, f32, f32) =
             compute_frame_percentiles(&ring[..next_count]);
-        let fps: f32 = if p50_ms > 0.01 {
-            (1000.0 / p50_ms).clamp(1.0, 480.0)
+        let fps: f32 = if p50_ms > 1.0e-4 {
+            (1000.0 / p50_ms).max(1.0)
         } else {
             60.0
         };
@@ -808,15 +808,23 @@ impl LazyBlenderStudioScene {
     }
 }
 
-/// `GameScene` pump integration keeping `/blender` animated ONLY while mounted and unpaused (0 idle rAF on `/`).
+/// `GameScene` pump integration keeping `/blender` animated smoothly on every uncapped frame ONLY while mounted and unpaused (0 idle rAF on `/`).
 impl GameScene for LazyBlenderStudioScene {
-    /// Steps studio turntable rotation and Stress Lab `.euvpak` streaming budget per tick when `/blender` is active.
+    /// Unused fixed-step hook because `/blender` advances turntable, camera fly-through, and streaming smoothly per render frame in `update`.
     ///
     /// # Arguments
     ///
     /// - `f32` - Fixed simulation timestep in seconds.
     /// - `&InputState` - Active frame input snapshot.
-    fn fixed_update(&mut self, dt: f32, _input: &InputState) {
+    fn fixed_update(&mut self, _dt: f32, _input: &InputState) {}
+
+    /// Steps studio turntable rotation and Stress Lab `.euvpak` streaming budget on every rendered frame at uncapped refresh rates when `/blender` is active.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Elapsed variable frame delta in seconds.
+    /// - `&InputState` - Active frame input snapshot.
+    fn update(&mut self, dt: f32, _input: &InputState) {
         let signals_opt: Option<BlenderStudioSignals> = self.get_signals_cell().get();
         let active_tab: usize = signals_opt
             .map(|sig: BlenderStudioSignals| sig.get_active_tab().get_untracked())

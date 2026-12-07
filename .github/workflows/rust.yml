@@ -95,23 +95,59 @@ jobs:
 
   coverage:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Setup rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
       - name: Setup nightly Rust with llvm-tools-preview
         uses: dtolnay/rust-toolchain@nightly
         with:
+          toolchain: nightly
           components: llvm-tools-preview
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Cache crate-cli
+        id: cache_crate_cli
+        uses: actions/cache@v3
+        with:
+          path: ~/.cargo/bin/crate
+          key: crate-cli-11.3.0-${{ runner.os }}
+      - name: Install crate-cli
+        if: steps.cache_crate_cli.outputs.cache-hit != 'true'
+        run: |
+          for i in 1 2 3 4 5 6 7 8; do
+            if cargo install crate-cli --version 11.3.0 --locked; then
+              break
+            fi
+            echo "Retrying..."
+          done
       - name: Enforce full and incremental line + branch coverage gate
         run: |
           set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_REF="origin/${{ github.base_ref }}"
+            git rev-parse --verify "$BASE_REF" >/dev/null 2>&1 || git fetch --no-tags --depth=0 origin "${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            BASE_REF="HEAD~1"
+          else
+            BASE_REF="HEAD"
+          fi
           mkdir -p dist/coverage
-          EUV_COVERAGE_REPORT_JSON="dist/coverage/coverage-report.json" bash scripts/test/coverage-gate.sh
+          crate coverage \
+            --profile coverage \
+            --line-threshold 78 \
+            --branch-threshold 58 \
+            --inc-line-threshold 90 \
+            --inc-branch-threshold 70 \
+            --base-ref "$BASE_REF" \
+            --json-out dist/coverage/coverage-report.json \
+            --show-missed
       - name: Upload coverage report artifact
         if: always()
         uses: actions/upload-artifact@v4

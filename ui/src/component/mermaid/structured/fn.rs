@@ -1,6 +1,6 @@
 use super::*;
 
-/// Computes topological row assignments for class or ER nodes while splitting overly wide layers cleanly into balanced rows.
+/// Computes topological row assignments for class or ER nodes via Tarjan SCC + Greedy FAS and O(V + E) Kahn tight layering.
 ///
 /// # Arguments
 ///
@@ -12,101 +12,14 @@ use super::*;
 /// - `Vec<usize>` - Zero-based visual row index per node.
 #[must_use]
 fn compute_structured_layers(node_count: usize, pairs: &[(usize, usize)]) -> Vec<usize> {
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); node_count];
-    let mut in_deg: Vec<usize> = vec![0; node_count];
-    for &(u_idx, v_idx) in pairs.iter() {
-        if u_idx < node_count && v_idx < node_count && u_idx != v_idx {
-            adj[u_idx].push(v_idx);
-            in_deg[v_idx] += 1;
-        }
-    }
-    let mut state: Vec<u8> = vec![0; node_count];
-    let mut dag: Vec<(usize, usize)> = Vec::new();
-    let mut stack: Vec<(usize, usize)> = Vec::new();
-    for start in 0..node_count {
-        if in_deg[start] != 0 || state[start] != 0 {
-            continue;
-        }
-        state[start] = 1;
-        stack.push((start, 0));
-        while let Some((cur, edge_pos)) = stack.pop() {
-            if edge_pos < adj[cur].len() {
-                stack.push((cur, edge_pos + 1));
-                let next: usize = adj[cur][edge_pos];
-                if state[next] == 1 {
-                    continue;
-                }
-                dag.push((cur, next));
-                if state[next] == 0 {
-                    state[next] = 1;
-                    stack.push((next, 0));
-                }
-            } else {
-                state[cur] = 2;
-            }
-        }
-    }
-    for start in 0..node_count {
-        if state[start] != 0 {
-            continue;
-        }
-        state[start] = 1;
-        stack.push((start, 0));
-        while let Some((cur, edge_pos)) = stack.pop() {
-            if edge_pos < adj[cur].len() {
-                stack.push((cur, edge_pos + 1));
-                let next: usize = adj[cur][edge_pos];
-                if state[next] == 1 {
-                    continue;
-                }
-                dag.push((cur, next));
-                if state[next] == 0 {
-                    state[next] = 1;
-                    stack.push((next, 0));
-                }
-            } else {
-                state[cur] = 2;
-            }
-        }
-    }
-    let mut layers: Vec<usize> = vec![0; node_count];
-    for _ in 0..node_count {
-        let mut changed: bool = false;
-        for &(u_idx, v_idx) in dag.iter() {
-            if layers[v_idx] <= layers[u_idx] && layers[u_idx] + 1 < node_count {
-                layers[v_idx] = layers[u_idx] + 1;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
+    let dag_edges: Vec<(usize, usize)> = mermaid_break_cycles_fas(node_count, pairs);
+    let mut layers: Vec<usize> = mermaid_assign_tight_layers(node_count, &dag_edges, None);
     if pairs.is_empty() && node_count > 3 {
         for (idx, lay) in layers.iter_mut().enumerate() {
             *lay = idx / 3;
         }
     }
     layers
-}
-
-/// Maps a `MermaidNodeFace` to its `[0..4)` array index.
-///
-/// # Arguments
-///
-/// - `MermaidNodeFace` - Cardinal node face.
-///
-/// # Returns
-///
-/// - `usize` - Slot index in `0..4`.
-#[must_use]
-fn structured_face_ordinal(face: MermaidNodeFace) -> usize {
-    match face {
-        MermaidNodeFace::Top => 0,
-        MermaidNodeFace::Bottom => 1,
-        MermaidNodeFace::Left => 2,
-        MermaidNodeFace::Right => 3,
-    }
 }
 
 /// Computes the orthogonal horizontal track Y coordinate inside a structured inter-row gutter.
@@ -140,57 +53,110 @@ fn structured_gutter_track_y(
     }
 }
 
-/// Pulls back one end of polyline `vec_pts` by `dist` logical pixels.
+/// Horizontally aligns connected class/ER boxes across adjacent layers so single-child relationships form straight vertical columns.
 ///
 /// # Arguments
 ///
-/// - `&mut Vec<Point>` - Polyline vertices modified in place.
-/// - `f32` - Trim distance in logical pixels.
-/// - `bool` - When `true`, trims from the start; otherwise trims from the end.
-fn structured_trim_polyline_end(vec_pts: &mut Vec<Point>, dist: f32, from_start: bool) {
-    let mut rem: f32 = dist;
-    if from_start {
-        while vec_pts.len() >= 2 && rem > 0.0 {
-            let p0: Point = vec_pts[0];
-            let p1: Point = vec_pts[1];
-            let slen: f32 = (p1.get_x() - p0.get_x()).hypot(p1.get_y() - p0.get_y());
-            if slen <= rem + 0.25 && vec_pts.len() > 2 {
-                let _: Point = vec_pts.remove(0);
-                rem -= slen;
-            } else {
-                let frac: f32 = if slen > 1e-4 {
-                    (rem / slen).min(0.95)
+/// - `usize` - Total box count.
+/// - `&[Vec<usize>]` - Ordered row buckets per layer.
+/// - `&[usize]` - Assigned visual layer per box.
+/// - `&[StructuredEdgePlan]` - Planned relationship edges.
+/// - `&[Vec<f32>]` - Minimum horizontal gaps between adjacent boxes per row.
+/// - `&mut [Rect]` - Box rectangles adjusted in place along the X axis.
+fn align_structured_cross_axis(
+    count: usize,
+    buckets: &[Vec<usize>],
+    layers: &[usize],
+    edge_plans: &[StructuredEdgePlan],
+    row_gaps: &[Vec<f32>],
+    rects: &mut [Rect],
+) {
+    let layer_count: usize = buckets.len();
+    if count <= 1 || layer_count <= 1 {
+        return;
+    }
+    let mut up_nb: Vec<Vec<usize>> = vec![Vec::new(); count];
+    let mut down_nb: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for plan in edge_plans.iter() {
+        let u_idx: usize = plan.get_src_idx();
+        let v_idx: usize = plan.get_dst_idx();
+        if u_idx == v_idx {
+            continue;
+        }
+        let lu: usize = layers[u_idx];
+        let lv: usize = layers[v_idx];
+        if lv == lu + 1 {
+            down_nb[u_idx].push(v_idx);
+            up_nb[v_idx].push(u_idx);
+        } else if lu == lv + 1 {
+            up_nb[u_idx].push(v_idx);
+            down_nb[v_idx].push(u_idx);
+        }
+    }
+    for pass in 0..3 {
+        let top_down: bool = pass % 2 == 0;
+        let layer_seq: Vec<usize> = if top_down {
+            (1..layer_count).collect()
+        } else {
+            (0..layer_count.saturating_sub(1)).rev().collect()
+        };
+        for l_idx in layer_seq.into_iter() {
+            let items: &[usize] = &buckets[l_idx];
+            if items.is_empty() {
+                continue;
+            }
+            let mut widths: Vec<f32> = Vec::with_capacity(items.len());
+            let mut desired: Vec<f32> = Vec::with_capacity(items.len());
+            let mut weights: Vec<f32> = Vec::with_capacity(items.len());
+            for &ni in items.iter() {
+                let nr: Rect = rects[ni];
+                let cur_cx: f32 = nr.get_x() + nr.get_width() * 0.5;
+                let nb_list: &[usize] = if top_down { &up_nb[ni] } else { &down_nb[ni] };
+                let (des_x, w_val): (f32, f32) = if !nb_list.is_empty() {
+                    let mut xs: Vec<f32> = nb_list
+                        .iter()
+                        .map(|&nb: &usize| rects[nb].get_x() + rects[nb].get_width() * 0.5)
+                        .collect();
+                    xs.sort_by(|a: &f32, b: &f32| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+                    let mid: usize = xs.len() / 2;
+                    let target: f32 = if xs.len() % 2 == 1 {
+                        xs[mid]
+                    } else {
+                        (xs[mid - 1] + xs[mid]) * 0.5
+                    };
+                    (target, 2.0 + (nb_list.len().min(3) as f32) * 0.25)
                 } else {
-                    0.0
+                    (cur_cx, 0.2)
                 };
-                vec_pts[0] = Point::new(
-                    p0.get_x() + (p1.get_x() - p0.get_x()) * frac,
-                    p0.get_y() + (p1.get_y() - p0.get_y()) * frac,
+                widths.push(nr.get_width());
+                desired.push(des_x);
+                weights.push(w_val);
+            }
+            let new_xs: Vec<f32> =
+                mermaid_solve_isotonic_centers(&widths, &row_gaps[l_idx], &desired, &weights);
+            for (pos, &ni) in items.iter().enumerate() {
+                let nr: Rect = rects[ni];
+                rects[ni] = Rect::new(
+                    new_xs[pos] - nr.get_width() * 0.5,
+                    nr.get_y(),
+                    nr.get_width(),
+                    nr.get_height(),
                 );
-                break;
             }
         }
-    } else {
-        while vec_pts.len() >= 2 && rem > 0.0 {
-            let last: usize = vec_pts.len() - 1;
-            let p1: Point = vec_pts[last];
-            let p0: Point = vec_pts[last - 1];
-            let slen: f32 = (p1.get_x() - p0.get_x()).hypot(p1.get_y() - p0.get_y());
-            if slen <= rem + 0.25 && vec_pts.len() > 2 {
-                let _: Option<Point> = vec_pts.pop();
-                rem -= slen;
-            } else {
-                let frac: f32 = if slen > 1e-4 {
-                    (rem / slen).min(0.95)
-                } else {
-                    0.0
-                };
-                vec_pts[last] = Point::new(
-                    p1.get_x() - (p1.get_x() - p0.get_x()) * frac,
-                    p1.get_y() - (p1.get_y() - p0.get_y()) * frac,
-                );
-                break;
-            }
+    }
+    let min_x: f32 = rects
+        .iter()
+        .map(|nr: &Rect| nr.get_x())
+        .fold(f32::INFINITY, f32::min);
+    if min_x.is_finite() && min_x.abs() > 1e-3 {
+        for nr in rects.iter_mut() {
+            *nr = Rect::new(
+                nr.get_x() - min_x,
+                nr.get_y(),
+                nr.get_width(),
+                nr.get_height(),
+            );
         }
     }
 }
@@ -200,7 +166,7 @@ fn structured_trim_polyline_end(vec_pts: &mut Vec<Point>, dist: f32, from_start:
 /// # Arguments
 ///
 /// - `&[(f32, f32)]` - Measured intrinsic `(width, height)` per box.
-/// - `&[(usize, usize, String)]` - Ordered `(src_idx, dst_idx, label)` relationships.
+/// - `&[(usize, usize, String, bool)]` - Ordered `(src_idx, dst_idx, label, is_peer_link)` relationships.
 ///
 /// # Returns
 ///
@@ -208,23 +174,55 @@ fn structured_trim_polyline_end(vec_pts: &mut Vec<Point>, dist: f32, from_start:
 #[must_use]
 fn layout_structured_graph(
     base_sizes: &[(f32, f32)],
-    rels: &[(usize, usize, String)],
+    rels: &[(usize, usize, String, bool)],
 ) -> StructuredGraphLayout {
     let count: usize = base_sizes.len();
     if count == 0 {
         return StructuredGraphLayout::default();
     }
+    let mut dir_in_deg: Vec<usize> = vec![0; count];
+    for &(u_idx, v_idx, _, is_peer) in rels.iter() {
+        if !is_peer && u_idx < count && v_idx < count && u_idx != v_idx {
+            dir_in_deg[v_idx] += 1;
+        }
+    }
+    let layer_pairs: Vec<(usize, usize)> = rels
+        .iter()
+        .filter_map(
+            |&(u_idx, v_idx, _, is_peer): &(usize, usize, String, bool)| {
+                if u_idx >= count || v_idx >= count || u_idx == v_idx {
+                    return None;
+                }
+                if is_peer && dir_in_deg[u_idx] > 0 && dir_in_deg[v_idx] > 0 {
+                    None
+                } else {
+                    Some((u_idx, v_idx))
+                }
+            },
+        )
+        .collect();
     let pairs: Vec<(usize, usize)> = rels
         .iter()
-        .map(|&(u_idx, v_idx, _): &(usize, usize, String)| (u_idx, v_idx))
+        .map(|&(u_idx, v_idx, _, _): &(usize, usize, String, bool)| (u_idx, v_idx))
         .collect();
-    let layers: Vec<usize> = compute_structured_layers(count, &pairs);
+    let layers: Vec<usize> = compute_structured_layers(count, &layer_pairs);
     let max_layer: usize = layers.iter().copied().max().unwrap_or(0);
     let layer_count: usize = max_layer + 1;
     let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); layer_count];
     for (idx, &lay) in layers.iter().enumerate() {
         buckets[lay].push(idx);
     }
+    mermaid_order_layer_buckets_bit(count, &pairs, &layers, None, &mut buckets);
+    let mut pos_in_bucket: Vec<usize> = vec![0; count];
+    for bucket in buckets.iter() {
+        for (pos, &ni) in bucket.iter().enumerate() {
+            pos_in_bucket[ni] = pos;
+        }
+    }
+    let mut sibling_edge_gap: Vec<Vec<f32>> = buckets
+        .iter()
+        .map(|b: &Vec<usize>| vec![0.0; b.len().saturating_sub(1)])
+        .collect();
     let mut box_sizes: Vec<(f32, f32)> = base_sizes.to_vec();
     let mut edge_plans: Vec<StructuredEdgePlan> = Vec::with_capacity(rels.len());
     let mut edge_labels: Vec<MermaidWrappedText> = Vec::with_capacity(rels.len());
@@ -233,7 +231,7 @@ fn layout_structured_graph(
     let mut gutter_label_h: Vec<f32> = vec![0.0; layer_count + 1];
     let mut bypass_count: usize = 0;
     let mut self_loops: Vec<usize> = vec![0; count];
-    for (rel_idx, (u_idx, v_idx, lbl)) in rels.iter().enumerate() {
+    for (rel_idx, (u_idx, v_idx, lbl, _)) in rels.iter().enumerate() {
         if *u_idx >= count || *v_idx >= count {
             continue;
         }
@@ -271,6 +269,27 @@ fn layout_structured_graph(
             plan.set_src_face(MermaidNodeFace::Right)
                 .set_dst_face(MermaidNodeFace::Right)
                 .set_bypass_lane(Some(loop_i));
+        } else if lu == lv && pos_in_bucket[*u_idx].abs_diff(pos_in_bucket[*v_idx]) == 1 {
+            let pos_u: usize = pos_in_bucket[*u_idx];
+            let pos_v: usize = pos_in_bucket[*v_idx];
+            let (sf, df): (MermaidNodeFace, MermaidNodeFace) = if pos_u < pos_v {
+                (MermaidNodeFace::Right, MermaidNodeFace::Left)
+            } else {
+                (MermaidNodeFace::Left, MermaidNodeFace::Right)
+            };
+            let gap_slot: usize = pos_u.min(pos_v);
+            let req_gap: f32 = if lw > 0.0 {
+                (lw + 52.0).max(STRUCT_CROSS_GAP)
+            } else {
+                STRUCT_CROSS_GAP.max(58.0)
+            };
+            sibling_edge_gap[lu][gap_slot] = sibling_edge_gap[lu][gap_slot].max(req_gap);
+            plan.set_src_face(sf)
+                .set_dst_face(df)
+                .set_exit_gutter(lu + 1)
+                .set_entry_gutter(lu + 1)
+                .set_exit_track(0)
+                .set_entry_track(0);
         } else if lu == lv {
             let gut: usize = lu + 1;
             let track: usize = gutter_tracks[gut];
@@ -321,8 +340,8 @@ fn layout_structured_graph(
                 .set_entry_track(en_track)
                 .set_bypass_lane(Some(lane));
         }
-        face_counts[*u_idx][structured_face_ordinal(plan.get_src_face())] += 1;
-        face_counts[*v_idx][structured_face_ordinal(plan.get_dst_face())] += 1;
+        face_counts[*u_idx][plan.get_src_face().ordinal()] += 1;
+        face_counts[*v_idx][plan.get_dst_face().ordinal()] += 1;
         edge_plans.push(plan);
         edge_labels.push(wrapped);
     }
@@ -361,9 +380,11 @@ fn layout_structured_graph(
     }
     let mut row_heights: Vec<f32> = vec![0.0; layer_count];
     let mut row_widths: Vec<f32> = vec![0.0; layer_count];
+    let mut row_gaps: Vec<Vec<f32>> = vec![Vec::new(); layer_count];
     for (l_idx, items) in buckets.iter().enumerate() {
         let mut max_h: f32 = 0.0;
         let mut sum_w: f32 = 0.0;
+        let mut gaps: Vec<f32> = Vec::with_capacity(items.len().saturating_sub(1));
         for (pos, &ni) in items.iter().enumerate() {
             max_h = max_h.max(box_sizes[ni].1);
             sum_w += box_sizes[ni].0;
@@ -373,13 +394,18 @@ fn layout_structured_graph(
                 0.0
             };
             if pos + 1 < items.len() {
-                sum_w += STRUCT_CROSS_GAP.max(loop_ex + 28.0);
+                let gap: f32 = STRUCT_CROSS_GAP
+                    .max(loop_ex + 28.0)
+                    .max(sibling_edge_gap[l_idx][pos]);
+                gaps.push(gap);
+                sum_w += gap;
             } else if loop_ex > 0.0 {
                 sum_w += loop_ex;
             }
         }
         row_heights[l_idx] = max_h;
         row_widths[l_idx] = sum_w;
+        row_gaps[l_idx] = gaps;
     }
     let max_row_w: f32 = row_widths.iter().copied().fold(0.0_f32, f32::max);
     let mut rects: Vec<Rect> = vec![Rect::default(); count];
@@ -393,17 +419,13 @@ fn layout_structured_graph(
         let band_h: f32 = row_heights[l_idx];
         let mut cursor_x: f32 = (max_row_w - row_widths[l_idx]) * 0.5;
         let items: &[usize] = &buckets[l_idx];
+        let gaps: &[f32] = &row_gaps[l_idx];
         for (pos, &ni) in items.iter().enumerate() {
             let (bw, bh): (f32, f32) = box_sizes[ni];
             rects[ni] = Rect::new(cursor_x, cursor_y + (band_h - bh) * 0.5, bw, bh);
             cursor_x += bw;
-            if pos + 1 < items.len() {
-                let loop_ex: f32 = if self_loops[ni] > 0 {
-                    38.0 + (self_loops[ni] as f32) * MERMAID_LANE_GAP
-                } else {
-                    0.0
-                };
-                cursor_x += STRUCT_CROSS_GAP.max(loop_ex + 28.0);
+            if pos < gaps.len() {
+                cursor_x += gaps[pos];
             }
         }
         cursor_y += band_h;
@@ -411,6 +433,7 @@ fn layout_structured_graph(
         cursor_y += gutter_sizes[l_idx + 1];
         gutter_end[l_idx + 1] = cursor_y;
     }
+    align_structured_cross_axis(count, &buckets, &layers, &edge_plans, &row_gaps, &mut rects);
     let max_right: f32 = rects
         .iter()
         .map(|nr: &Rect| nr.right())
@@ -423,10 +446,17 @@ fn layout_structured_graph(
         let (sk, dk): (f32, f32) = if plan.get_src_idx() == plan.get_dst_idx() {
             (-1.0, 1.0)
         } else {
-            (
-                rb.get_x() + rb.get_width() * 0.5,
-                ra.get_x() + ra.get_width() * 0.5,
-            )
+            let s_key: f32 = if plan.get_src_face().is_horizontal() {
+                rb.get_x() + rb.get_width() * 0.5
+            } else {
+                rb.get_y() + rb.get_height() * 0.5
+            };
+            let d_key: f32 = if plan.get_dst_face().is_horizontal() {
+                ra.get_x() + ra.get_width() * 0.5
+            } else {
+                ra.get_y() + ra.get_height() * 0.5
+            };
+            (s_key, d_key)
         };
         let mut s_slot: MermaidPortSlot = MermaidPortSlot::default();
         s_slot
@@ -473,6 +503,20 @@ fn layout_structured_graph(
             plan.get_entry_gutter(),
             plan.get_entry_track(),
         );
+        let is_direct_sibling: bool = !is_self
+            && layers[plan.get_src_idx()] == layers[plan.get_dst_idx()]
+            && pos_in_bucket[plan.get_src_idx()].abs_diff(pos_in_bucket[plan.get_dst_idx()]) == 1;
+        let channel_coord: f32 = if is_direct_sibling {
+            let ra: Rect = rects[plan.get_src_idx()];
+            let rb: Rect = rects[plan.get_dst_idx()];
+            if pos_in_bucket[plan.get_src_idx()] < pos_in_bucket[plan.get_dst_idx()] {
+                (ra.right() + rb.get_x()) * 0.5
+            } else {
+                (rb.right() + ra.get_x()) * 0.5
+            }
+        } else {
+            ex_y
+        };
         let mut req: MermaidRouteRequest = MermaidRouteRequest::default();
         req.set_src_idx(plan.get_src_idx())
             .set_dst_idx(plan.get_dst_idx())
@@ -482,14 +526,17 @@ fn layout_structured_graph(
             .set_dst_face(plan.get_dst_face())
             .set_src_frac(slots[p_idx * 2].get_fraction())
             .set_dst_frac(slots[p_idx * 2 + 1].get_fraction())
-            .set_channel_coord(ex_y)
+            .set_channel_coord(channel_coord)
             .set_exit_channel(ex_y)
             .set_entry_channel(en_y)
             .set_bypass_coord(bypass_x)
             .set_horiz(false)
             .set_use_bypass(use_bypass);
-        let route: MermaidRoutedEdge = mermaid_route_orthogonal_edge(req, &rects, fallback_bypass);
-        fallback_bypass += MERMAID_LANE_GAP;
+        let (route, used_fallback): (MermaidRoutedEdge, bool) =
+            mermaid_route_orthogonal_edge(req, &rects, fallback_bypass);
+        if used_fallback {
+            fallback_bypass += MERMAID_LANE_GAP;
+        }
         routes.push(route);
     }
     let mut out: StructuredGraphLayout = StructuredGraphLayout::default();
@@ -505,17 +552,17 @@ fn layout_structured_graph(
 /// # Arguments
 ///
 /// - `&mut DisplayList` - Active local draw command buffer.
+/// - `usize` - Edge index tagging registered shaft segments for own-edge label anchoring.
 /// - `&[Point]` - Ordered polyline vertices.
-/// - `f32` - Start pullback distance in logical pixels.
-/// - `f32` - End pullback distance in logical pixels.
+/// - `(f32, f32)` - Start and end pullback distances in logical pixels.
 /// - `Color` - Stroke color.
 /// - `bool` - When `true`, draws dashed stroke segments.
 /// - `&mut MermaidOccupiedRects` - Obstacle registry recording drawn shaft segments.
 fn draw_trimmed_structured_shaft(
     display_list: &mut DisplayList,
+    edge_idx: usize,
     pts: &[Point],
-    start_trim: f32,
-    end_trim: f32,
+    trims: (f32, f32),
     color: Color,
     dashed: bool,
     occupied: &mut MermaidOccupiedRects,
@@ -523,9 +570,10 @@ fn draw_trimmed_structured_shaft(
     if pts.len() < 2 {
         return;
     }
+    let (start_trim, end_trim): (f32, f32) = trims;
     let mut trimmed: Vec<Point> = pts.to_vec();
-    structured_trim_polyline_end(&mut trimmed, start_trim, true);
-    structured_trim_polyline_end(&mut trimmed, end_trim, false);
+    mermaid_trim_polyline_end(&mut trimmed, start_trim, true);
+    mermaid_trim_polyline_end(&mut trimmed, end_trim, false);
     for seg_idx in 0..trimmed.len().saturating_sub(1) {
         let a_pt: Point = trimmed[seg_idx];
         let b_pt: Point = trimmed[seg_idx + 1];
@@ -542,7 +590,7 @@ fn draw_trimmed_structured_shaft(
                 width: 1.6,
             });
         }
-        occupied.register_segment(a_pt, b_pt);
+        occupied.register_segment(edge_idx, a_pt, b_pt);
     }
 }
 
@@ -754,14 +802,16 @@ pub(crate) fn build_class_commands(
         base_sizes.push((box_w, box_h));
         member_wrapped.push((fields, methods));
     }
-    let mut rel_tuples: Vec<(usize, usize, String)> = Vec::with_capacity(cls.get_relations().len());
+    let mut rel_tuples: Vec<(usize, usize, String, bool)> =
+        Vec::with_capacity(cls.get_relations().len());
     let mut valid_rel_indices: Vec<usize> = Vec::with_capacity(cls.get_relations().len());
     for (r_idx, rel) in cls.get_relations().iter().enumerate() {
         if let (Some(&u_idx), Some(&v_idx)) = (
             name_map.get(rel.get_from().as_str()),
             name_map.get(rel.get_to().as_str()),
         ) {
-            rel_tuples.push((u_idx, v_idx, rel.get_label().clone()));
+            let is_peer: bool = rel.get_rel_kind() == MermaidClassRelKind::Link;
+            rel_tuples.push((u_idx, v_idx, rel.get_label().clone(), is_peer));
             valid_rel_indices.push(r_idx);
         }
     }
@@ -807,9 +857,9 @@ pub(crate) fn build_class_commands(
         };
         draw_trimmed_structured_shaft(
             &mut local_dl,
+            p_idx,
             pts,
-            start_trim,
-            end_trim,
+            (start_trim, end_trim),
             eva.get_function(),
             dashed,
             &mut occupied,
@@ -999,6 +1049,7 @@ pub(crate) fn build_class_commands(
         }
         let route: &MermaidRoutedEdge = &layout.get_edge_routes()[p_idx];
         let pill: Rect = occupied.place_label_along_path(
+            p_idx,
             plan.get_label_w().max(32.0),
             plan.get_label_h().max(20.0),
             route.get_points(),
@@ -1082,7 +1133,8 @@ pub(crate) fn build_er_commands(
         base_sizes.push(((max_w + 30.0).max(146.0).ceil(), (32.0 + body_h).ceil()));
         attr_wrapped.push(rows);
     }
-    let mut rel_tuples: Vec<(usize, usize, String)> = Vec::with_capacity(er.get_relations().len());
+    let mut rel_tuples: Vec<(usize, usize, String, bool)> =
+        Vec::with_capacity(er.get_relations().len());
     let mut valid_rel_indices: Vec<usize> = Vec::with_capacity(er.get_relations().len());
     for (r_idx, rel) in er.get_relations().iter().enumerate() {
         if let (Some(&u_idx), Some(&v_idx)) = (
@@ -1094,7 +1146,8 @@ pub(crate) fn build_er_commands(
             } else {
                 rel.get_label().clone()
             };
-            rel_tuples.push((u_idx, v_idx, caption));
+            let is_peer: bool = rel.get_left_card() == rel.get_right_card();
+            rel_tuples.push((u_idx, v_idx, caption, is_peer));
             valid_rel_indices.push(r_idx);
         }
     }
@@ -1113,9 +1166,9 @@ pub(crate) fn build_er_commands(
         }
         draw_trimmed_structured_shaft(
             &mut local_dl,
+            p_idx,
             pts,
-            STRUCT_ER_MARKER_DEPTH,
-            STRUCT_ER_MARKER_DEPTH,
+            (STRUCT_ER_MARKER_DEPTH, STRUCT_ER_MARKER_DEPTH),
             eva.get_operator(),
             rel.get_dashed(),
             &mut occupied,
@@ -1208,6 +1261,7 @@ pub(crate) fn build_er_commands(
         }
         let route: &MermaidRoutedEdge = &layout.get_edge_routes()[p_idx];
         let pill: Rect = occupied.place_label_along_path(
+            p_idx,
             plan.get_label_w().max(32.0),
             plan.get_label_h().max(20.0),
             route.get_points(),

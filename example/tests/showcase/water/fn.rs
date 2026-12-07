@@ -40,7 +40,7 @@ fn water_route_is_lazy_at_boot_and_mounts_cleanly_across_viewports() {
     let _: FrameStats = app.step_frame().unwrap();
     assert!(!state.has_water_scene_initialized());
     assert!(state.get_water_host().is_paused());
-    assert_eq!(SHOWCASE_ROUTES.len(), 27);
+    assert_eq!(SHOWCASE_ROUTES.len(), 26);
     assert_eq!(ShowcaseState::breadcrumb_for_route(ROUTE_WATER), "Water");
     let _: bool = state.get_route().set_if_changed(ROUTE_WATER.to_string());
     let _: FrameStats = step_water_frames(&mut app, 6);

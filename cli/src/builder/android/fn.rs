@@ -273,7 +273,7 @@ pub fn resolve_android_ndk_linker(
 ) -> io::Result<PathBuf> {
     let prefix: &str = abi.clang_prefix();
     let exact_base: String = format!("{prefix}{api_level}{CLANG_SUFFIX}");
-    if let Some(found) = find_host_executable(ndk_llvm_bin, &exact_base) {
+    if let Some(found) = find_executable_in_dir(ndk_llvm_bin, &exact_base) {
         return Ok(found);
     }
     let mut candidates: Vec<(Vec<u64>, String, PathBuf)> = Vec::new();
@@ -313,7 +313,7 @@ pub fn resolve_android_ndk_linker(
     );
     if let Some((_, best_name, best_path)) = candidates.pop() {
         let stripped: &str = strip_windows_script_ext(&best_name);
-        if let Some(preferred) = find_host_executable(ndk_llvm_bin, stripped) {
+        if let Some(preferred) = find_executable_in_dir(ndk_llvm_bin, stripped) {
             return Ok(preferred);
         }
         return Ok(best_path);
@@ -385,9 +385,9 @@ pub fn detect_android_toolchain(
     let apksigner_bin: PathBuf = require_host_executable(&bt_dir, TOOL_APKSIGNER)?;
     let adb_dir: PathBuf = sdk_root.join(ANDROID_PLATFORM_TOOLS_DIR);
     let adb_bin: PathBuf =
-        find_host_executable(&adb_dir, TOOL_ADB).unwrap_or_else(|| adb_dir.join(TOOL_ADB));
+        find_executable_in_dir(&adb_dir, TOOL_ADB).unwrap_or_else(|| adb_dir.join(TOOL_ADB));
     let emu_dir: PathBuf = sdk_root.join(ANDROID_EMULATOR_DIR);
-    let emulator_bin: PathBuf = find_host_executable(&emu_dir, TOOL_EMULATOR)
+    let emulator_bin: PathBuf = find_executable_in_dir(&emu_dir, TOOL_EMULATOR)
         .unwrap_or_else(|| emu_dir.join(TOOL_EMULATOR));
     Ok(AndroidToolchain {
         sdk_root,
@@ -1050,7 +1050,7 @@ fn compile_android_rust_abi(
 ) -> io::Result<Vec<u8>> {
     let linker: PathBuf =
         resolve_android_ndk_linker(toolchain.get_ndk_llvm_bin(), abi, toolchain.get_api_level())?;
-    let llvm_ar: PathBuf = find_host_executable(toolchain.get_ndk_llvm_bin(), TOOL_LLVM_AR)
+    let llvm_ar: PathBuf = find_executable_in_dir(toolchain.get_ndk_llvm_bin(), TOOL_LLVM_AR)
         .unwrap_or_else(|| toolchain.get_ndk_llvm_bin().join(TOOL_LLVM_AR));
     let cc_key: String = format!("CC_{}", abi.cargo_env_triple());
     let ar_key: String = format!("AR_{}", abi.cargo_env_triple());
@@ -1620,43 +1620,6 @@ pub(crate) fn run_checked_command(
     Ok(output)
 }
 
-/// Locates an executable in `dir`, probing `.exe`/`.cmd`/`.bat` suffixes on Windows.
-///
-/// # Arguments
-///
-/// - `&Path` - Directory containing the tool binary.
-/// - `&str` - Base executable stem.
-///
-/// # Returns
-///
-/// - `Option<PathBuf>` - Matching executable path when present on disk.
-fn find_host_executable(dir: &Path, tool_name: &str) -> Option<PathBuf> {
-    if cfg!(windows) {
-        for suffix in [MOBILE_WIN_EXE_EXT, MOBILE_WIN_CMD_EXT, MOBILE_WIN_BAT_EXT] {
-            let with_ext: PathBuf = dir.join(format!("{tool_name}{suffix}"));
-            if with_ext.is_file() {
-                return Some(with_ext);
-            }
-        }
-        let direct: PathBuf = dir.join(tool_name);
-        if direct.is_file() {
-            return Some(direct);
-        }
-        return None;
-    }
-    let direct: PathBuf = dir.join(tool_name);
-    if direct.is_file() {
-        return Some(direct);
-    }
-    for suffix in [MOBILE_WIN_EXE_EXT, MOBILE_WIN_CMD_EXT, MOBILE_WIN_BAT_EXT] {
-        let with_ext: PathBuf = dir.join(format!("{tool_name}{suffix}"));
-        if with_ext.is_file() {
-            return Some(with_ext);
-        }
-    }
-    None
-}
-
 /// Requires an executable to exist in `dir`, returning a `NotFound` error otherwise.
 ///
 /// # Arguments
@@ -1668,7 +1631,7 @@ fn find_host_executable(dir: &Path, tool_name: &str) -> Option<PathBuf> {
 ///
 /// - `io::Result<PathBuf>` - Existing executable path.
 fn require_host_executable(dir: &Path, tool_name: &str) -> io::Result<PathBuf> {
-    find_host_executable(dir, tool_name).ok_or_else(|| {
+    find_executable_in_dir(dir, tool_name).ok_or_else(|| {
         Error::new(
             ErrorKind::NotFound,
             format!(

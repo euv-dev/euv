@@ -5,15 +5,7 @@ use std::{
     thread::sleep,
     time::{Duration, Instant},
 };
-#[cfg(target_os = "macos")]
-use std::{
-    ffi::c_void,
-    ptr::{null, null_mut},
-    sync::atomic::{AtomicBool, Ordering},
-};
 
-#[cfg(target_os = "macos")]
-use euv::{MIN_REFRESH_RATE_HZ, PlatformKind};
 #[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
 use euv_automation::{AiAppHooks, AiSchemaProtocol};
@@ -22,8 +14,6 @@ use euv_automation::{AiAppHooks, AiSchemaProtocol};
 use euv_example::{FLAG_AI_QUERY, FLAG_AI_SCHEMA, FLAG_AI_URI, dispatch_automation_uri};
 #[cfg(not(target_arch = "wasm32"))]
 use euv_example::{FLAG_CAPTURE_DIR, capture_showcase_screenshots};
-#[cfg(target_os = "macos")]
-use euv_example::{MACOS_CF_STRING_ENCODING_UTF8, MACOS_EVENT_TRACKING_RUN_LOOP_MODE};
 use {
     euv::{
         AdaptiveFrameMetrics, AdaptiveRouterSnapshot, App, FrameStats, PlatformError, Rect,
@@ -40,223 +30,7 @@ use {
 /// Minimum non-zero frame delta in seconds preventing division-by-zero without capping uncapped hardware FPS.
 const MAIN_MIN_FRAME_DT_SECS: f32 = 1.0e-6;
 
-/// CoreFoundation `CFRunLoopTimerContext` ABI layout for macOS modal live-resize repaints.
-#[cfg(target_os = "macos")]
-#[repr(C)]
-struct MainCfRunLoopTimerContext {
-    /// Structure version (`0`).
-    version: isize,
-    /// Opaque user payload pointer.
-    info: *mut c_void,
-    /// Optional retain callback.
-    retain: *const c_void,
-    /// Optional release callback.
-    release: *const c_void,
-    /// Optional description callback.
-    copy_description: *const c_void,
-}
-
-/// Stack-pinned context shared with the macOS `NSEventTrackingRunLoopMode` live-resize timer callback.
-#[cfg(target_os = "macos")]
-struct MainMacosLiveResizeState {
-    /// Live pointer to the active showcase `App` on the main AppKit thread.
-    app_ptr: *mut App,
-    /// Re-entrancy guard preventing recursive `step_frame` execution.
-    in_step: AtomicBool,
-}
-
-#[cfg(target_os = "macos")]
-#[link(name = "CoreFoundation", kind = "framework")]
-unsafe extern "C" {
-    /// Returns the monotonic CoreFoundation absolute time in seconds.
-    ///
-    /// # Returns
-    ///
-    /// - `f64` - Seconds since the CoreFoundation reference epoch.
-    fn CFAbsoluteTimeGetCurrent() -> f64;
-    /// Returns the current thread's `CFRunLoopRef`.
-    ///
-    /// # Returns
-    ///
-    /// - `*mut c_void` - Current `CFRunLoopRef`.
-    fn CFRunLoopGetCurrent() -> *mut c_void;
-    /// Creates a `CFStringRef` from UTF-8 bytes without heap copying when external representation is false.
-    ///
-    /// # Arguments
-    ///
-    /// - `*const c_void` - Allocator (`null`).
-    /// - `*const u8` - UTF-8 byte pointer.
-    /// - `isize` - Byte count.
-    /// - `u32` - String encoding (`MACOS_CF_STRING_ENCODING_UTF8`).
-    /// - `u8` - External representation flag (`0`).
-    ///
-    /// # Returns
-    ///
-    /// - `*const c_void` - Retained `CFStringRef`.
-    fn CFStringCreateWithBytes(
-        alloc: *const c_void,
-        bytes: *const u8,
-        num_bytes: isize,
-        encoding: u32,
-        is_external_representation: u8,
-    ) -> *const c_void;
-    /// Creates a `CFRunLoopTimerRef` firing at the display refresh interval during live resize tracking.
-    ///
-    /// # Arguments
-    ///
-    /// - `*const c_void` - Allocator (`null`).
-    /// - `f64` - First fire timestamp in CF absolute time.
-    /// - `f64` - Repeat interval in seconds.
-    /// - `u64` - Reserved flags (`0`).
-    /// - `isize` - Priority order (`0`).
-    /// - `unsafe extern "C" fn(*mut c_void, *mut c_void)` - Timer callback.
-    /// - `*mut MainCfRunLoopTimerContext` - Context struct carrying user info pointer.
-    ///
-    /// # Returns
-    ///
-    /// - `*mut c_void` - Retained `CFRunLoopTimerRef`.
-    fn CFRunLoopTimerCreate(
-        allocator: *const c_void,
-        fire_date: f64,
-        interval: f64,
-        flags: u64,
-        order: isize,
-        callout: unsafe extern "C" fn(*mut c_void, *mut c_void),
-        context: *mut MainCfRunLoopTimerContext,
-    ) -> *mut c_void;
-    /// Adds `timer` to `rl` in the specified run-loop `mode`.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Target `CFRunLoopRef`.
-    /// - `*mut c_void` - `CFRunLoopTimerRef`.
-    /// - `*const c_void` - Run-loop mode `CFStringRef`.
-    fn CFRunLoopAddTimer(rl: *mut c_void, timer: *mut c_void, mode: *const c_void);
-    /// Invalidates a `CFRunLoopTimerRef`, removing it from all run-loop modes.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - `CFRunLoopTimerRef` to invalidate.
-    fn CFRunLoopTimerInvalidate(timer: *mut c_void);
-    /// Releases a CoreFoundation object reference.
-    ///
-    /// # Arguments
-    ///
-    /// - `*const c_void` - CoreFoundation object pointer.
-    fn CFRelease(cf: *const c_void);
-}
-
-/// CoreFoundation timer callback attached strictly to `NSEventTrackingRunLoopMode` so macOS window border drags repaint smoothly at native Hz while firing zero times during idle sleep.
-///
-/// # Arguments
-///
-/// - `*mut c_void` - Unused `CFRunLoopTimerRef`.
-/// - `*mut c_void` - Pointer to `MainMacosLiveResizeState`.
-#[cfg(target_os = "macos")]
-unsafe extern "C" fn macos_live_resize_callout(_timer: *mut c_void, info: *mut c_void) {
-    if info.is_null() {
-        return;
-    }
-    // SAFETY: `info` points to the stack-pinned `MainMacosLiveResizeState` for the exact lifetime of the interactive loop.
-    let resize_state: &MainMacosLiveResizeState =
-        unsafe { &*info.cast::<MainMacosLiveResizeState>() };
-    if resize_state
-        .in_step
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        return;
-    }
-    if !resize_state.app_ptr.is_null() {
-        // SAFETY: `app_ptr` points to the live `App` on the main thread and `in_step` prevents re-entrancy.
-        let app: &mut App = unsafe { &mut *resize_state.app_ptr };
-        if app.should_pump_frames() {
-            let _: Result<FrameStats, PlatformError> = app.step_frame();
-        }
-    }
-    resize_state.in_step.store(false, Ordering::Release);
-}
-
-/// Installs a `CFRunLoopTimer` strictly on `NSEventTrackingRunLoopMode` for zero-idle-overhead macOS live window resizing.
-///
-/// # Arguments
-///
-/// - `f32` - Active display refresh rate in Hertz.
-/// - `*mut MainMacosLiveResizeState` - Pinned live-resize callback state pointer.
-///
-/// # Returns
-///
-/// - `*mut c_void` - Retained `CFRunLoopTimerRef` to release via `macos_remove_tracking_resize_timer`, or null.
-#[cfg(target_os = "macos")]
-fn macos_install_tracking_resize_timer(
-    refresh_hz: f32,
-    state_ptr: *mut MainMacosLiveResizeState,
-) -> *mut c_void {
-    let safe_hz: f32 = if refresh_hz.is_finite() {
-        refresh_hz.max(MIN_REFRESH_RATE_HZ)
-    } else {
-        MIN_REFRESH_RATE_HZ
-    };
-    let interval: f64 = 1.0 / f64::from(safe_hz);
-    let mut ctx: MainCfRunLoopTimerContext = MainCfRunLoopTimerContext {
-        version: 0,
-        info: state_ptr.cast::<c_void>(),
-        retain: null(),
-        release: null(),
-        copy_description: null(),
-    };
-    let mode_bytes: &[u8] = MACOS_EVENT_TRACKING_RUN_LOOP_MODE.as_bytes();
-    // SAFETY: CoreFoundation run-loop timer APIs called on the main AppKit thread.
-    unsafe {
-        let fire_date: f64 = CFAbsoluteTimeGetCurrent() + interval;
-        let timer: *mut c_void = CFRunLoopTimerCreate(
-            null(),
-            fire_date,
-            interval,
-            0,
-            0,
-            macos_live_resize_callout,
-            &mut ctx,
-        );
-        if timer.is_null() {
-            return null_mut();
-        }
-        let rl: *mut c_void = CFRunLoopGetCurrent();
-        let mode_cf: *const c_void = CFStringCreateWithBytes(
-            null(),
-            mode_bytes.as_ptr(),
-            mode_bytes.len() as isize,
-            MACOS_CF_STRING_ENCODING_UTF8,
-            0,
-        );
-        if !rl.is_null() && !mode_cf.is_null() {
-            CFRunLoopAddTimer(rl, timer, mode_cf);
-        }
-        if !mode_cf.is_null() {
-            CFRelease(mode_cf);
-        }
-        timer
-    }
-}
-
-/// Invalidates and releases a macOS live-resize `CFRunLoopTimerRef` returned by `macos_install_tracking_resize_timer`.
-///
-/// # Arguments
-///
-/// - `*mut c_void` - Retained `CFRunLoopTimerRef` (no-op when null).
-#[cfg(target_os = "macos")]
-fn macos_remove_tracking_resize_timer(timer: *mut c_void) {
-    if timer.is_null() {
-        return;
-    }
-    // SAFETY: Valid `CFRunLoopTimerRef` owned by `run_interactive_showcase`.
-    unsafe {
-        CFRunLoopTimerInvalidate(timer);
-        CFRelease(timer.cast_const());
-    }
-}
-
-/// Runs the interactive native showcase event loop with macOS live-resize support, zero-wakeup event-driven idle sleep, and zero-allocation steady-state telemetry synchronization.
+/// Runs the interactive native showcase event loop with framework-native synchronous live resize, zero-wakeup event-driven idle sleep, and zero-allocation steady-state telemetry synchronization.
 ///
 /// # Arguments
 ///
@@ -276,17 +50,6 @@ fn run_interactive_showcase(app: &mut App, state: &ShowcaseState) -> FrameStats 
         .unwrap_or_else(|| DEV_AI_INSPECTOR_ADDR.to_string());
     let mut dev_bridge: DevAutomationBridge =
         DevAutomationBridge::start(&bind_addr).with_hooks_builder(|| state.build_ai_hooks());
-    #[cfg(target_os = "macos")]
-    let mut live_resize_state: MainMacosLiveResizeState = MainMacosLiveResizeState {
-        app_ptr: app as *mut App,
-        in_step: AtomicBool::new(false),
-    };
-    #[cfg(target_os = "macos")]
-    let live_resize_timer: *mut c_void = if app.platform_kind() == PlatformKind::MacOs {
-        macos_install_tracking_resize_timer(app.display_refresh_rate_hz(), &mut live_resize_state)
-    } else {
-        null_mut()
-    };
     let mut last_stats: FrameStats = FrameStats::default();
     let mut last_sync_key: Option<ShowcaseAdaptiveSyncKey> = None;
     let mut active_game_bounds: Vec<Rect> = Vec::new();
@@ -362,11 +125,7 @@ fn run_interactive_showcase(app: &mut App, state: &ShowcaseState) -> FrameStats 
             .as_secs_f32()
             .clamp(MAIN_MIN_FRAME_DT_SECS, 0.05);
         prev_tick = frame_start;
-        #[cfg(target_os = "macos")]
-        live_resize_state.in_step.store(true, Ordering::Release);
         let step_result: Result<FrameStats, PlatformError> = app.step_game_frame(dt);
-        #[cfg(target_os = "macos")]
-        live_resize_state.in_step.store(false, Ordering::Release);
         match step_result {
             Ok(stats) => {
                 rendered_initial_frame = true;
@@ -396,8 +155,6 @@ fn run_interactive_showcase(app: &mut App, state: &ShowcaseState) -> FrameStats 
             next_deadline = frame_start;
         }
     }
-    #[cfg(target_os = "macos")]
-    macos_remove_tracking_resize_timer(live_resize_timer);
     last_stats
 }
 

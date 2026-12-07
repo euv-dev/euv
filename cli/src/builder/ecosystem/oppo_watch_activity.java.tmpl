@@ -112,7 +112,7 @@ public final class EuvOppoWatchActivity extends Activity
         choreographerArmed = false;
         if (!framePumpActive || ambientMode) return;
         float dt = lastFrameNanos > 0L
-                ? Math.min(0.05f, Math.max(0.002f, (frameTimeNanos - lastFrameNanos) / 1_000_000_000.0f))
+                ? Math.min(0.05f, Math.max(1.0e-6f, (frameTimeNanos - lastFrameNanos) / 1_000_000_000.0f))
                 : (1.0f / 60.0f);
         lastFrameNanos = frameTimeNanos;
         int rendered = 0;

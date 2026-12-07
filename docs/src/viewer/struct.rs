@@ -63,6 +63,14 @@ pub struct DocsViewerState {
     pub(crate) pending_post_layout_sync: Rc<Cell<bool>>,
     /// Cached recursive filesystem catalog tree computed once from `site`.
     pub(crate) catalog_tree: Rc<Vec<DocCatalogNode>>,
+    /// Precomputed O(1) lookup index mapping canonical route strings to indices into `site.pages`.
+    pub(crate) route_index: Rc<HashMap<String, usize>>,
+    /// Cached canonical depth-first ordered readable routes computed once from `catalog_tree`.
+    pub(crate) ordered_routes_cache: Rc<Vec<String>>,
+    /// Shared registry of outlet page `NodeKind::ScrollView` handles hooked to pulse `scroll_tick`.
+    pub(crate) hooked_page_scrolls: Rc<RefCell<Vec<NodeId>>>,
+    /// Last `(route, scroll_y, slug)` persisted to browser `sessionStorage` to throttle redundant writes.
+    pub(crate) last_persisted_scroll: Rc<RefCell<(String, f32, String)>>,
     /// Loaded `/api/page-artifacts` catalog records rendered on `home: true` pages.
     #[get(type(copy))]
     pub(crate) catalog_items: Signal<Vec<DocsCatalogArtifact>>,

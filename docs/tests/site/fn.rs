@@ -160,13 +160,15 @@ fn docs_showcase_viewer_supports_reactive_routes_search_toc_pager_and_theme() {
     reset_reactive_runtime();
     let home_md: &str = "---\nhome: true\ntitle: DevHub Docs\ntagline: Native Rust cross-platform documentation\nhero_text: DevHub\nactions:\n  - text: Get Started\n    link: /guide/start\n    primary: true\nstats:\n  - value: 13\n    label: Platform Targets\nfeatures:\n  - title: Zero WebView\n    details: Direct vector rendering.\n---\n\n# DevHub Docs\n\nWelcome to the native showcase documentation.\n";
     let start_md: &str = "---\ntitle: Getting Started\norder: 1\nupdated: 2026-11-28\n---\n\n# Getting Started\n\n## Install\n\nInstall `euv-docs`.\n\n## Run\n\nRun the live viewer.\n";
-    let api_md: &str = "---\ntitle: Signals API\norder: 2\n---\n\n# Signals API\n\n## Reactive Core\n\nFine-grained signals.\n";
+    let advanced_md: &str = "---\ntitle: Advanced Guide\norder: 2\n---\n\n# Advanced Guide\n\n## Tuning\n\nTune performance.\n";
+    let api_md: &str = "---\ntitle: Signals API\norder: 1\n---\n\n# Signals API\n\n## Reactive Core\n\nFine-grained signals.\n";
     let mut site: DocSite = DocSite::new(
         "euv".to_string(),
         "Native UI Docs".to_string(),
         vec![
             parse_markdown_page("/", "Home", home_md),
             parse_markdown_page("/guide/start", "Guide", start_md),
+            parse_markdown_page("/guide/advanced", "Guide", advanced_md),
             parse_markdown_page("/api/signals", "API", api_md),
         ],
     );
@@ -183,27 +185,39 @@ fn docs_showcase_viewer_supports_reactive_routes_search_toc_pager_and_theme() {
     let state: DocsViewerState = DocsViewerState::new(site, active_route, search_query, tokens);
     let (all_count, all_groups): (usize, Vec<EuvDocSectionGroup>) =
         state.filtered_section_groups("");
-    assert_eq!(all_count, 3);
+    assert_eq!(all_count, 4);
     assert_eq!(all_groups.len(), 3);
     let (hit_count, _): (usize, Vec<EuvDocSectionGroup>) = state.filtered_section_groups("Signals");
     assert_eq!(hit_count, 1);
     let (miss_count, _): (usize, Vec<EuvDocSectionGroup>) =
         state.filtered_section_groups("zz_nonexistent_token_zz");
     assert_eq!(miss_count, 0);
+    let (prev_home, next_home): (Option<EuvDocPagerLink>, Option<EuvDocPagerLink>) =
+        state.pager_links_for_route("/");
+    assert!(prev_home.is_none());
+    assert!(next_home.is_none());
     let (prev_opt, next_opt): (Option<EuvDocPagerLink>, Option<EuvDocPagerLink>) =
         state.pager_links_for_route("/guide/start");
-    assert_eq!(
-        prev_opt
-            .as_ref()
-            .map(|palette_val: &EuvDocPagerLink| palette_val.get_route().as_str()),
-        Some("/")
-    );
+    assert!(prev_opt.is_none());
     assert_eq!(
         next_opt
             .as_ref()
             .map(|pixel_slice: &EuvDocPagerLink| pixel_slice.get_route().as_str()),
-        Some("/api/signals")
+        Some("/guide/advanced")
     );
+    let (prev_adv, next_adv): (Option<EuvDocPagerLink>, Option<EuvDocPagerLink>) =
+        state.pager_links_for_route("/guide/advanced");
+    assert_eq!(
+        prev_adv
+            .as_ref()
+            .map(|palette_val: &EuvDocPagerLink| palette_val.get_route().as_str()),
+        Some("/guide/start")
+    );
+    assert!(next_adv.is_none());
+    let (prev_api, next_api): (Option<EuvDocPagerLink>, Option<EuvDocPagerLink>) =
+        state.pager_links_for_route("/api/signals");
+    assert!(prev_api.is_none());
+    assert!(next_api.is_none());
     assert!(!state.bottom_nav_items().is_empty());
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1280, 820).set_render(RenderConfig::software());

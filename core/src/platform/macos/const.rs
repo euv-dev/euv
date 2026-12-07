@@ -420,3 +420,64 @@ pub(crate) const MACOS_WEBVIEW_POS_EPSILON: f32 = 0.25;
 
 /// Opacity tolerance for deduplicating redundant macOS `WKWebView` `setAlphaValue:` calls.
 pub(crate) const MACOS_WEBVIEW_ALPHA_EPSILON: f32 = 0.005;
+
+/// Objective-C class name for `NSObject`.
+pub(crate) const OBJC_CLS_NS_OBJECT: &str = "NSObject\0";
+
+/// Objective-C class name for `NSEvent`.
+pub(crate) const OBJC_CLS_NS_EVENT: &str = "NSEvent\0";
+
+/// Dynamic Objective-C `NSWindowDelegate` subclass name registered for synchronous macOS live resize.
+pub(crate) const OBJC_CLS_EUV_WINDOW_DELEGATE: &str = "EuvWindowDelegate\0";
+
+/// Objective-C selector for `init`.
+pub(crate) const OBJC_SEL_INIT: &str = "init\0";
+
+/// Objective-C selector for `retain`.
+pub(crate) const OBJC_SEL_RETAIN: &str = "retain\0";
+
+/// Objective-C selector for `setDelegate:` on `NSWindow`.
+pub(crate) const OBJC_SEL_SET_DELEGATE: &str = "setDelegate:\0";
+
+/// Objective-C selector for `object` on `NSNotification`.
+pub(crate) const OBJC_SEL_OBJECT: &str = "object\0";
+
+/// Objective-C selector for `setPresentsWithTransaction:` on `CAMetalLayer`.
+pub(crate) const OBJC_SEL_SET_PRESENTS_WITH_TRANSACTION: &str = "setPresentsWithTransaction:\0";
+
+/// Objective-C selector for `setLayerContentsPlacement:` on `NSView`.
+pub(crate) const OBJC_SEL_SET_LAYER_CONTENTS_PLACEMENT: &str = "setLayerContentsPlacement:\0";
+
+/// Objective-C selector for `setLayerContentsRedrawPolicy:` on `NSView`.
+pub(crate) const OBJC_SEL_SET_LAYER_CONTENTS_REDRAW_POLICY: &str =
+    "setLayerContentsRedrawPolicy:\0";
+
+/// Objective-C selector for `windowWillStartLiveResize:` on `NSWindowDelegate`.
+pub(crate) const OBJC_SEL_WINDOW_WILL_START_LIVE_RESIZE: &str = "windowWillStartLiveResize:\0";
+
+/// Objective-C selector for `windowDidResize:` on `NSWindowDelegate`.
+pub(crate) const OBJC_SEL_WINDOW_DID_RESIZE: &str = "windowDidResize:\0";
+
+/// Objective-C selector for `windowDidEndLiveResize:` on `NSWindowDelegate`.
+pub(crate) const OBJC_SEL_WINDOW_DID_END_LIVE_RESIZE: &str = "windowDidEndLiveResize:\0";
+
+/// Objective-C selector for `windowDidChangeBackingProperties:` on `NSWindowDelegate`.
+pub(crate) const OBJC_SEL_WINDOW_DID_CHANGE_BACKING: &str = "windowDidChangeBackingProperties:\0";
+
+/// Objective-C selector for creating synthetic application-defined wake events on `NSEvent`.
+pub(crate) const OBJC_SEL_OTHER_EVENT: &str = "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:\0";
+
+/// Objective-C selector for `postEvent:atStart:` on `NSApplication`.
+pub(crate) const OBJC_SEL_POST_EVENT_AT_START: &str = "postEvent:atStart:\0";
+
+/// Objective-C method type encoding for `void (id, SEL, NSNotification *)`.
+pub(crate) const OBJC_ENC_VOID_ID_SEL_ID: &str = "v@:@\0";
+
+/// `NSViewLayerContentsPlacementTopLeft` preventing AppKit from stretching layer contents during live resize.
+pub(crate) const NS_VIEW_LAYER_CONTENTS_PLACEMENT_TOP_LEFT: isize = 11;
+
+/// `NSViewLayerContentsRedrawDuringViewResize` requesting synchronous layer redraws while resizing.
+pub(crate) const NS_VIEW_LAYER_CONTENTS_REDRAW_DURING_VIEW_RESIZE: isize = 2;
+
+/// `NSEventTypeApplicationDefined` synthetic event type waking idle `nextEventMatchingMask:` immediately.
+pub(crate) const NS_EVENT_APPLICATION_DEFINED: usize = 15;

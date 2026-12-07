@@ -657,3 +657,16 @@ fn terminal_opts_out_of_gpu_routing_and_reports_non_hz_tui_and_cli_backpressure_
     assert!(plat_tel.get_backpressure_events() >= 1);
     assert_eq!(plat.stdout_text(), "hello world!");
 }
+
+#[test]
+fn terminal_wait_for_events_timeout_advances_wait_counter_and_polls_pending() {
+    let mut tui: TerminalPlatform = TerminalPlatform::with_mode(TerminalHostMode::InteractiveTui);
+    let before: u64 = tui.get_wait_calls();
+    let evs_empty: Vec<WindowEvent> = tui.wait_for_events_timeout(1);
+    assert!(evs_empty.is_empty());
+    assert_eq!(tui.get_wait_calls(), before + 1);
+    let _: usize = tui.push_raw_input(b"x");
+    let evs_pending: Vec<WindowEvent> = tui.wait_for_events_timeout(1);
+    assert!(!evs_pending.is_empty());
+    assert_eq!(tui.get_wait_calls(), before + 2);
+}

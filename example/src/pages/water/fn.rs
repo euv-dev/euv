@@ -204,6 +204,17 @@ fn mount_water_viewport_card(
             TextColor(live.get_palette().get_muted_foreground())
         }
     };
+    let telemetry_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(20.0))
+            Overflow::Hidden
+            FontSize(12.0)
+            FontFamily::Monospace
+            TextColor(live.get_palette().get_muted_foreground())
+        }
+    };
     let telemetry_text = move || -> String {
         let live_stats: GyroLiquidStats = stats_sig.get();
         let sensor_label: &str = if live_stats.get_sensor_active() {
@@ -241,7 +252,7 @@ fn mount_water_viewport_card(
                     { WATER_CONTROLS_HINT }
                 }
                 text {
-                    bind_style: hint_style
+                    bind_style: telemetry_style
                     { telemetry_text }
                 }
             }

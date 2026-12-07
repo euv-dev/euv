@@ -15,15 +15,3 @@ pub(crate) const EUV_BRAND_LOGO_SCALED_CACHE_MAX: usize = 8;
 
 /// Maximum physical dimension in pixels for dynamically supersampled brand logo `ImageBuffer` synthesis.
 pub(crate) const EUV_BRAND_LOGO_MAX_RASTER_DIM: u32 = 2048;
-
-/// Double-precision mathematical constant Pi (`IEEE 754` exact bits) used by the Lanczos-3 resampling kernel.
-pub(crate) const BRAND_LANCZOS_PI: f64 = f64::from_bits(0x4009_21FB_5444_2D18);
-
-/// Lanczos-3 kernel lobe radius (`a = 3`).
-pub(crate) const BRAND_LANCZOS_RADIUS: f64 = 3.0;
-
-/// Zero-distance epsilon avoiding `0/0` division in Lanczos-3 `sinc`.
-pub(crate) const BRAND_LANCZOS_EPSILON: f64 = 1e-9;
-
-/// Minimum normalized output alpha threshold below which resampled pixels snap cleanly to transparent.
-pub(crate) const BRAND_LANCZOS_ALPHA_CUTOFF: f64 = 1e-5;

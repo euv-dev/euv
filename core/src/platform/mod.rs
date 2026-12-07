@@ -37,4 +37,19 @@ pub use {
     viewport::*, wearable::*,
 };
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(crate) use backend::pack_bgra_subrect;
+#[cfg(any(target_os = "android", target_os = "linux", target_arch = "wasm32"))]
+pub(crate) use backend::{
+    GLSL_ES3_SCENE_3D_MESH_FRAG, GLSL_ES3_SCENE_3D_MESH_VERT, GLSL_ES3_SCENE_3D_SKY_FRAG,
+    GLSL_ES3_SCENE_BOAT_FRAG, GLSL_ES3_SCENE_BOAT_VERT, GLSL_ES3_SCENE_FULLSCREEN_VERT,
+    GLSL_ES3_SCENE_OCEAN_FRAG,
+};
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use linux::{
+    linux_drain_wayland_xdg_events, linux_wayland_destroy_xdg_proxies, linux_wayland_set_title,
+    linux_xdg_surface_configure, linux_xdg_toplevel_close, linux_xdg_toplevel_configure,
+    linux_xdg_wm_base_ping,
+};
+
 use super::*;

@@ -57,7 +57,7 @@ pub(crate) const fn srgb_channel_to_linear(channel: u8) -> f32 {
 ///
 /// - `f32` - Relative luminance in `[0.0, 1.0]`.
 #[must_use]
-pub const fn relative_luminance_rgb(red_val: u8, green_val: u8, blue_val: u8) -> f32 {
+pub(crate) const fn relative_luminance_rgb(red_val: u8, green_val: u8, blue_val: u8) -> f32 {
     0.2126 * srgb_channel_to_linear(red_val)
         + 0.7152 * srgb_channel_to_linear(green_val)
         + 0.0722 * srgb_channel_to_linear(blue_val)
@@ -103,7 +103,7 @@ pub const fn contrast_ratio_hex(lhs: u32, rhs: u32) -> f32 {
 /// - `f32` - Relative luminance in `[0.0, 1.0]`.
 #[must_use]
 pub fn relative_luminance(color: Color) -> f32 {
-    relative_luminance_rgb(color.get_red(), color.get_green(), color.get_blue())
+    color.relative_luminance()
 }
 
 /// Composites a (possibly translucent) foreground color over an opaque background (source-over).
@@ -118,18 +118,7 @@ pub fn relative_luminance(color: Color) -> f32 {
 /// - `Color` - Opaque composited color.
 #[must_use]
 pub fn blend_over(fg: Color, bg: Color) -> Color {
-    let alpha_val: f32 = fg.get_alpha() as f32 / 255.0;
-    let inv_a: f32 = 1.0 - alpha_val;
-    let red_val: u8 = (fg.get_red() as f32 * alpha_val + bg.get_red() as f32 * inv_a)
-        .round()
-        .clamp(0.0, 255.0) as u8;
-    let green_val: u8 = (fg.get_green() as f32 * alpha_val + bg.get_green() as f32 * inv_a)
-        .round()
-        .clamp(0.0, 255.0) as u8;
-    let blue_val: u8 = (fg.get_blue() as f32 * alpha_val + bg.get_blue() as f32 * inv_a)
-        .round()
-        .clamp(0.0, 255.0) as u8;
-    Color::rgba(red_val, green_val, blue_val, 255)
+    fg.blend_over(bg.with_alpha(255))
 }
 
 /// Linearly mixes two opaque RGB colors in `const` contexts using an 8-bit weight `rhs_weight` in `0..=255`.
@@ -172,10 +161,7 @@ pub const fn mix_rgb_const(lhs: Color, rhs: Color, rhs_weight: u8) -> Color {
 #[must_use]
 pub fn contrast_ratio(fg: Color, bg: Color) -> f32 {
     let opaque_bg: Color = bg.with_alpha(255);
-    let l1: f32 = relative_luminance(blend_over(fg, opaque_bg));
-    let l2: f32 = relative_luminance(opaque_bg);
-    let (hi, lo): (f32, f32) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
-    (hi + 0.05) / (lo + 0.05)
+    fg.blend_over(opaque_bg).wcag_contrast_ratio(opaque_bg)
 }
 
 /// Returns the live shared Reduced Motion signal slot, lazily creating it when absent or disposed.

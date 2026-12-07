@@ -485,6 +485,7 @@ impl GpuFramePacket3D {
         let mesh_lib: &[MeshLodChain] = world.get_mesh_library().as_slice();
         let GpuFramePacketScratch3D {
             keyed_instances,
+            sort_scratch,
             skin_scratch,
         } = scratch;
         keyed_instances.clear();
@@ -580,10 +581,11 @@ impl GpuFramePacket3D {
                 },
             ));
         }
-        keyed_instances.sort_unstable_by(
-            |left: &(usize, usize, u32, GpuInstanceData3D),
-             right: &(usize, usize, u32, GpuInstanceData3D)| {
-                left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))
+        radix_sort_by_u64_key(
+            keyed_instances.as_mut_slice(),
+            sort_scratch,
+            |entry: &(usize, usize, u32, GpuInstanceData3D)| {
+                ((entry.0 as u64) << 8) | ((entry.1 as u64) & 0xFF)
             },
         );
         instances.clear();

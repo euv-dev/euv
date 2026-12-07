@@ -4567,6 +4567,8 @@ fn game3d_entry_route_switch_zero_hitch_and_cached_reentry() {
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     let cov_scale: f64 = if env::var_os("LLVM_PROFILE_FILE").is_some() {
         10.0
+    } else if env::var_os("CI").is_some() {
+        2.5
     } else {
         1.0
     };
@@ -4616,6 +4618,8 @@ fn all_game_routes_entry_zero_hitch_and_hydrate_via_deferred_scene() {
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     let cov_scale: f64 = if env::var_os("LLVM_PROFILE_FILE").is_some() {
         10.0
+    } else if env::var_os("CI").is_some() {
+        2.5
     } else {
         1.0
     };

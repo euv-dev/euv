@@ -98,6 +98,204 @@ pub fn compute_crc32(data: &[u8]) -> u32 {
     !crc
 }
 
+/// Evaluates the 3-lobe Lanczos windowed sinc reconstruction kernel at normalized offset `offset`.
+///
+/// # Arguments
+///
+/// - `f64` - Distance from filter center in source pixel units.
+///
+/// # Returns
+///
+/// - `f64` - Lanczos-3 kernel weight.
+#[must_use]
+fn lanczos3_weight(offset: f64) -> f64 {
+    let abs_x: f64 = offset.abs();
+    if abs_x < LANCZOS3_EPSILON {
+        return 1.0;
+    }
+    if abs_x >= LANCZOS3_RADIUS {
+        return 0.0;
+    }
+    let pi_x: f64 = LANCZOS3_PI * abs_x;
+    let pi_x_over_a: f64 = pi_x / LANCZOS3_RADIUS;
+    (pi_x.sin() / pi_x) * (pi_x_over_a.sin() / pi_x_over_a)
+}
+
+/// Precomputes normalized 1D Lanczos-3 resampling taps mapping `src_dim` pixels to `dst_dim` pixels.
+///
+/// # Arguments
+///
+/// - `usize` - Source axis length (`>= 1`).
+/// - `usize` - Target axis length (`>= 1`).
+///
+/// # Returns
+///
+/// - `Vec<(usize, Vec<f64>)>` - Per-output-coordinate `(start_index, normalized_weights)` table.
+#[must_use]
+fn build_lanczos3_taps(src_dim: usize, dst_dim: usize) -> Vec<(usize, Vec<f64>)> {
+    let ratio: f64 = (src_dim as f64) / (dst_dim as f64);
+    let filter_scale: f64 = ratio.max(1.0);
+    let support: f64 = LANCZOS3_RADIUS * filter_scale;
+    let max_idx: isize = (src_dim.saturating_sub(1)) as isize;
+    let mut taps: Vec<(usize, Vec<f64>)> = Vec::with_capacity(dst_dim);
+    for dst_idx in 0..dst_dim {
+        let center: f64 = ((dst_idx as f64) + 0.5) * ratio - 0.5;
+        let start_u: usize = ((center - support).floor() as isize).clamp(0, max_idx) as usize;
+        let end_u: usize = ((center + support).ceil() as isize).clamp(0, max_idx) as usize;
+        let mut weights: Vec<f64> = Vec::with_capacity(end_u - start_u + 1);
+        let mut weight_sum: f64 = 0.0;
+        for src_idx in start_u..=end_u {
+            let wt: f64 = lanczos3_weight(((src_idx as f64) - center) / filter_scale);
+            weights.push(wt);
+            weight_sum += wt;
+        }
+        if weight_sum.abs() > LANCZOS3_EPSILON {
+            let inv_sum: f64 = 1.0 / weight_sum;
+            for wt in weights.iter_mut() {
+                *wt *= inv_sum;
+            }
+        }
+        taps.push((start_u, weights));
+    }
+    taps
+}
+
+/// Builds a 256-entry IEC 61966-2-1 sRGB-to-linear lookup table for gamma-correct image resampling.
+///
+/// # Returns
+///
+/// - `[f64; 256]` - Linear-light intensity table for all 8-bit sRGB channel values.
+#[must_use]
+pub fn build_srgb_to_linear_lut() -> [f64; 256] {
+    let mut lut: [f64; 256] = [0.0; 256];
+    for (idx, slot) in lut.iter_mut().enumerate() {
+        let s: f64 = (idx as f64) / 255.0;
+        *slot = if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        };
+    }
+    lut
+}
+
+/// Encodes a linear-light channel value in `[0.0, 1.0]` back into an 8-bit IEC 61966-2-1 sRGB byte.
+///
+/// # Arguments
+///
+/// - `f64` - Linear-light intensity value.
+///
+/// # Returns
+///
+/// - `u8` - Quantized sRGB channel byte in `0..=255`.
+#[must_use]
+pub fn linear_f64_to_srgb_u8(linear: f64) -> u8 {
+    let clamped: f64 = linear.clamp(0.0, 1.0);
+    let srgb: f64 = if clamped <= 0.003_130_8 {
+        clamped * 12.92
+    } else {
+        1.055 * clamped.powf(1.0 / 2.4) - 0.055
+    };
+    (srgb * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// Resizes an RGBA8 pixel buffer using separable 2-pass linear-light premultiplied Lanczos-3 resampling.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Source RGBA8 pixel bytes (`src_w * src_h * 4`).
+/// - `u32` - Source image width in pixels.
+/// - `u32` - Source image height in pixels.
+/// - `u32` - Target image width in pixels.
+/// - `u32` - Target image height in pixels.
+///
+/// # Returns
+///
+/// - `Vec<u8>` - Resampled RGBA8 pixel buffer (`dst_w * dst_h * 4`).
+#[must_use]
+pub fn resize_rgba_lanczos3(
+    src_pixels: &[u8],
+    src_w: u32,
+    src_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+) -> Vec<u8> {
+    let sw: usize = src_w as usize;
+    let sh: usize = src_h as usize;
+    let dw: usize = dst_w as usize;
+    let dh: usize = dst_h as usize;
+    let expected_src: usize = sw.saturating_mul(sh).saturating_mul(4);
+    let expected_dst: usize = dw.saturating_mul(dh).saturating_mul(4);
+    if sw == 0 || sh == 0 || dw == 0 || dh == 0 || src_pixels.len() < expected_src {
+        return vec![0; expected_dst];
+    }
+    if sw == dw && sh == dh {
+        return src_pixels[..expected_src].to_vec();
+    }
+    let srgb_lut: [f64; 256] = build_srgb_to_linear_lut();
+    let x_taps: Vec<(usize, Vec<f64>)> = build_lanczos3_taps(sw, dw);
+    let y_taps: Vec<(usize, Vec<f64>)> = if sw == sh && dw == dh {
+        x_taps.clone()
+    } else {
+        build_lanczos3_taps(sh, dh)
+    };
+    let mut inter: Vec<[f64; 4]> = vec![[0.0; 4]; dw.saturating_mul(sh)];
+    let mut row_linear: Vec<[f64; 4]> = vec![[0.0; 4]; sw];
+    for sy in 0..sh {
+        let row_base: usize = sy * sw * 4;
+        for (sx, dst_slot) in row_linear.iter_mut().enumerate().take(sw) {
+            let off: usize = row_base + sx * 4;
+            let alpha: f64 = f64::from(src_pixels[off + 3]) / 255.0;
+            if alpha > 0.0 {
+                *dst_slot = [
+                    srgb_lut[usize::from(src_pixels[off])] * alpha,
+                    srgb_lut[usize::from(src_pixels[off + 1])] * alpha,
+                    srgb_lut[usize::from(src_pixels[off + 2])] * alpha,
+                    alpha,
+                ];
+            } else {
+                *dst_slot = [0.0; 4];
+            }
+        }
+        let dst_row_off: usize = sy * dw;
+        for (dx, (tap_start, weights)) in x_taps.iter().enumerate() {
+            let mut acc: [f64; 4] = [0.0; 4];
+            for (k, &wt) in weights.iter().enumerate() {
+                let px: [f64; 4] = row_linear[*tap_start + k];
+                acc[0] += px[0] * wt;
+                acc[1] += px[1] * wt;
+                acc[2] += px[2] * wt;
+                acc[3] += px[3] * wt;
+            }
+            inter[dst_row_off + dx] = acc;
+        }
+    }
+    let mut dst_pixels: Vec<u8> = vec![0; expected_dst];
+    for (dy, (tap_start, weights)) in y_taps.iter().enumerate() {
+        let out_row_base: usize = dy * dw * 4;
+        for dx in 0..dw {
+            let mut acc: [f64; 4] = [0.0; 4];
+            for (k, &wt) in weights.iter().enumerate() {
+                let px: [f64; 4] = inter[(*tap_start + k) * dw + dx];
+                acc[0] += px[0] * wt;
+                acc[1] += px[1] * wt;
+                acc[2] += px[2] * wt;
+                acc[3] += px[3] * wt;
+            }
+            let alpha_out: f64 = acc[3].clamp(0.0, 1.0);
+            if alpha_out > LANCZOS3_ALPHA_CUTOFF {
+                let inv_a: f64 = 1.0 / alpha_out;
+                let dst_off: usize = out_row_base + dx * 4;
+                dst_pixels[dst_off] = linear_f64_to_srgb_u8((acc[0] * inv_a).clamp(0.0, 1.0));
+                dst_pixels[dst_off + 1] = linear_f64_to_srgb_u8((acc[1] * inv_a).clamp(0.0, 1.0));
+                dst_pixels[dst_off + 2] = linear_f64_to_srgb_u8((acc[2] * inv_a).clamp(0.0, 1.0));
+                dst_pixels[dst_off + 3] = (alpha_out * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    dst_pixels
+}
+
 /// Computes the Adler-32 checksum used by RFC 1950 zlib streams.
 ///
 /// # Arguments

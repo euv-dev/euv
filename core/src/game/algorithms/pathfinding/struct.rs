@@ -223,7 +223,7 @@ pub struct OrcaCrowdConfig {
     pub(crate) max_neighbors: usize,
 }
 
-/// Reusable linear-programming scratch buffers for zero-allocation ORCA crowd steps.
+/// Reusable linear-programming and CSR spatial-hash scratch buffers for zero-allocation ORCA crowd steps.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct OrcaScratch {
     /// Per-agent active ORCA half-plane constraints.
@@ -232,8 +232,16 @@ pub(crate) struct OrcaScratch {
     pub(crate) proj_lines: Vec<OrcaLine2D>,
     /// Newly solved collision-free velocities staged before simultaneous commit.
     pub(crate) new_velocities: Vec<Vec2>,
-    /// Per-agent sorted `(dist_sq, neighbor_index)` candidate scratch buffer.
+    /// Per-agent candidate `(dist_sq, neighbor_index)` scratch buffer.
     pub(crate) neighbor_indices: Vec<(f32, usize)>,
+    /// CSR spatial hash bucket counts (`len = bucket_count`).
+    pub(crate) cell_counts: Vec<usize>,
+    /// CSR spatial hash bucket prefix offsets (`len = bucket_count + 1`).
+    pub(crate) cell_offsets: Vec<usize>,
+    /// CSR packed agent indices grouped by spatial hash bucket (`len = agent_count`).
+    pub(crate) cell_agents: Vec<usize>,
+    /// Cached per-agent hash bucket indices (`len = agent_count`).
+    pub(crate) agent_buckets: Vec<usize>,
 }
 
 /// Multi-agent 2D ORCA / RVO2 collision-avoidance crowd solver with linear programming.

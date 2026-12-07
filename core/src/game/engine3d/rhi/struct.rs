@@ -109,6 +109,11 @@ pub struct GpuFramePacketScratch3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) keyed_instances: Vec<(usize, usize, u32, GpuInstanceData3D)>,
+    /// Reusable ping-pong buffer enabling O(N) LSD radix sorting without steady-state allocations.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) sort_scratch: Vec<(usize, usize, u32, GpuInstanceData3D)>,
     /// Reusable skin matrix evaluation workspace.
     pub(crate) skin_scratch: SkinPaletteScratch3D,
 }
@@ -244,6 +249,11 @@ pub struct PbrSortEntry3D {
 pub struct GpuPbrBatcherScratch3D {
     /// Reusable flat buffer holding sortable PBR draw entries before coalescing.
     pub(crate) entries: Vec<PbrSortEntry3D>,
+    /// Reusable ping-pong buffer enabling O(N) adaptive LSD radix sorting with zero steady-state allocations.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) sort_scratch: Vec<PbrSortEntry3D>,
 }
 
 /// 320-byte `#[repr(C)]` constant buffer shared by Metal, D3D11, and GLES3/WebGL2 `DirectGpuScenePass::PbrScene` shaders.

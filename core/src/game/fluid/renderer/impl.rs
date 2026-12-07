@@ -35,6 +35,14 @@ impl Default for LiquidOpticalRenderer {
             cam_agitation: 1.0,
             cam_sway_x: 0.0,
             cam_sway_angle: 0.0,
+            last_wake_sim_time: -1.0e9,
+            last_wake_agitation: 1.0,
+            last_wake_fill_shift: 0.0,
+            last_wake_active: false,
+            last_wake_field_dims: (0, 0),
+            last_wake_particle_count: 0,
+            last_wake_bubble_count: 0,
+            wake_neutral_ready: false,
         }
     }
 }
@@ -254,14 +262,29 @@ impl LiquidOpticalRenderer {
     ///
     /// # Returns
     ///
-    /// - `(f32, f32, bool)` - `(wave_agitation, fill_elevation_shift, has_active_wake)`.
-    fn build_wake_fields(&mut self, snapshot: &FluidSimSnapshot) -> (f32, f32, bool) {
+    /// - `(f32, f32, bool, bool)` - `(wave_agitation, fill_elevation_shift, has_active_wake, wake_rebuilt)`.
+    fn build_wake_fields(&mut self, snapshot: &FluidSimSnapshot) -> (f32, f32, bool, bool) {
         let fw: usize = self.get_field_w();
         let fh: usize = self.get_field_h();
+        let count: usize = snapshot.get_particle_count().min(FLUID_MAX_PARTICLES);
+        let bub_cnt: usize = snapshot.get_bubble_count().min(FLUID_MAX_BUBBLES);
+        let sim_time: f32 = snapshot.get_sim_time_secs();
+        if sim_time > 0.0
+            && (sim_time - self.get_last_wake_sim_time()).abs() < 1.0e-6
+            && self.get_last_wake_field_dims() == (fw, fh)
+            && self.get_last_wake_particle_count() == count
+            && self.get_last_wake_bubble_count() == bub_cnt
+        {
+            return (
+                self.get_last_wake_agitation(),
+                self.get_last_wake_fill_shift(),
+                self.get_last_wake_active(),
+                false,
+            );
+        }
         let len: usize = fw * fh;
         let vw: f32 = snapshot.get_vessel_width_m().max(1.0e-4);
         let vh: f32 = snapshot.get_vessel_height_m().max(1.0e-4);
-        let count: usize = snapshot.get_particle_count().min(FLUID_MAX_PARTICLES);
         let px_arr: &[f32] = snapshot.get_pos_x();
         let py_arr: &[f32] = snapshot.get_pos_y();
         let vx_arr: &[f32] = snapshot.get_vel_x();
@@ -305,7 +328,6 @@ impl LiquidOpticalRenderer {
                     foam[cell] = (foam[cell] + (spd - 0.35) * 0.45).clamp(0.0, 1.0);
                 }
             }
-            let bub_cnt: usize = snapshot.get_bubble_count().min(FLUID_MAX_BUBBLES);
             if bub_cnt > 0 {
                 max_wake = max_wake.max(1.0);
             }
@@ -355,7 +377,15 @@ impl LiquidOpticalRenderer {
         let agitation: f32 = (1.0 + avg_speed * 1.85).clamp(1.0, 2.35);
         let fill_shift: f32 =
             ((avg_y - 0.74) * 0.08).clamp(-FLUID_CAM_MAX_FILL_SHIFT, FLUID_CAM_MAX_FILL_SHIFT);
-        (agitation, fill_shift, max_wake > 0.04)
+        let has_active: bool = max_wake > 0.04;
+        self.set_last_wake_sim_time(sim_time);
+        self.set_last_wake_agitation(agitation);
+        self.set_last_wake_fill_shift(fill_shift);
+        self.set_last_wake_active(has_active);
+        self.set_last_wake_field_dims((fw, fh));
+        self.set_last_wake_particle_count(count);
+        self.set_last_wake_bubble_count(bub_cnt);
+        (agitation, fill_shift, has_active, true)
     }
 
     /// Applies dt-invariant exponential damping to camera horizon pitch, horizon roll, ocean agitation, and sailboat sway so high-frequency PBF particle slosh and IMU noise never jitter the camera across 60/120/180Hz+ renders.
@@ -841,8 +871,13 @@ impl LiquidOpticalRenderer {
                 let ndc_x: f32 = (sx_arr[corner] / out_w_f) * 2.0 - 1.0;
                 let ndc_y: f32 = 1.0 - (sy_arr[corner] / out_h_f) * 2.0;
                 let depth_m: f32 = depth_arr[corner].max(BOAT_DEPTH_NEAR_M);
-                let ndc_z: f32 =
-                    (depth_scale * (1.0 - BOAT_DEPTH_NEAR_M / depth_m)).clamp(0.001, 0.999);
+                let cavity_bias: f32 = if tri.get_facet_kind() == 3 {
+                    0.0004
+                } else {
+                    0.0
+                };
+                let ndc_z: f32 = (depth_scale * (1.0 - BOAT_DEPTH_NEAR_M / depth_m) + cavity_bias)
+                    .clamp(0.001, 0.999);
                 out_verts.push(GpuOceanBoatVertex::new(
                     [ndc_x, ndc_y, ndc_z, depth_m],
                     [col_r, col_g, col_b, 1.0],
@@ -881,7 +916,7 @@ impl LiquidOpticalRenderer {
         let bloom_w: usize = out_w.div_ceil(4);
         let bloom_h: usize = out_h.div_ceil(4);
         self.ensure_buffers(fw, fh, out_w, out_h);
-        let (raw_agitation, fill_shift, has_active_wake): (f32, f32, bool) =
+        let (raw_agitation, fill_shift, has_active_wake, _): (f32, f32, bool, bool) =
             self.build_wake_fields(snapshot);
         let gx: f32 = snapshot.get_gravity_x();
         let gy: f32 = snapshot.get_gravity_y();
@@ -1116,9 +1151,10 @@ impl LiquidOpticalRenderer {
             }
             if wake_rgba8.len() != wake_byte_len {
                 wake_rgba8.resize(wake_byte_len, 0);
+                self.set_wake_neutral_ready(false);
             }
         }
-        let (raw_agitation, fill_shift, has_active_wake): (f32, f32, bool) =
+        let (raw_agitation, fill_shift, has_active_wake, wake_rebuilt): (f32, f32, bool, bool) =
             self.build_wake_fields(snapshot);
         let gx: f32 = snapshot.get_gravity_x();
         let gy: f32 = snapshot.get_gravity_y();
@@ -1185,6 +1221,9 @@ impl LiquidOpticalRenderer {
                 sun_dir,
                 &wave_time_phases,
             );
+        let out_needs_init: bool = out.wake_rgba8.len() != wake_byte_len
+            || out.wake_width != (fw as u32)
+            || out.wake_height != (fh as u32);
         if out.wake_rgba8.len() != wake_byte_len {
             out.wake_rgba8.resize(wake_byte_len, 0);
         }
@@ -1194,19 +1233,43 @@ impl LiquidOpticalRenderer {
                 flow_v,
                 foam,
                 wake_rgba8,
+                wake_neutral_ready,
                 ..
             } = self;
-            for idx in 0..field_len {
-                let off: usize = idx * 4;
-                let r_byte: u8 = ((flow_u[idx] * 0.25 + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-                let g_byte: u8 = ((flow_v[idx] * 0.25 + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-                let b_byte: u8 = (foam[idx].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-                wake_rgba8[off] = r_byte;
-                wake_rgba8[off + 1] = g_byte;
-                wake_rgba8[off + 2] = b_byte;
-                wake_rgba8[off + 3] = 255;
+            if has_active_wake {
+                if wake_rebuilt || *wake_neutral_ready {
+                    for idx in 0..field_len {
+                        let off: usize = idx * 4;
+                        let r_byte: u8 =
+                            ((flow_u[idx] * 0.25 + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                        let g_byte: u8 =
+                            ((flow_v[idx] * 0.25 + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                        let b_byte: u8 = (foam[idx].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                        wake_rgba8[off] = r_byte;
+                        wake_rgba8[off + 1] = g_byte;
+                        wake_rgba8[off + 2] = b_byte;
+                        wake_rgba8[off + 3] = 255;
+                    }
+                    *wake_neutral_ready = false;
+                }
+                let copy_wake_data: bool = out_needs_init || wake_rebuilt;
+                if copy_wake_data || !out.has_active_wake {
+                    out.wake_rgba8.copy_from_slice(&wake_rgba8[..wake_byte_len]);
+                }
+            } else {
+                if !*wake_neutral_ready {
+                    for px in wake_rgba8[..wake_byte_len].as_chunks_mut::<4>().0 {
+                        px[0] = 128;
+                        px[1] = 128;
+                        px[2] = 0;
+                        px[3] = 255;
+                    }
+                    *wake_neutral_ready = true;
+                }
+                if out_needs_init || out.has_active_wake {
+                    out.wake_rgba8.copy_from_slice(&wake_rgba8[..wake_byte_len]);
+                }
             }
-            out.wake_rgba8.copy_from_slice(&wake_rgba8[..wake_byte_len]);
         }
         let out_w_f: f32 = out_w.max(1) as f32;
         let out_h_f: f32 = out_h.max(1) as f32;

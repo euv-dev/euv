@@ -1219,9 +1219,14 @@ impl EuvAppShell {
             return false;
         };
         if raw_dx < 0.0 {
-            cur_idx + 1 < swipe_routes.len()
+            swipe_routes
+                .get(cur_idx + 1)
+                .is_some_and(|path: &String| !path.is_empty())
         } else {
             cur_idx > 0
+                && swipe_routes
+                    .get(cur_idx - 1)
+                    .is_some_and(|path: &String| !path.is_empty())
         }
     }
 }
@@ -3788,16 +3793,17 @@ impl EuvAppShell {
                             && let Some(route_sig) = route_signal
                         {
                             let cur_path: String = route_sig.get_untracked();
-                            let cur_idx: usize = swipe_routes_rc
-                                .iter()
-                                .position(|text_value: &String| {
+                            let cur_idx_opt: Option<usize> =
+                                swipe_routes_rc.iter().position(|text_value: &String| {
                                     text_value.as_str() == cur_path.as_str()
-                                })
-                                .unwrap_or(0);
-                            if ui_event_local.get_kind() == GestureEventKind::SwipeLeft
-                                && cur_idx + 1 < swipe_routes_rc.len()
+                                });
+                            if let Some(cur_idx) = cur_idx_opt
+                                && ui_event_local.get_kind() == GestureEventKind::SwipeLeft
+                                && let Some(next_path) = swipe_routes_rc
+                                    .get(cur_idx + 1)
+                                    .filter(|path: &&String| !path.is_empty())
+                                    .cloned()
                             {
-                                let next_path: String = swipe_routes_rc[cur_idx + 1].clone();
                                 if cur_path.as_str() != next_path.as_str() {
                                     pre_reveal_gesture.pre_reveal_for_route_switch(true);
                                 }
@@ -3820,8 +3826,15 @@ impl EuvAppShell {
                                     );
                                 }
                             } else if ui_event_local.get_kind() == GestureEventKind::SwipeRight {
-                                if cur_idx > 0 {
-                                    let prev_path: String = swipe_routes_rc[cur_idx - 1].clone();
+                                if let Some(cur_idx) = cur_idx_opt
+                                    && let Some(prev_path) =
+                                        cur_idx.checked_sub(1).and_then(|prev_idx: usize| {
+                                            swipe_routes_rc
+                                                .get(prev_idx)
+                                                .filter(|path: &&String| !path.is_empty())
+                                                .cloned()
+                                        })
+                                {
                                     if cur_path.as_str() != prev_path.as_str() {
                                         pre_reveal_gesture.pre_reveal_for_route_switch(true);
                                     }

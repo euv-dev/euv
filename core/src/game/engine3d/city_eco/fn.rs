@@ -28,27 +28,27 @@ pub fn river_center_x(world_z: f32) -> f32 {
 /// - `f32` - Unsigned distance in meters to the nearest river centerline (`999.0` far outside).
 #[must_use]
 pub fn river_channel_distance(world_east: f32, world_north: f32) -> f32 {
-    let river_center: f32 = river_center_x(world_north);
-    let dist_main: f32 = if world_north.abs() < 274.0 {
-        (world_east - river_center).abs()
-    } else {
-        999.0
-    };
-    let estuary_offset: f32 = 4.5 * (world_east * 0.032).sin();
-    let flare_ratio: f32 = ((world_east - 130.0) / 30.0).clamp(0.0, 1.0);
-    let flare_smooth: f32 = flare_ratio * flare_ratio * (3.0 - 2.0 * flare_ratio);
-    let flare_expand: f32 = flare_smooth * 7.2;
-    let dist_estuary_north: f32 = if world_east >= river_center - 6.0 && world_east <= 162.0 {
-        ((world_north - (-RIVER_ESTUARY_ABS_Z + estuary_offset)).abs() - flare_expand).max(0.0)
-    } else {
-        999.0
-    };
-    let dist_estuary_south: f32 = if world_east >= river_center - 6.0 && world_east <= 162.0 {
-        ((world_north - (RIVER_ESTUARY_ABS_Z + estuary_offset)).abs() - flare_expand).max(0.0)
-    } else {
-        999.0
-    };
-    dist_main.min(dist_estuary_north.min(dist_estuary_south))
+    let main_z: f32 = world_north.clamp(RIVER_JUNCTION_NORTH_Z, RIVER_JUNCTION_SOUTH_Z);
+    let main_cx: f32 = river_center_x(main_z);
+    let dist_main: f32 = (world_east - main_cx).hypot(world_north - main_z);
+    let est_n_x: f32 = world_east.clamp(RIVER_JUNCTION_NORTH_X, 162.0);
+    let est_n_z: f32 = -RIVER_ESTUARY_ABS_Z + 4.5 * (est_n_x * 0.032).sin();
+    let flare_n_t: f32 = ((est_n_x - 130.0) / 30.0).clamp(0.0, 1.0);
+    let flare_n: f32 = flare_n_t * flare_n_t * (3.0 - 2.0 * flare_n_t) * 7.2;
+    let dist_estuary_north: f32 =
+        ((world_east - est_n_x).hypot(world_north - est_n_z) - flare_n).max(0.0);
+    let est_s_x: f32 = world_east.clamp(RIVER_JUNCTION_SOUTH_X, 162.0);
+    let est_s_z: f32 = RIVER_ESTUARY_ABS_Z + 4.5 * (est_s_x * 0.032).sin();
+    let flare_s_t: f32 = ((est_s_x - 130.0) / 30.0).clamp(0.0, 1.0);
+    let flare_s: f32 = flare_s_t * flare_s_t * (3.0 - 2.0 * flare_s_t) * 7.2;
+    let dist_estuary_south: f32 =
+        ((world_east - est_s_x).hypot(world_north - est_s_z) - flare_s).max(0.0);
+    let dist_est: f32 = dist_estuary_north.min(dist_estuary_south);
+    let fillet_k: f32 = RIVER_BEND_FILLET_RADIUS_M;
+    let h_fillet: f32 = (0.5 + 0.5 * (dist_est - dist_main) / fillet_k).clamp(0.0, 1.0);
+    let blended: f32 =
+        dist_est + (dist_main - dist_est) * h_fillet - fillet_k * h_fillet * (1.0 - h_fillet);
+    blended.max(0.0)
 }
 
 /// Returns `true` when `(world_east, world_north)` lies on one of the three flat drivable road bridge decks crossing the winding river.
@@ -98,10 +98,11 @@ pub fn river_bed_height(world_east: f32, world_north: f32) -> f32 {
         let smooth: f32 = bank_ratio * bank_ratio * (3.0 - 2.0 * bank_ratio);
         RIVER_BED_MAX_DEPTH_ELEV * (1.0 - smooth)
     };
-    if world_east > 142.0 && river_elev < RIVER_WATER_SURFACE_ELEV {
+    let mouth_floor: f32 = RIVER_WATER_SURFACE_ELEV - 0.14;
+    if world_east > 142.0 && river_elev < mouth_floor {
         let delta_ratio: f32 = ((world_east - 142.0) / 18.0).clamp(0.0, 1.0);
         let delta_smooth: f32 = delta_ratio * delta_ratio * (3.0 - 2.0 * delta_ratio);
-        river_elev += (RIVER_WATER_SURFACE_ELEV - river_elev) * delta_smooth;
+        river_elev += (mouth_floor - river_elev) * delta_smooth;
     }
     let (spine_dist, _): (f32, f32) = World3D::loop_lateral_offset(world_east, world_north);
     if world_east > 143.6 && spine_dist > 78.0 {
@@ -139,7 +140,8 @@ pub fn sample_water_surface_at(
         return None;
     }
     let (spine_dist, _): (f32, f32) = World3D::loop_lateral_offset(world_east, world_north);
-    let in_ocean_bay: bool = world_east >= CITY_EAST_OCEAN_MIN_X - 0.35 && spine_dist > 78.2;
+    let in_ocean_bay: bool = (world_east >= CITY_EAST_OCEAN_MIN_X - 0.35 && spine_dist > 78.2)
+        || (world_north.abs() > 320.0 && world_east > -12.0);
     let dist_river: f32 = river_channel_distance(world_east, world_north);
     let in_river: bool = dist_river <= RIVER_WATER_HALF_WIDTH_M + 0.85;
     if !in_ocean_bay && !in_river {
@@ -170,7 +172,51 @@ pub fn sample_water_surface_at(
     ))
 }
 
-/// Evaluates the top drivable city surface elevation in meters at `(world_east, world_north)` (`0.0m` on flat ground and road bridges, down to `-2.20m` in the carved river channel).
+/// Evaluates the smooth drivable surrounding mountain elevation in meters at `(world_east, world_north)` (`0.0m` across the flat city, loop, river, and eastern bay; climbing gently at `<= 21 deg` up to `45..64m` across the Western Sierra range and North/South coastal headlands).
+///
+/// # Arguments
+///
+/// - `f32` - World-space X coordinate in meters.
+/// - `f32` - World-space Z coordinate in meters.
+///
+/// # Returns
+///
+/// - `f32` - Mountain elevation in meters (`>= 0.0`).
+#[must_use]
+pub fn mountain_terrain_height(world_east: f32, world_north: f32) -> f32 {
+    if world_east >= 136.0 || (world_east >= -148.0 && world_north.abs() <= 304.0) {
+        return 0.0;
+    }
+    let west_t: f32 = ((-148.0 - world_east) / 235.0).clamp(0.0, 1.0);
+    let west_env: f32 = west_t * west_t * (3.0 - 2.0 * west_t);
+    let ns_t: f32 = ((world_north.abs() - 304.0) / 160.0).clamp(0.0, 1.0);
+    let bay_taper_t: f32 = ((-16.0 - world_east) / 64.0).clamp(0.0, 1.0);
+    let bay_taper: f32 = bay_taper_t * bay_taper_t * (3.0 - 2.0 * bay_taper_t);
+    let ns_env: f32 = ns_t * ns_t * (3.0 - 2.0 * ns_t) * bay_taper;
+    let range_env: f32 = west_env.max(ns_env);
+    if range_env <= 1.0e-5 {
+        return 0.0;
+    }
+    let warp_x: f32 = world_east + 22.0 * (world_north * 0.011).sin();
+    let warp_z: f32 = world_north + 20.0 * (world_east * 0.012).cos();
+    let ridge_a: f32 = 0.5 + 0.5 * (warp_z * 0.018 + 0.6).cos();
+    let ridge_b: f32 = 0.5 + 0.5 * (warp_x * 0.015 - warp_z * 0.014 + 1.1).sin();
+    let ridge_c: f32 = 0.5 + 0.5 * (warp_x * 0.028 + warp_z * 0.024 - 0.8).cos();
+    let base_sierra: f32 = 31.0 + 10.0 * ridge_a + 6.0 * ridge_b + 2.5 * ridge_c;
+    let west_h: f32 = west_env * base_sierra;
+    let ns_h: f32 = ns_env * (28.5 + 9.5 * ridge_b + 5.5 * ridge_a + 2.0 * ridge_c);
+    let mut elev: f32 = west_h.max(ns_h);
+    let peak_d2_a: f32 = (world_east + 335.0).powi(2) + (world_north - 18.0).powi(2);
+    let peak_d2_b: f32 = (world_east + 320.0).powi(2) + (world_north + 175.0).powi(2);
+    let peak_d2_c: f32 = (world_east + 325.0).powi(2) + (world_north - 195.0).powi(2);
+    let summit_boost: f32 = 11.0 * (-peak_d2_a / (104.0 * 104.0)).exp()
+        + 9.0 * (-peak_d2_b / (100.0 * 100.0)).exp()
+        + 9.0 * (-peak_d2_c / (100.0 * 100.0)).exp();
+    elev += summit_boost * west_env;
+    elev
+}
+
+/// Evaluates the top drivable city surface elevation in meters at `(world_east, world_north)` (`0.0m` on flat ground and road bridges, down to `-2.20m` in the carved river channel, and climbing smoothly up to `64m` across surrounding drivable mountains).
 ///
 /// # Arguments
 ///
@@ -185,10 +231,10 @@ pub fn city_terrain_height(world_east: f32, world_north: f32) -> f32 {
     if is_on_river_bridge_deck(world_east, world_north) {
         return 0.0;
     }
-    river_bed_height(world_east, world_north)
+    river_bed_height(world_east, world_north) + mountain_terrain_height(world_east, world_north)
 }
 
-/// Evaluates the context-aware vehicle support height in meters so cars cross road bridges at `y = 0.0` while submerged vehicles pass underneath along the carved riverbed without snapping upward.
+/// Evaluates the context-aware vehicle support height in meters so cars cross road bridges at `y = 0.0`, wade cleanly beneath bridges along the carved riverbed, and climb smoothly up the surrounding mountain slopes.
 ///
 /// # Arguments
 ///
@@ -204,7 +250,7 @@ pub fn city_vehicle_ground_height(world_east: f32, world_north: f32, current_ele
     if current_elev > -0.65 && is_on_river_bridge_deck(world_east, world_north) {
         return 0.0;
     }
-    river_bed_height(world_east, world_north)
+    river_bed_height(world_east, world_north) + mountain_terrain_height(world_east, world_north)
 }
 
 /// Builds the adaptive river-carved open-world city terrain mesh with fine sampling across the winding north-south river channel and north/south estuaries and exact smooth terrain normals.
@@ -228,34 +274,35 @@ pub fn build_carved_city_ground_mesh(
     center_xz: (f32, f32),
     material: PbrMaterial,
 ) -> Mesh3D {
-    let mut east_samples: Vec<f32> = Vec::with_capacity(48);
+    let mut east_samples: Vec<f32> = Vec::with_capacity(64);
     let mut east_cur: f32 = east_bounds.0;
     while east_cur < east_bounds.1 - 0.1 {
         east_samples.push(east_cur);
-        let step: f32 = if (-110.0..=-74.0).contains(&east_cur) {
-            2.4
-        } else if (138.0..=160.0).contains(&east_cur) {
-            4.0
-        } else if (-128.0..-110.0).contains(&east_cur)
-            || (-74.0..=-56.0).contains(&east_cur)
-            || (124.0..138.0).contains(&east_cur)
-        {
-            9.0
+        let step: f32 = if (-112.0..=-72.0).contains(&east_cur) {
+            2.6
+        } else if (136.0..=160.0).contains(&east_cur) {
+            4.8
+        } else if (-148.0..-112.0).contains(&east_cur) {
+            12.0
+        } else if (-72.0..136.0).contains(&east_cur) {
+            18.0
+        } else if east_cur < -148.0 {
+            24.0
         } else {
             36.0
         };
         east_cur = (east_cur + step).min(east_bounds.1);
     }
     east_samples.push(east_bounds.1);
-    let mut north_samples: Vec<f32> = Vec::with_capacity(64);
+    let mut north_samples: Vec<f32> = Vec::with_capacity(96);
     let mut north_cur: f32 = north_bounds.0;
     while north_cur < north_bounds.1 - 0.1 {
         north_samples.push(north_cur);
         let abs_north: f32 = north_cur.abs();
-        let step: f32 = if (252.0..=280.0).contains(&abs_north) {
+        let step: f32 = if (250.0..=290.0).contains(&abs_north) {
             4.0
-        } else if abs_north < 252.0 {
-            18.0
+        } else if abs_north < 250.0 {
+            12.0
         } else {
             24.0
         };
@@ -268,14 +315,19 @@ pub fn build_carved_city_ground_mesh(
     let eps: f32 = 0.65;
     for &world_north in north_samples.iter() {
         for &world_east in east_samples.iter() {
-            let world_elev: f32 = river_bed_height(world_east, world_north);
-            let nrm: Vec3 = if world_elev < -1.0e-4 {
-                let slope_east: f32 = (river_bed_height(world_east + eps, world_north)
-                    - river_bed_height(world_east - eps, world_north))
-                    / (2.0 * eps);
-                let slope_north: f32 = (river_bed_height(world_east, world_north + eps)
-                    - river_bed_height(world_east, world_north - eps))
-                    / (2.0 * eps);
+            let world_elev: f32 = river_bed_height(world_east, world_north)
+                + mountain_terrain_height(world_east, world_north);
+            let nrm: Vec3 = if world_elev.abs() > 1.0e-4 {
+                let h_ep: f32 = river_bed_height(world_east + eps, world_north)
+                    + mountain_terrain_height(world_east + eps, world_north);
+                let h_em: f32 = river_bed_height(world_east - eps, world_north)
+                    + mountain_terrain_height(world_east - eps, world_north);
+                let h_np: f32 = river_bed_height(world_east, world_north + eps)
+                    + mountain_terrain_height(world_east, world_north + eps);
+                let h_nm: f32 = river_bed_height(world_east, world_north - eps)
+                    + mountain_terrain_height(world_east, world_north - eps);
+                let slope_east: f32 = (h_ep - h_em) / (2.0 * eps);
+                let slope_north: f32 = (h_np - h_nm) / (2.0 * eps);
                 Vec3::new(-slope_east, 1.0, -slope_north).normalize()
             } else {
                 Vec3::new(0.0, 1.0, 0.0)
@@ -320,16 +372,7 @@ pub fn build_carved_city_ground_mesh(
 /// - `f32` - Signed horizontal distance in meters to the river water edge.
 #[must_use]
 pub fn river_signed_distance(world_x: f32, world_z: f32) -> f32 {
-    let main_z_clamped: f32 = world_z.clamp(-272.0, 272.0);
-    let main_cx: f32 = river_center_x(main_z_clamped);
-    let main_dist: f32 =
-        (world_x - main_cx).hypot(world_z - main_z_clamped) - RIVER_WATER_HALF_WIDTH_M;
-    let est_x_start: f32 = river_center_x(RIVER_ESTUARY_ABS_Z) - 6.0;
-    let est_x: f32 = world_x.clamp(est_x_start, 146.0);
-    let est_center_z: f32 = RIVER_ESTUARY_ABS_Z + 4.5 * (est_x * 0.032).sin();
-    let est_dist: f32 =
-        (world_x - est_x).hypot(world_z.abs() - est_center_z) - (RIVER_WATER_HALF_WIDTH_M * 0.92);
-    main_dist.min(est_dist)
+    river_channel_distance(world_x, world_z) - RIVER_WATER_HALF_WIDTH_M
 }
 
 /// Computes the minimum 2D horizontal distance from point `(px, pz)` to line segment `(ax, az) -> (bx, bz)`.
@@ -959,7 +1002,7 @@ fn build_gantry_sign_mesh() -> Mesh3D {
             &mut verts,
             &mut tris,
             &mut tri_mats,
-            Vec3::new(panel_cx - 3.9, 0.02, 0.23),
+            Vec3::new(panel_cx - 3.9, 0.02, 0.18),
             Vec3::new(panel_cx + 3.9, 1.72, 0.33),
             1,
         );
@@ -967,24 +1010,24 @@ fn build_gantry_sign_mesh() -> Mesh3D {
             &mut verts,
             &mut tris,
             &mut tri_mats,
-            Vec3::new(panel_cx - 3.62, 1.32, 0.34),
-            Vec3::new(panel_cx + 2.4, 1.50, 0.37),
+            Vec3::new(panel_cx - 3.62, 1.32, 0.30),
+            Vec3::new(panel_cx + 2.4, 1.50, 0.365),
             2,
         );
         append_eco_box(
             &mut verts,
             &mut tris,
             &mut tri_mats,
-            Vec3::new(panel_cx - 3.62, 0.80, 0.34),
-            Vec3::new(panel_cx + 1.2, 1.00, 0.37),
+            Vec3::new(panel_cx - 3.62, 0.80, 0.30),
+            Vec3::new(panel_cx + 1.2, 1.00, 0.365),
             2,
         );
         append_eco_box(
             &mut verts,
             &mut tris,
             &mut tri_mats,
-            Vec3::new(panel_cx - 0.55, 0.16, 0.34),
-            Vec3::new(panel_cx + 0.55, 0.46, 0.37),
+            Vec3::new(panel_cx - 0.55, 0.16, 0.30),
+            Vec3::new(panel_cx + 0.55, 0.46, 0.365),
             3,
         );
         append_eco_box(
@@ -992,15 +1035,15 @@ fn build_gantry_sign_mesh() -> Mesh3D {
             &mut tris,
             &mut tri_mats,
             Vec3::new(panel_cx - 3.9, 0.02, -0.33),
-            Vec3::new(panel_cx + 3.9, 1.72, -0.23),
+            Vec3::new(panel_cx + 3.9, 1.72, -0.18),
             1,
         );
         append_eco_box(
             &mut verts,
             &mut tris,
             &mut tri_mats,
-            Vec3::new(panel_cx - 3.4, 1.04, -0.37),
-            Vec3::new(panel_cx + 2.2, 1.26, -0.34),
+            Vec3::new(panel_cx - 3.4, 1.04, -0.365),
+            Vec3::new(panel_cx + 2.2, 1.26, -0.30),
             2,
         );
     }
@@ -1628,12 +1671,17 @@ fn sample_eco_canopy_point(center: Vec3, radii: Vec3, shape: (f32, f32), unit_di
     );
     let disp: f32 = eco_organic_billow_3d(sample, seed);
     let leaf_jag: f32 =
-        ((dir_east * 5.3 + dir_north * 4.7 + seed).sin() * (dir_elev * 4.9 - seed).cos()) * 0.35;
-    let radius_mult: f32 = (1.0 + (disp + leaf_jag) * crinkle).clamp(0.58, 1.48);
-    let droop: f32 = if dir_elev < 0.0 { dir_elev * 0.14 } else { 0.0 };
+        ((dir_east * 4.8 + dir_north * 4.4 + seed).sin() * (dir_elev * 4.2 - seed).cos()) * 0.24;
+    let crown_puff: f32 = if dir_elev > 0.0 { dir_elev * 0.08 } else { 0.0 };
+    let radius_mult: f32 = (1.0 + (disp + leaf_jag) * crinkle + crown_puff).clamp(0.66, 1.42);
+    let shaped_elev: f32 = if dir_elev < -0.25 {
+        -0.25 + (dir_elev + 0.25) * 0.65
+    } else {
+        dir_elev
+    };
     Vec3::new(
         center.get_x() + dir_east * radii.get_x() * radius_mult,
-        center.get_y() + (dir_elev + droop) * radii.get_y() * radius_mult,
+        center.get_y() + shaped_elev * radii.get_y() * radius_mult,
         center.get_z() + dir_north * radii.get_z() * radius_mult,
     )
 }
@@ -1722,30 +1770,30 @@ fn append_eco_organic_canopy_cluster(
         tri_mats.push(mat_slot);
     }
     recompute_eco_smooth_normals(verts.as_mut_slice(), tris.as_slice(), vertex_base, tri_base);
-    let spray_count: usize = 8;
+    let tuft_count: usize = 8;
     let leaf_seed: f32 = shape.0;
-    for spray_idx in 0..spray_count {
-        let azimuth: f32 = (spray_idx as f32) * (TAU / (spray_count as f32)) + (leaf_seed * 0.61);
-        let elev_angle: f32 = -0.22 + ((spray_idx % 3) as f32) * 0.34;
+    for tuft_idx in 0..tuft_count {
+        let azimuth: f32 = (tuft_idx as f32) * (TAU / (tuft_count as f32)) + (leaf_seed * 0.61);
+        let elev_angle: f32 = 0.05 + ((tuft_idx % 3) as f32) * 0.28;
         let (sin_az, cos_az): (f32, f32) = azimuth.sin_cos();
         let (sin_el, cos_el): (f32, f32) = elev_angle.sin_cos();
         let radial_dir: Vec3 = Vec3::new(cos_az * cos_el, sin_el, sin_az * cos_el).normalize();
         let anchor_pt: Vec3 = center.add(Vec3::new(
-            radial_dir.get_x() * clamped_radii.get_x() * 0.86,
-            radial_dir.get_y() * clamped_radii.get_y() * 0.86,
-            radial_dir.get_z() * clamped_radii.get_z() * 0.86,
+            radial_dir.get_x() * clamped_radii.get_x() * 0.80,
+            radial_dir.get_y() * clamped_radii.get_y() * 0.80,
+            radial_dir.get_z() * clamped_radii.get_z() * 0.80,
         ));
-        let tangent_dir: Vec3 = Vec3::new(-sin_az, 0.24, cos_az).normalize();
-        let leaf_len: f32 = clamped_radii.get_x().max(clamped_radii.get_z()) * 0.42;
-        let leaf_half_width: f32 = leaf_len * 0.48;
+        let tangent_dir: Vec3 = Vec3::new(-sin_az, 0.18, cos_az).normalize();
+        let tuft_len: f32 = clamped_radii.get_x().max(clamped_radii.get_z()) * 0.30;
+        let tuft_half_w: f32 = tuft_len * 0.62;
         let tip_pt: Vec3 =
             anchor_pt
-                .add(radial_dir.scale(leaf_len))
-                .add(Vec3::new(0.0, -leaf_len * 0.14, 0.0));
-        let mid_pt: Vec3 = anchor_pt.add(radial_dir.scale(leaf_len * 0.46));
-        let side_left: Vec3 = mid_pt.add(tangent_dir.scale(leaf_half_width));
-        let side_right: Vec3 = mid_pt.sub(tangent_dir.scale(leaf_half_width));
-        let leaf_norm: Vec3 = radial_dir.add(Vec3::new(0.0, 0.45, 0.0)).normalize();
+                .add(radial_dir.scale(tuft_len))
+                .add(Vec3::new(0.0, tuft_len * 0.08, 0.0));
+        let mid_pt: Vec3 = anchor_pt.add(radial_dir.scale(tuft_len * 0.52));
+        let side_left: Vec3 = mid_pt.add(tangent_dir.scale(tuft_half_w));
+        let side_right: Vec3 = mid_pt.sub(tangent_dir.scale(tuft_half_w));
+        let leaf_norm: Vec3 = radial_dir.add(Vec3::new(0.0, 0.55, 0.0)).normalize();
         let leaf_base: u32 = verts.len() as u32;
         verts.push(Vertex3D::new(anchor_pt, leaf_norm));
         verts.push(Vertex3D::new(side_left, leaf_norm));
@@ -1762,7 +1810,7 @@ fn append_eco_organic_canopy_cluster(
     }
 }
 
-/// Evaluates one weathered strata-cleaved granite rock surface vertex for unit direction `unit_dir`.
+/// Evaluates one fractured plane-cleaved angular granite rock surface vertex for unit direction `unit_dir`.
 ///
 /// # Arguments
 ///
@@ -1773,20 +1821,42 @@ fn append_eco_organic_canopy_cluster(
 ///
 /// # Returns
 ///
-/// - `Vec3` - Grounded 3D rock surface position.
+/// - `Vec3` - Grounded 3D angular granite rock surface position.
 #[must_use]
 fn sample_eco_rock_point(center: Vec3, radii: Vec3, seed: f32, unit_dir: Vec3) -> Vec3 {
     let dir_east: f32 = unit_dir.get_x();
     let dir_elev: f32 = unit_dir.get_y();
     let dir_north: f32 = unit_dir.get_z();
-    let strata: f32 = ((dir_elev * 5.2 + dir_east * 1.4 + seed).sin() * 0.5).abs() * 0.14;
-    let cleave: f32 = eco_organic_billow_3d(
-        Vec3::new(dir_east * 1.8, dir_elev * 1.6, dir_north * 1.8),
+    let planes: [(Vec3, f32); 6] = [
+        (Vec3::new(0.84, 0.42, 0.34).normalize(), 0.86),
+        (Vec3::new(-0.78, 0.48, 0.40).normalize(), 0.84),
+        (Vec3::new(0.28, 0.54, -0.79).normalize(), 0.85),
+        (Vec3::new(-0.36, 0.32, -0.88).normalize(), 0.88),
+        (Vec3::new(0.62, -0.25, -0.74).normalize(), 0.90),
+        (Vec3::new(-0.22, 0.94, 0.26).normalize(), 0.82),
+    ];
+    let mut plane_rad: f32 = 1.24;
+    let rot_s: f32 = seed.sin();
+    let rot_c: f32 = seed.cos();
+    let r_dir: Vec3 = Vec3::new(
+        dir_east * rot_c - dir_north * rot_s,
+        dir_elev,
+        dir_east * rot_s + dir_north * rot_c,
+    );
+    for &(plane_n, plane_d) in planes.iter() {
+        let proj: f32 = r_dir.dot(plane_n);
+        if proj > 0.25 {
+            plane_rad = plane_rad.min(plane_d / proj);
+        }
+    }
+    let ridge_steps: f32 = ((dir_elev * 4.5 + dir_east * 1.9 + seed).sin()).abs() * 0.11;
+    let crag_noise: f32 = eco_organic_billow_3d(
+        Vec3::new(dir_east * 2.2, dir_elev * 1.9, dir_north * 2.2),
         seed,
     );
-    let radius_fac: f32 = (0.96 + cleave * 0.28 - strata).clamp(0.62, 1.32);
-    let flat_elev: f32 = if dir_elev < -0.35 {
-        -0.35 + (dir_elev + 0.35) * 0.25
+    let radius_fac: f32 = (plane_rad.min(1.18) + crag_noise * 0.18 - ridge_steps).clamp(0.56, 1.26);
+    let flat_elev: f32 = if dir_elev < -0.30 {
+        -0.30 + (dir_elev + 0.30) * 0.20
     } else {
         dir_elev
     };
@@ -1796,7 +1866,7 @@ fn sample_eco_rock_point(center: Vec3, radii: Vec3, seed: f32, unit_dir: Vec3) -
     Vec3::new(pos_east, pos_elev, pos_north)
 }
 
-/// Appends a weathered angular granite rock mass with flat grounded base, strata cleavage facets, and natural rock normals.
+/// Appends a sharp-faceted angular granite rock mass with flat grounded base, fractured plane cleavage, and crisp chiseled flat-face normals.
 ///
 /// # Arguments
 ///
@@ -1816,70 +1886,106 @@ fn append_eco_weathered_rock(
     seed: f32,
     mat_slot: u16,
 ) {
-    let lon_segs: usize = 12;
-    let lat_rings: usize = 7;
-    let vertex_base: usize = verts.len();
-    let tri_base: usize = tris.len();
+    let lon_segs: usize = 10;
+    let lat_rings: usize = 6;
     let clamped_radii: Vec3 = Vec3::new(
         radii.get_x().max(0.15),
         radii.get_y().max(0.12),
         radii.get_z().max(0.15),
     );
-    verts.push(Vertex3D::new(
-        sample_eco_rock_point(center, clamped_radii, seed, Vec3::new(0.0, 1.0, 0.0)),
+    let mut ring_pts: Vec<Vec3> = Vec::with_capacity(2 + (lat_rings - 1) * lon_segs);
+    ring_pts.push(sample_eco_rock_point(
+        center,
+        clamped_radii,
+        seed,
         Vec3::new(0.0, 1.0, 0.0),
     ));
     for ring in 1..lat_rings {
         let phi: f32 = PI * (ring as f32) / (lat_rings as f32);
         let (sin_phi, cos_phi): (f32, f32) = phi.sin_cos();
+        let twist: f32 = ((ring as f32) * 0.42) + seed * 0.3;
         for seg in 0..lon_segs {
-            let theta: f32 = TAU * (seg as f32) / (lon_segs as f32);
+            let theta: f32 = TAU * (seg as f32) / (lon_segs as f32) + twist;
             let (sin_theta, cos_theta): (f32, f32) = theta.sin_cos();
             let unit_dir: Vec3 = Vec3::new(sin_phi * cos_theta, cos_phi, sin_phi * sin_theta);
-            verts.push(Vertex3D::new(
-                sample_eco_rock_point(center, clamped_radii, seed, unit_dir),
-                Vec3::zero(),
-            ));
+            ring_pts.push(sample_eco_rock_point(center, clamped_radii, seed, unit_dir));
         }
     }
-    verts.push(Vertex3D::new(
-        sample_eco_rock_point(center, clamped_radii, seed, Vec3::new(0.0, -1.0, 0.0)),
+    ring_pts.push(sample_eco_rock_point(
+        center,
+        clamped_radii,
+        seed,
         Vec3::new(0.0, -1.0, 0.0),
     ));
-    let top_idx: u32 = vertex_base as u32;
-    let ring_start: u32 = top_idx + 1;
-    let bot_idx: u32 = (verts.len() - 1) as u32;
+    let bot_idx: usize = ring_pts.len() - 1;
+    /// Appends one flat-shaded faceted rock triangle with material slot `slot`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Vec<Vertex3D>` - Destination vertex buffer.
+    /// - `&mut Vec<[u32; 3]>` - Destination triangle index buffer.
+    /// - `&mut Vec<u16>` - Destination material slot buffer.
+    /// - `(Vec3, Vec3, Vec3)` - Triangle vertices `(p0, p1, p2)`.
+    /// - `u16` - Assigned rock material slot.
+    fn push_rock_tri(
+        verts_out: &mut Vec<Vertex3D>,
+        tris_out: &mut Vec<[u32; 3]>,
+        mats_out: &mut Vec<u16>,
+        pts: (Vec3, Vec3, Vec3),
+        slot: u16,
+    ) {
+        let (p0, p1, p2): (Vec3, Vec3, Vec3) = pts;
+        let raw_n: Vec3 = p1.sub(p0).cross(p2.sub(p0));
+        let n_len: f32 = raw_n.length();
+        if n_len < 1.0e-6 {
+            return;
+        }
+        let nrm: Vec3 = raw_n.scale(1.0 / n_len);
+        let base_v: u32 = verts_out.len() as u32;
+        verts_out.push(Vertex3D::new(p0, nrm));
+        verts_out.push(Vertex3D::new(p1, nrm));
+        verts_out.push(Vertex3D::new(p2, nrm));
+        tris_out.push([base_v, base_v + 1, base_v + 2]);
+        mats_out.push(slot);
+    }
     for seg in 0..lon_segs {
         let next: usize = (seg + 1) % lon_segs;
-        tris.push([
-            top_idx,
-            ring_start + (next as u32),
-            ring_start + (seg as u32),
-        ]);
-        tri_mats.push(mat_slot);
+        push_rock_tri(
+            verts,
+            tris,
+            tri_mats,
+            (ring_pts[0], ring_pts[1 + next], ring_pts[1 + seg]),
+            mat_slot,
+        );
     }
     for ring in 0..lat_rings.saturating_sub(2) {
-        let ring_curr: u32 = ring_start + (ring * lon_segs) as u32;
-        let ring_next: u32 = ring_start + ((ring + 1) * lon_segs) as u32;
+        let row_curr: usize = 1 + ring * lon_segs;
+        let row_next: usize = 1 + (ring + 1) * lon_segs;
         for seg in 0..lon_segs {
             let next: usize = (seg + 1) % lon_segs;
-            let corner_bl: u32 = ring_curr + (seg as u32);
-            let corner_br: u32 = ring_curr + (next as u32);
-            let corner_tl: u32 = ring_next + (seg as u32);
-            let corner_tr: u32 = ring_next + (next as u32);
-            tris.push([corner_bl, corner_br, corner_tr]);
-            tris.push([corner_bl, corner_tr, corner_tl]);
-            tri_mats.push(mat_slot);
-            tri_mats.push(mat_slot);
+            let p_bl: Vec3 = ring_pts[row_curr + seg];
+            let p_br: Vec3 = ring_pts[row_curr + next];
+            let p_tl: Vec3 = ring_pts[row_next + seg];
+            let p_tr: Vec3 = ring_pts[row_next + next];
+            push_rock_tri(verts, tris, tri_mats, (p_bl, p_br, p_tr), mat_slot);
+            push_rock_tri(verts, tris, tri_mats, (p_bl, p_tr, p_tl), mat_slot);
         }
     }
-    let last_ring: u32 = ring_start + ((lat_rings.saturating_sub(2)) * lon_segs) as u32;
+    let last_ring: usize = 1 + (lat_rings.saturating_sub(2)) * lon_segs;
     for seg in 0..lon_segs {
         let next: usize = (seg + 1) % lon_segs;
-        tris.push([bot_idx, last_ring + (seg as u32), last_ring + (next as u32)]);
-        tri_mats.push(mat_slot);
+        push_rock_tri(
+            verts,
+            tris,
+            tri_mats,
+            (
+                ring_pts[bot_idx],
+                ring_pts[last_ring + seg],
+                ring_pts[last_ring + next],
+            ),
+            mat_slot,
+        );
     }
-    recompute_eco_smooth_normals(verts.as_mut_slice(), tris.as_slice(), vertex_base, tri_base);
 }
 
 /// Appends a double-sided curved tapering grass or reed blade arching outward from `root` along horizontal angle `yaw`.
@@ -2607,7 +2713,7 @@ fn build_bridge_parapet_mesh() -> Mesh3D {
             &mut verts,
             &mut tris,
             &mut tri_mats,
-            Vec3::new(pier_east - 0.80, 1.38, -0.50),
+            Vec3::new(pier_east - 0.80, 1.34, -0.50),
             Vec3::new(pier_east + 0.80, 1.54, 0.50),
             1,
         );
@@ -2837,15 +2943,15 @@ fn build_road_bridge_deck_mesh() -> Mesh3D {
         &mut tris,
         &mut tri_mats,
         Vec3::new(-11.6, -0.34, -4.45),
-        Vec3::new(11.6, 0.006, 4.45),
+        Vec3::new(11.6, 0.028, 4.45),
         0,
     );
     append_eco_box(
         &mut verts,
         &mut tris,
         &mut tri_mats,
-        Vec3::new(-11.4, -0.44, -4.62),
-        Vec3::new(11.4, -0.26, 4.62),
+        Vec3::new(-11.4, -0.46, -4.62),
+        Vec3::new(11.4, -0.28, 4.62),
         1,
     );
     for &pier_east in [-9.6_f32, 9.6_f32].iter() {
@@ -2854,7 +2960,7 @@ fn build_road_bridge_deck_mesh() -> Mesh3D {
             &mut tris,
             &mut tri_mats,
             Vec3::new(pier_east - 1.35, -2.45, -4.70),
-            Vec3::new(pier_east + 1.35, -0.30, 4.70),
+            Vec3::new(pier_east + 1.35, -0.36, 4.70),
             1,
         );
     }
@@ -2888,8 +2994,8 @@ fn build_road_bridge_deck_mesh() -> Mesh3D {
 /// - `Mesh3D` - Contoured translucent river water surface mesh at local `y = 0.0`.
 #[must_use]
 fn build_river_water_strip_mesh(name: &str, north_start: f32, north_end: f32) -> Mesh3D {
-    let segs: usize = 6;
-    let half_width: f32 = 9.4;
+    let segs: usize = 8;
+    let half_width: f32 = RIVER_BANK_TOP_HALF_WIDTH_METERS;
     let north_mid: f32 = (north_start + north_end) * 0.5;
     let east_mid: f32 = river_center_x(north_mid);
     let mut verts: Vec<Vertex3D> = Vec::with_capacity((segs + 1) * 2);
@@ -2929,6 +3035,113 @@ fn build_river_water_strip_mesh(name: &str, north_start: f32, north_end: f32) ->
     finalize_eco_mesh(name, verts, tris, tri_mats, river_mat, Vec::new(), false)
 }
 
+/// Builds a seamless curved quarter-bend water mesh uniting the north-south river channel edge at `main_end_z` with the east-west estuary edge at `estuary_start_x` without gaps or double-blended overlaps.
+///
+/// # Arguments
+///
+/// - `&str` - Registered elbow mesh name.
+/// - `f32` - Junction side sign (`-1.0` for north bend, `+1.0` for south bend).
+/// - `f32` - Longitudinal world Z coordinate where the adjacent main N-S strip ends.
+/// - `f32` - World X coordinate where the adjacent E-W estuary strip begins.
+///
+/// # Returns
+///
+/// - `(Mesh3D, Vec3)` - Upward-facing elbow water surface mesh and its world-space placement origin.
+#[must_use]
+fn build_river_elbow_water_mesh(
+    name: &str,
+    side_sign: f32,
+    main_end_z: f32,
+    estuary_start_x: f32,
+) -> (Mesh3D, Vec3) {
+    let half_width: f32 = RIVER_BANK_TOP_HALF_WIDTH_METERS;
+    let (junc_x, junc_z): (f32, f32) = if side_sign < 0.0 {
+        (RIVER_JUNCTION_NORTH_X, RIVER_JUNCTION_NORTH_Z)
+    } else {
+        (RIVER_JUNCTION_SOUTH_X, RIVER_JUNCTION_SOUTH_Z)
+    };
+    let cx0: f32 = river_center_x(main_end_z);
+    let e_in0: (f32, f32) = (cx0 + half_width, main_end_z);
+    let e_out0: (f32, f32) = (cx0 - half_width, main_end_z);
+    let est_base_z: f32 = side_sign * RIVER_ESTUARY_ABS_Z;
+    let cz1: f32 = est_base_z + 4.5 * (estuary_start_x * 0.032).sin();
+    let e_in1: (f32, f32) = if side_sign < 0.0 {
+        (estuary_start_x, cz1 + half_width)
+    } else {
+        (estuary_start_x, cz1 - half_width)
+    };
+    let e_out1: (f32, f32) = if side_sign < 0.0 {
+        (estuary_start_x, cz1 - half_width)
+    } else {
+        (estuary_start_x, cz1 + half_width)
+    };
+    let in_ctrl: (f32, f32) = (e_in0.0, e_in1.1);
+    let outer_x: f32 = e_out0.0.min(junc_x - 19.5);
+    let outer_z: f32 = if side_sign < 0.0 {
+        e_out1.1.min(junc_z - 19.5)
+    } else {
+        e_out1.1.max(junc_z + 19.5)
+    };
+    let out_c1: (f32, f32) = (outer_x, outer_z);
+    let out_c2: (f32, f32) = (outer_x, outer_z);
+    let origin: Vec3 = Vec3::new(junc_x, RIVER_WATER_SURFACE_ELEV, junc_z);
+    let arc_segs: usize = 16;
+    let rad_segs: usize = 4;
+    let cols: usize = rad_segs + 1;
+    let mut verts: Vec<Vertex3D> = Vec::with_capacity((arc_segs + 1) * cols);
+    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(arc_segs * rad_segs * 2);
+    let mut tri_mats: Vec<u16> = Vec::with_capacity(arc_segs * rad_segs * 2);
+    let up_dir: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+    for a_idx in 0..=arc_segs {
+        let t: f32 = (a_idx as f32) / (arc_segs as f32);
+        let omt: f32 = 1.0 - t;
+        let in_x: f32 = omt * omt * e_in0.0 + 2.0 * omt * t * in_ctrl.0 + t * t * e_in1.0;
+        let in_z: f32 = omt * omt * e_in0.1 + 2.0 * omt * t * in_ctrl.1 + t * t * e_in1.1;
+        let omt2: f32 = omt * omt;
+        let t2: f32 = t * t;
+        let out_x: f32 = omt2 * omt * e_out0.0
+            + 3.0 * omt2 * t * out_c1.0
+            + 3.0 * omt * t2 * out_c2.0
+            + t2 * t * e_out1.0;
+        let out_z: f32 = omt2 * omt * e_out0.1
+            + 3.0 * omt2 * t * out_c1.1
+            + 3.0 * omt * t2 * out_c2.1
+            + t2 * t * e_out1.1;
+        for r_idx in 0..=rad_segs {
+            let rf: f32 = (r_idx as f32) / (rad_segs as f32);
+            let wx: f32 = in_x + (out_x - in_x) * rf;
+            let wz: f32 = in_z + (out_z - in_z) * rf;
+            verts.push(Vertex3D::new(
+                Vec3::new(wx - junc_x, 0.0, wz - junc_z),
+                up_dir,
+            ));
+        }
+    }
+    for a_idx in 0..arc_segs {
+        let row0: u32 = (a_idx * cols) as u32;
+        let row1: u32 = ((a_idx + 1) * cols) as u32;
+        for r_idx in 0..rad_segs {
+            let v00: u32 = row0 + (r_idx as u32);
+            let v01: u32 = v00 + 1;
+            let v10: u32 = row1 + (r_idx as u32);
+            let v11: u32 = v10 + 1;
+            if side_sign < 0.0 {
+                tris.push([v00, v10, v01]);
+                tris.push([v01, v10, v11]);
+            } else {
+                tris.push([v00, v01, v10]);
+                tris.push([v01, v11, v10]);
+            }
+            tri_mats.push(0);
+            tri_mats.push(0);
+        }
+    }
+    let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0E7490), 0.08, 0.08, 0.84)
+        .with_surface_detail(SurfaceDetailMode::RiverWater);
+    let mesh: Mesh3D = finalize_eco_mesh(name, verts, tris, tri_mats, river_mat, Vec::new(), false);
+    (mesh, origin)
+}
+
 /// Builds a contoured east-west estuary water surface strip spanning `[east_start, east_end]` along north or south `side_sign * RIVER_ESTUARY_ABS_Z`.
 ///
 /// # Arguments
@@ -2948,8 +3161,8 @@ fn build_estuary_water_strip_mesh(
     east_end: f32,
     side_sign: f32,
 ) -> Mesh3D {
-    let segs: usize = 16;
-    let base_half_width: f32 = 9.4;
+    let segs: usize = 20;
+    let base_half_width: f32 = RIVER_BANK_TOP_HALF_WIDTH_METERS;
     let east_mid: f32 = (east_start + east_end) * 0.5;
     let base_north: f32 = side_sign * RIVER_ESTUARY_ABS_Z;
     let mut verts: Vec<Vertex3D> = Vec::with_capacity((segs + 1) * 2);
@@ -3000,107 +3213,88 @@ fn build_estuary_water_strip_mesh(
 /// - `Mesh3D` - Unit-normalized (`1 x 1 x 1`) multi-material brick residential mesh.
 #[must_use]
 fn build_midrise_brick_mesh() -> Mesh3D {
-    let mut verts: Vec<Vertex3D> = Vec::with_capacity(160);
-    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(160);
-    let mut tri_mats: Vec<u16> = Vec::with_capacity(160);
-    append_eco_box(
-        &mut verts,
-        &mut tris,
-        &mut tri_mats,
-        Vec3::new(-0.50, 0.0, -0.50),
-        Vec3::new(0.50, 0.16, 0.50),
-        1,
-    );
-    append_eco_box(
-        &mut verts,
-        &mut tris,
-        &mut tri_mats,
-        Vec3::new(-0.48, 0.16, -0.48),
-        Vec3::new(0.48, 0.90, 0.48),
-        0,
-    );
-    append_eco_box(
-        &mut verts,
-        &mut tris,
-        &mut tri_mats,
-        Vec3::new(-0.51, 0.90, -0.51),
-        Vec3::new(0.51, 0.94, 0.51),
-        1,
-    );
+    let mut verts: Vec<Vertex3D> = Vec::with_capacity(280);
+    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(240);
+    let mut tri_mats: Vec<u16> = Vec::with_capacity(240);
+    let r0: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.000, 0.0, 0.480, 0.480);
+    let r1: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.160, 0.0, 0.480, 0.480);
+    let r2: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.160, 0.0, 0.440, 0.440);
+    let r3: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.900, 0.0, 0.440, 0.440);
+    let r4: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.900, 0.0, 0.480, 0.480);
+    let r5: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.940, 0.0, 0.480, 0.480);
+    let r6: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.940, 0.0, 0.240, 0.220);
+    let r7: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 1.000, 0.0, 0.240, 0.220);
+    let shell_rings: [(&[Vec3], u16); 8] = [
+        (&r0, 1),
+        (&r1, 1),
+        (&r2, 1),
+        (&r3, 0),
+        (&r4, 1),
+        (&r5, 1),
+        (&r6, 2),
+        (&r7, 2),
+    ];
+    Mesh3D::push_stepped_polygon_shell(&mut verts, &mut tris, &mut tri_mats, &shell_rings, (1, 2));
     for &balcony_elev in [0.34_f32, 0.56_f32, 0.76_f32].iter() {
         append_eco_box(
             &mut verts,
             &mut tris,
             &mut tri_mats,
-            Vec3::new(-0.34, balcony_elev, 0.48),
-            Vec3::new(0.34, balcony_elev + 0.04, 0.505),
+            Vec3::new(-0.33, balcony_elev, 0.420),
+            Vec3::new(0.33, balcony_elev + 0.036, 0.498),
             1,
         );
         append_eco_box(
             &mut verts,
             &mut tris,
             &mut tri_mats,
-            Vec3::new(-0.34, balcony_elev + 0.04, 0.495),
-            Vec3::new(0.34, balcony_elev + 0.085, 0.505),
+            Vec3::new(-0.312, balcony_elev + 0.018, 0.462),
+            Vec3::new(0.312, balcony_elev + 0.084, 0.480),
             2,
         );
         append_eco_box(
             &mut verts,
             &mut tris,
             &mut tri_mats,
-            Vec3::new(-0.34, balcony_elev, -0.505),
-            Vec3::new(0.34, balcony_elev + 0.04, -0.48),
+            Vec3::new(-0.33, balcony_elev, -0.498),
+            Vec3::new(0.33, balcony_elev + 0.036, -0.420),
             1,
         );
         append_eco_box(
             &mut verts,
             &mut tris,
             &mut tri_mats,
-            Vec3::new(-0.34, balcony_elev + 0.04, -0.505),
-            Vec3::new(0.34, balcony_elev + 0.085, -0.495),
+            Vec3::new(-0.312, balcony_elev + 0.018, -0.480),
+            Vec3::new(0.312, balcony_elev + 0.084, -0.462),
             2,
         );
     }
-    for &pilaster_east in [-0.46_f32, -0.16_f32, 0.16_f32, 0.46_f32].iter() {
-        append_eco_box(
-            &mut verts,
-            &mut tris,
-            &mut tri_mats,
-            Vec3::new(pilaster_east - 0.028, 0.16, 0.472),
-            Vec3::new(pilaster_east + 0.028, 0.90, 0.498),
-            1,
-        );
-        append_eco_box(
-            &mut verts,
-            &mut tris,
-            &mut tri_mats,
-            Vec3::new(pilaster_east - 0.028, 0.16, -0.498),
-            Vec3::new(pilaster_east + 0.028, 0.90, -0.472),
-            1,
-        );
+    for sign_east in [-1.0_f32, 1.0_f32] {
+        for sign_north in [-1.0_f32, 1.0_f32] {
+            append_eco_box(
+                &mut verts,
+                &mut tris,
+                &mut tri_mats,
+                Vec3::new(sign_east * 0.436 - 0.026, 0.140, sign_north * 0.436 - 0.026),
+                Vec3::new(sign_east * 0.436 + 0.026, 0.920, sign_north * 0.436 + 0.026),
+                1,
+            );
+        }
     }
     append_eco_box(
         &mut verts,
         &mut tris,
         &mut tri_mats,
-        Vec3::new(-0.22, 0.14, 0.48),
-        Vec3::new(0.22, 0.175, 0.51),
+        Vec3::new(-0.22, 0.112, 0.460),
+        Vec3::new(0.22, 0.144, 0.500),
         2,
     );
     append_eco_box(
         &mut verts,
         &mut tris,
         &mut tri_mats,
-        Vec3::new(-0.24, 0.94, -0.22),
-        Vec3::new(0.24, 1.00, 0.22),
-        2,
-    );
-    append_eco_box(
-        &mut verts,
-        &mut tris,
-        &mut tri_mats,
-        Vec3::new(0.26, 0.94, -0.30),
-        Vec3::new(0.40, 0.985, -0.14),
+        Vec3::new(0.27, 0.922, -0.30),
+        Vec3::new(0.41, 0.985, -0.14),
         2,
     );
     let brick_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x9A4B3A), 0.12, 0.56, 0.22)
@@ -3121,6 +3315,53 @@ fn build_midrise_brick_mesh() -> Mesh3D {
     )
 }
 
+/// Builds a watertight closed stepped-shell `LOD1` mesh matching `build_midrise_brick_mesh` with zero open edges and preserved sub-materials.
+///
+/// # Returns
+///
+/// - `Mesh3D` - Watertight closed `LOD1` brick residential mesh.
+#[must_use]
+fn build_midrise_brick_lod1() -> Mesh3D {
+    let mut verts: Vec<Vertex3D> = Vec::with_capacity(96);
+    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(64);
+    let mut tri_mats: Vec<u16> = Vec::with_capacity(64);
+    let r0: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.000, 0.0, 0.480, 0.480);
+    let r1: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.160, 0.0, 0.480, 0.480);
+    let r2: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.160, 0.0, 0.440, 0.440);
+    let r3: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.900, 0.0, 0.440, 0.440);
+    let r4: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.900, 0.0, 0.480, 0.480);
+    let r5: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.940, 0.0, 0.480, 0.480);
+    let r6: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.940, 0.0, 0.240, 0.220);
+    let r7: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 1.000, 0.0, 0.240, 0.220);
+    let shell_rings: [(&[Vec3], u16); 8] = [
+        (&r0, 1),
+        (&r1, 1),
+        (&r2, 1),
+        (&r3, 0),
+        (&r4, 1),
+        (&r5, 1),
+        (&r6, 2),
+        (&r7, 2),
+    ];
+    Mesh3D::push_stepped_polygon_shell(&mut verts, &mut tris, &mut tri_mats, &shell_rings, (1, 2));
+    let brick_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x9A4B3A), 0.12, 0.56, 0.22)
+        .with_surface_detail(SurfaceDetailMode::MasonryBrick);
+    let sub_mats: Vec<PbrMaterial> = vec![
+        PbrMaterial::dielectric(Color::hex(0xCBD5E1), 0.62)
+            .with_surface_detail(SurfaceDetailMode::StoneCobble),
+        PbrMaterial::metallic(Color::hex(0x475569), 0.44),
+    ];
+    finalize_eco_mesh(
+        &format!("{ECO_MESH_MIDRISE_BRICK}_{MESH_LOD1_SUFFIX}"),
+        verts,
+        tris,
+        tri_mats,
+        brick_mat,
+        sub_mats,
+        true,
+    )
+}
+
 /// Builds a terraced travertine-and-glass commercial block with stepped setbacks, cornice bands, and rooftop helipad trim.
 ///
 /// # Returns
@@ -3128,57 +3369,48 @@ fn build_midrise_brick_mesh() -> Mesh3D {
 /// - `Mesh3D` - Unit-normalized (`1 x 1 x 1`) multi-material terraced building mesh.
 #[must_use]
 fn build_terrace_stone_mesh() -> Mesh3D {
-    let mut verts: Vec<Vertex3D> = Vec::with_capacity(144);
-    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(144);
-    let mut tri_mats: Vec<u16> = Vec::with_capacity(144);
-    append_eco_box(
-        &mut verts,
-        &mut tris,
-        &mut tri_mats,
-        Vec3::new(-0.50, 0.0, -0.50),
-        Vec3::new(0.50, 0.24, 0.50),
-        1,
-    );
-    append_eco_box(
-        &mut verts,
-        &mut tris,
-        &mut tri_mats,
-        Vec3::new(-0.49, 0.24, -0.49),
-        Vec3::new(0.49, 0.275, 0.49),
-        1,
-    );
-    append_eco_box(
-        &mut verts,
-        &mut tris,
-        &mut tri_mats,
-        Vec3::new(-0.46, 0.275, -0.46),
-        Vec3::new(0.46, 0.68, 0.46),
-        0,
-    );
-    append_eco_box(
-        &mut verts,
-        &mut tris,
-        &mut tri_mats,
-        Vec3::new(-0.485, 0.66, -0.485),
-        Vec3::new(0.485, 0.695, 0.485),
-        1,
-    );
-    append_eco_box(
-        &mut verts,
-        &mut tris,
-        &mut tri_mats,
-        Vec3::new(-0.37, 0.695, -0.37),
-        Vec3::new(0.37, 0.94, 0.37),
-        0,
-    );
+    let mut verts: Vec<Vertex3D> = Vec::with_capacity(240);
+    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(200);
+    let mut tri_mats: Vec<u16> = Vec::with_capacity(200);
+    let r0: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.000, 0.0, 0.475, 0.475);
+    let r1: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.240, 0.0, 0.475, 0.475);
+    let r2: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.240, 0.0, 0.495, 0.495);
+    let r3: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.275, 0.0, 0.495, 0.495);
+    let r4: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.275, 0.0, 0.440, 0.440);
+    let r5: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.660, 0.0, 0.440, 0.440);
+    let r6: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.660, 0.0, 0.480, 0.480);
+    let r7: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.695, 0.0, 0.480, 0.480);
+    let r8: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.695, 0.0, 0.365, 0.365);
+    let r9: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.940, 0.0, 0.365, 0.365);
+    let r10: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.940, 0.0, 0.220, 0.220);
+    let r11: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.970, 0.0, 0.220, 0.220);
+    let r12: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.970, 0.0, 0.080, 0.080);
+    let r13: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 1.000, 0.0, 0.080, 0.080);
+    let shell_rings: [(&[Vec3], u16); 14] = [
+        (&r0, 1),
+        (&r1, 1),
+        (&r2, 1),
+        (&r3, 1),
+        (&r4, 1),
+        (&r5, 0),
+        (&r6, 1),
+        (&r7, 1),
+        (&r8, 1),
+        (&r9, 0),
+        (&r10, 2),
+        (&r11, 2),
+        (&r12, 2),
+        (&r13, 1),
+    ];
+    Mesh3D::push_stepped_polygon_shell(&mut verts, &mut tris, &mut tri_mats, &shell_rings, (1, 1));
     for sign_east in [-1.0_f32, 1.0_f32] {
         for sign_north in [-1.0_f32, 1.0_f32] {
             append_eco_box(
                 &mut verts,
                 &mut tris,
                 &mut tri_mats,
-                Vec3::new(sign_east * 0.44 - 0.035, 0.24, sign_north * 0.44 - 0.035),
-                Vec3::new(sign_east * 0.44 + 0.035, 0.68, sign_north * 0.44 + 0.035),
+                Vec3::new(sign_east * 0.432 - 0.030, 0.258, sign_north * 0.432 - 0.030),
+                Vec3::new(sign_east * 0.432 + 0.030, 0.678, sign_north * 0.432 + 0.030),
                 1,
             );
         }
@@ -3187,25 +3419,9 @@ fn build_terrace_stone_mesh() -> Mesh3D {
         &mut verts,
         &mut tris,
         &mut tri_mats,
-        Vec3::new(-0.24, 0.20, 0.46),
-        Vec3::new(0.24, 0.235, 0.50),
+        Vec3::new(-0.24, 0.190, 0.455),
+        Vec3::new(0.24, 0.222, 0.500),
         2,
-    );
-    append_eco_box(
-        &mut verts,
-        &mut tris,
-        &mut tri_mats,
-        Vec3::new(-0.22, 0.94, -0.22),
-        Vec3::new(0.22, 0.97, 0.22),
-        2,
-    );
-    append_eco_box(
-        &mut verts,
-        &mut tris,
-        &mut tri_mats,
-        Vec3::new(-0.08, 0.97, -0.08),
-        Vec3::new(0.08, 1.00, 0.08),
-        1,
     );
     let facade_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0xB8A68E), 0.26, 0.34, 0.40)
         .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade);
@@ -3225,6 +3441,51 @@ fn build_terrace_stone_mesh() -> Mesh3D {
     )
 }
 
+/// Builds a watertight closed stepped-shell `LOD1` mesh matching `build_terrace_stone_mesh` with zero open edges and preserved sub-materials.
+///
+/// # Returns
+///
+/// - `Mesh3D` - Watertight closed `LOD1` terraced building mesh.
+#[must_use]
+fn build_terrace_stone_lod1() -> Mesh3D {
+    let mut verts: Vec<Vertex3D> = Vec::with_capacity(96);
+    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(64);
+    let mut tri_mats: Vec<u16> = Vec::with_capacity(64);
+    let r0: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.000, 0.0, 0.485, 0.485);
+    let r1: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.275, 0.0, 0.485, 0.485);
+    let r2: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.275, 0.0, 0.440, 0.440);
+    let r3: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.695, 0.0, 0.440, 0.440);
+    let r4: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.695, 0.0, 0.365, 0.365);
+    let r5: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 0.940, 0.0, 0.365, 0.365);
+    let r6: [Vec3; 4] = Mesh3D::building_rect_ring(0.0, 1.000, 0.0, 0.220, 0.220);
+    let shell_rings: [(&[Vec3], u16); 7] = [
+        (&r0, 1),
+        (&r1, 1),
+        (&r2, 1),
+        (&r3, 0),
+        (&r4, 1),
+        (&r5, 0),
+        (&r6, 2),
+    ];
+    Mesh3D::push_stepped_polygon_shell(&mut verts, &mut tris, &mut tri_mats, &shell_rings, (1, 2));
+    let facade_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0xB8A68E), 0.26, 0.34, 0.40)
+        .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade);
+    let sub_mats: Vec<PbrMaterial> = vec![
+        PbrMaterial::dielectric(Color::hex(0x94A3B8), 0.58)
+            .with_surface_detail(SurfaceDetailMode::StoneCobble),
+        PbrMaterial::metallic(Color::hex(0x334155), 0.36),
+    ];
+    finalize_eco_mesh(
+        &format!("{ECO_MESH_TERRACE_STONE}_{MESH_LOD1_SUFFIX}"),
+        verts,
+        tris,
+        tri_mats,
+        facade_mat,
+        sub_mats,
+        true,
+    )
+}
+
 /// Builds a rolling multi-crest coastal green horizon hill mesh (`1 x 1 x 1` normalized mound).
 ///
 /// # Returns
@@ -3232,39 +3493,47 @@ fn build_terrace_stone_mesh() -> Mesh3D {
 /// - `Mesh3D` - Organic rolling coastal hill mesh.
 #[must_use]
 fn build_coastal_hill_mesh() -> Mesh3D {
-    let mut verts: Vec<Vertex3D> = Vec::with_capacity(96);
-    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(96);
-    let mut tri_mats: Vec<u16> = Vec::with_capacity(96);
-    append_eco_frustum(
+    let mut verts: Vec<Vertex3D> = Vec::with_capacity(420);
+    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(320);
+    let mut tri_mats: Vec<u16> = Vec::with_capacity(320);
+    append_eco_weathered_rock(
         &mut verts,
         &mut tris,
         &mut tri_mats,
-        Vec3::zero(),
-        (0.58, 0.50, 0.30),
-        8,
+        Vec3::new(0.0, 0.34, 0.0),
+        Vec3::new(0.56, 0.56, 0.50),
+        1.7,
         0,
     );
-    append_eco_frustum(
+    append_eco_weathered_rock(
         &mut verts,
         &mut tris,
         &mut tri_mats,
-        Vec3::new(0.06, 0.56, -0.04),
-        (0.44, 0.30, 0.08),
-        8,
+        Vec3::new(0.28, 0.24, -0.18),
+        Vec3::new(0.38, 0.38, 0.34),
+        4.3,
         1,
     );
-    let hill_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x2F6B3C), 0.84)
-        .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
+    append_eco_weathered_rock(
+        &mut verts,
+        &mut tris,
+        &mut tri_mats,
+        Vec3::new(-0.30, 0.22, 0.20),
+        Vec3::new(0.36, 0.34, 0.36),
+        7.1,
+        2,
+    );
+    let granite_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x6C737B), 0.90);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0x3F8249), 0.80)
-            .with_surface_detail(SurfaceDetailMode::OrganicFoliage),
+        PbrMaterial::dielectric(Color::hex(0x4E555E), 0.92),
+        PbrMaterial::dielectric(Color::hex(0x5A6655), 0.88),
     ];
     finalize_eco_mesh(
         ECO_MESH_COASTAL_HILL,
         verts,
         tris,
         tri_mats,
-        hill_mat,
+        granite_mat,
         sub_mats,
         true,
     )
@@ -3648,6 +3917,7 @@ fn build_tree_willow_lod() -> MeshLodChain {
         (Vec3::new(0.08, 4.40, 0.0), 0.13),
     ];
     append_eco_curved_tube(&mut verts, &mut tris, &mut tri_mats, &trunk_pts, 9, 1);
+    let mut bough_anchors: Vec<(Vec3, f32)> = Vec::with_capacity(30);
     for bough_idx in 0..5usize {
         let ang: f32 = (bough_idx as f32) * TAU / 5.0 + 0.25;
         let (sin_ang, cos_ang): (f32, f32) = ang.sin_cos();
@@ -3667,63 +3937,66 @@ fn build_tree_willow_lod() -> MeshLodChain {
             &mut tris,
             &mut tri_mats,
             tip_pt.add(Vec3::new(0.0, 0.32, 0.0)),
-            Vec3::new(1.12, 0.72, 1.08),
-            ((bough_idx as f32) * 2.3, 0.30),
+            Vec3::new(1.18, 0.76, 1.14),
+            ((bough_idx as f32) * 2.3, 0.28),
             if bough_idx % 2 == 0 { 0 } else { 2 },
         );
+        for sub_idx in 0..6usize {
+            let sub_ang: f32 = ang + ((sub_idx as f32) - 2.5) * 0.24;
+            let (s_sub, c_sub): (f32, f32) = sub_ang.sin_cos();
+            let rad_frac: f32 = 0.68 + ((sub_idx % 3) as f32) * 0.18;
+            let anchor: Vec3 = Vec3::new(
+                0.18 + c_sub * (2.15 * rad_frac),
+                4.55 + ((sub_idx % 2) as f32) * 0.42,
+                0.04 + s_sub * (2.15 * rad_frac),
+            );
+            bough_anchors.push((anchor, sub_ang));
+        }
     }
     append_eco_organic_canopy_cluster(
         &mut verts,
         &mut tris,
         &mut tri_mats,
         Vec3::new(0.12, 5.55, 0.04),
-        Vec3::new(1.78, 0.92, 1.72),
-        (9.4, 0.28),
+        Vec3::new(1.82, 0.94, 1.76),
+        (9.4, 0.26),
         2,
     );
-    let curtain_count: usize = 18;
-    for curtain_idx in 0..curtain_count {
-        let ang: f32 = (curtain_idx as f32) * TAU / (curtain_count as f32);
+    for (curtain_idx, &(anchor, ang)) in bough_anchors.iter().enumerate() {
         let (sin_ang, cos_ang): (f32, f32) = ang.sin_cos();
-        let rad: f32 = 1.68 + ((curtain_idx % 3) as f32) * 0.28;
-        let top_elev: f32 = 4.95 + ((curtain_idx % 2) as f32) * 0.35;
-        let bot_elev: f32 = 1.45 + ((curtain_idx * 3) % 5) as f32 * 0.24;
-        let mid_elev: f32 = (top_elev + bot_elev) * 0.5;
-        let sway: f32 = ((curtain_idx as f32) * 1.7).sin() * 0.16;
-        let strand: [(Vec3, f32); 4] = [
-            (
-                Vec3::new(cos_ang * (rad - 0.18), top_elev, sin_ang * (rad - 0.18)),
-                0.16,
-            ),
-            (
-                Vec3::new(cos_ang * rad + sway * 0.3, top_elev - 0.95, sin_ang * rad),
-                0.19,
-            ),
-            (
-                Vec3::new(
-                    cos_ang * (rad + 0.10) + sway,
-                    mid_elev,
-                    sin_ang * (rad + 0.10),
-                ),
-                0.14,
-            ),
-            (
-                Vec3::new(
-                    cos_ang * (rad + 0.06) + sway * 1.3,
-                    bot_elev,
-                    sin_ang * (rad + 0.06),
-                ),
-                0.05,
-            ),
-        ];
-        append_eco_curved_tube(
-            &mut verts,
-            &mut tris,
-            &mut tri_mats,
-            &strand,
-            5,
-            if curtain_idx % 2 == 0 { 0 } else { 2 },
-        );
+        let rad_out: Vec3 = Vec3::new(cos_ang, 0.0, sin_ang);
+        let side_tan: Vec3 = Vec3::new(-sin_ang, 0.0, cos_ang);
+        let drop_len: f32 = 2.05 + ((curtain_idx * 5) % 6) as f32 * 0.24;
+        let segs: usize = 5;
+        let mat_slot: u16 = if curtain_idx.is_multiple_of(2) { 0 } else { 2 };
+        let base_v: u32 = verts.len() as u32;
+        for step in 0..=segs {
+            let t: f32 = (step as f32) / (segs as f32);
+            let out_arch: f32 = (t * 0.34).min(0.24) + (t * PI).sin() * 0.08;
+            let sway_lat: f32 = ((curtain_idx as f32) * 1.4 + t * 2.1).sin() * 0.09 * t;
+            let center_p: Vec3 = anchor
+                .add(rad_out.scale(out_arch))
+                .add(side_tan.scale(sway_lat))
+                .add(Vec3::new(0.0, -drop_len * t, 0.0));
+            let half_w: f32 = (0.075 * (1.0 - t * 0.72)).max(0.014);
+            let nrm: Vec3 = rad_out
+                .add(Vec3::new(0.0, 0.28 * (1.0 - t), 0.0))
+                .normalize();
+            verts.push(Vertex3D::new(center_p.sub(side_tan.scale(half_w)), nrm));
+            verts.push(Vertex3D::new(center_p.add(side_tan.scale(half_w)), nrm));
+        }
+        for step in 0..segs {
+            let row0: u32 = base_v + (step * 2) as u32;
+            let row1: u32 = row0 + 2;
+            tris.push([row0, row0 + 1, row1 + 1]);
+            tris.push([row0, row1 + 1, row1]);
+            tris.push([row0, row1 + 1, row0 + 1]);
+            tris.push([row0, row1, row1 + 1]);
+            tri_mats.push(mat_slot);
+            tri_mats.push(mat_slot);
+            tri_mats.push(mat_slot);
+            tri_mats.push(mat_slot);
+        }
     }
     let willow_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x659E54), 0.76)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
@@ -4528,12 +4801,8 @@ fn build_river_boulder_mesh() -> Mesh3D {
         7.9,
         1,
     );
-    let rock_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x64748B), 0.82)
-        .with_surface_detail(SurfaceDetailMode::StoneCobble);
-    let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0x4E6852), 0.84)
-            .with_surface_detail(SurfaceDetailMode::StoneCobble),
-    ];
+    let rock_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x64748B), 0.88);
+    let sub_mats: Vec<PbrMaterial> = vec![PbrMaterial::dielectric(Color::hex(0x4E6852), 0.90)];
     finalize_eco_mesh(
         ECO_MESH_RIVER_BOULDER,
         verts,
@@ -4626,23 +4895,30 @@ fn eco_organic_billow_3d(sample_pt: Vec3, seed: f32) -> f32 {
 /// - `Vec3` - Displaced 3D vertex position on the cloud lobe surface.
 #[must_use]
 fn sample_eco_cloud_lobe_point(center: Vec3, radii: Vec3, unit_dir: Vec3, seed: f32) -> Vec3 {
+    let dx: f32 = unit_dir.get_x();
+    let dy: f32 = unit_dir.get_y();
+    let dz: f32 = unit_dir.get_z();
     let base_pt: Vec3 = Vec3::new(
-        center.get_x() + unit_dir.get_x() * radii.get_x(),
-        center.get_y() + unit_dir.get_y() * radii.get_y(),
-        center.get_z() + unit_dir.get_z() * radii.get_z(),
+        center.get_x() + dx * radii.get_x(),
+        center.get_y() + dy * radii.get_y(),
+        center.get_z() + dz * radii.get_z(),
     );
-    let disp: f32 = eco_organic_billow_3d(base_pt.scale(0.55), seed);
-    let top_boost: f32 = (unit_dir.get_y() * 0.5 + 0.5).clamp(0.0, 1.0);
-    let rad_scale: f32 = 1.0 + disp * (0.14 + 0.14 * top_boost);
-    let flat_elev: f32 = if unit_dir.get_y() < -0.18 {
-        -0.18 + (unit_dir.get_y() + 0.18) * 0.42
+    let disp: f32 = eco_organic_billow_3d(base_pt.scale(0.32), seed);
+    let turret_a: f32 = (-((dx - 0.12).powi(2) + (dz + 0.08).powi(2)) * 2.4).exp();
+    let turret_b: f32 = (-((dx + 0.48).powi(2) + (dz - 0.18).powi(2)) * 3.1).exp();
+    let turret_c: f32 = (-((dx - 0.52).powi(2) + (dz - 0.22).powi(2)) * 3.4).exp();
+    let top_mask: f32 = ((dy - 0.02) / 0.65).clamp(0.0, 1.0);
+    let turret_lift: f32 = (turret_a * 0.42 + turret_b * 0.28 + turret_c * 0.24) * top_mask;
+    let rad_scale: f32 = (1.0 + disp * (0.14 + 0.16 * top_mask)).clamp(0.76, 1.32);
+    let flat_elev: f32 = if dy < -0.14 {
+        -0.14 + (dy + 0.14) * 0.24
     } else {
-        unit_dir.get_y()
+        dy + turret_lift
     };
     Vec3::new(
-        center.get_x() + unit_dir.get_x() * radii.get_x() * rad_scale,
-        center.get_y() + flat_elev * radii.get_y() * rad_scale,
-        center.get_z() + unit_dir.get_z() * radii.get_z() * rad_scale,
+        center.get_x() + dx * radii.get_x() * rad_scale,
+        center.get_y() + flat_elev * radii.get_y() * (0.94 + disp * 0.12),
+        center.get_z() + dz * radii.get_z() * rad_scale,
     )
 }
 
@@ -4764,57 +5040,36 @@ fn append_eco_cloud_lobe(
 /// - `Mesh3D` - Volumetric cumulus cloud cluster mesh.
 #[must_use]
 fn build_cumulus_cloud_mesh(large_cluster: bool) -> Mesh3D {
-    let mut verts: Vec<Vertex3D> = Vec::with_capacity(640);
-    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(1100);
-    let mut tri_mats: Vec<u16> = Vec::with_capacity(1100);
+    let mut verts: Vec<Vertex3D> = Vec::with_capacity(420);
+    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(780);
+    let mut tri_mats: Vec<u16> = Vec::with_capacity(780);
     let name: &str = if large_cluster {
         ECO_MESH_CLOUD_LARGE
     } else {
         ECO_MESH_CLOUD_PUFF
     };
     if large_cluster {
-        let lobes: [(Vec3, Vec3, f32); 8] = [
-            (Vec3::new(0.0, 0.0, 0.0), Vec3::new(5.4, 2.35, 4.0), 0.7),
-            (Vec3::new(-4.3, -0.22, 0.5), Vec3::new(3.8, 1.75, 3.1), 1.9),
-            (Vec3::new(4.5, -0.18, -0.6), Vec3::new(4.0, 1.85, 3.2), 3.1),
-            (Vec3::new(-1.5, 1.85, -0.25), Vec3::new(3.4, 2.25, 2.8), 4.4),
-            (Vec3::new(2.1, 1.60, 0.55), Vec3::new(3.1, 2.00, 2.5), 5.8),
-            (Vec3::new(0.3, -0.30, 2.8), Vec3::new(3.6, 1.55, 2.4), 7.2),
-            (Vec3::new(-1.2, -0.25, -2.6), Vec3::new(3.3, 1.48, 2.3), 8.6),
-            (Vec3::new(0.2, 2.75, 0.1), Vec3::new(2.3, 1.65, 2.1), 10.1),
-        ];
-        for &(center, radii, seed) in lobes.iter() {
-            append_eco_cloud_lobe(
-                &mut verts,
-                &mut tris,
-                &mut tri_mats,
-                (center, radii),
-                (12, 7),
-                seed,
-                0,
-            );
-        }
+        append_eco_cloud_lobe(
+            &mut verts,
+            &mut tris,
+            &mut tri_mats,
+            (Vec3::zero(), Vec3::new(8.6, 3.25, 6.2)),
+            (28, 14),
+            1.7,
+            0,
+        );
     } else {
-        let lobes: [(Vec3, Vec3, f32); 5] = [
-            (Vec3::new(0.0, 0.0, 0.0), Vec3::new(3.8, 1.72, 2.8), 1.3),
-            (Vec3::new(-2.7, -0.18, 0.35), Vec3::new(2.6, 1.32, 2.2), 2.7),
-            (Vec3::new(2.8, -0.15, -0.25), Vec3::new(2.7, 1.38, 2.2), 4.1),
-            (Vec3::new(0.25, 1.38, 0.05), Vec3::new(2.4, 1.55, 2.0), 5.5),
-            (Vec3::new(-0.4, -0.15, 1.75), Vec3::new(2.2, 1.15, 1.7), 6.9),
-        ];
-        for &(center, radii, seed) in lobes.iter() {
-            append_eco_cloud_lobe(
-                &mut verts,
-                &mut tris,
-                &mut tri_mats,
-                (center, radii),
-                (12, 7),
-                seed,
-                0,
-            );
-        }
+        append_eco_cloud_lobe(
+            &mut verts,
+            &mut tris,
+            &mut tri_mats,
+            (Vec3::zero(), Vec3::new(5.8, 2.35, 4.4)),
+            (22, 12),
+            4.3,
+            0,
+        );
     }
-    let cloud_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xF8FAFC), 0.92)
+    let cloud_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xF8FAFC), 0.96)
         .with_surface_detail(SurfaceDetailMode::VolumetricCloud);
     finalize_eco_mesh(name, verts, tris, tri_mats, cloud_mat, Vec::new(), true)
 }
@@ -5104,17 +5359,23 @@ fn register_city_eco_mesh_kit(world: &mut World3D) -> CityEcoMeshKit3D {
         park_bench: world.register_mesh(build_park_bench_lod()),
         bollard: world.register_mesh(MeshLodChain::with_mid_lod(build_bollard_mesh())),
         fire_hydrant: world.register_mesh(MeshLodChain::with_mid_lod(build_fire_hydrant_mesh())),
-        bus_shelter: world.register_mesh(MeshLodChain::with_mid_lod(build_bus_shelter_mesh())),
+        bus_shelter: world.register_mesh(MeshLodChain::single_level(build_bus_shelter_mesh())),
         promenade_lamp: world
             .register_mesh(MeshLodChain::with_mid_lod(build_promenade_lamp_mesh())),
         bridge_parapet: world
-            .register_mesh(MeshLodChain::with_mid_lod(build_bridge_parapet_mesh())),
-        bridge_deck: world.register_mesh(MeshLodChain::with_mid_lod(build_road_bridge_deck_mesh())),
-        footbridge: world.register_mesh(MeshLodChain::with_mid_lod(build_footbridge_mesh())),
+            .register_mesh(MeshLodChain::single_level(build_bridge_parapet_mesh())),
+        bridge_deck: world.register_mesh(MeshLodChain::single_level(build_road_bridge_deck_mesh())),
+        footbridge: world.register_mesh(MeshLodChain::single_level(build_footbridge_mesh())),
         river_embankment: world
-            .register_mesh(MeshLodChain::with_mid_lod(build_river_embankment_mesh())),
-        midrise_brick: world.register_mesh(MeshLodChain::from_mesh(build_midrise_brick_mesh())),
-        terrace_stone: world.register_mesh(MeshLodChain::from_mesh(build_terrace_stone_mesh())),
+            .register_mesh(MeshLodChain::single_level(build_river_embankment_mesh())),
+        midrise_brick: world.register_mesh(MeshLodChain::from_lod_levels(
+            build_midrise_brick_mesh(),
+            build_midrise_brick_lod1(),
+        )),
+        terrace_stone: world.register_mesh(MeshLodChain::from_lod_levels(
+            build_terrace_stone_mesh(),
+            build_terrace_stone_lod1(),
+        )),
         coastal_hill: world.register_mesh(MeshLodChain::from_mesh(build_coastal_hill_mesh())),
         tree_oak: world.register_mesh(build_tree_oak_lod()),
         tree_cypress: world.register_mesh(build_tree_cypress_lod()),
@@ -5383,19 +5644,22 @@ fn populate_perimeter_skyline_and_hills(
     let mut bldg_serial: usize = 0;
     let mut z_cursor: f32 = -288.0;
     while z_cursor <= 288.0 {
-        let row_h: f32 = 22.0 + (((bldg_serial * 11) % 5) as f32) * 7.5;
-        let use_brick_outer: bool = bldg_serial.is_multiple_of(2);
-        let pal_outer: usize = bldg_serial;
-        try_place_perimeter_building(
-            world,
-            tracker,
-            kit,
-            &mut bldg_serial,
-            (-140.5, z_cursor),
-            (14.2, row_h, 15.2),
-            (use_brick_outer, pal_outer),
-        );
-        if (z_cursor - (-118.0)).abs() > 18.0 && (z_cursor - 118.0).abs() > 18.0 {
+        let is_west_pass: bool = z_cursor.abs() < 22.0
+            || (z_cursor + 118.0).abs() < 20.0
+            || (z_cursor - 118.0).abs() < 20.0;
+        if !is_west_pass {
+            let row_h: f32 = 22.0 + (((bldg_serial * 11) % 5) as f32) * 7.5;
+            let use_brick_outer: bool = bldg_serial.is_multiple_of(2);
+            let pal_outer: usize = bldg_serial;
+            try_place_perimeter_building(
+                world,
+                tracker,
+                kit,
+                &mut bldg_serial,
+                (-140.5, z_cursor),
+                (14.2, row_h, 15.2),
+                (use_brick_outer, pal_outer),
+            );
             let inner_h: f32 = 18.0 + (((bldg_serial * 7) % 4) as f32) * 6.5;
             let use_brick_inner: bool = !bldg_serial.is_multiple_of(3);
             let pal_inner: usize = bldg_serial + 1;
@@ -5428,30 +5692,32 @@ fn populate_perimeter_skyline_and_hills(
     }
     let mut x_cursor: f32 = -132.0;
     while x_cursor <= 126.0 {
-        let n_h: f32 = 26.0 + (((bldg_serial * 9) % 5) as f32) * 8.0;
-        let use_brick_n: bool = bldg_serial % 2 == 1;
-        let pal_n: usize = bldg_serial;
-        try_place_perimeter_building(
-            world,
-            tracker,
-            kit,
-            &mut bldg_serial,
-            (x_cursor, -296.0),
-            (15.0, n_h, 15.0),
-            (use_brick_n, pal_n),
-        );
-        let s_h: f32 = 24.0 + (((bldg_serial * 13) % 5) as f32) * 7.5;
-        let use_brick_s: bool = bldg_serial.is_multiple_of(2);
-        let pal_s: usize = bldg_serial + 2;
-        try_place_perimeter_building(
-            world,
-            tracker,
-            kit,
-            &mut bldg_serial,
-            (x_cursor + 4.0, 296.0),
-            (15.0, s_h, 15.0),
-            (use_brick_s, pal_s),
-        );
+        if x_cursor.abs() > 18.0 {
+            let n_h: f32 = 26.0 + (((bldg_serial * 9) % 5) as f32) * 8.0;
+            let use_brick_n: bool = bldg_serial % 2 == 1;
+            let pal_n: usize = bldg_serial;
+            try_place_perimeter_building(
+                world,
+                tracker,
+                kit,
+                &mut bldg_serial,
+                (x_cursor, -296.0),
+                (15.0, n_h, 15.0),
+                (use_brick_n, pal_n),
+            );
+            let s_h: f32 = 24.0 + (((bldg_serial * 13) % 5) as f32) * 7.5;
+            let use_brick_s: bool = bldg_serial.is_multiple_of(2);
+            let pal_s: usize = bldg_serial + 2;
+            try_place_perimeter_building(
+                world,
+                tracker,
+                kit,
+                &mut bldg_serial,
+                (x_cursor + 4.0, 296.0),
+                (15.0, s_h, 15.0),
+                (use_brick_s, pal_s),
+            );
+        }
         x_cursor += 24.0;
     }
     let corner_specs: [(f32, f32, f32, f32, bool); 10] = [
@@ -5478,30 +5744,34 @@ fn populate_perimeter_skyline_and_hills(
         );
     }
     summary.set_perimeter_building_count(bldg_serial);
-    let hill_specs: [(f32, f32, f32, f32, f32); 10] = [
-        (-154.0, -244.0, 8.2, 18.0, 44.0),
-        (-154.0, -162.0, 8.2, 22.0, 48.0),
-        (-154.0, -68.0, 8.2, 19.0, 46.0),
-        (-154.0, 48.0, 8.2, 21.0, 48.0),
-        (-154.0, 168.0, 8.2, 20.0, 46.0),
-        (-154.0, 250.0, 8.2, 18.0, 44.0),
-        (-74.0, -311.0, 44.0, 19.0, 12.0),
-        (46.0, -311.0, 48.0, 21.0, 12.0),
-        (-74.0, 311.0, 44.0, 18.0, 12.0),
-        (46.0, 311.0, 48.0, 20.0, 12.0),
+    let crag_specs: [(f32, f32, f32, f32, f32); 10] = [
+        (-286.0, -252.0, 22.0, 14.0, 26.0),
+        (-332.0, -172.0, 26.0, 17.0, 28.0),
+        (-312.0, -76.0, 24.0, 15.0, 24.0),
+        (-342.0, 24.0, 28.0, 19.0, 30.0),
+        (-322.0, 178.0, 25.0, 16.0, 27.0),
+        (-278.0, 266.0, 22.0, 14.0, 25.0),
+        (-96.0, -408.0, 26.0, 15.0, 20.0),
+        (-204.0, -392.0, 24.0, 14.0, 19.0),
+        (-92.0, 408.0, 26.0, 15.0, 20.0),
+        (-202.0, 392.0, 24.0, 14.0, 19.0),
     ];
-    let hill_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x2F6B3C), 0.84)
-        .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
+    let crag_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x6C737B), 0.90);
     let mut hill_count: usize = 0;
-    for (idx, &(hx, hz, sx, sy, sz)) in hill_specs.iter().enumerate() {
+    for (idx, &(hx, hz, sx, sy, sz)) in crag_specs.iter().enumerate() {
         let name: String = format!("{ECO_PREFIX_COASTAL_HILL}_{idx}");
+        let base_elev: f32 = (city_terrain_height(hx, hz) - 1.8).max(0.0);
         let placed: Option<usize> = try_spawn_static_eco(
             world,
             tracker,
             &name,
             kit.get_coastal_hill(),
-            Transform3D::new(Vec3::new(hx, 0.0, hz), 0.0, Vec3::new(sx, sy, sz)),
-            hill_mat,
+            Transform3D::new(
+                Vec3::new(hx, base_elev, hz),
+                (idx as f32) * 0.72,
+                Vec3::new(sx, sy, sz),
+            ),
+            crag_mat,
             (false, false),
         );
         if placed.is_some() {
@@ -6005,12 +6275,17 @@ fn populate_river_and_bridges(
     let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0E7490), 0.08, 0.08, 0.84)
         .with_surface_detail(SurfaceDetailMode::RiverWater);
     let strip_count: usize = 22;
-    let strip_north_min: f32 = -264.0;
-    let strip_north_step: f32 = 24.0;
+    let strip_north_min: f32 = -250.0;
+    let strip_north_max: f32 = 248.0;
+    let strip_north_step: f32 = (strip_north_max - strip_north_min) / (strip_count as f32);
     let mut water_serial: usize = 0;
     for idx in 0..strip_count {
         let north_start: f32 = strip_north_min + (idx as f32) * strip_north_step;
-        let north_end: f32 = north_start + strip_north_step;
+        let north_end: f32 = if idx + 1 == strip_count {
+            strip_north_max
+        } else {
+            north_start + strip_north_step
+        };
         let north_mid: f32 = (north_start + north_end) * 0.5;
         let east_mid: f32 = river_center_x(north_mid);
         let strip_mesh: usize =
@@ -6036,7 +6311,28 @@ fn populate_river_and_bridges(
     }
     for (estuary_idx, &side_sign) in [-1.0_f32, 1.0_f32].iter().enumerate() {
         let base_north: f32 = side_sign * RIVER_ESTUARY_ABS_Z;
-        let east_start: f32 = river_center_x(base_north) + 8.5;
+        let (main_end_z, junc_x): (f32, f32) = if side_sign < 0.0 {
+            (strip_north_min, RIVER_JUNCTION_NORTH_X)
+        } else {
+            (strip_north_max, RIVER_JUNCTION_SOUTH_X)
+        };
+        let east_start: f32 = junc_x + 18.0;
+        let (elbow_raw, elbow_origin): (Mesh3D, Vec3) = build_river_elbow_water_mesh(
+            &format!("{ECO_MESH_RIVER_STRIP_PREFIX}_elbow_{estuary_idx}"),
+            side_sign,
+            main_end_z,
+            east_start,
+        );
+        let elbow_mesh: usize = world.register_mesh(MeshLodChain::single_level(elbow_raw));
+        let elbow_obj: usize = world.spawn_object(
+            &format!("{ECO_PREFIX_RIVER_WATER}_{water_serial}"),
+            elbow_mesh,
+            Transform3D::new(elbow_origin, 0.0, Vec3::splat(1.0)),
+            river_mat,
+            false,
+        );
+        eco_state.get_mut_river_water_objects().push(elbow_obj);
+        water_serial += 1;
         let east_end_bay: f32 = 160.0;
         let east_mid_split: f32 = (east_start + east_end_bay) * 0.5;
         for (part_idx, &(seg_start, seg_end)) in
@@ -6452,30 +6748,33 @@ fn populate_botanical_ecosystem(
             ));
         ground_flora_count += 1;
     }
-    let boulder_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x64748B), 0.82)
-        .with_surface_detail(SurfaceDetailMode::StoneCobble);
+    let boulder_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x64748B), 0.88);
     let boulder_zs: [f32; 12] = [
         -234.0, -188.0, -144.0, -86.0, -40.0, 18.0, 48.0, 78.0, 142.0, 174.0, 208.0, 236.0,
     ];
     for (idx, &boulder_north) in boulder_zs.iter().enumerate() {
         let side: f32 = if idx.is_multiple_of(2) { -1.0 } else { 1.0 };
-        let boulder_east: f32 = river_center_x(boulder_north) + side * 12.2;
-        let boulder_elev: f32 = river_bed_height(boulder_east, boulder_north);
-        let placed: Option<usize> = try_spawn_static_eco(
-            world,
-            tracker,
-            &format!("{ECO_PREFIX_BOULDER}_{idx}"),
-            kit.get_river_boulder(),
-            Transform3D::new(
-                Vec3::new(boulder_east, boulder_elev, boulder_north),
-                (idx as f32) * 1.2,
-                Vec3::splat(1.08),
-            ),
-            boulder_mat,
-            (false, true),
-        );
-        if placed.is_some() {
-            ground_flora_count += 1;
+        let offsets: [f32; 4] = [side * 14.8, side * 16.6, side * 18.4, -side * 15.6];
+        for &bank_offset in offsets.iter() {
+            let boulder_east: f32 = river_center_x(boulder_north) + bank_offset;
+            let boulder_elev: f32 = city_terrain_height(boulder_east, boulder_north);
+            let placed: Option<usize> = try_spawn_static_eco(
+                world,
+                tracker,
+                &format!("{ECO_PREFIX_BOULDER}_{idx}"),
+                kit.get_river_boulder(),
+                Transform3D::new(
+                    Vec3::new(boulder_east, boulder_elev, boulder_north),
+                    (idx as f32) * 1.2,
+                    Vec3::splat(1.08),
+                ),
+                boulder_mat,
+                (false, true),
+            );
+            if placed.is_some() {
+                ground_flora_count += 1;
+                break;
+            }
         }
     }
     let grass_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x469244), 0.78)
@@ -6547,29 +6846,29 @@ fn populate_sky_clouds_and_birds(
     kit: &CityEcoMeshKit3D,
     eco_state: &mut CityEcosystemState3D,
 ) {
-    let cloud_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xF8FAFC), 0.92)
+    let cloud_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xF8FAFC), 0.96)
         .with_surface_detail(SurfaceDetailMode::VolumetricCloud);
     let cloud_specs: [(f32, f32, f32, f32, bool); 20] = [
-        (-96.0, 80.0, -210.0, 1.55, true),
-        (-28.0, 84.0, -168.0, 1.45, false),
-        (46.0, 86.0, -195.0, 1.65, true),
-        (132.0, 82.0, -162.0, 1.40, false),
-        (236.0, 84.0, -184.0, 1.70, true),
-        (-102.0, 82.0, -88.0, 1.48, false),
-        (-16.0, 88.0, -96.0, 1.62, true),
-        (82.0, 90.0, -68.0, 1.38, false),
-        (198.0, 82.0, -76.0, 1.68, true),
-        (-88.0, 84.0, 18.0, 1.54, true),
-        (24.0, 92.0, 32.0, 1.46, false),
-        (146.0, 86.0, 44.0, 1.60, true),
-        (264.0, 82.0, 26.0, 1.52, false),
-        (-94.0, 82.0, 134.0, 1.58, true),
-        (-8.0, 88.0, 152.0, 1.44, false),
-        (104.0, 84.0, 146.0, 1.66, true),
-        (228.0, 80.0, 168.0, 1.50, false),
-        (-62.0, 86.0, 232.0, 1.56, true),
-        (68.0, 82.0, 224.0, 1.42, false),
-        (194.0, 88.0, 238.0, 1.64, true),
+        (-280.0, 152.0, -310.0, 3.6, true),
+        (-130.0, 168.0, -255.0, 3.2, false),
+        (36.0, 162.0, -295.0, 3.9, true),
+        (182.0, 158.0, -242.0, 3.3, false),
+        (312.0, 174.0, -278.0, 4.1, true),
+        (-310.0, 166.0, -124.0, 3.5, false),
+        (-112.0, 184.0, -138.0, 4.0, true),
+        (78.0, 192.0, -96.0, 3.3, false),
+        (246.0, 158.0, -112.0, 4.2, true),
+        (-268.0, 170.0, 34.0, 3.7, true),
+        (-16.0, 198.0, 56.0, 3.4, false),
+        (164.0, 176.0, 68.0, 3.8, true),
+        (332.0, 154.0, 42.0, 3.5, false),
+        (-286.0, 162.0, 198.0, 3.9, true),
+        (-74.0, 186.0, 224.0, 3.3, false),
+        (112.0, 168.0, 212.0, 4.0, true),
+        (276.0, 150.0, 248.0, 3.6, false),
+        (-164.0, 178.0, 342.0, 3.8, true),
+        (48.0, 164.0, 336.0, 3.3, false),
+        (234.0, 188.0, 352.0, 4.1, true),
     ];
     for (idx, &(cx, cy, cz, sc, is_large)) in cloud_specs.iter().enumerate() {
         let mesh_id: usize = if is_large {
@@ -6578,7 +6877,7 @@ fn populate_sky_clouds_and_birds(
             kit.get_cloud_puff()
         };
         let pos: Vec3 = Vec3::new(cx, cy, cz);
-        let base_scale: Vec3 = Vec3::new(sc * 1.15, sc * 0.92, sc);
+        let base_scale: Vec3 = Vec3::new(sc * 1.25, sc * 0.72, sc * 1.05);
         let yaw_rad: f32 = (idx as f32) * 0.55;
         let obj_idx: usize = spawn_animated_eco_prop(
             world,
@@ -6755,8 +7054,29 @@ fn register_interactive_city_props(world: &mut World3D, eco_state: &mut CityEcos
             continue;
         };
         let prop_tr: Transform3D = obj.get_transform();
-        let mut entry: InteractiveProp3D =
-            InteractiveProp3D::new_upright(obj_idx, prop_kind, prop_tr, hit_radius, rest_height);
+        let local_bounds: AxisAlignedBox3D = world
+            .get_mesh_library()
+            .get(obj.get_mesh_id())
+            .and_then(|chain: &MeshLodChain| chain.get_levels().first())
+            .map(Mesh3D::get_bounds)
+            .unwrap_or_else(|| {
+                AxisAlignedBox3D::new(
+                    Vec3::new(-hit_radius * 0.5, 0.0, -hit_radius * 0.5),
+                    Vec3::new(
+                        hit_radius * 0.5,
+                        rest_height.max(0.5) * 2.0,
+                        hit_radius * 0.5,
+                    ),
+                )
+            });
+        let mut entry: InteractiveProp3D = InteractiveProp3D::new_upright(
+            obj_idx,
+            prop_kind,
+            prop_tr,
+            local_bounds,
+            hit_radius,
+            rest_height,
+        );
         if let Some(suffix) = obj_name.strip_prefix(ECO_PREFIX_LAMP_POLE)
             && let Ok(lamp_serial) = suffix.parse::<usize>()
             && let Some(&(_, head_idx, head_tr)) = lamp_head_map
@@ -6766,6 +7086,16 @@ fn register_interactive_city_props(world: &mut World3D, eco_state: &mut CityEcos
             entry.set_attached_obj_index(Some(head_idx));
             entry.set_attached_local_offset(head_tr.get_position().sub(prop_tr.get_position()));
             entry.set_attached_base_scale(head_tr.get_scale());
+            let head_local: AxisAlignedBox3D = world
+                .get_objects()
+                .get(head_idx)
+                .and_then(|h_obj: &SceneObject3D| world.get_mesh_library().get(h_obj.get_mesh_id()))
+                .and_then(|chain: &MeshLodChain| chain.get_levels().first())
+                .map(Mesh3D::get_bounds)
+                .unwrap_or_else(|| {
+                    AxisAlignedBox3D::new(Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.5, 1.0, 0.5))
+                });
+            entry.set_attached_local_bounds(head_local);
             let head_pos: Vec3 = head_tr.get_position();
             let nearest_light: Option<usize> = light_positions
                 .iter()
@@ -6936,16 +7266,292 @@ fn emit_interactive_prop_particles(
     }
 }
 
-/// Steps rigid knockable street props (trash bins, fire hydrants, streetlamps, bollards, benches, signs) and crushable urban flora with zero heap allocations.
+/// Applies a physically consistent 3D rigid-body normal and Coulomb friction impulse with angular torque to `prop` against a kinematic or static body.
+///
+/// # Arguments
+///
+/// - `&mut InteractiveProp3D` - Target rigid prop whose linear and angular velocities are updated.
+/// - `Vec3` - World-space contact point.
+/// - `Vec3` - Unit contact normal pointing into `prop`.
+/// - `Vec3` - Linear velocity of the colliding other surface (zero for static walls/ground).
+/// - `f32` - Coefficient of restitution in `[0.0, 1.0]`.
+/// - `f32` - Coulomb friction coefficient.
+fn apply_prop_rigid_impulse(
+    prop: &mut InteractiveProp3D,
+    contact_pt: Vec3,
+    normal_into_prop: Vec3,
+    other_vel: Vec3,
+    restitution: f32,
+    friction: f32,
+) {
+    let com: Vec3 = prop.com_world();
+    let lever: Vec3 = contact_pt.sub(com);
+    let inv_mass: f32 = 1.0 / prop.get_mass_kg().max(1.0);
+    let mut lin_vel: Vec3 = prop.get_velocity();
+    let mut ang_vel: Vec3 = prop.get_angular_velocity();
+    let pt_vel: Vec3 = lin_vel.add(ang_vel.cross(lever));
+    let rel_vel: Vec3 = pt_vel.sub(other_vel);
+    let vn: f32 = rel_vel.dot(normal_into_prop);
+    if vn >= 0.0 {
+        return;
+    }
+    let r_cross_n: Vec3 = lever.cross(normal_into_prop);
+    let ang_term_n: f32 = prop
+        .apply_world_inv_inertia(r_cross_n)
+        .cross(lever)
+        .dot(normal_into_prop);
+    let eff_inv_mass_n: f32 = (inv_mass + ang_term_n).max(1.0e-5);
+    let eff_restitution: f32 = if -vn > 1.35 { restitution } else { 0.0 };
+    let jn: f32 = -(1.0 + eff_restitution) * vn / eff_inv_mass_n;
+    let impulse_n: Vec3 = normal_into_prop.scale(jn);
+    lin_vel = lin_vel.add(impulse_n.scale(inv_mass));
+    ang_vel = ang_vel.add(prop.apply_world_inv_inertia(lever.cross(impulse_n)));
+    let post_rel: Vec3 = lin_vel.add(ang_vel.cross(lever)).sub(other_vel);
+    let post_vn: f32 = post_rel.dot(normal_into_prop);
+    let tan_vec: Vec3 = post_rel.sub(normal_into_prop.scale(post_vn));
+    let tan_len: f32 = tan_vec.length();
+    if tan_len > 1.0e-4 {
+        let tan_dir: Vec3 = tan_vec.scale(1.0 / tan_len);
+        let r_cross_t: Vec3 = lever.cross(tan_dir);
+        let ang_term_t: f32 = prop
+            .apply_world_inv_inertia(r_cross_t)
+            .cross(lever)
+            .dot(tan_dir);
+        let eff_inv_mass_t: f32 = (inv_mass + ang_term_t).max(1.0e-5);
+        let max_jt: f32 = jn * friction;
+        let jt: f32 = (-tan_len / eff_inv_mass_t).clamp(-max_jt, max_jt);
+        let impulse_t: Vec3 = tan_dir.scale(jt);
+        lin_vel = lin_vel.add(impulse_t.scale(inv_mass));
+        ang_vel = ang_vel.add(prop.apply_world_inv_inertia(lever.cross(impulse_t)));
+    }
+    let lin_speed: f32 = lin_vel.length();
+    if lin_speed > 32.0 {
+        lin_vel = lin_vel.scale(32.0 / lin_speed);
+    }
+    let ang_speed: f32 = ang_vel.length();
+    if ang_speed > 13.5 {
+        ang_vel = ang_vel.scale(13.5 / ang_speed);
+    }
+    prop.set_velocity(lin_vel);
+    prop.set_angular_velocity(ang_vel);
+}
+
+/// Resolves exact 8-corner OBB ground contact (including any attached lamp head) with position lifting and torque impulses so knocked props never sink below terrain and naturally tip flat onto the ground.
+///
+/// # Arguments
+///
+/// - `&mut InteractiveProp3D` - Active knocked rigid prop.
+/// - `f32` - Restitution coefficient.
+/// - `f32` - Ground Coulomb friction coefficient.
+/// - `f32` - Substep delta seconds.
+///
+/// # Returns
+///
+/// - `bool` - `true` when at least one OBB corner is resting on or penetrating terrain.
+fn resolve_prop_ground_contact(
+    prop: &mut InteractiveProp3D,
+    restitution: f32,
+    friction: f32,
+    sub_dt: f32,
+) -> bool {
+    let mut contact_pts: [Vec3; 16] = [Vec3::zero(); 16];
+    let mut contact_len: usize = 0;
+    let mut max_pen: f32 = 0.0;
+    /// Samples all eight corners of `obb` against the terrain surface and records contacts.
+    ///
+    /// # Arguments
+    ///
+    /// - `OrientedBox3D` - Oriented prop bounding box.
+    /// - `&mut [Vec3; 16]` - Contact point accumulator array.
+    /// - `&mut usize` - Active contact point count.
+    /// - `&mut f32` - Deepest observed penetration in meters.
+    fn sample_obb(
+        obb: OrientedBox3D,
+        pts: &mut [Vec3; 16],
+        len_ref: &mut usize,
+        max_pen_ref: &mut f32,
+    ) {
+        let axes: [Vec3; 3] = obb.get_axes();
+        let half: Vec3 = obb.get_half_extents();
+        let center: Vec3 = obb.get_center();
+        for sx in [-1.0_f32, 1.0_f32] {
+            for sy in [-1.0_f32, 1.0_f32] {
+                for sz in [-1.0_f32, 1.0_f32] {
+                    let corner: Vec3 = center
+                        .add(axes[0].scale(sx * half.get_x()))
+                        .add(axes[1].scale(sy * half.get_y()))
+                        .add(axes[2].scale(sz * half.get_z()));
+                    let floor_y: f32 = city_terrain_height(corner.get_x(), corner.get_z());
+                    let pen: f32 = floor_y - corner.get_y();
+                    if pen > -0.012 {
+                        if pen > *max_pen_ref {
+                            *max_pen_ref = pen;
+                        }
+                        if *len_ref < pts.len() {
+                            pts[*len_ref] = Vec3::new(corner.get_x(), floor_y, corner.get_z());
+                            *len_ref += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    sample_obb(
+        prop.world_obb(),
+        &mut contact_pts,
+        &mut contact_len,
+        &mut max_pen,
+    );
+    if let Some(att_obb) = prop.attached_world_obb() {
+        sample_obb(att_obb, &mut contact_pts, &mut contact_len, &mut max_pen);
+    }
+    if max_pen > 0.0 {
+        let mut com: Vec3 = prop.com_world();
+        com.set_y(com.get_y() + max_pen);
+        prop.set_from_com(com, prop.get_rotation());
+    }
+    if contact_len == 0 {
+        return false;
+    }
+    let up_normal: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+    let mut sum_pt: Vec3 = Vec3::zero();
+    for pt in contact_pts[..contact_len].iter().copied() {
+        apply_prop_rigid_impulse(prop, pt, up_normal, Vec3::zero(), restitution, friction);
+        sum_pt = sum_pt.add(pt);
+    }
+    let avg_pt: Vec3 = sum_pt.scale(1.0 / (contact_len as f32));
+    let com_now: Vec3 = prop.com_world();
+    let support_arm: Vec3 = Vec3::new(
+        com_now.get_x() - avg_pt.get_x(),
+        0.0,
+        com_now.get_z() - avg_pt.get_z(),
+    );
+    if contact_len <= 2 && support_arm.length_sq() > 0.0004 {
+        let tip_torque: Vec3 = support_arm.cross(Vec3::new(0.0, -prop.get_mass_kg() * 9.81, 0.0));
+        let ang_kick: Vec3 = prop.apply_world_inv_inertia(tip_torque.scale(sub_dt * 1.4));
+        prop.set_angular_velocity(prop.get_angular_velocity().add(ang_kick));
+    }
+    let ground_lin_damp: f32 = (-2.6 * sub_dt).exp();
+    let ground_ang_damp: f32 = (-3.2 * sub_dt).exp();
+    let mut v: Vec3 = prop.get_velocity();
+    v.set_x(v.get_x() * ground_lin_damp);
+    v.set_z(v.get_z() * ground_lin_damp);
+    prop.set_velocity(v);
+    prop.set_angular_velocity(prop.get_angular_velocity().scale(ground_ang_damp));
+    true
+}
+
+/// Resolves exact OBB-vs-static-world mesh collisions for `prop` (and any attached child head) against buildings, walls, trees, bridge parapets, and seawalls.
+///
+/// # Arguments
+///
+/// - `&mut InteractiveProp3D` - Active knocked rigid prop.
+/// - `&[SceneObject3D]` - World scene object slice.
+/// - `&[MeshLodChain]` - Registered mesh library slice.
+/// - `&StaticColliderGrid3D` - Static collider spatial hash grid.
+/// - `bool` - Whether the static BVH/grid is dirty.
+/// - `(f32, f32)` - `(restitution, friction)` surface parameters.
+///
+/// # Returns
+///
+/// - `bool` - `true` when any static wall/obstacle contact was resolved.
+fn resolve_prop_static_collisions(
+    prop: &mut InteractiveProp3D,
+    objs_slice: &[SceneObject3D],
+    meshes_slice: &[MeshLodChain],
+    static_grid: &StaticColliderGrid3D,
+    bvh_dirty: bool,
+    surface: (f32, f32),
+) -> bool {
+    let (restitution, friction): (f32, f32) = surface;
+    let obj_idx: usize = prop.get_object_index();
+    let mut any_hit: bool = false;
+    for _ in 0..3usize {
+        let mut deepest_hit: Option<MeshCollisionHit3D> = World3D::query_obb_collision_from_parts(
+            objs_slice,
+            meshes_slice,
+            static_grid,
+            bvh_dirty,
+            prop.world_obb(),
+            Some(obj_idx),
+            true,
+        );
+        if let Some(att_obb) = prop.attached_world_obb()
+            && let Some(att_hit) = World3D::query_obb_collision_from_parts(
+                objs_slice,
+                meshes_slice,
+                static_grid,
+                bvh_dirty,
+                att_obb,
+                prop.get_attached_obj_index(),
+                true,
+            )
+            && deepest_hit
+                .map(|cur: MeshCollisionHit3D| att_hit.get_penetration() > cur.get_penetration())
+                .unwrap_or(true)
+        {
+            deepest_hit = Some(att_hit);
+        }
+        let Some(hit) = deepest_hit else {
+            break;
+        };
+        let mut push_n: Vec3 = hit.get_normal();
+        let n_len: f32 = push_n.length();
+        if n_len < 1.0e-5 {
+            break;
+        }
+        push_n = push_n.scale(1.0 / n_len);
+        let push_dist: f32 = hit.get_penetration() + 0.008;
+        let next_com: Vec3 = prop.com_world().add(push_n.scale(push_dist));
+        prop.set_from_com(next_com, prop.get_rotation());
+        apply_prop_rigid_impulse(
+            prop,
+            hit.get_contact_point(),
+            push_n,
+            Vec3::zero(),
+            restitution,
+            friction,
+        );
+        any_hit = true;
+    }
+    any_hit
+}
+
+/// Syncs an interactive prop's primary and optional attached child `SceneObject3D` transforms and cached world bounds in place.
+///
+/// # Arguments
+///
+/// - `&InteractiveProp3D` - Updated interactive prop.
+/// - `&mut [SceneObject3D]` - Mutable world scene object slice.
+/// - `&[MeshLodChain]` - Registered mesh library slice.
+fn sync_interactive_prop_scene_objects(
+    prop: &InteractiveProp3D,
+    objs_slice: &mut [SceneObject3D],
+    meshes_slice: &[MeshLodChain],
+) {
+    let rot: Quat = prop.get_rotation();
+    let base_pos: Vec3 = prop.get_position();
+    let prop_tr: Transform3D = Transform3D::from_trs(base_pos, rot, prop.get_base_scale());
+    apply_dynamic_transform_in_place(objs_slice, meshes_slice, prop.get_object_index(), prop_tr);
+    if let Some(attached_idx) = prop.get_attached_obj_index() {
+        let attached_pos: Vec3 = base_pos.add(rot.rotate_vec3(prop.get_attached_local_offset()));
+        let attached_tr: Transform3D =
+            Transform3D::from_trs(attached_pos, rot, prop.get_attached_base_scale());
+        apply_dynamic_transform_in_place(objs_slice, meshes_slice, attached_idx, attached_tr);
+    }
+}
+
+/// Steps rigid knockable street props (trash bins, fire hydrants, streetlamps, bollards, benches, signs) with true 3D COM rigid-body dynamics, static obstacle collision, vehicle OBB contact, prop-vs-prop collision, and 8-corner ground resting, plus crushable urban flora with zero heap allocations.
 ///
 /// # Arguments
 ///
 /// - `&mut CityEcosystemState3D` - Mutable city ecosystem state holding interactive props and tree anchors.
 /// - `&mut [SceneObject3D]` - Mutable scene object slice.
 /// - `&[MeshLodChain]` - Registered mesh library slice for local AABB updates.
+/// - `&StaticColliderGrid3D` - Spatial hash grid over static world obstacles.
 /// - `&mut [PointLight3D]` - Mutable scene point lights dimmed when lamps are knocked over.
 /// - `&mut NiagaraSystem3D` - Active 3D particle emitter for impact bursts, geysers, and falling leaves.
-/// - `(&[(Vec3, Vec3, bool)], u64, f32)` - Active vehicle `(position, velocity, is_player)` slice, simulation tick, and delta seconds.
+/// - `InteractivePropStepCtx<'_>` - Active vehicle collider slice, simulation tick, delta seconds, static BVH dirty flag, and playable horizontal bounds.
 ///
 /// # Returns
 ///
@@ -6954,34 +7560,40 @@ fn step_interactive_props(
     eco_state: &mut CityEcosystemState3D,
     objs_slice: &mut [SceneObject3D],
     meshes_slice: &[MeshLodChain],
+    static_grid: &StaticColliderGrid3D,
     point_lights: &mut [PointLight3D],
     niagara: &mut NiagaraSystem3D,
-    step_ctx: (&[(Vec3, Vec3, bool)], u64, f32),
+    step_ctx: InteractivePropStepCtx<'_>,
 ) -> (bool, f32, f32) {
-    let (vehicles, sim_tick, delta_secs): (&[(Vec3, Vec3, bool)], u64, f32) = step_ctx;
+    let (vehicles, sim_tick, delta_secs, bvh_dirty, ground_bounds): InteractivePropStepCtx<'_> =
+        step_ctx;
     if eco_state.get_interactive_props().is_empty() || delta_secs <= 1.0e-6 {
         return (false, 1.0, 0.0);
     }
     let mut player_shake_impulse: f32 = 0.0;
     let mut player_speed_drag: f32 = 1.0;
     let mut any_prop_changed: bool = false;
-    let vehicle_radius: f32 = 1.65;
     let mut veh_min_x: f32 = f32::INFINITY;
     let mut veh_max_x: f32 = f32::NEG_INFINITY;
     let mut veh_min_z: f32 = f32::INFINITY;
     let mut veh_max_z: f32 = f32::NEG_INFINITY;
-    for &(veh_pos, _, _) in vehicles.iter() {
-        veh_min_x = veh_min_x.min(veh_pos.get_x());
-        veh_max_x = veh_max_x.max(veh_pos.get_x());
-        veh_min_z = veh_min_z.min(veh_pos.get_z());
-        veh_max_z = veh_max_z.max(veh_pos.get_z());
+    for &(veh_obb, _, _) in vehicles.iter() {
+        let vb: AxisAlignedBox3D = veh_obb.to_world_bounds();
+        veh_min_x = veh_min_x.min(vb.get_min().get_x());
+        veh_max_x = veh_max_x.max(vb.get_max().get_x());
+        veh_min_z = veh_min_z.min(vb.get_min().get_z());
+        veh_max_z = veh_max_z.max(vb.get_max().get_z());
     }
-    let broad_pad: f32 = vehicle_radius + 1.5;
+    let broad_pad: f32 = 2.6;
     let broad_min_x: f32 = veh_min_x - broad_pad;
     let broad_max_x: f32 = veh_max_x + broad_pad;
     let broad_min_z: f32 = veh_min_z - broad_pad;
     let broad_max_z: f32 = veh_max_z + broad_pad;
-    for prop in eco_state.get_mut_interactive_props().iter_mut() {
+    let mut active_indices: [usize; 64] = [0; 64];
+    let mut active_len: usize = 0;
+    let prop_count: usize = eco_state.get_interactive_props().len();
+    for prop_idx in 0..prop_count {
+        let prop: &mut InteractiveProp3D = &mut eco_state.get_mut_interactive_props()[prop_idx];
         let cur_cd: f32 = prop.get_burst_cooldown_secs();
         if cur_cd > 0.0 {
             prop.set_burst_cooldown_secs((cur_cd - delta_secs).max(0.0));
@@ -7009,27 +7621,19 @@ fn step_interactive_props(
         if !in_veh_broad && !prop.get_knocked() && prop.get_crush_amount() <= 0.0 {
             continue;
         }
-        let trigger_radius: f32 = prop.get_hit_radius() + vehicle_radius;
-        let trigger_radius_sq: f32 = trigger_radius * trigger_radius;
-        let mut hit_by_vehicle: Option<(Vec3, Vec3, bool)> = None;
-        if in_veh_broad {
-            for &(veh_pos, veh_vel, is_player) in vehicles.iter() {
-                let delta_east: f32 = prop_pos.get_x() - veh_pos.get_x();
-                let delta_north: f32 = prop_pos.get_z() - veh_pos.get_z();
-                let dist_sq: f32 = delta_east * delta_east + delta_north * delta_north;
-                if dist_sq <= trigger_radius_sq {
-                    let speed_sq: f32 =
-                        veh_vel.get_x() * veh_vel.get_x() + veh_vel.get_z() * veh_vel.get_z();
-                    if speed_sq > 0.20 || !prop.get_knocked() {
-                        hit_by_vehicle = Some((veh_pos, veh_vel, is_player));
+        if prop.is_crushable_flora() {
+            let prop_obb: OrientedBox3D = prop.world_obb();
+            let mut hit_by_veh: Option<(Vec3, Vec3)> = None;
+            if in_veh_broad {
+                for &(veh_obb, veh_vel, _) in vehicles.iter() {
+                    if prop_obb.intersects_oriented_box(&veh_obb) {
+                        hit_by_veh = Some((veh_obb.get_center(), veh_vel));
                         break;
                     }
                 }
             }
-        }
-        if prop.is_crushable_flora() {
             let mut crush_now: f32 = prop.get_crush_amount();
-            if let Some((veh_pos, veh_vel, _)) = hit_by_vehicle {
+            if let Some((veh_pos, veh_vel)) = hit_by_veh {
                 let speed_horiz: f32 = veh_vel.get_x().hypot(veh_vel.get_z());
                 let (dir_east, dir_north): (f32, f32) = if speed_horiz > 0.35 {
                     (veh_vel.get_x() / speed_horiz, veh_vel.get_z() / speed_horiz)
@@ -7079,145 +7683,372 @@ fn step_interactive_props(
             }
             continue;
         }
-        if let Some((veh_pos, veh_vel, is_player)) = hit_by_vehicle {
-            let speed_horiz: f32 = veh_vel.get_x().hypot(veh_vel.get_z()).max(3.5);
-            let away_east: f32 = prop_pos.get_x() - veh_pos.get_x();
-            let away_north: f32 = prop_pos.get_z() - veh_pos.get_z();
-            let away_len: f32 = away_east.hypot(away_north).max(0.01);
-            let push_dir: Vec3 = Vec3::new(away_east / away_len, 0.0, away_north / away_len);
-            let vel_dir: Vec3 = Vec3::new(veh_vel.get_x(), 0.0, veh_vel.get_z()).normalize();
-            let launch_dir: Vec3 = push_dir.scale(0.55).add(vel_dir.scale(0.85)).normalize();
-            let (launch_scale, lift_mps, spin_scale, drag_ratio, shake_gain): (
-                f32,
-                f32,
-                f32,
-                f32,
-                f32,
-            ) = match prop.get_prop_kind() {
-                InteractivePropKind3D::TrashBin => (1.28, 4.4, 1.35, 0.985, 0.10),
-                InteractivePropKind3D::FireHydrant => (0.92, 3.4, 1.05, 0.965, 0.20),
-                InteractivePropKind3D::StreetLamp => (0.78, 2.2, 0.85, 0.955, 0.24),
-                InteractivePropKind3D::Bollard => (1.15, 3.8, 1.25, 0.975, 0.14),
-                InteractivePropKind3D::ParkBench => (0.88, 2.8, 0.95, 0.965, 0.18),
-                InteractivePropKind3D::RoadSign => (1.22, 4.1, 1.30, 0.980, 0.12),
-                InteractivePropKind3D::Flowerbed | InteractivePropKind3D::FoliageClump => {
-                    (1.0, 2.0, 1.0, 1.0, 0.0)
+        let (mass_kg, restitution, friction, shear_speed): (f32, f32, f32, f32) =
+            prop.get_prop_kind().physical_params();
+        let mut wake_by_vehicle: bool = false;
+        if in_veh_broad {
+            let prop_obb: OrientedBox3D = prop.world_obb();
+            for &(veh_obb, veh_vel, is_player) in vehicles.iter() {
+                let mut hit_opt: Option<(Vec3, f32, Vec3)> =
+                    prop_obb.intersect_oriented_box_3d(&veh_obb);
+                if hit_opt.is_none()
+                    && let Some(att_obb) = prop.attached_world_obb()
+                {
+                    hit_opt = att_obb.intersect_oriented_box_3d(&veh_obb);
                 }
-            };
-            let first_knock: bool = !prop.get_knocked();
-            if first_knock || prop.get_burst_cooldown_secs() <= 0.0 {
-                let launch_speed: f32 = (speed_horiz * launch_scale).clamp(5.0, 28.0);
-                let launch_vel: Vec3 = launch_dir.scale(launch_speed).add(Vec3::new(
-                    0.0,
-                    lift_mps + speed_horiz * 0.14,
-                    0.0,
-                ));
-                prop.set_velocity(launch_vel);
-                let tumble_pitch_rate: f32 =
-                    -launch_dir.get_z() * (3.6 + speed_horiz * 0.22) * spin_scale;
-                let tumble_roll_rate: f32 =
-                    launch_dir.get_x() * (3.6 + speed_horiz * 0.22) * spin_scale;
-                let spin_yaw: f32 = if away_east >= 0.0 { 2.8 } else { -2.8 } * spin_scale;
-                prop.set_angular_velocity(Vec3::new(tumble_pitch_rate, spin_yaw, tumble_roll_rate));
+                let Some((hit_normal, hit_pen, hit_contact)) = hit_opt else {
+                    continue;
+                };
+                let veh_speed: f32 = veh_vel.get_x().hypot(veh_vel.get_z());
+                let first_knock: bool = !prop.get_knocked();
+                if first_knock && veh_speed < shear_speed * 0.45 && hit_pen < 0.06 {
+                    continue;
+                }
+                let push_n: Vec3 = if hit_normal.length_sq() > 1.0e-5 {
+                    hit_normal.normalize()
+                } else {
+                    Vec3::new(0.0, 1.0, 0.0)
+                };
+                let next_com: Vec3 = prop.com_world().add(push_n.scale(hit_pen + 0.018));
+                prop.set_from_com(next_com, prop.get_rotation());
+                let speed_lift: f32 = ((veh_speed - 4.5) / 26.0).clamp(0.0, 1.0) * 0.18;
+                let impulse_normal: Vec3 = Vec3::new(
+                    push_n.get_x(),
+                    (push_n.get_y() + speed_lift).min(0.55),
+                    push_n.get_z(),
+                )
+                .normalize();
+                let effective_veh_vel: Vec3 = if veh_speed > 0.25 {
+                    veh_vel.add(Vec3::new(0.0, speed_lift * veh_speed * 0.38, 0.0))
+                } else {
+                    push_n.scale(0.85)
+                };
+                let speed_rest_t: f32 = ((veh_speed - 3.5) / 14.0).clamp(0.0, 1.0);
+                let hit_restitution: f32 = 0.08 + speed_rest_t * (restitution + 0.24);
+                apply_prop_rigid_impulse(
+                    prop,
+                    hit_contact,
+                    impulse_normal,
+                    effective_veh_vel,
+                    hit_restitution.min(0.56),
+                    friction * 0.45,
+                );
                 prop.set_knocked(true);
                 prop.set_settled(false);
-                if first_knock {
-                    emit_interactive_prop_particles(
-                        niagara,
-                        prop_pos,
-                        launch_dir,
-                        prop.get_prop_kind(),
-                        false,
-                    );
-                    if prop.get_prop_kind() == InteractivePropKind3D::FireHydrant {
-                        prop.set_geyser_timer_secs(10.0);
+                prop.set_sleep_timer_secs(0.0);
+                wake_by_vehicle = true;
+                if first_knock || prop.get_burst_cooldown_secs() <= 0.0 {
+                    let impact_dir: Vec3 = if veh_speed > 0.5 {
+                        Vec3::new(veh_vel.get_x(), 0.0, veh_vel.get_z()).normalize()
+                    } else {
+                        push_n
+                    };
+                    if first_knock {
+                        emit_interactive_prop_particles(
+                            niagara,
+                            prop.com_world(),
+                            impact_dir,
+                            prop.get_prop_kind(),
+                            false,
+                        );
+                        if prop.get_prop_kind() == InteractivePropKind3D::FireHydrant {
+                            prop.set_geyser_timer_secs(10.0);
+                        }
+                        if let Some(light_idx) = prop.get_attached_light_index()
+                            && let Some(light_mut) = point_lights.get_mut(light_idx)
+                        {
+                            light_mut.set_intensity(0.15);
+                        }
+                        if is_player {
+                            let speed_factor: f32 = (veh_speed / 24.0).clamp(0.15, 1.0);
+                            let mass_ratio: f32 = mass_kg / (1550.0 + mass_kg);
+                            let drag_ratio: f32 =
+                                (1.0 - mass_ratio * 0.65 * speed_factor).clamp(0.92, 0.996);
+                            let shake_gain: f32 =
+                                (mass_ratio * 2.6 * speed_factor).clamp(0.04, 0.26);
+                            player_shake_impulse = player_shake_impulse.max(shake_gain);
+                            player_speed_drag = player_speed_drag.min(drag_ratio);
+                        }
                     }
-                    if let Some(light_idx) = prop.get_attached_light_index()
-                        && let Some(light_mut) = point_lights.get_mut(light_idx)
-                    {
-                        light_mut.set_intensity(0.15);
-                    }
-                    if is_player {
-                        player_shake_impulse = player_shake_impulse.max(shake_gain);
-                        player_speed_drag = player_speed_drag.min(drag_ratio);
-                    }
+                    prop.set_burst_cooldown_secs(0.30);
                 }
-                prop.set_burst_cooldown_secs(0.28);
+                break;
             }
         }
-        if prop.get_knocked() && !prop.get_settled() {
-            let mut cur_vel: Vec3 = prop.get_velocity();
-            let mut cur_pos: Vec3 = prop.get_position();
+        if !prop.get_knocked() || (prop.get_settled() && !wake_by_vehicle) {
+            continue;
+        }
+        let max_lin: f32 = prop.get_velocity().length();
+        let max_ang: f32 = prop.get_angular_velocity().length();
+        let step_disp: f32 = (max_lin + max_ang * 1.2) * delta_secs;
+        let substeps: usize = ((step_disp / 0.16).ceil() as usize).clamp(1, 6);
+        let sub_dt: f32 = delta_secs / (substeps as f32);
+        let mut on_ground: bool = false;
+        let (g_min_x, g_max_x, g_min_z, g_max_z): (f32, f32, f32, f32) = ground_bounds;
+        for _ in 0..substeps {
+            let mut lin_vel: Vec3 = prop.get_velocity();
             let mut ang_vel: Vec3 = prop.get_angular_velocity();
-            cur_vel.set_y(cur_vel.get_y() - 15.5 * delta_secs);
-            cur_pos = cur_pos.add(cur_vel.scale(delta_secs));
-            let floor_elev: f32 = city_terrain_height(cur_pos.get_x(), cur_pos.get_z())
-                .max(RIVER_WATER_SURFACE_ELEV)
-                + prop.get_rest_height_offset();
-            if cur_pos.get_y() <= floor_elev {
-                cur_pos.set_y(floor_elev);
-                if cur_vel.get_y() < -1.4 {
-                    cur_vel.set_y(-cur_vel.get_y() * 0.36);
-                    cur_vel.set_x(cur_vel.get_x() * 0.72);
-                    cur_vel.set_z(cur_vel.get_z() * 0.72);
-                    ang_vel = ang_vel.scale(0.68);
-                } else {
-                    cur_vel.set_y(0.0);
-                    let ground_damp: f32 = (-5.8 * delta_secs).exp();
-                    cur_vel.set_x(cur_vel.get_x() * ground_damp);
-                    cur_vel.set_z(cur_vel.get_z() * ground_damp);
-                    ang_vel = ang_vel.scale((-6.5 * delta_secs).exp());
+            let com_before: Vec3 = prop.com_world();
+            let terrain_here: f32 = city_terrain_height(com_before.get_x(), com_before.get_z());
+            let in_water: bool = terrain_here < RIVER_WATER_SURFACE_ELEV - 0.08
+                && com_before.get_y() < RIVER_WATER_SURFACE_ELEV;
+            let gravity_acc: f32 = if in_water { 4.2 } else { 9.81 };
+            lin_vel.set_y(lin_vel.get_y() - gravity_acc * sub_dt);
+            let air_drag: f32 = if in_water {
+                (-3.6 * sub_dt).exp()
+            } else {
+                (-0.18 * sub_dt).exp()
+            };
+            let ang_drag: f32 = if in_water {
+                (-4.2 * sub_dt).exp()
+            } else {
+                (-0.35 * sub_dt).exp()
+            };
+            lin_vel = lin_vel.scale(air_drag);
+            ang_vel = ang_vel.scale(ang_drag);
+            let mut next_com: Vec3 = com_before.add(lin_vel.scale(sub_dt));
+            if next_com.get_x() < g_min_x + 1.2 {
+                next_com.set_x(g_min_x + 1.2);
+                lin_vel.set_x(lin_vel.get_x().abs() * restitution);
+            } else if next_com.get_x() > g_max_x - 1.2 {
+                next_com.set_x(g_max_x - 1.2);
+                lin_vel.set_x(-lin_vel.get_x().abs() * restitution);
+            }
+            if next_com.get_z() < g_min_z + 1.2 {
+                next_com.set_z(g_min_z + 1.2);
+                lin_vel.set_z(lin_vel.get_z().abs() * restitution);
+            } else if next_com.get_z() > g_max_z - 1.2 {
+                next_com.set_z(g_max_z - 1.2);
+                lin_vel.set_z(-lin_vel.get_z().abs() * restitution);
+            }
+            let ang_speed: f32 = ang_vel.length();
+            let next_rot: Quat = if ang_speed > 1.0e-4 {
+                let axis: Vec3 = ang_vel.scale(1.0 / ang_speed);
+                Quat::from_axis_angle(axis, ang_speed * sub_dt)
+                    .mul_quat(prop.get_rotation())
+                    .normalize()
+            } else {
+                prop.get_rotation().normalize()
+            };
+            prop.set_velocity(lin_vel);
+            prop.set_angular_velocity(ang_vel);
+            prop.set_from_com(next_com, next_rot);
+            if in_veh_broad {
+                let cur_obb: OrientedBox3D = prop.world_obb();
+                for &(veh_obb, veh_vel, _) in vehicles.iter() {
+                    if let Some((vn, vp, vc)) = cur_obb.intersect_oriented_box_3d(&veh_obb) {
+                        let lifted_com: Vec3 = prop.com_world().add(vn.scale(vp + 0.015));
+                        prop.set_from_com(lifted_com, prop.get_rotation());
+                        apply_prop_rigid_impulse(
+                            prop,
+                            vc,
+                            vn,
+                            veh_vel,
+                            restitution,
+                            friction * 0.4,
+                        );
+                    }
                 }
             }
-            let rot_step_pitch: Quat =
-                Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), ang_vel.get_x() * delta_secs);
-            let rot_step_yaw: Quat =
-                Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), ang_vel.get_y() * delta_secs);
-            let rot_step_roll: Quat =
-                Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), ang_vel.get_z() * delta_secs);
-            let next_rot: Quat = rot_step_yaw
-                .mul_quat(rot_step_pitch)
-                .mul_quat(rot_step_roll)
-                .mul_quat(prop.get_rotation());
-            prop.set_position(cur_pos);
-            prop.set_velocity(cur_vel);
-            prop.set_angular_velocity(ang_vel);
-            prop.set_rotation(next_rot);
-            let lin_speed_sq: f32 = cur_vel.length_sq();
-            let ang_speed_sq: f32 = ang_vel.length_sq();
-            if cur_pos.get_y() <= floor_elev + 0.02 && lin_speed_sq < 0.04 && ang_speed_sq < 0.06 {
+            let _: bool = resolve_prop_static_collisions(
+                prop,
+                objs_slice,
+                meshes_slice,
+                static_grid,
+                bvh_dirty,
+                (restitution, friction),
+            );
+            on_ground = resolve_prop_ground_contact(prop, restitution, friction, sub_dt);
+            let _: bool = resolve_prop_static_collisions(
+                prop,
+                objs_slice,
+                meshes_slice,
+                static_grid,
+                bvh_dirty,
+                (restitution, friction),
+            );
+        }
+        let slender_tall: bool = matches!(
+            prop.get_prop_kind(),
+            InteractivePropKind3D::StreetLamp
+                | InteractivePropKind3D::RoadSign
+                | InteractivePropKind3D::Bollard
+        );
+        let world_up_y: f32 = prop
+            .get_rotation()
+            .rotate_vec3(Vec3::new(0.0, 1.0, 0.0))
+            .get_y();
+        let precariously_upright: bool = slender_tall && world_up_y.abs() > 0.35;
+        if on_ground && precariously_upright && prop.get_angular_velocity().length_sq() < 1.2 {
+            let nudge_axis: Vec3 = Vec3::new(
+                if (prop.get_object_index() & 1) == 0 {
+                    1.0
+                } else {
+                    -1.0
+                },
+                0.0,
+                0.45,
+            )
+            .normalize();
+            prop.set_angular_velocity(
+                prop.get_angular_velocity()
+                    .add(nudge_axis.scale(2.2 * delta_secs)),
+            );
+        }
+        let lin_speed_sq: f32 = prop.get_velocity().length_sq();
+        let ang_speed_sq: f32 = prop.get_angular_velocity().length_sq();
+        if on_ground && !precariously_upright && lin_speed_sq < 0.03 && ang_speed_sq < 0.05 {
+            let next_sleep: f32 = prop.get_sleep_timer_secs() + delta_secs;
+            prop.set_sleep_timer_secs(next_sleep);
+            if next_sleep >= 0.35 {
                 prop.set_velocity(Vec3::zero());
                 prop.set_angular_velocity(Vec3::zero());
                 prop.set_settled(true);
             }
-            let prop_tr: Transform3D =
-                Transform3D::from_trs(cur_pos, next_rot, prop.get_base_scale());
-            apply_dynamic_transform_in_place(
-                objs_slice,
-                meshes_slice,
-                prop.get_object_index(),
-                prop_tr,
-            );
-            if let Some(attached_idx) = prop.get_attached_obj_index() {
-                let attached_pos: Vec3 =
-                    cur_pos.add(next_rot.rotate_vec3(prop.get_attached_local_offset()));
-                let attached_tr: Transform3D =
-                    Transform3D::from_trs(attached_pos, next_rot, prop.get_attached_base_scale());
-                apply_dynamic_transform_in_place(
+        } else {
+            prop.set_sleep_timer_secs(0.0);
+        }
+        sync_interactive_prop_scene_objects(prop, objs_slice, meshes_slice);
+        any_prop_changed = true;
+        if active_len < active_indices.len() {
+            active_indices[active_len] = prop_idx;
+            active_len += 1;
+        }
+    }
+    if active_len > 0 {
+        let props_slice: &mut [InteractiveProp3D] =
+            eco_state.get_mut_interactive_props().as_mut_slice();
+        for &act_idx in active_indices[..active_len].iter() {
+            let obb_a: OrientedBox3D = props_slice[act_idx].world_obb();
+            let aabb_a: AxisAlignedBox3D = obb_a.to_world_bounds();
+            for other_idx in 0..prop_count {
+                if other_idx == act_idx || props_slice[other_idx].is_crushable_flora() {
+                    continue;
+                }
+                let obb_b: OrientedBox3D = props_slice[other_idx].world_obb();
+                let aabb_b: AxisAlignedBox3D = obb_b.to_world_bounds();
+                let overlap_aabb: bool = aabb_a.get_max().get_x() >= aabb_b.get_min().get_x()
+                    && aabb_b.get_max().get_x() >= aabb_a.get_min().get_x()
+                    && aabb_a.get_max().get_y() >= aabb_b.get_min().get_y()
+                    && aabb_b.get_max().get_y() >= aabb_a.get_min().get_y()
+                    && aabb_a.get_max().get_z() >= aabb_b.get_min().get_z()
+                    && aabb_b.get_max().get_z() >= aabb_a.get_min().get_z();
+                if !overlap_aabb {
+                    continue;
+                }
+                let Some((normal_ba, pen, contact_pt)) = obb_a.intersect_oriented_box_3d(&obb_b)
+                else {
+                    continue;
+                };
+                let vel_a: Vec3 = props_slice[act_idx].get_velocity();
+                let vel_b: Vec3 = props_slice[other_idx].get_velocity();
+                let rel_speed: f32 = vel_a.sub(vel_b).length();
+                let (mass_a, rest_a, fric_a, _): (f32, f32, f32, f32) =
+                    props_slice[act_idx].get_prop_kind().physical_params();
+                let (mass_b, rest_b, fric_b, shear_b): (f32, f32, f32, f32) =
+                    props_slice[other_idx].get_prop_kind().physical_params();
+                let b_can_move: bool = props_slice[other_idx].get_knocked()
+                    || (rel_speed * (mass_a / (mass_a + mass_b)) >= shear_b * 0.55);
+                if b_can_move {
+                    let inv_a: f32 = 1.0 / mass_a;
+                    let inv_b: f32 = 1.0 / mass_b;
+                    let inv_sum: f32 = (inv_a + inv_b).max(1.0e-5);
+                    let shift_a: f32 = (pen + 0.006) * (inv_a / inv_sum);
+                    let shift_b: f32 = (pen + 0.006) * (inv_b / inv_sum);
+                    let com_a: Vec3 = props_slice[act_idx]
+                        .com_world()
+                        .add(normal_ba.scale(shift_a));
+                    let rot_a: Quat = props_slice[act_idx].get_rotation();
+                    props_slice[act_idx].set_from_com(com_a, rot_a);
+                    let com_b: Vec3 = props_slice[other_idx]
+                        .com_world()
+                        .sub(normal_ba.scale(shift_b));
+                    let rot_b: Quat = props_slice[other_idx].get_rotation();
+                    props_slice[other_idx].set_from_com(com_b, rot_b);
+                    let rest_pair: f32 = rest_a.min(rest_b);
+                    let fric_pair: f32 = (fric_a + fric_b) * 0.5;
+                    apply_prop_rigid_impulse(
+                        &mut props_slice[act_idx],
+                        contact_pt,
+                        normal_ba,
+                        vel_b,
+                        rest_pair,
+                        fric_pair,
+                    );
+                    apply_prop_rigid_impulse(
+                        &mut props_slice[other_idx],
+                        contact_pt,
+                        normal_ba.scale(-1.0),
+                        vel_a,
+                        rest_pair,
+                        fric_pair,
+                    );
+                    props_slice[other_idx].set_knocked(true);
+                    props_slice[other_idx].set_settled(false);
+                    props_slice[other_idx].set_sleep_timer_secs(0.0);
+                    let _: bool = resolve_prop_static_collisions(
+                        &mut props_slice[other_idx],
+                        objs_slice,
+                        meshes_slice,
+                        static_grid,
+                        bvh_dirty,
+                        (rest_b, fric_b),
+                    );
+                    let _: bool = resolve_prop_ground_contact(
+                        &mut props_slice[other_idx],
+                        rest_b,
+                        fric_b,
+                        delta_secs,
+                    );
+                    sync_interactive_prop_scene_objects(
+                        &props_slice[other_idx],
+                        objs_slice,
+                        meshes_slice,
+                    );
+                } else {
+                    let com_a: Vec3 = props_slice[act_idx]
+                        .com_world()
+                        .add(normal_ba.scale(pen + 0.006));
+                    let rot_a: Quat = props_slice[act_idx].get_rotation();
+                    props_slice[act_idx].set_from_com(com_a, rot_a);
+                    apply_prop_rigid_impulse(
+                        &mut props_slice[act_idx],
+                        contact_pt,
+                        normal_ba,
+                        Vec3::zero(),
+                        rest_a,
+                        fric_a,
+                    );
+                }
+                let _: bool = resolve_prop_static_collisions(
+                    &mut props_slice[act_idx],
                     objs_slice,
                     meshes_slice,
-                    attached_idx,
-                    attached_tr,
+                    static_grid,
+                    bvh_dirty,
+                    (rest_a, fric_a),
                 );
+                let _: bool = resolve_prop_ground_contact(
+                    &mut props_slice[act_idx],
+                    rest_a,
+                    fric_a,
+                    delta_secs,
+                );
+                sync_interactive_prop_scene_objects(
+                    &props_slice[act_idx],
+                    objs_slice,
+                    meshes_slice,
+                );
+                any_prop_changed = true;
             }
-            any_prop_changed = true;
         }
     }
     if (sim_tick & 3) == 0
-        && let Some(&(player_pos, player_vel, _)) = vehicles.first()
+        && let Some(&(player_obb, player_vel, _)) = vehicles.first()
         && player_vel.length_sq() > 4.0
         && niagara.get_active_count() < 248
     {
+        let player_pos: Vec3 = player_obb.get_center();
         for &(tree_pos, is_cherry) in eco_state.get_tree_canopy_anchors().iter() {
             let delta_east: f32 = tree_pos.get_x() - player_pos.get_x();
             let delta_north: f32 = tree_pos.get_z() - player_pos.get_z();
@@ -7294,13 +8125,31 @@ pub fn step_city_ecosystem(world: &mut World3D, dt_secs: f32, time_secs: f32) {
     let is_wet_weather: bool = world.is_wet_asphalt();
     let player_idx_opt: Option<usize> = world.vehicle_index();
     let sim_tick: u64 = world.get_sim_tick();
-    let mut vehicles_buf: [(Vec3, Vec3, bool); 16] = [(Vec3::zero(), Vec3::zero(), false); 16];
+    let bvh_dirty: bool = world.get_bvh_dirty();
+    let ground_bounds: (f32, f32, f32, f32) = world.ground_play_bounds().unwrap_or((
+        CITY_GROUND_X_MIN,
+        CITY_GROUND_X_MAX,
+        CITY_GROUND_Z_MIN,
+        CITY_GROUND_Z_MAX,
+    ));
+    let default_obb: OrientedBox3D =
+        OrientedBox3D::from_bounds(AxisAlignedBox3D::new(Vec3::splat(-0.5), Vec3::splat(0.5)));
+    let mut vehicles_buf: [(OrientedBox3D, Vec3, bool); 16] =
+        [(default_obb, Vec3::zero(), false); 16];
     let mut vehicles_len: usize = 0;
     if let Some(player_idx) = player_idx_opt
         && let Some(player_obj) = world.get_objects().get(player_idx)
     {
+        let player_local: AxisAlignedBox3D = world
+            .get_mesh_library()
+            .get(player_obj.get_mesh_id())
+            .and_then(|chain: &MeshLodChain| chain.get_levels().first())
+            .map(Mesh3D::get_bounds)
+            .unwrap_or_else(|| {
+                AxisAlignedBox3D::new(Vec3::new(-0.98, 0.0, -2.3), Vec3::new(0.98, 1.35, 2.3))
+            });
         vehicles_buf[vehicles_len] = (
-            player_obj.get_transform().get_position(),
+            player_obj.get_transform().to_oriented_box(player_local),
             world.player_velocity(),
             true,
         );
@@ -7311,8 +8160,8 @@ pub fn step_city_ecosystem(world: &mut World3D, dt_secs: f32, time_secs: f32) {
         if vehicles_len >= vehicles_buf.len() {
             break;
         }
-        if let Some((npc_pos, npc_vel)) = world.traffic_vehicle_kinematics(slot_idx) {
-            vehicles_buf[vehicles_len] = (npc_pos, npc_vel, false);
+        if let Some((npc_obb, npc_vel)) = world.traffic_vehicle_obb_kinematics(slot_idx) {
+            vehicles_buf[vehicles_len] = (npc_obb, npc_vel, false);
             vehicles_len += 1;
         }
     }
@@ -7322,6 +8171,7 @@ pub fn step_city_ecosystem(world: &mut World3D, dt_secs: f32, time_secs: f32) {
             city_ecosystem,
             objects,
             mesh_library,
+            static_collider_grid,
             point_lights,
             niagara,
             ..
@@ -7380,23 +8230,19 @@ pub fn step_city_ecosystem(world: &mut World3D, dt_secs: f32, time_secs: f32) {
             let mut pos: Vec3 = cloud
                 .get_position()
                 .add(cloud.get_drift_velocity().scale(dt));
-            if pos.get_x() > 368.0 {
-                pos.set_x(-124.0);
-            } else if pos.get_x() < -126.0 {
-                pos.set_x(364.0);
+            if pos.get_x() > 395.0 {
+                pos.set_x(-345.0);
+            } else if pos.get_x() < -350.0 {
+                pos.set_x(390.0);
             }
-            if pos.get_z() > 274.0 {
-                pos.set_z(-274.0);
-            } else if pos.get_z() < -274.0 {
-                pos.set_z(274.0);
+            if pos.get_z() > 410.0 {
+                pos.set_z(-410.0);
+            } else if pos.get_z() < -410.0 {
+                pos.set_z(410.0);
             }
             cloud.set_position(pos);
-            let bob_y: f32 = (time_secs * 0.35 + cloud.get_bob_phase()).sin() * 0.65;
-            let tr: Transform3D = Transform3D::new(
-                Vec3::new(pos.get_x(), pos.get_y() + bob_y, pos.get_z()),
-                cloud.get_yaw_rad(),
-                cloud.get_base_scale(),
-            );
+            let tr: Transform3D =
+                Transform3D::new(pos, cloud.get_yaw_rad(), cloud.get_base_scale());
             apply_dynamic_transform_in_place(
                 objs_slice,
                 meshes_slice,
@@ -7471,13 +8317,21 @@ pub fn step_city_ecosystem(world: &mut World3D, dt_secs: f32, time_secs: f32) {
             city_ecosystem,
             objs_slice,
             meshes_slice,
+            static_collider_grid.as_ref(),
             point_lights.as_mut_slice(),
             niagara,
-            (&vehicles_buf[..vehicles_len], sim_tick, dt),
+            (
+                &vehicles_buf[..vehicles_len],
+                sim_tick,
+                dt,
+                bvh_dirty,
+                ground_bounds,
+            ),
         )
     };
     if prop_changed {
         any_visual_updated = true;
+        world.set_dynamic_bvh_dirty(true);
     }
     if player_shake_impulse > 0.0 || player_speed_drag < 1.0 {
         world.apply_player_prop_impact_feedback(player_speed_drag, player_shake_impulse);

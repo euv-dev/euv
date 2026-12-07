@@ -339,7 +339,7 @@ function createQuickAppBridge(services, wasmGlue) {
       state.rafId = requestAnimationFrame(cb);
     } else {
       state.rafIsTimeout = true;
-      state.rafId = setTimeout(() => cb(Date.now()), 16);
+      state.rafId = setTimeout(() => cb(Date.now()), 0);
     }
   }
 

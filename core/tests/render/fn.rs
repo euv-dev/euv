@@ -3549,7 +3549,7 @@ fn renderer_single_backend_lazy_fallback_zero_cpu_fb_and_software_reference_conf
         .with_max_frames_in_flight(2);
     assert_eq!(capped_cfg.max_fps_limit(), Some(240));
     assert_eq!(capped_cfg.get_max_frames_in_flight(), 2);
-    let sw_ref_cfg: RenderConfig = RenderConfig::software_reference();
+    let sw_ref_cfg: RenderConfig = RenderConfig::software();
     assert_eq!(sw_ref_cfg.get_mode(), RenderMode::Software);
     assert!(!sw_ref_cfg.get_direct_gpu_present());
     assert_eq!(sw_ref_cfg.get_max_frames_in_flight(), 1);
@@ -3640,7 +3640,7 @@ fn parallel_separable_backdrop_blur_matches_reference_and_reuses_scratch() {
         }
     }
     let mut ref_sw: SoftwareRenderer =
-        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software_reference());
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software());
     let _: (usize, usize) = ref_sw.render(&base_dl, DamageRegion::full());
     let mut expected_pixels: Vec<u8> = ref_sw.get_framebuffer().get_pixels().clone();
     let rad: u32 = (blur_radius_logical * 0.5).round().clamp(1.0, 24.0) as u32;
@@ -3728,7 +3728,7 @@ fn parallel_separable_backdrop_blur_matches_reference_and_reuses_scratch() {
         blur_radius: blur_radius_logical,
     });
     let mut stroke_width: SoftwareRenderer =
-        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software_reference());
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software());
     let _: (usize, usize) = stroke_width.render(&blur_dl, DamageRegion::full());
     assert_eq!(stroke_width.get_rendered_frames(), 1);
     assert_eq!(stroke_width.get_parallel_dispatches(), 0);
@@ -3815,9 +3815,9 @@ fn rounded_card_inner_inscribed_occlusion_and_positioned_glyph_run_scroll_cache(
         border: Border::default(),
     });
     let mut stroke_width: SoftwareRenderer =
-        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software_reference());
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software());
     let mut sw_ref: SoftwareRenderer =
-        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software_reference());
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software());
     let _: (usize, usize) = stroke_width.render(&culled_dl, DamageRegion::full());
     let _: (usize, usize) = sw_ref.render(&ref_dl, DamageRegion::full());
     assert!(stroke_width.get_culled_occluded_commands() >= 1);
@@ -3857,7 +3857,7 @@ fn rounded_card_inner_inscribed_occlusion_and_positioned_glyph_run_scroll_cache(
         });
     }
     let mut text_sw: SoftwareRenderer =
-        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software_reference());
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software());
     let _: (usize, usize) = text_sw.render(&scroll_f1, DamageRegion::full());
     let (hits_f1, misses_f1, entries_f1): (u64, u64, usize) =
         text_sw.positioned_glyph_run_cache_stats();
@@ -3873,7 +3873,7 @@ fn rounded_card_inner_inscribed_occlusion_and_positioned_glyph_run_scroll_cache(
     assert_eq!(entries_f2, 5);
     assert_eq!(text_sw.get_glyph_atlas().get_cache_hits(), atlas_hits_f1);
     let mut fresh_sw: SoftwareRenderer =
-        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software_reference());
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software());
     let _: (usize, usize) = fresh_sw.render(&scroll_f2, DamageRegion::full());
     assert_eq!(
         text_sw.get_framebuffer().fnv1a_hash(),
@@ -4240,7 +4240,7 @@ fn deterministic_gpu_vs_software_visual_parity_ssim_and_primitive_fidelity() {
         border: Border::new(1.0, Color::rgba(255, 255, 255, 190)),
     });
     let mut sw_full: SoftwareRenderer =
-        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software_reference());
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software());
     let _: (usize, usize) = sw_full.render(&full_dl, DamageRegion::full());
     let mut hw_metal: HardwareRenderer = HardwareRenderer::with_backend(
         GraphicsBackend::Metal,
@@ -4355,7 +4355,7 @@ fn deterministic_gpu_vs_software_visual_parity_ssim_and_primitive_fidelity() {
     });
     shader_dl.push(DrawCommand::PopClip);
     let mut sw_shader: SoftwareRenderer =
-        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software_reference());
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software());
     let _: (usize, usize) = sw_shader.render(&shader_dl, DamageRegion::full());
     let mut hw_shader: HardwareRenderer = HardwareRenderer::with_backend(
         GraphicsBackend::WebGpu,
@@ -4998,9 +4998,10 @@ fn renderer_adaptive_config_alignment_and_truthful_frame_metrics() {
         shadow_cfg.get_adaptive_switch_mode(),
         AdaptiveSwitchMode::RecommendOnly
     );
-    assert!(shadow_cfg.resolve_direct_gpu_present(RenderBackendCandidate::GpuDirect));
-    assert!(!shadow_cfg.resolve_direct_gpu_present(RenderBackendCandidate::GpuUpload));
-    assert!(!shadow_cfg.resolve_direct_gpu_present(RenderBackendCandidate::Software));
+    let _: AdaptiveSwitchMode = shadow_cfg.get_adaptive_switch_mode();
+    assert!(RenderBackendCandidate::GpuDirect.is_direct_gpu());
+    assert!(!RenderBackendCandidate::GpuUpload.is_direct_gpu());
+    assert!(!RenderBackendCandidate::Software.is_direct_gpu());
     let auto_cfg: RenderConfig = RenderConfig::adaptive_auto_switch();
     assert_eq!(
         auto_cfg.get_adaptive_switch_mode(),
@@ -6412,4 +6413,886 @@ fn translucent_portal_lightbox_pointer_sweep_zero_drift_and_zero_spurious_invali
             );
         }
     }
+}
+
+#[test]
+fn uncapped_fps_default_present_mode_plumbing_and_sub_ms_transition_accuracy() {
+    reset_reactive_runtime();
+    let default_cfg: RenderConfig = RenderConfig::default();
+    assert_eq!(default_cfg.get_present_mode(), PresentMode::Immediate);
+    assert_eq!(default_cfg.max_fps_limit(), None);
+    let vsync_cfg: RenderConfig = default_cfg
+        .with_present_mode(PresentMode::VSync)
+        .with_max_fps(Some(240));
+    assert_eq!(vsync_cfg.get_present_mode(), PresentMode::VSync);
+    assert_eq!(vsync_cfg.max_fps_limit(), Some(240));
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(320, 240)
+        .set_render(RenderConfig::software().with_max_fps(Some(1440)));
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).unwrap();
+    assert_eq!(app.present_mode(), PresentMode::Immediate);
+    assert_eq!(app.fps_limit(), Some(1440));
+    app.update_display_refresh_rate_hz(60.0);
+    assert!((app.target_hz() - 1440.0).abs() < 0.01);
+    app.set_present_mode(PresentMode::VSync);
+    assert_eq!(app.present_mode(), PresentMode::VSync);
+    assert!((app.target_hz() - 60.0).abs() < 0.01);
+    app.set_present_mode(PresentMode::Immediate);
+    app.set_fps_limit(Some(0));
+    assert_eq!(app.fps_limit(), None);
+    assert!((app.target_hz() - 60.0).abs() < 0.01);
+    app.set_fps_limit(Some(2400));
+    assert_eq!(app.fps_limit(), Some(2400));
+    assert!((app.target_hz() - 2400.0).abs() < 0.01);
+    let mut tree: SceneTree = SceneTree::default();
+    let node_id: NodeId = tree.create_node(NodeKind::View, Style::default());
+    tree.append_child(tree.get_root(), node_id);
+    tree.start_transition(
+        NodeTransition::for_node(node_id)
+            .with_duration(1.0)
+            .with_easing(Easing::Linear)
+            .with_opacity(0.0, 1.0),
+    );
+    for _ in 0..500usize {
+        let _: bool = tree.tick_transitions(0.000_2);
+    }
+    let opacity_after: f32 = tree
+        .get_node(node_id)
+        .unwrap()
+        .get_style()
+        .get_paint()
+        .get_opacity();
+    assert!(
+        (opacity_after - 0.10).abs() < 0.015,
+        "500 frames at 5000 FPS (0.10s total) must reach ~0.10 opacity without 1ms floor acceleration, got {opacity_after}"
+    );
+}
+
+#[test]
+fn app_live_resize_renders_synchronously_updates_reactive_layout_and_wakes_idle() {
+    reset_reactive_runtime();
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(1200, 800)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).unwrap();
+    let box_node: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let box_node_c: Rc<Cell<NodeId>> = Rc::clone(&box_node);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let vp_sig: Signal<Size> = ctx.get_viewport_size();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0)),
+        );
+        let child: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(vp_sig.get_untracked().get_width()))
+                .height(Length::Px(48.0))
+                .background(Color::hex(0x2563EB)),
+        );
+        box_node_c.set(child);
+        ctx.append(root, child);
+        let scene_ref: SceneHandle = ctx.get_scene().clone();
+        let _: Effect = Effect::new(move || {
+            let sz: Size = vp_sig.get();
+            scene_ref.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(child) {
+                        node.set_style(
+                            Style::default()
+                                .width(Length::Px(sz.get_width()))
+                                .height(Length::Px(48.0))
+                                .background(Color::hex(0x2563EB)),
+                        );
+                    }
+                    tree.mark_dirty(child, DIRTY_LAYOUT | DIRTY_PAINT);
+                },
+                (),
+            );
+        });
+        root
+    });
+    let frame_0: FrameStats = app.step_frame().unwrap();
+    let frames_before: u64 = app.get_renderer().get_frame_index();
+    let wid: WindowId = app.get_window_state().get_id();
+    let rendered_live: bool = app
+        .handle_live_resize_now(wid, 390, 844, 390, 844, 1.0)
+        .unwrap();
+    assert!(rendered_live);
+    assert_eq!(app.get_window_state().get_logical_width(), 390.0);
+    assert_eq!(app.get_window_state().get_logical_height(), 844.0);
+    assert_eq!(
+        app.get_context().get_breakpoint().get_untracked(),
+        Breakpoint::Compact
+    );
+    assert!(
+        app.get_renderer().get_frame_index() > frames_before,
+        "handle_live_resize_now must render and present synchronously in-place"
+    );
+    let child_bounds: Rect = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| tree.node_screen_bounds(box_node.get()),
+            None,
+        )
+        .expect("resized child layout bounds");
+    assert!(
+        (child_bounds.get_width() - 390.0).abs() < 1.0,
+        "reactive child width must refresh synchronously during live resize (got {})",
+        child_bounds.get_width()
+    );
+    assert_ne!(frame_0.get_frame_hash(), 0);
+}
+
+#[test]
+fn app_coalesces_burst_resize_events_and_dispatches_single_system_resize_per_change() {
+    reset_reactive_runtime();
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(1200, 800)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).unwrap();
+    let resize_events: Rc<RefCell<Vec<(f32, f32, f32)>>> = Rc::new(RefCell::new(Vec::new()));
+    let resize_events_c: Rc<RefCell<Vec<(f32, f32, f32)>>> = Rc::clone(&resize_events);
+    let _: NodeId = app.mount(move || {
+        let _: SystemEventSubscription = on_system_event(move |ev: &SystemEvent| {
+            if let SystemEvent::Resize {
+                width,
+                height,
+                scale_factor,
+            } = *ev
+            {
+                resize_events_c
+                    .borrow_mut()
+                    .push((width, height, scale_factor));
+            }
+        });
+        current_context().view(Style::default())
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    resize_events.borrow_mut().clear();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 900, 640, 1.0));
+    assert_eq!(
+        resize_events.borrow().len(),
+        1,
+        "single WindowEvent::Resized must emit exactly one SystemEvent::Resize"
+    );
+    resize_events.borrow_mut().clear();
+    app.dispatch_coalesced_window_events(vec![
+        WindowEvent::Resized(wid, 800, 600, 1.0),
+        WindowEvent::Resized(wid, 960, 680, 1.0),
+        WindowEvent::Resized(wid, 1024, 720, 1.0),
+    ]);
+    let seen: Vec<(f32, f32, f32)> = resize_events.borrow().clone();
+    assert_eq!(
+        seen.len(),
+        1,
+        "burst of consecutive WindowEvent::Resized must coalesce to latest dimensions"
+    );
+    assert!((seen[0].0 - 1024.0).abs() < 0.5 && (seen[0].1 - 720.0).abs() < 0.5);
+}
+
+#[test]
+fn live_resize_trampoline_lifecycle_reentrancy_unwind_and_app_modal_dispatch() {
+    struct ModalLiveResizePlatform {
+        inner: HeadlessPlatform,
+        live_active_log: Rc<RefCell<Vec<(WindowId, bool)>>>,
+        sync_log: Rc<RefCell<Vec<[u32; 4]>>>,
+        finish_calls: Rc<Cell<usize>>,
+        emit_modal_once: Cell<bool>,
+    }
+    impl WindowController for ModalLiveResizePlatform {
+        fn apply_command(&mut self, command: WindowCommand) -> Result<(), PlatformError> {
+            self.inner.apply_command(command)
+        }
+    }
+    impl PlatformBackend for ModalLiveResizePlatform {
+        fn kind(&self) -> PlatformKind {
+            self.inner.kind()
+        }
+        fn capabilities(&self) -> PlatformCapabilities {
+            self.inner.capabilities()
+        }
+        fn create_window(&mut self, config: &WindowConfig) -> Result<WindowState, PlatformError> {
+            self.inner.create_window(config)
+        }
+        fn window_state(&self, id: WindowId) -> Option<WindowState> {
+            self.inner.window_state(id)
+        }
+        fn raw_window_handle(&self, id: WindowId) -> RawWindowHandle {
+            self.inner.raw_window_handle(id)
+        }
+        fn poll_events(&mut self) -> Vec<WindowEvent> {
+            self.inner.poll_events()
+        }
+        fn dequeue_native_events(&mut self, wait: NativeEventWait) -> NativeEventBatch {
+            let mut batch: NativeEventBatch = self.inner.dequeue_native_events(wait);
+            if self.emit_modal_once.replace(false) {
+                batch
+                    .get_mut_modal_tokens()
+                    .push(NativeModalToken::MacOsEvent(0));
+                batch.set_needs_post_sync(true);
+            }
+            batch
+        }
+        fn finish_native_events(&mut self, events: Vec<WindowEvent>) -> Vec<WindowEvent> {
+            self.finish_calls.set(self.finish_calls.get() + 1);
+            self.inner.finish_native_events(events)
+        }
+        fn window_id_for_native_handle(&self, native_window: usize) -> Option<WindowId> {
+            if native_window == 0x55AA {
+                self.inner.window_id_for_native_handle(native_window)
+            } else {
+                None
+            }
+        }
+        fn set_live_resize_active(&mut self, id: WindowId, active: bool) {
+            self.live_active_log.borrow_mut().push((id, active));
+            self.inner.set_live_resize_active(id, active);
+        }
+        fn sync_live_resize_surface(
+            &mut self,
+            id: WindowId,
+            logical_width: u32,
+            logical_height: u32,
+            physical_width: u32,
+            physical_height: u32,
+            scale_factor: f32,
+        ) {
+            self.sync_log.borrow_mut().push([
+                logical_width,
+                logical_height,
+                physical_width,
+                physical_height,
+            ]);
+            self.inner.sync_live_resize_surface(
+                id,
+                logical_width,
+                logical_height,
+                physical_width,
+                physical_height,
+                scale_factor,
+            );
+        }
+        fn present_framebuffer(
+            &mut self,
+            window_id: WindowId,
+            framebuffer: &Framebuffer,
+        ) -> Result<(), PlatformError> {
+            self.inner.present_framebuffer(window_id, framebuffer)
+        }
+        fn read_clipboard(&self) -> Option<String> {
+            self.inner.read_clipboard()
+        }
+        fn write_clipboard(&mut self, text: &str) -> Result<(), PlatformError> {
+            self.inner.write_clipboard(text)
+        }
+        fn system_theme(&self) -> ThemeMode {
+            self.inner.system_theme()
+        }
+    }
+
+    assert!(!notify_native_live_resize(NativeLiveResizeAction::Begin {
+        native_window: 0,
+    }));
+    dispatch_native_modal_tokens(Vec::new());
+    App::dispatch_live_resize_trampoline(0, NativeLiveResizeAction::Begin { native_window: 0 });
+
+    let reenter_hits: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    fn reentrant_cb(ctx_addr: usize, _action: NativeLiveResizeAction) {
+        let counter: &Cell<usize> = unsafe { &*(ctx_addr as *const Cell<usize>) };
+        counter.set(counter.get() + 1);
+        let nested_ok: bool =
+            notify_native_live_resize(NativeLiveResizeAction::End { native_window: 1 });
+        assert!(nested_ok);
+    }
+    {
+        let _guard: LiveResizeTrampolineGuard = install_live_resize_trampoline(
+            reentrant_cb,
+            (&*reenter_hits as *const Cell<usize>) as usize,
+        );
+        assert!(notify_native_live_resize(NativeLiveResizeAction::Begin {
+            native_window: 1,
+        }));
+        assert_eq!(reenter_hits.get(), 1);
+    }
+    assert!(!notify_native_live_resize(NativeLiveResizeAction::End {
+        native_window: 1,
+    }));
+
+    fn panicking_cb(_ctx_addr: usize, _action: NativeLiveResizeAction) {
+        panic!("simulated live resize callback panic");
+    }
+    {
+        let _guard: LiveResizeTrampolineGuard = install_live_resize_trampoline(panicking_cb, 1);
+        let caught: thread::Result<bool> = catch_unwind(AssertUnwindSafe(|| {
+            notify_native_live_resize(NativeLiveResizeAction::Begin { native_window: 2 })
+        }));
+        assert!(caught.is_err());
+    }
+    assert!(!notify_native_live_resize(NativeLiveResizeAction::Begin {
+        native_window: 2,
+    }));
+
+    let mut plain_headless: HeadlessPlatform = HeadlessPlatform::default();
+    assert_eq!(plain_headless.present_mode(), PresentMode::Immediate);
+    plain_headless.set_present_mode(PresentMode::VSync);
+    assert_eq!(plain_headless.present_mode(), PresentMode::VSync);
+    let _b_inf: NativeEventBatch = plain_headless.dequeue_native_events(NativeEventWait::Infinite);
+    let _b_to: NativeEventBatch = plain_headless.dequeue_native_events(NativeEventWait::Timeout(1));
+    assert!(plain_headless.finish_native_events(Vec::new()).is_empty());
+    assert!(plain_headless.window_id_for_native_handle(0).is_none());
+
+    reset_reactive_runtime();
+    let live_active_log: Rc<RefCell<Vec<(WindowId, bool)>>> = Rc::new(RefCell::new(Vec::new()));
+    let sync_log: Rc<RefCell<Vec<[u32; 4]>>> = Rc::new(RefCell::new(Vec::new()));
+    let finish_calls: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let platform: Box<dyn PlatformBackend> = Box::new(ModalLiveResizePlatform {
+        inner: HeadlessPlatform::default(),
+        live_active_log: Rc::clone(&live_active_log),
+        sync_log: Rc::clone(&sync_log),
+        finish_calls: Rc::clone(&finish_calls),
+        emit_modal_once: Cell::new(true),
+    });
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(960, 640)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::with_platform(app_cfg, platform).unwrap();
+    assert_eq!(app.present_mode(), PresentMode::Immediate);
+    let _: NodeId = app.mount(|| current_context().view(Style::default()));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(finish_calls.get(), 1);
+    let _idle_inf: bool = app.wait_idle_events().unwrap();
+    let _idle_to: bool = app.wait_idle_events_timeout(1).unwrap();
+
+    let mut vsync_rc: RenderConfig = RenderConfig::software();
+    vsync_rc.set_present_mode(PresentMode::VSync);
+    vsync_rc.set_max_fps(30);
+    let mut vsync_win: WindowConfig = WindowConfig::default();
+    vsync_win.set_size(320, 200).set_render(vsync_rc);
+    let mut vsync_app_cfg: AppConfig = AppConfig::default();
+    vsync_app_cfg.set_window(vsync_win);
+    let vsync_app: App = App::headless(vsync_app_cfg).unwrap();
+    assert!(vsync_app.target_hz() <= 60.0);
+
+    let app_addr: usize = (&mut app as *mut App) as usize;
+    {
+        let _guard: LiveResizeTrampolineGuard =
+            install_live_resize_trampoline(App::dispatch_live_resize_trampoline, app_addr);
+        assert!(notify_native_live_resize(NativeLiveResizeAction::Begin {
+            native_window: 0x55AA,
+        }));
+        assert!(notify_native_live_resize(NativeLiveResizeAction::Resize {
+            native_window: 0x55AA,
+            logical_width: 520,
+            logical_height: 760,
+            physical_width: 1040,
+            physical_height: 1520,
+            scale_factor: 2.0,
+        }));
+        assert!(notify_native_live_resize(NativeLiveResizeAction::End {
+            native_window: 0x55AA,
+        }));
+    }
+    assert_eq!(live_active_log.borrow().len(), 2);
+    assert!(live_active_log.borrow()[0].1);
+    assert!(!live_active_log.borrow()[1].1);
+    assert_eq!(sync_log.borrow().as_slice(), &[[520, 760, 1040, 1520]]);
+
+    let wid: WindowId = app.get_window_state().get_id();
+    app.set_background_frozen(true);
+    let frozen_res: bool = app
+        .handle_live_resize_now(wid, 400, 400, 400, 400, 1.0)
+        .unwrap();
+    assert!(!frozen_res);
+    app.set_background_frozen(false);
+    app.set_fps_limit(Some(500));
+    let _: FrameStats = app.run_frames(Some(2)).unwrap();
+    app.set_fps_limit(None);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_headless_metal_layer_delegate_and_platform_live_resize_contracts() {
+    unsafe extern "C" fn mock_content_view(this: *mut c_void, _cmd: *mut c_void) -> *mut c_void {
+        this
+    }
+    unsafe extern "C" fn mock_bounds(_this: *mut c_void, _cmd: *mut c_void) -> CgRect {
+        CgRect {
+            origin: CgPoint { x: 0.0, y: 0.0 },
+            size: CgSize {
+                width: 800.0,
+                height: 600.0,
+            },
+        }
+    }
+    unsafe extern "C" fn mock_backing_scale(_this: *mut c_void, _cmd: *mut c_void) -> f64 {
+        2.0
+    }
+    unsafe extern "C" fn mock_set_delegate(
+        _this: *mut c_void,
+        _cmd: *mut c_void,
+        _delegate: *mut c_void,
+    ) {
+    }
+    unsafe extern "C" fn mock_set_content_size(
+        _this: *mut c_void,
+        _cmd: *mut c_void,
+        _size: CgSize,
+    ) {
+    }
+    unsafe extern "C" fn mock_close(_this: *mut c_void, _cmd: *mut c_void) {}
+    unsafe extern "C" fn mock_ev_type_app_def(_this: *mut c_void, _cmd: *mut c_void) -> usize {
+        15
+    }
+    unsafe extern "C" fn mock_ev_type_key_up(_this: *mut c_void, _cmd: *mut c_void) -> usize {
+        12
+    }
+    unsafe extern "C" fn mock_ev_window(_this: *mut c_void, _cmd: *mut c_void) -> *mut c_void {
+        null_mut()
+    }
+    unsafe extern "C" fn mock_ev_mods(_this: *mut c_void, _cmd: *mut c_void) -> usize {
+        0
+    }
+    unsafe extern "C" fn mock_ev_loc(_this: *mut c_void, _cmd: *mut c_void) -> CgPoint {
+        CgPoint { x: 20.0, y: 20.0 }
+    }
+    fn record_action_cb(ctx_addr: usize, action: NativeLiveResizeAction) {
+        let log: &RefCell<Vec<NativeLiveResizeAction>> =
+            unsafe { &*(ctx_addr as *const RefCell<Vec<NativeLiveResizeAction>>) };
+        log.borrow_mut().push(action);
+    }
+
+    let orig_uncapped: Option<String> = env::var(ENV_UNCAPPED_PRESENT).ok();
+    let orig_sync: Option<String> = env::var(ENV_METAL_DISPLAY_SYNC).ok();
+    unsafe {
+        env::remove_var(ENV_UNCAPPED_PRESENT);
+        env::remove_var(ENV_METAL_DISPLAY_SYNC);
+    }
+    assert!(!metal_preferred_display_sync_enabled());
+    assert!(!metal_preferred_display_sync_enabled_for_mode(
+        PresentMode::Immediate
+    ));
+    assert!(metal_preferred_display_sync_enabled_for_mode(
+        PresentMode::VSync
+    ));
+    unsafe {
+        env::set_var(ENV_UNCAPPED_PRESENT, "1");
+    }
+    assert!(!metal_preferred_display_sync_enabled_for_mode(
+        PresentMode::VSync
+    ));
+    unsafe {
+        env::set_var(ENV_UNCAPPED_PRESENT, "false");
+    }
+    assert!(metal_preferred_display_sync_enabled_for_mode(
+        PresentMode::Immediate
+    ));
+    unsafe {
+        env::remove_var(ENV_UNCAPPED_PRESENT);
+        env::set_var(ENV_METAL_DISPLAY_SYNC, "0");
+    }
+    assert!(!metal_preferred_display_sync_enabled_for_mode(
+        PresentMode::VSync
+    ));
+    unsafe {
+        env::set_var(ENV_METAL_DISPLAY_SYNC, "true");
+    }
+    assert!(metal_preferred_display_sync_enabled_for_mode(
+        PresentMode::Immediate
+    ));
+    unsafe {
+        match orig_uncapped {
+            Some(v) => env::set_var(ENV_UNCAPPED_PRESENT, v),
+            None => env::remove_var(ENV_UNCAPPED_PRESENT),
+        }
+        match orig_sync {
+            Some(v) => env::set_var(ENV_METAL_DISPLAY_SYNC, v),
+            None => env::remove_var(ENV_METAL_DISPLAY_SYNC),
+        }
+    }
+
+    metal_set_layer_presents_with_transaction(0, true);
+    macos_configure_metal_layer_defaults(null_mut(), PresentMode::Immediate);
+
+    let layer_cls: *mut c_void = objc_class("CAMetalLayer\0");
+    let metal_layer: *mut c_void = if !layer_cls.is_null() {
+        objc_send_ptr0(layer_cls, objc_sel("layer\0"))
+    } else {
+        null_mut()
+    };
+    if !metal_layer.is_null() {
+        macos_configure_metal_layer_defaults(metal_layer, PresentMode::Immediate);
+        macos_configure_metal_layer_defaults(metal_layer, PresentMode::VSync);
+        metal_set_layer_presents_with_transaction(metal_layer as usize, true);
+        metal_set_layer_presents_with_transaction(metal_layer as usize, false);
+    }
+
+    let delegate_a: *mut c_void = macos_create_window_delegate();
+    let delegate_b: *mut c_void = macos_create_window_delegate();
+    assert!(!delegate_a.is_null());
+    assert!(!delegate_b.is_null());
+
+    unsafe {
+        macos_delegate_will_start_live_resize(delegate_a, null_mut(), null_mut());
+        macos_delegate_did_resize(delegate_a, null_mut(), null_mut());
+        macos_delegate_did_end_live_resize(delegate_a, null_mut(), null_mut());
+    }
+
+    let mock_cls_name: &str = "EuvTestMockResizeWindow\0";
+    let existing_mock: *mut c_void = objc_class(mock_cls_name);
+    let mock_cls: *mut c_void = if !existing_mock.is_null() {
+        existing_mock
+    } else {
+        let super_cls: *mut c_void = objc_class("NSObject\0");
+        unsafe {
+            let cls: *mut c_void =
+                objc_allocateClassPair(super_cls, mock_cls_name.as_ptr().cast::<c_char>(), 0);
+            if !cls.is_null() {
+                let _: i8 = class_addMethod(
+                    cls,
+                    objc_sel("contentView\0"),
+                    mock_content_view as *const c_void,
+                    c"@@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    cls,
+                    objc_sel("bounds\0"),
+                    mock_bounds as *const c_void,
+                    c"{CGRect={CGPoint=dd}{CGSize=dd}}@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    cls,
+                    objc_sel("backingScaleFactor\0"),
+                    mock_backing_scale as *const c_void,
+                    c"d@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    cls,
+                    objc_sel("setDelegate:\0"),
+                    mock_set_delegate as *const c_void,
+                    c"v@:@".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    cls,
+                    objc_sel("setContentSize:\0"),
+                    mock_set_content_size as *const c_void,
+                    c"v@:{CGSize=dd}".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    cls,
+                    objc_sel("close\0"),
+                    mock_close as *const c_void,
+                    c"v@:".as_ptr(),
+                );
+                objc_registerClassPair(cls);
+            }
+            cls
+        }
+    };
+    let mut kept_mock_win: *mut c_void = null_mut();
+    if !mock_cls.is_null() {
+        let alloc_win: *mut c_void = objc_send_ptr0(mock_cls, objc_sel("alloc\0"));
+        let mock_win: *mut c_void = objc_send_ptr0(alloc_win, objc_sel("init\0"));
+        let notif_cls: *mut c_void = objc_class("NSNotification\0");
+        let name_ns: *mut c_void = macos_ns_string("EuvTestLiveResize");
+        let notif_sel: *mut c_void = objc_sel("notificationWithName:object:\0");
+        let notif: *mut c_void = unsafe {
+            let ctor: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+            ) -> *mut c_void = transmute(objc_msgSend as *const ());
+            ctor(notif_cls, notif_sel, name_ns, mock_win)
+        };
+        let empty_notif: *mut c_void = unsafe {
+            let ctor: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+            ) -> *mut c_void = transmute(objc_msgSend as *const ());
+            ctor(notif_cls, notif_sel, name_ns, null_mut())
+        };
+        unsafe {
+            macos_delegate_did_resize(delegate_a, null_mut(), empty_notif);
+        }
+        let actions: Rc<RefCell<Vec<NativeLiveResizeAction>>> = Rc::new(RefCell::new(Vec::new()));
+        {
+            let _guard: LiveResizeTrampolineGuard = install_live_resize_trampoline(
+                record_action_cb,
+                (&*actions as *const RefCell<Vec<NativeLiveResizeAction>>) as usize,
+            );
+            unsafe {
+                macos_delegate_will_start_live_resize(delegate_a, null_mut(), notif);
+                macos_delegate_did_resize(delegate_a, null_mut(), notif);
+                macos_delegate_did_end_live_resize(delegate_a, null_mut(), notif);
+            }
+        }
+        assert_eq!(actions.borrow().len(), 3);
+        unsafe {
+            macos_delegate_did_resize(delegate_a, null_mut(), notif);
+            macos_delegate_did_end_live_resize(delegate_a, null_mut(), notif);
+        }
+        kept_mock_win = mock_win;
+    }
+
+    let mut mac_plat: MacOsPlatform = MacOsPlatform::default();
+    assert_eq!(mac_plat.present_mode(), PresentMode::Immediate);
+    macos_dispatch_retained_modal_events(&[]);
+    let wid: WindowId = WindowId::new(99);
+    let mut w_cfg: WindowConfig = WindowConfig::default();
+    w_cfg.set_size(640, 480);
+    let w_state: WindowState = WindowState::from_config(wid, &w_cfg, 1.0);
+    let mut metal_driver: Option<Arc<Mutex<NativeGpuDriver>>> = None;
+    if !metal_layer.is_null() {
+        let mut drv: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
+        if drv.get_device_handle() != 0 {
+            drv.attach_metal_layer(metal_layer as usize);
+            drv.set_present_with_transaction(true);
+            let _: Result<usize, PlatformError> =
+                drv.submit_batches(64, 64, Color::rgb(0, 0, 0), &[]);
+            drv.set_present_with_transaction(false);
+            let _: Result<usize, PlatformError> =
+                drv.submit_batches(64, 64, Color::rgb(0, 0, 0), &[]);
+            metal_driver = Some(Arc::new(Mutex::new(drv)));
+        }
+    }
+    let mock_win_addr: usize = kept_mock_win as usize;
+    let _: Option<MacOsWindowRecord> = mac_plat.get_mut_windows().insert(
+        wid,
+        MacOsWindowRecord {
+            config: w_cfg,
+            state: w_state,
+            ns_window: mock_win_addr,
+            ns_view: 0,
+            metal_layer: metal_layer as usize,
+            ns_delegate: delegate_a as usize,
+            revealed: false,
+            last_screen_ptr: 0,
+            saved_windowed_frame: None,
+            saved_style_mask: 0,
+            presentation_path: MacOsPresentationPath::GpuDirect,
+            cpu_mirror_active: false,
+            last_telemetry: MacOsPresentTelemetry::default(),
+            metal_driver,
+        },
+    );
+    assert_eq!(
+        mac_plat.window_id_for_native_handle(mock_win_addr),
+        Some(wid)
+    );
+    assert_eq!(mac_plat.window_id_for_native_handle(0xDEAD), None);
+    let ev_app_cls_name: &str = "EuvTestMockNsEventAppDef\0";
+    let ev_app_cls: *mut c_void = if !objc_class(ev_app_cls_name).is_null() {
+        objc_class(ev_app_cls_name)
+    } else {
+        let super_cls: *mut c_void = objc_class("NSObject\0");
+        unsafe {
+            let cls: *mut c_void =
+                objc_allocateClassPair(super_cls, ev_app_cls_name.as_ptr().cast::<c_char>(), 0);
+            if !cls.is_null() {
+                let _: i8 = class_addMethod(
+                    cls,
+                    objc_sel("type\0"),
+                    mock_ev_type_app_def as *const c_void,
+                    c"Q@:".as_ptr(),
+                );
+                objc_registerClassPair(cls);
+            }
+            cls
+        }
+    };
+    let ev_key_cls_name: &str = "EuvTestMockNsEventKeyUp\0";
+    let ev_key_cls: *mut c_void = if !objc_class(ev_key_cls_name).is_null() {
+        objc_class(ev_key_cls_name)
+    } else {
+        let super_cls: *mut c_void = objc_class("NSObject\0");
+        unsafe {
+            let cls: *mut c_void =
+                objc_allocateClassPair(super_cls, ev_key_cls_name.as_ptr().cast::<c_char>(), 0);
+            if !cls.is_null() {
+                let _: i8 = class_addMethod(
+                    cls,
+                    objc_sel("type\0"),
+                    mock_ev_type_key_up as *const c_void,
+                    c"Q@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    cls,
+                    objc_sel("window\0"),
+                    mock_ev_window as *const c_void,
+                    c"@@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    cls,
+                    objc_sel("modifierFlags\0"),
+                    mock_ev_mods as *const c_void,
+                    c"Q@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    cls,
+                    objc_sel("locationInWindow\0"),
+                    mock_ev_loc as *const c_void,
+                    c"{CGPoint=dd}@:".as_ptr(),
+                );
+                objc_registerClassPair(cls);
+            }
+            cls
+        }
+    };
+    if !ev_app_cls.is_null() && !ev_key_cls.is_null() {
+        let ev_app_alloc: *mut c_void = objc_send_ptr0(ev_app_cls, objc_sel("alloc\0"));
+        let ev_app: *mut c_void = objc_send_ptr0(ev_app_alloc, objc_sel("init\0"));
+        let ev_key_alloc: *mut c_void = objc_send_ptr0(ev_key_cls, objc_sel("alloc\0"));
+        let ev_key: *mut c_void = objc_send_ptr0(ev_key_alloc, objc_sel("init\0"));
+        let mut translated: Vec<WindowEvent> = Vec::new();
+        assert!(!macos_translate_single_event(
+            ev_app,
+            mac_plat.get_windows(),
+            &mut translated
+        ));
+        assert!(macos_translate_single_event(
+            ev_key,
+            mac_plat.get_windows(),
+            &mut translated
+        ));
+        assert_eq!(translated.len(), 1);
+        let _: *mut c_void = objc_send_ptr0(ev_app, objc_sel("release\0"));
+        let _: *mut c_void = objc_send_ptr0(ev_key, objc_sel("release\0"));
+    }
+    mac_plat.set_present_mode(PresentMode::VSync);
+    assert_eq!(mac_plat.present_mode(), PresentMode::VSync);
+    mac_plat.set_present_mode(PresentMode::Immediate);
+    mac_plat.set_live_resize_active(WindowId::new(999), true);
+    mac_plat.set_live_resize_active(wid, true);
+    mac_plat.set_live_resize_active(wid, false);
+    mac_plat.sync_live_resize_surface(WindowId::new(999), 640, 480, 640, 480, 1.0);
+    mac_plat.sync_live_resize_surface(wid, 720, 540, 1440, 1080, 2.0);
+    let updated_state: WindowState = mac_plat.window_state(wid).unwrap();
+    assert_eq!(updated_state.get_physical_width(), 1440);
+    assert_eq!(updated_state.get_physical_height(), 1080);
+    mac_plat
+        .apply_command(WindowCommand::SetSize(wid, 800, 600))
+        .unwrap();
+    assert!(!mac_plat.get_pending_events().is_empty());
+    mac_plat.apply_command(WindowCommand::Close(wid)).unwrap();
+    if !kept_mock_win.is_null() {
+        let _: *mut c_void = objc_send_ptr0(kept_mock_win, objc_sel("release\0"));
+    }
+    let _: *mut c_void = objc_send_ptr0(delegate_b, objc_sel("release\0"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_headless_wayland_xdg_shm_and_present_mode_contracts() {
+    let mut shm_ring: WaylandShmSwapchain = WaylandShmSwapchain::with_ring_slots(0, 3);
+    assert_eq!(shm_ring.slots.len(), 3);
+    let shm_min: WaylandShmSwapchain = WaylandShmSwapchain::with_ring_slots(0, 0);
+    assert_eq!(shm_min.slots.len(), 2);
+    let _: &mut WaylandShmSwapchain = &mut shm_ring;
+
+    let xdg_state: Arc<WaylandXdgState> = Arc::new(WaylandXdgState::default());
+    let state_ptr: *mut c_void = Arc::as_ptr(&xdg_state).cast_mut().cast::<c_void>();
+    unsafe {
+        linux_xdg_wm_base_ping(null_mut(), null_mut(), 7);
+        linux_xdg_toplevel_configure(null_mut(), null_mut(), 800, 600, null_mut());
+        linux_xdg_toplevel_configure(state_ptr, null_mut(), 0, 0, null_mut());
+        linux_xdg_toplevel_configure(state_ptr, null_mut(), 1280, 720, null_mut());
+        linux_xdg_surface_configure(null_mut(), null_mut(), 11);
+        linux_xdg_surface_configure(state_ptr, null_mut(), 12);
+        linux_xdg_toplevel_close(null_mut(), null_mut());
+        linux_xdg_toplevel_close(state_ptr, null_mut());
+    }
+    assert_eq!(xdg_state.pending_width.load(Ordering::Acquire), 1280);
+    assert_eq!(xdg_state.pending_height.load(Ordering::Acquire), 720);
+    assert!(xdg_state.configure_ready.load(Ordering::Acquire));
+    assert!(xdg_state.close_requested.load(Ordering::Acquire));
+    linux_wayland_destroy_xdg_proxies(0, 0);
+    linux_wayland_set_title(0, "Headless Wayland");
+
+    let mut linux_plat: LinuxPlatform = LinuxPlatform::default();
+    assert_eq!(linux_plat.present_mode(), PresentMode::Immediate);
+    linux_plat.set_present_mode(PresentMode::VSync);
+    assert_eq!(linux_plat.present_mode(), PresentMode::VSync);
+    linux_plat.set_present_mode(PresentMode::Immediate);
+    let wid: WindowId = WindowId::new(77);
+    let mut w_cfg: WindowConfig = WindowConfig::default();
+    w_cfg.set_size(640, 480);
+    let w_state: WindowState = WindowState::from_config(wid, &w_cfg, 1.0);
+    let _: Option<LinuxWindowRecord> = linux_plat.get_mut_windows().insert(
+        wid,
+        LinuxWindowRecord {
+            config: w_cfg,
+            state: w_state,
+            is_wayland: true,
+            display: 0,
+            window: 0,
+            gc: 0,
+            visual: 0,
+            depth: 24,
+            wm_delete_atom: 0,
+            revealed: true,
+            mit_shm_available: false,
+            wayland_vulkan_wsi: false,
+            xlib_vulkan_wsi: false,
+            wl_compositor: 0,
+            wl_shm: 0,
+            wl_surface_version: 4,
+            wayland_output_refresh_milli_hz: 0,
+            wayland_presentation_time_ns: 0,
+            wayland_frame_callback_pending: false,
+            presentation_mode: LinuxPresentationMode::WaylandShmSoftware,
+            cpu_mirror_active: true,
+            last_telemetry: LinuxPresentTelemetry::default(),
+            wayland_shm: Some(Arc::new(Mutex::new(WaylandShmSwapchain::with_ring_slots(
+                0, 3,
+            )))),
+            egl_gles: None,
+            xdg_wm_base: 0,
+            xdg_surface: 0,
+            xdg_toplevel: 0,
+            xdg_state: Some(Arc::clone(&xdg_state)),
+        },
+    );
+    let mut drained: Vec<WindowEvent> = Vec::new();
+    linux_drain_wayland_xdg_events(linux_plat.get_mut_windows(), &mut drained);
+    assert!(drained.iter().any(|ev: &WindowEvent| matches!(
+        *ev,
+        WindowEvent::CloseRequested(id) if id == wid
+    )));
+    assert!(drained.iter().any(|ev: &WindowEvent| matches!(
+        *ev,
+        WindowEvent::Resized(id, 1280, 720, _) if id == wid
+    )));
+    linux_plat
+        .apply_command(WindowCommand::SetTitle(wid, "Wayland Title".to_string()))
+        .unwrap();
+    linux_plat
+        .apply_command(WindowCommand::SetSize(wid, 900, 600))
+        .unwrap();
+    assert!(
+        linux_plat
+            .get_pending_events()
+            .iter()
+            .any(|ev: &WindowEvent| matches!(
+                *ev,
+                WindowEvent::Resized(id, 900, 600, _) if id == wid
+            ))
+    );
+    linux_plat.apply_command(WindowCommand::Close(wid)).unwrap();
 }
