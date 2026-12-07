@@ -6515,15 +6515,20 @@ fn game_engine_host_freeze_and_resume_clean_zero_hitch_reentry() {
     host.resume_clean();
     assert!(!host.is_paused());
     assert_eq!(host.pending_resume_defer_frames(), 1);
+    assert!(host.is_resume_defer_active());
     assert_eq!(
         host.step(1.0 / 60.0),
         0,
         "first frame after resume_clean must defer simulation so cached frame blits hitch-free"
     );
     assert_eq!(host.pending_resume_defer_frames(), 0);
+    assert!(host.is_resume_defer_active());
     assert_eq!(steps.get(), 1);
     assert_eq!(host.step(1.0 / 60.0), 1);
+    assert!(!host.is_resume_defer_active());
     assert_eq!(steps.get(), 2);
+    host.freeze();
+    assert!(!host.is_resume_defer_active());
     assert!(
         !saw_w.get(),
         "resume_clean must clear stale key states latched prior to route freeze"

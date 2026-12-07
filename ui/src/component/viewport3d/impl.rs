@@ -572,6 +572,7 @@ impl EuvViewport3D {
             scene_summary: None,
             live_link: None,
             world: None,
+            defer_host: None,
             upload_belt: None,
             last_pbr_stats: None,
             quality: None,
@@ -890,6 +891,7 @@ impl EuvViewport3D {
             scene_summary,
             live_link,
             world,
+            defer_host,
             upload_belt,
             last_pbr_stats,
             quality,
@@ -913,6 +915,7 @@ impl EuvViewport3D {
             title.clone()
         };
         let shared_renderer: Rc<RefCell<Option<Box<Renderer3D>>>> = Rc::new(RefCell::new(None));
+        let shared_cpu_frame: Rc<RefCell<Option<ImageBuffer>>> = Rc::new(RefCell::new(None));
         let shared_belt: Rc<RefCell<GpuUploadBelt>> = upload_belt
             .clone()
             .unwrap_or_else(|| Rc::new(RefCell::new(GpuUploadBelt::default())));
@@ -925,6 +928,8 @@ impl EuvViewport3D {
             picked_hit: picked_hit_sig,
             world: world.clone(),
             renderer: Rc::clone(&shared_renderer),
+            last_cpu_frame: Rc::clone(&shared_cpu_frame),
+            defer_host: defer_host.clone(),
             upload_belt: Rc::clone(&shared_belt),
             last_pbr_stats: last_pbr_stats.clone(),
             quality: *quality,
@@ -1061,6 +1066,8 @@ impl EuvViewport3D {
             }
         };
         let world_fs: Option<Rc<RefCell<World3D>>> = world.clone();
+        let defer_host_fs: Option<GameEngineHost> = defer_host.clone();
+        let cpu_frame_fs: Rc<RefCell<Option<ImageBuffer>>> = Rc::clone(&shared_cpu_frame);
         let belt_fs: Rc<RefCell<GpuUploadBelt>> = Rc::clone(&shared_belt);
         let stats_fs: Option<Rc<Cell<GpuPbrCullStats>>> = last_pbr_stats.clone();
         let quality_fs: Option<Signal<RenderQualityConfig>> = *quality;
@@ -1083,6 +1090,8 @@ impl EuvViewport3D {
                 picked_hit: picked_hit_sig,
                 world: world_fs.clone(),
                 renderer: Rc::clone(&shared_renderer),
+                last_cpu_frame: Rc::clone(&cpu_frame_fs),
+                defer_host: defer_host_fs.clone(),
                 upload_belt: Rc::clone(&belt_fs),
                 last_pbr_stats: stats_fs.clone(),
                 quality: quality_fs,

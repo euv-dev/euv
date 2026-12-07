@@ -1033,6 +1033,7 @@ impl GameEngineHost {
             paused: Rc::new(Cell::new(false)),
             resume_defer_policy: Rc::new(Cell::new(0)),
             pending_resume_defer: Rc::new(Cell::new(0)),
+            last_step_deferred: Rc::new(Cell::new(false)),
         }
     }
 
@@ -1076,6 +1077,20 @@ impl GameEngineHost {
         self.get_pending_resume_defer().get()
     }
 
+    /// Returns `true` while a route-resume deferral frame is either armed or was just consumed on the current frame's step pass.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Engine host reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when companion 3D viewports should reuse their cached frame instead of running a full software raster pass on frame 0.
+    #[must_use]
+    pub fn is_resume_defer_active(&self) -> bool {
+        self.get_last_step_deferred().get() || self.get_pending_resume_defer().get() > 0
+    }
+
     /// Suspends simulation stepping cleanly when an owning page is frozen or backgrounded.
     ///
     /// # Arguments
@@ -1111,8 +1126,10 @@ impl GameEngineHost {
     fn consume_resume_defer_frame(&self) -> bool {
         let remaining: u8 = self.get_pending_resume_defer().get();
         if remaining == 0 {
+            self.get_last_step_deferred().set(false);
             return false;
         }
+        self.get_last_step_deferred().set(true);
         self.get_pending_resume_defer()
             .set(remaining.saturating_sub(1));
         if let Ok(mut clock) = self.get_clock().try_borrow_mut() {
@@ -1172,6 +1189,7 @@ impl GameEngineHost {
             }
         } else if paused {
             self.get_pending_resume_defer().set(0);
+            self.get_last_step_deferred().set(false);
         }
     }
 
