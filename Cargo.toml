@@ -12,7 +12,7 @@ categories = ["gui", "rendering", "wasm"]
 exclude.workspace = true
 
 [workspace.package]
-version = "0.62.0"
+version = "0.63.0"
 readme = "README.md"
 edition = "2024"
 authors = ["root@devhub.vip"]
@@ -53,24 +53,24 @@ resolver = "3"
 crate-type = ["rlib"]
 
 [workspace.dependencies]
-euv = { path = ".", version = "0.62.0" }
-euv-ui = { path = "ui", version = "0.62.0" }
-euv-core = { path = "core", version = "0.62.0" }
-euv-docs = { path = "docs", version = "0.62.0" }
-euv-macros = { path = "macros", version = "0.62.0" }
-euv-automation = { path = "automation", version = "0.62.0" }
+euv = { path = ".", version = "0.63.0" }
+euv-ui = { path = "ui", version = "0.63.0" }
+euv-core = { path = "core", version = "0.63.0" }
+euv-docs = { path = "docs", version = "0.63.0" }
+euv-macros = { path = "macros", version = "0.63.0" }
+euv-automation = { path = "automation", version = "0.63.0" }
 
 quote = "1.0.47"
 chrono = "0.4.45"
 js-sys = "0.3.107"
-crate-cli = "11.3.0"
-hyperlane = "23.5.0"
+crate-cli = "11.4.0"
+hyperlane = "23.6.0"
 serde_yaml = "0.9.34"
 serde_json = "1.0.157"
-lombok-macros = "11.3.0"
+lombok-macros = "11.4.0"
 wasm-bindgen = "0.2.130"
 pulldown-cmark = "0.13.6"
-hyperlane-plugin-sse = "23.5.0"
+hyperlane-plugin-sse = "23.6.0"
 wasm-bindgen-futures = "0.4.80"
 console_error_panic_hook = "0.1.7"
 tokio = { version = "1.54.1", features = ["rt"] }
