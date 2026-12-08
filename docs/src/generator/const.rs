@@ -95,11 +95,12 @@ a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
 .shell.no-toc{grid-template-columns:256px minmax(0,1fr)}
 .shell.no-sidebar{grid-template-columns:minmax(0,1fr)}
 .shell.no-sidebar.has-toc{grid-template-columns:minmax(0,1fr) 232px}
-.dir-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px;margin-top:20px}
-.dir-card{border:1px solid var(--border);border-radius:var(--radius);background:var(--card);padding:16px}
-.dir-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;font-weight:600;font-size:15px}
-.dir-list{list-style:none;margin:0;padding:0}
-.dir-list li{margin:4px 0}
+.dir-grid{display:flex;flex-direction:column;gap:12px;margin-top:20px}
+.dir-card{border:1px solid var(--border);border-radius:var(--radius);background:var(--card);padding:12px 16px}
+.dir-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:600;font-size:15px;cursor:pointer;list-style:none}
+.dir-card-head::-webkit-details-marker{display:none}
+.dir-list{list-style:none;margin:10px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:4px 12px}
+.dir-list li{margin:0}
 .dir-list a{display:block;padding:4px 8px;border-radius:6px;color:var(--muted-fg);font-size:13.5px}
 .dir-list a:hover{background:var(--muted);text-decoration:none}
 .sidebar{position:sticky;top:56px;height:calc(100vh - 56px);overflow:auto;padding:12px 12px 8px;border-right:1px solid var(--border);background:var(--bg)}
@@ -218,9 +219,11 @@ pub(crate) const HTML_SHELL_NO_SIDEBAR_TOC_OPEN: &str = "<div class=\"shell no-s
 pub(crate) const HTML_MAIN_OPEN: &str = "<main class=\"content\">";
 pub(crate) const HTML_DIR_GRID_OPEN: &str = "<div class=\"dir-grid\">";
 pub(crate) const HTML_DIR_CARD_OPEN: &str =
-    "<section class=\"dir-card\"><div class=\"dir-card-head\">";
-pub(crate) const HTML_DIR_CARD_LIST_OPEN: &str = "</div><ul class=\"dir-list\">";
-pub(crate) const HTML_DIR_CARD_CLOSE: &str = "</ul></section>";
+    "<details class=\"dir-card\" open><summary class=\"dir-card-head\">";
+pub(crate) const HTML_DIR_CARD_COLLAPSED_OPEN: &str =
+    "<details class=\"dir-card\"><summary class=\"dir-card-head\">";
+pub(crate) const HTML_DIR_CARD_LIST_OPEN: &str = "</summary><ul class=\"dir-list\">";
+pub(crate) const HTML_DIR_CARD_CLOSE: &str = "</ul></details>";
 pub(crate) const HTML_DIR_TITLE: &str = "Full Documentation Directory";
 pub(crate) const HTML_DIR_SUBTITLE: &str =
     "Browse every project and page in this documentation site.";
@@ -326,7 +329,7 @@ if(!hits.length){var empty=document.createElement('div');empty.className='search
 res.classList.add('open');}
 if(inp&&res){inp.addEventListener('focus',function(){if(!Array.isArray(idx))ensureIdx(function(){});});inp.addEventListener('input',function(){renderHits(inp.value);});inp.addEventListener('keydown',function(e){var items=res.querySelectorAll('a.search-item');if(e.key==='ArrowDown'&&items.length){e.preventDefault();sel=(sel+1)%items.length;updateSel();}else if(e.key==='ArrowUp'&&items.length){e.preventDefault();sel=(sel<=0?items.length-1:sel-1);updateSel();}else if(e.key==='Enter'&&sel>=0&&items[sel]){e.preventDefault();items[sel].click();}else if(e.key==='Escape'){res.classList.remove('open');inp.blur();}});document.addEventListener('keydown',function(e){if((e.key==='/'||(e.key.toLowerCase()==='k'&&(e.metaKey||e.ctrlKey)))&&document.activeElement!==inp){e.preventDefault();inp.focus();inp.select();}else if(e.key==='Escape'){closeNav();res.classList.remove('open');}});document.addEventListener('click',function(e){if(!e.target.closest('.search-wrap'))res.classList.remove('open');});}
 var dirInp=document.getElementById('euv-dir-filter');
-if(dirInp){dirInp.addEventListener('input',function(){var q=(dirInp.value||'').trim().toLowerCase();document.querySelectorAll('.dir-card').forEach(function(card){var head=(card.querySelector('.dir-card-head')&&card.querySelector('.dir-card-head').textContent||'').toLowerCase();var headHit=!q||head.indexOf(q)!==-1;var anyHit=headHit;card.querySelectorAll('.dir-list li').forEach(function(li){var hit=headHit||((li.textContent||'').toLowerCase().indexOf(q)!==-1);li.style.display=hit?'':'none';if(hit)anyHit=true;});card.style.display=anyHit?'':'none';});});}
+if(dirInp){dirInp.addEventListener('input',function(){var q=(dirInp.value||'').trim().toLowerCase();document.querySelectorAll('.dir-card').forEach(function(card){var head=(card.querySelector('.dir-card-head')&&card.querySelector('.dir-card-head').textContent||'').toLowerCase();var headHit=!q||head.indexOf(q)!==-1;var anyHit=headHit;card.querySelectorAll('.dir-list li').forEach(function(li){var hit=headHit||((li.textContent||'').toLowerCase().indexOf(q)!==-1);li.style.display=hit?'':'none';if(hit)anyHit=true;});card.style.display=anyHit?'':'none';if(q&&anyHit)card.open=true;});});}
 var tocLinks=Array.prototype.slice.call(document.querySelectorAll('.toc a[href^="#"]'));
 if(tocLinks.length){var tocPairs=[];tocLinks.forEach(function(a){var id=decodeURIComponent(a.getAttribute('href').slice(1));var h=document.getElementById(id);if(h)tocPairs.push({a:a,h:h});});var tocRaf=0;var syncToc=function(){tocRaf=0;if(!tocPairs.length)return;var atBottom=(window.innerHeight+window.scrollY)>=document.documentElement.scrollHeight-6;var active=atBottom?tocPairs[tocPairs.length-1].a:tocPairs[0].a;if(!atBottom){for(var i=0;i<tocPairs.length;i++){if(tocPairs[i].h.getBoundingClientRect().top<=96){active=tocPairs[i].a;}else{break;}}}tocLinks.forEach(function(l){l.classList.toggle('active',l===active);});};var onTocScroll=function(){if(!tocRaf)tocRaf=requestAnimationFrame(syncToc);};window.addEventListener('scroll',onTocScroll,{passive:true});window.addEventListener('resize',onTocScroll,{passive:true});syncToc();}
 })();</script>"##;

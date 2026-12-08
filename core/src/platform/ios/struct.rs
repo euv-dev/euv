@@ -122,4 +122,12 @@ pub struct IosPlatform {
     /// Immediate zero-blank-frame failover controller (`GpuDirect` -> `GpuUpload` -> `Software`).
     #[get(type(copy))]
     pub(crate) failover: MobileFailoverController,
+    /// Last uploaded `(revision, width, height)` for the resident Metal R8 glyph atlas.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) cached_glyph_atlas: (u64, u32, u32),
+    /// Last uploaded `(revision, width, height)` for the resident Metal RGBA8 image atlas.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) cached_image_atlas: (u64, u32, u32),
 }

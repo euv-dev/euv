@@ -192,6 +192,55 @@ pub struct SceneTree {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) keyboard_lifted_overlay: Option<(NodeId, f32)>,
+    /// Dense per-node conservative subtree visual/hit bounding boxes in unscrolled layout space, synced by layout passes and preserved across paint/scroll revisions.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) subtree_bounds: Vec<Rect>,
+    /// Dense per-node generation stamps validating `subtree_bounds[idx]` (`== nodes[idx].generation` when valid, `0` when invalidated).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) subtree_bounds_gen: Vec<u32>,
+    /// Sparse O(log N) monotonic spatial child indices keyed by container arena index for large containers (`child_count >= SPATIAL_INDEX_MIN_CHILDREN`).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) spatial_indices: HashMap<u32, SpatialChildIndex>,
+    /// Bounded list of nodes marked layout/text/children dirty since the last layout pass for O(dirty + depth) bottom-up relayout.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) dirty_layout_nodes: Vec<NodeId>,
+    /// Flag raised when `dirty_layout_nodes` exceeded `DIRTY_LAYOUT_QUEUE_MAX` since the last layout pass.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) dirty_layout_overflow: bool,
+    /// Monotonic counter bumped only on non-layout mutations (`DIRTY_PAINT`/`DIRTY_SCROLL`/`DIRTY_COMPOSITE` without layout flags) so `SceneLayoutSoa` can sync sparse layout-only dirties in O(dirty).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) paint_only_revision: u64,
+}
+
+/// Compact zero-allocation-on-query spatial child index for monotonic large containers (`child_count >= SPATIAL_INDEX_MIN_CHILDREN`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SpatialChildIndex {
+    /// Live `NodeId::generation` of the indexed container guarding against slot reuse.
+    pub(crate) node_gen: u32,
+    /// `SceneTree::topology_revision` captured when this index was constructed.
+    pub(crate) topology_revision: u64,
+    /// Primary monotonic axis (`SPATIAL_AXIS_Y` or `SPATIAL_AXIS_X`).
+    pub(crate) axis: u8,
+    /// Maximum conservative paint halo (shadow/focus ring) across indexed direct children.
+    pub(crate) max_paint_halo: f32,
+    /// Contiguous visible direct child handles in exact paint order.
+    pub(crate) child_ids: Vec<NodeId>,
+    /// Container-relative child start coordinate along `axis` (monotonically non-decreasing).
+    pub(crate) starts: Vec<f32>,
+    /// Container-relative prefix-maximum child end coordinate along `axis` (monotonically non-decreasing).
+    pub(crate) prefix_max_ends: Vec<f32>,
 }
 
 /// Zero-allocation double-ended iterator over a node's direct children in `SceneTree`'s intrusive SoA topology.

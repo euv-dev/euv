@@ -427,13 +427,15 @@ pub fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
     let max_sx: f32 = src_w - 0.01;
     let max_row: usize = BITMAP_GLYPH_HEIGHT - 1;
     let max_col: usize = BITMAP_GLYPH_WIDTH - 1;
+    let scale_x: f32 = src_w / dst_w;
+    let scale_y: f32 = src_h / dst_h;
     if !italic && out_w_usize <= GLYPH_STACK_COL_CACHE {
         let mut shift_l_buf: [u8; GLYPH_STACK_COL_CACHE] = [0; GLYPH_STACK_COL_CACHE];
         let mut shift_r_buf: [u8; GLYPH_STACK_COL_CACHE] = [0; GLYPH_STACK_COL_CACHE];
         for px in 0..out_w_usize {
             let pxf: f32 = px as f32;
-            let sx_l: f32 = ((pxf + 0.25) * src_w / dst_w).clamp(0.0, max_sx);
-            let sx_r: f32 = ((pxf + 0.75) * src_w / dst_w).clamp(0.0, max_sx);
+            let sx_l: f32 = ((pxf + 0.25) * scale_x).clamp(0.0, max_sx);
+            let sx_r: f32 = ((pxf + 0.75) * scale_x).clamp(0.0, max_sx);
             let col_l: usize = (sx_l.floor() as usize).min(max_col);
             let col_r: usize = (sx_r.floor() as usize).min(max_col);
             shift_l_buf[px] = (max_col - col_l) as u8;
@@ -441,8 +443,8 @@ pub fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
         }
         for py in 0..out_h {
             let pyf: f32 = py as f32;
-            let row_top_idx: usize = (((pyf + 0.25) * src_h / dst_h).floor() as usize).min(max_row);
-            let row_bot_idx: usize = (((pyf + 0.75) * src_h / dst_h).floor() as usize).min(max_row);
+            let row_top_idx: usize = (((pyf + 0.25) * scale_y).floor() as usize).min(max_row);
+            let row_bot_idx: usize = (((pyf + 0.75) * scale_y).floor() as usize).min(max_row);
             let eff_top: u8 = dilate_row_mask(rows[row_top_idx], bold);
             let eff_bot: u8 = dilate_row_mask(rows[row_bot_idx], bold);
             if eff_top == 0 && eff_bot == 0 {

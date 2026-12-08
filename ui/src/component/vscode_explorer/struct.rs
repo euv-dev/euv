@@ -1,0 +1,144 @@
+use super::*;
+
+/// Resolved VS Code Explorer color palette loaded from the user's active VS Code color theme (defaulting to Eva Light Bold / Eva Dark Bold).
+#[derive(Clone, Copy, Data, Debug, PartialEq)]
+pub struct VscodeExplorerPalette {
+    /// Sidebar background (`sideBar.background`).
+    #[get(type(copy))]
+    pub(crate) sidebar_bg: Color,
+    /// Section header background (`sideBarSectionHeader.background`).
+    #[get(type(copy))]
+    pub(crate) section_bg: Color,
+    /// Hairline border and indent guide stroke (`tree.indentGuidesStroke`).
+    #[get(type(copy))]
+    pub(crate) border: Color,
+    /// Default file/folder label foreground (`sideBar.foreground`).
+    #[get(type(copy))]
+    pub(crate) row_fg: Color,
+    /// Section header foreground (`sideBarSectionHeader.foreground`).
+    #[get(type(copy))]
+    pub(crate) section_fg: Color,
+    /// Secondary muted parent path foreground.
+    #[get(type(copy))]
+    pub(crate) muted_fg: Color,
+    /// Disclosure chevron stroke color (`icon.foreground`).
+    #[get(type(copy))]
+    pub(crate) chevron_fg: Color,
+    /// Row hover highlight wash (`list.hoverBackground` pre-blended over `sidebar_bg`).
+    #[get(type(copy))]
+    pub(crate) hover_bg: Color,
+    /// Active selected row background (`list.activeSelectionBackground` pre-blended).
+    #[get(type(copy))]
+    pub(crate) active_bg: Color,
+    /// Active selected row foreground (`list.activeSelectionForeground`).
+    #[get(type(copy))]
+    pub(crate) active_fg: Color,
+    /// Selected inactive rounded bar fill (`list.inactiveSelectionBackground`).
+    #[get(type(copy))]
+    pub(crate) inactive_sel_bg: Color,
+    /// Vertical 1px tree indentation guide color (`tree.indentGuidesStroke`).
+    #[get(type(copy))]
+    pub(crate) indent_guide: Color,
+    /// Git added file color (`gitDecoration.addedResourceForeground`).
+    #[get(type(copy))]
+    pub(crate) git_added: Color,
+    /// Git untracked file color (`gitDecoration.untrackedResourceForeground`).
+    #[get(type(copy))]
+    pub(crate) git_untracked: Color,
+    /// Git unstaged modified color (`gitDecoration.modifiedResourceForeground`).
+    #[get(type(copy))]
+    pub(crate) git_modified: Color,
+    /// Git staged modified color (`gitDecoration.stageModifiedResourceForeground`).
+    #[get(type(copy))]
+    pub(crate) git_stage_modified: Color,
+    /// Git deleted color (`gitDecoration.deletedResourceForeground`).
+    #[get(type(copy))]
+    pub(crate) git_deleted: Color,
+    /// Git renamed color (`gitDecoration.renamedResourceForeground`).
+    #[get(type(copy))]
+    pub(crate) git_renamed: Color,
+    /// Git conflicting color (`gitDecoration.conflictingResourceForeground`).
+    #[get(type(copy))]
+    pub(crate) git_conflicting: Color,
+    /// Git ignored dimmed color (`gitDecoration.ignoredResourceForeground`).
+    #[get(type(copy))]
+    pub(crate) git_ignored: Color,
+}
+
+/// One theme tier (Dark root or `light` override) parsed from a VS Code `*-icon-theme.json` manifest.
+#[derive(Clone, Data, Debug, Default, PartialEq)]
+pub struct VscodeIconManifestTier {
+    /// Default file icon definition ID.
+    pub(crate) file: Option<String>,
+    /// Default collapsed folder icon definition ID.
+    pub(crate) folder: Option<String>,
+    /// Default expanded folder icon definition ID.
+    pub(crate) folder_expanded: Option<String>,
+    /// Default collapsed workspace root folder icon definition ID.
+    pub(crate) root_folder: Option<String>,
+    /// Default expanded workspace root folder icon definition ID.
+    pub(crate) root_folder_expanded: Option<String>,
+    /// Lowercased folder name to collapsed icon definition ID map.
+    pub(crate) folder_names: HashMap<String, String>,
+    /// Lowercased folder name to expanded icon definition ID map.
+    pub(crate) folder_names_expanded: HashMap<String, String>,
+    /// Lowercased file extension (including compound extensions like `d.ts`) to icon ID map.
+    pub(crate) file_extensions: HashMap<String, String>,
+    /// Lowercased exact filename to icon definition ID map.
+    pub(crate) file_names: HashMap<String, String>,
+    /// Lowercased VS Code language ID to icon definition ID map.
+    pub(crate) language_ids: HashMap<String, String>,
+}
+
+/// Loaded VS Code file icon theme (e.g. `vscode-icons-team.vscode-icons`) supporting full extension resolution and SVG icon paths.
+#[derive(Clone, Data, Debug, Default, PartialEq)]
+pub struct VscodeIconTheme {
+    /// Active VS Code icon theme identifier (e.g. `"vscode-icons"`).
+    pub(crate) theme_id: String,
+    /// Map from manifest `iconDefinitions` key to resolved absolute `.svg` file path.
+    pub(crate) icon_definitions: HashMap<String, PathBuf>,
+    /// Root (Dark) icon mapping tier.
+    pub(crate) dark: VscodeIconManifestTier,
+    /// Optional `light` icon mapping override tier.
+    pub(crate) light: Option<VscodeIconManifestTier>,
+    /// Lowercased file extension to VS Code `languageId` lookup table.
+    pub(crate) ext_to_language_id: HashMap<String, String>,
+    /// Lowercased exact filename to VS Code `languageId` lookup table.
+    pub(crate) filename_to_language_id: HashMap<String, String>,
+}
+
+/// Cached straight-RGBA8 rasterized SVG icon ready for zero-copy `DrawCommand::SharedImage` blitting.
+#[derive(Clone, Data, Debug, PartialEq)]
+pub struct VscodeRasterIcon {
+    /// Physical pixel width.
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Physical pixel height.
+    #[get(type(copy))]
+    pub(crate) height: u32,
+    /// Shared straight-RGBA8 pixel buffer (`width * height * 4`).
+    pub(crate) pixels: Arc<Vec<u8>>,
+}
+
+/// Flattened visible row rendered by `EuvVscodeExplorer` matching VS Code's Explorer tree structure.
+#[derive(Clone, Data, Debug, Default, New, PartialEq)]
+pub struct EuvVscodeExplorerRow {
+    /// Workspace-relative POSIX path used as unique click and selection key.
+    pub(crate) rel_path: String,
+    /// Clean file or folder basename displayed on the row.
+    pub(crate) display_name: String,
+    /// Optional muted parent directory path displayed under matched files during filtering.
+    pub(crate) parent_dir: String,
+    /// Zero-based visual indentation depth.
+    #[get(type(copy))]
+    pub(crate) depth: usize,
+    /// Whether this row represents a directory.
+    #[get(type(copy))]
+    pub(crate) is_dir: bool,
+    /// Whether this directory row is currently expanded.
+    #[get(type(copy))]
+    pub(crate) is_expanded: bool,
+    /// Active or propagated Git decoration status for this entry.
+    #[get(type(copy))]
+    pub(crate) git_status: VscodeGitStatus,
+}

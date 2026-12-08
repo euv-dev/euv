@@ -21,3 +21,27 @@ pub(crate) static MACOS_WEBVIEW_FRAME_CACHE: Mutex<Option<MacOsWebViewFrameCache
 
 /// Process-wide cached Objective-C `Class` pointer for the dynamically registered `EuvWindowDelegate`.
 pub(crate) static MACOS_WINDOW_DELEGATE_CLASS: OnceLock<usize> = OnceLock::new();
+
+/// Cached Objective-C `Class` pointer for the registered `EuvImeView` (`NSView` + `NSTextInputClient`) subclass.
+pub(crate) static MACOS_IME_VIEW_CLASS: OnceLock<usize> = OnceLock::new();
+
+/// Synchronized macOS `NSTextInputClient` composition state and pending IME event queue.
+pub(crate) static MACOS_IME_STATE: Mutex<MacOsImeState> = Mutex::new(MacOsImeState {
+    active: false,
+    active_window_ptr: 0,
+    cursor_rect: Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1.0,
+        height: 18.0,
+    },
+    marked_text: String::new(),
+    pending_events: Vec::new(),
+    consumed_keydown: false,
+});
+
+/// Retained `NSString*` cache for `NSDefaultRunLoopMode` avoiding per-tick Cocoa allocations.
+pub(crate) static MACOS_DEFAULT_RUNLOOP_MODE_NS: OnceLock<usize> = OnceLock::new();
+
+/// Retained `NSString*` cache for `kCAGravityTopLeft` avoiding per-present Cocoa allocations.
+pub(crate) static MACOS_CA_GRAVITY_TOP_LEFT_NS: OnceLock<usize> = OnceLock::new();

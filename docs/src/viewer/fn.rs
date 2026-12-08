@@ -261,14 +261,179 @@ fn open_browser_url(url: &str, new_tab: bool) {
     }
 }
 
-/// Navigates to an internal documentation route, in-page heading anchor, or external URL using shared viewer state.
+/// Builds a canonical interactive card `Style` with hover-invariant border, radius, and foreground across all 34 themes.
+///
+/// # Arguments
+///
+/// - `ThemeTokens` - Live resolved design tokens.
+/// - `bool` - Whether the card is interactive/clickable.
+/// - `bool` - Whether the pointer currently hovers the card.
+/// - `Option<f32>` - Optional fixed uniform height in logical pixels.
+///
+/// # Returns
+///
+/// - `Style` - Card surface style applied directly to the clickable card root with zero outer halo.
+#[must_use]
+fn docs_interactive_card_style(
+    tokens: ThemeTokens,
+    clickable: bool,
+    hovered: bool,
+    fixed_height: Option<f32>,
+) -> Style {
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
+    let surface: SurfaceColors = palette.interaction_colors(
+        InteractionRole::OutlineSurface,
+        false,
+        clickable && hovered,
+        false,
+    );
+    let mut card_st: Style = tokens.card_style();
+    let _: &mut LayoutStyle = card_st
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Column)
+        .set_width(Length::Percent(100.0))
+        .set_min_width(Length::Px(0.0))
+        .set_row_gap(SPACE_SM)
+        .set_column_gap(SPACE_SM)
+        .set_overflow(Overflow::Hidden);
+    if let Some(h_px) = fixed_height {
+        let _: &mut LayoutStyle = card_st.get_mut_layout().set_height(Length::Px(h_px));
+    }
+    let _: &mut PaintStyle = card_st
+        .get_mut_paint()
+        .set_background(Some(surface.get_bg()))
+        .set_border(Border::new(
+            geometry.get_border_width(),
+            surface.get_border(),
+        ))
+        .set_radius(CornerRadius::all(geometry.get_radius_lg()))
+        .set_cursor(if clickable {
+            CursorIcon::Pointer
+        } else {
+            CursorIcon::Default
+        });
+    let _: &mut TextStyle = card_st.get_mut_text().set_color(surface.get_fg());
+    card_st
+}
+
+/// Builds a canonical interactive row `Style` shared across right TOC, left sidebar, and directory rows.
+///
+/// # Arguments
+///
+/// - `ThemeTokens` - Live resolved design tokens.
+/// - `Option<Color>` - Active selection background override, or `None` when inactive.
+/// - `bool` - Whether the row is clickable.
+/// - `bool` - Whether the pointer currently hovers the row.
+/// - `f32` - Minimum row height in logical pixels.
+/// - `Edges` - Inner row padding edges.
+///
+/// # Returns
+///
+/// - `Style` - Row surface style with centered vertical alignment and canonical `GhostSurface` hover tint.
+#[must_use]
+fn docs_interactive_row_style(
+    tokens: ThemeTokens,
+    active_bg: Option<Color>,
+    clickable: bool,
+    hovered: bool,
+    min_height: f32,
+    padding: Edges,
+) -> Style {
+    let lp: ThemePalette = tokens.get_palette();
+    let lg: ThemeGeometry = tokens.get_geometry();
+    let bg: Color = active_bg.unwrap_or_else(|| {
+        lp.interaction_colors(
+            InteractionRole::GhostSurface,
+            false,
+            clickable && hovered,
+            false,
+        )
+        .get_bg()
+    });
+    style! {
+        FlexDirection::Row
+        Width(Length::Percent(100.0))
+        MinHeight(Length::Px(min_height))
+        AlignItems::Center
+        Gap(SPACE_XS)
+        Padding(padding)
+        Background(bg)
+        Radius(lg.get_radius_sm())
+        Overflow::Hidden
+        if clickable {
+            CursorIcon::Pointer
+        } else {
+            CursorIcon::Default
+        }
+    }
+}
+
+/// Normalizes a link against an optional configured `site_url` origin into a portable absolute path (`"/..."`).
+///
+/// # Arguments
+///
+/// - `&str` - Raw clicked link target.
+/// - `&str` - Optional configured canonical site URL (`DocSite::url`).
+///
+/// # Returns
+///
+/// - `String` - Portable absolute path when `href` matches the configured site origin, otherwise trimmed `href`.
+#[must_use]
+pub(crate) fn normalize_docs_portable_href(href: &str, site_url: &str) -> String {
+    let trimmed: &str = href.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let origin_raw: &str = site_url.trim().trim_end_matches('/');
+    if origin_raw.is_empty() {
+        return trimmed.to_string();
+    }
+    let scheme_len: usize = if origin_raw
+        .get(..DOCS_URL_SCHEME_HTTPS.len())
+        .is_some_and(|pfx: &str| pfx.eq_ignore_ascii_case(DOCS_URL_SCHEME_HTTPS))
+    {
+        DOCS_URL_SCHEME_HTTPS.len()
+    } else if origin_raw
+        .get(..DOCS_URL_SCHEME_HTTP.len())
+        .is_some_and(|pfx: &str| pfx.eq_ignore_ascii_case(DOCS_URL_SCHEME_HTTP))
+    {
+        DOCS_URL_SCHEME_HTTP.len()
+    } else {
+        return trimmed.to_string();
+    };
+    let rest: &str = &origin_raw[scheme_len..];
+    let host_end: usize = rest.find('/').unwrap_or(rest.len());
+    let origin: &str = &origin_raw[..scheme_len + host_end];
+    if trimmed.len() >= origin.len()
+        && trimmed
+            .get(..origin.len())
+            .is_some_and(|pfx: &str| pfx.eq_ignore_ascii_case(origin))
+    {
+        let tail: &str = &trimmed[origin.len()..];
+        if tail.is_empty() {
+            return "/".to_string();
+        }
+        if tail.starts_with('/') || tail.starts_with('?') || tail.starts_with('#') {
+            return if tail.starts_with('/') {
+                tail.to_string()
+            } else {
+                format!("/{tail}")
+            };
+        }
+    }
+    trimmed.to_string()
+}
+
+/// Navigates to an internal documentation route, in-page heading anchor, portable host-absolute path, or external URL using shared viewer state.
 ///
 /// # Arguments
 ///
 /// - `&str` - Clicked Markdown link or button destination.
 /// - `&DocsViewerState` - Shared documentation viewer state.
 pub(crate) fn navigate_doc_href_in_state(href: &str, state: &DocsViewerState) {
-    let trimmed: &str = href.trim();
+    let normalized: String = normalize_docs_portable_href(href, state.get_site().get_url());
+    let trimmed: &str = normalized.trim();
     if trimmed.is_empty() {
         return;
     }
@@ -296,17 +461,41 @@ pub(crate) fn navigate_doc_href_in_state(href: &str, state: &DocsViewerState) {
         }
         return;
     }
+    let lower: String = trimmed.to_ascii_lowercase();
+    if lower.starts_with(DOCS_URL_SCHEME_HTTP)
+        || lower.starts_with(DOCS_URL_SCHEME_HTTPS)
+        || lower.starts_with(DOCS_URL_SCHEME_MAILTO)
+    {
+        let _: bool = state
+            .get_last_opened_url()
+            .set_if_changed(trimmed.to_string());
+        #[cfg(target_arch = "wasm32")]
+        open_browser_url(trimmed, true);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _: bool = open_external_url(trimmed);
+        }
+        return;
+    }
     let prev_route: String = state.get_active_route().get_untracked();
     let (route_part, anchor_part): (&str, Option<&str>) = match trimmed.split_once('#') {
         Some((head, tail)) if !tail.trim().is_empty() => (head, Some(tail.trim())),
         _ => (trimmed, None),
     };
-    navigate_doc_href(
+    let resolved_internal: bool = navigate_doc_href_resolved(
         route_part,
         state.get_site(),
         state.get_active_route(),
         state.get_active_toc_slug(),
     );
+    if !resolved_internal {
+        let _: bool = state
+            .get_last_opened_url()
+            .set_if_changed(trimmed.to_string());
+        #[cfg(target_arch = "wasm32")]
+        open_browser_url(trimmed, false);
+        return;
+    }
     let next_route: String = state.get_active_route().get_untracked();
     if next_route != prev_route {
         if let Ok(mut guard) = state.get_toc_click_lock().try_borrow_mut() {
@@ -330,7 +519,7 @@ pub(crate) fn navigate_doc_href_in_state(href: &str, state: &DocsViewerState) {
     }
 }
 
-/// Navigates to an internal documentation route or delegates external URLs cleanly.
+/// Resolves an internal documentation route or anchor on `site`, returning `true` when matched in-app.
 ///
 /// # Arguments
 ///
@@ -338,41 +527,32 @@ pub(crate) fn navigate_doc_href_in_state(href: &str, state: &DocsViewerState) {
 /// - `&DocSite` - Loaded documentation site for internal route resolution.
 /// - `Signal<String>` - Active route signal.
 /// - `Signal<String>` - Active TOC anchor slug signal.
-fn navigate_doc_href(
+///
+/// # Returns
+///
+/// - `bool` - `true` when handled as an internal documentation route or anchor; `false` for non-doc paths.
+fn navigate_doc_href_resolved(
     href: &str,
     site: &DocSite,
     active_route: Signal<String>,
     active_toc_slug: Signal<String>,
-) {
+) -> bool {
     let trimmed: &str = href.trim();
     if trimmed.is_empty() {
-        return;
+        return true;
     }
     if let Some(anchor) = trimmed.strip_prefix('#') {
         if !anchor.is_empty() {
             let _: bool = active_toc_slug.set_if_changed(anchor.to_string());
             request_shell_chrome_reveal();
         }
-        return;
-    }
-    let lower: String = trimmed.to_ascii_lowercase();
-    if lower.starts_with(DOCS_URL_SCHEME_HTTP)
-        || lower.starts_with(DOCS_URL_SCHEME_HTTPS)
-        || lower.starts_with(DOCS_URL_SCHEME_MAILTO)
-    {
-        #[cfg(target_arch = "wasm32")]
-        open_browser_url(trimmed, true);
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _: bool = open_external_url(trimmed);
-        }
-        return;
+        return true;
     }
     if let Some(page) = site.find_by_route(trimmed) {
         let _: bool = active_route.set_if_changed(page.get_route().clone());
         let _: bool = active_toc_slug.set_if_changed(String::new());
         request_shell_chrome_reveal();
-        return;
+        return true;
     }
     let clean: &str = trimmed
         .split('#')
@@ -385,15 +565,15 @@ fn navigate_doc_href(
         let _: bool = active_route.set_if_changed(DOCS_DIRECTORY_ROUTE.to_string());
         let _: bool = active_toc_slug.set_if_changed(String::new());
         request_shell_chrome_reveal();
-        return;
+        return true;
     }
     if let Some(page) = site.find_by_route(clean) {
         let _: bool = active_route.set_if_changed(page.get_route().clone());
         let _: bool = active_toc_slug.set_if_changed(String::new());
         request_shell_chrome_reveal();
+        true
     } else {
-        #[cfg(target_arch = "wasm32")]
-        open_browser_url(trimmed, false);
+        false
     }
 }
 
@@ -686,20 +866,25 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
             };
             let card_wrap_style = move || -> Style {
                 let tok: ThemeTokens = use_live_tokens(tokens);
-                let lp: ThemePalette = tok.get_palette();
-                let lg: ThemeGeometry = tok.get_geometry();
-                let hovered: bool = card_hov.get();
-                let wrap_bg: Color = lp
-                    .interaction_colors(InteractionRole::GhostSurface, false, hovered, false)
-                    .get_bg();
+                docs_interactive_card_style(tok, true, card_hov.get(), None)
+            };
+            let art_title_style = move || -> Style {
+                let live_tok_now: ThemeTokens = use_live_tokens(tokens);
+                let lp: ThemePalette = live_tok_now.get_palette();
+                let lg: ThemeGeometry = live_tok_now.get_geometry();
                 style! {
-                    FlexDirection::Column
                     Width(Length::Percent(100.0))
-                    Padding(Edges::all(SPACE_XS))
-                    Radius(lg.get_radius_lg() + SPACE_XS)
-                    Background(wrap_bg)
-                    Overflow::Hidden
-                    CursorIcon::Pointer
+                    FontSize(lg.get_font_heading())
+                    FontWeight::SemiBold
+                    TextColor(lp.surface(SurfaceRole::Card).get_fg())
+                }
+            };
+            let art_sub_style = move || -> Style {
+                let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+                style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(13.0)
+                    TextColor(lp.get_muted_foreground())
                 }
             };
             let row_fifteenth_style: Style = style! {
@@ -720,31 +905,34 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                     on_click: on_open_art
                     on_pointer_enter: on_card_enter
                     on_pointer_leave: on_card_leave
-                    EuvCard {
-                        title: art_name
-                        subtitle: updated_tag
-                        tokens: live_tok
-                        row {
-                            style: row_fifteenth_style
-                            role: A11yRole::Group
-                            a11y_label: DOCS_CATALOG_CARD_CLASS.to_string()
-                            EuvTag {
-                                label: files_tag
-                                tokens: live_tok
-                            }
-                            EuvTag {
-                                label: size_tag
-                                tokens: live_tok
-                            }
+                    text {
+                        bind_style: art_title_style
+                        { art_name }
+                    }
+                    text {
+                        bind_style: art_sub_style
+                        { updated_tag }
+                    }
+                    row {
+                        style: row_fifteenth_style
+                        role: A11yRole::Group
+                        a11y_label: DOCS_CATALOG_CARD_CLASS.to_string()
+                        EuvTag {
+                            label: files_tag
+                            tokens: live_tok
                         }
-                        column {
-                            style: column_group_delta_style
-                            EuvCollapsible {
-                                open: sha_open_sig
-                                title: "SHA-256".to_string()
-                                content: sha_body
-                                tokens: live_tok
-                            }
+                        EuvTag {
+                            label: size_tag
+                            tokens: live_tok
+                        }
+                    }
+                    column {
+                        style: column_group_delta_style
+                        EuvCollapsible {
+                            open: sha_open_sig
+                            title: "SHA-256".to_string()
+                            content: sha_body
+                            tokens: live_tok
                         }
                     }
                 }
@@ -1776,7 +1964,8 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
         .get_features()
         .iter()
         .map(|feat: &DocHomeFeature| {
-            let link_url: String = feat.get_link().trim().to_string();
+            let link_url: String =
+                normalize_docs_portable_href(feat.get_link(), state.get_site().get_url());
             let has_link: bool = !link_url.is_empty();
             let lower_link: String = link_url.to_ascii_lowercase();
             let is_external: bool = lower_link.starts_with(DOCS_URL_SCHEME_HTTP)
@@ -1806,53 +1995,58 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                     navigate_doc_href_in_state(&link_url, &state_feat);
                 }
             };
-            let feat_wrap_style = move || -> Style {
+            let feat_card_style = move || -> Style {
+                let tok: ThemeTokens = use_live_tokens(tokens);
+                docs_interactive_card_style(
+                    tok,
+                    has_link,
+                    card_hov.get(),
+                    Some(DOCS_HOME_FEATURE_CARD_HEIGHT),
+                )
+            };
+            let feat_title_style = move || -> Style {
                 let tok: ThemeTokens = use_live_tokens(tokens);
                 let lp: ThemePalette = tok.get_palette();
-                let lg: ThemeGeometry = tok.get_geometry();
-                let hovered: bool = has_link && card_hov.get();
-                let wrap_bg: Color = lp
-                    .interaction_colors(InteractionRole::GhostSurface, false, hovered, false)
-                    .get_bg();
                 style! {
-                    FlexDirection::Column
                     Width(Length::Percent(100.0))
-                    if has_link {
-                        Padding(Edges::all(SPACE_XS))
-                    } else {
-                        Padding(Edges::all(0.0))
-                    }
-                    Radius(lg.get_radius_lg() + if has_link { SPACE_XS } else { 0.0 })
-                    Background(wrap_bg)
+                    FontSize(15.0)
+                    FontWeight::SemiBold
+                    TextColor(lp.surface(SurfaceRole::Card).get_fg())
                     Overflow::Hidden
-                    if has_link {
-                        CursorIcon::Pointer
-                    } else {
-                        CursorIcon::Default
-                    }
+                    TextOverflow::Ellipsis
                 }
             };
-            let text_fifth_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(13.0)
-                TextColor(palette.get_muted_foreground())
-                Selectable(true)
+            let feat_detail_style = move || -> Style {
+                let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+                let mut detail_st: Style = style! {
+                    FlexGrow(1.0)
+                    FlexShrink(1.0)
+                    Width(Length::Percent(100.0))
+                    MinHeight(Length::Px(0.0))
+                    FontSize(13.0)
+                    TextColor(lp.get_muted_foreground())
+                    Overflow::Hidden
+                    Selectable(true)
+                };
+                detail_st.get_mut_text().set_line_height(1.38);
+                detail_st
             };
             view! {
                 column {
-                    bind_style: feat_wrap_style
+                    bind_style: feat_card_style
                     role: if has_link { A11yRole::Link } else { A11yRole::Group }
                     a11y_label: feat_title.clone()
+                    focusable: has_link
                     on_click: on_open_feat
                     on_pointer_enter: on_feat_enter
                     on_pointer_leave: on_feat_leave
-                    EuvCard {
-                        title: feat_title
-                        tokens: tokens
-                        text {
-                            style: text_fifth_style
-                            { feat.get_details().clone() }
-                        }
+                    text {
+                        bind_style: feat_title_style
+                        { feat_title }
+                    }
+                    text {
+                        bind_style: feat_detail_style
+                        { feat.get_details().clone() }
                     }
                 }
             }
@@ -1908,83 +2102,74 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                     request_shell_chrome_reveal();
                 }
             };
-            let wrap_st = move || -> Style {
+            let card_st = move || -> Style {
                 let tok: ThemeTokens = use_live_tokens(tokens);
-                let lp: ThemePalette = tok.get_palette();
-                let lg: ThemeGeometry = tok.get_geometry();
-                let bg: Color = lp
-                    .interaction_colors(
-                        InteractionRole::GhostSurface,
-                        false,
-                        has_target && card_hov.get(),
-                        false,
-                    )
-                    .get_bg();
-                style! {
-                    FlexDirection::Column
-                    Width(Length::Percent(100.0))
-                    Padding(Edges::all(SPACE_XS))
-                    Radius(lg.get_radius_lg() + SPACE_XS)
-                    Background(bg)
-                    Overflow::Hidden
-                    if has_target {
-                        CursorIcon::Pointer
-                    } else {
-                        CursorIcon::Default
-                    }
-                }
+                docs_interactive_card_style(
+                    tok,
+                    has_target,
+                    card_hov.get(),
+                    Some(DOCS_HOME_PROJECT_CARD_HEIGHT),
+                )
             };
             let head_row_st: Style = style! {
                 Width(Length::Percent(100.0))
                 JustifyContent::SpaceBetween
                 AlignItems::Center
                 Gap(SPACE_SM)
+                FlexShrink(0.0)
             };
-            let proj_name_st: Style = style! {
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
-                FontSize(15.0)
-                FontWeight::SemiBold
-                TextColor(palette.get_foreground())
-                Overflow::Hidden
-                TextOverflow::Ellipsis
+            let proj_name_st = move || -> Style {
+                let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+                style! {
+                    FlexGrow(1.0)
+                    FlexShrink(1.0)
+                    MinWidth(Length::Px(0.0))
+                    FontSize(15.0)
+                    FontWeight::SemiBold
+                    TextColor(lp.surface(SurfaceRole::Card).get_fg())
+                    Overflow::Hidden
+                    TextOverflow::Ellipsis
+                }
             };
-            let proj_sum_st: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(12.5)
-                TextColor(palette.get_muted_foreground())
-                Overflow::Hidden
+            let proj_sum_st = move || -> Style {
+                let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+                let mut sum_st: Style = style! {
+                    FlexGrow(1.0)
+                    FlexShrink(1.0)
+                    Width(Length::Percent(100.0))
+                    MinHeight(Length::Px(0.0))
+                    FontSize(12.5)
+                    TextColor(lp.get_muted_foreground())
+                    Overflow::Hidden
+                };
+                sum_st.get_mut_text().set_line_height(1.38);
+                sum_st
             };
             view! {
                 column {
-                    bind_style: wrap_st
+                    bind_style: card_st
                     role: if has_target { A11yRole::Link } else { A11yRole::Group }
                     a11y_label: proj_title.clone()
                     focusable: has_target
                     on_pointer_enter: on_enter
                     on_pointer_leave: on_leave
                     on_click: on_click_proj
-                    EuvCard {
-                        title: String::new()
-                        tokens: tokens
-                        row {
-                            style: head_row_st
-                            text {
-                                style: proj_name_st
-                                { proj_title }
-                            }
-                            EuvBadge {
-                                label: proj_badge
-                                tone: EuvTone::Neutral
-                                tokens: tokens
-                            }
+                    row {
+                        style: head_row_st
+                        text {
+                            bind_style: proj_name_st
+                            { proj_title }
                         }
-                        if !proj_summary.is_empty() {
-                            text {
-                                style: proj_sum_st
-                                { proj_summary }
-                            }
+                        EuvBadge {
+                            label: proj_badge
+                            tone: EuvTone::Neutral
+                            tokens: tokens
+                        }
+                    }
+                    if !proj_summary.is_empty() {
+                        text {
+                            bind_style: proj_sum_st
+                            { proj_summary }
                         }
                     }
                 }
@@ -2773,28 +2958,16 @@ fn mount_docs_toc_tree_branch(
     let row_style = move || -> Style {
         let tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = tok.get_palette();
-        let lg: ThemeGeometry = tok.get_geometry();
         let is_active: bool = active_slug.get() == slug_for_style;
-        let is_hov: bool = hovered_sig.get();
-        let bg: Color = if is_active {
-            lp.surface(SurfaceRole::Accent).get_bg()
-        } else if is_hov {
-            lp.get_muted()
-        } else {
-            COLOR_TRANSPARENT
-        };
-        style! {
-            FlexDirection::Row
-            Width(Length::Percent(100.0))
-            MinHeight(Length::Px(28.0))
-            AlignItems::Stretch
-            Gap(SPACE_XS)
-            Padding(Edges::symmetric(4.0, SPACE_SM))
-            Background(bg)
-            Radius(lg.get_radius_sm())
-            Overflow::Hidden
-            CursorIcon::Pointer
-        }
+        let active_bg: Option<Color> = is_active.then(|| lp.surface(SurfaceRole::Accent).get_bg());
+        docs_interactive_row_style(
+            tok,
+            active_bg,
+            true,
+            hovered_sig.get(),
+            28.0,
+            Edges::symmetric(4.0, SPACE_SM),
+        )
     };
     let slug_for_bar: String = slug_owned.clone();
     let bar_style = move || -> Style {
@@ -3382,7 +3555,6 @@ fn mount_section_index_child_grid(
     if !dir_node.get_is_dir() || dir_node.get_children().is_empty() {
         return None;
     }
-    let palette: ThemePalette = tokens.get_palette();
     let [_, pages_lbl, _, _]: [&'static str; 4] = state.directory_meta_labels();
     let active_route: Signal<String> = state.get_active_route();
     let mut cards: Vec<NodeId> = Vec::with_capacity(dir_node.get_children().len());
@@ -3432,42 +3604,46 @@ fn mount_section_index_child_grid(
         };
         let wrap_style = move || -> Style {
             let tok: ThemeTokens = use_live_tokens(tokens);
-            let lp: ThemePalette = tok.get_palette();
-            let lg: ThemeGeometry = tok.get_geometry();
-            let bg: Color = lp
-                .interaction_colors(InteractionRole::GhostSurface, false, hov_sig.get(), false)
-                .get_bg();
-            style! {
-                FlexDirection::Column
-                Width(Length::Percent(100.0))
-                Padding(Edges::all(SPACE_XS))
-                Radius(lg.get_radius_lg() + SPACE_XS)
-                Background(bg)
-                Overflow::Hidden
-                CursorIcon::Pointer
-            }
+            docs_interactive_card_style(
+                tok,
+                true,
+                hov_sig.get(),
+                Some(DOCS_SECTION_INDEX_CARD_HEIGHT),
+            )
         };
         let head_style: Style = style! {
             Width(Length::Percent(100.0))
             JustifyContent::SpaceBetween
             AlignItems::Center
             Gap(SPACE_SM)
+            FlexShrink(0.0)
         };
-        let title_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            FontSize(14.0)
-            FontWeight::SemiBold
-            TextColor(palette.get_foreground())
-            Overflow::Hidden
-            TextOverflow::Ellipsis
+        let title_style = move || -> Style {
+            let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+            style! {
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                FontSize(14.0)
+                FontWeight::SemiBold
+                TextColor(lp.surface(SurfaceRole::Card).get_fg())
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+            }
         };
-        let sum_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.5)
-            TextColor(palette.get_muted_foreground())
-            Overflow::Hidden
+        let sum_style = move || -> Style {
+            let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+            let mut st: Style = style! {
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                Width(Length::Percent(100.0))
+                MinHeight(Length::Px(0.0))
+                FontSize(12.5)
+                TextColor(lp.get_muted_foreground())
+                Overflow::Hidden
+            };
+            st.get_mut_text().set_line_height(1.38);
+            st
         };
         let card: NodeId = view! {
             column {
@@ -3478,28 +3654,24 @@ fn mount_section_index_child_grid(
                 on_pointer_enter: on_enter
                 on_pointer_leave: on_leave
                 on_click: on_click_card
-                EuvCard {
-                    title: String::new()
-                    tokens: tokens
-                    row {
-                        style: head_style
-                        text {
-                            style: title_style
-                            { child_title }
-                        }
-                        if let Some(badge_txt) = child_badge {
-                            EuvBadge {
-                                label: badge_txt
-                                tone: EuvTone::Neutral
-                                tokens: tokens
-                            }
+                row {
+                    style: head_style
+                    text {
+                        bind_style: title_style
+                        { child_title }
+                    }
+                    if let Some(badge_txt) = child_badge {
+                        EuvBadge {
+                            label: badge_txt
+                            tone: EuvTone::Neutral
+                            tokens: tokens
                         }
                     }
-                    if !child_summary.is_empty() {
-                        text {
-                            style: sum_style
-                            { child_summary }
-                        }
+                }
+                if !child_summary.is_empty() {
+                    text {
+                        bind_style: sum_style
+                        { child_summary }
                     }
                 }
             }
@@ -3612,8 +3784,8 @@ fn mount_unlocked_doc_article(
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let init_wide: bool = init_vp.get_width() >= DOCS_WIDE_TOC_BREAKPOINT;
     let column_twelfth_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
+        FlexGrow(if has_toc { 1.0 } else { 0.0 })
+        FlexShrink(if has_toc { 1.0 } else { 0.0 })
         MinWidth(Length::Px(0.0))
         Width(if has_toc && init_wide { Length::Auto } else { Length::Percent(100.0) })
         if has_toc && init_wide {
@@ -4380,32 +4552,19 @@ fn mount_docs_directory_link_row(
     tokens: ThemeTokens,
 ) -> NodeId {
     let hovered_sig: Signal<bool> = Signal::new(false);
-    let indent_px: f32 = SPACE_SM + (depth as f32) * 14.0;
+    let capped_depth: usize = depth.min(DOCS_DIR_MAX_INDENT_DEPTH);
+    let indent_px: f32 = SPACE_SM + (capped_depth as f32) * 10.0;
     let clickable: bool = target_route.is_some();
     let row_style = move || -> Style {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
-        let live_palette: ThemePalette = live_tok.get_palette();
-        let live_geo: ThemeGeometry = live_tok.get_geometry();
-        let hovered: bool = clickable && hovered_sig.get();
-        let bg: Color = live_palette
-            .interaction_colors(InteractionRole::GhostSurface, false, hovered, false)
-            .get_bg();
-        style! {
-            FlexDirection::Row
-            Width(Length::Percent(100.0))
-            MinHeight(Length::Px(30.0))
-            AlignItems::Center
-            Gap(SPACE_XS)
-            Padding(Edges::new(4.0, SPACE_SM, 4.0, indent_px))
-            Background(bg)
-            Radius(live_geo.get_radius_sm())
-            Overflow::Hidden
-            if clickable {
-                CursorIcon::Pointer
-            } else {
-                CursorIcon::Default
-            }
-        }
+        docs_interactive_row_style(
+            live_tok,
+            None,
+            clickable,
+            hovered_sig.get(),
+            32.0,
+            Edges::new(4.0, SPACE_SM, 4.0, indent_px),
+        )
     };
     let text_style = move || -> Style {
         let live_palette: ThemePalette = use_live_tokens(tokens).get_palette();
@@ -4414,7 +4573,7 @@ fn mount_docs_directory_link_row(
         } else {
             live_palette.get_muted_foreground()
         };
-        style! {
+        let mut st: Style = style! {
             FlexGrow(1.0)
             FlexShrink(1.0)
             MinWidth(Length::Px(0.0))
@@ -4427,7 +4586,9 @@ fn mount_docs_directory_link_row(
             TextColor(fg)
             Overflow::Hidden
             TextOverflow::Ellipsis
-        }
+        };
+        st.get_mut_text().set_line_height(1.25);
+        st
     };
     let on_enter = move |_: &UiEvent| {
         if clickable {
@@ -4520,9 +4681,10 @@ fn collect_docs_directory_rows_indexed(
 /// - `NodeId` - Mounted centered full-directory page container handle.
 fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) -> NodeId {
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-    let palette: ThemePalette = live_tok.get_palette();
     let [projects_lbl, pages_lbl, standalone_lbl, empty_lbl]: [&'static str; 4] =
         state.directory_meta_labels();
+    let [all_lbl, clear_lbl, expand_all_lbl, collapse_all_lbl]: [&'static str; 4] =
+        state.directory_action_labels();
     let title_str: String = state.directory_page_title().to_string();
     let subtitle_str: String = state.directory_page_subtitle().to_string();
     let search_placeholder: String = state.directory_search_placeholder().to_string();
@@ -4533,11 +4695,20 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         .filter(|node: &&DocCatalogNode| node.get_is_dir())
         .count();
     let total_pages: usize = state.get_ordered_routes_cache().len();
+    let default_expanded: bool = project_count <= DOCS_DIR_AUTO_EXPAND_MAX_PROJECTS
+        && total_pages <= DOCS_DIR_AUTO_EXPAND_MAX_PAGES;
     let filter_sig: Signal<String> = Signal::new(String::new());
+    let selected_proj_sig: Signal<String> = Signal::new(String::new());
+    let all_expanded_sig: Signal<bool> = Signal::new(default_expanded);
+    let visible_projects_sig: Signal<usize> = Signal::new(project_count);
+    let visible_pages_sig: Signal<usize> = Signal::new(total_pages);
     let active_route: Signal<String> = state.get_active_route();
     let mut cards: Vec<NodeId> = Vec::new();
     let mut card_filters: Vec<DirectoryCardFilterEntry> = Vec::new();
     let mut standalone_rows: Vec<DirectoryRowFilterEntry> = Vec::new();
+    let mut quick_chips: Vec<(String, String, usize)> = Vec::new();
+    let mut chevron_canvases: Vec<NodeId> = Vec::new();
+    let mut expand_signals: Vec<Signal<bool>> = Vec::new();
     for top_node in state.get_catalog_tree().iter() {
         if top_node.try_get_route().as_deref() == Some(home_path.as_str()) && !top_node.get_is_dir()
         {
@@ -4553,7 +4724,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             );
             continue;
         }
-        let mut indexed_rows: Vec<(NodeId, String)> = Vec::new();
+        let mut indexed_rows: Vec<DirectoryRowFilterEntry> = Vec::new();
         for child in top_node.get_children().iter() {
             collect_docs_directory_rows_indexed(
                 child,
@@ -4567,6 +4738,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             .iter()
             .map(|(nid, _): &(NodeId, String)| *nid)
             .collect();
+        let has_child_rows: bool = !child_row_ids.is_empty();
         let project_target: Option<String> =
             if top_node.get_has_own_content() && !top_node.get_index_disabled() {
                 top_node
@@ -4581,14 +4753,28 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             };
         let proj_pages: usize = count_catalog_readable_pages(top_node);
         let proj_title: String = top_node.get_title().clone();
+        let proj_key: String = top_node.get_key().to_ascii_lowercase();
+        quick_chips.push((proj_key.clone(), proj_title.clone(), proj_pages));
+        let proj_summary: String = top_node
+            .try_get_route()
+            .as_deref()
+            .and_then(|r: &str| state.find_page_fast(r))
+            .map(|p: &DocPage| p.get_summary().trim().to_string())
+            .filter(|s: &String| !s.is_empty() && !s.eq_ignore_ascii_case(&proj_title))
+            .unwrap_or_default();
         let proj_hay: String = format!(
-            "{} {} {}",
+            "{} {} {} {}",
             proj_title.to_ascii_lowercase(),
-            top_node.get_key().to_ascii_lowercase(),
+            proj_key,
+            proj_summary.to_ascii_lowercase(),
             project_target.as_deref().unwrap_or("").to_ascii_lowercase()
         );
         let proj_a11y: String = proj_title.clone();
+        let toggle_a11y: String = format!("{DOCS_DIR_TOGGLE_PREFIX}{proj_title}");
         let proj_hov: Signal<bool> = Signal::new(false);
+        let toggle_hov: Signal<bool> = Signal::new(false);
+        let expanded_sig: Signal<bool> = Signal::new(default_expanded);
+        expand_signals.push(expanded_sig);
         let has_proj_target: bool = project_target.is_some();
         let on_proj_enter = move |_: &UiEvent| {
             if has_proj_target {
@@ -4604,123 +4790,446 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
                 request_shell_chrome_reveal();
             }
         };
-        let proj_head_style = move || -> Style {
-            let live_tokens: ThemeTokens = use_live_tokens(tokens);
-            let live_palette: ThemePalette = live_tokens.get_palette();
-            let live_geo: ThemeGeometry = live_tokens.get_geometry();
-            let bg: Color = live_palette
+        let on_toggle_enter = move |_: &UiEvent| {
+            let _: bool = toggle_hov.set_if_changed(true);
+        };
+        let on_toggle_leave = move |_: &UiEvent| {
+            let _: bool = toggle_hov.set_if_changed(false);
+        };
+        let on_toggle_click = move |_: &UiEvent| {
+            let next: bool = !expanded_sig.get_untracked();
+            let _: bool = expanded_sig.set_if_changed(next);
+        };
+        let card_shell_style = move || -> Style {
+            let tok: ThemeTokens = use_live_tokens(tokens);
+            let mut st: Style = docs_interactive_card_style(tok, false, false, None);
+            let _: &mut LayoutStyle = st
+                .get_mut_layout()
+                .set_padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                .set_row_gap(SPACE_XS)
+                .set_column_gap(SPACE_XS);
+            st
+        };
+        let head_bar_style: Style = style! {
+            FlexDirection::Row
+            Width(Length::Percent(100.0))
+            AlignItems::Center
+            Gap(SPACE_XS)
+        };
+        let toggle_btn_style = move || -> Style {
+            let tok: ThemeTokens = use_live_tokens(tokens);
+            let lp: ThemePalette = tok.get_palette();
+            let lg: ThemeGeometry = tok.get_geometry();
+            let bg: Color = lp
                 .interaction_colors(
                     InteractionRole::GhostSurface,
                     false,
-                    has_proj_target && proj_hov.get(),
+                    toggle_hov.get(),
                     false,
                 )
                 .get_bg();
             style! {
                 FlexDirection::Row
-                Width(Length::Percent(100.0))
-                JustifyContent::SpaceBetween
+                Width(Length::Px(28.0))
+                Height(Length::Px(28.0))
+                FlexShrink(0.0)
+                JustifyContent::Center
                 AlignItems::Center
-                Gap(SPACE_SM)
-                Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
                 Background(bg)
-                Radius(live_geo.get_radius_sm())
-                if has_proj_target {
-                    CursorIcon::Pointer
-                } else {
-                    CursorIcon::Default
-                }
+                Radius(lg.get_radius_sm())
+                CursorIcon::Pointer
+                StopEventPropagation(true)
             }
         };
-        let proj_title_style: Style = style! {
+        let chev_canvas_style: Style = style! {
+            Width(Length::Px(12.0))
+            Height(Length::Px(12.0))
+        };
+        let paint_chev = move |bounds: Rect, display_list: &mut DisplayList| {
+            let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
+            let is_open: bool = expanded_sig.get_untracked()
+                || !filter_sig.get_untracked().trim().is_empty()
+                || !selected_proj_sig.get_untracked().is_empty();
+            draw_docs_tree_chevron(bounds, display_list, lp.get_muted_foreground(), is_open);
+        };
+        let proj_head_style = move || -> Style {
+            let live_tokens: ThemeTokens = use_live_tokens(tokens);
+            let mut st: Style = docs_interactive_row_style(
+                live_tokens,
+                None,
+                has_proj_target,
+                proj_hov.get(),
+                36.0,
+                Edges::symmetric(6.0, SPACE_SM),
+            );
+            let _: &mut LayoutStyle = st
+                .get_mut_layout()
+                .set_width(Length::Auto)
+                .set_flex_grow(1.0)
+                .set_flex_shrink(1.0)
+                .set_min_width(Length::Px(0.0))
+                .set_justify_content(JustifyContent::SpaceBetween)
+                .set_row_gap(SPACE_SM)
+                .set_column_gap(SPACE_SM);
+            st
+        };
+        let title_col_style: Style = style! {
+            FlexDirection::Column
             FlexGrow(1.0)
             FlexShrink(1.0)
             MinWidth(Length::Px(0.0))
-            FontSize(15.0)
-            FontWeight::SemiBold
-            TextColor(palette.get_foreground())
-            Overflow::Hidden
-            TextOverflow::Ellipsis
-        };
-        let proj_list_style: Style = style! {
-            FlexDirection::Column
-            Width(Length::Percent(100.0))
             Gap(2.0)
         };
+        let proj_title_style = move || -> Style {
+            let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+            style! {
+                Width(Length::Percent(100.0))
+                FontSize(15.0)
+                FontWeight::SemiBold
+                TextColor(lp.surface(SurfaceRole::Card).get_fg())
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+            }
+        };
+        let proj_sum_style = move || -> Style {
+            let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+            style! {
+                Width(Length::Percent(100.0))
+                FontSize(12.0)
+                TextColor(lp.get_muted_foreground())
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+            }
+        };
+        let proj_body_style: Style = style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
+            if default_expanded {
+                Display::Flex
+            } else {
+                Display::None
+            }
+        };
         let proj_badge_label: String = format!("{proj_pages} {pages_lbl}");
+        let mut chev_node: NodeId = NodeId::default();
+        let mut body_node: NodeId = NodeId::default();
+        let body_grid: Option<NodeId> = if has_child_rows {
+            Some(view! {
+                EuvResponsiveGrid {
+                    cols_compact: 1
+                    cols_medium: 2
+                    cols_expanded: 2
+                    gap: SPACE_XS
+                    children: child_row_ids
+                    tokens: live_tok
+                }
+            })
+        } else {
+            None
+        };
         let card_node: NodeId = view! {
-            EuvCard {
-                title: String::new()
-                tokens: live_tok
+            column {
+                bind_style: card_shell_style
                 row {
-                    bind_style: proj_head_style
-                    role: if has_proj_target { A11yRole::Link } else { A11yRole::Group }
-                    a11y_label: proj_a11y
-                    focusable: has_proj_target
-                    on_pointer_enter: on_proj_enter
-                    on_pointer_leave: on_proj_leave
-                    on_click: on_proj_click
-                    text {
-                        style: proj_title_style
-                        { proj_title }
+                    style: head_bar_style
+                    if has_child_rows {
+                        row {
+                            bind_style: toggle_btn_style
+                            role: A11yRole::Button
+                            a11y_label: toggle_a11y
+                            focusable: true
+                            on_pointer_enter: on_toggle_enter
+                            on_pointer_leave: on_toggle_leave
+                            on_click: on_toggle_click
+                            canvas {
+                                node_ref: chev_node
+                                style: chev_canvas_style
+                                painter: paint_chev
+                            }
+                        }
                     }
-                    EuvBadge {
-                        label: proj_badge_label
-                        tone: EuvTone::Neutral
-                        tokens: live_tok
+                    row {
+                        bind_style: proj_head_style
+                        role: if has_proj_target { A11yRole::Link } else { A11yRole::Group }
+                        a11y_label: proj_a11y
+                        focusable: has_proj_target
+                        on_pointer_enter: on_proj_enter
+                        on_pointer_leave: on_proj_leave
+                        on_click: on_proj_click
+                        column {
+                            style: title_col_style
+                            text {
+                                bind_style: proj_title_style
+                                { proj_title }
+                            }
+                            if !proj_summary.is_empty() {
+                                text {
+                                    bind_style: proj_sum_style
+                                    { proj_summary }
+                                }
+                            }
+                        }
+                        EuvBadge {
+                            label: proj_badge_label
+                            tone: EuvTone::Neutral
+                            tokens: live_tok
+                        }
                     }
                 }
-                if !child_row_ids.is_empty() {
+                if let Some(grid_body) = body_grid {
                     column {
-                        style: proj_list_style
-                        ..child_row_ids
+                        node_ref: body_node
+                        style: proj_body_style
+                        { grid_body }
                     }
                 }
             }
         };
+        if has_child_rows {
+            chevron_canvases.push(chev_node);
+        }
         cards.push(card_node);
-        card_filters.push((card_node, proj_hay, indexed_rows));
+        card_filters.push((
+            card_node,
+            proj_key,
+            proj_hay,
+            has_child_rows.then_some(body_node),
+            expanded_sig,
+            indexed_rows,
+        ));
     }
     if !standalone_rows.is_empty() {
         let standalone_ids: Vec<NodeId> = standalone_rows
             .iter()
             .map(|(nid, _): &(NodeId, String)| *nid)
             .collect();
-        let standalone_list_style: Style = style! {
+        let standalone_expanded: Signal<bool> = Signal::new(true);
+        expand_signals.push(standalone_expanded);
+        let standalone_card_style = move || -> Style {
+            let tok: ThemeTokens = use_live_tokens(tokens);
+            let mut st: Style = docs_interactive_card_style(tok, false, false, None);
+            let _: &mut LayoutStyle = st
+                .get_mut_layout()
+                .set_padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                .set_row_gap(SPACE_XS)
+                .set_column_gap(SPACE_XS);
+            st
+        };
+        let standalone_title_style = move || -> Style {
+            let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+            style! {
+                Width(Length::Percent(100.0))
+                FontSize(15.0)
+                FontWeight::SemiBold
+                TextColor(lp.surface(SurfaceRole::Card).get_fg())
+            }
+        };
+        let standalone_grid: NodeId = view! {
+            EuvResponsiveGrid {
+                cols_compact: 1
+                cols_medium: 2
+                cols_expanded: 2
+                gap: SPACE_XS
+                children: standalone_ids
+                tokens: live_tok
+            }
+        };
+        let mut standalone_body: NodeId = NodeId::default();
+        let standalone_body_style: Style = style! {
             FlexDirection::Column
             Width(Length::Percent(100.0))
-            Gap(2.0)
+            Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
         };
         let standalone_card: NodeId = view! {
-            EuvCard {
-                title: standalone_lbl.to_string()
-                tokens: live_tok
+            column {
+                bind_style: standalone_card_style
+                text {
+                    bind_style: standalone_title_style
+                    { standalone_lbl.to_string() }
+                }
                 column {
-                    style: standalone_list_style
-                    ..standalone_ids
+                    node_ref: standalone_body
+                    style: standalone_body_style
+                    { standalone_grid }
                 }
             }
         };
         cards.push(standalone_card);
         card_filters.push((
             standalone_card,
+            String::new(),
             standalone_lbl.to_ascii_lowercase(),
+            Some(standalone_body),
+            standalone_expanded,
             standalone_rows,
         ));
     }
     let has_initial_cards: bool = !cards.is_empty();
-    let dir_cols_med: u16 = cards.len().clamp(1, 2) as u16;
-    let dir_cols_exp: u16 = cards.len().clamp(1, 3) as u16;
-    let grid_node: NodeId = view! {
-        EuvResponsiveGrid {
-            cols_compact: 1
-            cols_medium: dir_cols_med
-            cols_expanded: dir_cols_exp
-            gap: SPACE_MD
-            children: cards
-            tokens: live_tok
+    let list_stack_style: Style = style! {
+        FlexDirection::Column
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let mut list_stack_node: NodeId = NodeId::default();
+    let list_node: NodeId = view! {
+        column {
+            node_ref: list_stack_node
+            style: list_stack_style
+            ..cards
         }
     };
+    let mut chip_nodes: Vec<NodeId> = Vec::new();
+    if quick_chips.len() >= 4 {
+        let mut ranked_chips: Vec<(String, String, usize)> = quick_chips;
+        ranked_chips.sort_by(|a: &(String, String, usize), b: &(String, String, usize)| {
+            b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1))
+        });
+        ranked_chips.truncate(DOCS_DIR_QUICK_FILTER_MAX_CHIPS);
+        let all_hov: Signal<bool> = Signal::new(false);
+        let on_all_click = move |_: &UiEvent| {
+            let _: bool = selected_proj_sig.set_if_changed(String::new());
+        };
+        let on_all_enter = move |_: &UiEvent| {
+            let _: bool = all_hov.set_if_changed(true);
+        };
+        let on_all_leave = move |_: &UiEvent| {
+            let _: bool = all_hov.set_if_changed(false);
+        };
+        let all_chip_style = move || -> Style {
+            let tok: ThemeTokens = use_live_tokens(tokens);
+            let lp: ThemePalette = tok.get_palette();
+            let lg: ThemeGeometry = tok.get_geometry();
+            let active: bool = selected_proj_sig.get().is_empty();
+            let surf: SurfaceColors = if active {
+                lp.interaction_colors(InteractionRole::SolidPrimary, true, all_hov.get(), false)
+            } else {
+                lp.interaction_colors(InteractionRole::OutlineSurface, false, all_hov.get(), false)
+            };
+            style! {
+                FlexDirection::Row
+                Height(Length::Px(28.0))
+                AlignItems::Center
+                Padding(Edges::symmetric(0.0, SPACE_SM))
+                Background(surf.get_bg())
+                Border::new(lg.get_border_width(), surf.get_border())
+                Radius(RADIUS_PILL)
+                CursorIcon::Pointer
+            }
+        };
+        let all_chip_txt_style = move || -> Style {
+            let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+            let active: bool = selected_proj_sig.get().is_empty();
+            let fg: Color = if active {
+                lp.surface(SurfaceRole::Primary).get_fg()
+            } else {
+                lp.surface(SurfaceRole::Card).get_fg()
+            };
+            style! {
+                FontSize(12.0)
+                FontWeight::Medium
+                TextColor(fg)
+            }
+        };
+        chip_nodes.push(view! {
+            row {
+                bind_style: all_chip_style
+                role: A11yRole::Button
+                a11y_label: all_lbl.to_string()
+                focusable: true
+                on_pointer_enter: on_all_enter
+                on_pointer_leave: on_all_leave
+                on_click: on_all_click
+                text {
+                    bind_style: all_chip_txt_style
+                    { all_lbl.to_string() }
+                }
+            }
+        });
+        for (chip_key, chip_title, _) in ranked_chips.into_iter() {
+            let chip_hov: Signal<bool> = Signal::new(false);
+            let key_click: String = chip_key.clone();
+            let key_st: String = chip_key.clone();
+            let key_txt: String = chip_key;
+            let on_chip_click = move |_: &UiEvent| {
+                let cur: String = selected_proj_sig.get_untracked();
+                let next: String = if cur == key_click {
+                    String::new()
+                } else {
+                    key_click.clone()
+                };
+                let _: bool = selected_proj_sig.set_if_changed(next);
+            };
+            let on_chip_enter = move |_: &UiEvent| {
+                let _: bool = chip_hov.set_if_changed(true);
+            };
+            let on_chip_leave = move |_: &UiEvent| {
+                let _: bool = chip_hov.set_if_changed(false);
+            };
+            let chip_style = move || -> Style {
+                let tok: ThemeTokens = use_live_tokens(tokens);
+                let lp: ThemePalette = tok.get_palette();
+                let lg: ThemeGeometry = tok.get_geometry();
+                let active: bool = selected_proj_sig.get() == key_st;
+                let surf: SurfaceColors = if active {
+                    lp.interaction_colors(
+                        InteractionRole::SolidPrimary,
+                        true,
+                        chip_hov.get(),
+                        false,
+                    )
+                } else {
+                    lp.interaction_colors(
+                        InteractionRole::OutlineSurface,
+                        false,
+                        chip_hov.get(),
+                        false,
+                    )
+                };
+                style! {
+                    FlexDirection::Row
+                    Height(Length::Px(28.0))
+                    AlignItems::Center
+                    Padding(Edges::symmetric(0.0, SPACE_SM))
+                    Background(surf.get_bg())
+                    Border::new(lg.get_border_width(), surf.get_border())
+                    Radius(RADIUS_PILL)
+                    CursorIcon::Pointer
+                }
+            };
+            let chip_txt_style = move || -> Style {
+                let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+                let active: bool = selected_proj_sig.get() == key_txt;
+                let fg: Color = if active {
+                    lp.surface(SurfaceRole::Primary).get_fg()
+                } else {
+                    lp.surface(SurfaceRole::Card).get_fg()
+                };
+                style! {
+                    FontSize(12.0)
+                    FontWeight::Medium
+                    TextColor(fg)
+                }
+            };
+            let chip_a11y: String = format!("{DOCS_DIR_FILTER_PREFIX}{chip_title}");
+            chip_nodes.push(view! {
+                row {
+                    bind_style: chip_style
+                    role: A11yRole::Button
+                    a11y_label: chip_a11y
+                    focusable: true
+                    on_pointer_enter: on_chip_enter
+                    on_pointer_leave: on_chip_leave
+                    on_click: on_chip_click
+                    text {
+                        bind_style: chip_txt_style
+                        { chip_title }
+                    }
+                }
+            });
+        }
+    }
+    let has_chips: bool = !chip_nodes.is_empty();
     let empty_wrap_style: Style = style! {
         Width(Length::Percent(100.0))
         if has_initial_cards { Display::None } else { Display::Flex }
@@ -4742,16 +5251,26 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         MaxWidth(Length::Px(DOCS_HOME_MAX_WIDTH))
         Gap(SPACE_LG)
     };
-    let header_title_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(26.0)
-        FontWeight::Bold
-        TextColor(palette.get_foreground())
+    let header_card_style = move || -> Style {
+        let tok: ThemeTokens = use_live_tokens(tokens);
+        docs_interactive_card_style(tok, false, false, None)
     };
-    let header_sub_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(14.0)
-        TextColor(palette.get_muted_foreground())
+    let header_title_style = move || -> Style {
+        let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(26.0)
+            FontWeight::Bold
+            TextColor(lp.surface(SurfaceRole::Card).get_fg())
+        }
+    };
+    let header_sub_style = move || -> Style {
+        let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(14.0)
+            TextColor(lp.get_muted_foreground())
+        }
     };
     let badges_row_style: Style = style! {
         FlexDirection::Row
@@ -4759,53 +5278,212 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         AlignItems::Center
         Gap(SPACE_SM)
     };
+    let toolbar_row_style: Style = style! {
+        FlexDirection::Row
+        FlexWrap::Wrap
+        Width(Length::Percent(100.0))
+        AlignItems::Center
+        Gap(SPACE_SM)
+    };
+    let search_wrap_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(220.0))
+    };
+    let clear_wrap_style = move || -> Style {
+        let has_filter: bool =
+            !filter_sig.get().trim().is_empty() || !selected_proj_sig.get().is_empty();
+        style! {
+            FlexShrink(0.0)
+            if has_filter {
+                Display::Flex
+            } else {
+                Display::None
+            }
+        }
+    };
+    let on_clear_click = move |_: &UiEvent| {
+        let _: bool = filter_sig.set_if_changed(String::new());
+        let _: bool = selected_proj_sig.set_if_changed(String::new());
+    };
+    let expand_sigs_btn: Vec<Signal<bool>> = expand_signals;
+    let on_toggle_all_click = move |_: &UiEvent| {
+        let next_open: bool = !all_expanded_sig.get_untracked();
+        let _: bool = all_expanded_sig.set_if_changed(next_open);
+        for sig in expand_sigs_btn.iter() {
+            let _: bool = sig.set_if_changed(next_open);
+        }
+    };
+    let toggle_all_hov: Signal<bool> = Signal::new(false);
+    let on_toggle_all_enter = move |_: &UiEvent| {
+        let _: bool = toggle_all_hov.set_if_changed(true);
+    };
+    let on_toggle_all_leave = move |_: &UiEvent| {
+        let _: bool = toggle_all_hov.set_if_changed(false);
+    };
+    let toggle_all_style = move || -> Style {
+        let tok: ThemeTokens = use_live_tokens(tokens);
+        let lp: ThemePalette = tok.get_palette();
+        let lg: ThemeGeometry = tok.get_geometry();
+        let surf: SurfaceColors = lp.interaction_colors(
+            InteractionRole::OutlineSurface,
+            false,
+            toggle_all_hov.get(),
+            false,
+        );
+        style! {
+            FlexDirection::Row
+            Height(Length::Px(36.0))
+            AlignItems::Center
+            Padding(Edges::symmetric(0.0, SPACE_MD))
+            Background(surf.get_bg())
+            Border::new(lg.get_border_width(), surf.get_border())
+            Radius(lg.get_radius_md())
+            FlexShrink(0.0)
+            CursorIcon::Pointer
+        }
+    };
+    let toggle_all_txt_style = move || -> Style {
+        let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+        style! {
+            FontSize(13.0)
+            FontWeight::Medium
+            TextColor(lp.surface(SurfaceRole::Card).get_fg())
+        }
+    };
+    let chips_row_style: Style = style! {
+        FlexDirection::Row
+        FlexWrap::Wrap
+        Width(Length::Percent(100.0))
+        AlignItems::Center
+        Gap(SPACE_XS)
+    };
     let cards_host_style: Style = style! {
         FlexDirection::Column
         Width(Length::Percent(100.0))
         Gap(SPACE_MD)
     };
-    let proj_count_label: String = format!("{project_count} {projects_lbl}");
-    let page_count_label: String = format!("{total_pages} {pages_lbl}");
+    let proj_badge_pill_style = move || -> Style {
+        let tok: ThemeTokens = use_live_tokens(tokens);
+        let surf: SurfaceColors = tok.get_palette().surface(SurfaceRole::Primary);
+        style! {
+            FlexDirection::Row
+            AlignItems::Center
+            Padding(Edges::symmetric(2.0, SPACE_SM))
+            Background(surf.get_bg())
+            Radius(RADIUS_PILL)
+        }
+    };
+    let proj_badge_txt_style = move || -> Style {
+        let surf: SurfaceColors = use_live_tokens(tokens)
+            .get_palette()
+            .surface(SurfaceRole::Primary);
+        style! {
+            FontSize(12.0)
+            FontWeight::Medium
+            TextColor(surf.get_fg())
+        }
+    };
+    let page_badge_pill_style = move || -> Style {
+        let tok: ThemeTokens = use_live_tokens(tokens);
+        let surf: SurfaceColors = tok.get_palette().surface(SurfaceRole::Secondary);
+        style! {
+            FlexDirection::Row
+            AlignItems::Center
+            Padding(Edges::symmetric(2.0, SPACE_SM))
+            Background(surf.get_bg())
+            Radius(RADIUS_PILL)
+        }
+    };
+    let page_badge_txt_style = move || -> Style {
+        let surf: SurfaceColors = use_live_tokens(tokens)
+            .get_palette()
+            .surface(SurfaceRole::Secondary);
+        style! {
+            FontSize(12.0)
+            FontWeight::Medium
+            TextColor(surf.get_fg())
+        }
+    };
     let root: NodeId = view! {
         column {
             style: outer_style
             column {
                 style: inner_style
-                EuvCard {
-                    title: String::new()
-                    tokens: live_tok
+                column {
+                    bind_style: header_card_style
                     text {
-                        style: header_title_style
+                        bind_style: header_title_style
                         { title_str }
                     }
                     text {
-                        style: header_sub_style
+                        bind_style: header_sub_style
                         { subtitle_str }
                     }
                     row {
                         style: badges_row_style
                         if project_count > 0 {
-                            EuvBadge {
-                                label: proj_count_label
-                                tone: EuvTone::Primary
+                            row {
+                                bind_style: proj_badge_pill_style
+                                text {
+                                    bind_style: proj_badge_txt_style
+                                    { move || format!("{} {projects_lbl}", visible_projects_sig.get()) }
+                                }
+                            }
+                        }
+                        row {
+                            bind_style: page_badge_pill_style
+                            text {
+                                bind_style: page_badge_txt_style
+                                { move || format!("{} {pages_lbl}", visible_pages_sig.get()) }
+                            }
+                        }
+                    }
+                    row {
+                        style: toolbar_row_style
+                        column {
+                            style: search_wrap_style
+                            EuvInput {
+                                value: filter_sig
+                                placeholder: search_placeholder
                                 tokens: live_tok
                             }
                         }
-                        EuvBadge {
-                            label: page_count_label
-                            tone: EuvTone::Neutral
-                            tokens: live_tok
+                        column {
+                            bind_style: clear_wrap_style
+                            EuvButton {
+                                label: clear_lbl.to_string()
+                                variant: EuvButtonVariant::Ghost
+                                tokens: live_tok
+                                on_click: on_clear_click
+                            }
+                        }
+                        if project_count > 0 {
+                            row {
+                                bind_style: toggle_all_style
+                                role: A11yRole::Button
+                                a11y_label: expand_all_lbl.to_string()
+                                focusable: true
+                                on_pointer_enter: on_toggle_all_enter
+                                on_pointer_leave: on_toggle_all_leave
+                                on_click: on_toggle_all_click
+                                text {
+                                    bind_style: toggle_all_txt_style
+                                    { move || if all_expanded_sig.get() { collapse_all_lbl.to_string() } else { expand_all_lbl.to_string() } }
+                                }
+                            }
                         }
                     }
-                    EuvInput {
-                        value: filter_sig
-                        placeholder: search_placeholder
-                        tokens: live_tok
+                    if has_chips {
+                        row {
+                            style: chips_row_style
+                            ..chip_nodes
+                        }
                     }
                 }
                 column {
                     style: cards_host_style
-                    { grid_node }
+                    { list_node }
                     column {
                         node_ref: empty_wrap
                         style: empty_wrap_style
@@ -4825,19 +5503,34 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
     let (filter_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let query_lower: String = filter_sig.get().trim().to_ascii_lowercase();
+            let selected_proj: String = selected_proj_sig.get();
+            let filtering_active: bool = !query_lower.is_empty() || !selected_proj.is_empty();
+            let mut card_open_flags: Vec<bool> = Vec::with_capacity(card_filters.len());
+            for (_, _, _, _, exp_sig, _) in card_filters.iter() {
+                card_open_flags.push(exp_sig.get());
+            }
+            let mut visible_cards: usize = 0;
+            let mut visible_rows_total: usize = 0;
             scene_filter.with_write(
                 |tree: &mut SceneTree| {
                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                     let dirty_all: u16 = dirty_l | DIRTY_PAINT;
-                    let mut visible_cards: usize = 0;
-                    for (card_id, card_hay, rows) in card_filters.iter() {
-                        let card_head_match: bool =
-                            query_lower.is_empty() || card_hay.contains(&query_lower);
+                    let mut changed_any: bool = false;
+                    for (idx, (card_id, proj_key, card_hay, body_opt, _, rows)) in
+                        card_filters.iter().enumerate()
+                    {
+                        let chip_match: bool =
+                            selected_proj.is_empty() || proj_key == &selected_proj;
+                        let card_head_match: bool = chip_match
+                            && (query_lower.is_empty() || card_hay.contains(&query_lower));
                         let mut any_row_visible: bool = card_head_match;
+                        let mut card_vis_rows: usize = 0;
                         for (row_id, row_hay) in rows.iter() {
-                            let row_vis: bool = card_head_match || row_hay.contains(&query_lower);
+                            let row_vis: bool =
+                                chip_match && (card_head_match || row_hay.contains(&query_lower));
                             if row_vis {
                                 any_row_visible = true;
+                                card_vis_rows += 1;
                             }
                             let target_disp: Display = if row_vis {
                                 Display::Flex
@@ -4849,10 +5542,12 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
                             {
                                 rn.get_mut_style().get_mut_layout().set_display(target_disp);
                                 tree.mark_dirty(*row_id, dirty_all);
+                                changed_any = true;
                             }
                         }
                         if any_row_visible {
                             visible_cards += 1;
+                            visible_rows_total += card_vis_rows.max(1);
                         }
                         let card_disp: Display = if any_row_visible {
                             Display::Flex
@@ -4864,6 +5559,23 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
                         {
                             cn.get_mut_style().get_mut_layout().set_display(card_disp);
                             tree.mark_dirty(*card_id, dirty_all);
+                            changed_any = true;
+                        }
+                        if let Some(body_id) = *body_opt {
+                            let body_open: bool =
+                                any_row_visible && (filtering_active || card_open_flags[idx]);
+                            let body_disp: Display = if body_open {
+                                Display::Flex
+                            } else {
+                                Display::None
+                            };
+                            if let Some(bn) = tree.get_node_mut(body_id)
+                                && bn.style_ref().get_layout().get_display() != body_disp
+                            {
+                                bn.get_mut_style().get_mut_layout().set_display(body_disp);
+                                tree.mark_dirty(body_id, dirty_all);
+                                changed_any = true;
+                            }
                         }
                     }
                     let empty_disp: Display = if visible_cards == 0 {
@@ -4876,11 +5588,27 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
                     {
                         en.get_mut_style().get_mut_layout().set_display(empty_disp);
                         tree.mark_dirty(empty_wrap, dirty_all);
+                        changed_any = true;
                     }
-                    tree.mark_dirty(grid_node, dirty_all);
+                    for &chev_id in chevron_canvases.iter() {
+                        tree.mark_dirty(chev_id, DIRTY_PAINT);
+                    }
+                    if changed_any {
+                        tree.mark_dirty(list_stack_node, dirty_all);
+                    }
                 },
                 (),
             );
+            let _: bool = visible_projects_sig.set_if_changed(if filtering_active {
+                visible_cards
+            } else {
+                project_count
+            });
+            let _: bool = visible_pages_sig.set_if_changed(if filtering_active {
+                visible_rows_total
+            } else {
+                total_pages
+            });
         })
     });
     ctx.get_scene().with_write(
@@ -5059,28 +5787,17 @@ fn mount_docs_catalog_branch(
     let row_style = move || -> Style {
         let tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = tok.get_palette();
-        let lg: ThemeGeometry = tok.get_geometry();
         let cur: String = active_route.get();
         let is_active: bool = route_for_style.as_deref() == Some(cur.as_str());
-        let is_hov: bool = hovered_sig.get();
-        let bg: Color = if is_active {
-            lp.surface(SurfaceRole::Primary).get_bg()
-        } else {
-            lp.interaction_colors(InteractionRole::GhostSurface, false, is_hov, false)
-                .get_bg()
-        };
-        style! {
-            FlexDirection::Row
-            Width(Length::Percent(100.0))
-            MinHeight(Length::Px(32.0))
-            AlignItems::Center
-            Gap(SPACE_XS)
-            Padding(Edges::symmetric(4.0, SPACE_SM))
-            Background(bg)
-            Radius(lg.get_radius_sm())
-            Overflow::Hidden
-            CursorIcon::Pointer
-        }
+        let active_bg: Option<Color> = is_active.then(|| lp.surface(SurfaceRole::Primary).get_bg());
+        docs_interactive_row_style(
+            tok,
+            active_bg,
+            true,
+            hovered_sig.get(),
+            32.0,
+            Edges::symmetric(4.0, SPACE_SM),
+        )
     };
     let route_for_txt: Option<String> = direct_route.clone();
     let txt_style = move || -> Style {

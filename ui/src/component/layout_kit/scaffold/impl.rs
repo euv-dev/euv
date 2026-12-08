@@ -764,6 +764,7 @@ impl EuvSettingRow {
             } else {
                 let _: &mut LayoutStyle = lay
                     .set_min_width(Length::Px(SETTING_ROW_MIN_CONTROL_WIDTH))
+                    .set_max_width(Length::Percent(SETTING_ROW_MAX_CONTROL_PERCENT))
                     .set_justify_content(JustifyContent::End);
             }
             st

@@ -263,6 +263,38 @@ impl EuvCodeBlock {
         self
     }
 
+    /// Configures whether the code block stretches to fill `100%` of its parent container height even when code has few lines.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source code block.
+    /// - `bool` - `true` to fill parent container height (ideal inside modals and split panes).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated code block.
+    #[must_use]
+    pub fn fill_height(mut self, enabled: bool) -> Self {
+        self.set_fill_height(enabled);
+        self
+    }
+
+    /// Configures whether the code block starts collapsed to its single-line header bar until toggled (`false` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source code block.
+    /// - `bool` - `true` to mount collapsed with the code body hidden, `false` to mount expanded.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated code block.
+    #[must_use]
+    pub fn collapsed_by_default(mut self, collapsed: bool) -> Self {
+        self.set_collapsed_by_default(collapsed);
+        self
+    }
+
     /// Sets the interactive text selection and copy mode for code lines (`TextSelectMode::SelectAndCopy` by default).
     ///
     /// # Arguments
@@ -771,10 +803,15 @@ impl EuvCodeBlock {
             highlight_lines,
             max_height,
             size_mode,
+            fill_height,
+            collapsed_by_default,
             text_select,
             on_copy,
             ..
         } = self;
+        let fill_parent_height: bool = *fill_height;
+        let init_collapsed: bool = *collapsed_by_default;
+        let collapsed_sig: Signal<bool> = Signal::new(init_collapsed);
         let select_mode: TextSelectMode = text_select.unwrap_or(TextSelectMode::SelectAndCopy);
         let active_size_mode: EuvCodeBlockSizeMode = *size_mode;
         let constrain_height: bool = matches!(
@@ -796,7 +833,11 @@ impl EuvCodeBlock {
         };
         let display_lang_rc: Rc<str> = Rc::from(resolved_lang.to_ascii_uppercase());
         let code_lang: CodeLang = CodeLang::from_name(resolved_lang);
-        let header_title_str: &str = filename.as_deref().unwrap_or(eva.get_theme_name());
+        let header_title_str: &str = filename
+            .as_deref()
+            .map(str::trim)
+            .filter(|name: &&str| !name.is_empty())
+            .unwrap_or(display_lang_rc.as_ref());
         let filename_rc: Option<Rc<str>> = filename.as_deref().map(Rc::from);
         let code_rc: Rc<str> = Rc::from(code.as_str());
         let show_nums: bool = *show_line_numbers || code.lines().nth(1).is_some();
@@ -814,6 +855,12 @@ impl EuvCodeBlock {
             highlight_lines,
             (show_nums, CODE_FONT_SIZE, select_mode),
         );
+        let line_unit: &'static str = if line_count == 1 {
+            CODE_LINE_SINGULAR
+        } else {
+            CODE_LINE_PLURAL
+        };
+        let lines_text: String = format!("{line_count} {line_unit}");
         let copied_cell: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let copy_timer_slot: Rc<Cell<u64>> = Rc::new(Cell::new(0));
         let modal_copy_slot: Rc<Cell<(NodeId, NodeId)>> =
@@ -823,6 +870,16 @@ impl EuvCodeBlock {
         let outer_radius_px: f32 = geometry.get_radius_md().max(0.0);
         let inner_radius_px: f32 = concentric_radius(outer_radius_px, border_w);
         let radius_md: CornerRadius = CornerRadius::all(outer_radius_px);
+        let header_radius_init: CornerRadius = if init_collapsed {
+            CornerRadius::all(inner_radius_px)
+        } else {
+            CornerRadius::new(inner_radius_px, inner_radius_px, 0.0, 0.0)
+        };
+        let body_display_init: Display = if init_collapsed {
+            Display::None
+        } else {
+            Display::Flex
+        };
         let eva_bg: Color = eva.get_background();
         let card_border: Border = Border::new(border_w, palette.get_border());
         let expanded_w: f32 = (natural_w + border_w * 2.0).max(240.0);
@@ -845,6 +902,13 @@ impl EuvCodeBlock {
                 .set_max_width(Length::Percent(100.0))
                 .set_min_width(Length::Px(0.0))
                 .set_overflow(Overflow::Hidden);
+            if fill_parent_height && !init_collapsed {
+                root_st
+                    .get_mut_layout()
+                    .set_height(Length::Percent(100.0))
+                    .set_flex_grow(1.0)
+                    .set_min_height(Length::Px(0.0));
+            }
         }
         root_st
             .get_mut_paint()
@@ -859,6 +923,7 @@ impl EuvCodeBlock {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_width(Length::Percent(100.0))
+            .set_flex_shrink(0.0)
             .set_padding(Edges::symmetric(SPACE_SM, SPACE_MD))
             .set_justify_content(JustifyContent::SpaceBetween)
             .set_align_items(AlignItems::Center)
@@ -867,12 +932,7 @@ impl EuvCodeBlock {
             .set_overflow(Overflow::Hidden);
         header_st
             .get_mut_paint()
-            .set_radius(CornerRadius::new(
-                inner_radius_px,
-                inner_radius_px,
-                0.0,
-                0.0,
-            ))
+            .set_radius(header_radius_init)
             .set_background(Some(header_surface.get_bg()));
         let header_row: NodeId = tree.create_view(header_st);
         let mut left_st: Style = Style::default();
@@ -886,41 +946,33 @@ impl EuvCodeBlock {
             .set_row_gap(SPACE_SM)
             .set_column_gap(SPACE_SM)
             .set_overflow(Overflow::Hidden);
+        left_st
+            .get_mut_paint()
+            .set_cursor(CursorIcon::Pointer)
+            .set_pointer_events(PointerEvents::Auto);
         let left_row: NodeId = tree.create_view(left_st);
-        let mut dots_st: Style = Style::default();
-        dots_st
+        let mut chevron_st: Style = Style::default();
+        chevron_st
             .get_mut_layout()
-            .set_flex_direction(FlexDirection::Row)
-            .set_flex_shrink(0.0)
-            .set_row_gap(SPACE_XS)
-            .set_column_gap(SPACE_XS)
-            .set_align_items(AlignItems::Center);
-        let dots_row: NodeId = tree.create_view(dots_st);
-        let mut dot_st: Style = Style::default();
-        dot_st
-            .get_mut_layout()
-            .set_width(Length::Px(9.0))
-            .set_height(Length::Px(9.0));
-        dot_st
-            .get_mut_paint()
-            .set_radius(CornerRadius::all(RADIUS_PILL));
-        dot_st
-            .get_mut_paint()
-            .set_background(Some(Color::hex(CODE_DOT_RED)));
-        let dot_r: NodeId = tree.create_view(dot_st);
-        dot_st
-            .get_mut_paint()
-            .set_background(Some(Color::hex(CODE_DOT_YELLOW)));
-        let dot_y: NodeId = tree.create_view(dot_st);
-        dot_st
-            .get_mut_paint()
-            .set_background(Some(Color::hex(CODE_DOT_GREEN)));
-        let dot_g: NodeId = tree.create_view(dot_st);
-        tree.append_children(dots_row, &[dot_r, dot_y, dot_g]);
+            .set_width(Length::Px(12.0))
+            .set_height(Length::Px(12.0))
+            .set_flex_shrink(0.0);
+        let paint_chevron: CanvasDrawCallback = Rc::new(RefCell::new(
+            move |bounds: Rect, draw_commands: &mut DisplayList| {
+                let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+                let cur_fg: Color = resolve_toolbar_header_surface(cur_tok.get_palette()).get_fg();
+                draw_code_collapse_chevron(
+                    collapsed_sig.get_untracked(),
+                    bounds,
+                    draw_commands,
+                    cur_fg,
+                );
+            },
+        ));
+        let chevron_node: NodeId = tree.create_canvas(chevron_st, paint_chevron);
         let mut title_st: Style = Style::default();
         title_st
             .get_mut_layout()
-            .set_flex_grow(1.0)
             .set_flex_shrink(1.0)
             .set_min_width(Length::Px(0.0))
             .set_overflow(Overflow::Hidden);
@@ -931,7 +983,15 @@ impl EuvCodeBlock {
             .set_weight(FontWeight::SemiBold)
             .set_color(header_surface.get_fg());
         let title_txt: NodeId = tree.create_text(header_title_str.to_string(), title_st);
-        tree.append_children(left_row, &[dots_row, title_txt]);
+        let mut lines_st: Style = Style::default();
+        lines_st.get_mut_layout().set_flex_shrink(0.0);
+        lines_st
+            .get_mut_text()
+            .set_font_size(11.0)
+            .set_color(palette.get_muted_foreground())
+            .set_overflow(TextOverflow::Clip);
+        let lines_txt: NodeId = tree.create_text(lines_text, lines_st);
+        tree.append_children(left_row, &[chevron_node, title_txt, lines_txt]);
         let mut right_st: Style = Style::default();
         right_st
             .get_mut_layout()
@@ -953,12 +1013,32 @@ impl EuvCodeBlock {
             .set_overflow(TextOverflow::Clip);
         let lang_txt: NodeId = tree.create_text(display_lang_rc.to_string(), lang_txt_st);
         tree.append_child(lang_badge, lang_txt);
+        let toggle_btn_st: Style = toolbar_action_button_style(tokens, false, false, false);
+        let toggle_hover_paint: PaintStyle =
+            toolbar_action_button_style(tokens, false, true, false).get_paint();
+        let init_toggle_label: &'static str = if init_collapsed {
+            CODE_BUTTON_EXPAND
+        } else {
+            CODE_BUTTON_COLLAPSE
+        };
+        let toggle_btn: NodeId = tree.create_view(toggle_btn_st);
+        let mut toggle_lbl_st: Style = Style::default();
+        toggle_lbl_st
+            .get_mut_text()
+            .set_font_size(11.0)
+            .set_weight(FontWeight::SemiBold)
+            .set_color(action_surface.get_fg())
+            .set_overflow(TextOverflow::Clip);
+        let toggle_lbl: NodeId = tree.create_text(init_toggle_label.to_string(), toggle_lbl_st);
+        tree.append_child(toggle_btn, toggle_lbl);
         tree.append_children(header_row, &[left_row, right_row]);
         let mut div_st: Style = Style::default();
         div_st
             .get_mut_layout()
+            .set_display(body_display_init)
             .set_width(Length::Percent(100.0))
-            .set_height(Length::Px(1.0));
+            .set_height(Length::Px(1.0))
+            .set_flex_shrink(0.0);
         div_st
             .get_mut_paint()
             .set_background(Some(palette.get_border()));
@@ -966,6 +1046,7 @@ impl EuvCodeBlock {
         let mut scroll_st: Style = Style::default();
         scroll_st
             .get_mut_layout()
+            .set_display(body_display_init)
             .set_flex_direction(FlexDirection::Column)
             .set_align_items(AlignItems::Stretch)
             .set_width(Length::Percent(100.0))
@@ -976,7 +1057,14 @@ impl EuvCodeBlock {
             inner_radius_px,
             inner_radius_px,
         ));
-        let scroll_node: NodeId = if constrain_height {
+        let scroll_node: NodeId = if fill_parent_height {
+            scroll_st
+                .get_mut_layout()
+                .set_flex_grow(1.0)
+                .set_min_height(Length::Px(0.0))
+                .set_height(Length::Percent(100.0));
+            tree.create_scroll_view(scroll_st)
+        } else if constrain_height {
             scroll_st
                 .get_mut_layout()
                 .set_max_height(Length::Px(inline_max_h));
@@ -985,12 +1073,19 @@ impl EuvCodeBlock {
             scroll_st.get_mut_layout().set_overflow(Overflow::Hidden);
             tree.create_view(scroll_st)
         };
-        let (body_row, _, code_col): (NodeId, NodeId, NodeId) = mount_code_split_body_in_tree(
-            tree,
-            eva,
-            (gutter_w, show_nums, select_mode, false),
-            (gutter_nodes, code_nodes),
-        );
+        let (body_row, code_h_scroll, code_col): (NodeId, NodeId, NodeId) =
+            mount_code_split_body_in_tree(
+                tree,
+                eva,
+                (gutter_w, show_nums, select_mode, fill_parent_height),
+                (gutter_nodes, code_nodes),
+            );
+        if let Some(h_scroll_node) = tree.get_node_mut(code_h_scroll) {
+            let _: &mut LayoutStyle = h_scroll_node
+                .get_mut_style()
+                .get_mut_layout()
+                .set_display(body_display_init);
+        }
         tree.append_child(scroll_node, body_row);
         let mut portal_st: Style = Style::default();
         portal_st
@@ -1138,8 +1233,22 @@ impl EuvCodeBlock {
                             scene_tree,
                             live_tok,
                             (header_row, title_txt, div_node),
-                            &[(lang_badge, lang_txt)],
+                            &[(lang_badge, lang_txt), (toggle_btn, toggle_lbl)],
                         );
+                        if let Some(t_btn) = scene_tree.get_node_mut(toggle_btn) {
+                            let next_hover: PaintStyle =
+                                toolbar_action_button_style(live_tok, false, true, false)
+                                    .get_paint();
+                            let _: &mut SceneNode = t_btn.set_hover_style(Some(next_hover));
+                        }
+                        if let Some(l_txt) = scene_tree.get_node_mut(lines_txt) {
+                            let _: &mut TextStyle = l_txt
+                                .get_mut_style()
+                                .get_mut_text()
+                                .set_color(live_tok.get_palette().get_muted_foreground());
+                            scene_tree.mark_dirty(lines_txt, DIRTY_PAINT);
+                        }
+                        scene_tree.mark_dirty(chevron_node, DIRTY_PAINT);
                     },
                     (),
                 );
@@ -1147,7 +1256,10 @@ impl EuvCodeBlock {
         });
         mark_theme_owned(
             tree,
-            &[header_row, title_txt, lang_badge, lang_txt, div_node],
+            &[
+                header_row, title_txt, lines_txt, lang_badge, lang_txt, toggle_btn, toggle_lbl,
+                div_node,
+            ],
         );
         tree.attach_scope(header_row, header_scope);
         let modal_hl: Vec<usize> = if highlight_lines.is_empty() {
@@ -1377,11 +1489,124 @@ impl EuvCodeBlock {
                 (),
             );
         }));
+        let on_toggle_header: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+            let next: bool = !collapsed_sig.get_untracked();
+            let _: bool = collapsed_sig.set_if_changed(next);
+        }));
+        let on_toggle_btn: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+            let next: bool = !collapsed_sig.get_untracked();
+            let _: bool = collapsed_sig.set_if_changed(next);
+        }));
+        if let Some(left_node) = tree.get_node_mut(left_row) {
+            left_node
+                .get_mut_handlers()
+                .set_on_click(Some(on_toggle_header));
+        }
+        if let Some(t_node) = tree.get_node_mut(toggle_btn) {
+            t_node.get_mut_handlers().set_on_click(Some(on_toggle_btn));
+            t_node.get_mut_interaction().set_focusable(true);
+            let _: &mut SceneNode = t_node.set_hover_style(Some(toggle_hover_paint));
+            *t_node.get_mut_a11y() = Some(A11yProps::new(
+                A11yRole::Button,
+                init_toggle_label.to_string(),
+            ));
+        }
+        let handle_collapse: SceneHandle = ctx.get_scene().clone();
+        let prev_collapsed: Rc<Cell<bool>> = Rc::new(Cell::new(init_collapsed));
+        let (collapse_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let is_collapsed: bool = collapsed_sig.get();
+                if is_collapsed == prev_collapsed.replace(is_collapsed) {
+                    return;
+                }
+                let next_disp: Display = if is_collapsed {
+                    Display::None
+                } else {
+                    Display::Flex
+                };
+                let next_hdr_radius: CornerRadius = if is_collapsed {
+                    CornerRadius::all(inner_radius_px)
+                } else {
+                    CornerRadius::new(inner_radius_px, inner_radius_px, 0.0, 0.0)
+                };
+                let next_toggle_lbl: &'static str = if is_collapsed {
+                    CODE_BUTTON_EXPAND
+                } else {
+                    CODE_BUTTON_COLLAPSE
+                };
+                handle_collapse.with_write(
+                    |scene_tree: &mut SceneTree| {
+                        let dirty_layout_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        let dirty_all: u16 = dirty_layout_sub | DIRTY_PAINT;
+                        if let Some(div_n) = scene_tree.get_node_mut(div_node) {
+                            let _: &mut LayoutStyle = div_n
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_display(next_disp);
+                            scene_tree.mark_dirty(div_node, dirty_all);
+                        }
+                        if let Some(sc_n) = scene_tree.get_node_mut(scroll_node) {
+                            let _: &mut LayoutStyle =
+                                sc_n.get_mut_style().get_mut_layout().set_display(next_disp);
+                            scene_tree.mark_dirty(scroll_node, dirty_all);
+                        }
+                        if let Some(h_sc_n) = scene_tree.get_node_mut(code_h_scroll) {
+                            let _: &mut LayoutStyle = h_sc_n
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_display(next_disp);
+                            scene_tree.mark_dirty(code_h_scroll, dirty_all);
+                        }
+                        if let Some(hdr_n) = scene_tree.get_node_mut(header_row) {
+                            let _: &mut PaintStyle = hdr_n
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_radius(next_hdr_radius);
+                            scene_tree.mark_dirty(header_row, DIRTY_PAINT);
+                        }
+                        if let Some(t_btn) = scene_tree.get_node_mut(toggle_btn) {
+                            *t_btn.get_mut_a11y() = Some(A11yProps::new(
+                                A11yRole::Button,
+                                next_toggle_lbl.to_string(),
+                            ));
+                        }
+                        if let Some(t_lbl) = scene_tree.get_node_mut(toggle_lbl) {
+                            let _: &mut SceneNode =
+                                t_lbl.set_kind(NodeKind::Text(next_toggle_lbl.to_string()));
+                            let dirty_text_layout: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
+                            scene_tree.mark_dirty(toggle_lbl, dirty_text_layout | DIRTY_PAINT);
+                        }
+                        if fill_parent_height
+                            && !expand_width_unbounded
+                            && let Some(root_n) = scene_tree.get_node_mut(root)
+                        {
+                            let lay: &mut LayoutStyle = root_n.get_mut_style().get_mut_layout();
+                            if is_collapsed {
+                                let _: &mut LayoutStyle = lay
+                                    .set_height(Length::Auto)
+                                    .set_flex_grow(0.0)
+                                    .set_min_height(Length::Auto);
+                            } else {
+                                let _: &mut LayoutStyle = lay
+                                    .set_height(Length::Percent(100.0))
+                                    .set_flex_grow(1.0)
+                                    .set_min_height(Length::Px(0.0));
+                            }
+                        }
+                        scene_tree.mark_dirty(chevron_node, DIRTY_PAINT);
+                        scene_tree.mark_dirty(root, dirty_all);
+                    },
+                    (),
+                );
+                notify_frame_needed();
+            })
+        });
+        tree.attach_scope(root, collapse_scope);
         let fs_btn: NodeId = EuvFullscreenButton::enter(base_tokens)
             .a11y_label(CODE_BUTTON_FULLSCREEN)
             .on_click_handler(on_open_fs_handler)
             .mount_in_tree(tree, ctx.get_scene().clone());
-        tree.append_children(right_row, &[lang_badge, copy_btn, fs_btn]);
+        tree.append_children(right_row, &[lang_badge, toggle_btn, copy_btn, fs_btn]);
         tree.append_children(root, &[header_row, div_node, scroll_node, fs_portal]);
         root
     }
@@ -2279,7 +2504,7 @@ impl EuvMarkdownParagraph {
         enable_lightbox: bool,
         force_badge: bool,
     ) -> NodeId {
-        let (tokens, eva): (ThemeTokens, CodeThemePalette) = theme;
+        let (tokens, _): (ThemeTokens, CodeThemePalette) = theme;
         let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
         let ctx: Context = current_context();
@@ -2344,49 +2569,40 @@ impl EuvMarkdownParagraph {
             }
             return host_id;
         }
-        let fallback_label: String = if alt.is_empty() {
-            MD_IMAGE_LOADING_LABEL.to_string()
-        } else {
-            alt.to_string()
-        };
-        let mut chip_st: Style = Style::default();
-        chip_st
-            .get_mut_layout()
-            .set_flex_direction(FlexDirection::Row)
-            .set_flex_shrink(0.0)
-            .set_max_width(Length::Percent(100.0))
-            .set_padding(if is_badge_hint {
-                Edges::symmetric(0.0, 6.0)
-            } else {
-                Edges::symmetric(2.0, 6.0)
-            })
-            .set_align_items(AlignItems::Center)
-            .set_overflow(Overflow::Hidden);
-        if is_badge_hint {
-            chip_st
+        let alt_trimmed: &str = alt.trim();
+        let placeholder_node: NodeId = if !alt_trimmed.is_empty() {
+            let mut cap_st: Style = Style::default();
+            cap_st
                 .get_mut_layout()
-                .set_height(Length::Px(MD_BADGE_HEIGHT));
-        }
-        chip_st
-            .get_mut_paint()
-            .set_radius(CornerRadius::all(geometry.get_radius_sm()))
-            .set_background(Some(eva.get_header_bg()))
-            .set_border(Border::new(1.0, eva.get_border()));
-        let mut cap_st: Style = Style::default();
-        cap_st
-            .get_mut_layout()
-            .set_max_width(Length::Percent(100.0));
-        cap_st
-            .get_mut_text()
-            .set_font_size(if is_badge_hint { 11.0 } else { 12.0 })
-            .set_color(palette.get_muted_foreground());
-        let chip_id: NodeId = tree.create_view(chip_st);
-        let cap_id: NodeId = tree.create_text(fallback_label, cap_st);
-        tree.append_child(chip_id, cap_id);
-        if let Some(lb_portal) = lb_portal_opt {
-            tree.append_children(host_id, &[chip_id, lb_portal]);
+                .set_max_width(Length::Percent(100.0));
+            cap_st
+                .get_mut_text()
+                .set_font_size(if is_badge_hint { 11.0 } else { 12.0 })
+                .set_color(palette.get_muted_foreground());
+            tree.create_text(alt_trimmed.to_string(), cap_st)
         } else {
-            tree.append_child(host_id, chip_id);
+            let mut skel_st: Style = Style::default();
+            skel_st
+                .get_mut_layout()
+                .set_width(Length::Px(MD_BADGE_MIN_WIDTH))
+                .set_height(Length::Px(if is_badge_hint {
+                    MD_BADGE_HEIGHT
+                } else {
+                    18.0
+                }))
+                .set_flex_shrink(0.0)
+                .set_overflow(Overflow::Hidden);
+            skel_st
+                .get_mut_paint()
+                .set_radius(CornerRadius::all(geometry.get_radius_sm()))
+                .set_background(Some(palette.get_muted().with_alpha(96)))
+                .set_pointer_events(PointerEvents::None);
+            tree.create_view(skel_st)
+        };
+        if let Some(lb_portal) = lb_portal_opt {
+            tree.append_children(host_id, &[placeholder_node, lb_portal]);
+        } else {
+            tree.append_child(host_id, placeholder_node);
         }
         let scene: SceneHandle = ctx.get_scene().clone();
         let alt_owned: String = alt.to_string();
@@ -3735,6 +3951,7 @@ impl EuvMarkdownQuote {
             lines,
             children,
             code_block_size_mode,
+            code_blocks_collapsed_by_default,
             text_select,
             asset_base,
             on_link,
@@ -3766,7 +3983,12 @@ impl EuvMarkdownQuote {
         let mounted_children: Vec<NodeId> = EuvMarkdown::mount_block_list(
             resolved_children,
             tokens,
-            (quote_select, *code_block_size_mode, asset_base.as_str()),
+            (
+                quote_select,
+                *code_block_size_mode,
+                *code_blocks_collapsed_by_default,
+                asset_base.as_str(),
+            ),
             (on_link.as_ref(), on_copy.as_ref(), on_toggle_task.as_ref()),
         );
         let (accent, default_tag): (Color, Option<&str>) = match kind {
@@ -4191,6 +4413,7 @@ impl EuvMarkdownList {
         let Self {
             items,
             code_block_size_mode,
+            code_blocks_collapsed_by_default,
             text_select,
             asset_base,
             on_link,
@@ -4206,7 +4429,12 @@ impl EuvMarkdownList {
                 mounted_per_item.push(EuvMarkdown::mount_block_list(
                     item.get_children().clone(),
                     tokens,
-                    (*text_select, *code_block_size_mode, asset_base.as_str()),
+                    (
+                        *text_select,
+                        *code_block_size_mode,
+                        *code_blocks_collapsed_by_default,
+                        asset_base.as_str(),
+                    ),
                     (on_link.as_ref(), on_copy.as_ref(), on_toggle_task.as_ref()),
                 ));
             }
@@ -5590,7 +5818,6 @@ impl EuvMarkdownImage {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
-        let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let alt: String = self.get_alt().clone();
         let resolved: String =
             resolve_markdown_asset_url(self.get_url().as_str(), self.get_asset_base().as_str());
@@ -5624,11 +5851,7 @@ impl EuvMarkdownImage {
                 NodeId::default(),
             );
         }
-        let placeholder_label: String = if !alt.trim().is_empty() {
-            alt.trim().to_string()
-        } else {
-            MD_IMAGE_LOADING_LABEL.to_string()
-        };
+        let alt_trimmed: String = alt.trim().to_string();
         let (root, lb_portal): (NodeId, NodeId) = scene.with_write(
             |tree: &mut SceneTree| {
                 let root_id: NodeId = tree.create_view(fig_st);
@@ -5637,25 +5860,27 @@ impl EuvMarkdownImage {
                 ph_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
-                    .set_padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                    .set_width(Length::Percent(100.0))
+                    .set_max_width(Length::Px(MD_IMAGE_MAX_DISPLAY_WIDTH))
+                    .set_height(Length::Px(MD_IMAGE_LOADING_PLACEHOLDER_HEIGHT))
+                    .set_justify_content(JustifyContent::Center)
                     .set_align_items(AlignItems::Center)
-                    .set_row_gap(SPACE_SM)
-                    .set_column_gap(SPACE_SM)
-                    .set_max_width(Length::Percent(100.0))
                     .set_overflow(Overflow::Hidden);
                 ph_st
                     .get_mut_paint()
-                    .set_background(Some(eva.get_header_bg()))
-                    .set_border(Border::new(1.0, eva.get_border()))
-                    .set_radius(CornerRadius::all(geometry.get_radius_md()));
-                let mut txt_st: Style = Style::default();
-                txt_st
-                    .get_mut_text()
-                    .set_font_size(12.5)
-                    .set_color(palette.get_muted_foreground());
+                    .set_background(Some(palette.get_muted().with_alpha(96)))
+                    .set_radius(CornerRadius::all(geometry.get_radius_md()))
+                    .set_pointer_events(PointerEvents::None);
                 let ph_id: NodeId = tree.create_view(ph_st);
-                let txt_id: NodeId = tree.create_text(placeholder_label.clone(), txt_st);
-                tree.append_child(ph_id, txt_id);
+                if !alt_trimmed.is_empty() {
+                    let mut txt_st: Style = Style::default();
+                    txt_st
+                        .get_mut_text()
+                        .set_font_size(12.5)
+                        .set_color(palette.get_muted_foreground());
+                    let txt_id: NodeId = tree.create_text(alt_trimmed.clone(), txt_st);
+                    tree.append_child(ph_id, txt_id);
+                }
                 tree.append_children(root_id, &[ph_id, portal_id]);
                 (root_id, portal_id)
             },
@@ -5710,6 +5935,22 @@ impl EuvMarkdownDetails {
     #[must_use]
     pub fn code_block_size_mode(mut self, mode: EuvCodeBlockSizeMode) -> Self {
         self.set_code_block_size_mode(mode);
+        self
+    }
+
+    /// Configures whether fenced `EuvCodeBlock` blocks inside expanded details start collapsed (`false` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source disclosure block.
+    /// - `bool` - `true` to collapse nested code blocks by default.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated disclosure block.
+    #[must_use]
+    pub fn code_blocks_collapsed_by_default(mut self, collapsed: bool) -> Self {
+        self.set_code_blocks_collapsed_by_default(collapsed);
         self
     }
 
@@ -5829,15 +6070,18 @@ impl EuvMarkdownDetails {
             text_select,
             asset_base,
             code_block_size_mode,
+            code_blocks_collapsed_by_default,
             on_link,
             on_copy,
             on_toggle_task,
             ..
         } = self;
         let active_cb_mode: EuvCodeBlockSizeMode = *code_block_size_mode;
+        let cb_collapsed: bool = *code_blocks_collapsed_by_default;
         let nested_src: String = body.join("\n");
         let mut inner_md: EuvMarkdown = EuvMarkdown::new(nested_src, tokens)
             .code_block_size_mode(active_cb_mode)
+            .code_blocks_collapsed_by_default(cb_collapsed)
             .asset_base(asset_base.as_str());
         if let Some(mode) = *text_select {
             inner_md = inner_md.text_select(mode);
@@ -5917,6 +6161,22 @@ impl EuvMarkdown {
     #[must_use]
     pub fn code_block_size_mode(mut self, mode: EuvCodeBlockSizeMode) -> Self {
         self.set_code_block_size_mode(mode);
+        self
+    }
+
+    /// Configures whether fenced `EuvCodeBlock` blocks in this Markdown document start collapsed by default (`false` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source Markdown renderer.
+    /// - `bool` - `true` to collapse all fenced code blocks by default until expanded.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated Markdown renderer.
+    #[must_use]
+    pub fn code_blocks_collapsed_by_default(mut self, collapsed: bool) -> Self {
+        self.set_code_blocks_collapsed_by_default(collapsed);
         self
     }
 
@@ -6037,6 +6297,7 @@ impl EuvMarkdown {
             text_select,
             asset_base,
             code_block_size_mode,
+            code_blocks_collapsed_by_default,
             on_link,
             on_copy,
             on_toggle_task,
@@ -6050,6 +6311,7 @@ impl EuvMarkdown {
         });
         let md_asset_base: &str = asset_base.as_str();
         let active_cb_mode: EuvCodeBlockSizeMode = *code_block_size_mode;
+        let cb_collapsed: bool = *code_blocks_collapsed_by_default;
         let blocks: Vec<EuvMarkdownBlock> = parse_markdown_blocks(source);
         let all_pure: bool = blocks.iter().all(|blk: &EuvMarkdownBlock| match blk {
             EuvMarkdownBlock::Heading { .. }
@@ -6125,7 +6387,8 @@ impl EuvMarkdown {
                                 let mut cb_block: EuvCodeBlock = EuvCodeBlock::new(code, tokens)
                                     .language(language)
                                     .line_numbers(true)
-                                    .size_mode(active_cb_mode);
+                                    .size_mode(active_cb_mode)
+                                    .collapsed_by_default(cb_collapsed);
                                 if let Some(mode) = md_select {
                                     cb_block = cb_block.text_select(mode);
                                 }
@@ -6205,7 +6468,7 @@ impl EuvMarkdown {
         let children: Vec<NodeId> = Self::mount_block_list(
             blocks,
             tokens,
-            (md_select, active_cb_mode, md_asset_base),
+            (md_select, active_cb_mode, cb_collapsed, md_asset_base),
             (on_link.as_ref(), on_copy.as_ref(), on_toggle_task.as_ref()),
         );
         ctx.get_scene().with_write(
@@ -6229,7 +6492,7 @@ impl EuvMarkdown {
     ///
     /// - `Vec<EuvMarkdownBlock>` - Ordered block-level Markdown AST nodes.
     /// - `ThemeTokens` - Active design tokens.
-    /// - `(Option<TextSelectMode>, EuvCodeBlockSizeMode, &str)` - Tuple of `(text_select, code_block_size_mode, asset_base)`.
+    /// - `MarkdownBlockOptions<'_>` - Tuple of `(text_select, code_block_size_mode, code_blocks_collapsed_by_default, asset_base)`.
     /// - `MarkdownBlockCallbacks<'_>` - Optional `(on_link, on_copy, on_toggle_task)` callbacks.
     ///
     /// # Returns
@@ -6238,14 +6501,11 @@ impl EuvMarkdown {
     pub(crate) fn mount_block_list(
         blocks: Vec<EuvMarkdownBlock>,
         tokens: ThemeTokens,
-        opts: (Option<TextSelectMode>, EuvCodeBlockSizeMode, &str),
+        opts: MarkdownBlockOptions<'_>,
         callbacks: MarkdownBlockCallbacks<'_>,
     ) -> Vec<NodeId> {
-        let (md_select, active_cb_mode, md_asset_base): (
-            Option<TextSelectMode>,
-            EuvCodeBlockSizeMode,
-            &str,
-        ) = opts;
+        let (md_select, active_cb_mode, cb_collapsed, md_asset_base): MarkdownBlockOptions<'_> =
+            opts;
         let (on_link, on_copy, on_toggle_task): MarkdownBlockCallbacks<'_> = callbacks;
         blocks
             .into_iter()
@@ -6278,7 +6538,8 @@ impl EuvMarkdown {
                     let mut cb_block: EuvCodeBlock = EuvCodeBlock::new(code, tokens)
                         .language(language)
                         .line_numbers(true)
-                        .size_mode(active_cb_mode);
+                        .size_mode(active_cb_mode)
+                        .collapsed_by_default(cb_collapsed);
                     if let Some(mode) = md_select {
                         cb_block = cb_block.text_select(mode);
                     }
@@ -6326,6 +6587,7 @@ impl EuvMarkdown {
                     quote.set_title(title);
                     quote.set_children(children);
                     quote.set_code_block_size_mode(active_cb_mode);
+                    quote.set_code_blocks_collapsed_by_default(cb_collapsed);
                     quote.set_asset_base(md_asset_base.to_string());
                     if let Some(mode) = md_select {
                         quote = quote.text_select(mode);
@@ -6349,6 +6611,7 @@ impl EuvMarkdown {
                     let mut list: EuvMarkdownList =
                         EuvMarkdownList::new(ordered, items, tokens).start(start);
                     list.set_code_block_size_mode(active_cb_mode);
+                    list.set_code_blocks_collapsed_by_default(cb_collapsed);
                     list.set_asset_base(md_asset_base.to_string());
                     if let Some(mode) = md_select {
                         list = list.text_select(mode);
@@ -6417,7 +6680,8 @@ impl EuvMarkdown {
                     let open_sig: Signal<bool> = Signal::new(open);
                     let mut details: EuvMarkdownDetails =
                         EuvMarkdownDetails::new(summary, body, open_sig, tokens)
-                            .code_block_size_mode(active_cb_mode);
+                            .code_block_size_mode(active_cb_mode)
+                            .code_blocks_collapsed_by_default(cb_collapsed);
                     details.set_asset_base(md_asset_base.to_string());
                     if let Some(mode) = md_select {
                         details = details.text_select(mode);

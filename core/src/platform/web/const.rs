@@ -260,27 +260,6 @@ pub(crate) const WEB_GL2_PBR_UNIFORM_LIGHT_TEX: &str = "u_light_tex";
 /// `u_morph_tex` RGBA32F morph delta data texture sampler uniform name (`TEXTURE8`).
 pub(crate) const WEB_GL2_PBR_UNIFORM_MORPH_TEX: &str = "u_morph_tex";
 
-/// Shared GLSL ES 3.00 fullscreen quad vertex shader for hardware 3D sky and ocean passes.
-pub(crate) const WEB_GL2_SCENE_FULLSCREEN_VERT: &str = GLSL_ES3_SCENE_FULLSCREEN_VERT;
-
-/// Shared GLSL ES 3.00 analytical ocean wave, refraction, foam, wake, and caustics fragment shader.
-pub(crate) const WEB_GL2_SCENE_OCEAN_FRAG: &str = GLSL_ES3_SCENE_OCEAN_FRAG;
-
-/// Shared GLSL ES 3.00 2D vector boat overlay vertex shader.
-pub(crate) const WEB_GL2_SCENE_BOAT_VERT: &str = GLSL_ES3_SCENE_BOAT_VERT;
-
-/// Shared GLSL ES 3.00 2D vector boat overlay fragment shader.
-pub(crate) const WEB_GL2_SCENE_BOAT_FRAG: &str = GLSL_ES3_SCENE_BOAT_FRAG;
-
-/// Shared GLSL ES 3.00 procedural atmospheric sky dome and dynamic cloud fragment shader.
-pub(crate) const WEB_GL2_SCENE_3D_SKY_FRAG: &str = GLSL_ES3_SCENE_3D_SKY_FRAG;
-
-/// Shared GLSL ES 3.00 instanced 3D PBR mesh vertex shader.
-pub(crate) const WEB_GL2_SCENE_3D_MESH_VERT: &str = GLSL_ES3_SCENE_3D_MESH_VERT;
-
-/// Shared GLSL ES 3.00 instanced 3D PBR open-world fragment shader with clearcoat, contact AO, multi-bounce GI, and safe view normalization.
-pub(crate) const WEB_GL2_SCENE_3D_MESH_FRAG: &str = GLSL_ES3_SCENE_3D_MESH_FRAG;
-
 /// Error message when WebGL2 direct GPU presentation is requested without a live WebGL2 direct pipeline.
 pub(crate) const ERR_WEB_GL2_DIRECT_MISSING: &str =
     "WebGL2 direct GPU primitive pipeline unavailable on active canvas";

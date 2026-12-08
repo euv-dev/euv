@@ -146,6 +146,10 @@ pub struct App {
     /// Most recently submitted OS/Web cursor icon to avoid redundant platform cursor calls.
     #[get(type(copy))]
     pub(crate) last_cursor: CursorIcon,
+    /// Whether the primary pointer was last observed inside the active window viewport bounds.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) pointer_inside_window: bool,
     /// Attached real-time game engine hosts receiving automatic OS input forwarding.
     #[debug(skip)]
     pub(crate) game_hosts: Vec<GameEngineHost>,

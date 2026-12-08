@@ -11,7 +11,9 @@ impl Default for DisplayListFrameArena {
         Self {
             string_pool: Vec::new(),
             portals_scratch: Vec::new(),
+            next_portals_scratch: Vec::new(),
             z_sort_scratch: Vec::new(),
+            visible_children_scratch: Vec::new(),
             portal_ancestors_scratch: Vec::new(),
             base_layer_version: 0,
             prev_base_digest: 0,
@@ -45,7 +47,9 @@ impl Clone for DisplayListFrameArena {
         Self {
             string_pool: Vec::new(),
             portals_scratch: Vec::new(),
+            next_portals_scratch: Vec::new(),
             z_sort_scratch: Vec::new(),
+            visible_children_scratch: Vec::new(),
             portal_ancestors_scratch: Vec::new(),
             base_layer_version: *base_layer_version,
             prev_base_digest: *prev_base_digest,
@@ -1119,6 +1123,7 @@ impl PaintFragmentCache {
             cmd_slab,
             text_slab,
             canvas_stability,
+            scroll_indices,
             ..
         } = self;
         *has_last_scene = false;
@@ -1128,6 +1133,11 @@ impl PaintFragmentCache {
         text_slab.clear();
         for entry in canvas_stability.iter_mut() {
             *entry = CanvasStabilityEntry::default();
+        }
+        for scroll_idx in scroll_indices.iter_mut() {
+            scroll_idx.occupied = false;
+            scroll_idx.valid_monotonic = false;
+            scroll_idx.entries.clear();
         }
     }
 
@@ -1161,10 +1171,14 @@ impl PaintFragmentCache {
             slots,
             cmd_slab,
             text_slab,
+            scroll_indices,
             ..
         } = self;
         if slots.len() != PAINT_FRAGMENT_CACHE_SLOTS {
             slots.resize(PAINT_FRAGMENT_CACHE_SLOTS, RetainedPaintFragment::default());
+        }
+        if scroll_indices.len() != PAINT_SCROLL_INDEX_SLOTS {
+            scroll_indices.resize(PAINT_SCROLL_INDEX_SLOTS, ScrollChildIndex::default());
         }
         if cmd_slab.capacity() < PAINT_FRAGMENT_CMD_SLAB_CAP {
             cmd_slab.reserve_exact(PAINT_FRAGMENT_CMD_SLAB_CAP - cmd_slab.len());
@@ -2251,12 +2265,11 @@ impl PaintPass {
         let mut saw_canvas: bool = false;
         Self::build_inner(
             tree,
-            viewport,
-            scale_factor,
-            clear_color,
+            (viewport, scale_factor, clear_color),
             display_list,
             None,
             &mut saw_canvas,
+            true,
         );
     }
 
@@ -2327,12 +2340,11 @@ impl PaintPass {
         let mut saw_canvas: bool = false;
         Self::build_inner(
             tree,
-            viewport,
-            clamped_scale,
-            clear_color,
+            (viewport, clamped_scale, clear_color),
             display_list,
             Some(cache),
             &mut saw_canvas,
+            layout_changed,
         );
         cache.last_has_canvas = saw_canvas;
         cache.has_last_scene = true;
@@ -2573,39 +2585,47 @@ impl PaintPass {
     /// # Arguments
     ///
     /// - `&SceneTree` - Laid-out scene tree.
-    /// - `Size` - Logical viewport size.
-    /// - `f32` - DPI scale factor.
-    /// - `Color` - Surface clear background color.
+    /// - `(Size, f32, Color)` - Tuple `(viewport, scale_factor, clear_color)`.
     /// - `&mut DisplayList` - Output reusable display list.
     /// - `Option<&mut PaintFragmentCache>` - Optional cross-frame fragment cache.
     /// - `&mut bool` - Output flag set when any `NodeKind::Canvas` is visited.
+    /// - `bool` - Whether layout recomputed node geometry on the current frame.
     fn build_inner(
         tree: &SceneTree,
-        viewport: Size,
-        scale_factor: f32,
-        clear_color: Color,
+        frame_spec: (Size, f32, Color),
         display_list: &mut DisplayList,
         mut fragments: Option<&mut PaintFragmentCache>,
         saw_canvas: &mut bool,
+        layout_changed: bool,
     ) {
+        let (viewport, scale_factor, clear_color): (Size, f32, Color) = frame_spec;
         display_list.reset(viewport, scale_factor);
         display_list.push(DrawCommand::Clear(clear_color));
         let viewport_rect: Rect = Rect::new(0.0, 0.0, viewport.get_width(), viewport.get_height());
         let active_hover_target: Option<NodeId> = Self::resolve_active_hover_target(tree);
         let mut portals: Vec<(i32, usize, NodeId)> = take(&mut display_list.arena.portals_scratch);
+        let mut next_portals: Vec<(i32, usize, NodeId)> =
+            take(&mut display_list.arena.next_portals_scratch);
         let mut z_sort: Vec<(i32, usize, NodeId)> = take(&mut display_list.arena.z_sort_scratch);
+        let mut visible_children: Vec<NodeId> =
+            take(&mut display_list.arena.visible_children_scratch);
         let mut portal_ancestors: Vec<NodeId> =
             take(&mut display_list.arena.portal_ancestors_scratch);
         portals.clear();
+        next_portals.clear();
         z_sort.clear();
+        visible_children.clear();
         Self::collect_portal_ancestors(tree, &mut portal_ancestors);
         {
             let mut scratch: PaintScratch<'_> = PaintScratch {
                 portals: Some(&mut portals),
+                active_portal_root: None,
                 z_sort: &mut z_sort,
+                visible_children: &mut visible_children,
                 portal_ancestors: portal_ancestors.as_slice(),
                 fragments: fragments.as_deref_mut(),
                 saw_canvas,
+                layout_changed,
             };
             Self::emit_node(
                 tree,
@@ -2618,42 +2638,226 @@ impl PaintPass {
             );
         }
         display_list.finalize_base_layer(display_list.len());
-        if portals.len() > 1 {
-            portals.sort_by(
-                |target_node_id: &(i32, usize, NodeId), element_id: &(i32, usize, NodeId)| {
-                    target_node_id
-                        .0
-                        .cmp(&element_id.0)
-                        .then_with(|| target_node_id.1.cmp(&element_id.1))
-                },
-            );
-        }
-        {
-            let mut portal_scratch: PaintScratch<'_> = PaintScratch {
-                portals: None,
-                z_sort: &mut z_sort,
-                portal_ancestors: &[],
-                fragments,
-                saw_canvas,
-            };
-            for &(_, _, portal_id) in portals.iter() {
-                Self::emit_node(
-                    tree,
-                    portal_id,
-                    (Point::new(0.0, 0.0), 1.0),
-                    viewport_rect,
-                    active_hover_target,
-                    &mut portal_scratch,
-                    display_list,
+        let mut portal_pass: usize = 0;
+        while !portals.is_empty() && portal_pass < 8 {
+            if portals.len() > 1 {
+                portals.sort_by(
+                    |target_node_id: &(i32, usize, NodeId), element_id: &(i32, usize, NodeId)| {
+                        target_node_id
+                            .0
+                            .cmp(&element_id.0)
+                            .then_with(|| target_node_id.1.cmp(&element_id.1))
+                    },
                 );
             }
+            next_portals.clear();
+            {
+                let mut portal_scratch: PaintScratch<'_> = PaintScratch {
+                    portals: Some(&mut next_portals),
+                    active_portal_root: None,
+                    z_sort: &mut z_sort,
+                    visible_children: &mut visible_children,
+                    portal_ancestors: portal_ancestors.as_slice(),
+                    fragments: fragments.as_deref_mut(),
+                    saw_canvas,
+                    layout_changed,
+                };
+                for &(_, _, portal_id) in portals.iter() {
+                    portal_scratch.active_portal_root = Some(portal_id);
+                    Self::emit_node(
+                        tree,
+                        portal_id,
+                        (Point::new(0.0, 0.0), 1.0),
+                        viewport_rect,
+                        active_hover_target,
+                        &mut portal_scratch,
+                        display_list,
+                    );
+                }
+            }
+            portals.clear();
+            portals.append(&mut next_portals);
+            portal_pass += 1;
         }
         portals.clear();
+        next_portals.clear();
         z_sort.clear();
+        visible_children.clear();
         portal_ancestors.clear();
         display_list.arena.portals_scratch = portals;
+        display_list.arena.next_portals_scratch = next_portals;
         display_list.arena.z_sort_scratch = z_sort;
+        display_list.arena.visible_children_scratch = visible_children;
         display_list.arena.portal_ancestors_scratch = portal_ancestors;
+    }
+
+    /// Computes conservative local vertical extent `(min_y, max_y)` for one direct scroll-container child, returning `None` if unsafe for monotonic range culling.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Direct child handle inside the clipped container.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(f32, f32)>` - Conservative local `(min_y, max_y)` span when eligible for monotonic culling.
+    #[inline]
+    #[must_use]
+    fn scroll_child_vertical_span(tree: &SceneTree, child_id: NodeId) -> Option<(f32, f32)> {
+        let child: &SceneNode = tree.get_node(child_id)?;
+        let style: &Style = child.style_ref();
+        let layout: &LayoutStyle = &style.layout;
+        if layout.get_position() != Position::Relative
+            || matches!(child.get_kind(), NodeKind::Portal)
+            || layout.get_z_index() != 0
+        {
+            return None;
+        }
+        let paint: &PaintStyle = &style.paint;
+        let transform: Transform2D = paint.get_transform();
+        if transform != Transform2D::default() || child.hover_paint().is_some() {
+            return None;
+        }
+        let raw: Rect = child.layout_box.get_bounds();
+        let mut pad: f32 = 2.0;
+        if let Some(shadow) = paint.box_shadow()
+            && shadow.get_color().get_alpha() > 0
+        {
+            let blur_pad: f32 = shadow.get_blur_radius().max(0.5) * 2.0 + 4.0;
+            pad += shadow.get_offset_y().abs() + shadow.get_spread_radius().max(0.0) + blur_pad;
+        }
+        if let Some(ring) = paint.focus_ring_border() {
+            pad += ring.get_width();
+        }
+        let mut min_y: f32 = raw.get_y() - pad;
+        let mut max_y: f32 = raw.bottom() + pad;
+        if layout.get_overflow() == Overflow::Visible {
+            let grand_count: usize = tree.child_count(child_id);
+            if grand_count > 16 {
+                return None;
+            }
+            for grand_id in tree.children_iter(child_id) {
+                let grand: &SceneNode = tree.get_node(grand_id)?;
+                if grand.style_ref().layout.get_position() != Position::Relative
+                    || matches!(grand.get_kind(), NodeKind::Portal)
+                    || grand.style_ref().paint.get_transform() != Transform2D::default()
+                    || tree.child_count(grand_id) > 0
+                {
+                    return None;
+                }
+                let gb: Rect = grand.layout_box.get_bounds();
+                min_y = min_y.min(gb.get_y() - 2.0);
+                max_y = max_y.max(gb.bottom() + 2.0);
+            }
+        }
+        Some((min_y, max_y))
+    }
+
+    /// Queries or builds an O(log N) monotonic vertical child index for `container_id`, appending visible child handles into `out_visible`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Clipped container node handle.
+    /// - `usize` - Direct child count of `container_id`.
+    /// - `(f32, f32)` - Conservative visible local vertical window `(local_min_y, local_max_y)`.
+    /// - `&mut PaintFragmentCache` - Persistent cross-frame fragment and scroll-index cache.
+    /// - `bool` - Whether layout recomputed geometry on the current frame.
+    /// - `&mut Vec<NodeId>` - Reusable output scratch buffer receiving visible child handles.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `out_visible` holds the exact visible subset; `false` when full iteration is required.
+    fn query_visible_scroll_children(
+        tree: &SceneTree,
+        container_id: NodeId,
+        child_count: usize,
+        local_y_window: (f32, f32),
+        cache: &mut PaintFragmentCache,
+        layout_changed: bool,
+        out_visible: &mut Vec<NodeId>,
+    ) -> bool {
+        let mut iter: SceneChildIter<'_> = tree.children_iter(container_id);
+        let Some(first_child) = iter.next() else {
+            return false;
+        };
+        let last_child: NodeId = iter.next_back().unwrap_or(first_child);
+        let Some(first_node) = tree.get_node(first_child) else {
+            return false;
+        };
+        let Some(last_node) = tree.get_node(last_child) else {
+            return false;
+        };
+        let first_bounds: Rect = first_node.layout_box.get_bounds();
+        let last_bounds: Rect = last_node.layout_box.get_bounds();
+        let tree_ptr: usize = (tree as *const SceneTree) as usize;
+        let slot_idx: usize = (container_id.get_index() as usize) & (PAINT_SCROLL_INDEX_SLOTS - 1);
+        cache.ensure_slots();
+        let index: &mut ScrollChildIndex = &mut cache.scroll_indices[slot_idx];
+        let cache_valid: bool = !layout_changed
+            && index.occupied
+            && index.tree_ptr == tree_ptr
+            && index.container_id == container_id
+            && index.child_count == child_count
+            && index.first_child == first_child
+            && index.last_child == last_child
+            && index.first_bounds == first_bounds
+            && index.last_bounds == last_bounds;
+        if !cache_valid {
+            index.occupied = true;
+            index.tree_ptr = tree_ptr;
+            index.container_id = container_id;
+            index.child_count = child_count;
+            index.first_child = first_child;
+            index.last_child = last_child;
+            index.first_bounds = first_bounds;
+            index.last_bounds = last_bounds;
+            index.entries.clear();
+            index.valid_monotonic = true;
+            if index.entries.capacity() < child_count {
+                index
+                    .entries
+                    .reserve(child_count - index.entries.capacity());
+            }
+            let mut prev_min_y: f32 = f32::NEG_INFINITY;
+            let mut running_max_bottom: f32 = f32::NEG_INFINITY;
+            for cid in tree.children_iter(container_id) {
+                let Some((min_y, max_y)) = Self::scroll_child_vertical_span(tree, cid) else {
+                    index.valid_monotonic = false;
+                    index.entries.clear();
+                    break;
+                };
+                if min_y + 0.01 < prev_min_y {
+                    index.valid_monotonic = false;
+                    index.entries.clear();
+                    break;
+                }
+                prev_min_y = min_y;
+                running_max_bottom = running_max_bottom.max(max_y);
+                index.entries.push(ScrollChildSpanEntry {
+                    node_id: cid,
+                    min_y,
+                    prefix_max_bottom: running_max_bottom,
+                });
+            }
+        }
+        if !index.valid_monotonic {
+            return false;
+        }
+        let (local_min_y, local_max_y): (f32, f32) = local_y_window;
+        let entries: &[ScrollChildSpanEntry] = index.entries.as_slice();
+        let start_idx: usize = entries
+            .partition_point(|entry: &ScrollChildSpanEntry| entry.prefix_max_bottom < local_min_y);
+        for entry in entries.iter().skip(start_idx) {
+            if entry.min_y > local_max_y {
+                break;
+            }
+            out_visible.push(entry.node_id);
+        }
+        if cache_valid {
+            cache.scroll_index_hits = cache.scroll_index_hits.wrapping_add(1);
+        }
+        true
     }
 
     /// Returns `true` when `node` is a portal, fixed layer, or absolute overlay backdrop excluded from automatic hover/press tinting.
@@ -2673,7 +2877,7 @@ impl PaintPass {
         if matches!(node.get_kind(), NodeKind::Portal) || layout.get_position() == Position::Fixed {
             return true;
         }
-        if layout.get_position() != Position::Absolute || node.hover_paint().is_some() {
+        if node.hover_paint().is_some() {
             return false;
         }
         let no_border: bool = paint.get_border().get_width() <= 0.0;
@@ -2684,13 +2888,20 @@ impl PaintPass {
             && layout.left_offset().is_some();
         let full_percent_cover: bool = layout.get_width() == Length::Percent(100.0)
             && layout.get_height() == Length::Percent(100.0);
-        if no_border && no_radius && (full_inset_cover || full_percent_cover) {
-            return true;
-        }
         let has_visible_bg: bool = paint
             .background_color()
             .is_some_and(|bg_color: Color| bg_color.get_alpha() > 0)
             || paint.background_gradient().is_some();
+        if layout.get_position() != Position::Absolute {
+            return !has_visible_bg
+                && no_border
+                && no_radius
+                && full_percent_cover
+                && paint.get_cursor() != CursorIcon::Pointer;
+        }
+        if no_border && no_radius && (full_inset_cover || full_percent_cover) {
+            return true;
+        }
         let spans_axis: bool = (layout.left_offset().is_some() && layout.right_offset().is_some())
             || (layout.top_offset().is_some() && layout.bottom_offset().is_some())
             || layout.get_width() == Length::Percent(100.0)
@@ -2749,13 +2960,31 @@ impl PaintPass {
             let Some(node) = tree.get_node(id) else {
                 break;
             };
-            if Self::is_auto_hover_tint_eligible(node) {
+            let style: &Style = node.style_ref();
+            let layout: &LayoutStyle = style.layout_ref();
+            let paint: &PaintStyle = style.paint_ref();
+            let is_portal_child_backdrop: bool = node.hover_paint().is_none()
+                && paint.get_border().get_width() <= 0.0
+                && paint.get_radius().max_radius() <= 0.0
+                && layout.get_width() == Length::Percent(100.0)
+                && layout.get_height() == Length::Percent(100.0)
+                && node
+                    .parent_id()
+                    .and_then(|pid: NodeId| tree.get_node(pid))
+                    .is_some_and(|parent: &SceneNode| {
+                        matches!(parent.get_kind(), NodeKind::Portal)
+                            || parent.style_ref().layout_ref().get_position() == Position::Fixed
+                    });
+            if !is_portal_child_backdrop && Self::is_auto_hover_tint_eligible(node) {
                 return Some(id);
             }
-            let style: &Style = node.style_ref();
+            let is_dialog_barrier: bool = node
+                .a11y_props_ref()
+                .is_some_and(|a11y: &A11yProps| a11y.get_role() == A11yRole::Dialog);
             let is_top_layer_barrier: bool = matches!(node.get_kind(), NodeKind::Portal)
-                || style.layout_ref().get_position() == Position::Fixed;
-            if is_top_layer_barrier || style.paint_ref().get_stop_event_propagation() {
+                || layout.get_position() == Position::Fixed
+                || is_dialog_barrier;
+            if is_top_layer_barrier || paint.get_stop_event_propagation() {
                 break;
             }
             cursor = node.parent_id();
@@ -2860,6 +3089,7 @@ impl PaintPass {
         let promote_to_top_layer: bool = is_portal_or_fixed || is_root_chrome_overlay;
         if let Some(portal_queue) = scratch.portals.as_deref_mut()
             && promote_to_top_layer
+            && scratch.active_portal_root != Some(node_id)
         {
             portal_queue.push((layout.get_z_index(), portal_queue.len(), node_id));
             return;
@@ -2870,7 +3100,18 @@ impl PaintPass {
         if !hovered && (parent_opacity * style.paint.get_opacity()) <= 0.0 {
             return;
         }
-        let mut paint_owned: Option<PaintStyle> = if hovered { node.hover_paint() } else { None };
+        let mut paint_owned: Option<PaintStyle> = if hovered {
+            node.hover_paint().map(|mut hp: PaintStyle| {
+                if hp.get_radius().max_radius() <= 0.0
+                    && style.paint.get_radius().max_radius() > 0.0
+                {
+                    let _: &mut PaintStyle = hp.set_radius(style.paint.get_radius());
+                }
+                hp
+            })
+        } else {
+            None
+        };
         let prelim_paint: &PaintStyle = paint_owned.as_ref().unwrap_or(&style.paint);
         let opacity: f32 = (parent_opacity * prelim_paint.get_opacity()).clamp(0.0, 1.0);
         if opacity <= 0.0 {
@@ -3232,8 +3473,13 @@ impl PaintPass {
                 }
                 NodeKind::Input(input_state) => {
                     let mut text_style: TextStyle = style.text;
-                    let is_empty_value: bool = input_state.get_value().is_empty();
                     let is_focused: bool = interaction.get_focused();
+                    let preedit_str: &str = input_state.get_preedit().as_str();
+                    let has_preedit: bool =
+                        is_focused && !preedit_str.is_empty() && !input_state.get_password();
+                    let is_empty_value: bool = input_state.get_value().is_empty() && !has_preedit;
+                    let mut preedit_char_range: Option<(usize, usize)> = None;
+                    let mut preedit_caret_prefix: Option<String> = None;
                     let rendered_text: String = if is_empty_value {
                         text_style.set_color(text_style.get_color().multiply_alpha(opacity * 0.55));
                         display_list.alloc_text(input_state.get_placeholder().as_str())
@@ -3245,6 +3491,26 @@ impl PaintPass {
                             masked.push('*');
                         }
                         masked
+                    } else if has_preedit {
+                        text_style.set_color(text_style.get_color().multiply_alpha(opacity));
+                        let raw_val: &str = input_state.get_value().as_str();
+                        let mut split_at: usize = input_state.get_caret().min(raw_val.len());
+                        while split_at > 0 && !raw_val.is_char_boundary(split_at) {
+                            split_at -= 1;
+                        }
+                        let (before, after): (&str, &str) = raw_val.split_at(split_at);
+                        let char_start: usize = before.chars().count();
+                        let char_end: usize = char_start + preedit_str.chars().count();
+                        preedit_char_range = Some((char_start, char_end));
+                        let mut prefix_buf: String =
+                            String::with_capacity(before.len() + preedit_str.len());
+                        prefix_buf.push_str(before);
+                        prefix_buf.push_str(preedit_str);
+                        preedit_caret_prefix = Some(prefix_buf.clone());
+                        let mut combined: String = display_list.alloc_text("");
+                        combined.push_str(prefix_buf.as_str());
+                        combined.push_str(after);
+                        combined
                     } else {
                         text_style.set_color(text_style.get_color().multiply_alpha(opacity));
                         display_list.alloc_text(input_state.get_value().as_str())
@@ -3262,9 +3528,13 @@ impl PaintPass {
                         (text_style.get_font_size() * text_style.get_line_height()).max(1.0);
                     let show_caret: bool = is_focused && tree.get_caret_visible();
                     let caret_text: String = if is_focused && !is_empty_value {
-                        let caret_prefix: &str =
-                            input_state.caret_prefix_for_display(rendered_text.as_str());
-                        display_list.alloc_text(caret_prefix)
+                        if let Some(prefix_str) = preedit_caret_prefix.as_deref() {
+                            display_list.alloc_text(prefix_str)
+                        } else {
+                            let caret_prefix: &str =
+                                input_state.caret_prefix_for_display(rendered_text.as_str());
+                            display_list.alloc_text(caret_prefix)
+                        }
                     } else {
                         String::new()
                     };
@@ -3360,9 +3630,30 @@ impl PaintPass {
                     }
                     display_list.push(DrawCommand::TextRun {
                         rect: run_rect,
-                        text: rendered_text,
+                        text: rendered_text.clone(),
                         style: text_style,
                     });
+                    if let Some(pe_range) = preedit_char_range {
+                        let pe_color: Color = text_style.get_color().multiply_alpha(0.75);
+                        let pe_rects: Vec<Rect> = compute_text_selection_rects(
+                            rendered_text.as_str(),
+                            text_style,
+                            run_rect,
+                            pe_range,
+                        );
+                        let ul_h: f32 = (1.5 * scale).round().max(1.0) * inv_scale;
+                        for pe_rect in pe_rects.into_iter() {
+                            let ux0: f32 = (pe_rect.get_x() * scale).round() * inv_scale;
+                            let ux1: f32 = (pe_rect.right() * scale).round() * inv_scale;
+                            let uy: f32 = ((pe_rect.bottom() - ul_h) * scale).round() * inv_scale;
+                            display_list.push(DrawCommand::FillRoundedRect {
+                                rect: Rect::new(ux0, uy, (ux1 - ux0).max(inv_scale), ul_h),
+                                color: pe_color,
+                                radius: CornerRadius::default(),
+                                border: Border::default(),
+                            });
+                        }
+                    }
                     if show_caret {
                         let caret_h: f32 = (text_style.get_font_size() * 1.15)
                             .min(shifted_content.get_height().max(12.0));
@@ -3530,16 +3821,86 @@ impl PaintPass {
                 Point::new(total_off_x - scroll_x_phys, total_off_y - scroll_y_phys);
             let needs_z_sort: bool = child_count > 1 && tree.has_nonzero_z_child(node_id);
             if !needs_z_sort {
-                for child_id in tree.children_iter(node_id) {
-                    Self::emit_node(
-                        tree,
-                        child_id,
-                        (child_offset_phys, opacity),
-                        next_cull,
-                        active_hover_target,
-                        scratch,
-                        display_list,
+                let mut used_spatial_slice: bool = false;
+                if clipped
+                    && child_count >= PAINT_SCROLL_INDEX_MIN_CHILDREN
+                    && !Self::is_portal_ancestor(scratch.portal_ancestors, node_id)
+                {
+                    let content_visible_rect: Rect = Rect::new(
+                        next_cull.get_x() - child_offset_phys.get_x() * inv_scale,
+                        next_cull.get_y() - child_offset_phys.get_y() * inv_scale,
+                        next_cull.get_width(),
+                        next_cull.get_height(),
                     );
+                    if let Some(vis_slice) =
+                        tree.spatial_visible_children(node_id, content_visible_rect)
+                    {
+                        if let Some(cache) = scratch.fragments.as_deref_mut() {
+                            cache.scroll_index_hits = cache.scroll_index_hits.wrapping_add(1);
+                        }
+                        for &child_id in vis_slice.iter() {
+                            Self::emit_node(
+                                tree,
+                                child_id,
+                                (child_offset_phys, opacity),
+                                next_cull,
+                                active_hover_target,
+                                scratch,
+                                display_list,
+                            );
+                        }
+                        used_spatial_slice = true;
+                    }
+                }
+                if !used_spatial_slice {
+                    let mut used_scroll_index: bool = false;
+                    let vis_start: usize = scratch.visible_children.len();
+                    if clipped
+                        && child_count >= PAINT_SCROLL_INDEX_MIN_CHILDREN
+                        && !Self::is_portal_ancestor(scratch.portal_ancestors, node_id)
+                        && let Some(cache) = scratch.fragments.as_deref_mut()
+                    {
+                        let off_y_logical: f32 = child_offset_phys.get_y() * inv_scale;
+                        let local_min_y: f32 = next_cull.get_y() - off_y_logical - 2.0;
+                        let local_max_y: f32 = next_cull.bottom() - off_y_logical + 2.0;
+                        used_scroll_index = Self::query_visible_scroll_children(
+                            tree,
+                            node_id,
+                            child_count,
+                            (local_min_y, local_max_y),
+                            cache,
+                            scratch.layout_changed,
+                            scratch.visible_children,
+                        );
+                    }
+                    if used_scroll_index {
+                        let vis_end: usize = scratch.visible_children.len();
+                        for vis_idx in vis_start..vis_end {
+                            let child_id: NodeId = scratch.visible_children[vis_idx];
+                            Self::emit_node(
+                                tree,
+                                child_id,
+                                (child_offset_phys, opacity),
+                                next_cull,
+                                active_hover_target,
+                                scratch,
+                                display_list,
+                            );
+                        }
+                        scratch.visible_children.truncate(vis_start);
+                    } else {
+                        for child_id in tree.children_iter(node_id) {
+                            Self::emit_node(
+                                tree,
+                                child_id,
+                                (child_offset_phys, opacity),
+                                next_cull,
+                                active_hover_target,
+                                scratch,
+                                display_list,
+                            );
+                        }
+                    }
                 }
             } else {
                 let sort_start: usize = scratch.z_sort.len();
@@ -3634,69 +3995,88 @@ impl PaintPass {
                 });
             }
             if has_h_bar {
-                let h_only: bool = !has_v_bar;
-                let track_margin: f32 = if h_only { 4.0 } else { 3.0 };
-                let edge_inset: f32 = if h_only { 2.0 } else { 1.0 };
-                let thumb_h: f32 = if h_only {
-                    if hovered || pressed { 6.5 } else { 5.0 }
-                } else if hovered || pressed {
-                    4.5
-                } else {
-                    3.0
-                };
-                let track_y: f32 = (inner_y + inner_h - thumb_h - edge_inset).max(inner_y);
-                let track_x: f32 = inner_x + track_margin;
-                let track_w: f32 = (inner_w - track_margin * 2.0 - corner_inset).max(16.0);
-                let ratio: f32 = (view_w / total_w.max(view_w)).clamp(0.0, 1.0);
-                let min_thumb_w: f32 = 24.0_f32.min(track_w);
-                let thumb_w: f32 = (track_w * ratio).clamp(min_thumb_w, track_w);
-                let scroll_frac: f32 = (scroll_x / max_scroll_x).clamp(0.0, 1.0);
-                let thumb_x: f32 = track_x + (track_w - thumb_w) * scroll_frac;
-                let track_x_snapped: f32 = (track_x * scale).round() * inv_scale;
-                let track_w_snapped: f32 = (track_w * scale).round().max(1.0) * inv_scale;
-                let thumb_x_snapped: f32 = (thumb_x * scale).round() * inv_scale;
-                let thumb_y_snapped: f32 = (track_y * scale).round() * inv_scale;
-                let thumb_w_snapped: f32 = (thumb_w * scale).round().max(1.0) * inv_scale;
-                let thumb_h_snapped: f32 = (thumb_h * scale).round().max(1.0) * inv_scale;
-                if h_only {
+                let mut visible_bottom: f32 = inner_y + inner_h;
+                let mut clip_walk: Option<NodeId> = node.parent_id();
+                while let Some(anc_id) = clip_walk {
+                    if let Some(anc) = tree.get_node(anc_id) {
+                        if matches!(
+                            anc.style_ref().layout_ref().get_overflow(),
+                            Overflow::Hidden | Overflow::Scroll
+                        ) && let Some(anc_rect) = tree.node_screen_bounds(anc_id)
+                        {
+                            let anc_bw: f32 = anc.style_ref().paint_ref().get_border().get_width();
+                            visible_bottom = visible_bottom.min(anc_rect.bottom() - anc_bw);
+                        }
+                        clip_walk = anc.parent_id();
+                    } else {
+                        break;
+                    }
+                }
+                if visible_bottom > inner_y + 12.0 {
+                    let h_only: bool = !has_v_bar;
+                    let track_margin: f32 = if h_only { 4.0 } else { 3.0 };
+                    let edge_inset: f32 = if h_only { 2.0 } else { 1.0 };
+                    let thumb_h: f32 = if h_only {
+                        if hovered || pressed { 6.5 } else { 5.0 }
+                    } else if hovered || pressed {
+                        4.5
+                    } else {
+                        3.0
+                    };
+                    let track_y: f32 = (visible_bottom - thumb_h - edge_inset).max(inner_y);
+                    let track_x: f32 = inner_x + track_margin;
+                    let track_w: f32 = (inner_w - track_margin * 2.0 - corner_inset).max(16.0);
+                    let ratio: f32 = (view_w / total_w.max(view_w)).clamp(0.0, 1.0);
+                    let min_thumb_w: f32 = 24.0_f32.min(track_w);
+                    let thumb_w: f32 = (track_w * ratio).clamp(min_thumb_w, track_w);
+                    let scroll_frac: f32 = (scroll_x / max_scroll_x).clamp(0.0, 1.0);
+                    let thumb_x: f32 = track_x + (track_w - thumb_w) * scroll_frac;
+                    let track_x_snapped: f32 = (track_x * scale).round() * inv_scale;
+                    let track_w_snapped: f32 = (track_w * scale).round().max(1.0) * inv_scale;
+                    let thumb_x_snapped: f32 = (thumb_x * scale).round() * inv_scale;
+                    let thumb_y_snapped: f32 = (track_y * scale).round() * inv_scale;
+                    let thumb_w_snapped: f32 = (thumb_w * scale).round().max(1.0) * inv_scale;
+                    let thumb_h_snapped: f32 = (thumb_h * scale).round().max(1.0) * inv_scale;
+                    if h_only {
+                        display_list.push(DrawCommand::FillRoundedRect {
+                            rect: Rect::new(
+                                track_x_snapped,
+                                thumb_y_snapped,
+                                track_w_snapped,
+                                thumb_h_snapped,
+                            ),
+                            color: Color::rgba(113, 113, 122, 34).multiply_alpha(opacity),
+                            radius: CornerRadius::all(thumb_h * 0.5),
+                            border: Border::default(),
+                        });
+                    }
+                    let thumb_alpha: u8 = if h_only {
+                        if pressed {
+                            216
+                        } else if hovered {
+                            180
+                        } else {
+                            132
+                        }
+                    } else if pressed {
+                        188
+                    } else if hovered {
+                        148
+                    } else {
+                        88
+                    };
                     display_list.push(DrawCommand::FillRoundedRect {
                         rect: Rect::new(
-                            track_x_snapped,
+                            thumb_x_snapped,
                             thumb_y_snapped,
-                            track_w_snapped,
+                            thumb_w_snapped,
                             thumb_h_snapped,
                         ),
-                        color: Color::rgba(113, 113, 122, 34).multiply_alpha(opacity),
+                        color: Color::rgba(113, 113, 122, thumb_alpha).multiply_alpha(opacity),
                         radius: CornerRadius::all(thumb_h * 0.5),
                         border: Border::default(),
                     });
                 }
-                let thumb_alpha: u8 = if h_only {
-                    if pressed {
-                        216
-                    } else if hovered {
-                        180
-                    } else {
-                        132
-                    }
-                } else if pressed {
-                    188
-                } else if hovered {
-                    148
-                } else {
-                    88
-                };
-                display_list.push(DrawCommand::FillRoundedRect {
-                    rect: Rect::new(
-                        thumb_x_snapped,
-                        thumb_y_snapped,
-                        thumb_w_snapped,
-                        thumb_h_snapped,
-                    ),
-                    color: Color::rgba(113, 113, 122, thumb_alpha).multiply_alpha(opacity),
-                    radius: CornerRadius::all(thumb_h * 0.5),
-                    border: Border::default(),
-                });
             }
         }
         if emit_clip {

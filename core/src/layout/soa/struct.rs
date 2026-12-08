@@ -166,6 +166,10 @@ pub struct SceneLayoutSoa {
     /// Last `SceneTree::serial_layout_epoch` synchronized into `layout_boxes` and `gpu_outputs`.
     #[get(type(copy))]
     pub(crate) synced_serial_epoch: u64,
+    /// Last `SceneTree::paint_only_revision` synchronized into this SoA snapshot.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) synced_paint_only_revision: u64,
     /// Synchronization strategy executed during the most recent `sync_from_tree`.
     #[get(type(copy))]
     pub(crate) last_sync_mode: SoaSyncMode,
@@ -191,6 +195,11 @@ pub struct SceneLayoutSoa {
     pub(crate) synced_node_epochs: Vec<u32>,
     /// Arena-indexed text slices referencing `text_bytes`.
     pub(crate) text_slices: Vec<SoaTextSlice>,
+    /// Arena-indexed cached 128-bit UTF-8 text hashes parallel to `text_slices` avoiding per-worker re-hashing.
+    #[get(pub(crate))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) text_hashes: Vec<(u64, u64)>,
     /// Contiguous UTF-8 text byte slab shared read-only across parallel CPU layout workers.
     pub(crate) text_bytes: Vec<u8>,
     /// Arena-indexed intrinsic sizes for `NodeKind::Image` leaves.

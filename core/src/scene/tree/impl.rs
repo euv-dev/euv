@@ -150,6 +150,12 @@ impl Default for SceneTree {
             keyboard_safe_top: 0.0,
             keyboard_avoidance_pending: false,
             keyboard_lifted_overlay: None,
+            subtree_bounds: vec![Rect::default()],
+            subtree_bounds_gen: vec![0],
+            spatial_indices: HashMap::new(),
+            dirty_layout_nodes: Vec::new(),
+            dirty_layout_overflow: true,
+            paint_only_revision: 0,
         }
     }
 }
@@ -1364,6 +1370,21 @@ impl SceneTree {
             if let Some(sigs) = self.get_mut_style_sigs().get_mut(slot_idx) {
                 *sigs = init_sigs;
             }
+            {
+                let Self {
+                    subtree_bounds,
+                    subtree_bounds_gen,
+                    spatial_indices,
+                    ..
+                } = self;
+                if let Some(sb) = subtree_bounds.get_mut(slot_idx) {
+                    *sb = Rect::default();
+                }
+                if let Some(sg) = subtree_bounds_gen.get_mut(slot_idx) {
+                    *sg = 0;
+                }
+                let _: Option<SpatialChildIndex> = spatial_indices.remove(&index);
+            }
             NodeId::new(index, next_gen)
         } else {
             let index: u32 = self.get_nodes().len() as u32;
@@ -1375,6 +1396,15 @@ impl SceneTree {
             self.get_mut_paint_epochs().push(0);
             self.get_mut_node_mutation_epochs().push(1);
             self.get_mut_style_sigs().push(init_sigs);
+            {
+                let Self {
+                    subtree_bounds,
+                    subtree_bounds_gen,
+                    ..
+                } = self;
+                subtree_bounds.push(Rect::default());
+                subtree_bounds_gen.push(0);
+            }
             NodeId::new(index, 1)
         };
         if is_portal {
@@ -1816,103 +1846,29 @@ impl SceneTree {
         ab || opacity_toggled_zero
     }
 
-    /// Surgically updates a node's `Style`, marking only `DIRTY_PAINT` for pure paint changes and skipping no-op writes.
+    /// Applies a pre-diffed `Style` change to `id`, updating registries, compact paint, transforms, and dirty flags without redundant style hashing.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable scene tree.
-    /// - `NodeId` - Target node handle.
+    /// - `NodeId` - Target scene node handle.
+    /// - `&Style` - Previous style snapshot prior to mutation.
     /// - `Style` - Replacement compiled style.
-    pub fn set_style(&mut self, id: NodeId, style: Style) {
-        let has_children: bool = self.has_children(id);
-        let Some(node) = self.get_node(id) else {
-            return;
-        };
-        let is_portal_kind: bool = matches!(node.get_kind(), NodeKind::Portal);
-        let is_scroll_kind: bool = matches!(node.get_kind(), NodeKind::ScrollView);
-        let prev: &Style = node.style_ref();
-        let (dirty_mask, portal_update): (u16, Option<bool>) =
-            Self::diff_style_change(prev, &style, is_portal_kind);
-        if dirty_mask == DIRTY_NONE {
-            return;
-        }
-        let prev_scroll: bool =
-            is_scroll_kind || prev.layout_ref().get_overflow() == Overflow::Scroll;
-        let next_scroll: bool =
-            is_scroll_kind || style.layout_ref().get_overflow() == Overflow::Scroll;
-        let scroll_update: Option<bool> = if prev_scroll != next_scroll {
-            Some(next_scroll)
-        } else {
-            None
-        };
-        let pre_paint: bool = Self::needs_pre_paint_damage(prev.paint_ref(), style.paint_ref());
-        let subtree_hidden: bool = pre_paint
-            && (prev.paint_ref().get_opacity() > 0.0) != (style.paint_ref().get_opacity() > 0.0)
-            && has_children;
-        let prev_z: i32 = prev.layout_ref().get_z_index();
-        let parent_idx: u32 = self.get_topology()[id.as_usize()].get_parent();
-        if subtree_hidden {
-            self.record_subtree_logical_damage(id);
-        } else if pre_paint {
-            self.record_node_logical_damage(id);
-        }
-        let hiding_now: bool = style.layout_ref().get_display() == Display::None
-            || style.paint_ref().get_opacity() <= 0.001
-            || style.paint_ref().get_pointer_events() == PointerEvents::None;
-        let next_z: i32 = style.layout_ref().get_z_index();
-        let next_paint: PaintStyle = *style.paint_ref();
-        if let Some(node) = self.get_node_mut(id) {
-            node.set_style(style);
-        }
-        let blur: f32 = self.backdrop_blur_radius(id);
-        self.sync_node_compact_paint(id.as_usize(), &next_paint, blur);
-        if prev_z != next_z && parent_idx != NODE_INDEX_NONE {
-            self.sync_parent_nonzero_z(parent_idx as usize, prev_z, next_z);
-        }
-        if hiding_now {
-            self.clear_subtree_hover(id);
-        }
-        if let Some(is_portal) = portal_update {
-            self.sync_portal_registration(id, is_portal);
-        }
-        if let Some(is_scroll) = scroll_update {
-            self.sync_scroll_registration(id, is_scroll);
-        }
-        self.mark_dirty(id, dirty_mask);
-    }
-
-    /// Mutates a node's `Style` in place and marks the minimal dirty mask (`DIRTY_PAINT` vs layout) only if changed.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable scene tree.
-    /// - `NodeId` - Target node handle.
-    /// - `CallbackFn` - In-place style mutator closure receiving `&mut Style`.
+    /// - `(bool, bool, bool, u32)` - Tuple `(is_portal_kind, is_scroll_kind, has_children, parent_idx)`.
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when the node existed and its style changed.
-    pub fn mutate_style<CallbackFn>(&mut self, id: NodeId, mutator: CallbackFn) -> bool
-    where
-        CallbackFn: FnOnce(&mut Style),
-    {
-        let has_children: bool = self.has_children(id);
-        let prev_opt: Option<(Style, bool, bool, u32)> =
-            self.get_node(id).map(|node: &SceneNode| {
-                (
-                    *node.style_ref(),
-                    matches!(node.get_kind(), NodeKind::Portal),
-                    matches!(node.get_kind(), NodeKind::ScrollView),
-                    self.get_topology()[id.as_usize()].get_parent(),
-                )
-            });
-        let Some((prev, is_portal_kind, is_scroll_kind, parent_idx)) = prev_opt else {
-            return false;
-        };
-        let mut next: Style = prev;
-        mutator(&mut next);
+    /// - `bool` - `true` when `next` differed from `prev` and dirty flags were applied.
+    fn commit_style_change(
+        &mut self,
+        id: NodeId,
+        prev: &Style,
+        next: Style,
+        node_flags: (bool, bool, bool, u32),
+    ) -> bool {
+        let (is_portal_kind, is_scroll_kind, has_children, parent_idx): (bool, bool, bool, u32) =
+            node_flags;
         let (dirty_mask, portal_update): (u16, Option<bool>) =
-            Self::diff_style_change(&prev, &next, is_portal_kind);
+            Self::diff_style_change(prev, &next, is_portal_kind);
         if dirty_mask == DIRTY_NONE {
             return false;
         }
@@ -1940,12 +1896,28 @@ impl SceneTree {
             || next.paint_ref().get_pointer_events() == PointerEvents::None;
         let prev_z: i32 = prev.layout_ref().get_z_index();
         let next_z: i32 = next.layout_ref().get_z_index();
+        let transform_changed: bool =
+            prev.paint_ref().get_transform() != next.paint_ref().get_transform();
         let next_paint: PaintStyle = *next.paint_ref();
+        let layout_or_text_changed: bool = (dirty_mask & (DIRTY_LAYOUT | DIRTY_TEXT)) != 0;
+        let next_sigs: Option<(u64, u64)> = if layout_or_text_changed {
+            Some(compute_style_sigs(&next))
+        } else {
+            None
+        };
         if let Some(node) = self.get_node_mut(id) {
             node.set_style(next);
         }
+        if let Some(sigs) = next_sigs
+            && let Some(slot_sigs) = self.get_mut_style_sigs().get_mut(id.as_usize())
+        {
+            *slot_sigs = sigs;
+        }
         let blur: f32 = self.backdrop_blur_radius(id);
         self.sync_node_compact_paint(id.as_usize(), &next_paint, blur);
+        if transform_changed {
+            self.invalidate_subtree_bounds_upward(id);
+        }
         if prev_z != next_z && parent_idx != NODE_INDEX_NONE {
             self.sync_parent_nonzero_z(parent_idx as usize, prev_z, next_z);
         }
@@ -1958,8 +1930,73 @@ impl SceneTree {
         if let Some(is_scroll) = scroll_update {
             self.sync_scroll_registration(id, is_scroll);
         }
-        self.mark_dirty(id, dirty_mask);
+        self.mark_dirty_inner(id, dirty_mask, false, false);
         true
+    }
+
+    /// Replaces the compiled `Style` of `id`, marking layout or paint dirty only when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Target scene node handle.
+    /// - `Style` - Replacement compiled style.
+    pub fn set_style(&mut self, id: NodeId, style: Style) {
+        let has_children: bool = self.has_children(id);
+        let prev_opt: Option<(Style, bool, bool, u32)> =
+            self.get_node(id).map(|node: &SceneNode| {
+                (
+                    *node.style_ref(),
+                    matches!(node.get_kind(), NodeKind::Portal),
+                    matches!(node.get_kind(), NodeKind::ScrollView),
+                    self.get_topology()[id.as_usize()].get_parent(),
+                )
+            });
+        let Some((prev, is_portal_kind, is_scroll_kind, parent_idx)) = prev_opt else {
+            return;
+        };
+        let _: bool = self.commit_style_change(
+            id,
+            &prev,
+            style,
+            (is_portal_kind, is_scroll_kind, has_children, parent_idx),
+        );
+    }
+
+    /// Mutates a node's `Style` in place and marks the minimal dirty mask (`DIRTY_PAINT` vs layout) only if changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - In-place style mutator closure receiving `&mut Style`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the node existed and its style changed.
+    pub fn mutate_style<CallbackFn>(&mut self, id: NodeId, mutator: CallbackFn) -> bool
+    where
+        CallbackFn: FnOnce(&mut Style),
+    {
+        let has_children: bool = self.has_children(id);
+        let prev_opt: Option<(Style, bool, bool, u32)> =
+            self.get_node(id).map(|node: &SceneNode| {
+                (
+                    *node.style_ref(),
+                    matches!(node.get_kind(), NodeKind::Portal),
+                    matches!(node.get_kind(), NodeKind::ScrollView),
+                    self.get_topology()[id.as_usize()].get_parent(),
+                )
+            });
+        let Some((prev, is_portal_kind, is_scroll_kind, parent_idx)) = prev_opt else {
+            return false;
+        };
+        let mut next: Style = prev;
+        mutator(&mut next);
+        self.commit_style_change(
+            id,
+            &prev,
+            next,
+            (is_portal_kind, is_scroll_kind, has_children, parent_idx),
+        )
     }
 
     /// Returns `true` when `layout` declares definite non-`Auto` width and height without scroll overflow, so text mutations only dirty paint.
@@ -2020,7 +2057,7 @@ impl SceneTree {
             } else {
                 DIRTY_TEXT_CHANGE_MASK
             };
-            self.mark_dirty(id, mask);
+            self.mark_dirty_inner(id, mask, false, false);
         }
     }
 
@@ -2028,7 +2065,6 @@ impl SceneTree {
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Target scene node handle.
     /// - `ImageBuffer` - Decoded RGBA8 image buffer.
     pub fn set_image(&mut self, id: NodeId, buffer: ImageBuffer) {
@@ -2049,7 +2085,7 @@ impl SceneTree {
         };
         if changed {
             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-            self.mark_dirty(id, dirty_l | DIRTY_PAINT);
+            self.mark_dirty_inner(id, dirty_l | DIRTY_PAINT, false, false);
             notify_frame_needed();
         }
     }
@@ -2058,7 +2094,6 @@ impl SceneTree {
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Target text node handle.
     /// - `&str` - Replacement text slice.
     pub fn set_text_str(&mut self, id: NodeId, text: &str) {
@@ -2087,7 +2122,7 @@ impl SceneTree {
             } else {
                 DIRTY_TEXT_CHANGE_MASK
             };
-            self.mark_dirty(id, mask);
+            self.mark_dirty_inner(id, mask, false, false);
         }
     }
 
@@ -2095,7 +2130,6 @@ impl SceneTree {
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Target text node handle.
     /// - `CallbackFn` - Closure writing the updated text into the existing `&mut String` buffer.
     pub fn mutate_text<CallbackFn>(&mut self, id: NodeId, mutate: CallbackFn)
@@ -2122,7 +2156,7 @@ impl SceneTree {
             } else {
                 DIRTY_TEXT_CHANGE_MASK
             };
-            self.mark_dirty(id, mask);
+            self.mark_dirty_inner(id, mask, false, false);
         }
     }
 
@@ -2130,7 +2164,6 @@ impl SceneTree {
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Target scroll container handle.
     /// - `Point` - New scroll offset clamped to content bounds.
     pub fn set_scroll_offset(&mut self, id: NodeId, offset: Point) {
@@ -2167,7 +2200,7 @@ impl SceneTree {
             None => false,
         };
         if changed {
-            self.mark_dirty(id, DIRTY_SCROLL | DIRTY_COMPOSITE);
+            self.mark_dirty_inner(id, DIRTY_SCROLL | DIRTY_COMPOSITE, false, false);
         }
     }
 
@@ -3579,18 +3612,36 @@ impl SceneTree {
         }
     }
 
-    /// Marks `id` dirty with `mask` and propagates subtree dirty bits to ancestors in O(depth).
+    /// Marks `id` with `mask` and propagates subtree dirty bits to ancestors in O(depth), early-breaking on already-dirty dense metadata.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Mutated node handle.
     /// - `u16` - Dirty flag bits to set.
-    pub fn mark_dirty(&mut self, id: NodeId, mut mask: u16) {
+    pub fn mark_dirty(&mut self, id: NodeId, mask: u16) {
+        self.mark_dirty_inner(id, mask, true, true);
+    }
+
+    /// Internal dirty-flag propagator with opt-in style signature diffing and registry synchronization.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Mutated node handle.
+    /// - `u16` - Dirty flag bits to set.
+    /// - `bool` - When `true`, recomputes `compute_style_sigs` to detect direct `get_node_mut` style edits.
+    /// - `bool` - When `true`, synchronizes portal/scroll/nonzero-z registries if `DIRTY_LAYOUT` is set.
+    fn mark_dirty_inner(
+        &mut self,
+        id: NodeId,
+        mut mask: u16,
+        check_style_sigs: bool,
+        check_registries: bool,
+    ) {
         let node_idx: usize = id.as_usize();
-        if let Some(cur_sigs) = self
-            .get_node(id)
-            .map(|node: &SceneNode| compute_style_sigs(node.style_ref()))
+        if check_style_sigs
+            && let Some(cur_sigs) = self
+                .get_node(id)
+                .map(|node: &SceneNode| compute_style_sigs(node.style_ref()))
             && let Some(slot_sigs) = self.get_mut_style_sigs().get_mut(node_idx)
         {
             let prev_sigs: (u64, u64) = *slot_sigs;
@@ -3605,7 +3656,7 @@ impl SceneTree {
                 }
             }
         }
-        let check_layout_registries: bool = (mask & DIRTY_LAYOUT) != 0;
+        let check_layout_registries: bool = check_registries && (mask & DIRTY_LAYOUT) != 0;
         let (mut parent_opt, portal_state, scroll_state, nonzero_z_state): (
             Option<NodeId>,
             Option<bool>,
@@ -3672,6 +3723,10 @@ impl SceneTree {
         if (mask & DIRTY_FULL_DAMAGE_MASK) != 0 {
             self.set_layout_damage_pending(true);
             self.set_layout_invalidations(self.get_layout_invalidations().saturating_add(1));
+            self.enqueue_dirty_layout_node(id, prev_meta_flags);
+        } else if mask != DIRTY_NONE {
+            let next_paint_only: u64 = self.get_paint_only_revision().wrapping_add(1);
+            let _: &mut Self = self.set_paint_only_revision(next_paint_only);
         }
         let visual_mask: u16 = DIRTY_PAINT + DIRTY_SCROLL + DIRTY_COMPOSITE;
         if !self.get_full_damage_pending()
@@ -3703,15 +3758,24 @@ impl SceneTree {
         if ancestor_mask != DIRTY_NONE {
             let root_has_mask: bool = {
                 let root_id: NodeId = self.get_root();
-                self.get_node(root_id)
-                    .map(|root_node: &SceneNode| {
-                        (root_node.get_dirty().get_bits() & ancestor_mask) == ancestor_mask
+                self.get_meta()
+                    .get(root_id.as_usize())
+                    .map(|root_meta: &NodeMeta| {
+                        root_meta.get_generation() == root_id.get_generation()
+                            && (root_meta.get_dirty() & ancestor_mask) == ancestor_mask
                     })
                     .unwrap_or(true)
             };
             let can_early_break: bool = root_has_mask && !self.get_has_stale_hidden_dirty();
             while let Some(ancestor_id) = parent_opt {
                 let ancestor_idx: usize = ancestor_id.as_usize();
+                if can_early_break
+                    && let Some(meta) = self.get_meta().get(ancestor_idx)
+                    && meta.get_generation() == ancestor_id.get_generation()
+                    && (meta.get_dirty() & ancestor_mask) == ancestor_mask
+                {
+                    break;
+                }
                 if let Some(ancestor) = self.get_node_mut(ancestor_id) {
                     let already: bool =
                         (ancestor.get_dirty().get_bits() & ancestor_mask) == ancestor_mask;
@@ -4129,9 +4193,409 @@ impl SceneTree {
             if sel_hits_current {
                 self.set_text_selection(None);
             }
+            {
+                let Self {
+                    subtree_bounds,
+                    subtree_bounds_gen,
+                    spatial_indices,
+                    ..
+                } = self;
+                if let Some(sb) = subtree_bounds.get_mut(cur_idx) {
+                    *sb = Rect::default();
+                }
+                if let Some(sg) = subtree_bounds_gen.get_mut(cur_idx) {
+                    *sg = 0;
+                }
+                let _: Option<SpatialChildIndex> = spatial_indices.remove(&current.get_index());
+            }
             self.get_mut_free_list().push(current.get_index());
         }
+        if root_parent != NODE_INDEX_NONE {
+            let Self {
+                spatial_indices, ..
+            } = self;
+            let _: Option<SpatialChildIndex> = spatial_indices.remove(&root_parent);
+        }
+        self.set_dirty_layout_overflow(true);
         (scopes, observers)
+    }
+
+    /// Stores the computed conservative `subtree_bounds` for arena slot `idx` and generation `node_gen`.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Node arena index.
+    /// - `u32` - Live `NodeId::generation` matching `idx`.
+    /// - `Rect` - Conservative subtree bounding box in unscrolled layout space.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    pub(crate) fn store_subtree_bounds(&mut self, idx: usize, node_gen: u32, bounds: Rect) {
+        let Self {
+            subtree_bounds,
+            subtree_bounds_gen,
+            ..
+        } = self;
+        if idx >= subtree_bounds.len() {
+            let next_len: usize = idx + 1;
+            subtree_bounds.resize(next_len, Rect::default());
+            subtree_bounds_gen.resize(next_len, 0);
+        }
+        subtree_bounds[idx] = bounds;
+        subtree_bounds_gen[idx] = node_gen;
+    }
+
+    /// Reads the cached `SceneTree`-owned `subtree_bounds` for `id`, valid across paint and scroll mutations.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Target scene node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Cached conservative subtree bounds in unscrolled layout space when valid.
+    #[must_use]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    pub(crate) fn subtree_bounds_for(&self, id: NodeId) -> Option<Rect> {
+        let idx: usize = id.as_usize();
+        let Self {
+            subtree_bounds,
+            subtree_bounds_gen,
+            ..
+        } = self;
+        if idx < subtree_bounds_gen.len()
+            && subtree_bounds_gen[idx] != 0
+            && subtree_bounds_gen[idx] == id.get_generation()
+        {
+            Some(subtree_bounds[idx])
+        } else {
+            None
+        }
+    }
+
+    /// Translates `SceneTree`-owned `subtree_bounds` for `id` by `(dx, dy)` in O(1).
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Target scene node handle.
+    /// - `f32` - Horizontal shift in logical pixels.
+    /// - `f32` - Vertical shift in logical pixels.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    pub(crate) fn translate_subtree_bounds(&mut self, id: NodeId, dx: f32, dy: f32) {
+        let idx: usize = id.as_usize();
+        let Self {
+            subtree_bounds,
+            subtree_bounds_gen,
+            ..
+        } = self;
+        if idx < subtree_bounds_gen.len()
+            && subtree_bounds_gen[idx] != 0
+            && subtree_bounds_gen[idx] == id.get_generation()
+        {
+            let next_x: f32 = subtree_bounds[idx].get_x() + dx;
+            let next_y: f32 = subtree_bounds[idx].get_y() + dy;
+            subtree_bounds[idx].set_x(next_x);
+            subtree_bounds[idx].set_y(next_y);
+        }
+    }
+
+    /// Invalidates cached `subtree_bounds` and enclosing `SpatialChildIndex` entries from `id` upward after a transform change.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Mutated node handle.
+    pub(crate) fn invalidate_subtree_bounds_upward(&mut self, id: NodeId) {
+        let mut cursor: Option<NodeId> = Some(id);
+        let mut first: bool = true;
+        while let Some(cur) = cursor {
+            let idx: usize = cur.as_usize();
+            let next_parent: Option<NodeId> = self.get_node(cur).and_then(SceneNode::parent_id);
+            let Self {
+                subtree_bounds_gen,
+                spatial_indices,
+                ..
+            } = self;
+            if let Some(slot) = subtree_bounds_gen.get_mut(idx) {
+                *slot = 0;
+            }
+            if !first {
+                let _: Option<SpatialChildIndex> = spatial_indices.remove(&cur.get_index());
+            }
+            first = false;
+            cursor = next_parent;
+        }
+    }
+
+    /// Removes any cached `SpatialChildIndex` for `container_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Container node handle.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    pub(crate) fn remove_spatial_child_index(&mut self, container_id: NodeId) {
+        let Self {
+            spatial_indices, ..
+        } = self;
+        let _: Option<SpatialChildIndex> = spatial_indices.remove(&container_id.get_index());
+    }
+
+    /// Builds or updates in-place an O(log N) monotonic `SpatialChildIndex` for large containers (`child_count >= SPATIAL_INDEX_MIN_CHILDREN`).
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Laid-out container node handle.
+    /// - `bool` - `true` when any direct child has non-zero `z_index`.
+    pub(crate) fn rebuild_spatial_child_index(
+        &mut self,
+        container_id: NodeId,
+        has_nonzero_z: bool,
+    ) {
+        let child_count: usize = self.child_count(container_id);
+        if has_nonzero_z || child_count < SPATIAL_INDEX_MIN_CHILDREN {
+            self.remove_spatial_child_index(container_id);
+            return;
+        }
+        let Some((parent_bounds, preferred_axis)) =
+            self.get_node(container_id).map(|node: &SceneNode| {
+                let layout: &LayoutStyle = node.style_ref().layout_ref();
+                let axis: u8 = if layout.get_display() == Display::Flex
+                    && matches!(layout.get_flex_direction(), FlexDirection::Row)
+                    && layout.get_flex_wrap() != FlexWrap::Wrap
+                {
+                    SPATIAL_AXIS_X
+                } else {
+                    SPATIAL_AXIS_Y
+                };
+                (node.get_layout_box().get_bounds(), axis)
+            })
+        else {
+            self.remove_spatial_child_index(container_id);
+            return;
+        };
+        let topo_rev: u64 = self.get_topology_revision();
+        let container_key: u32 = container_id.get_index();
+        let container_gen: u32 = container_id.get_generation();
+        let mut index_buf: SpatialChildIndex = {
+            let Self {
+                spatial_indices, ..
+            } = self;
+            spatial_indices.remove(&container_key).unwrap_or_default()
+        };
+        index_buf.child_ids.clear();
+        index_buf.starts.clear();
+        index_buf.prefix_max_ends.clear();
+        let mut built_axis: Option<u8> = None;
+        let candidate_axes: [u8; 2] = if preferred_axis == SPATIAL_AXIS_X {
+            [SPATIAL_AXIS_X, SPATIAL_AXIS_Y]
+        } else {
+            [SPATIAL_AXIS_Y, SPATIAL_AXIS_X]
+        };
+        let mut max_paint_halo: f32 = 0.0;
+        let mut disqualified: bool = false;
+        for &axis in candidate_axes.iter() {
+            index_buf.child_ids.clear();
+            index_buf.starts.clear();
+            index_buf.prefix_max_ends.clear();
+            let base_origin: f32 = if axis == SPATIAL_AXIS_Y {
+                parent_bounds.get_y()
+            } else {
+                parent_bounds.get_x()
+            };
+            let mut prev_start: f32 = f32::NEG_INFINITY;
+            let mut running_max_end: f32 = f32::NEG_INFINITY;
+            let mut monotonic: bool = true;
+            max_paint_halo = 0.0;
+            for cid in self.children_iter(container_id) {
+                let Some(cnode) = self.get_node(cid) else {
+                    continue;
+                };
+                let c_layout: &LayoutStyle = cnode.style_ref().layout_ref();
+                if c_layout.get_display() == Display::None {
+                    continue;
+                }
+                if c_layout.get_z_index() != 0
+                    || matches!(cnode.get_kind(), NodeKind::Portal)
+                    || c_layout.get_position() == Position::Fixed
+                {
+                    disqualified = true;
+                    monotonic = false;
+                    break;
+                }
+                let child_sb: Rect = self.subtree_bounds_for(cid).unwrap_or_else(|| {
+                    shifted_node_bounds(
+                        cnode.get_layout_box().get_bounds(),
+                        Point::default(),
+                        cnode.style_ref().paint_ref().get_transform(),
+                    )
+                });
+                let (rel_start, rel_end): (f32, f32) = if axis == SPATIAL_AXIS_Y {
+                    (
+                        child_sb.get_y() - base_origin,
+                        child_sb.bottom() - base_origin,
+                    )
+                } else {
+                    (
+                        child_sb.get_x() - base_origin,
+                        child_sb.right() - base_origin,
+                    )
+                };
+                if rel_start < prev_start {
+                    monotonic = false;
+                    break;
+                }
+                prev_start = rel_start;
+                if rel_end > running_max_end {
+                    running_max_end = rel_end;
+                }
+                let paint_ref: &PaintStyle = cnode.style_ref().paint_ref();
+                let shadow_halo: f32 = paint_ref.box_shadow().map_or(0.0, |shadow: Shadow| {
+                    shadow.get_blur_radius()
+                        + shadow.get_spread_radius().max(0.0)
+                        + shadow.get_offset_x().abs().max(shadow.get_offset_y().abs())
+                });
+                let focus_halo: f32 = paint_ref
+                    .focus_ring_border()
+                    .map_or(0.0, |ring: Border| ring.get_width() + 2.0);
+                let child_halo: f32 = shadow_halo.max(focus_halo);
+                if child_halo > max_paint_halo {
+                    max_paint_halo = child_halo;
+                }
+                index_buf.child_ids.push(cid);
+                index_buf.starts.push(rel_start);
+                index_buf.prefix_max_ends.push(running_max_end);
+            }
+            if disqualified {
+                break;
+            }
+            if monotonic && index_buf.child_ids.len() >= SPATIAL_INDEX_MIN_CHILDREN {
+                built_axis = Some(axis);
+                break;
+            }
+        }
+        if let Some(axis) = built_axis {
+            index_buf.node_gen = container_gen;
+            index_buf.topology_revision = topo_rev;
+            index_buf.axis = axis;
+            index_buf.max_paint_halo = max_paint_halo;
+            let Self {
+                spatial_indices, ..
+            } = self;
+            let _: Option<SpatialChildIndex> = spatial_indices.insert(container_key, index_buf);
+        }
+    }
+
+    /// Returns the valid `SpatialChildIndex` for `container_id` when live and synchronized with `topology_revision`.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Container node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&SpatialChildIndex>` - Valid monotonic spatial index for O(log N) queries, if built.
+    #[must_use]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    pub(crate) fn spatial_child_index(&self, container_id: NodeId) -> Option<&SpatialChildIndex> {
+        let Self {
+            spatial_indices,
+            topology_revision,
+            ..
+        } = self;
+        let idx: &SpatialChildIndex = spatial_indices.get(&container_id.get_index())?;
+        if idx.node_gen == container_id.get_generation()
+            && idx.topology_revision == *topology_revision
+            && !idx.child_ids.is_empty()
+        {
+            Some(idx)
+        } else {
+            None
+        }
+    }
+
+    /// Returns a zero-allocation `&[NodeId]` slice of direct children intersecting `content_visible_rect` (in unscrolled layout space) in O(log N) for spatially indexed containers.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Container node handle.
+    /// - `Rect` - Visible viewport/clip rectangle in unscrolled layout coordinates (i.e. screen clip shifted by `+child_scroll`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&[NodeId]>` - Contiguous paint-ordered superset of visible direct children, or `None` when the container is not spatially indexed.
+    #[must_use]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    pub(crate) fn spatial_visible_children(
+        &self,
+        container_id: NodeId,
+        content_visible_rect: Rect,
+    ) -> Option<&[NodeId]> {
+        let index: &SpatialChildIndex = self.spatial_child_index(container_id)?;
+        let container_node: &SceneNode = self.get_node(container_id)?;
+        let transform: Transform2D = container_node.style_ref().paint_ref().get_transform();
+        if transform.get_scale_x() != 1.0 || transform.get_scale_y() != 1.0 {
+            return None;
+        }
+        let parent_bounds: Rect = container_node.get_layout_box().get_bounds();
+        let halo: f32 = index.max_paint_halo;
+        let (rel_min, rel_max): (f32, f32) = if index.axis == SPATIAL_AXIS_Y {
+            (
+                content_visible_rect.get_y() - parent_bounds.get_y() - halo,
+                content_visible_rect.bottom() - parent_bounds.get_y() + halo,
+            )
+        } else {
+            (
+                content_visible_rect.get_x() - parent_bounds.get_x() - halo,
+                content_visible_rect.right() - parent_bounds.get_x() + halo,
+            )
+        };
+        let end: usize = index
+            .starts
+            .partition_point(|&start_coord: &f32| start_coord <= rel_max);
+        let start: usize =
+            index.prefix_max_ends[..end].partition_point(|&max_end: &f32| max_end < rel_min);
+        Some(&index.child_ids[start..end])
+    }
+
+    /// Enqueues `id` into `dirty_layout_nodes` (deduped via `NODE_FLAG_IN_DIRTY_LAYOUT_QUEUE`) or trips `dirty_layout_overflow`.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Dirty layout node handle.
+    /// - `u16` - Previous `NodeMeta::flags` snapshot for `id`.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    fn enqueue_dirty_layout_node(&mut self, id: NodeId, prev_meta_flags: u16) {
+        if self.get_dirty_layout_overflow()
+            || (prev_meta_flags & NODE_FLAG_IN_DIRTY_LAYOUT_QUEUE) != 0
+        {
+            return;
+        }
+        if self.get_dirty_layout_nodes().len() >= DIRTY_LAYOUT_QUEUE_MAX {
+            self.set_dirty_layout_overflow(true);
+            self.clear_dirty_layout_queue_entries();
+            return;
+        }
+        self.get_mut_dirty_layout_nodes().push(id);
+        if let Some(meta) = self.get_mut_meta().get_mut(id.as_usize()) {
+            let next_flags: u16 = meta.get_flags() | NODE_FLAG_IN_DIRTY_LAYOUT_QUEUE;
+            let _: &mut NodeMeta = meta.set_flags(next_flags);
+        }
+    }
+
+    /// Clears `NODE_FLAG_IN_DIRTY_LAYOUT_QUEUE` bits and empties `dirty_layout_nodes` without altering `dirty_layout_overflow`.
+    fn clear_dirty_layout_queue_entries(&mut self) {
+        let len: usize = self.get_dirty_layout_nodes().len();
+        for idx in 0..len {
+            let nid: NodeId = self.get_dirty_layout_nodes()[idx];
+            if let Some(meta) = self.get_mut_meta().get_mut(nid.as_usize()) {
+                let next_flags: u16 = meta.get_flags() & !NODE_FLAG_IN_DIRTY_LAYOUT_QUEUE;
+                let _: &mut NodeMeta = meta.set_flags(next_flags);
+            }
+        }
+        self.get_mut_dirty_layout_nodes().clear();
+    }
+
+    /// Resets `dirty_layout_nodes` and `dirty_layout_overflow` after a completed layout pass.
+    pub(crate) fn clear_dirty_layout_queue(&mut self) {
+        self.clear_dirty_layout_queue_entries();
+        self.set_dirty_layout_overflow(false);
     }
 
     /// Recursively removes and disposes `id`, recycling all arena slots, running lifecycle hooks, and disposing scopes.
@@ -4164,6 +4628,9 @@ impl SceneTree {
         if let Some(old_id) = prev {
             if let Some(old_node) = self.get_node_mut(old_id) {
                 old_node.get_mut_interaction().set_focused(false);
+                if let NodeKind::Input(input_state) = old_node.get_mut_kind() {
+                    let _: &mut InputNodeState = input_state.set_preedit(String::new());
+                }
                 if let Some(handler) = old_node.get_handlers().handler_for(&UiEventKind::Blur) {
                     callbacks.push((handler, UiEvent::new(old_id, UiEventKind::Blur)));
                 }

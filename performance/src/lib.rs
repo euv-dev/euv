@@ -5,6 +5,7 @@
 //! for the cross-platform euv runtime.
 
 mod allocator;
+mod hotspot_stress;
 mod observability;
 mod parallel_ab;
 mod stress;
@@ -15,7 +16,9 @@ mod ttff;
 #[path = "../tests/mod.rs"]
 mod tests;
 
-pub use {allocator::*, observability::*, parallel_ab::*, stress::*, suite::*, ttff::*};
+pub use {
+    allocator::*, hotspot_stress::*, observability::*, parallel_ab::*, stress::*, suite::*, ttff::*,
+};
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},

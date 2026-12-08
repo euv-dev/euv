@@ -1610,64 +1610,72 @@ pub(crate) fn web_draw_gl2_direct_batches(
     drawn
 }
 
-/// Uploads full or dirty sub-rectangle updates of an R8 glyph coverage atlas onto `TEXTURE0` using cached `bindTexture` with zero per-frame `Reflect::get`.
+/// Uploads dirty sub-rectangles (or full texture on dimension change) for an R8 glyph or RGBA8 image atlas onto a WebGL2 texture unit.
 ///
 /// # Arguments
 ///
 /// - `&WebGl2RenderingContext` - Active WebGL2 context.
-/// - `&mut WebGl2InstancedPipeline` - Persistent instanced pipeline owning `glyph_r8_tex`.
-/// - `&DirectGpuAtlasUpload` - R8 glyph atlas pixels.
+/// - `Option<&Function>` - Cached `gl.bindTexture` JS function handle.
+/// - `Option<&JsValue>` - Target resident WebGL2 texture JS handle.
+/// - `(u32, i32, u32, i32, usize)` - `(texture_unit, internal_format, format, unpack_alignment, bytes_per_pixel)` descriptor.
+/// - `(&mut u32, &mut u32)` - Tracked resident `(width, height)` updated on full reallocation.
+/// - `&DirectGpuAtlasUpload` - Backing atlas payload.
 /// - `&[PixelDirtyRect]` - Dirty sub-rectangles pending incremental upload.
-fn web_sync_gl2_glyph_r8_atlas(
+fn web_sync_gl2_atlas_texture(
     gl: &WebGl2RenderingContext,
-    pipe: &mut WebGl2InstancedPipeline,
+    bind_texture_fn: Option<&Function>,
+    tex_opt: Option<&JsValue>,
+    fmt_desc: (u32, i32, u32, i32, usize),
+    cached_dims: (&mut u32, &mut u32),
     atlas: &DirectGpuAtlasUpload,
     dirty_rects: &[PixelDirtyRect],
 ) {
+    let (tex_unit, internal_fmt, pixel_fmt, align, bpp): (u32, i32, u32, i32, usize) = fmt_desc;
+    let (cached_w, cached_h): (&mut u32, &mut u32) = cached_dims;
     let atlas_w: u32 = atlas.get_width();
     let atlas_h: u32 = atlas.get_height();
     let pixels: &[u8] = atlas.get_pixels().as_slice();
-    if atlas_w == 0
-        || atlas_h == 0
-        || pixels.len() < (atlas_w as usize).saturating_mul(atlas_h as usize)
-    {
+    let required: usize = (atlas_w as usize)
+        .saturating_mul(atlas_h as usize)
+        .saturating_mul(bpp);
+    if atlas_w == 0 || atlas_h == 0 || pixels.len() < required {
         return;
     }
-    let Some(tex) = pipe.glyph_r8_tex.as_ref() else {
+    let Some(tex) = tex_opt else {
         return;
     };
     let target_val: JsValue = JsValue::from_f64(WebGl2RenderingContext::TEXTURE_2D as f64);
-    gl.active_texture(WebGl2RenderingContext::TEXTURE0);
-    if let Some(bind_fn) = pipe.bind_texture_fn.as_ref() {
+    gl.active_texture(tex_unit);
+    if let Some(bind_fn) = bind_texture_fn {
         drop(bind_fn.call2(gl.as_ref(), &target_val, tex));
     }
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_ALIGNMENT, 1);
+    gl.pixel_storei(WebGl2RenderingContext::UNPACK_ALIGNMENT, align);
     gl.pixel_storei(WebGl2RenderingContext::UNPACK_FLIP_Y_WEBGL, 0);
-    let dims_changed: bool = pipe.glyph_r8_w != atlas_w || pipe.glyph_r8_h != atlas_h;
+    let dims_changed: bool = *cached_w != atlas_w || *cached_h != atlas_h;
     if dims_changed || dirty_rects.is_empty() {
         gl.pixel_storei(WebGl2RenderingContext::UNPACK_ROW_LENGTH, 0);
         gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_PIXELS, 0);
         gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_ROWS, 0);
-        // SAFETY: `pixels` stays valid in WASM linear memory for the synchronous `texImage2D` call.
+        // SAFETY: `pixels` stays valid in WASM linear memory for synchronous `texImage2D` upload.
         let view: Uint8Array = unsafe { Uint8Array::view(pixels) };
         let _: Result<(), JsValue> = gl
             .tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_array_buffer_view(
                 WebGl2RenderingContext::TEXTURE_2D,
                 0,
-                WebGl2RenderingContext::R8 as i32,
+                internal_fmt,
                 atlas_w as i32,
                 atlas_h as i32,
                 0,
-                WebGl2RenderingContext::RED,
+                pixel_fmt,
                 WebGl2RenderingContext::UNSIGNED_BYTE,
                 Some(view.as_ref()),
             );
-        pipe.glyph_r8_w = atlas_w;
-        pipe.glyph_r8_h = atlas_h;
+        *cached_w = atlas_w;
+        *cached_h = atlas_h;
         return;
     }
     gl.pixel_storei(WebGl2RenderingContext::UNPACK_ROW_LENGTH, atlas_w as i32);
-    // SAFETY: `pixels` stays valid in WASM linear memory for synchronous `texSubImage2D` calls.
+    // SAFETY: `pixels` stays valid in WASM linear memory for synchronous `texSubImage2D` upload.
     let view: Uint8Array = unsafe { Uint8Array::view(pixels) };
     for dirty in dirty_rects.iter() {
         let rx: u32 = dirty.get_x().min(atlas_w);
@@ -1687,7 +1695,7 @@ fn web_sync_gl2_glyph_r8_atlas(
                 ry as i32,
                 rw as i32,
                 rh as i32,
-                WebGl2RenderingContext::RED,
+                pixel_fmt,
                 WebGl2RenderingContext::UNSIGNED_BYTE,
                 Some(view.as_ref()),
             );
@@ -1962,8 +1970,8 @@ fn web_ensure_gl2_ocean_resources(
     }
     let Some(ocean_program) = web_compile_gl2_program(
         gl_ctx,
-        WEB_GL2_SCENE_FULLSCREEN_VERT,
-        WEB_GL2_SCENE_OCEAN_FRAG,
+        GLSL_ES3_SCENE_FULLSCREEN_VERT,
+        GLSL_ES3_SCENE_OCEAN_FRAG,
     ) else {
         scene_pipe.ocean_init_failed = true;
         return false;
@@ -1981,7 +1989,7 @@ fn web_ensure_gl2_ocean_resources(
     let ocean_sun_loc: Option<WebGlUniformLocation> =
         gl_ctx.get_uniform_location(&ocean_program, WEB_GL2_SCENE_UNIFORM_OCEAN_SUN);
     let Some(boat_program) =
-        web_compile_gl2_program(gl_ctx, WEB_GL2_SCENE_BOAT_VERT, WEB_GL2_SCENE_BOAT_FRAG)
+        web_compile_gl2_program(gl_ctx, GLSL_ES3_SCENE_BOAT_VERT, GLSL_ES3_SCENE_BOAT_FRAG)
     else {
         scene_pipe.ocean_init_failed = true;
         return false;
@@ -2034,8 +2042,8 @@ fn web_ensure_gl2_world3d_resources(
     }
     let Some(sky3d_program) = web_compile_gl2_program(
         gl_ctx,
-        WEB_GL2_SCENE_FULLSCREEN_VERT,
-        WEB_GL2_SCENE_3D_SKY_FRAG,
+        GLSL_ES3_SCENE_FULLSCREEN_VERT,
+        GLSL_ES3_SCENE_3D_SKY_FRAG,
     ) else {
         scene_pipe.world3d_init_failed = true;
         return false;
@@ -2054,8 +2062,8 @@ fn web_ensure_gl2_world3d_resources(
         gl_ctx.get_uniform_location(&sky3d_program, WEB_GL2_SCENE_UNIFORM_SKY_ZEN);
     let Some(mesh3d_program) = web_compile_gl2_program(
         gl_ctx,
-        WEB_GL2_SCENE_3D_MESH_VERT,
-        WEB_GL2_SCENE_3D_MESH_FRAG,
+        GLSL_ES3_SCENE_3D_MESH_VERT,
+        GLSL_ES3_SCENE_3D_MESH_FRAG,
     ) else {
         scene_pipe.world3d_init_failed = true;
         return false;
@@ -3346,13 +3354,8 @@ fn web_execute_gl2_scene_pass(
                         }
                         let morph_deltas: &[[f32; 4]] = mesh_buf.get_morph_deltas().as_slice();
                         if !morph_deltas.is_empty() {
-                            let rows: usize = morph_deltas.len().div_ceil(256).max(1);
-                            res.data_tex_scratch.clear();
-                            res.data_tex_scratch.resize(rows * 256 * 4, 0.0);
-                            for (mi, delta) in morph_deltas.iter().enumerate() {
-                                let dst: usize = mi * 4;
-                                res.data_tex_scratch[dst..dst + 4].copy_from_slice(delta);
-                            }
+                            let rows: usize =
+                                pack_pbr_morph_deltas_into(morph_deltas, &mut res.data_tex_scratch);
                             web_upload_gl2_rgba32f_tex(
                                 gl,
                                 &res.pbo,
@@ -3407,13 +3410,8 @@ fn web_execute_gl2_scene_pass(
                     );
                     let bones_slice: &[[f32; 16]] = pbr.get_bone_matrices().as_slice();
                     if !bones_slice.is_empty() {
-                        let bone_rows: usize = bones_slice.len().div_ceil(64).max(1);
-                        res.data_tex_scratch.clear();
-                        res.data_tex_scratch.resize(bone_rows * 256 * 4, 0.0);
-                        for (bi, bm) in bones_slice.iter().enumerate() {
-                            let dst: usize = bi * 16;
-                            res.data_tex_scratch[dst..dst + 16].copy_from_slice(bm);
-                        }
+                        let bone_rows: usize =
+                            pack_pbr_bone_matrices_into(bones_slice, &mut res.data_tex_scratch);
                         web_upload_gl2_rgba32f_tex(
                             gl,
                             &res.pbo,
@@ -3668,92 +3666,6 @@ fn web_create_gl2_tile_canvas(
     })
 }
 
-/// Uploads full or dirty sub-rectangle updates of an RGBA8 image atlas onto `TEXTURE2` using cached `bindTexture` with zero per-frame `Reflect::get`.
-///
-/// # Arguments
-///
-/// - `&WebGl2RenderingContext` - Active WebGL2 context.
-/// - `&mut WebGl2InstancedPipeline` - Persistent instanced pipeline owning `image_atlas_tex`.
-/// - `&DirectGpuAtlasUpload` - RGBA8 image atlas payload.
-/// - `&[PixelDirtyRect]` - Dirty sub-rectangles pending incremental upload.
-fn web_sync_gl2_image_rgba8_atlas(
-    gl: &WebGl2RenderingContext,
-    pipe: &mut WebGl2InstancedPipeline,
-    atlas: &DirectGpuAtlasUpload,
-    dirty_rects: &[PixelDirtyRect],
-) {
-    let atlas_w: u32 = atlas.get_width();
-    let atlas_h: u32 = atlas.get_height();
-    let pixels: &[u8] = atlas.get_pixels().as_slice();
-    let required: usize = (atlas_w as usize)
-        .saturating_mul(atlas_h as usize)
-        .saturating_mul(4);
-    if atlas_w == 0 || atlas_h == 0 || pixels.len() < required {
-        return;
-    }
-    let Some(tex) = pipe.image_atlas_tex.as_ref() else {
-        return;
-    };
-    let target_val: JsValue = JsValue::from_f64(WebGl2RenderingContext::TEXTURE_2D as f64);
-    gl.active_texture(WebGl2RenderingContext::TEXTURE2);
-    if let Some(bind_fn) = pipe.bind_texture_fn.as_ref() {
-        drop(bind_fn.call2(gl.as_ref(), &target_val, tex));
-    }
-    web_configure_gl2_unpack_state(gl);
-    let dims_changed: bool = pipe.image_atlas_w != atlas_w || pipe.image_atlas_h != atlas_h;
-    if dims_changed || dirty_rects.is_empty() {
-        gl.pixel_storei(WebGl2RenderingContext::UNPACK_ROW_LENGTH, 0);
-        gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_PIXELS, 0);
-        gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_ROWS, 0);
-        // SAFETY: `pixels` stays valid in WASM linear memory for synchronous `texImage2D` upload.
-        let view: Uint8Array = unsafe { Uint8Array::view(pixels) };
-        let _: Result<(), JsValue> = gl
-            .tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_array_buffer_view(
-                WebGl2RenderingContext::TEXTURE_2D,
-                0,
-                WebGl2RenderingContext::RGBA8 as i32,
-                atlas_w as i32,
-                atlas_h as i32,
-                0,
-                WebGl2RenderingContext::RGBA,
-                WebGl2RenderingContext::UNSIGNED_BYTE,
-                Some(view.as_ref()),
-            );
-        pipe.image_atlas_w = atlas_w;
-        pipe.image_atlas_h = atlas_h;
-        return;
-    }
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_ROW_LENGTH, atlas_w as i32);
-    // SAFETY: `pixels` stays valid in WASM linear memory for synchronous `texSubImage2D` upload.
-    let view: Uint8Array = unsafe { Uint8Array::view(pixels) };
-    for dirty in dirty_rects.iter() {
-        let rx: u32 = dirty.get_x().min(atlas_w);
-        let ry: u32 = dirty.get_y().min(atlas_h);
-        let rw: u32 = dirty.get_width().min(atlas_w.saturating_sub(rx));
-        let rh: u32 = dirty.get_height().min(atlas_h.saturating_sub(ry));
-        if rw == 0 || rh == 0 {
-            continue;
-        }
-        gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_PIXELS, rx as i32);
-        gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_ROWS, ry as i32);
-        let _: Result<(), JsValue> = gl
-            .tex_sub_image_2d_with_i32_and_i32_and_u32_and_type_and_opt_array_buffer_view(
-                WebGl2RenderingContext::TEXTURE_2D,
-                0,
-                rx as i32,
-                ry as i32,
-                rw as i32,
-                rh as i32,
-                WebGl2RenderingContext::RGBA,
-                WebGl2RenderingContext::UNSIGNED_BYTE,
-                Some(view.as_ref()),
-            );
-    }
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_ROW_LENGTH, 0);
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_PIXELS, 0);
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_ROWS, 0);
-}
-
 /// Renders `submission` onto one WebGL2 drawing buffer (`draw_w x draw_h`) at physical pixel origin `tile_origin`, executing GPU scene passes and Dual-Kawase blur natively on GPU.
 ///
 /// # Arguments
@@ -3796,7 +3708,21 @@ fn web_draw_gl2_instanced_on_surface(
         } else {
             &[]
         };
-        web_sync_gl2_glyph_r8_atlas(gl, pipe, glyph_atlas, dirty_slice);
+        web_sync_gl2_atlas_texture(
+            gl,
+            pipe.bind_texture_fn.as_ref(),
+            pipe.glyph_r8_tex.as_ref(),
+            (
+                WebGl2RenderingContext::TEXTURE0,
+                WebGl2RenderingContext::R8 as i32,
+                WebGl2RenderingContext::RED,
+                1,
+                1,
+            ),
+            (&mut pipe.glyph_r8_w, &mut pipe.glyph_r8_h),
+            glyph_atlas,
+            dirty_slice,
+        );
         pipe.synced_glyph_r8_rev = glyph_rev;
     }
     if image_rev > 0
@@ -3811,7 +3737,21 @@ fn web_draw_gl2_instanced_on_surface(
         } else {
             &[]
         };
-        web_sync_gl2_image_rgba8_atlas(gl, pipe, image_atlas, dirty_slice);
+        web_sync_gl2_atlas_texture(
+            gl,
+            pipe.bind_texture_fn.as_ref(),
+            pipe.image_atlas_tex.as_ref(),
+            (
+                WebGl2RenderingContext::TEXTURE2,
+                WebGl2RenderingContext::RGBA8 as i32,
+                WebGl2RenderingContext::RGBA,
+                4,
+                4,
+            ),
+            (&mut pipe.image_atlas_w, &mut pipe.image_atlas_h),
+            image_atlas,
+            dirty_slice,
+        );
         pipe.synced_image_rgba8_rev = image_rev;
     }
     let mut active_scene_tex: Option<WebGlTexture> = None;
@@ -4086,15 +4026,49 @@ pub(crate) fn web_draw_gl2_instanced_submission(
     let (Some(gl), Some(pipe)) = (gl2.as_ref(), gl2_instanced.as_mut()) else {
         return Ok(None);
     };
-    let glyph_incoming: bool = submission.glyph_atlas_r8_ref().is_some();
+    let mut glyph_incoming: bool = false;
     if let Some(atlas) = submission.glyph_atlas_r8_ref() {
-        *cached_glyph_r8_atlas = Some(atlas.clone());
-        *cached_glyph_r8_rev = cached_glyph_r8_rev.wrapping_add(1).max(1);
+        let (prev_rev, prev_w, prev_h): (u64, u32, u32) =
+            cached_glyph_r8_atlas
+                .as_ref()
+                .map_or((0, 0, 0), |prev: &DirectGpuAtlasUpload| {
+                    (prev.get_revision(), prev.get_width(), prev.get_height())
+                });
+        if should_upload_atlas(
+            prev_rev,
+            prev_w,
+            prev_h,
+            atlas.get_revision(),
+            atlas.get_width(),
+            atlas.get_height(),
+            submission.get_glyph_dirty_rects().as_slice(),
+        ) {
+            *cached_glyph_r8_atlas = Some(atlas.clone());
+            *cached_glyph_r8_rev = cached_glyph_r8_rev.wrapping_add(1).max(1);
+            glyph_incoming = true;
+        }
     }
-    let image_incoming: bool = submission.image_atlas_rgba8_ref().is_some();
+    let mut image_incoming: bool = false;
     if let Some(atlas) = submission.image_atlas_rgba8_ref() {
-        *cached_image_rgba8_atlas = Some(atlas.clone());
-        *cached_image_rgba8_rev = cached_image_rgba8_rev.wrapping_add(1).max(1);
+        let (prev_rev, prev_w, prev_h): (u64, u32, u32) =
+            cached_image_rgba8_atlas
+                .as_ref()
+                .map_or((0, 0, 0), |prev: &DirectGpuAtlasUpload| {
+                    (prev.get_revision(), prev.get_width(), prev.get_height())
+                });
+        if should_upload_atlas(
+            prev_rev,
+            prev_w,
+            prev_h,
+            atlas.get_revision(),
+            atlas.get_width(),
+            atlas.get_height(),
+            submission.get_image_dirty_rects().as_slice(),
+        ) {
+            *cached_image_rgba8_atlas = Some(atlas.clone());
+            *cached_image_rgba8_rev = cached_image_rgba8_rev.wrapping_add(1).max(1);
+            image_incoming = true;
+        }
     }
     let glyph_cache: (Option<&DirectGpuAtlasUpload>, u64, bool) = (
         cached_glyph_r8_atlas.as_ref(),

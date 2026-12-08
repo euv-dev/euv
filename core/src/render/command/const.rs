@@ -33,3 +33,9 @@ pub(crate) const DESKTOP_SCROLLBAR_MIN_WIDTH_DP: f32 = 900.0;
 
 /// Minimum logical viewport height required to paint or hit-test desktop overlay scrollbars (excludes landscape phones).
 pub(crate) const DESKTOP_SCROLLBAR_MIN_HEIGHT_DP: f32 = 540.0;
+
+/// Minimum direct child count before `PaintFragmentCache` builds an O(log N) monotonic scroll-child range index.
+pub(crate) const PAINT_SCROLL_INDEX_MIN_CHILDREN: usize = 32;
+
+/// Power-of-two direct-mapped slot count retaining per-container monotonic scroll-child indices across frames.
+pub(crate) const PAINT_SCROLL_INDEX_SLOTS: usize = 16;

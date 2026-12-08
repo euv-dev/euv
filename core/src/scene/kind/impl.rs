@@ -152,6 +152,9 @@ impl InputNodeState {
             placeholder,
             caret: clamped_caret,
             selection_anchor: None,
+            preedit: String::new(),
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
             password,
             multiline,
             disabled,
@@ -177,6 +180,7 @@ impl InputNodeState {
             self.caret = Self::snap_utf8_boundary(self.value.as_str(), self.caret);
         }
         self.selection_anchor = None;
+        self.set_preedit(String::new());
         self
     }
 
@@ -656,6 +660,192 @@ impl InputNodeState {
         true
     }
 
+    /// Records the current `(value, caret)` snapshot onto the bounded undo history and clears redo history.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    fn push_undo_snapshot(&mut self) {
+        let cur_caret: usize = self.clamped_caret_byte();
+        let cur_val: String = self.get_value().clone();
+        let Self {
+            undo_stack,
+            redo_stack,
+            ..
+        } = self;
+        if undo_stack
+            .last()
+            .is_some_and(|(prev_val, prev_caret): &(String, usize)| {
+                *prev_val == cur_val && *prev_caret == cur_caret
+            })
+        {
+            return;
+        }
+        if undo_stack.len() >= 64 {
+            let _: (String, usize) = undo_stack.remove(0);
+        }
+        undo_stack.push((cur_val, cur_caret));
+        redo_stack.clear();
+    }
+
+    /// Restores the previous edit snapshot onto the input value and caret, saving the current state for redo.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an undo snapshot was restored.
+    pub fn undo(&mut self) -> bool {
+        if self.get_disabled() {
+            return false;
+        }
+        let popped_opt: Option<(String, usize)> = {
+            let Self { undo_stack, .. } = self;
+            undo_stack.pop()
+        };
+        let Some((prev_val, prev_caret)) = popped_opt else {
+            return false;
+        };
+        let cur_caret: usize = self.clamped_caret_byte();
+        let cur_val: String = self.get_value().clone();
+        {
+            let Self { redo_stack, .. } = self;
+            if redo_stack.len() >= 64 {
+                let _: (String, usize) = redo_stack.remove(0);
+            }
+            redo_stack.push((cur_val, cur_caret));
+        }
+        let _: &mut Self = self.set_value(prev_val);
+        let safe_caret: usize = Self::snap_utf8_boundary(self.get_value(), prev_caret);
+        let _: &mut Self = self.set_caret(safe_caret);
+        let _: &mut Self = self.set_selection_anchor(None);
+        true
+    }
+
+    /// Re-applies the most recently undone edit snapshot onto the input value and caret.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a redo snapshot was restored.
+    pub fn redo(&mut self) -> bool {
+        if self.get_disabled() {
+            return false;
+        }
+        let popped_opt: Option<(String, usize)> = {
+            let Self { redo_stack, .. } = self;
+            redo_stack.pop()
+        };
+        let Some((next_val, next_caret)) = popped_opt else {
+            return false;
+        };
+        let cur_caret: usize = self.clamped_caret_byte();
+        let cur_val: String = self.get_value().clone();
+        {
+            let Self { undo_stack, .. } = self;
+            if undo_stack.len() >= 64 {
+                let _: (String, usize) = undo_stack.remove(0);
+            }
+            undo_stack.push((cur_val, cur_caret));
+        }
+        let _: &mut Self = self.set_value(next_val);
+        let safe_caret: usize = Self::snap_utf8_boundary(self.get_value(), next_caret);
+        let _: &mut Self = self.set_caret(safe_caret);
+        let _: &mut Self = self.set_selection_anchor(None);
+        true
+    }
+
+    /// Selects the word (or whitespace/symbol run) containing `char_idx` (double-click behavior).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    /// - `usize` - 0-based Unicode scalar index clicked by the user.
+    pub fn select_word_at_char(&mut self, char_idx: usize) {
+        let text: &str = self.get_value().as_str();
+        if text.is_empty() {
+            let _: &mut Self = self.set_caret(0);
+            let _: &mut Self = self.set_selection_anchor(None);
+            return;
+        }
+        let chars: Vec<(usize, char)> = text.char_indices().collect();
+        let clamped_idx: usize = char_idx.min(chars.len().saturating_sub(1));
+        let target_ch: char = chars[clamped_idx].1;
+        let kind: u8 = if Self::is_word_char(target_ch) {
+            1
+        } else if target_ch.is_whitespace() {
+            2
+        } else {
+            3
+        };
+        let mut start_i: usize = clamped_idx;
+        while start_i > 0 {
+            let ch: char = chars[start_i - 1].1;
+            let cur_kind: u8 = if Self::is_word_char(ch) {
+                1
+            } else if ch.is_whitespace() {
+                2
+            } else {
+                3
+            };
+            if cur_kind != kind {
+                break;
+            }
+            start_i -= 1;
+        }
+        let mut end_i: usize = clamped_idx + 1;
+        while end_i < chars.len() {
+            let ch: char = chars[end_i].1;
+            let cur_kind: u8 = if Self::is_word_char(ch) {
+                1
+            } else if ch.is_whitespace() {
+                2
+            } else {
+                3
+            };
+            if cur_kind != kind {
+                break;
+            }
+            end_i += 1;
+        }
+        let start_b: usize = chars[start_i].0;
+        let end_b: usize = if end_i < chars.len() {
+            chars[end_i].0
+        } else {
+            text.len()
+        };
+        let _: &mut Self = self.set_selection_anchor(Some(start_b));
+        let _: &mut Self = self.set_caret(end_b);
+    }
+
+    /// Selects the entire line containing `char_idx` (or the full value in single-line inputs, matching triple-click behavior).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    /// - `usize` - 0-based Unicode scalar index clicked by the user.
+    pub fn select_line_at_char(&mut self, char_idx: usize) {
+        if !self.get_multiline() {
+            let _: bool = self.select_all();
+            return;
+        }
+        let target_b: usize = Self::byte_offset_for_char_index(self.get_value(), char_idx);
+        let line_start: usize = Self::line_start_offset(self.get_value(), target_b);
+        let line_end: usize = Self::line_end_offset(self.get_value(), target_b);
+        if line_start == line_end {
+            let _: &mut Self = self.set_selection_anchor(None);
+            let _: &mut Self = self.set_caret(line_start);
+        } else {
+            let _: &mut Self = self.set_selection_anchor(Some(line_start));
+            let _: &mut Self = self.set_caret(line_end);
+        }
+    }
+
     /// Cuts the active selection, returning the copied text (when non-password) and deleting it from `value`.
     ///
     /// # Arguments
@@ -670,6 +860,7 @@ impl InputNodeState {
             return None;
         }
         let cut: String = self.selected_text()?.to_string();
+        self.push_undo_snapshot();
         let _: bool = self.delete_selection();
         Some(cut)
     }
@@ -868,6 +1059,7 @@ impl InputNodeState {
         if self.get_disabled() || text.is_empty() {
             return;
         }
+        self.push_undo_snapshot();
         let _: bool = self.delete_selection();
         let pos: usize = self.clamped_caret_byte();
         self.get_mut_value().insert_str(pos, text);
@@ -884,13 +1076,16 @@ impl InputNodeState {
         if self.get_disabled() {
             return;
         }
-        if self.delete_selection() {
+        if self.selection_byte_range().is_some() {
+            self.push_undo_snapshot();
+            let _: bool = self.delete_selection();
             return;
         }
         let pos: usize = self.clamped_caret_byte();
         if pos == 0 {
             return;
         }
+        self.push_undo_snapshot();
         let prev_char_start: usize = Self::prev_char_boundary(self.get_value(), pos);
         self.get_mut_value().replace_range(prev_char_start..pos, "");
         self.set_caret(prev_char_start);
@@ -906,16 +1101,49 @@ impl InputNodeState {
         if self.get_disabled() {
             return;
         }
-        if self.delete_selection() {
+        if self.selection_byte_range().is_some() {
+            self.push_undo_snapshot();
+            let _: bool = self.delete_selection();
             return;
         }
         let pos: usize = self.clamped_caret_byte();
         if pos == 0 {
             return;
         }
+        self.push_undo_snapshot();
         let prev_word: usize = Self::prev_word_boundary(self.get_value(), pos);
         self.get_mut_value().replace_range(prev_word..pos, "");
         self.set_caret(prev_word);
+        self.set_selection_anchor(None);
+    }
+
+    /// Removes the active selection or all characters from the start of the current line up to the caret (`Cmd+Backspace` on macOS).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    pub fn backspace_to_line_start(&mut self) {
+        if self.get_disabled() {
+            return;
+        }
+        if self.selection_byte_range().is_some() {
+            self.push_undo_snapshot();
+            let _: bool = self.delete_selection();
+            return;
+        }
+        let pos: usize = self.clamped_caret_byte();
+        if pos == 0 {
+            return;
+        }
+        let line_start: usize = Self::line_start_offset(self.get_value(), pos);
+        let remove_from: usize = if line_start == pos {
+            Self::prev_char_boundary(self.get_value(), pos)
+        } else {
+            line_start
+        };
+        self.push_undo_snapshot();
+        self.get_mut_value().replace_range(remove_from..pos, "");
+        self.set_caret(remove_from);
         self.set_selection_anchor(None);
     }
 
@@ -928,13 +1156,16 @@ impl InputNodeState {
         if self.get_disabled() {
             return;
         }
-        if self.delete_selection() {
+        if self.selection_byte_range().is_some() {
+            self.push_undo_snapshot();
+            let _: bool = self.delete_selection();
             return;
         }
         let pos: usize = self.clamped_caret_byte();
         if pos >= self.get_value().len() {
             return;
         }
+        self.push_undo_snapshot();
         let next_char_end: usize = Self::next_char_boundary(self.get_value(), pos);
         self.get_mut_value().replace_range(pos..next_char_end, "");
         self.set_caret(pos);
@@ -950,15 +1181,48 @@ impl InputNodeState {
         if self.get_disabled() {
             return;
         }
-        if self.delete_selection() {
+        if self.selection_byte_range().is_some() {
+            self.push_undo_snapshot();
+            let _: bool = self.delete_selection();
             return;
         }
         let pos: usize = self.clamped_caret_byte();
         if pos >= self.get_value().len() {
             return;
         }
+        self.push_undo_snapshot();
         let next_word: usize = Self::next_word_boundary(self.get_value(), pos);
         self.get_mut_value().replace_range(pos..next_word, "");
+        self.set_caret(pos);
+        self.set_selection_anchor(None);
+    }
+
+    /// Removes the active selection or all characters from the caret to the end of the current line (`Cmd+Delete` on macOS).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    pub fn delete_to_line_end(&mut self) {
+        if self.get_disabled() {
+            return;
+        }
+        if self.selection_byte_range().is_some() {
+            self.push_undo_snapshot();
+            let _: bool = self.delete_selection();
+            return;
+        }
+        let pos: usize = self.clamped_caret_byte();
+        if pos >= self.get_value().len() {
+            return;
+        }
+        let line_end: usize = Self::line_end_offset(self.get_value(), pos);
+        let remove_to: usize = if line_end == pos {
+            Self::next_char_boundary(self.get_value(), pos)
+        } else {
+            line_end
+        };
+        self.push_undo_snapshot();
+        self.get_mut_value().replace_range(pos..remove_to, "");
         self.set_caret(pos);
         self.set_selection_anchor(None);
     }

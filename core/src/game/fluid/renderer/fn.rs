@@ -568,8 +568,6 @@ pub(crate) fn eval_ocean_waves_aniso(
     px_spans: (f32, f32),
     octaves: usize,
 ) -> [f32; 5] {
-    let inv_tau: f32 = 1.0 / (PI * 2.0);
-    let tau: f32 = PI * 2.0;
     let (fwd_x, fwd_z): (f32, f32) = fwd_xz;
     let right_x: f32 = fwd_z;
     let right_z: f32 = -fwd_x;
@@ -581,27 +579,31 @@ pub(crate) fn eval_ocean_waves_aniso(
     let mut dh_dz: f32 = 0.0;
     let mut crest_acc: f32 = 0.0;
     let mut normal_var: f32 = 0.0009;
+    let ag_cap: f32 = agitation.min(1.45);
+    let ag_cap_sq: f32 = ag_cap * ag_cap;
+    let min_span: f32 = px_span_z * 0.55;
     let count: usize = octaves.min(OCEAN_WAVE_SPECTRUM.len());
     for (wave_idx, wave) in OCEAN_WAVE_SPECTRUM.iter().take(count).enumerate() {
+        let freq: f32 = wave[2];
+        if freq * min_span * 2.25 >= 4.5 {
+            normal_var += OCEAN_WAVE_TAIL_RMS[wave_idx] * ag_cap_sq;
+            break;
+        }
         let dir_x: f32 = wave[0];
         let dir_z: f32 = wave[1];
-        let freq: f32 = wave[2];
         let amp: f32 = wave[3] * agitation;
         let span_along: f32 = (dir_x * fwd_x + dir_z * fwd_z).abs() * px_span_z;
         let span_across: f32 = (dir_x * right_x + dir_z * right_z).abs() * px_span_x;
-        let w_span: f32 = span_along.max(span_across).max(px_span_z * 0.55);
+        let w_span: f32 = span_along.max(span_across).max(min_span);
         let nyq: f32 = freq * w_span * 2.25;
         let aa_weight: f32 = if nyq < 4.5 {
             fast_exp_neg(0.5 * nyq * nyq)
         } else {
             0.0
         };
-        let rms_s: f32 = wave[3] * agitation.min(1.45) * freq;
-        normal_var += 0.10 * rms_s * rms_s * (1.0 - aa_weight * aa_weight);
+        normal_var += OCEAN_WAVE_RMS_SQ[wave_idx] * ag_cap_sq * (1.0 - aa_weight * aa_weight);
         if aa_weight > 0.0005 {
-            let s_ph: f32 = ((wx * dir_x + wz * dir_z) * freq * inv_tau).fract();
-            let t_ph: f32 = (wave_phases[wave_idx] * inv_tau).fract();
-            let phase: f32 = (s_ph + t_ph) * tau;
+            let phase: f32 = (wx * dir_x + wz * dir_z) * freq + wave_phases[wave_idx];
             let (sin_p, cos_p): (f32, f32) = fast_sin_cos(phase);
             let steep_k: f32 = 0.52 + 0.68 * aa_weight;
             let sharp_e: f32 = fast_exp_neg((1.0 - sin_p) * steep_k);
@@ -668,7 +670,7 @@ pub(crate) fn sample_projected_boat(
         return None;
     }
     let (edge_lo, edge_hi): (f32, f32) = if direct_pass {
-        (-1.05, 0.70)
+        (-1.20, 0.90)
     } else {
         (-1.85, 0.90)
     };
@@ -836,18 +838,19 @@ pub(crate) fn sample_projected_boat(
     Some(chosen)
 }
 
-/// Evaluates analytical distant coastal island and background mountain ridge elevations `(far_ridge_h, near_headland_h)` along horizontal tangent azimuth `ax`.
+/// Evaluates analytical distant coastal island and background mountain ridge elevations `(far_ridge_h, near_headland_h)` along horizontal tangent azimuth `ax` with Nyquist attenuation for `d_ax`.
 ///
 /// # Arguments
 ///
 /// - `f32` - Horizontal tangent azimuth `rx / rz.max(0.25)`.
+/// - `f32` - Horizontal angular pixel footprint `d_ax` used to damp sub-pixel rocky islet ripples.
 ///
 /// # Returns
 ///
 /// - `(f32, f32)` - `(far_ridge_h, near_headland_h)` elevations above the horizon.
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 #[must_use]
-pub(crate) fn eval_coastal_island_profile(ax: f32) -> (f32, f32) {
+pub(crate) fn eval_coastal_island_profile_filtered(ax: f32, d_ax: f32) -> (f32, f32) {
     let mut far_h: f32 = 0.0;
     if ax < 0.08 {
         let dl_f: f32 = (ax + 0.62) * (1.0 / 0.34);
@@ -886,14 +889,21 @@ pub(crate) fn eval_coastal_island_profile(ax: f32) -> (f32, f32) {
                 + 0.12 * fast_sin_cos(ax * 31.0 + 0.5).1);
         let near_r_bluff: f32 =
             0.0265 * fast_exp_neg(db_n * db_n) * (0.90 + 0.10 * fast_sin_cos(ax * 46.0).1);
-        let islet: f32 =
-            0.013 * fast_exp_neg(di_n * di_n) * (0.78 + 0.22 * fast_sin_cos(ax * 95.0).1);
+        let islet_nyq: f32 = 95.0 * d_ax * 1.4;
+        let islet_aa: f32 = if islet_nyq < 4.5 {
+            fast_exp_neg(0.5 * islet_nyq * islet_nyq)
+        } else {
+            0.0
+        };
+        let islet: f32 = 0.013
+            * fast_exp_neg(di_n * di_n)
+            * (0.78 + 0.22 * islet_aa * fast_sin_cos(ax * 95.0).1);
         near_h = near_h.max(near_r_main.max(near_r_bluff).max(islet));
     }
     (far_h, near_h)
 }
 
-/// Composites analytical sunlit coastal islands, cliff lighthouse with warm beacon, and distant sailboat onto the sky horizon band with smooth aerial perspective.
+/// Composites analytical sunlit coastal islands, cliff lighthouse with warm beacon, and distant sailboat onto the sky horizon band with 2D slope-aware AA and smooth waterline dissolution.
 ///
 /// # Arguments
 ///
@@ -919,55 +929,73 @@ pub(crate) fn composite_coastal_horizon(
     if ry >= 0.095 || ray[2] <= 0.15 {
         return base_sky;
     }
-    let ax: f32 = ray[0] / ray[2].max(0.25);
-    let (far_h, near_h): (f32, f32) = eval_coastal_island_profile(ax);
-    let (far_p, near_p): (f32, f32) = eval_coastal_island_profile(ax + 0.008);
-    let aa_y: f32 = (d_ry * 1.25).max(0.0012);
-    let aa_x: f32 = (d_rx * 1.25).max(0.0012);
-    let mist_r: f32 = 0.58;
-    let mist_g: f32 = 0.72;
-    let mist_b: f32 = 0.78;
+    let inv_rz: f32 = 1.0 / ray[2].max(0.25);
+    let ax: f32 = ray[0] * inv_rz;
+    let d_ax: f32 = d_rx * inv_rz;
+    let aa_y: f32 = (d_ry * 1.50).max(0.0014);
+    let aa_x: f32 = (d_ax * 1.50).max(0.0014);
+    let waterline_aa: f32 = fluid_smoothstep(0.0, (d_ry * 3.0).max(0.0024), ry);
+    let mist_r: f32 = base_sky[0] * 0.45 + 0.58 * 0.55;
+    let mist_g: f32 = base_sky[1] * 0.45 + 0.72 * 0.55;
+    let mist_b: f32 = base_sky[2] * 0.45 + 0.78 * 0.55;
     let mut r_c: f32 = base_sky[0];
     let mut g_c: f32 = base_sky[1];
     let mut b_c: f32 = base_sky[2];
-    if far_h > 0.002 && ry < far_h + aa_y * 2.0 {
-        let far_mask: f32 = 1.0 - fluid_smoothstep(far_h - aa_y, far_h + aa_y, ry);
-        let far_slope: f32 = ((far_p - far_h) * 42.0).clamp(-1.0, 1.0);
-        let far_sun: f32 = (0.50 + far_slope * 0.45).clamp(0.15, 1.0);
-        let fr: f32 = 0.18 + (0.44 - 0.18) * far_sun;
-        let fg: f32 = 0.30 + (0.52 - 0.30) * far_sun;
-        let fb: f32 = 0.48 + (0.62 - 0.48) * far_sun;
-        let far_haze: f32 = 0.46 - 0.14 * fluid_smoothstep(0.0, 0.07, ry);
-        let cr: f32 = fr * (1.0 - far_haze) + mist_r * far_haze;
-        let cg: f32 = fg * (1.0 - far_haze) + mist_g * far_haze;
-        let cb: f32 = fb * (1.0 - far_haze) + mist_b * far_haze;
-        r_c = r_c * (1.0 - far_mask) + cr * far_mask;
-        g_c = g_c * (1.0 - far_mask) + cg * far_mask;
-        b_c = b_c * (1.0 - far_mask) + cb * far_mask;
-    }
-    if near_h > 0.002 && ry < near_h + aa_y * 2.0 {
-        let near_mask: f32 = 1.0 - fluid_smoothstep(near_h - aa_y, near_h + aa_y, ry);
-        let near_slope: f32 = ((near_p - near_h) * 48.0).clamp(-1.0, 1.0);
-        let sun_side: f32 = (0.50 + near_slope * 0.48).clamp(0.12, 1.0);
-        let cliff_band: f32 = fluid_smoothstep(0.003, 0.014, ry);
-        let ridge_tex: f32 = 0.85 + 0.15 * fast_sin_cos(ax * 76.0 + ry * 155.0).0;
-        let cr_w: f32 = (0.15 + (0.32 - 0.15) * sun_side) * ridge_tex;
-        let cg_w: f32 = (0.27 + (0.42 - 0.27) * sun_side) * ridge_tex;
-        let cb_w: f32 = (0.34 + (0.28 - 0.34) * sun_side) * ridge_tex;
-        let mut lr: f32 = 0.74 * (1.0 - cliff_band) + cr_w * cliff_band;
-        let mut lg: f32 = 0.66 * (1.0 - cliff_band) + cg_w * cliff_band;
-        let mut lb: f32 = 0.50 * (1.0 - cliff_band) + cb_w * cliff_band;
-        let surf_line: f32 = (1.0 - fluid_smoothstep(0.0005, 0.0028, ry)) * 0.55;
-        lr = lr * (1.0 - surf_line) + 0.95 * surf_line;
-        lg = lg * (1.0 - surf_line) + 0.97 * surf_line;
-        lb = lb * (1.0 - surf_line) + 1.0 * surf_line;
-        let near_haze: f32 = 0.26 - 0.08 * fluid_smoothstep(0.0, 0.048, ry);
-        let fr: f32 = lr * (1.0 - near_haze) + mist_r * near_haze;
-        let fg: f32 = lg * (1.0 - near_haze) + mist_g * near_haze;
-        let fb: f32 = lb * (1.0 - near_haze) + mist_b * near_haze;
-        r_c = r_c * (1.0 - near_mask) + fr * near_mask;
-        g_c = g_c * (1.0 - near_mask) + fg * near_mask;
-        b_c = b_c * (1.0 - near_mask) + fb * near_mask;
+    let (far_h, near_h): (f32, f32) = eval_coastal_island_profile_filtered(ax, d_ax);
+    let max_h: f32 = far_h.max(near_h);
+    if max_h > 0.002 && ry < max_h + aa_y * 6.0 {
+        let eps: f32 = 0.004;
+        let (far_m, near_m): (f32, f32) = eval_coastal_island_profile_filtered(ax - eps, d_ax);
+        let (far_p, near_p): (f32, f32) = eval_coastal_island_profile_filtered(ax + eps, d_ax);
+        let far_dh_dax: f32 = (far_p - far_m) * (0.5 / eps);
+        let near_dh_dax: f32 = (near_p - near_m) * (0.5 / eps);
+        let far_edge_aa: f32 = (d_ry.hypot(far_dh_dax.abs() * d_ax) * 1.55).max(aa_y);
+        let near_edge_aa: f32 = (d_ry.hypot(near_dh_dax.abs() * d_ax) * 1.55).max(aa_y);
+        if far_h > 0.002 && ry < far_h + far_edge_aa * 2.0 {
+            let far_mask: f32 = (1.0
+                - fluid_smoothstep(far_h - far_edge_aa, far_h + far_edge_aa, ry))
+                * waterline_aa;
+            let far_slope: f32 = (far_dh_dax * 0.34).clamp(-1.0, 1.0);
+            let far_sun: f32 = (0.50 + far_slope * 0.45).clamp(0.15, 1.0);
+            let fr: f32 = 0.18 + (0.44 - 0.18) * far_sun;
+            let fg: f32 = 0.30 + (0.52 - 0.30) * far_sun;
+            let fb: f32 = 0.48 + (0.62 - 0.48) * far_sun;
+            let far_haze: f32 = 0.46 - 0.14 * fluid_smoothstep(0.0, 0.07, ry);
+            let cr: f32 = fr * (1.0 - far_haze) + mist_r * far_haze;
+            let cg: f32 = fg * (1.0 - far_haze) + mist_g * far_haze;
+            let cb: f32 = fb * (1.0 - far_haze) + mist_b * far_haze;
+            r_c = r_c * (1.0 - far_mask) + cr * far_mask;
+            g_c = g_c * (1.0 - far_mask) + cg * far_mask;
+            b_c = b_c * (1.0 - far_mask) + cb * far_mask;
+        }
+        if near_h > 0.002 && ry < near_h + near_edge_aa * 2.0 {
+            let near_mask: f32 = (1.0
+                - fluid_smoothstep(near_h - near_edge_aa, near_h + near_edge_aa, ry))
+                * waterline_aa;
+            let near_slope: f32 = (near_dh_dax * 0.38).clamp(-1.0, 1.0);
+            let sun_side: f32 = (0.50 + near_slope * 0.48).clamp(0.12, 1.0);
+            let cliff_band: f32 = fluid_smoothstep(0.003, 0.014, ry);
+            let ridge_tex: f32 = 0.85 + 0.15 * fast_sin_cos(ax * 76.0 + ry * 155.0).0;
+            let cr_w: f32 = (0.15 + (0.32 - 0.15) * sun_side) * ridge_tex;
+            let cg_w: f32 = (0.27 + (0.42 - 0.27) * sun_side) * ridge_tex;
+            let cb_w: f32 = (0.34 + (0.28 - 0.34) * sun_side) * ridge_tex;
+            let mut lr: f32 = 0.74 * (1.0 - cliff_band) + cr_w * cliff_band;
+            let mut lg: f32 = 0.66 * (1.0 - cliff_band) + cg_w * cliff_band;
+            let mut lb: f32 = 0.50 * (1.0 - cliff_band) + cb_w * cliff_band;
+            let surf_line: f32 = (1.0 - fluid_smoothstep(0.0005, (d_ry * 3.0).max(0.0040), ry))
+                * 0.38
+                * waterline_aa;
+            lr = lr * (1.0 - surf_line) + 0.95 * surf_line;
+            lg = lg * (1.0 - surf_line) + 0.97 * surf_line;
+            lb = lb * (1.0 - surf_line) + 1.0 * surf_line;
+            let near_haze: f32 = 0.26 - 0.08 * fluid_smoothstep(0.0, 0.048, ry);
+            let fr: f32 = lr * (1.0 - near_haze) + mist_r * near_haze;
+            let fg: f32 = lg * (1.0 - near_haze) + mist_g * near_haze;
+            let fb: f32 = lb * (1.0 - near_haze) + mist_b * near_haze;
+            r_c = r_c * (1.0 - near_mask) + fr * near_mask;
+            g_c = g_c * (1.0 - near_mask) + fg * near_mask;
+            b_c = b_c * (1.0 - near_mask) + fb * near_mask;
+        }
     }
     let lh_ax: f32 = 0.165;
     let lh_dx: f32 = (ax - lh_ax).abs();
@@ -1013,8 +1041,9 @@ pub(crate) fn composite_coastal_horizon(
         let sy: f32 = ry - bob;
         let hull_m: f32 = (1.0
             - fluid_smoothstep((0.0082 - aa_x).max(0.0), 0.0082 + aa_x, sb_dx.abs()))
-            * fluid_smoothstep(0.0002, 0.0012, sy)
-            * (1.0 - fluid_smoothstep(0.0042 - aa_y, 0.0042 + aa_y, sy));
+            * fluid_smoothstep(0.0, (d_ry * 2.4).max(0.0018), sy)
+            * (1.0 - fluid_smoothstep(0.0042 - aa_y, 0.0042 + aa_y, sy))
+            * waterline_aa;
         let sail_t: f32 = ((sy - 0.0038) / 0.0175).clamp(0.0, 1.0);
         let sail_l: f32 = -0.0012 - (1.0 - sail_t) * 0.0052;
         let sail_r: f32 = 0.0012 + (1.0 - sail_t) * 0.0072;
@@ -1051,13 +1080,18 @@ pub(crate) fn sample_projected_buoy(
     py: f32,
 ) -> Option<[f32; 5]> {
     let bbox: [f32; 4] = params.get_buoy_bbox();
-    let pad: f32 = 1.6;
+    let pad: f32 = 1.8;
     if px < bbox[0] - pad || px > bbox[1] + pad || py < bbox[2] - pad || py > bbox[3] + pad {
         return None;
     }
     let tris: &[ProjectedBoatTri; BUOY_TRI_COUNT] = params.get_buoy_tris();
-    let mut best_z: f32 = f32::INFINITY;
-    let mut best_hit: Option<[f32; 5]> = None;
+    let mut best_opaque_z: f32 = f32::INFINITY;
+    let mut best_opaque: Option<[f32; 5]> = None;
+    let mut front_z: f32 = f32::INFINITY;
+    let mut front_cov_sum: f32 = 0.0;
+    let mut front_r_w: f32 = 0.0;
+    let mut front_g_w: f32 = 0.0;
+    let mut front_b_w: f32 = 0.0;
     let mut total_cov: f32 = 0.0;
     for tri in tris.iter() {
         if !tri.get_valid() {
@@ -1078,10 +1112,10 @@ pub(crate) fn sample_projected_buoy(
         let min_d_px: f32 = (e0 * edge_inv[0] * sgn)
             .min(e1 * edge_inv[1] * sgn)
             .min(e2 * edge_inv[2] * sgn);
-        if min_d_px < -1.0 {
+        if min_d_px < -1.25 {
             continue;
         }
-        let tri_cov: f32 = fluid_smoothstep(-1.0, 0.70, min_d_px);
+        let tri_cov: f32 = fluid_smoothstep(-1.25, 0.95, min_d_px);
         total_cov = (total_cov + tri_cov).min(1.0);
         let w0: f32 = (e0 * inv_area).clamp(0.0, 1.0);
         let w1: f32 = (e1 * inv_area).clamp(0.0, 1.0);
@@ -1094,18 +1128,61 @@ pub(crate) fn sample_projected_buoy(
         let inv_z: f32 =
             bw0 / depths[0].max(0.05) + bw1 / depths[1].max(0.05) + bw2 / depths[2].max(0.05);
         let z_val: f32 = 1.0 / inv_z.max(1.0e-5);
-        if z_val < best_z {
-            best_z = z_val;
-            let base: [f32; 3] = tri.get_base_rgb();
-            best_hit = Some([base[0], base[1], base[2], z_val, total_cov]);
+        let base: [f32; 3] = tri.get_base_rgb();
+        if tri_cov >= 0.995 {
+            if z_val < best_opaque_z {
+                best_opaque_z = z_val;
+                best_opaque = Some([base[0], base[1], base[2], z_val, 1.0]);
+            }
+        } else if z_val < front_z - 0.16 {
+            front_z = z_val;
+            front_cov_sum = tri_cov;
+            front_r_w = base[0] * tri_cov;
+            front_g_w = base[1] * tri_cov;
+            front_b_w = base[2] * tri_cov;
+        } else if (z_val - front_z).abs() <= 0.16 {
+            front_z = front_z.min(z_val);
+            front_cov_sum += tri_cov;
+            front_r_w += base[0] * tri_cov;
+            front_g_w += base[1] * tri_cov;
+            front_b_w += base[2] * tri_cov;
         }
     }
-    if let Some(mut hit) = best_hit {
-        hit[4] = total_cov;
-        Some(hit)
+    let best_front_aa: Option<[f32; 5]> = if front_cov_sum > 1.0e-4 {
+        let inv_fw: f32 = 1.0 / front_cov_sum;
+        Some([
+            front_r_w * inv_fw,
+            front_g_w * inv_fw,
+            front_b_w * inv_fw,
+            front_z,
+            front_cov_sum.min(1.0),
+        ])
     } else {
         None
-    }
+    };
+    let chosen: [f32; 5] = match (best_opaque, best_front_aa) {
+        (Some(back), Some(front)) if front[3] < back[3] + 0.08 => {
+            let alpha: f32 = front[4];
+            let inv_a: f32 = 1.0 - alpha;
+            [
+                back[0] * inv_a + front[0] * alpha,
+                back[1] * inv_a + front[1] * alpha,
+                back[2] * inv_a + front[2] * alpha,
+                front[3].min(back[3]),
+                total_cov,
+            ]
+        }
+        (Some(mut back), _) => {
+            back[4] = total_cov;
+            back
+        }
+        (None, Some(mut front)) => {
+            front[4] = total_cov;
+            front
+        }
+        (None, None) => return None,
+    };
+    Some(chosen)
 }
 
 /// Shades a single horizontal scanline `pos_y` of the 1:1 photorealistic ocean, stormy-sunset sky, sparkling sun glitter, and floating 3D origami paper boat into linear HDR `hdr_row` and quarter-res bloom cells.
@@ -1179,14 +1256,54 @@ pub(crate) fn shade_ocean_scanline(
     let boat_wake_phase: f32 = sim_time * 3.8;
     let inv_tau: f32 = 1.0 / (PI * 2.0);
     let tau: f32 = PI * 2.0;
-    let cap_t1a: f32 = (sim_time * 3.7 * inv_tau).fract();
-    let cap_t1b: f32 = (sim_time * 4.4 * inv_tau).fract();
-    let cap_t1c: f32 = (sim_time * 5.1 * inv_tau).fract();
-    let cap_t2a: f32 = (sim_time * 6.2 * inv_tau).fract();
-    let cap_t2b: f32 = (sim_time * 7.3 * inv_tau).fract();
+    let cap_t1a_rad: f32 = (sim_time * 3.7 * inv_tau).fract() * tau;
+    let cap_t1b_rad: f32 = (sim_time * 4.4 * inv_tau).fract() * tau;
+    let cap_t1c_rad: f32 = (sim_time * 5.1 * inv_tau).fract() * tau;
+    let cap_t2a_rad: f32 = (sim_time * 6.2 * inv_tau).fract() * tau;
+    let cap_t2b_rad: f32 = (sim_time * 7.3 * inv_tau).fract() * tau;
     let edge_y_win: f32 = fluid_smoothstep(0.0, 0.045, v_norm.min(1.0 - v_norm));
+    let roll_span_mult: f32 = (roll_cos.abs() + roll_sin.abs()).max(1.0);
+    let ag_cap: f32 = agitation.min(1.45);
+    let inv_ag: f32 = 1.0 / agitation.max(1.0);
+    let buoy_x_const: f32 = -0.39 * aspect * 15.8 * (1.0 - 0.50 * roll_sin.abs());
     if let Some(b_row) = bloom_row.as_deref_mut() {
         b_row.fill([0.0, 0.0, 0.0]);
+    }
+    let pure_sky_row: bool =
+        roll_sin.abs() < 1.0e-5 && raw_dy > 0.24 && !row_may_hit_boat && !row_may_hit_buoy;
+    if pure_sky_row {
+        let ry_base: f32 = raw_dy * roll_cos;
+        let ry_rz_sq: f32 = ry_base * ry_base + OCEAN_CAMERA_FOCAL * OCEAN_CAMERA_FOCAL;
+        for pos_x in 0..out_w {
+            let px_f: f32 = (pos_x as f32) + 0.5;
+            let raw_dx: f32 = (px_f * inv_w - 0.5) * 2.0 * aspect;
+            let rx_u: f32 = raw_dx * roll_cos;
+            let inv_rlen: f32 = 1.0 / (rx_u * rx_u + ry_rz_sq).sqrt();
+            let rx: f32 = rx_u * inv_rlen;
+            let ry: f32 = ry_base * inv_rlen;
+            let rz: f32 = OCEAN_CAMERA_FOCAL * inv_rlen;
+            let sky_col: [f32; 3] = sample_sky_lut_bilinear(sky_lut, SKY_LUT_W, SKY_LUT_H, rx, ry);
+            let sun_add: [f32; 3] = eval_sun_disk_radiance([rx, ry, rz], sun_dir);
+            let r_out: f32 = sky_col[0] + sun_add[0];
+            let g_out: f32 = sky_col[1] + sun_add[1];
+            let b_out: f32 = sky_col[2] + sun_add[2];
+            let dst: usize = pos_x * 3;
+            hdr_row[dst] = r_out;
+            hdr_row[dst + 1] = g_out;
+            hdr_row[dst + 2] = b_out;
+            if let Some(b_row) = bloom_row.as_deref_mut()
+                && (pos_x & 3) == 0
+            {
+                let bx: usize = pos_x >> 2;
+                if bx < b_row.len() {
+                    let er: f32 = (r_out - OCEAN_BLOOM_THRESHOLD).max(0.0);
+                    let eg: f32 = (g_out - OCEAN_BLOOM_THRESHOLD).max(0.0);
+                    let eb: f32 = (b_out - OCEAN_BLOOM_THRESHOLD).max(0.0);
+                    b_row[bx] = [er.min(4.0), eg.min(4.0), eb.min(4.0)];
+                }
+            }
+        }
+        return;
     }
     for pos_x in 0..out_w {
         let px_f: f32 = (pos_x as f32) + 0.5;
@@ -1199,8 +1316,8 @@ pub(crate) fn shade_ocean_scanline(
         let rx: f32 = rx_u * inv_rlen;
         let ry: f32 = ry_u * inv_rlen;
         let rz: f32 = rz_u * inv_rlen;
-        let d_ry: f32 = (2.0 * inv_h) * inv_rlen * (1.0 - ry * ry).max(0.15);
-        let d_rx: f32 = (2.0 * inv_h) * inv_rlen;
+        let d_ry: f32 = (2.0 * inv_h) * inv_rlen * roll_span_mult * (1.0 - ry * ry).max(0.15);
+        let d_rx: f32 = (2.0 * inv_h) * inv_rlen * roll_span_mult;
         let mut r_out: f32;
         let mut g_out: f32;
         let mut b_out: f32;
@@ -1223,449 +1340,495 @@ pub(crate) fn shade_ocean_scanline(
             let neg_ry_true: f32 = (-ry).max(1.0e-4);
             let dist_true: f32 = OCEAN_CAMERA_HEIGHT_M / neg_ry_true;
             let mut dist_t: f32 = dist_true.min(600.0);
-            let px_span_z: f32 = dist_true * (d_ry / neg_ry_true);
-            let px_span_x: f32 = dist_true * d_rx;
-            let px_span: f32 = px_span_z.max(px_span_x);
-            let mut wx: f32 = rx * dist_t;
-            let mut wz: f32 = rz * dist_t;
-            if dist_true < 44.0 {
-                let p_fade: f32 = 1.0 - fluid_smoothstep(16.0, 44.0, dist_true);
-                let h0: f32 = eval_ocean_height_2oct(wx, wz, &wave_phases, agitation) * p_fade;
-                dist_t = ((OCEAN_CAMERA_HEIGHT_M - h0) / neg_ry_true).clamp(0.45, 600.0);
-                wx = rx * dist_t;
-                wz = rz * dist_t;
-                if dist_true < 26.0 {
-                    let p_fade2: f32 = 1.0 - fluid_smoothstep(12.0, 26.0, dist_true);
-                    let h1: f32 = eval_ocean_height_2oct(wx, wz, &wave_phases, agitation) * p_fade;
-                    let h_mid: f32 = h0 + (h1 - h0) * (0.62 * p_fade2);
-                    dist_t = ((OCEAN_CAMERA_HEIGHT_M - h_mid) / neg_ry_true).clamp(0.45, 600.0);
-                    wx = rx * dist_t;
-                    wz = rz * dist_t;
-                }
-            }
-            ocean_depth_m = wz;
-            let inv_xz: f32 = 1.0 / (rx * rx + rz * rz).sqrt().max(1.0e-4);
-            let w_eval: [f32; 5] = eval_ocean_waves_aniso(
-                wx,
-                wz,
-                &wave_phases,
-                agitation,
-                (rx * inv_xz, rz * inv_xz),
-                (px_span_z, px_span_x),
-                8,
-            );
-            ocean_wave_h = w_eval[0];
-            let near_steep: f32 = 1.0 + 0.46 * fast_exp_neg(dist_t * 0.068);
-            let mut dh_dx: f32 = w_eval[1] * near_steep;
-            let mut dh_dz: f32 = w_eval[2] * near_steep;
-            let mut normal_var: f32 = w_eval[4];
-            let cap_nyq1: f32 = px_span * 14.5 * 2.25;
-            let cap_aa1: f32 = if cap_nyq1 < 4.5 {
-                fast_exp_neg(0.5 * cap_nyq1 * cap_nyq1)
-            } else {
-                0.0
-            };
-            normal_var += 0.0014 * (1.0 - cap_aa1 * cap_aa1) * agitation.min(1.45);
-            if cap_aa1 > 0.001 {
-                let p1a: f32 =
-                    (((wx * 0.8572 + wz * 0.5150) * 14.2 * inv_tau).fract() + cap_t1a) * tau;
-                let p1b: f32 =
-                    (((wx * -0.4226 + wz * 0.9063) * 18.7 * inv_tau).fract() + cap_t1b) * tau;
-                let p1c: f32 =
-                    (((wx * 0.9613 + wz * -0.2756) * 23.4 * inv_tau).fract() + cap_t1c) * tau;
-                let g1a: f32 = fast_sin_cos(p1a).1 * 0.064 * cap_aa1 * agitation;
-                let g1b: f32 = fast_sin_cos(p1b).1 * 0.052 * cap_aa1 * agitation;
-                let g1c: f32 = fast_sin_cos(p1c).1 * 0.042 * cap_aa1 * agitation;
-                dh_dx += g1a * 0.8572 - g1b * 0.4226 + g1c * 0.9613;
-                dh_dz += g1a * 0.5150 + g1b * 0.9063 - g1c * 0.2756;
-            }
-            let cap_nyq2: f32 = px_span * 34.0 * 2.25;
-            let cap_aa2: f32 = if cap_nyq2 < 4.5 {
-                fast_exp_neg(0.5 * cap_nyq2 * cap_nyq2)
-            } else {
-                0.0
-            };
-            normal_var += 0.0008 * (1.0 - cap_aa2 * cap_aa2) * agitation.min(1.45);
-            if cap_aa2 > 0.001 {
-                let p2a: f32 =
-                    (((wx * -0.7547 + wz * -0.6561) * 31.8 * inv_tau).fract() + cap_t2a) * tau;
-                let p2b: f32 =
-                    (((wx * 0.2924 + wz * -0.9563) * 41.3 * inv_tau).fract() + cap_t2b) * tau;
-                let g2a: f32 = fast_sin_cos(p2a).1 * 0.036 * cap_aa2 * agitation;
-                let g2b: f32 = fast_sin_cos(p2b).1 * 0.026 * cap_aa2 * agitation;
-                dh_dx += g2a * -0.7547 + g2b * 0.2924;
-                dh_dz += g2a * -0.6561 - g2b * 0.9563;
-            }
-            normal_var = (normal_var + (px_span * 0.008).min(0.024)).clamp(0.0012, 0.072);
-            let crest_sharp: f32 = w_eval[3];
-            let mut wake_foam: f32 = 0.0;
-            if has_active_wake {
-                let edge_win: f32 =
-                    fluid_smoothstep(0.0, 0.045, u_norm.min(1.0 - u_norm)) * edge_y_win;
-                let fx_f: f32 = (u_norm * max_fx).clamp(0.0, max_fx);
-                let fx0: usize = fx_f as usize;
-                let fx1: usize = (fx0 + 1).min(fw.saturating_sub(1));
-                let tx_w: f32 = fx_f - (fx0 as f32);
-                let om_tx: f32 = 1.0 - tx_w;
-                let om_ty: f32 = 1.0 - ty_w;
-                let w00: f32 = om_tx * om_ty;
-                let w10: f32 = tx_w * om_ty;
-                let w01: f32 = om_tx * ty_w;
-                let w11: f32 = tx_w * ty_w;
-                let idx00: usize = wake_row0 + fx0;
-                let idx10: usize = wake_row0 + fx1;
-                let idx01: usize = wake_row1 + fx0;
-                let idx11: usize = wake_row1 + fx1;
-                let wake_u: f32 = (flow_u[idx00] * w00
-                    + flow_u[idx10] * w10
-                    + flow_u[idx01] * w01
-                    + flow_u[idx11] * w11)
-                    * edge_win;
-                let wake_v: f32 = (flow_v[idx00] * w00
-                    + flow_v[idx10] * w10
-                    + flow_v[idx01] * w01
-                    + flow_v[idx11] * w11)
-                    * edge_win;
-                wake_foam = (foam_field[idx00] * w00
-                    + foam_field[idx10] * w10
-                    + foam_field[idx01] * w01
-                    + foam_field[idx11] * w11)
-                    * edge_win;
-                if wake_u.abs() + wake_v.abs() > 0.001 {
-                    dh_dx += (wake_u * 0.22).clamp(-0.20, 0.20);
-                    dh_dz += (wake_v * 0.22).clamp(-0.20, 0.20);
-                }
-            }
-            let mut boat_ring_d2: f32 = 99.0;
-            let mut boat_local_nx: f32 = 0.0;
-            let mut boat_local_ny: f32 = 0.0;
-            if row_may_refl_boat && px_f >= refl_x0 && px_f <= refl_x1 {
-                let raw_bdx: f32 = px_f - boat_sx;
-                let raw_bdy: f32 = py_f - boat_wl_y;
-                let boat_dx: f32 = raw_bdx * roll_cos - raw_bdy * roll_sin;
-                let boat_dy: f32 = raw_bdx * roll_sin + raw_bdy * roll_cos;
-                boat_local_nx = boat_dx * inv_boat_half_w;
-                boat_local_ny = boat_dy * inv_boat_wl_half_h;
-                boat_ring_d2 = boat_local_nx * boat_local_nx + boat_local_ny * boat_local_ny;
-                if boat_ring_d2 > 0.30 && boat_ring_d2 < 12.8 {
-                    let r_hull: f32 = boat_ring_d2.sqrt();
-                    let rip_nyq: f32 = 16.5 * inv_boat_wl_half_h * 1.15;
-                    let rip_aa: f32 = if rip_nyq < 4.5 {
-                        fast_exp_neg(0.5 * rip_nyq * rip_nyq)
-                    } else {
-                        0.0
-                    };
-                    let rip_env: f32 = fast_exp_neg((r_hull - 0.85).max(0.0) * 1.08)
-                        * fluid_smoothstep(0.55, 0.92, r_hull)
-                        * rip_aa;
-                    let rip_wave: f32 =
-                        fast_sin_cos(r_hull * 16.5 - boat_wake_phase).1 * 0.36 * rip_env;
-                    let inv_rh: f32 = 1.0 / r_hull.max(0.1);
-                    dh_dx += boat_local_nx * inv_rh * rip_wave;
-                    dh_dz += boat_local_ny * inv_rh * rip_wave * 1.38;
-                }
-                if boat_local_nx > 0.32 && boat_local_nx < 5.6 && (boat_local_ny - 0.22).abs() < 3.4
-                {
-                    let kx: f32 = boat_local_nx - 0.32;
-                    let ky: f32 = boat_local_ny - 0.22;
-                    let arm_y: f32 = 0.42 + kx * 0.36;
-                    let d_arm: f32 = (ky.abs() - arm_y).abs();
-                    let rip_nyq: f32 = 16.5 * inv_boat_wl_half_h * 1.15;
-                    let rip_aa: f32 = if rip_nyq < 4.5 {
-                        fast_exp_neg(0.5 * rip_nyq * rip_nyq)
-                    } else {
-                        0.0
-                    };
-                    let k_env: f32 = fast_exp_neg(d_arm * d_arm * 3.8)
-                        * fluid_smoothstep(0.0, 0.45, kx)
-                        * fast_exp_neg(kx * 0.42)
-                        * rip_aa;
-                    let k_sl: f32 =
-                        fast_sin_cos(d_arm * 6.5 - kx * 1.9 - sim_time * 3.4).1 * 0.26 * k_env;
-                    let ky_sgn: f32 = (ky * 4.0).clamp(-1.0, 1.0);
-                    dh_dx -= 0.34 * k_sl;
-                    dh_dz += ky_sgn * k_sl;
-                }
-            }
-            let inv_nlen: f32 = 1.0 / (dh_dx * dh_dx + 1.0 + dh_dz * dh_dz).sqrt();
-            let mut nx: f32 = -dh_dx * inv_nlen;
-            let mut ny: f32 = inv_nlen;
-            let mut nz: f32 = -dh_dz * inv_nlen;
-            let vx: f32 = -rx;
-            let vy: f32 = -ry;
-            let vz: f32 = -rz;
-            let raw_ndv: f32 = nx * vx + ny * vy + nz * vz;
-            if raw_ndv < 0.08 {
-                let bend: f32 = fluid_smoothstep(0.08, -0.15, raw_ndv) * 0.65;
-                let bx: f32 = nx * (1.0 - bend);
-                let by: f32 = ny * (1.0 - bend) + bend;
-                let bz: f32 = nz * (1.0 - bend);
-                let inv_b: f32 = 1.0 / (bx * bx + by * by + bz * bz).sqrt().max(1.0e-5);
-                nx = bx * inv_b;
-                ny = by * inv_b;
-                nz = bz * inv_b;
-            }
-            let ndv: f32 = (nx * vx + ny * vy + nz * vz).clamp(0.015, 1.0);
-            let om_ndv: f32 = 1.0 - ndv;
-            let om2: f32 = om_ndv * om_ndv;
-            let fresnel: f32 = (WATER_FRESNEL_F0
-                + (0.94 - (normal_var * 1.8).min(0.32)) * om2 * om2 * om_ndv)
-                .clamp(0.022, 0.90);
-            let two_ndv: f32 = 2.0 * ndv;
-            let refl_x: f32 = two_ndv * nx - vx;
-            let refl_y: f32 = (two_ndv * ny - vy).max(0.008);
-            let refl_z: f32 = two_ndv * nz - vz;
-            let mut sky_refl: [f32; 3] = sample_hemi_oct_lut_bilinear(
-                refl_lut, REFL_LUT_W, REFL_LUT_H, refl_x, refl_y, refl_z,
-            );
-            let ax_w: f32 = rx / rz.max(0.25);
-            if dist_t > 34.0 {
-                let (far_w, near_w): (f32, f32) = eval_coastal_island_profile(ax_w + dh_dx * 0.045);
-                let isl_ref_h: f32 = near_w.max(far_w * 0.55);
-                let ref_band: f32 = (1.0
-                    - fluid_smoothstep(0.0, isl_ref_h * 1.25 + 0.008, neg_ry_true))
-                    * fluid_smoothstep(0.005, 0.026, isl_ref_h)
-                    * 0.46;
-                sky_refl[0] = sky_refl[0] * (1.0 - ref_band) + 0.14 * ref_band;
-                sky_refl[1] = sky_refl[1] * (1.0 - ref_band) + 0.26 * ref_band;
-                sky_refl[2] = sky_refl[2] * (1.0 - ref_band) + 0.36 * ref_band;
-            }
-            let cs_u: f32 = (wx + sun_dir[0] * 22.0) * 0.026 + sim_time * 0.016;
-            let cs_v: f32 = (wz + sun_dir[2] * 22.0) * 0.026 - sim_time * 0.009;
-            let cs_n1: f32 = ocean_value_noise_2d(cs_u, cs_v);
-            let cs_n2: f32 = 0.5 + 0.5 * fast_sin_cos(cs_u * 4.3 + cs_v * 2.9 + 1.4).0;
-            let cs_cov: f32 = fluid_smoothstep(0.45, 0.74, cs_n1 * 0.74 + cs_n2 * 0.26);
-            let cs_dist: f32 = fluid_smoothstep(4.0, 14.0, dist_t) * fast_exp_neg(dist_t * 0.0038);
-            let cloud_sun_vis: f32 = 1.0 - 0.58 * cs_cov * cs_dist;
-            let hx_u: f32 = vx + sun_dir[0];
-            let hy_u: f32 = vy + sun_dir[1];
-            let hz_u: f32 = vz + sun_dir[2];
-            let inv_hlen: f32 = 1.0 / (hx_u * hx_u + hy_u * hy_u + hz_u * hz_u).sqrt();
-            let hx: f32 = hx_u * inv_hlen;
-            let hy: f32 = hy_u * inv_hlen;
-            let hz: f32 = hz_u * inv_hlen;
-            let ndl: f32 = (nx * sun_dir[0] + ny * sun_dir[1] + nz * sun_dir[2]).max(0.0);
-            let ndh: f32 = (nx * hx + ny * hy + nz * hz).max(0.0);
-            let vdh: f32 = (vx * hx + vy * hy + vz * hz).clamp(0.0, 1.0);
-            let om_vh: f32 = 1.0 - vdh;
-            let om_vh2: f32 = om_vh * om_vh;
-            let fresnel_h: f32 =
-                WATER_FRESNEL_F0 + (1.0 - WATER_FRESNEL_F0) * om_vh2 * om_vh2 * om_vh;
-            let ndh2: f32 = ndh * ndh;
-            let a1_sq: f32 = 0.0012 + normal_var * 0.56;
-            let d1_den: f32 = ndh2 * (a1_sq - 1.0) + 1.0;
-            let ndf1: f32 = a1_sq / (PI * d1_den * d1_den).max(1.0e-5);
-            let k1: f32 = a1_sq.sqrt() * 0.5;
-            let vis1: f32 = 0.25 / ((ndv * (1.0 - k1) + k1) * (ndl * (1.0 - k1) + k1)).max(0.014);
-            let a2_sq: f32 = 0.0068 + normal_var * 0.72;
-            let d2_den: f32 = ndh2 * (a2_sq - 1.0) + 1.0;
-            let ndf2: f32 = a2_sq / (PI * d2_den * d2_den).max(1.0e-5);
-            let k2: f32 = a2_sq.sqrt() * 0.5;
-            let vis2: f32 = 0.25 / ((ndv * (1.0 - k2) + k2) * (ndl * (1.0 - k2) + k2)).max(0.034);
-            let core_e: f32 = (ndf1 * vis1 * ndl * fresnel_h).min(11.0);
-            let sheen_e: f32 = (ndf2 * vis2 * ndl * fresnel_h).min(2.0);
-            let grazing_mask: f32 = fluid_smoothstep(-0.02, 0.07, raw_ndv)
-                * fluid_smoothstep(d_ry * 1.0, d_ry * 7.0, neg_ry_true);
-            let spec_scale: f32 = (0.50 + 0.50 * cloud_sun_vis) * grazing_mask;
-            let spec_r: f32 = (core_e * 0.80 * 1.62 + sheen_e * 0.22 * 1.32) * spec_scale;
-            let spec_g: f32 = (core_e * 0.80 * 1.44 + sheen_e * 0.22 * 0.98) * spec_scale;
-            let spec_b: f32 = (core_e * 0.80 * 1.16 + sheen_e * 0.22 * 0.62) * spec_scale;
-            let crest_h: f32 = ((ocean_wave_h + 0.12) * 1.95).clamp(0.0, 1.0);
-            let crest_thin: f32 = fluid_smoothstep(0.22, 0.88, crest_h);
-            let trough_ao: f32 = 0.46 + 0.54 * fluid_smoothstep(-0.28, 0.22, ocean_wave_h);
-            let sss_ax: f32 = -sun_dir[0] + nx * 0.45;
-            let sss_ay: f32 = -sun_dir[1] + ny * 0.45;
-            let sss_az: f32 = -sun_dir[2] + nz * 0.45;
-            let inv_sa: f32 = 1.0
-                / (sss_ax * sss_ax + sss_ay * sss_ay + sss_az * sss_az)
-                    .sqrt()
-                    .max(1.0e-4);
-            let sss_v: f32 = ((vx * sss_ax + vy * sss_ay + vz * sss_az) * inv_sa).max(0.0);
-            let sss_back: f32 = sss_v * sss_v * sss_v;
-            let sss_side: f32 = ndl * 0.36 + 0.14;
-            let sss: f32 = (sss_back * 1.55 + sss_side * 0.42)
-                * crest_thin
-                * crest_thin
-                * (1.0 - fresnel * 0.85)
-                * fast_exp_neg(dist_t * 0.026)
-                * cloud_sun_vis;
-            let shoal_w: f32 = if dist_t < 68.0 {
-                let shoal_n: f32 = ocean_value_noise_2d(wx * 0.042 - 1.8, wz * 0.042 + 3.4);
-                let flank_bias: f32 = fluid_smoothstep(0.24, 0.88, ax_w.abs());
-                fluid_smoothstep(0.52, 0.84, shoal_n + flank_bias * 0.20)
-                    * fast_exp_neg(dist_t * 0.020)
-                    * (1.0 - fresnel * 0.82)
-                    * 0.48
-            } else {
-                0.0
-            };
-            let base_r: f32 =
-                (0.003 + (0.008 - 0.003) * trough_ao) * (1.0 - shoal_w) + 0.016 * shoal_w;
-            let base_g: f32 =
-                (0.084 + (0.225 - 0.084) * trough_ao) * (1.0 - shoal_w) + 0.415 * shoal_w;
-            let base_b: f32 = (0.38 + (0.60 - 0.38) * trough_ao) * (1.0 - shoal_w) + 0.65 * shoal_w;
-            let cloud_body: f32 = 0.70 + 0.30 * cloud_sun_vis;
-            let crest_fill: f32 = crest_thin * fast_exp_neg(dist_t * 0.032) * 0.28 * cloud_sun_vis;
-            let body_r: f32 = base_r * cloud_body + 0.022 * (sss * 1.22) + 0.012 * crest_fill;
-            let body_g: f32 = base_g * cloud_body + 0.64 * (sss * 1.22) + 0.36 * crest_fill;
-            let body_b: f32 = base_b * cloud_body + 0.76 * (sss * 1.22) + 0.72 * crest_fill;
-            let refl_weight: f32 = (fresnel * 0.74 + 0.025).clamp(0.025, 0.82);
-            r_out = body_r * (1.0 - refl_weight) + sky_refl[0] * refl_weight + spec_r;
-            g_out = body_g * (1.0 - refl_weight) + sky_refl[1] * refl_weight + spec_g;
-            b_out = body_b * (1.0 - refl_weight) + sky_refl[2] * refl_weight + spec_b;
-            if row_may_refl_boat && px_f >= refl_x0 && px_f <= refl_x1 {
-                let rel_x: f32 = px_f - boat_sx;
-                let rel_y: f32 = py_f - boat_wl_y;
-                let along_wl: f32 = rel_x * roll_cos - rel_y * roll_sin;
-                let down_wl: f32 = rel_x * roll_sin + rel_y * roll_cos;
-                if down_wl >= -4.0 && down_wl <= boat_height_px * 1.15 {
-                    let dy_below: f32 = down_wl.max(0.0);
-                    let below_frac: f32 = (dy_below / (boat_height_px * 1.15)).clamp(0.0, 1.0);
-                    let warp_scale: f32 = 0.45 + 1.18 * below_frac;
-                    let mir_along: f32 = along_wl + nx * boat_height_px * 0.44 * warp_scale;
-                    let mir_down: f32 = -dy_below * 0.84 + nz * boat_height_px * 0.26 * warp_scale;
-                    let refl_px: f32 = boat_sx + mir_along * roll_cos + mir_down * roll_sin;
-                    let refl_py: f32 = boat_wl_y - mir_along * roll_sin + mir_down * roll_cos;
-                    if let Some(hit) = sample_projected_boat(params, refl_px, refl_py, false) {
-                        let refl_fade: f32 = (1.0 - below_frac) * (1.0 - below_frac * 0.35);
-                        let wave_slice: f32 = fluid_smoothstep(-0.22, 0.14, nz);
-                        let boat_mix: f32 = (refl_fade
-                            * (0.20 + 0.56 * wave_slice)
-                            * (0.62 + 0.38 * fresnel)
-                            * hit[4])
-                            .clamp(0.0, 0.76);
-                        let warm_r: f32 = hit[0] * 0.52;
-                        let warm_g: f32 = hit[1] * 0.49;
-                        let warm_b: f32 = hit[2] * 0.45;
-                        r_out = r_out * (1.0 - boat_mix) + warm_r * boat_mix;
-                        g_out = g_out * (1.0 - boat_mix) + warm_g * boat_mix;
-                        b_out = b_out * (1.0 - boat_mix) + warm_b * boat_mix;
-                    }
-                }
-            }
-            if dist_t > 8.0 && dist_t < 26.0 {
-                let buoy_x: f32 = -0.39 * aspect * 15.8 * (1.0 - 0.50 * roll_sin.abs());
-                let brx: f32 = wx - buoy_x;
-                let brz: f32 = wz - 15.8;
-                let buoy_d2: f32 = brx * brx + brz * brz;
-                if buoy_d2 < 3.6 {
-                    let buoy_ao: f32 = (1.0 - fluid_smoothstep(0.08, 0.62, buoy_d2)) * 0.40;
-                    r_out *= 1.0 - buoy_ao;
-                    g_out *= 1.0 - buoy_ao;
-                    b_out *= 1.0 - buoy_ao;
-                    let buoy_aa: f32 = 1.0 - fluid_smoothstep(0.035, 0.28, px_span);
-                    let b_ring: f32 = fluid_smoothstep(0.14, 0.45, buoy_d2)
-                        * (1.0 - fluid_smoothstep(0.55, 1.85, buoy_d2));
-                    let b_rip: f32 =
-                        0.5 + 0.5 * fast_sin_cos(buoy_d2.sqrt() * 8.5 - sim_time * 3.8).1;
-                    let b_foam: f32 = b_ring * b_rip * 0.48 * buoy_aa;
-                    r_out = r_out * (1.0 - b_foam) + 0.92 * b_foam;
-                    g_out = g_out * (1.0 - b_foam) + 0.96 * b_foam;
-                    b_out = b_out * (1.0 - b_foam) + 1.00 * b_foam;
-                }
-            }
-            let foam_aa: f32 = 1.0 - fluid_smoothstep(0.045, 0.26, px_span);
-            let crest_norm: f32 = crest_sharp / agitation.max(1.0);
-            let crest_steep: f32 = fluid_smoothstep(0.24, 0.50, crest_norm)
-                * fluid_smoothstep(0.04, 0.20, ocean_wave_h);
-            let agit_boost: f32 = 0.82 + 0.50 * (agitation - 1.0).clamp(0.0, 1.2);
-            let cap_mask: f32 = crest_steep * agit_boost * foam_aa;
-            let lang_aa: f32 =
-                (1.0 - fluid_smoothstep(0.055, 0.30, px_span)) * fast_exp_neg(dist_t * 0.024);
-            let lang_mask: f32 = if lang_aa > 0.01 {
-                let l_u: f32 = (wx * 0.92 - wz * 0.39) * 0.46 + ocean_wave_h * 0.50;
-                let l_v: f32 = (wx * 0.39 + wz * 0.92) * 0.060 - sim_time * 0.034;
-                fluid_smoothstep(0.67, 0.85, ocean_value_noise_2d(l_u, l_v)) * lang_aa * 0.28
-            } else {
-                0.0
-            };
-            let raw_foam: f32 = (cap_mask + lang_mask + wake_foam * 0.44).clamp(0.0, 1.0);
-            if raw_foam > 0.015 {
-                let fn1: f32 =
-                    ocean_value_noise_2d(wx * 2.6 - sim_time * 0.14, wz * 2.6 + sim_time * 0.09);
-                let fn2: f32 =
-                    ocean_value_noise_2d(wx * 8.4 + sim_time * 0.24, wz * 8.4 - sim_time * 0.18);
-                let lace: f32 =
-                    fluid_smoothstep(0.32, 0.70, fn1 * 0.54 + fn2 * 0.46 + cap_mask * 0.34);
-                let foam_cov: f32 =
-                    ((cap_mask * lace * 0.86 + lang_mask * (0.48 + 0.52 * fn2) + wake_foam * 0.42)
-                        * (0.66 + 0.34 * cloud_sun_vis))
-                        .clamp(0.0, 0.88);
-                let foam_lit: f32 =
-                    (0.46 + 0.54 * ndl).clamp(0.0, 1.0) * (0.60 + 0.40 * cloud_sun_vis);
-                let f_r: f32 = 0.46 + (0.98 - 0.46) * foam_lit;
-                let f_g: f32 = 0.66 + (0.99 - 0.66) * foam_lit;
-                let f_b: f32 = 0.78 + (1.00 - 0.78) * foam_lit;
-                r_out = r_out * (1.0 - foam_cov) + f_r * foam_cov;
-                g_out = g_out * (1.0 - foam_cov) + f_g * foam_cov;
-                b_out = b_out * (1.0 - foam_cov) + f_b * foam_cov;
-            }
-            if boat_local_nx > -2.4 && boat_local_nx < 5.6 && boat_local_ny.abs() < 3.4 {
-                if boat_ring_d2 < 1.12 {
-                    let contact_ao: f32 = (1.0 - fluid_smoothstep(0.18, 1.06, boat_ring_d2)) * 0.46;
-                    r_out *= 1.0 - contact_ao;
-                    g_out *= 1.0 - contact_ao * 0.82;
-                    b_out *= 1.0 - contact_ao * 0.72;
-                }
-                let foam_ny: f32 = boat_local_ny - 0.16;
-                let foam_d2: f32 = boat_local_nx * boat_local_nx * 1.16 + foam_ny * foam_ny * 1.08;
-                let rim_band: f32 = fluid_smoothstep(0.40, 0.80, foam_d2)
-                    * (1.0 - fluid_smoothstep(0.88, 1.56, foam_d2))
-                    * fluid_smoothstep(-0.45, 0.24, boat_local_ny);
-                let aft_wake: f32 = fluid_smoothstep(0.20, 0.82, boat_local_nx)
-                    * (1.0 - fluid_smoothstep(0.88, 1.68, boat_local_nx))
-                    * (1.0 - fluid_smoothstep(0.18, 1.24, (boat_local_ny - 0.26).abs()))
-                    * 0.54;
-                let kx: f32 = (boat_local_nx - 0.28).max(0.0);
-                let ky: f32 = boat_local_ny - 0.22;
-                let arm_y: f32 = 0.44 + kx * 0.36;
-                let d_arm: f32 = (ky.abs() - arm_y).abs();
-                let kelvin_arms: f32 = fast_exp_neg(d_arm * d_arm * 4.6)
-                    * fluid_smoothstep(0.0, 0.45, kx)
-                    * fast_exp_neg(kx * 0.42)
-                    * 0.84;
-                let stern_trail: f32 = fast_exp_neg(ky * ky * 3.4)
-                    * fluid_smoothstep(0.10, 0.58, kx)
-                    * fast_exp_neg(kx * 0.50)
-                    * 0.70;
-                let bx_c: f32 = boat_local_nx + 0.98;
-                let by_c: f32 = boat_local_ny - 0.14;
-                let bow_curl: f32 = fast_exp_neg(bx_c * bx_c * 4.2 + by_c * by_c * 3.0) * 0.92;
-                let collar_mask: f32 =
-                    (rim_band + aft_wake + kelvin_arms + stern_trail + bow_curl).clamp(0.0, 1.0);
-                if collar_mask > 0.02 {
-                    let lacy_a: f32 = ocean_value_noise_2d(wx * 8.2 + 2.3, wz * 8.2 - 1.7);
-                    let lacy_b: f32 =
-                        ocean_value_noise_2d(wx * 21.0 - sim_time * 0.85, wz * 21.0 + 4.1);
-                    let flecks: f32 =
-                        ocean_value_noise_2d(wx * 42.0 + 7.1, wz * 42.0 - sim_time * 1.35);
-                    let foam_pat: f32 =
-                        fluid_smoothstep(0.38, 0.72, lacy_a * 0.42 + lacy_b * 0.36 + flecks * 0.22);
-                    let spray_dots: f32 = fluid_smoothstep(0.70, 0.86, flecks)
-                        * (rim_band + bow_curl)
-                        * 0.78
-                        * (1.0 - fluid_smoothstep(0.015, 0.08, px_span));
-                    let hull_foam: f32 =
-                        (collar_mask * foam_pat * 0.88 + spray_dots).clamp(0.0, 0.92);
-                    if hull_foam > 0.01 {
-                        r_out = r_out * (1.0 - hull_foam) + 0.96 * hull_foam;
-                        g_out = g_out * (1.0 - hull_foam) + 0.98 * hull_foam;
-                        b_out = b_out * (1.0 - hull_foam) + 1.00 * hull_foam;
-                    }
-                }
-            }
-            let horiz_blend: f32 = fast_exp_neg(neg_ry_true * 50.0);
+            let horiz_blend: f32 = fast_exp_neg(neg_ry_true * 52.0);
             let dist_haze: f32 = 1.0 - fast_exp_neg(dist_t * 0.0022);
-            let horiz_aa: f32 = 1.0 - fluid_smoothstep(0.0, d_ry * 1.75, neg_ry_true);
+            let horiz_aa: f32 = 1.0 - fluid_smoothstep(0.0, d_ry * 2.6, neg_ry_true);
             let atm_mix: f32 = horiz_blend.max(dist_haze).max(horiz_aa).clamp(0.0, 1.0);
             let atm_w: f32 = ((atm_mix - 0.002) * (1.0 / 0.998)).clamp(0.0, 1.0);
-            if atm_w > 0.0 {
+            if atm_w >= 0.996 {
                 let fog_ry: f32 = (d_ry * 0.5).max(0.0005);
                 let fog_sky: [f32; 3] =
                     sample_sky_lut_bilinear(sky_lut, SKY_LUT_W, SKY_LUT_H, rx, fog_ry);
-                r_out = r_out * (1.0 - atm_w) + fog_sky[0] * atm_w;
-                g_out = g_out * (1.0 - atm_w) + fog_sky[1] * atm_w;
-                b_out = b_out * (1.0 - atm_w) + fog_sky[2] * atm_w;
+                let fog_sun: [f32; 3] = eval_sun_disk_radiance([rx, fog_ry, rz], sun_dir);
+                r_out = fog_sky[0] + fog_sun[0];
+                g_out = fog_sky[1] + fog_sun[1];
+                b_out = fog_sky[2] + fog_sun[2];
+            } else {
+                let px_span_z: f32 = dist_true * (d_ry / neg_ry_true);
+                let px_span_x: f32 = dist_true * d_rx;
+                let px_span: f32 = px_span_z.max(px_span_x);
+                let cap_span: f32 = px_span_x.max(px_span_z * 0.58);
+                let mut wx: f32 = rx * dist_t;
+                let mut wz: f32 = rz * dist_t;
+                if dist_true < 44.0 {
+                    let p_fade: f32 = 1.0 - fluid_smoothstep(16.0, 44.0, dist_true);
+                    let h0: f32 = eval_ocean_height_2oct(wx, wz, &wave_phases, agitation) * p_fade;
+                    dist_t = ((OCEAN_CAMERA_HEIGHT_M - h0) / neg_ry_true).clamp(0.45, 600.0);
+                    wx = rx * dist_t;
+                    wz = rz * dist_t;
+                    if dist_true < 26.0 {
+                        let p_fade2: f32 = 1.0 - fluid_smoothstep(12.0, 26.0, dist_true);
+                        let h1: f32 =
+                            eval_ocean_height_2oct(wx, wz, &wave_phases, agitation) * p_fade;
+                        let h_mid: f32 = h0 + (h1 - h0) * (0.62 * p_fade2);
+                        dist_t = ((OCEAN_CAMERA_HEIGHT_M - h_mid) / neg_ry_true).clamp(0.45, 600.0);
+                        wx = rx * dist_t;
+                        wz = rz * dist_t;
+                    }
+                }
+                ocean_depth_m = wz;
+                let inv_xz: f32 = 1.0 / (rx * rx + rz * rz).sqrt().max(1.0e-4);
+                let w_eval: [f32; 5] = eval_ocean_waves_aniso(
+                    wx,
+                    wz,
+                    &wave_phases,
+                    agitation,
+                    (rx * inv_xz, rz * inv_xz),
+                    (px_span_z, px_span_x),
+                    8,
+                );
+                ocean_wave_h = w_eval[0];
+                let near_steep: f32 = 1.0 + 0.52 * fast_exp_neg(dist_t * 0.068);
+                let mut dh_dx: f32 = w_eval[1] * near_steep;
+                let mut dh_dz: f32 = w_eval[2] * near_steep;
+                let mut normal_var: f32 = w_eval[4];
+                let cap_nyq1: f32 = cap_span * 14.5 * 2.25;
+                let cap_aa1: f32 = if cap_nyq1 < 4.5 {
+                    fast_exp_neg(0.5 * cap_nyq1 * cap_nyq1)
+                } else {
+                    0.0
+                };
+                normal_var += 0.0014 * (1.0 - cap_aa1 * cap_aa1) * ag_cap;
+                if cap_aa1 > 0.001 {
+                    let p1a: f32 = (wx * 0.8572 + wz * 0.5150) * 14.2 + cap_t1a_rad;
+                    let p1b: f32 = (wx * -0.4226 + wz * 0.9063) * 18.7 + cap_t1b_rad;
+                    let p1c: f32 = (wx * 0.9613 + wz * -0.2756) * 23.4 + cap_t1c_rad;
+                    let g1a: f32 = fast_sin_cos(p1a).1 * 0.068 * cap_aa1 * agitation;
+                    let g1b: f32 = fast_sin_cos(p1b).1 * 0.055 * cap_aa1 * agitation;
+                    let g1c: f32 = fast_sin_cos(p1c).1 * 0.044 * cap_aa1 * agitation;
+                    dh_dx += g1a * 0.8572 - g1b * 0.4226 + g1c * 0.9613;
+                    dh_dz += g1a * 0.5150 + g1b * 0.9063 - g1c * 0.2756;
+                }
+                let cap_nyq2: f32 = cap_span * 34.0 * 2.25;
+                let cap_aa2: f32 = if cap_nyq2 < 4.5 {
+                    fast_exp_neg(0.5 * cap_nyq2 * cap_nyq2)
+                } else {
+                    0.0
+                };
+                normal_var += 0.0008 * (1.0 - cap_aa2 * cap_aa2) * ag_cap;
+                if cap_aa2 > 0.001 {
+                    let p2a: f32 = (wx * -0.7547 + wz * -0.6561) * 31.8 + cap_t2a_rad;
+                    let p2b: f32 = (wx * 0.2924 + wz * -0.9563) * 41.3 + cap_t2b_rad;
+                    let g2a: f32 = fast_sin_cos(p2a).1 * 0.038 * cap_aa2 * agitation;
+                    let g2b: f32 = fast_sin_cos(p2b).1 * 0.028 * cap_aa2 * agitation;
+                    dh_dx += g2a * -0.7547 + g2b * 0.2924;
+                    dh_dz += g2a * -0.6561 - g2b * 0.9563;
+                }
+                normal_var = (normal_var + (px_span * 0.008).min(0.024)).clamp(0.0012, 0.072);
+                let crest_sharp: f32 = w_eval[3];
+                let mut wake_foam: f32 = 0.0;
+                if has_active_wake && dist_t < 140.0 {
+                    let edge_win: f32 =
+                        fluid_smoothstep(0.0, 0.045, u_norm.min(1.0 - u_norm)) * edge_y_win;
+                    let fx_f: f32 = (u_norm * max_fx).clamp(0.0, max_fx);
+                    let fx0: usize = fx_f as usize;
+                    let fx1: usize = (fx0 + 1).min(fw.saturating_sub(1));
+                    let tx_w: f32 = fx_f - (fx0 as f32);
+                    let om_tx: f32 = 1.0 - tx_w;
+                    let om_ty: f32 = 1.0 - ty_w;
+                    let w00: f32 = om_tx * om_ty;
+                    let w10: f32 = tx_w * om_ty;
+                    let w01: f32 = om_tx * ty_w;
+                    let w11: f32 = tx_w * ty_w;
+                    let idx00: usize = wake_row0 + fx0;
+                    let idx10: usize = wake_row0 + fx1;
+                    let idx01: usize = wake_row1 + fx0;
+                    let idx11: usize = wake_row1 + fx1;
+                    let wake_u: f32 = (flow_u[idx00] * w00
+                        + flow_u[idx10] * w10
+                        + flow_u[idx01] * w01
+                        + flow_u[idx11] * w11)
+                        * edge_win;
+                    let wake_v: f32 = (flow_v[idx00] * w00
+                        + flow_v[idx10] * w10
+                        + flow_v[idx01] * w01
+                        + flow_v[idx11] * w11)
+                        * edge_win;
+                    wake_foam = (foam_field[idx00] * w00
+                        + foam_field[idx10] * w10
+                        + foam_field[idx01] * w01
+                        + foam_field[idx11] * w11)
+                        * edge_win;
+                    if wake_u.abs() + wake_v.abs() > 0.001 {
+                        dh_dx += (wake_u * 0.22).clamp(-0.20, 0.20);
+                        dh_dz += (wake_v * 0.22).clamp(-0.20, 0.20);
+                    }
+                }
+                let mut boat_ring_d2: f32 = 99.0;
+                let mut boat_local_nx: f32 = 0.0;
+                let mut boat_local_ny: f32 = 0.0;
+                if row_may_refl_boat && px_f >= refl_x0 && px_f <= refl_x1 {
+                    let raw_bdx: f32 = px_f - boat_sx;
+                    let raw_bdy: f32 = py_f - boat_wl_y;
+                    let boat_dx: f32 = raw_bdx * roll_cos - raw_bdy * roll_sin;
+                    let boat_dy: f32 = raw_bdx * roll_sin + raw_bdy * roll_cos;
+                    boat_local_nx = boat_dx * inv_boat_half_w;
+                    boat_local_ny = boat_dy * inv_boat_wl_half_h;
+                    boat_ring_d2 = boat_local_nx * boat_local_nx + boat_local_ny * boat_local_ny;
+                    if boat_ring_d2 > 0.30 && boat_ring_d2 < 12.8 {
+                        let r_hull: f32 = boat_ring_d2.sqrt();
+                        let rip_nyq: f32 = 16.5 * inv_boat_wl_half_h * 1.15;
+                        let rip_aa: f32 = if rip_nyq < 4.5 {
+                            fast_exp_neg(0.5 * rip_nyq * rip_nyq)
+                        } else {
+                            0.0
+                        };
+                        let rip_env: f32 = fast_exp_neg((r_hull - 0.85).max(0.0) * 1.08)
+                            * fluid_smoothstep(0.55, 0.92, r_hull)
+                            * rip_aa;
+                        let rip_wave: f32 =
+                            fast_sin_cos(r_hull * 16.5 - boat_wake_phase).1 * 0.36 * rip_env;
+                        let inv_rh: f32 = 1.0 / r_hull.max(0.1);
+                        dh_dx += boat_local_nx * inv_rh * rip_wave;
+                        dh_dz += boat_local_ny * inv_rh * rip_wave * 1.38;
+                    }
+                    if boat_local_nx > 0.32
+                        && boat_local_nx < 5.6
+                        && (boat_local_ny - 0.22).abs() < 3.4
+                    {
+                        let kx: f32 = boat_local_nx - 0.32;
+                        let ky: f32 = boat_local_ny - 0.22;
+                        let arm_y: f32 = 0.42 + kx * 0.36;
+                        let d_arm: f32 = (ky.abs() - arm_y).abs();
+                        let rip_nyq: f32 = 16.5 * inv_boat_wl_half_h * 1.15;
+                        let rip_aa: f32 = if rip_nyq < 4.5 {
+                            fast_exp_neg(0.5 * rip_nyq * rip_nyq)
+                        } else {
+                            0.0
+                        };
+                        let k_env: f32 = fast_exp_neg(d_arm * d_arm * 3.8)
+                            * fluid_smoothstep(0.0, 0.45, kx)
+                            * fast_exp_neg(kx * 0.42)
+                            * rip_aa;
+                        let k_sl: f32 =
+                            fast_sin_cos(d_arm * 6.5 - kx * 1.9 - sim_time * 3.4).1 * 0.26 * k_env;
+                        let ky_sgn: f32 = (ky * 4.0).clamp(-1.0, 1.0);
+                        dh_dx -= 0.34 * k_sl;
+                        dh_dz += ky_sgn * k_sl;
+                    }
+                }
+                let inv_nlen: f32 = 1.0 / (dh_dx * dh_dx + 1.0 + dh_dz * dh_dz).sqrt();
+                let mut nx: f32 = -dh_dx * inv_nlen;
+                let mut ny: f32 = inv_nlen;
+                let mut nz: f32 = -dh_dz * inv_nlen;
+                let vx: f32 = -rx;
+                let vy: f32 = -ry;
+                let vz: f32 = -rz;
+                let raw_ndv: f32 = nx * vx + ny * vy + nz * vz;
+                if raw_ndv < 0.08 {
+                    let bend: f32 = fluid_smoothstep(0.08, -0.15, raw_ndv) * 0.65;
+                    let bx: f32 = nx * (1.0 - bend);
+                    let by: f32 = ny * (1.0 - bend) + bend;
+                    let bz: f32 = nz * (1.0 - bend);
+                    let inv_b: f32 = 1.0 / (bx * bx + by * by + bz * bz).sqrt().max(1.0e-5);
+                    nx = bx * inv_b;
+                    ny = by * inv_b;
+                    nz = bz * inv_b;
+                }
+                let ndv: f32 = (nx * vx + ny * vy + nz * vz).clamp(0.015, 1.0);
+                let om_ndv: f32 = 1.0 - ndv;
+                let om2: f32 = om_ndv * om_ndv;
+                let fresnel: f32 = (WATER_FRESNEL_F0
+                    + (0.94 - (normal_var * 1.8).min(0.32)) * om2 * om2 * om_ndv)
+                    .clamp(0.022, 0.90);
+                let two_ndv: f32 = 2.0 * ndv;
+                let refl_x: f32 = two_ndv * nx - vx;
+                let refl_y: f32 = (two_ndv * ny - vy).max(0.008);
+                let refl_z: f32 = two_ndv * nz - vz;
+                let mut sky_refl: [f32; 3] = sample_hemi_oct_lut_bilinear(
+                    refl_lut, REFL_LUT_W, REFL_LUT_H, refl_x, refl_y, refl_z,
+                );
+                let ax_w: f32 = rx / rz.max(0.25);
+                if dist_t > 22.0 {
+                    let d_ax_w: f32 = d_rx / rz.max(0.25);
+                    let (far_w, near_w): (f32, f32) =
+                        eval_coastal_island_profile_filtered(ax_w + dh_dx * 0.045, d_ax_w);
+                    let isl_ref_h: f32 = near_w.max(far_w * 0.55);
+                    let dist_ramp: f32 = fluid_smoothstep(22.0, 44.0, dist_t);
+                    let wl_soft: f32 = fluid_smoothstep(0.0, d_ry * 2.6, neg_ry_true);
+                    let ref_band: f32 = (1.0
+                        - fluid_smoothstep(0.0, isl_ref_h * 1.25 + 0.008, neg_ry_true))
+                        * fluid_smoothstep(0.005, 0.026, isl_ref_h)
+                        * dist_ramp
+                        * wl_soft
+                        * 0.46;
+                    sky_refl[0] = sky_refl[0] * (1.0 - ref_band) + 0.14 * ref_band;
+                    sky_refl[1] = sky_refl[1] * (1.0 - ref_band) + 0.26 * ref_band;
+                    sky_refl[2] = sky_refl[2] * (1.0 - ref_band) + 0.36 * ref_band;
+                }
+                let cloud_sun_vis: f32 = if dist_t > 4.0 && dist_t < 240.0 {
+                    let cs_u: f32 = (wx + sun_dir[0] * 22.0) * 0.026 + sim_time * 0.016;
+                    let cs_v: f32 = (wz + sun_dir[2] * 22.0) * 0.026 - sim_time * 0.009;
+                    let cs_n1: f32 = ocean_value_noise_2d(cs_u, cs_v);
+                    let cs_n2: f32 = 0.5 + 0.5 * fast_sin_cos(cs_u * 4.3 + cs_v * 2.9 + 1.4).0;
+                    let cs_cov: f32 = fluid_smoothstep(0.45, 0.74, cs_n1 * 0.74 + cs_n2 * 0.26);
+                    let cs_dist: f32 =
+                        fluid_smoothstep(4.0, 14.0, dist_t) * fast_exp_neg(dist_t * 0.0038);
+                    1.0 - 0.58 * cs_cov * cs_dist
+                } else {
+                    1.0
+                };
+                let ndl: f32 = (nx * sun_dir[0] + ny * sun_dir[1] + nz * sun_dir[2]).max(0.0);
+                let grazing_mask: f32 = fluid_smoothstep(-0.02, 0.07, raw_ndv)
+                    * fluid_smoothstep(d_ry * 1.2, d_ry * 7.5, neg_ry_true);
+                let (spec_r, spec_g, spec_b): (f32, f32, f32) =
+                    if grazing_mask > 0.001 && ndl > 0.001 {
+                        let hx_u: f32 = vx + sun_dir[0];
+                        let hy_u: f32 = vy + sun_dir[1];
+                        let hz_u: f32 = vz + sun_dir[2];
+                        let inv_hlen: f32 = 1.0 / (hx_u * hx_u + hy_u * hy_u + hz_u * hz_u).sqrt();
+                        let hx: f32 = hx_u * inv_hlen;
+                        let hy: f32 = hy_u * inv_hlen;
+                        let hz: f32 = hz_u * inv_hlen;
+                        let ndh: f32 = (nx * hx + ny * hy + nz * hz).max(0.0);
+                        let vdh: f32 = (vx * hx + vy * hy + vz * hz).clamp(0.0, 1.0);
+                        let om_vh: f32 = 1.0 - vdh;
+                        let om_vh2: f32 = om_vh * om_vh;
+                        let fresnel_h: f32 =
+                            WATER_FRESNEL_F0 + (1.0 - WATER_FRESNEL_F0) * om_vh2 * om_vh2 * om_vh;
+                        let ndh2: f32 = ndh * ndh;
+                        let a1_sq: f32 = 0.0012 + normal_var * 0.56;
+                        let d1_den: f32 = ndh2 * (a1_sq - 1.0) + 1.0;
+                        let ndf1: f32 = a1_sq / (PI * d1_den * d1_den).max(1.0e-5);
+                        let k1: f32 = a1_sq.sqrt() * 0.5;
+                        let vis1: f32 =
+                            0.25 / ((ndv * (1.0 - k1) + k1) * (ndl * (1.0 - k1) + k1)).max(0.014);
+                        let a2_sq: f32 = 0.0068 + normal_var * 0.72;
+                        let d2_den: f32 = ndh2 * (a2_sq - 1.0) + 1.0;
+                        let ndf2: f32 = a2_sq / (PI * d2_den * d2_den).max(1.0e-5);
+                        let k2: f32 = a2_sq.sqrt() * 0.5;
+                        let vis2: f32 =
+                            0.25 / ((ndv * (1.0 - k2) + k2) * (ndl * (1.0 - k2) + k2)).max(0.034);
+                        let core_e: f32 = (ndf1 * vis1 * ndl * fresnel_h).min(11.0);
+                        let sheen_e: f32 = (ndf2 * vis2 * ndl * fresnel_h).min(2.0);
+                        let spec_scale: f32 = (0.50 + 0.50 * cloud_sun_vis) * grazing_mask;
+                        (
+                            (core_e * 0.80 * 1.62 + sheen_e * 0.22 * 1.32) * spec_scale,
+                            (core_e * 0.80 * 1.44 + sheen_e * 0.22 * 0.98) * spec_scale,
+                            (core_e * 0.80 * 1.16 + sheen_e * 0.22 * 0.62) * spec_scale,
+                        )
+                    } else {
+                        (0.0, 0.0, 0.0)
+                    };
+                let crest_h: f32 = ((ocean_wave_h + 0.12) * 1.95).clamp(0.0, 1.0);
+                let crest_thin: f32 = fluid_smoothstep(0.22, 0.88, crest_h);
+                let trough_ao: f32 = 0.46 + 0.54 * fluid_smoothstep(-0.28, 0.22, ocean_wave_h);
+                let sss_ax: f32 = -sun_dir[0] + nx * 0.45;
+                let sss_ay: f32 = -sun_dir[1] + ny * 0.45;
+                let sss_az: f32 = -sun_dir[2] + nz * 0.45;
+                let inv_sa: f32 = 1.0
+                    / (sss_ax * sss_ax + sss_ay * sss_ay + sss_az * sss_az)
+                        .sqrt()
+                        .max(1.0e-4);
+                let sss_v: f32 = ((vx * sss_ax + vy * sss_ay + vz * sss_az) * inv_sa).max(0.0);
+                let sss_back: f32 = sss_v * sss_v * sss_v;
+                let sss_side: f32 = ndl * 0.36 + 0.14;
+                let sss: f32 = (sss_back * 1.55 + sss_side * 0.42)
+                    * crest_thin
+                    * crest_thin
+                    * (1.0 - fresnel * 0.85)
+                    * fast_exp_neg(dist_t * 0.026)
+                    * cloud_sun_vis;
+                let shoal_w: f32 = if dist_t < 68.0 {
+                    let shoal_n: f32 = ocean_value_noise_2d(wx * 0.042 - 1.8, wz * 0.042 + 3.4);
+                    let flank_bias: f32 = fluid_smoothstep(0.24, 0.88, ax_w.abs());
+                    fluid_smoothstep(0.52, 0.84, shoal_n + flank_bias * 0.20)
+                        * fast_exp_neg(dist_t * 0.020)
+                        * (1.0 - fresnel * 0.82)
+                        * 0.48
+                } else {
+                    0.0
+                };
+                let base_r: f32 =
+                    (0.003 + (0.008 - 0.003) * trough_ao) * (1.0 - shoal_w) + 0.016 * shoal_w;
+                let base_g: f32 =
+                    (0.084 + (0.225 - 0.084) * trough_ao) * (1.0 - shoal_w) + 0.415 * shoal_w;
+                let base_b: f32 =
+                    (0.38 + (0.60 - 0.38) * trough_ao) * (1.0 - shoal_w) + 0.65 * shoal_w;
+                let cloud_body: f32 = 0.70 + 0.30 * cloud_sun_vis;
+                let crest_fill: f32 =
+                    crest_thin * fast_exp_neg(dist_t * 0.032) * 0.28 * cloud_sun_vis;
+                let body_r: f32 = base_r * cloud_body + 0.022 * (sss * 1.22) + 0.012 * crest_fill;
+                let body_g: f32 = base_g * cloud_body + 0.64 * (sss * 1.22) + 0.36 * crest_fill;
+                let body_b: f32 = base_b * cloud_body + 0.76 * (sss * 1.22) + 0.72 * crest_fill;
+                let refl_weight: f32 = (fresnel * 0.74 + 0.025).clamp(0.025, 0.82);
+                r_out = body_r * (1.0 - refl_weight) + sky_refl[0] * refl_weight + spec_r;
+                g_out = body_g * (1.0 - refl_weight) + sky_refl[1] * refl_weight + spec_g;
+                b_out = body_b * (1.0 - refl_weight) + sky_refl[2] * refl_weight + spec_b;
+                if row_may_refl_boat && px_f >= refl_x0 && px_f <= refl_x1 {
+                    let rel_x: f32 = px_f - boat_sx;
+                    let rel_y: f32 = py_f - boat_wl_y;
+                    let along_wl: f32 = rel_x * roll_cos - rel_y * roll_sin;
+                    let down_wl: f32 = rel_x * roll_sin + rel_y * roll_cos;
+                    if down_wl >= -4.0 && down_wl <= boat_height_px * 1.15 {
+                        let dy_below: f32 = down_wl.max(0.0);
+                        let below_frac: f32 = (dy_below / (boat_height_px * 1.15)).clamp(0.0, 1.0);
+                        let warp_scale: f32 = 0.45 + 1.18 * below_frac;
+                        let mir_along: f32 = along_wl + nx * boat_height_px * 0.44 * warp_scale;
+                        let mir_down: f32 =
+                            -dy_below * 0.84 + nz * boat_height_px * 0.26 * warp_scale;
+                        let refl_px: f32 = boat_sx + mir_along * roll_cos + mir_down * roll_sin;
+                        let refl_py: f32 = boat_wl_y - mir_along * roll_sin + mir_down * roll_cos;
+                        if let Some(hit) = sample_projected_boat(params, refl_px, refl_py, false) {
+                            let refl_fade: f32 = (1.0 - below_frac) * (1.0 - below_frac * 0.35);
+                            let wave_slice: f32 = fluid_smoothstep(-0.22, 0.14, nz);
+                            let boat_mix: f32 = (refl_fade
+                                * (0.20 + 0.56 * wave_slice)
+                                * (0.62 + 0.38 * fresnel)
+                                * hit[4])
+                                .clamp(0.0, 0.76);
+                            let warm_r: f32 = hit[0] * 0.52;
+                            let warm_g: f32 = hit[1] * 0.49;
+                            let warm_b: f32 = hit[2] * 0.45;
+                            r_out = r_out * (1.0 - boat_mix) + warm_r * boat_mix;
+                            g_out = g_out * (1.0 - boat_mix) + warm_g * boat_mix;
+                            b_out = b_out * (1.0 - boat_mix) + warm_b * boat_mix;
+                        }
+                    }
+                }
+                if dist_t > 8.0 && dist_t < 26.0 {
+                    let brx: f32 = wx - buoy_x_const;
+                    let brz: f32 = wz - 15.8;
+                    let buoy_d2: f32 = brx * brx + brz * brz;
+                    if buoy_d2 < 3.6 {
+                        let buoy_ao: f32 = (1.0 - fluid_smoothstep(0.08, 0.62, buoy_d2)) * 0.40;
+                        r_out *= 1.0 - buoy_ao;
+                        g_out *= 1.0 - buoy_ao;
+                        b_out *= 1.0 - buoy_ao;
+                        let buoy_aa: f32 = 1.0 - fluid_smoothstep(0.035, 0.28, px_span);
+                        let b_ring: f32 = fluid_smoothstep(0.14, 0.45, buoy_d2)
+                            * (1.0 - fluid_smoothstep(0.55, 1.85, buoy_d2));
+                        let b_rip: f32 =
+                            0.5 + 0.5 * fast_sin_cos(buoy_d2.sqrt() * 8.5 - sim_time * 3.8).1;
+                        let b_foam: f32 = b_ring * b_rip * 0.48 * buoy_aa;
+                        r_out = r_out * (1.0 - b_foam) + 0.92 * b_foam;
+                        g_out = g_out * (1.0 - b_foam) + 0.96 * b_foam;
+                        b_out = b_out * (1.0 - b_foam) + 1.00 * b_foam;
+                    }
+                }
+                let foam_aa: f32 = 1.0 - fluid_smoothstep(0.045, 0.26, px_span);
+                let crest_norm: f32 = crest_sharp * inv_ag;
+                let crest_steep: f32 = fluid_smoothstep(0.24, 0.50, crest_norm)
+                    * fluid_smoothstep(0.04, 0.20, ocean_wave_h);
+                let agit_boost: f32 = 0.82 + 0.50 * (agitation - 1.0).clamp(0.0, 1.2);
+                let cap_mask: f32 = crest_steep * agit_boost * foam_aa;
+                let lang_aa: f32 =
+                    (1.0 - fluid_smoothstep(0.055, 0.30, px_span)) * fast_exp_neg(dist_t * 0.024);
+                let lang_mask: f32 = if lang_aa > 0.01 {
+                    let l_u: f32 = (wx * 0.92 - wz * 0.39) * 0.46 + ocean_wave_h * 0.50;
+                    let l_v: f32 = (wx * 0.39 + wz * 0.92) * 0.060 - sim_time * 0.034;
+                    fluid_smoothstep(0.67, 0.85, ocean_value_noise_2d(l_u, l_v)) * lang_aa * 0.28
+                } else {
+                    0.0
+                };
+                let raw_foam: f32 = (cap_mask + lang_mask + wake_foam * 0.44).clamp(0.0, 1.0);
+                if raw_foam > 0.015 {
+                    let fn1: f32 = ocean_value_noise_2d(
+                        wx * 2.6 - sim_time * 0.14,
+                        wz * 2.6 + sim_time * 0.09,
+                    );
+                    let fn2: f32 = ocean_value_noise_2d(
+                        wx * 8.4 + sim_time * 0.24,
+                        wz * 8.4 - sim_time * 0.18,
+                    );
+                    let lace: f32 =
+                        fluid_smoothstep(0.32, 0.70, fn1 * 0.54 + fn2 * 0.46 + cap_mask * 0.34);
+                    let foam_cov: f32 = ((cap_mask * lace * 0.86
+                        + lang_mask * (0.48 + 0.52 * fn2)
+                        + wake_foam * 0.42)
+                        * (0.66 + 0.34 * cloud_sun_vis))
+                        .clamp(0.0, 0.88);
+                    let foam_lit: f32 =
+                        (0.46 + 0.54 * ndl).clamp(0.0, 1.0) * (0.60 + 0.40 * cloud_sun_vis);
+                    let f_r: f32 = 0.46 + (0.98 - 0.46) * foam_lit;
+                    let f_g: f32 = 0.66 + (0.99 - 0.66) * foam_lit;
+                    let f_b: f32 = 0.78 + (1.00 - 0.78) * foam_lit;
+                    r_out = r_out * (1.0 - foam_cov) + f_r * foam_cov;
+                    g_out = g_out * (1.0 - foam_cov) + f_g * foam_cov;
+                    b_out = b_out * (1.0 - foam_cov) + f_b * foam_cov;
+                }
+                if boat_local_nx > -2.4 && boat_local_nx < 5.6 && boat_local_ny.abs() < 3.4 {
+                    if boat_ring_d2 < 1.12 {
+                        let contact_ao: f32 =
+                            (1.0 - fluid_smoothstep(0.18, 1.06, boat_ring_d2)) * 0.46;
+                        r_out *= 1.0 - contact_ao;
+                        g_out *= 1.0 - contact_ao * 0.82;
+                        b_out *= 1.0 - contact_ao * 0.72;
+                    }
+                    let foam_ny: f32 = boat_local_ny - 0.16;
+                    let foam_d2: f32 =
+                        boat_local_nx * boat_local_nx * 1.16 + foam_ny * foam_ny * 1.08;
+                    let rim_band: f32 = fluid_smoothstep(0.40, 0.80, foam_d2)
+                        * (1.0 - fluid_smoothstep(0.88, 1.56, foam_d2))
+                        * fluid_smoothstep(-0.45, 0.24, boat_local_ny);
+                    let aft_wake: f32 = fluid_smoothstep(0.20, 0.82, boat_local_nx)
+                        * (1.0 - fluid_smoothstep(0.88, 1.68, boat_local_nx))
+                        * (1.0 - fluid_smoothstep(0.18, 1.24, (boat_local_ny - 0.26).abs()))
+                        * 0.54;
+                    let kx: f32 = (boat_local_nx - 0.28).max(0.0);
+                    let ky: f32 = boat_local_ny - 0.22;
+                    let arm_y: f32 = 0.44 + kx * 0.36;
+                    let d_arm: f32 = (ky.abs() - arm_y).abs();
+                    let kelvin_arms: f32 = fast_exp_neg(d_arm * d_arm * 4.6)
+                        * fluid_smoothstep(0.0, 0.45, kx)
+                        * fast_exp_neg(kx * 0.42)
+                        * 0.84;
+                    let stern_trail: f32 = fast_exp_neg(ky * ky * 3.4)
+                        * fluid_smoothstep(0.10, 0.58, kx)
+                        * fast_exp_neg(kx * 0.50)
+                        * 0.70;
+                    let bx_c: f32 = boat_local_nx + 0.98;
+                    let by_c: f32 = boat_local_ny - 0.14;
+                    let bow_curl: f32 = fast_exp_neg(bx_c * bx_c * 4.2 + by_c * by_c * 3.0) * 0.92;
+                    let collar_mask: f32 =
+                        (rim_band + aft_wake + kelvin_arms + stern_trail + bow_curl)
+                            .clamp(0.0, 1.0);
+                    if collar_mask > 0.02 {
+                        let lacy_a: f32 = ocean_value_noise_2d(wx * 8.2 + 2.3, wz * 8.2 - 1.7);
+                        let lacy_b: f32 =
+                            ocean_value_noise_2d(wx * 21.0 - sim_time * 0.85, wz * 21.0 + 4.1);
+                        let flecks: f32 =
+                            ocean_value_noise_2d(wx * 42.0 + 7.1, wz * 42.0 - sim_time * 1.35);
+                        let foam_pat: f32 = fluid_smoothstep(
+                            0.38,
+                            0.72,
+                            lacy_a * 0.42 + lacy_b * 0.36 + flecks * 0.22,
+                        );
+                        let spray_dots: f32 = fluid_smoothstep(0.70, 0.86, flecks)
+                            * (rim_band + bow_curl)
+                            * 0.78
+                            * (1.0 - fluid_smoothstep(0.015, 0.08, px_span));
+                        let hull_foam: f32 =
+                            (collar_mask * foam_pat * 0.88 + spray_dots).clamp(0.0, 0.92);
+                        if hull_foam > 0.01 {
+                            r_out = r_out * (1.0 - hull_foam) + 0.96 * hull_foam;
+                            g_out = g_out * (1.0 - hull_foam) + 0.98 * hull_foam;
+                            b_out = b_out * (1.0 - hull_foam) + 1.00 * hull_foam;
+                        }
+                    }
+                }
+                if atm_w > 0.0 {
+                    let fog_ry: f32 = (d_ry * 0.5).max(0.0005);
+                    let fog_sky: [f32; 3] =
+                        sample_sky_lut_bilinear(sky_lut, SKY_LUT_W, SKY_LUT_H, rx, fog_ry);
+                    let fog_sun: [f32; 3] = eval_sun_disk_radiance([rx, fog_ry, rz], sun_dir);
+                    let hor_r: f32 = fog_sky[0] + fog_sun[0];
+                    let hor_g: f32 = fog_sky[1] + fog_sun[1];
+                    let hor_b: f32 = fog_sky[2] + fog_sun[2];
+                    r_out = r_out * (1.0 - atm_w) + hor_r * atm_w;
+                    g_out = g_out * (1.0 - atm_w) + hor_g * atm_w;
+                    b_out = b_out * (1.0 - atm_w) + hor_b * atm_w;
+                }
             }
         }
         if row_may_hit_buoy && let Some(buoy_hit) = sample_projected_buoy(params, px_f, py_f) {
@@ -1804,14 +1967,23 @@ pub(crate) fn tonemap_ocean_scanline(
     let brow1: usize = by1 * bw;
     let max_bx: usize = bw.saturating_sub(1);
     let max_bx_f: f32 = max_bx as f32;
+    let row_has_bloom: bool = has_bloom
+        && (bloom[brow0..(brow0 + bw)]
+            .iter()
+            .any(|cell: &[f32; 3]| cell[0] > 1.0e-4 || cell[1] > 1.0e-4 || cell[2] > 1.0e-4)
+            || bloom[brow1..(brow1 + bw)]
+                .iter()
+                .any(|cell: &[f32; 3]| cell[0] > 1.0e-4 || cell[1] > 1.0e-4 || cell[2] > 1.0e-4));
     let v_vig: f32 = (((pos_y as f32) + 0.5) / (out_h.max(1) as f32)) - 0.5;
+    let v_vig_sq: f32 = v_vig * v_vig;
     let inv_w: f32 = 1.0 / (out_w.max(1) as f32);
+    let y_ign_base: f32 = (pos_y as f32) * 0.005_837_15;
     for pos_x in 0..out_w {
         let src: usize = pos_x * 3;
         let mut r_val: f32 = hdr_row[src];
         let mut g_val: f32 = hdr_row[src + 1];
         let mut b_val: f32 = hdr_row[src + 2];
-        if has_bloom {
+        if row_has_bloom {
             let bx_f: f32 = ((pos_x as f32) * 0.25).clamp(0.0, max_bx_f);
             let bx0: usize = bx_f as usize;
             let bx1: usize = (bx0 + 1).min(max_bx);
@@ -1830,11 +2002,15 @@ pub(crate) fn tonemap_ocean_scanline(
             b_val += (c00[2] * w00 + c10[2] * w10 + c01[2] * w01 + c11[2] * w11) * 0.19;
         }
         let u_vig: f32 = (((pos_x as f32) + 0.5) * inv_w) - 0.5;
-        let vig: f32 = (1.0 - (u_vig * u_vig + v_vig * v_vig) * 0.34).clamp(0.76, 1.0);
+        let vig: f32 = (1.0 - (u_vig * u_vig + v_vig_sq) * 0.34).clamp(0.76, 1.0);
+        let ign_a: f32 = (pos_x as f32) * 0.067_110_56 + y_ign_base;
+        let ign_b: f32 = 52.982_918 * (ign_a - (ign_a as u32 as f32));
+        let ign_hash: f32 = ign_b - (ign_b as u32 as f32);
+        let ocean_dither: f32 = (ign_hash - 0.5) * (1.0 / 255.0);
         let dst: usize = pos_x * 4;
-        rgba_row[dst] = lut_aces_to_u8(aces_lut, r_val * vig);
-        rgba_row[dst + 1] = lut_aces_to_u8(aces_lut, g_val * vig);
-        rgba_row[dst + 2] = lut_aces_to_u8(aces_lut, b_val * vig);
+        rgba_row[dst] = lut_aces_to_u8(aces_lut, (r_val * vig + ocean_dither).max(0.0));
+        rgba_row[dst + 1] = lut_aces_to_u8(aces_lut, (g_val * vig + ocean_dither).max(0.0));
+        rgba_row[dst + 2] = lut_aces_to_u8(aces_lut, (b_val * vig + ocean_dither).max(0.0));
         rgba_row[dst + 3] = 255;
     }
 }

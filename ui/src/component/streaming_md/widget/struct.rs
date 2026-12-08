@@ -31,6 +31,11 @@ pub struct EuvStreamingMarkdown {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) thinking_elapsed_ms: Option<Signal<u64>>,
+    /// When `true`, mounts fenced `EuvCodeBlock` children collapsed by default (`false` by default).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) code_blocks_collapsed_by_default: bool,
     /// Optional hyperlink click callback receiving the target URL.
     #[new(skip)]
     #[debug(skip)]

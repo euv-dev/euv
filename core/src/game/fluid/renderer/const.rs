@@ -27,8 +27,8 @@ pub(crate) const REFL_LUT_W: usize = 80;
 /// Pre-baked hemi-octahedral 360-degree ocean-reflection sky LUT height in texels.
 pub(crate) const REFL_LUT_H: usize = 80;
 
-/// Cloud drift interval in seconds between amortized spherical sky LUT refreshes (`12.5 Hz`).
-pub(crate) const SKY_LUT_REFRESH_INTERVAL_SECS: f32 = 0.08;
+/// Cloud drift interval in seconds between amortized spherical sky LUT refreshes (`10 Hz`).
+pub(crate) const SKY_LUT_REFRESH_INTERVAL_SECS: f32 = 0.10;
 
 /// Number of entries in the L1-resident ACES filmic + sRGB gamma LUT (`0..=1024`).
 pub(crate) const ACES_LUT_SIZE: usize = 1025;
@@ -85,6 +85,16 @@ pub(crate) const OCEAN_WAVE_SPECTRUM: [[f32; 5]; 8] = [
     [-0.7880, -0.6157, 7.21, 0.028, 3.08],
     [0.7314, -0.6820, 11.85, 0.018, 3.82],
     [-0.3746, 0.9272, 19.30, 0.0105, 4.68],
+];
+
+/// Precomputed suffix sums of unresolved high-frequency Gerstner wave slope variance (`0.10 * (amp * freq)^2`) for O(1) Nyquist early-break.
+pub(crate) const OCEAN_WAVE_TAIL_RMS: [f32; 8] = [
+    0.0279432, 0.0260608, 0.0234468, 0.0202025, 0.0166168, 0.0127320, 0.0086564, 0.0041067,
+];
+
+/// Precomputed per-octave Gerstner slope variance terms (`0.10 * (amp * freq)^2`) hoisted out of the hot water pixel loop.
+pub(crate) const OCEAN_WAVE_RMS_SQ: [f32; 8] = [
+    0.0018824, 0.0026140, 0.0032443, 0.0035857, 0.0038848, 0.0040756, 0.0045497, 0.0041067,
 ];
 
 /// Total number of watertight 3D origami paper boat triangles projected per frame.

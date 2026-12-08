@@ -109,6 +109,11 @@ pub(crate) struct SignalEntry {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) sub_count: u32,
+    /// `ReactiveRuntime::clean_epoch` stamped when all reachable subscribers were already marked dirty/scheduled.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) notified_epoch: u64,
 }
 
 /// Storage entry for a lazy memoized derived computation inside the reactive arena.
@@ -438,6 +443,11 @@ pub struct ReactiveRuntime {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) clock: u64,
+    /// Monotonic epoch incremented whenever any memo cleans, effect unschedules, or scope resumes, enabling O(1) skip of redundant signal fanout walks.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) clean_epoch: u64,
     /// Type-keyed root-lifetime global state signal registry.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]

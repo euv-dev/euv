@@ -3267,7 +3267,7 @@ fn metal_encode_gpu_scene_pass(
                 + (sun[1] - sky_last_sun[1]).abs()
                 + (sun[2] - sky_last_sun[2]).abs();
             let sim_time: f32 = ocean.get_sim_time();
-            if *sky_tex_h == 0 || (sim_time - *sky_last_time).abs() >= 0.05 || sun_delta > 1.0e-3 {
+            if *sky_tex_h == 0 || (sim_time - *sky_last_time).abs() >= 0.10 || sun_delta > 1.0e-3 {
                 if *sky_tex_h == 0 {
                     let unified_mem: bool = cfg!(target_arch = "aarch64");
                     *sky_tex_h = metal_create_offscreen_render_texture(
@@ -5426,37 +5426,15 @@ pub fn compile_display_list_direct_gpu_batch(
                 radius,
                 border,
             } => {
-                let snapped: Rect = snap_physical_rect(*rect, scale);
-                let quad: [f32; 4] = [
-                    snapped.get_x(),
-                    snapped.get_y(),
-                    snapped.get_width(),
-                    snapped.get_height(),
-                ];
-                if quad[2] <= 0.0 || quad[3] <= 0.0 || active_clip.get_width() <= 0.0 {
+                if active_clip.get_width() <= 0.0 {
                     continue;
                 }
-                let border_width: f32 = if border.get_width() > 0.0 {
-                    (border.get_width() * scale).round().max(1.0)
-                } else {
-                    0.0
-                };
-                let query_val: GpuQuadInstance = GpuQuadInstance {
-                    rect: quad,
-                    clip: clip_arr,
-                    color: color.to_f32_array(),
-                    secondary_color: border.get_color().to_f32_array(),
-                    radii: [
-                        radius.get_top_left() * scale,
-                        radius.get_top_right() * scale,
-                        radius.get_bottom_right() * scale,
-                        radius.get_bottom_left() * scale,
-                    ],
-                    stroke_or_blur: border_width,
-                    angle_rad: 0.0,
-                    kind: GpuPrimitiveKind::RoundedRect as u32,
-                    reserved: 0,
-                };
+                let query_val: GpuQuadInstance = GpuQuadInstance::from_rounded_rect(
+                    *rect, *color, *radius, *border, clip_arr, scale, true,
+                );
+                if query_val.rect[2] <= 0.0 || query_val.rect[3] <= 0.0 {
+                    continue;
+                }
                 push_direct_gpu_primitive(
                     &mut primitives,
                     &mut draw_ranges,
@@ -5471,32 +5449,15 @@ pub fn compile_display_list_direct_gpu_batch(
                 gradient,
                 radius,
             } => {
-                let snapped: Rect = snap_physical_rect(*rect, scale);
-                let quad: [f32; 4] = [
-                    snapped.get_x(),
-                    snapped.get_y(),
-                    snapped.get_width(),
-                    snapped.get_height(),
-                ];
-                if quad[2] <= 0.0 || quad[3] <= 0.0 || active_clip.get_width() <= 0.0 {
+                if active_clip.get_width() <= 0.0 {
                     continue;
                 }
-                let quat_val: GpuQuadInstance = GpuQuadInstance {
-                    rect: quad,
-                    clip: clip_arr,
-                    color: gradient.get_start_color().to_f32_array(),
-                    secondary_color: gradient.get_end_color().to_f32_array(),
-                    radii: [
-                        radius.get_top_left() * scale,
-                        radius.get_top_right() * scale,
-                        radius.get_bottom_right() * scale,
-                        radius.get_bottom_left() * scale,
-                    ],
-                    stroke_or_blur: 0.0,
-                    angle_rad: gradient.get_angle_deg().to_radians(),
-                    kind: GpuPrimitiveKind::Gradient as u32,
-                    reserved: 0,
-                };
+                let quat_val: GpuQuadInstance = GpuQuadInstance::from_linear_gradient(
+                    *rect, *gradient, *radius, clip_arr, scale,
+                );
+                if quat_val.rect[2] <= 0.0 || quat_val.rect[3] <= 0.0 {
+                    continue;
+                }
                 push_direct_gpu_primitive(
                     &mut primitives,
                     &mut draw_ranges,
@@ -5511,31 +5472,9 @@ pub fn compile_display_list_direct_gpu_batch(
                 radius,
                 shadow,
             } => {
-                let spread: f32 = shadow.get_spread_radius() * scale;
-                let blur: f32 = (shadow.get_blur_radius().max(0.5) * scale).min(96.0);
-                let sigma: f32 = (blur * 0.5).max(0.75);
-                let pad: f32 = (sigma * 3.0).ceil();
-                let base_rect: Rect = snap_physical_rect(*rect, scale);
-                let cx: f32 = base_rect.get_x() + (shadow.get_offset_x() * scale).round() - spread;
-                let cy: f32 = base_rect.get_y() + (shadow.get_offset_y() * scale).round() - spread;
-                let cw: f32 = (base_rect.get_width() + spread * 2.0).max(1.0);
-                let ch: f32 = (base_rect.get_height() + spread * 2.0).max(1.0);
-                let corner_vec: GpuQuadInstance = GpuQuadInstance {
-                    rect: [cx - pad, cy - pad, cw + pad * 2.0, ch + pad * 2.0],
-                    clip: clip_arr,
-                    color: shadow.get_color().to_f32_array(),
-                    secondary_color: [0.0; 4],
-                    radii: [
-                        (radius.get_top_left() * scale + spread).max(0.0),
-                        (radius.get_top_right() * scale + spread).max(0.0),
-                        (radius.get_bottom_right() * scale + spread).max(0.0),
-                        (radius.get_bottom_left() * scale + spread).max(0.0),
-                    ],
-                    stroke_or_blur: sigma,
-                    angle_rad: pad,
-                    kind: GpuPrimitiveKind::Shadow as u32,
-                    reserved: 0,
-                };
+                let corner_vec: GpuQuadInstance = GpuQuadInstance::from_box_shadow(
+                    *rect, *radius, *shadow, clip_arr, scale, 96.0,
+                );
                 push_direct_gpu_primitive(
                     &mut primitives,
                     &mut draw_ranges,
@@ -5794,61 +5733,25 @@ pub fn compile_display_list_direct_gpu_batch(
                         None
                     },
                 );
-                let last_w_phys: f32 = if let Some(atlas) = glyph_atlas.as_deref_mut() {
-                    let phys_font_px: f32 = (style.get_font_size() * scale).max(6.0);
-                    let letter_sp: f32 = style.get_letter_spacing() * scale;
-                    if let Some(line) = meas.get_lines().last() {
-                        let mut acc: f32 = 0.0;
-                        for ch in line.get_text().chars() {
-                            if ch == ' ' || ch == '\t' {
-                                acc += measure_char_advance(ch, *style) * scale + letter_sp;
-                            } else {
-                                let key: GlyphKey =
-                                    GlyphKey::from_text_style(ch, phys_font_px, *style);
-                                let geometry_val: &RasterizedGlyph = match font_provider {
-                                    Some(fp) => atlas.get_or_rasterize_with(key, fp),
-                                    None => atlas.get_or_rasterize(key),
-                                };
-                                acc += (geometry_val.get_advance() as f32).max(1.0) + letter_sp;
-                            }
-                        }
-                        acc
-                    } else {
-                        0.0
-                    }
-                } else {
-                    meas.get_lines()
-                        .last()
-                        .map(TextLine::get_width)
-                        .unwrap_or(0.0)
-                        * scale
-                };
-                let line_idx: usize = meas.get_lines().len().saturating_sub(1);
-                let trailing_gap_phys: f32 = if last_w_phys > 0.0 { 1.0 * scale } else { 0.0 };
-                let caret_x_phys: f32 =
-                    (text_rect.get_x() * scale + last_w_phys + trailing_gap_phys).clamp(
-                        content_rect.get_x() * scale,
-                        ((content_rect.right() - 2.0) * scale).max(content_rect.get_x() * scale),
-                    );
-                let caret_y: f32 = if *multiline {
-                    (content_rect.get_y()
-                        + (line_idx as f32) * meas.get_line_height_px()
-                        + ((meas.get_line_height_px() - caret_height) * 0.5).max(0.0))
-                    .clamp(
-                        content_rect.get_y(),
-                        (content_rect.bottom() - caret_height).max(content_rect.get_y()),
-                    )
-                } else {
-                    content_rect.get_y()
-                        + ((content_rect.get_height() - caret_height) * 0.5).max(0.0)
-                };
+                let layout_tail: Option<(&str, usize, f32)> =
+                    meas.get_lines().last().map(|line: &TextLine| {
+                        (
+                            line.get_text().as_str(),
+                            meas.get_lines().len(),
+                            meas.get_line_height_px(),
+                        )
+                    });
+                let caret_quad: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+                    text,
+                    layout_tail,
+                    (*text_rect, *content_rect),
+                    *style,
+                    (*caret_height, scale, *multiline),
+                    glyph_atlas.as_deref_mut(),
+                    font_provider,
+                );
                 let query_val_primary: GpuQuadInstance = GpuQuadInstance {
-                    rect: [
-                        caret_x_phys.round(),
-                        (caret_y * scale).round(),
-                        (1.5 * scale).max(1.0),
-                        (caret_height * scale).max(2.0),
-                    ],
+                    rect: caret_quad,
                     clip: clip_arr,
                     color: color.to_f32_array(),
                     secondary_color: [0.0; 4],
@@ -6079,25 +5982,8 @@ pub fn compile_display_list_direct_gpu_batch(
                 radius,
                 color,
             } => {
-                let red_val: f32 = radius * scale;
-                let pad: f32 = 1.5;
-                let extent: f32 = red_val + pad;
-                let query_val_inner: GpuQuadInstance = GpuQuadInstance {
-                    rect: [
-                        center.get_x() * scale - extent,
-                        center.get_y() * scale - extent,
-                        extent * 2.0,
-                        extent * 2.0,
-                    ],
-                    clip: clip_arr,
-                    color: color.to_f32_array(),
-                    secondary_color: [0.0; 4],
-                    radii: [red_val; 4],
-                    stroke_or_blur: red_val,
-                    angle_rad: 0.0,
-                    kind: GpuPrimitiveKind::Circle as u32,
-                    reserved: 0,
-                };
+                let query_val_inner: GpuQuadInstance =
+                    GpuQuadInstance::from_circle(*center, *radius, *color, clip_arr, scale);
                 push_direct_gpu_primitive(
                     &mut primitives,
                     &mut draw_ranges,
@@ -6113,34 +5999,8 @@ pub fn compile_display_list_direct_gpu_batch(
                 color,
                 width,
             } => {
-                let fx0: f32 = from.get_x() * scale;
-                let fy0: f32 = from.get_y() * scale;
-                let fx1: f32 = to.get_x() * scale;
-                let fy1: f32 = to.get_y() * scale;
-                let dx: f32 = fx1 - fx0;
-                let dy: f32 = fy1 - fy0;
-                let stroke_px: f32 = (width * scale).max(1.0);
-                let pad: f32 = stroke_px * 0.5 + 1.5;
-                let min_x: f32 = fx0.min(fx1) - pad;
-                let min_y: f32 = fy0.min(fy1) - pad;
-                let max_x: f32 = fx0.max(fx1) + pad;
-                let max_y: f32 = fy0.max(fy1) + pad;
-                let query_val_local: GpuQuadInstance = GpuQuadInstance {
-                    rect: [
-                        min_x,
-                        min_y,
-                        (max_x - min_x).max(2.0),
-                        (max_y - min_y).max(2.0),
-                    ],
-                    clip: clip_arr,
-                    color: color.to_f32_array(),
-                    secondary_color: [0.0; 4],
-                    radii: [fx0, fy0, fx1, fy1],
-                    stroke_or_blur: stroke_px,
-                    angle_rad: dy.atan2(dx),
-                    kind: GpuPrimitiveKind::Line as u32,
-                    reserved: 0,
-                };
+                let query_val_local: GpuQuadInstance =
+                    GpuQuadInstance::from_line(*from, *to, *color, *width, clip_arr, scale);
                 push_direct_gpu_primitive(
                     &mut primitives,
                     &mut draw_ranges,
@@ -6151,31 +6011,8 @@ pub fn compile_display_list_direct_gpu_batch(
                 );
             }
             DrawCommand::Triangle { p0, p1, p2, color } => {
-                let min_x: f32 = p0.get_x().min(p1.get_x()).min(p2.get_x()) * scale - 1.5;
-                let min_y: f32 = p0.get_y().min(p1.get_y()).min(p2.get_y()) * scale - 1.5;
-                let max_x: f32 = p0.get_x().max(p1.get_x()).max(p2.get_x()) * scale + 1.5;
-                let max_y: f32 = p0.get_y().max(p1.get_y()).max(p2.get_y()) * scale + 1.5;
-                let query_val_cur: GpuQuadInstance = GpuQuadInstance {
-                    rect: [
-                        min_x,
-                        min_y,
-                        (max_x - min_x).max(2.0),
-                        (max_y - min_y).max(2.0),
-                    ],
-                    clip: clip_arr,
-                    color: color.to_f32_array(),
-                    secondary_color: [p0.get_x() * scale, p0.get_y() * scale, 0.0, 0.0],
-                    radii: [
-                        p1.get_x() * scale,
-                        p1.get_y() * scale,
-                        p2.get_x() * scale,
-                        p2.get_y() * scale,
-                    ],
-                    stroke_or_blur: 0.0,
-                    angle_rad: 0.0,
-                    kind: GpuPrimitiveKind::Triangle as u32,
-                    reserved: 3,
-                };
+                let query_val_cur: GpuQuadInstance =
+                    GpuQuadInstance::from_triangle(*p0, *p1, *p2, *color, clip_arr, scale);
                 push_direct_gpu_primitive(
                     &mut primitives,
                     &mut draw_ranges,

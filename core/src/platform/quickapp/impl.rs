@@ -699,7 +699,7 @@ impl PlatformBackend for QuickAppPlatform {
     ///
     /// - `Vec<WindowEvent>` - Pending events.
     fn poll_events(&mut self) -> Vec<WindowEvent> {
-        take(self.get_mut_pending_events())
+        drain_events_preserving_capacity(self.get_mut_pending_events())
     }
 
     /// Pauses or resumes the QuickApp canvas frame pump flag.
@@ -902,8 +902,7 @@ impl PlatformNavigation for QuickAppPlatform {
     ///
     /// - `Result<(), PlatformError>` - Navigation status.
     fn navigate_to(&mut self, route: &str) -> Result<(), PlatformError> {
-        if !route.is_empty() {
-            self.get_mut_route_stack().push(route.to_string());
+        if host_navigate_to(self.get_mut_route_stack(), route) {
             self.get_mut_outbound_commands()
                 .push(QuickAppHostCommand::RouterPush(route.to_string()));
         }
@@ -921,12 +920,7 @@ impl PlatformNavigation for QuickAppPlatform {
     ///
     /// - `Result<(), PlatformError>` - Navigation status.
     fn navigate_back(&mut self, delta: u32) -> Result<(), PlatformError> {
-        let steps: u32 = delta.max(1);
-        for _ in 0..steps {
-            if self.get_route_stack().len() > 1 {
-                let _: Option<String> = self.get_mut_route_stack().pop();
-            }
-        }
+        let steps: u32 = host_navigate_back(self.get_mut_route_stack(), delta);
         self.get_mut_outbound_commands()
             .push(QuickAppHostCommand::RouterBack(steps));
         Ok(())
@@ -942,10 +936,7 @@ impl PlatformNavigation for QuickAppPlatform {
     ///
     /// - `&str` - Active page route.
     fn current_route(&self) -> &str {
-        self.get_route_stack()
-            .last()
-            .map(String::as_str)
-            .unwrap_or(QUICKAPP_DEFAULT_ROUTE)
+        host_current_route(self.get_route_stack().as_slice(), QUICKAPP_DEFAULT_ROUTE)
     }
 }
 

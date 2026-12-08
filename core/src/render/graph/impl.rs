@@ -25,6 +25,8 @@ impl Default for IncrementalGpuGlyphAtlas {
             needs_full_upload: false,
             submission_needs_full_upload: true,
             total_uploaded_bytes: 0,
+            ascii_cache_style: u32::MAX,
+            ascii_cache_slots: [None; 128],
         }
     }
 }
@@ -45,6 +47,24 @@ impl IncrementalGpuGlyphAtlas {
         self.get_placements().get(&key).copied()
     }
 
+    /// Packs a glyph style tuple into a compact 32-bit key for the direct ASCII placement table.
+    ///
+    /// # Arguments
+    ///
+    /// - `GlyphKey` - Quantized glyph lookup key.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Packed style bits excluding codepoint.
+    #[inline(always)]
+    #[must_use]
+    fn ascii_style_sig(key: GlyphKey) -> u32 {
+        (key.get_size_tenths() as u32)
+            | ((key.get_bold() as u32) << 16)
+            | ((key.get_monospace() as u32) << 17)
+            | ((key.get_italic() as u32) << 18)
+    }
+
     /// Packs a single rasterized glyph into the persistent R8 shelf and queues its dirty sub-rect for GPU upload.
     ///
     /// # Arguments
@@ -56,7 +76,33 @@ impl IncrementalGpuGlyphAtlas {
     ///
     /// - `GpuGlyphPlacement` - Resolved atlas placement and normalized UV rectangle.
     pub fn insert_or_get(&mut self, key: GlyphKey, glyph: &RasterizedGlyph) -> GpuGlyphPlacement {
+        let code: u32 = key.get_codepoint() as u32;
+        let style_sig: u32 = Self::ascii_style_sig(key);
+        if code < 128 {
+            let Self {
+                ascii_cache_style,
+                ascii_cache_slots,
+                ..
+            } = self;
+            if *ascii_cache_style == style_sig
+                && let Some(hit) = ascii_cache_slots[code as usize]
+            {
+                return hit;
+            }
+        }
         if let Some(existing) = self.get_placements().get(&key).copied() {
+            if code < 128 {
+                let Self {
+                    ascii_cache_style,
+                    ascii_cache_slots,
+                    ..
+                } = self;
+                if *ascii_cache_style != style_sig {
+                    *ascii_cache_style = style_sig;
+                    ascii_cache_slots.fill(None);
+                }
+                ascii_cache_slots[code as usize] = Some(existing);
+            }
             return existing;
         }
         let glyph_w: u32 = glyph.get_width();
@@ -126,6 +172,18 @@ impl IncrementalGpuGlyphAtlas {
         let placement: GpuGlyphPlacement =
             GpuGlyphPlacement::new(dst_x, dst_y, glyph_w, glyph_h, uv_rect);
         let _: Option<GpuGlyphPlacement> = self.get_mut_placements().insert(key, placement);
+        if code < 128 {
+            let Self {
+                ascii_cache_style,
+                ascii_cache_slots,
+                ..
+            } = self;
+            if *ascii_cache_style != style_sig {
+                *ascii_cache_style = style_sig;
+                ascii_cache_slots.fill(None);
+            }
+            ascii_cache_slots[code as usize] = Some(placement);
+        }
         self.set_cursor_x(
             dst_x
                 .saturating_add(glyph_w)
@@ -272,6 +330,15 @@ impl IncrementalGpuGlyphAtlas {
         self.set_height(next_height);
         self.set_needs_full_upload(true);
         self.set_submission_needs_full_upload(true);
+        {
+            let Self {
+                ascii_cache_style,
+                ascii_cache_slots,
+                ..
+            } = self;
+            *ascii_cache_style = u32::MAX;
+            ascii_cache_slots.fill(None);
+        }
         for placement in self.get_mut_placements().values_mut() {
             let uv: [u16; 4] = encode_glyph_atlas_uv(
                 placement.get_x(),
@@ -296,6 +363,13 @@ impl IncrementalGpuGlyphAtlas {
         self.get_mut_submission_dirty_rects().clear();
         self.set_needs_full_upload(true);
         self.set_submission_needs_full_upload(true);
+        let Self {
+            ascii_cache_style,
+            ascii_cache_slots,
+            ..
+        } = self;
+        *ascii_cache_style = u32::MAX;
+        ascii_cache_slots.fill(None);
     }
 }
 
@@ -323,21 +397,28 @@ impl Default for IncrementalGpuImageAtlas {
             submission_dirty_rects: Vec::new(),
             submission_needs_full_upload: true,
             revision: 0,
+            shelf_reset_epoch: 0,
+            identity_cache: [ImageIdentityCacheEntry::default(); 16],
+            identity_cursor: 0,
         }
     }
 }
 
 /// Incremental shelf packing, edge-clamped gutter blitting, and dirty-rect upload tracking for `IncrementalGpuImageAtlas`.
 impl IncrementalGpuImageAtlas {
-    /// Recycles atlas shelves at frame start when dynamic occupancy approaches capacity so mid-frame UV invalidations never occur.
+    /// Prepares the persistent image atlas for a new frame without evicting resident visible images mid-scroll.
     pub fn begin_frame(&mut self) {
-        let height_limit: u32 = (self.get_height().saturating_mul(3)) / 4;
-        if self.get_cursor_y() >= height_limit
+        if self.get_cursor_y() >= self.get_height()
             && self.get_height() >= GPU_IMAGE_ATLAS_MAX_DIM
-            && self.get_placements().len() > 8
+            && self.get_placements().len() > 16
         {
             self.reset_shelves();
         }
+    }
+
+    /// Resets all packed shelves so the caller can repack every currently visible image at a tighter resolution cap.
+    pub(crate) fn reset_for_frame_repack(&mut self) {
+        self.reset_shelves();
     }
 
     /// Packs an RGBA8 image into the persistent shelf atlas (or reuses its cached placement by content hash) with a `1px` edge-clamped gutter.
@@ -357,18 +438,118 @@ impl IncrementalGpuImageAtlas {
         src_h: u32,
         rgba_pixels: &[u8],
     ) -> Option<GpuImagePlacement> {
+        self.insert_or_get_with_max_dim(
+            src_w,
+            src_h,
+            rgba_pixels,
+            GPU_IMAGE_ATLAS_DEFAULT_SLOT_MAX_DIM,
+        )
+    }
+
+    /// Packs an RGBA8 image into the persistent shelf atlas capped to `max_slot_cap` pixels per axis using bilinear downsampling when scaled.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Source image width in pixels.
+    /// - `u32` - Source image height in pixels.
+    /// - `&[u8]` - Tightly packed RGBA8 pixel slice (`width * height * 4`).
+    /// - `u32` - Maximum packed width and height in texels for this insertion pass.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<GpuImagePlacement>` - Resolved atlas placement and normalized UV rectangle, or `None` for empty buffers.
+    pub(crate) fn insert_or_get_with_max_dim(
+        &mut self,
+        src_w: u32,
+        src_h: u32,
+        rgba_pixels: &[u8],
+        max_slot_cap: u32,
+    ) -> Option<GpuImagePlacement> {
         let required: usize = (src_w as usize)
             .saturating_mul(src_h as usize)
             .saturating_mul(4);
         if src_w == 0 || src_h == 0 || rgba_pixels.len() < required {
             return None;
         }
-        let key: u64 = hash_rgba8_image_content(src_w, src_h, &rgba_pixels[..required]);
+        let slice: &[u8] = &rgba_pixels[..required];
+        let ptr_addr: usize = slice.as_ptr() as usize;
+        let last_off: usize = required.saturating_sub(4);
+        let mid_off: usize = (required / 2) & !3usize;
+        let q1_off: usize = (required / 4) & !3usize;
+        let q3_off: usize = ((required * 3) / 4) & !3usize;
+        let sample_sig: u64 = (u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]) as u64)
+            ^ ((u32::from_le_bytes([
+                slice[mid_off],
+                slice[mid_off + 1],
+                slice[mid_off + 2],
+                slice[mid_off + 3],
+            ]) as u64)
+                << 32)
+            ^ (u32::from_le_bytes([
+                slice[q1_off],
+                slice[q1_off + 1],
+                slice[q1_off + 2],
+                slice[q1_off + 3],
+            ]) as u64)
+                .rotate_left(13)
+            ^ (u32::from_le_bytes([
+                slice[q3_off],
+                slice[q3_off + 1],
+                slice[q3_off + 2],
+                slice[q3_off + 3],
+            ]) as u64)
+                .rotate_left(29)
+            ^ (u32::from_le_bytes([
+                slice[last_off],
+                slice[last_off + 1],
+                slice[last_off + 2],
+                slice[last_off + 3],
+            ]) as u64)
+                .rotate_left(47);
+        let mut cached_key: Option<u64> = None;
+        {
+            let Self { identity_cache, .. } = self;
+            for entry in identity_cache.iter() {
+                if entry.ptr == ptr_addr
+                    && entry.byte_len == required
+                    && entry.width == src_w
+                    && entry.height == src_h
+                    && entry.sample_sig == sample_sig
+                {
+                    cached_key = Some(entry.content_hash);
+                    break;
+                }
+            }
+        }
+        let key: u64 = match cached_key {
+            Some(existing_hash) => existing_hash,
+            None => {
+                let computed: u64 = hash_rgba8_image_content(src_w, src_h, slice);
+                let Self {
+                    identity_cache,
+                    identity_cursor,
+                    ..
+                } = self;
+                let slot_idx: usize = *identity_cursor & 15;
+                identity_cache[slot_idx] = ImageIdentityCacheEntry {
+                    ptr: ptr_addr,
+                    byte_len: required,
+                    width: src_w,
+                    height: src_h,
+                    sample_sig,
+                    content_hash: computed,
+                };
+                *identity_cursor = identity_cursor.wrapping_add(1);
+                computed
+            }
+        };
         if let Some(existing) = self.get_placements().get(&key).copied() {
             return Some(existing);
         }
         let pad: u32 = GPU_IMAGE_ATLAS_PAD_PX;
-        let max_slot_dim: u32 = GPU_IMAGE_ATLAS_MAX_DIM.saturating_sub(pad.saturating_mul(2));
+        let max_slot_dim: u32 = max_slot_cap
+            .max(64)
+            .min(GPU_IMAGE_ATLAS_MAX_DIM.saturating_sub(pad.saturating_mul(2)));
         let (pack_w, pack_h): (u32, u32) = if src_w <= max_slot_dim && src_h <= max_slot_dim {
             (src_w, src_h)
         } else {
@@ -447,22 +628,47 @@ impl IncrementalGpuImageAtlas {
                     }
                 }
             } else {
+                let scale_x: f32 = (src_w as f32) / (pack_w as f32);
+                let scale_y: f32 = (src_h as f32) / (pack_h as f32);
+                let max_sx: u32 = src_w.saturating_sub(1);
+                let max_sy: u32 = src_h.saturating_sub(1);
                 for row_idx in 0..pack_h {
-                    let sy: u32 = (((row_idx as u64) * u64::from(src_h)) / u64::from(pack_h))
-                        .min(u64::from(src_h.saturating_sub(1)))
-                        as u32;
-                    let dst_row_off: usize =
-                        ((dst_y + row_idx) as usize).saturating_mul(atlas_stride);
-                    let src_row_off: usize = (sy as usize).saturating_mul(src_stride);
+                    let fy: f32 =
+                        (((row_idx as f32) + 0.5) * scale_y - 0.5).clamp(0.0, max_sy as f32);
+                    let sy0: u32 = fy.floor() as u32;
+                    let sy1: u32 = (sy0 + 1).min(max_sy);
+                    let wy1: u32 = ((fy - (sy0 as f32)) * 256.0).round() as u32;
+                    let wy0: u32 = 256 - wy1;
+                    let src_row0: usize = (sy0 as usize).saturating_mul(src_stride);
+                    let src_row1: usize = (sy1 as usize).saturating_mul(src_stride);
+                    let dst_row_off: usize = ((dst_y + row_idx) as usize)
+                        .saturating_mul(atlas_stride)
+                        .saturating_add((dst_x as usize).saturating_mul(4));
                     for col_idx in 0..pack_w {
-                        let sx: u32 = (((col_idx as u64) * u64::from(src_w)) / u64::from(pack_w))
-                            .min(u64::from(src_w.saturating_sub(1)))
-                            as u32;
-                        let s_off: usize = src_row_off + (sx as usize) * 4;
-                        let d_off: usize = dst_row_off + ((dst_x + col_idx) as usize) * 4;
-                        if s_off + 4 <= rgba_pixels.len() && d_off + 4 <= pixels.len() {
-                            pixels[d_off..(d_off + 4)]
-                                .copy_from_slice(&rgba_pixels[s_off..(s_off + 4)]);
+                        let fx: f32 =
+                            (((col_idx as f32) + 0.5) * scale_x - 0.5).clamp(0.0, max_sx as f32);
+                        let sx0: u32 = fx.floor() as u32;
+                        let sx1: u32 = (sx0 + 1).min(max_sx);
+                        let wx1: u32 = ((fx - (sx0 as f32)) * 256.0).round() as u32;
+                        let wx0: u32 = 256 - wx1;
+                        let o00: usize = src_row0 + (sx0 as usize) * 4;
+                        let o10: usize = src_row0 + (sx1 as usize) * 4;
+                        let o01: usize = src_row1 + (sx0 as usize) * 4;
+                        let o11: usize = src_row1 + (sx1 as usize) * 4;
+                        let dst_off: usize = dst_row_off + (col_idx as usize) * 4;
+                        if o11 + 4 <= rgba_pixels.len() && dst_off + 4 <= pixels.len() {
+                            let w00: u32 = wx0 * wy0;
+                            let w10: u32 = wx1 * wy0;
+                            let w01: u32 = wx0 * wy1;
+                            let w11: u32 = wx1 * wy1;
+                            for ch in 0..4usize {
+                                let sum: u32 = u32::from(rgba_pixels[o00 + ch]) * w00
+                                    + u32::from(rgba_pixels[o10 + ch]) * w10
+                                    + u32::from(rgba_pixels[o01 + ch]) * w01
+                                    + u32::from(rgba_pixels[o11 + ch]) * w11
+                                    + 32_768;
+                                pixels[dst_off + ch] = (sum >> 16).min(255) as u8;
+                            }
                         }
                     }
                 }
@@ -664,6 +870,14 @@ impl IncrementalGpuImageAtlas {
         self.get_mut_submission_dirty_rects().clear();
         self.set_submission_needs_full_upload(true);
         self.set_revision(self.get_revision().wrapping_add(1));
+        self.set_shelf_reset_epoch(self.get_shelf_reset_epoch().wrapping_add(1));
+        let Self {
+            identity_cache,
+            identity_cursor,
+            ..
+        } = self;
+        *identity_cache = [ImageIdentityCacheEntry::default(); 16];
+        *identity_cursor = 0;
     }
 }
 

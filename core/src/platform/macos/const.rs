@@ -28,6 +28,12 @@ pub(crate) const OBJC_CLS_NS_DATE: &str = "NSDate\0";
 /// Objective-C class name for `NSColor`.
 pub(crate) const OBJC_CLS_NS_COLOR: &str = "NSColor\0";
 
+/// Objective-C class name for `NSEvent`.
+pub(crate) const OBJC_CLS_NS_EVENT: &str = "NSEvent\0";
+
+/// Objective-C class name for `NSTrackingArea`.
+pub(crate) const OBJC_CLS_NS_TRACKING_AREA: &str = "NSTrackingArea\0";
+
 /// Objective-C selector for `colorWithSRGBRed:green:blue:alpha:` on `NSColor`.
 pub(crate) const OBJC_SEL_COLOR_WITH_SRGB: &str = "colorWithSRGBRed:green:blue:alpha:\0";
 
@@ -143,6 +149,76 @@ pub(crate) const OBJC_SEL_STRING_WITH_UTF8: &str = "stringWithUTF8String:\0";
 /// Objective-C selector for `contentView`.
 pub(crate) const OBJC_SEL_CONTENT_VIEW: &str = "contentView\0";
 
+/// Objective-C selector for `setContentView:`.
+pub(crate) const OBJC_SEL_SET_CONTENT_VIEW: &str = "setContentView:\0";
+
+/// Objective-C selector for `makeFirstResponder:`.
+pub(crate) const OBJC_SEL_MAKE_FIRST_RESPONDER: &str = "makeFirstResponder:\0";
+
+/// Objective-C selector for `inputContext`.
+pub(crate) const OBJC_SEL_INPUT_CONTEXT: &str = "inputContext\0";
+
+/// Objective-C selector for `handleEvent:`.
+pub(crate) const OBJC_SEL_HANDLE_EVENT: &str = "handleEvent:\0";
+
+/// Objective-C selector for `interpretKeyEvents:`.
+pub(crate) const OBJC_SEL_INTERPRET_KEY_EVENTS: &str = "interpretKeyEvents:\0";
+
+/// Objective-C selector for `discardMarkedText`.
+pub(crate) const OBJC_SEL_DISCARD_MARKED_TEXT: &str = "discardMarkedText\0";
+
+/// Objective-C selector for `activate`.
+pub(crate) const OBJC_SEL_ACTIVATE: &str = "activate\0";
+
+/// Objective-C selector for `retain`.
+pub(crate) const OBJC_SEL_RETAIN: &str = "retain\0";
+
+/// Objective-C selector for `release`.
+pub(crate) const OBJC_SEL_RELEASE: &str = "release\0";
+
+/// Objective-C selector for `setFrameSize:`.
+pub(crate) const OBJC_SEL_SET_FRAME_SIZE: &str = "setFrameSize:\0";
+
+/// Objective-C selector for `setLayerContentsPlacement:`.
+pub(crate) const OBJC_SEL_SET_LAYER_CONTENTS_PLACEMENT: &str = "setLayerContentsPlacement:\0";
+
+/// Objective-C selector for `setLayerContentsRedrawPolicy:`.
+pub(crate) const OBJC_SEL_SET_LAYER_CONTENTS_REDRAW_POLICY: &str =
+    "setLayerContentsRedrawPolicy:\0";
+
+/// AppKit `NSViewLayerContentsPlacementTopLeft` preventing frame stretching during live window resize.
+pub(crate) const NS_VIEW_LAYER_CONTENTS_PLACEMENT_TOP_LEFT: isize = 11;
+
+/// AppKit `NSViewLayerContentsRedrawDuringViewResize` keeping redraws synchronized during live resize.
+pub(crate) const NS_VIEW_LAYER_CONTENTS_REDRAW_DURING_VIEW_RESIZE: isize = 2;
+
+/// Objective-C selector for `arrayWithObject:`.
+pub(crate) const OBJC_SEL_ARRAY_WITH_OBJECT: &str = "arrayWithObject:\0";
+
+/// Objective-C selector for `array`.
+pub(crate) const OBJC_SEL_ARRAY: &str = "array\0";
+
+/// Objective-C selector for `respondsToSelector:`.
+pub(crate) const OBJC_SEL_RESPONDS_TO_SELECTOR: &str = "respondsToSelector:\0";
+
+/// Objective-C selector for `string`.
+pub(crate) const OBJC_SEL_STRING: &str = "string\0";
+
+/// Objective-C class name for `NSView`.
+pub(crate) const OBJC_CLS_NS_VIEW: &str = "NSView\0";
+
+/// Objective-C class name for `NSArray`.
+pub(crate) const OBJC_CLS_NS_ARRAY: &str = "NSArray\0";
+
+/// Custom Objective-C `NSView` subclass name implementing `NSTextInputClient`.
+pub(crate) const OBJC_CLS_EUV_IME_VIEW: &str = "EuvImeView\0";
+
+/// Objective-C protocol name for `NSTextInputClient`.
+pub(crate) const OBJC_PROTO_NS_TEXT_INPUT_CLIENT: &str = "NSTextInputClient\0";
+
+/// Apple Foundation `NSNotFound` sentinel (`NSIntegerMax` on 64-bit macOS).
+pub(crate) const MACOS_NS_NOT_FOUND: usize = isize::MAX as usize;
+
 /// Objective-C selector for `setWantsLayer:`.
 pub(crate) const OBJC_SEL_SET_WANTS_LAYER: &str = "setWantsLayer:\0";
 
@@ -227,6 +303,31 @@ pub(crate) const OBJC_SEL_WINDOW: &str = "window\0";
 /// Objective-C selector for `locationInWindow`.
 pub(crate) const OBJC_SEL_LOCATION_IN_WINDOW: &str = "locationInWindow\0";
 
+/// Objective-C selector for `windowNumber` on `NSWindow`.
+pub(crate) const OBJC_SEL_WINDOW_NUMBER: &str = "windowNumber\0";
+
+/// Objective-C selector for `windowNumberAtPoint:belowWindowWithWindowNumber:` on `NSWindow`.
+pub(crate) const OBJC_SEL_WINDOW_NUMBER_AT_POINT: &str =
+    "windowNumberAtPoint:belowWindowWithWindowNumber:\0";
+
+/// Objective-C selector for `convertPointToScreen:` on `NSWindow`.
+pub(crate) const OBJC_SEL_CONVERT_POINT_TO_SCREEN: &str = "convertPointToScreen:\0";
+
+/// Objective-C selector for `convertPointFromScreen:` on `NSWindow`.
+pub(crate) const OBJC_SEL_CONVERT_POINT_FROM_SCREEN: &str = "convertPointFromScreen:\0";
+
+/// Objective-C selector for `convertPoint:fromView:` on `NSView`.
+pub(crate) const OBJC_SEL_CONVERT_POINT_FROM_VIEW: &str = "convertPoint:fromView:\0";
+
+/// Objective-C selector for `mouseLocation` on `NSEvent`.
+pub(crate) const OBJC_SEL_MOUSE_LOCATION: &str = "mouseLocation\0";
+
+/// Objective-C selector for `initWithRect:options:owner:userInfo:` on `NSTrackingArea`.
+pub(crate) const OBJC_SEL_INIT_TRACKING_AREA: &str = "initWithRect:options:owner:userInfo:\0";
+
+/// Objective-C selector for `addTrackingArea:` on `NSView`.
+pub(crate) const OBJC_SEL_ADD_TRACKING_AREA: &str = "addTrackingArea:\0";
+
 /// Objective-C selector for `scrollingDeltaX`.
 pub(crate) const OBJC_SEL_SCROLLING_DELTA_X: &str = "scrollingDeltaX\0";
 
@@ -271,6 +372,18 @@ pub(crate) const NS_EVENT_MOUSE_MOVED: usize = 5;
 
 /// AppKit `NSEventTypeLeftMouseDragged` constant.
 pub(crate) const NS_EVENT_LEFT_MOUSE_DRAGGED: usize = 6;
+
+/// AppKit `NSEventTypeMouseExited` constant.
+pub(crate) const NS_EVENT_MOUSE_EXITED: usize = 9;
+
+/// AppKit `NSTrackingMouseEnteredAndExited` option flag (`0x01`).
+pub(crate) const NS_TRACKING_MOUSE_ENTERED_AND_EXITED: usize = 0x01;
+
+/// AppKit `NSTrackingActiveAlways` option flag (`0x80`).
+pub(crate) const NS_TRACKING_ACTIVE_ALWAYS: usize = 0x80;
+
+/// AppKit `NSTrackingInVisibleRect` option flag (`0x200`).
+pub(crate) const NS_TRACKING_IN_VISIBLE_RECT: usize = 0x200;
 
 /// AppKit `NSEventTypeKeyDown` constant.
 pub(crate) const NS_EVENT_KEY_DOWN: usize = 10;
@@ -424,17 +537,11 @@ pub(crate) const MACOS_WEBVIEW_ALPHA_EPSILON: f32 = 0.005;
 /// Objective-C class name for `NSObject`.
 pub(crate) const OBJC_CLS_NS_OBJECT: &str = "NSObject\0";
 
-/// Objective-C class name for `NSEvent`.
-pub(crate) const OBJC_CLS_NS_EVENT: &str = "NSEvent\0";
-
 /// Dynamic Objective-C `NSWindowDelegate` subclass name registered for synchronous macOS live resize.
 pub(crate) const OBJC_CLS_EUV_WINDOW_DELEGATE: &str = "EuvWindowDelegate\0";
 
 /// Objective-C selector for `init`.
 pub(crate) const OBJC_SEL_INIT: &str = "init\0";
-
-/// Objective-C selector for `retain`.
-pub(crate) const OBJC_SEL_RETAIN: &str = "retain\0";
 
 /// Objective-C selector for `setDelegate:` on `NSWindow`.
 pub(crate) const OBJC_SEL_SET_DELEGATE: &str = "setDelegate:\0";
@@ -444,13 +551,6 @@ pub(crate) const OBJC_SEL_OBJECT: &str = "object\0";
 
 /// Objective-C selector for `setPresentsWithTransaction:` on `CAMetalLayer`.
 pub(crate) const OBJC_SEL_SET_PRESENTS_WITH_TRANSACTION: &str = "setPresentsWithTransaction:\0";
-
-/// Objective-C selector for `setLayerContentsPlacement:` on `NSView`.
-pub(crate) const OBJC_SEL_SET_LAYER_CONTENTS_PLACEMENT: &str = "setLayerContentsPlacement:\0";
-
-/// Objective-C selector for `setLayerContentsRedrawPolicy:` on `NSView`.
-pub(crate) const OBJC_SEL_SET_LAYER_CONTENTS_REDRAW_POLICY: &str =
-    "setLayerContentsRedrawPolicy:\0";
 
 /// Objective-C selector for `windowWillStartLiveResize:` on `NSWindowDelegate`.
 pub(crate) const OBJC_SEL_WINDOW_WILL_START_LIVE_RESIZE: &str = "windowWillStartLiveResize:\0";
@@ -473,11 +573,11 @@ pub(crate) const OBJC_SEL_POST_EVENT_AT_START: &str = "postEvent:atStart:\0";
 /// Objective-C method type encoding for `void (id, SEL, NSNotification *)`.
 pub(crate) const OBJC_ENC_VOID_ID_SEL_ID: &str = "v@:@\0";
 
-/// `NSViewLayerContentsPlacementTopLeft` preventing AppKit from stretching layer contents during live resize.
-pub(crate) const NS_VIEW_LAYER_CONTENTS_PLACEMENT_TOP_LEFT: isize = 11;
-
-/// `NSViewLayerContentsRedrawDuringViewResize` requesting synchronous layer redraws while resizing.
-pub(crate) const NS_VIEW_LAYER_CONTENTS_REDRAW_DURING_VIEW_RESIZE: isize = 2;
-
 /// `NSEventTypeApplicationDefined` synthetic event type waking idle `nextEventMatchingMask:` immediately.
 pub(crate) const NS_EVENT_APPLICATION_DEFINED: usize = 15;
+
+/// Objective-C runtime type encoding for methods returning `NSRange` with `(id, SEL)` arguments.
+pub(crate) const OBJC_ENC_NSRANGE_RET: &str = "{_NSRange=QQ}@:\0";
+
+/// AppKit `NSEventTypeFlagsChanged` modifier-key event type code (`12`).
+pub(crate) const NS_EVENT_FLAGS_CHANGED: usize = 12;

@@ -306,6 +306,35 @@ pub(crate) fn mount_streaming_paragraph(
     selected_citation: Signal<Option<usize>>,
     callbacks: &StreamingRenderCallbacks,
 ) -> NodeId {
+    let is_plain_text: bool = inlines
+        .iter()
+        .all(|item: &StreamingMdInline| matches!(item, StreamingMdInline::Text(_)));
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let palette: ThemePalette = live_tok.get_palette();
+    let geom: ThemeGeometry = live_tok.get_geometry();
+    let bg_surface: SurfaceColors = palette.surface(SurfaceRole::Background);
+    if is_plain_text {
+        let mut plain_buf: String = String::new();
+        for span in inlines.iter() {
+            if let StreamingMdInline::Text(txt) = span {
+                plain_buf.push_str(txt.as_str());
+            }
+        }
+        let plain_st: Style = style! {
+            MaxWidth(Length::Percent(100.0))
+            FontSize(geom.get_font_body())
+            LineHeight(1.45)
+            TextColor(bg_surface.get_fg())
+            TextOverflow::Wrap
+            TextSelectMode::SelectAndCopy
+        };
+        return view! {
+            text {
+                style: plain_st
+                { plain_buf }
+            }
+        };
+    }
     let has_special: bool = inlines.iter().any(|item: &StreamingMdInline| {
         matches!(
             item,
@@ -319,16 +348,43 @@ pub(crate) fn mount_streaming_paragraph(
         if let Some(link_cb) = on_link_opt {
             let _: &mut EuvMarkdownParagraph = para.set_on_link(Some(Rc::clone(link_cb)));
         }
-        return para.mount();
+        let para_node: NodeId = para.mount();
+        let para_ctx: Context = current_context();
+        para_ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let mut is_col: bool = false;
+                if let Some(node) = tree.get_node_mut(para_node) {
+                    let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                    is_col = layout.get_flex_direction() == FlexDirection::Column;
+                    let _: &mut LayoutStyle = layout
+                        .set_width(Length::Auto)
+                        .set_max_width(Length::Percent(100.0));
+                    if is_col {
+                        let _: &mut LayoutStyle = layout.set_align_items(AlignItems::Start);
+                    }
+                }
+                if is_col {
+                    let line_kids: Vec<NodeId> = tree.children_vec(para_node);
+                    for kid_id in line_kids.into_iter() {
+                        if let Some(kid_node) = tree.get_node_mut(kid_id) {
+                            let _: &mut LayoutStyle = kid_node
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_width(Length::Auto)
+                                .set_max_width(Length::Percent(100.0));
+                        }
+                    }
+                }
+            },
+            (),
+        );
+        return para_node;
     }
     let mut ctx: Context = current_context();
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-    let palette: ThemePalette = live_tok.get_palette();
-    let geom: ThemeGeometry = live_tok.get_geometry();
-    let bg_surface: SurfaceColors = palette.surface(SurfaceRole::Background);
     let eva: CodeThemePalette = CodeThemePalette::resolve(live_tok.get_mode());
     let flow_st: Style = style! {
-        Width(Length::Percent(100.0))
+        MaxWidth(Length::Percent(100.0))
+        MinWidth(Length::Px(0.0))
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
@@ -345,9 +401,12 @@ pub(crate) fn mount_streaming_paragraph(
         let node: NodeId = match span {
             StreamingMdInline::Text(txt) => {
                 let st: Style = style! {
+                    MaxWidth(Length::Percent(100.0))
                     FontSize(geom.get_font_body())
+                    LineHeight(1.45)
                     TextColor(bg_surface.get_fg())
                     TextOverflow::Wrap
+                    TextSelectMode::SelectAndCopy
                 };
                 view! {
                     text {
@@ -358,10 +417,13 @@ pub(crate) fn mount_streaming_paragraph(
             }
             StreamingMdInline::Bold(txt) => {
                 let st: Style = style! {
+                    MaxWidth(Length::Percent(100.0))
                     FontSize(geom.get_font_body())
+                    LineHeight(1.45)
                     FontWeight::Bold
                     TextColor(bg_surface.get_fg())
                     TextOverflow::Wrap
+                    TextSelectMode::SelectAndCopy
                 };
                 view! {
                     text {
@@ -372,9 +434,12 @@ pub(crate) fn mount_streaming_paragraph(
             }
             StreamingMdInline::Italic(txt) => {
                 let st: Style = style! {
+                    MaxWidth(Length::Percent(100.0))
                     FontSize(geom.get_font_body())
+                    LineHeight(1.45)
                     TextColor(bg_surface.get_fg())
                     TextOverflow::Wrap
+                    TextSelectMode::SelectAndCopy
                 };
                 let mut styled: Style = st;
                 let _: &mut TextStyle = styled.get_mut_text().set_italic(true);
@@ -387,10 +452,13 @@ pub(crate) fn mount_streaming_paragraph(
             }
             StreamingMdInline::BoldItalic(txt) => {
                 let mut styled: Style = style! {
+                    MaxWidth(Length::Percent(100.0))
                     FontSize(geom.get_font_body())
+                    LineHeight(1.45)
                     FontWeight::Bold
                     TextColor(bg_surface.get_fg())
                     TextOverflow::Wrap
+                    TextSelectMode::SelectAndCopy
                 };
                 let _: &mut TextStyle = styled.get_mut_text().set_italic(true);
                 view! {
@@ -402,9 +470,12 @@ pub(crate) fn mount_streaming_paragraph(
             }
             StreamingMdInline::Strike(txt) => {
                 let mut styled: Style = style! {
+                    MaxWidth(Length::Percent(100.0))
                     FontSize(geom.get_font_body())
+                    LineHeight(1.45)
                     TextColor(palette.get_muted_foreground())
                     TextOverflow::Wrap
+                    TextSelectMode::SelectAndCopy
                 };
                 let _: &mut TextStyle = styled.get_mut_text().set_strikethrough(true);
                 view! {
@@ -512,6 +583,7 @@ pub(crate) fn mount_streaming_paragraph(
 /// - `Option<Signal<Vec<CitationSource>>>` - Optional reactive citation source registry.
 /// - `Signal<Option<usize>>` - Active selected citation preview index signal.
 /// - `&StreamingRenderCallbacks` - Shared `(on_link_click, on_citation_click, on_copy)` callbacks.
+/// - `bool` - Whether fenced `EuvCodeBlock` children start collapsed by default.
 ///
 /// # Returns
 ///
@@ -522,6 +594,7 @@ pub(crate) fn mount_streaming_block(
     citations: Option<Signal<Vec<CitationSource>>>,
     selected_citation: Signal<Option<usize>>,
     callbacks: &StreamingRenderCallbacks,
+    code_blocks_collapsed_by_default: bool,
 ) -> NodeId {
     let (on_link_opt, _, on_copy_opt): &StreamingRenderCallbacks = callbacks;
     match block.get_kind() {
@@ -544,7 +617,8 @@ pub(crate) fn mount_streaming_block(
         } => {
             let mut cb_block: EuvCodeBlock = EuvCodeBlock::new(code.clone(), tokens)
                 .language(language.clone())
-                .line_numbers(true);
+                .line_numbers(true)
+                .collapsed_by_default(code_blocks_collapsed_by_default);
             if let Some(fname) = title {
                 cb_block = cb_block.filename(fname.clone());
             } else if *is_streaming_open && is_diagram_fence_lang(language.as_str()) {

@@ -5633,21 +5633,18 @@ fn game_engine3d_pbr_six_backend_surface_materials_and_sky_clouds_parity() {
     }
     let glsl_shared: &str = include_str!("../../src/platform/backend/const.rs");
     for &(label, alias_src) in [
-        ("WebGL2", include_str!("../../src/platform/web/const.rs")),
+        ("WebGL2", include_str!("../../src/platform/web/fn.rs")),
+        ("LinuxGLES3", include_str!("../../src/platform/linux/fn.rs")),
         (
             "AndroidGLES3",
             include_str!("../../src/platform/android/const.rs"),
-        ),
-        (
-            "LinuxGLES3",
-            include_str!("../../src/platform/linux/const.rs"),
         ),
     ]
     .iter()
     {
         assert!(
             alias_src.contains("GLSL_ES3_SCENE_3D_MESH_FRAG"),
-            "{label} must alias canonical GLSL_ES3_SCENE_3D_MESH_FRAG"
+            "{label} must bind canonical GLSL_ES3_SCENE_3D_MESH_FRAG"
         );
     }
     let backend_shaders: [(&str, &str); 3] = [
@@ -5914,14 +5911,11 @@ fn game_engine3d_volumetric_drift_smoke_alpha_billboards_and_clouds() {
     );
     let glsl_shared: &str = include_str!("../../src/platform/backend/const.rs");
     for &(label, alias_src) in [
-        ("WebGL2", include_str!("../../src/platform/web/const.rs")),
+        ("WebGL2", include_str!("../../src/platform/web/fn.rs")),
+        ("LinuxGLES3", include_str!("../../src/platform/linux/fn.rs")),
         (
             "AndroidGLES3",
             include_str!("../../src/platform/android/const.rs"),
-        ),
-        (
-            "LinuxGLES3",
-            include_str!("../../src/platform/linux/const.rs"),
         ),
     ]
     .iter()
@@ -5929,7 +5923,7 @@ fn game_engine3d_volumetric_drift_smoke_alpha_billboards_and_clouds() {
         assert!(
             alias_src.contains("GLSL_ES3_SCENE_3D_SKY_FRAG")
                 && alias_src.contains("GLSL_ES3_SCENE_3D_MESH_FRAG"),
-            "{label} must alias canonical GLSL ES 3.00 3D sky and mesh shaders"
+            "{label} must bind canonical GLSL ES 3.00 3D sky and mesh shaders"
         );
     }
     let backend_shaders: [(&str, &str); 3] = [

@@ -1435,50 +1435,16 @@ impl Renderer {
                 direct_submission_scratch.external_texture_handle =
                     hw.get_driver().get_external_texture_handle();
                 direct_submission_scratch.gpu_scene_pass = gpu_scene_pass.take();
-                let mut dirty_rects: Vec<PixelDirtyRect> =
-                    hw.get_mut_gpu_glyph_atlas().take_submission_dirty_rects();
-                dirty_rects
-                    .retain(|rect: &PixelDirtyRect| rect.get_width() > 0 && rect.get_height() > 0);
-                if !dirty_rects.is_empty() {
-                    let atlas: &mut IncrementalGpuGlyphAtlas = hw.get_mut_gpu_glyph_atlas();
-                    let atlas_w: u32 = atlas.get_width();
-                    let atlas_h: u32 = atlas.get_height();
-                    let atlas_rev: u64 = atlas.get_synced_revision();
-                    let moved_pixels: Vec<u8> = take(atlas.get_mut_pixels());
-                    direct_submission_scratch.set_glyph_atlas_payload(
-                        Some(DirectGpuAtlasUpload {
-                            width: atlas_w,
-                            height: atlas_h,
-                            revision: atlas_rev,
-                            pixels: moved_pixels,
-                        }),
-                        dirty_rects,
-                    );
-                } else {
-                    direct_submission_scratch.set_glyph_atlas_payload(None, Vec::new());
-                }
-                let mut img_dirty_rects: Vec<PixelDirtyRect> =
-                    hw.get_mut_gpu_image_atlas().take_submission_dirty_rects();
-                img_dirty_rects
-                    .retain(|rect: &PixelDirtyRect| rect.get_width() > 0 && rect.get_height() > 0);
-                if !img_dirty_rects.is_empty() {
-                    let img_atlas: &mut IncrementalGpuImageAtlas = hw.get_mut_gpu_image_atlas();
-                    let img_w: u32 = img_atlas.get_width();
-                    let img_h: u32 = img_atlas.get_height();
-                    let img_rev: u64 = img_atlas.get_revision();
-                    let moved_pixels: Vec<u8> = take(img_atlas.get_mut_pixels());
-                    direct_submission_scratch.set_image_atlas_payload(
-                        Some(DirectGpuAtlasUpload {
-                            width: img_w,
-                            height: img_h,
-                            revision: img_rev,
-                            pixels: moved_pixels,
-                        }),
-                        img_dirty_rects,
-                    );
-                } else {
-                    direct_submission_scratch.set_image_atlas_payload(None, Vec::new());
-                }
+                Self::attach_glyph_atlas_payload(
+                    direct_submission_scratch,
+                    hw.get_mut_gpu_glyph_atlas(),
+                    true,
+                );
+                Self::attach_image_atlas_payload(
+                    direct_submission_scratch,
+                    hw.get_mut_gpu_image_atlas(),
+                    true,
+                );
                 let outcome: R = callback(direct_submission_scratch);
                 if let Some(upload) = direct_submission_scratch.glyph_atlas_r8.take() {
                     hw.get_mut_gpu_glyph_atlas().set_pixels(upload.pixels);
@@ -1510,28 +1476,11 @@ impl Renderer {
                 direct_submission_scratch.external_texture_handle =
                     hy.get_driver().get_external_texture_handle();
                 direct_submission_scratch.gpu_scene_pass = gpu_scene_pass.take();
-                let mut dirty_rects: Vec<PixelDirtyRect> =
-                    hy.get_mut_gpu_glyph_atlas().take_submission_dirty_rects();
-                dirty_rects
-                    .retain(|rect: &PixelDirtyRect| rect.get_width() > 0 && rect.get_height() > 0);
-                if !dirty_rects.is_empty() {
-                    let atlas: &mut IncrementalGpuGlyphAtlas = hy.get_mut_gpu_glyph_atlas();
-                    let atlas_w: u32 = atlas.get_width();
-                    let atlas_h: u32 = atlas.get_height();
-                    let atlas_rev: u64 = atlas.get_synced_revision();
-                    let moved_pixels: Vec<u8> = take(atlas.get_mut_pixels());
-                    direct_submission_scratch.set_glyph_atlas_payload(
-                        Some(DirectGpuAtlasUpload {
-                            width: atlas_w,
-                            height: atlas_h,
-                            revision: atlas_rev,
-                            pixels: moved_pixels,
-                        }),
-                        dirty_rects,
-                    );
-                } else {
-                    direct_submission_scratch.set_glyph_atlas_payload(None, Vec::new());
-                }
+                Self::attach_glyph_atlas_payload(
+                    direct_submission_scratch,
+                    hy.get_mut_gpu_glyph_atlas(),
+                    true,
+                );
                 direct_submission_scratch.set_image_atlas_payload(None, Vec::new());
                 let outcome: R = callback(direct_submission_scratch);
                 if let Some(upload) = direct_submission_scratch.glyph_atlas_r8.take() {
@@ -1592,38 +1541,16 @@ impl Renderer {
                     image_atlas_rgba8: None,
                     image_dirty_rects: Vec::new(),
                 };
-                let mut dirty_rects: Vec<PixelDirtyRect> =
-                    hw.get_mut_gpu_glyph_atlas().take_submission_dirty_rects();
-                dirty_rects
-                    .retain(|rect: &PixelDirtyRect| rect.get_width() > 0 && rect.get_height() > 0);
-                if !dirty_rects.is_empty() {
-                    let atlas: &IncrementalGpuGlyphAtlas = hw.get_gpu_glyph_atlas();
-                    submission.set_glyph_atlas_payload(
-                        Some(DirectGpuAtlasUpload {
-                            width: atlas.get_width(),
-                            height: atlas.get_height(),
-                            revision: atlas.get_synced_revision(),
-                            pixels: atlas.get_pixels().clone(),
-                        }),
-                        dirty_rects,
-                    );
-                }
-                let mut img_dirty_rects: Vec<PixelDirtyRect> =
-                    hw.get_mut_gpu_image_atlas().take_submission_dirty_rects();
-                img_dirty_rects
-                    .retain(|rect: &PixelDirtyRect| rect.get_width() > 0 && rect.get_height() > 0);
-                if !img_dirty_rects.is_empty() {
-                    let img_atlas: &IncrementalGpuImageAtlas = hw.get_gpu_image_atlas();
-                    submission.set_image_atlas_payload(
-                        Some(DirectGpuAtlasUpload {
-                            width: img_atlas.get_width(),
-                            height: img_atlas.get_height(),
-                            revision: img_atlas.get_revision(),
-                            pixels: img_atlas.get_pixels().clone(),
-                        }),
-                        img_dirty_rects,
-                    );
-                }
+                Self::attach_glyph_atlas_payload(
+                    &mut submission,
+                    hw.get_mut_gpu_glyph_atlas(),
+                    false,
+                );
+                Self::attach_image_atlas_payload(
+                    &mut submission,
+                    hw.get_mut_gpu_image_atlas(),
+                    false,
+                );
                 Some(submission)
             }
             ActiveRenderBackend::Hybrid(hy) => {
@@ -1643,26 +1570,89 @@ impl Renderer {
                     image_atlas_rgba8: None,
                     image_dirty_rects: Vec::new(),
                 };
-                let mut dirty_rects: Vec<PixelDirtyRect> =
-                    hy.get_mut_gpu_glyph_atlas().take_submission_dirty_rects();
-                dirty_rects
-                    .retain(|rect: &PixelDirtyRect| rect.get_width() > 0 && rect.get_height() > 0);
-                if !dirty_rects.is_empty() {
-                    let atlas: &IncrementalGpuGlyphAtlas = hy.get_gpu_glyph_atlas();
-                    submission.set_glyph_atlas_payload(
-                        Some(DirectGpuAtlasUpload {
-                            width: atlas.get_width(),
-                            height: atlas.get_height(),
-                            revision: atlas.get_synced_revision(),
-                            pixels: atlas.get_pixels().clone(),
-                        }),
-                        dirty_rects,
-                    );
-                }
+                Self::attach_glyph_atlas_payload(
+                    &mut submission,
+                    hy.get_mut_gpu_glyph_atlas(),
+                    false,
+                );
                 Some(submission)
             }
             ActiveRenderBackend::Software(_) => None,
         }
+    }
+
+    /// Populates `submission`'s dirty R8 glyph atlas upload payload by moving or cloning pixel storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut GpuFrameSubmission` - Destination direct-GPU submission.
+    /// - `&mut IncrementalGpuGlyphAtlas` - Source incremental glyph atlas.
+    /// - `bool` - Moves pixel buffer without cloning when `true`; clones when `false`.
+    fn attach_glyph_atlas_payload(
+        submission: &mut GpuFrameSubmission,
+        atlas: &mut IncrementalGpuGlyphAtlas,
+        take_pixels: bool,
+    ) {
+        let mut dirty_rects: Vec<PixelDirtyRect> = atlas.take_submission_dirty_rects();
+        dirty_rects.retain(|rect: &PixelDirtyRect| rect.get_width() > 0 && rect.get_height() > 0);
+        if dirty_rects.is_empty() {
+            submission.set_glyph_atlas_payload(None, Vec::new());
+            return;
+        }
+        let width: u32 = atlas.get_width();
+        let height: u32 = atlas.get_height();
+        let revision: u64 = atlas.get_synced_revision();
+        let pixels: Vec<u8> = if take_pixels {
+            take(atlas.get_mut_pixels())
+        } else {
+            atlas.get_pixels().clone()
+        };
+        submission.set_glyph_atlas_payload(
+            Some(DirectGpuAtlasUpload {
+                width,
+                height,
+                revision,
+                pixels,
+            }),
+            dirty_rects,
+        );
+    }
+
+    /// Populates `submission`'s dirty RGBA8 image atlas upload payload by moving or cloning pixel storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut GpuFrameSubmission` - Destination direct-GPU submission.
+    /// - `&mut IncrementalGpuImageAtlas` - Source incremental image atlas.
+    /// - `bool` - Moves pixel buffer without cloning when `true`; clones when `false`.
+    fn attach_image_atlas_payload(
+        submission: &mut GpuFrameSubmission,
+        atlas: &mut IncrementalGpuImageAtlas,
+        take_pixels: bool,
+    ) {
+        let mut dirty_rects: Vec<PixelDirtyRect> = atlas.take_submission_dirty_rects();
+        dirty_rects.retain(|rect: &PixelDirtyRect| rect.get_width() > 0 && rect.get_height() > 0);
+        if dirty_rects.is_empty() {
+            submission.set_image_atlas_payload(None, Vec::new());
+            return;
+        }
+        let width: u32 = atlas.get_width();
+        let height: u32 = atlas.get_height();
+        let revision: u64 = atlas.get_revision();
+        let pixels: Vec<u8> = if take_pixels {
+            take(atlas.get_mut_pixels())
+        } else {
+            atlas.get_pixels().clone()
+        };
+        submission.set_image_atlas_payload(
+            Some(DirectGpuAtlasUpload {
+                width,
+                height,
+                revision,
+                pixels,
+            }),
+            dirty_rects,
+        );
     }
 
     /// Handles a GPU presentation `DeviceLost` or `SurfaceError` by invoking `FallbackPolicyEngine`, `AdaptiveExecutionRouter` fault failover, and rendering a non-degrading CPU software fallback framebuffer.

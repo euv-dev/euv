@@ -52,6 +52,9 @@ pub struct ChatMessageData {
     /// Optional tool invocation pills.
     #[new(skip)]
     pub(crate) tool_calls: Vec<ChatToolCall>,
+    /// Optional compact token usage label displayed on message hover (e.g. `"↑310 ↓532 tok"`).
+    #[new(skip)]
+    pub(crate) token_usage: String,
 }
 
 /// Single AI chat message card with role avatar, timestamp, embedded `EuvStreamingMarkdown`, tool-call status pills, attachments, and copy/regenerate/feedback actions.
@@ -94,6 +97,15 @@ pub struct EuvChatMessage {
     #[new(skip)]
     #[prop(custom)]
     pub(crate) tool_calls: Vec<ChatToolCall>,
+    /// Optional compact token usage label shown inside the hover action bar beneath the message.
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) token_usage: String,
+    /// When `true`, mounts fenced `EuvCodeBlock` blocks inside the message collapsed by default (`false` by default).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) code_blocks_collapsed_by_default: bool,
     /// Optional style overrides merged onto the outer message card (`style! { ... }`).
     #[new(skip)]
     #[get(type(copy))]
@@ -144,6 +156,16 @@ pub struct EuvChatThread {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) max_height: f32,
+    /// When `true`, expands vertically to fit all messages without creating an internal vertical scroll container.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) auto_height: bool,
+    /// When `true`, mounts fenced `EuvCodeBlock` blocks inside every thread message collapsed by default (`false` by default).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) code_blocks_collapsed_by_default: bool,
     /// Optional empty-state heading text.
     #[new(skip)]
     #[prop(custom)]
@@ -213,6 +235,11 @@ pub struct EuvChatComposer {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) selected_model: Option<Signal<usize>>,
+    /// Optional reactive compact telemetry text displayed directly to the left of the Send/Stop button (elapsed time, tokens, context %).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) status_text: Option<Signal<String>>,
     /// Pending file attachments shown as preview chips above the input.
     #[new(skip)]
     #[prop(custom)]

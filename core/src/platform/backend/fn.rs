@@ -229,20 +229,626 @@ pub(crate) fn pack_bgra_subrect(
     width: u32,
     height: u32,
 ) -> Vec<u8> {
+    let mut bgra: Vec<u8> = Vec::new();
+    pack_rgba_subrect_to_bgra_into(framebuffer, x0, y0, width, height, false, &mut bgra);
+    bgra
+}
+
+/// Coalesces consecutive high-frequency window events (`PointerMove`, `Scroll`, `Resized`, `RedrawRequested`) in place with zero heap allocations.
+///
+/// # Arguments
+///
+/// - `&mut Vec<WindowEvent>` - Pending window event queue to compact in place.
+pub fn coalesce_window_events(events: &mut Vec<WindowEvent>) {
+    if events.len() < 2 {
+        return;
+    }
+    let mut write_idx: usize = 0;
+    for read_idx in 0..events.len() {
+        let mut merged: bool = false;
+        if write_idx > 0 {
+            let prev_idx: usize = write_idx - 1;
+            let (left, right): (&mut [WindowEvent], &mut [WindowEvent]) =
+                events.split_at_mut(read_idx);
+            match (&mut left[prev_idx], &right[0]) {
+                (
+                    WindowEvent::PointerMove(w_prev, p_prev),
+                    WindowEvent::PointerMove(w_cur, p_cur),
+                ) if *w_prev == *w_cur
+                    && p_prev.get_pointer_id() == p_cur.get_pointer_id()
+                    && p_prev.get_device() == p_cur.get_device()
+                    && p_prev.get_button() == p_cur.get_button() =>
+                {
+                    *p_prev = *p_cur;
+                    merged = true;
+                }
+                (WindowEvent::Scroll(w_prev, d_prev), WindowEvent::Scroll(w_cur, d_cur))
+                    if *w_prev == *w_cur =>
+                {
+                    *d_prev = Point::new(
+                        d_prev.get_x() + d_cur.get_x(),
+                        d_prev.get_y() + d_cur.get_y(),
+                    );
+                    merged = true;
+                }
+                (
+                    WindowEvent::Resized(w_prev, pw, ph, ps),
+                    WindowEvent::Resized(w_cur, cw, ch, cs),
+                ) if *w_prev == *w_cur => {
+                    *pw = *cw;
+                    *ph = *ch;
+                    *ps = *cs;
+                    merged = true;
+                }
+                (WindowEvent::RedrawRequested(w_prev), WindowEvent::RedrawRequested(w_cur))
+                    if *w_prev == *w_cur =>
+                {
+                    merged = true;
+                }
+                _ => {}
+            }
+        }
+        if !merged {
+            if write_idx != read_idx {
+                events.swap(write_idx, read_idx);
+            }
+            write_idx += 1;
+        }
+    }
+    events.truncate(write_idx);
+}
+
+/// Coalesces and drains `queue` into a returned `Vec<WindowEvent>` while preserving `queue`'s allocated capacity across idle ticks.
+///
+/// # Arguments
+///
+/// - `&mut Vec<WindowEvent>` - Platform-owned pending event queue.
+///
+/// # Returns
+///
+/// - `Vec<WindowEvent>` - Coalesced events ready for dispatch (zero allocations when empty).
+#[must_use]
+pub fn drain_events_preserving_capacity(queue: &mut Vec<WindowEvent>) -> Vec<WindowEvent> {
+    if queue.is_empty() {
+        return Vec::new();
+    }
+    coalesce_window_events(queue);
+    let mut out: Vec<WindowEvent> = Vec::with_capacity(queue.len());
+    out.append(queue);
+    out
+}
+
+/// Determines whether a GPU glyph or image atlas requires uploading based on cached revision, dimensions, and dirty rectangles.
+///
+/// # Arguments
+///
+/// - `u64` - Previously uploaded atlas revision (`0` before first upload).
+/// - `u32` - Previously uploaded atlas width in texels.
+/// - `u32` - Previously uploaded atlas height in texels.
+/// - `u64` - Incoming atlas revision.
+/// - `u32` - Incoming atlas width in texels.
+/// - `u32` - Incoming atlas height in texels.
+/// - `&[PixelDirtyRect]` - Dirty sub-rectangles pending incremental upload.
+///
+/// # Returns
+///
+/// - `bool` - `true` when GPU upload is required; `false` when the resident GPU texture is already up to date.
+#[must_use]
+pub fn should_upload_atlas(
+    cached_rev: u64,
+    cached_w: u32,
+    cached_h: u32,
+    atlas_rev: u64,
+    atlas_w: u32,
+    atlas_h: u32,
+    dirty_rects: &[PixelDirtyRect],
+) -> bool {
+    if atlas_w == 0 || atlas_h == 0 {
+        return false;
+    }
+    let same_dims: bool = cached_w == atlas_w && cached_h == atlas_h;
+    !(same_dims && cached_rev != 0 && cached_rev == atlas_rev && dirty_rects.is_empty())
+}
+
+/// Clamps a logical/physical scissor `Rect` into non-empty physical viewport coordinates `(x, y, width, height)`.
+///
+/// # Arguments
+///
+/// - `Rect` - Requested clip scissor rectangle.
+/// - `u32` - Physical viewport width in pixels.
+/// - `u32` - Physical viewport height in pixels.
+///
+/// # Returns
+///
+/// - `(u32, u32, u32, u32)` - Clamped scissor `(x, y, width, height)` inside the viewport.
+#[must_use]
+pub fn compute_clamped_scissor_rect(
+    scissor: Rect,
+    viewport_width: u32,
+    viewport_height: u32,
+) -> (u32, u32, u32, u32) {
+    let vw: u32 = viewport_width.max(1);
+    let vh: u32 = viewport_height.max(1);
+    if scissor.get_width() > 0.0 && scissor.get_height() > 0.0 {
+        let sx: u32 = (scissor.get_x().max(0.0).floor() as u32).min(vw.saturating_sub(1));
+        let sy: u32 = (scissor.get_y().max(0.0).floor() as u32).min(vh.saturating_sub(1));
+        let sw: u32 = scissor
+            .get_width()
+            .max(1.0)
+            .ceil()
+            .min((vw.saturating_sub(sx)) as f32) as u32;
+        let sh: u32 = scissor
+            .get_height()
+            .max(1.0)
+            .ceil()
+            .min((vh.saturating_sub(sy)) as f32) as u32;
+        (sx, sy, sw.max(1), sh.max(1))
+    } else {
+        (0, 0, vw, vh)
+    }
+}
+
+/// Packs a sub-rectangle of an RGBA8 `Framebuffer` into tightly contiguous BGRA8 (or opaque BGRX8) bytes reusing `out`'s buffer capacity.
+///
+/// # Arguments
+///
+/// - `&Framebuffer` - Source RGBA8 framebuffer.
+/// - `u32` - Inclusive left pixel coordinate.
+/// - `u32` - Inclusive top pixel coordinate.
+/// - `u32` - Sub-rectangle width in pixels.
+/// - `u32` - Sub-rectangle height in pixels.
+/// - `bool` - When `true`, forces output alpha channel to `0xFF` (`XRGB8888`).
+/// - `&mut Vec<u8>` - Reusable destination staging buffer filled in place.
+pub fn pack_rgba_subrect_to_bgra_into(
+    framebuffer: &Framebuffer,
+    x0: u32,
+    y0: u32,
+    width: u32,
+    height: u32,
+    opaque_alpha: bool,
+    out: &mut Vec<u8>,
+) {
     let fb_w: usize = framebuffer.get_width() as usize;
     let src: &[u8] = framebuffer.get_pixels().as_slice();
-    let mut bgra: Vec<u8> = Vec::with_capacity((width as usize) * (height as usize) * 4);
-    for row in y0..(y0 + height) {
-        let row_start: usize = ((row as usize) * fb_w + (x0 as usize)) * 4;
-        let row_end: usize = row_start + (width as usize) * 4;
-        if row_end <= src.len() {
-            for px in src[row_start..row_end].as_chunks::<4>().0 {
-                bgra.push(px[2]);
-                bgra.push(px[1]);
-                bgra.push(px[0]);
-                bgra.push(px[3]);
+    let row_bytes: usize = (width as usize).saturating_mul(4);
+    let total_bytes: usize = row_bytes.saturating_mul(height as usize);
+    out.clear();
+    if row_bytes == 0 || total_bytes == 0 {
+        return;
+    }
+    out.resize(total_bytes, 0);
+    for row_idx in 0..(height as usize) {
+        let src_row_y: usize = (y0 as usize).saturating_add(row_idx);
+        let src_start: usize = src_row_y
+            .saturating_mul(fb_w)
+            .saturating_add(x0 as usize)
+            .saturating_mul(4);
+        let src_end: usize = src_start.saturating_add(row_bytes);
+        let dst_start: usize = row_idx.saturating_mul(row_bytes);
+        let dst_end: usize = dst_start.saturating_add(row_bytes);
+        if src_end <= src.len() && dst_end <= out.len() {
+            let src_slice: &[u8] = &src[src_start..src_end];
+            let dst_slice: &mut [u8] = &mut out[dst_start..dst_end];
+            if opaque_alpha {
+                for (src_px, dst_px) in src_slice
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(dst_slice.as_chunks_mut::<4>().0.iter_mut())
+                {
+                    dst_px[0] = src_px[2];
+                    dst_px[1] = src_px[1];
+                    dst_px[2] = src_px[0];
+                    dst_px[3] = 0xFF;
+                }
+            } else {
+                for (src_px, dst_px) in src_slice
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(dst_slice.as_chunks_mut::<4>().0.iter_mut())
+                {
+                    dst_px[0] = src_px[2];
+                    dst_px[1] = src_px[1];
+                    dst_px[2] = src_px[0];
+                    dst_px[3] = src_px[3];
+                }
             }
         }
     }
-    bgra
+}
+
+/// Normalizes a `DamageRegion` into clamped non-empty physical pixel rectangles `(x, y, width, height)`, reusing `out`'s allocation.
+///
+/// # Arguments
+///
+/// - `&Framebuffer` - Source RGBA8 framebuffer providing physical bounds.
+/// - `DamageRegion` - Frame damage region (empty, partial multi-rect, or full-frame).
+/// - `&mut Vec<(u32, u32, u32, u32)>` - Reusable output vector cleared and populated in place.
+pub fn normalize_damage_rects_into(
+    framebuffer: &Framebuffer,
+    damage: DamageRegion,
+    out: &mut Vec<(u32, u32, u32, u32)>,
+) {
+    out.clear();
+    let fb_w: u32 = framebuffer.get_width();
+    let fb_h: u32 = framebuffer.get_height();
+    if fb_w == 0 || fb_h == 0 {
+        return;
+    }
+    if damage.get_full_damage() {
+        out.push((0, 0, fb_w, fb_h));
+        return;
+    }
+    let DamageRegion {
+        rects: raw_rects,
+        rect_count,
+        ..
+    } = damage;
+    let count: usize = (rect_count as usize).min(raw_rects.len());
+    for rect in raw_rects[..count].iter() {
+        let x0: u32 = (rect.get_x().floor().max(0.0) as u32).min(fb_w);
+        let y0: u32 = (rect.get_y().floor().max(0.0) as u32).min(fb_h);
+        let x1: u32 = ((rect.get_x() + rect.get_width()).ceil().max(0.0) as u32).min(fb_w);
+        let y1: u32 = ((rect.get_y() + rect.get_height()).ceil().max(0.0) as u32).min(fb_h);
+        if x1 > x0 && y1 > y0 {
+            out.push((x0, y0, x1 - x0, y1 - y0));
+        }
+    }
+    if out.is_empty()
+        && let Some(bounds) = damage.bounds_rect()
+    {
+        let x0: u32 = (bounds.get_x().floor().max(0.0) as u32).min(fb_w);
+        let y0: u32 = (bounds.get_y().floor().max(0.0) as u32).min(fb_h);
+        let x1: u32 = ((bounds.get_x() + bounds.get_width()).ceil().max(0.0) as u32).min(fb_w);
+        let y1: u32 = ((bounds.get_y() + bounds.get_height()).ceil().max(0.0) as u32).min(fb_h);
+        if x1 > x0 && y1 > y0 {
+            out.push((x0, y0, x1 - x0, y1 - y0));
+        }
+    }
+}
+
+/// Packs PBR morph target `[dx, dy, dz, dn]` deltas into a 256-texel-wide `RGBA32F` staging buffer for GLES3/WebGL2 data textures.
+///
+/// # Arguments
+///
+/// - `&[[f32; 4]]` - Source morph target vertex deltas.
+/// - `&mut Vec<f32>` - Reusable float staging buffer resized to `rows * 256 * 4`.
+///
+/// # Returns
+///
+/// - `usize` - Number of 256-texel texture rows populated (`0` when `morph_deltas` is empty).
+#[must_use]
+pub fn pack_pbr_morph_deltas_into(morph_deltas: &[[f32; 4]], out: &mut Vec<f32>) -> usize {
+    if morph_deltas.is_empty() {
+        out.clear();
+        return 0;
+    }
+    let rows: usize = morph_deltas.len().div_ceil(256).max(1);
+    let total_floats: usize = rows.saturating_mul(256 * 4);
+    out.clear();
+    out.resize(total_floats, 0.0);
+    for (idx, delta) in morph_deltas.iter().enumerate() {
+        let dst: usize = idx.saturating_mul(4);
+        out[dst..dst + 4].copy_from_slice(delta);
+    }
+    rows
+}
+
+/// Packs PBR skeletal skinning `4x4` bone matrices into a 256-texel-wide `RGBA32F` staging buffer (`64` bones/row) for GLES3/WebGL2 data textures.
+///
+/// # Arguments
+///
+/// - `&[[f32; 16]]` - Source column-major bone matrices.
+/// - `&mut Vec<f32>` - Reusable float staging buffer resized to `rows * 256 * 4`.
+///
+/// # Returns
+///
+/// - `usize` - Number of 256-texel texture rows populated (`0` when `bones` is empty).
+#[must_use]
+pub fn pack_pbr_bone_matrices_into(bones: &[[f32; 16]], out: &mut Vec<f32>) -> usize {
+    if bones.is_empty() {
+        out.clear();
+        return 0;
+    }
+    let rows: usize = bones.len().div_ceil(64).max(1);
+    let total_floats: usize = rows.saturating_mul(256 * 4);
+    out.clear();
+    out.resize(total_floats, 0.0);
+    for (idx, bone) in bones.iter().enumerate() {
+        let dst: usize = idx.saturating_mul(16);
+        out[dst..dst + 16].copy_from_slice(bone);
+    }
+    rows
+}
+
+/// Flattens `GpuBatch` primitive instances and per-batch scissor/scroll/blur metadata into reusable scratch vectors with zero steady-state allocations.
+///
+/// # Arguments
+///
+/// - `&[GpuBatch]` - Ordered direct-GPU draw batches.
+/// - `&mut Vec<GpuPrimitiveInstance>` - Reusable flattened primitive instance buffer.
+/// - `&mut Vec<(u32, u32, Rect, [f32; 2], bool)>` - Reusable `(base_instance, count, scissor, scroll_offset, has_blur)` draw-range buffer.
+///
+/// # Returns
+///
+/// - `bool` - `true` when any batch contains a `PrimKind::BackdropBlur` primitive.
+#[must_use]
+pub fn flatten_gpu_batches_into(
+    batches: &[GpuBatch],
+    out_prims: &mut Vec<GpuPrimitiveInstance>,
+    out_ranges: &mut Vec<(u32, u32, Rect, [f32; 2], bool)>,
+) -> bool {
+    out_prims.clear();
+    out_ranges.clear();
+    let mut frame_has_blur: bool = false;
+    for batch in batches.iter() {
+        let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
+        if prims.is_empty() {
+            continue;
+        }
+        let has_blur: bool = prims.iter().any(|prim_item: &GpuPrimitiveInstance| {
+            prim_item.prim_kind() == PrimKind::BackdropBlur
+        });
+        frame_has_blur |= has_blur;
+        let base_inst: u32 = out_prims.len() as u32;
+        out_prims.extend_from_slice(prims);
+        out_ranges.push((
+            base_inst,
+            prims.len() as u32,
+            batch.get_scissor(),
+            batch.get_scroll_offset(),
+            has_blur,
+        ));
+    }
+    frame_has_blur
+}
+
+/// Uploads incremental R8 glyph and RGBA8 image atlas dirty rectangles to a Metal `NativeGpuDriver`, skipping unchanged revisions for zero redundant GPU transfers.
+///
+/// # Arguments
+///
+/// - `&mut NativeGpuDriver` - Active Metal GPU driver.
+/// - `&GpuFrameSubmission` - Direct-GPU frame submission carrying optional atlas payloads and dirty rectangles.
+/// - `&mut (u64, u32, u32)` - Cached `(revision, width, height)` for the resident R8 glyph atlas texture.
+/// - `&mut (u64, u32, u32)` - Cached `(revision, width, height)` for the resident RGBA8 image atlas texture.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn upload_metal_submission_atlases(
+    drv: &mut NativeGpuDriver,
+    submission: &GpuFrameSubmission,
+    cached_glyph: &mut (u64, u32, u32),
+    cached_image: &mut (u64, u32, u32),
+) {
+    if let Some(atlas) = submission.glyph_atlas_r8_ref() {
+        let atlas_w: u32 = atlas.get_width();
+        let atlas_h: u32 = atlas.get_height();
+        let atlas_rev: u64 = atlas.get_revision();
+        let dirty_rects: &[PixelDirtyRect] = submission.get_glyph_dirty_rects().as_slice();
+        if should_upload_atlas(
+            cached_glyph.0,
+            cached_glyph.1,
+            cached_glyph.2,
+            atlas_rev,
+            atlas_w,
+            atlas_h,
+            dirty_rects,
+        ) {
+            let stride: usize = atlas_w as usize;
+            let pixels: &[u8] = atlas.get_pixels().as_slice();
+            let dims_changed: bool = cached_glyph.1 != atlas_w || cached_glyph.2 != atlas_h;
+            if dirty_rects.is_empty() || dims_changed {
+                let _: bool = drv.upload_texture_dirty_rect(
+                    GpuAtlasPixelFormat::R8Unorm,
+                    0,
+                    (atlas_w, atlas_h),
+                    (0, 0, atlas_w, atlas_h),
+                    pixels,
+                    stride,
+                );
+            } else {
+                for rect in dirty_rects.iter() {
+                    if let Some(clamped) = rect.clamp_to(atlas_w, atlas_h) {
+                        let off: usize = (clamped.get_y() as usize)
+                            .saturating_mul(stride)
+                            .saturating_add(clamped.get_x() as usize);
+                        if off < pixels.len() {
+                            let _: bool = drv.upload_texture_dirty_rect(
+                                GpuAtlasPixelFormat::R8Unorm,
+                                0,
+                                (atlas_w, atlas_h),
+                                (
+                                    clamped.get_x(),
+                                    clamped.get_y(),
+                                    clamped.get_width(),
+                                    clamped.get_height(),
+                                ),
+                                &pixels[off..],
+                                stride,
+                            );
+                        }
+                    }
+                }
+            }
+            *cached_glyph = (atlas_rev, atlas_w, atlas_h);
+        }
+    }
+    if let Some(atlas) = submission.image_atlas_rgba8_ref() {
+        let atlas_w: u32 = atlas.get_width();
+        let atlas_h: u32 = atlas.get_height();
+        let atlas_rev: u64 = atlas.get_revision();
+        let dirty_rects: &[PixelDirtyRect] = submission.get_image_dirty_rects().as_slice();
+        if should_upload_atlas(
+            cached_image.0,
+            cached_image.1,
+            cached_image.2,
+            atlas_rev,
+            atlas_w,
+            atlas_h,
+            dirty_rects,
+        ) {
+            let stride: usize = (atlas_w as usize).saturating_mul(4);
+            let pixels: &[u8] = atlas.get_pixels().as_slice();
+            let dims_changed: bool = cached_image.1 != atlas_w || cached_image.2 != atlas_h;
+            if dirty_rects.is_empty() || dims_changed {
+                let _: bool = drv.upload_texture_dirty_rect(
+                    GpuAtlasPixelFormat::Rgba8Unorm,
+                    2,
+                    (atlas_w, atlas_h),
+                    (0, 0, atlas_w, atlas_h),
+                    pixels,
+                    stride,
+                );
+            } else {
+                for rect in dirty_rects.iter() {
+                    if let Some(clamped) = rect.clamp_to(atlas_w, atlas_h) {
+                        let off: usize = (clamped.get_y() as usize)
+                            .saturating_mul(stride)
+                            .saturating_add((clamped.get_x() as usize).saturating_mul(4));
+                        if off < pixels.len() {
+                            let _: bool = drv.upload_texture_dirty_rect(
+                                GpuAtlasPixelFormat::Rgba8Unorm,
+                                2,
+                                (atlas_w, atlas_h),
+                                (
+                                    clamped.get_x(),
+                                    clamped.get_y(),
+                                    clamped.get_width(),
+                                    clamped.get_height(),
+                                ),
+                                &pixels[off..],
+                                stride,
+                            );
+                        }
+                    }
+                }
+            }
+            *cached_image = (atlas_rev, atlas_w, atlas_h);
+        }
+    }
+}
+
+/// Pushes `route` onto a host adapter navigation stack when non-empty.
+///
+/// # Arguments
+///
+/// - `&mut Vec<String>` - Active host navigation route stack.
+/// - `&str` - Target logical route path.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `route` was pushed.
+pub(crate) fn host_navigate_to(route_stack: &mut Vec<String>, route: &str) -> bool {
+    if route.is_empty() {
+        return false;
+    }
+    route_stack.push(route.to_string());
+    true
+}
+
+/// Pops up to `delta.max(1)` entries from a host adapter navigation stack while retaining the root entry.
+///
+/// # Arguments
+///
+/// - `&mut Vec<String>` - Active host navigation route stack.
+/// - `u32` - Requested number of pages to pop.
+///
+/// # Returns
+///
+/// - `u32` - Normalized step count (`delta.max(1)`).
+pub(crate) fn host_navigate_back(route_stack: &mut Vec<String>, delta: u32) -> u32 {
+    let steps: u32 = delta.max(1);
+    for _ in 0..steps {
+        if route_stack.len() > 1 {
+            let _: Option<String> = route_stack.pop();
+        }
+    }
+    steps
+}
+
+/// Returns the active top route path from `route_stack`, falling back to `default_route` when empty.
+///
+/// # Arguments
+///
+/// - `&'a [String]` - Host navigation route stack.
+/// - `&'a str` - Fallback root route string.
+///
+/// # Returns
+///
+/// - `&'a str` - Active logical route path.
+#[must_use]
+pub(crate) fn host_current_route<'a>(route_stack: &'a [String], default_route: &'a str) -> &'a str {
+    route_stack
+        .last()
+        .map(String::as_str)
+        .unwrap_or(default_route)
+}
+
+/// Applies common declarative `WindowCommand` state mutations (`SetTitle`, `SetSize`, `SetPosition`, `SetVisible`, `SetResizable`, `SetDecorations`, `SetAlwaysOnTop`, `SetFullscreen`, `SetRenderMode`) to a window's `(WindowConfig, WindowState)`.
+///
+/// # Arguments
+///
+/// - `&mut WindowConfig` - Window configuration record to update.
+/// - `&mut WindowState` - Live window state record to update.
+/// - `&WindowCommand` - Command to apply.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the command was handled by this shared helper.
+pub(crate) fn host_apply_common_window_state(
+    config: &mut WindowConfig,
+    state: &mut WindowState,
+    command: &WindowCommand,
+) -> bool {
+    match command {
+        WindowCommand::SetTitle(_, title) => {
+            config.set_title(title.clone());
+            true
+        }
+        WindowCommand::SetSize(_, width, height) => {
+            let width_val: u32 = (*width).max(1);
+            let height_val: u32 = (*height).max(1);
+            let scale: f32 = clamp_viewport_scale(state.get_scale_factor());
+            config.set_width(width_val);
+            config.set_height(height_val);
+            state.set_logical_width(width_val as f32);
+            state.set_logical_height(height_val as f32);
+            state.set_physical_width(compute_lossless_physical_dim(f64::from(width_val), scale));
+            state.set_physical_height(compute_lossless_physical_dim(f64::from(height_val), scale));
+            true
+        }
+        WindowCommand::SetPosition(_, pos_x, pos_y) => {
+            config.set_position(Some((*pos_x, *pos_y)));
+            true
+        }
+        WindowCommand::SetVisible(_, visible) => {
+            config.set_visible(*visible);
+            true
+        }
+        WindowCommand::SetResizable(_, resizable) => {
+            config.set_resizable(*resizable);
+            true
+        }
+        WindowCommand::SetDecorations(_, decorations) => {
+            config.set_decorations(*decorations);
+            true
+        }
+        WindowCommand::SetAlwaysOnTop(_, on_top) => {
+            config.set_always_on_top(*on_top);
+            true
+        }
+        WindowCommand::SetFullscreen(_, mode) => {
+            config.set_fullscreen(*mode);
+            state.set_fullscreen(*mode);
+            true
+        }
+        WindowCommand::SetRenderMode(_, mode) => {
+            config.get_mut_render().set_mode(*mode);
+            true
+        }
+        WindowCommand::Close(_)
+        | WindowCommand::RequestRedraw(_)
+        | WindowCommand::SetCursor(_, _)
+        | WindowCommand::SetIme(_, _, _)
+        | WindowCommand::SetStatusBarStyle(_, _) => false,
+    }
 }

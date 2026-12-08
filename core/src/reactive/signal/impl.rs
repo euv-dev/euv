@@ -245,7 +245,13 @@ where
         ValueType: Clone,
     {
         let id: SignalId = self.id();
-        if ref_borrow_depth() > 0 || !is_tracking_active() {
+        if !is_tracking_active() {
+            return with_runtime_ref(
+                |runtime_ref: &ReactiveRuntime| runtime_ref.read_signal_untracked::<ValueType>(id),
+                None,
+            );
+        }
+        if ref_borrow_depth() > 0 {
             return read_signal_with_ref::<ValueType, _, ValueType>(id, true, |val: &ValueType| {
                 val.clone()
             });

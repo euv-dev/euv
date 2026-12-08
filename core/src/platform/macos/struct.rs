@@ -1,5 +1,42 @@
 use super::*;
 
+/// Objective-C `objc_super` dispatch header for invoking superclass implementations (`objc_msgSendSuper`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ObjcSuper {
+    /// Target Objective-C instance receiver (`id`).
+    pub(crate) receiver: *mut c_void,
+    /// Superclass pointer (`Class`).
+    pub(crate) super_class: *mut c_void,
+}
+
+/// Foundation `NSRange` ABI layout (`NSUInteger location; NSUInteger length;`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct NsRange {
+    /// Zero-based UTF-16 offset (`MACOS_NS_NOT_FOUND` when empty/unset).
+    pub(crate) location: usize,
+    /// UTF-16 code unit length.
+    pub(crate) length: usize,
+}
+
+/// Synchronized macOS `NSTextInputClient` IME composition state shared between Objective-C callbacks and `macos_dispatch_single_event`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MacOsImeState {
+    /// Whether an `euv` text input currently has IME focus enabled.
+    pub(crate) active: bool,
+    /// Raw `NSWindow*` address owning the active IME input.
+    pub(crate) active_window_ptr: usize,
+    /// Focused text input bounding rectangle in logical top-left content view coordinates.
+    pub(crate) cursor_rect: Rect,
+    /// Active marked (pre-edit) UTF-8 string during CJK / dead-key composition.
+    pub(crate) marked_text: String,
+    /// Buffered IME events emitted by `NSTextInputClient` callbacks during `interpretKeyEvents:`.
+    pub(crate) pending_events: Vec<ImeEvent>,
+    /// Whether `insertText:`, `setMarkedText:`, or `unmarkText` consumed the current keydown event.
+    pub(crate) consumed_keydown: bool,
+}
+
 /// CoreGraphics 2D point ABI layout matching `CGPoint`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -127,6 +164,9 @@ pub struct MacOsWindowRecord {
     /// Whether the native `NSWindow` has been ordered front after Frame 1 presentation.
     #[get(type(copy))]
     pub(crate) revealed: bool,
+    /// Whether the primary mouse pointer was last observed inside this window's unoccluded content bounds.
+    #[get(type(copy))]
+    pub(crate) pointer_inside: bool,
     /// Last observed `NSScreen*` pointer used to detect monitor changes and refresh Hz live.
     #[get(type(copy))]
     pub(crate) last_screen_ptr: usize,
@@ -150,6 +190,14 @@ pub struct MacOsWindowRecord {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) metal_driver: Option<Arc<Mutex<NativeGpuDriver>>>,
+    /// Last uploaded `(revision, width, height)` for the resident Metal R8 glyph atlas.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) cached_glyph_atlas: (u64, u32, u32),
+    /// Last uploaded `(revision, width, height)` for the resident Metal RGBA8 image atlas.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) cached_image_atlas: (u64, u32, u32),
 }
 
 /// Direct macOS Cocoa / AppKit / CoreGraphics / Metal platform backend.

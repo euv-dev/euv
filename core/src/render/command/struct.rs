@@ -7,8 +7,12 @@ pub(crate) struct DisplayListFrameArena {
     pub(crate) string_pool: Vec<String>,
     /// Persistent scratch queue collecting deferred top-layer portal/fixed nodes across frames.
     pub(crate) portals_scratch: Vec<(i32, usize, NodeId)>,
+    /// Persistent scratch queue collecting nested deferred portals during multi-pass emission.
+    pub(crate) next_portals_scratch: Vec<(i32, usize, NodeId)>,
     /// Persistent stack-allocated scratch buffer for nested z-index child sorting across frames.
     pub(crate) z_sort_scratch: Vec<(i32, usize, NodeId)>,
+    /// Persistent stack-sliced scratch buffer holding visible child handles from O(log N) scroll-index queries.
+    pub(crate) visible_children_scratch: Vec<NodeId>,
     /// Persistent scratch buffer of ancestor handles leading to live `Portal` / `Position::Fixed` nodes across frames.
     pub(crate) portal_ancestors_scratch: Vec<NodeId>,
     /// Monotonic version counter bumped only when the base scene slice `[0..portal_split_index]` changes.
@@ -131,6 +135,42 @@ pub(crate) struct PaintSceneSignature {
     pub(crate) scrollbars_suppressed: bool,
 }
 
+/// Contiguous child vertical-span entry enabling O(log N) visible-range queries over monotonic scroll containers.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ScrollChildSpanEntry {
+    /// Direct child scene node handle.
+    pub(crate) node_id: NodeId,
+    /// Conservative local top Y coordinate including shadow/transform padding.
+    pub(crate) min_y: f32,
+    /// Running prefix maximum of conservative local bottom Y across indices `0..=self`.
+    pub(crate) prefix_max_bottom: f32,
+}
+
+/// Cached O(log N) monotonic vertical child index for one large clipped container.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ScrollChildIndex {
+    /// True once this slot holds a built index for `container_id`.
+    pub(crate) occupied: bool,
+    /// Owning `SceneTree` address preventing cross-tree aliasing.
+    pub(crate) tree_ptr: usize,
+    /// Clipped container handle whose direct children are indexed.
+    pub(crate) container_id: NodeId,
+    /// Direct child count at build time for O(1) structural validation.
+    pub(crate) child_count: usize,
+    /// First direct child handle at build time.
+    pub(crate) first_child: NodeId,
+    /// Last direct child handle at build time.
+    pub(crate) last_child: NodeId,
+    /// First child's raw layout bounds at build time.
+    pub(crate) first_bounds: Rect,
+    /// Last child's raw layout bounds at build time.
+    pub(crate) last_bounds: Rect,
+    /// True only when children are strictly non-decreasing in `min_y` and safe for binary-search culling.
+    pub(crate) valid_monotonic: bool,
+    /// Flat per-child vertical bounds with prefix-max bottoms for `partition_point` queries.
+    pub(crate) entries: Vec<ScrollChildSpanEntry>,
+}
+
 /// Bounded cross-frame cache retaining whole display lists and clean nested subtree `DrawCommand` fragments.
 #[derive(Clone, Debug, Default, Getter)]
 pub struct PaintFragmentCache {
@@ -155,6 +195,9 @@ pub struct PaintFragmentCache {
     /// Direct-mapped stability table allowing static vector icon/brand canvases to preserve whole-list reuse.
     #[get(skip)]
     pub(crate) canvas_stability: [CanvasStabilityEntry; CANVAS_STABILITY_SLOTS],
+    /// Direct-mapped table of O(log N) monotonic vertical child indices for large scroll containers.
+    #[get(skip)]
+    pub(crate) scroll_indices: Vec<ScrollChildIndex>,
     /// Cumulative count of whole-frame `DisplayList` retention hits.
     #[get(type(copy))]
     pub(crate) whole_list_hits: u64,
@@ -167,6 +210,9 @@ pub struct PaintFragmentCache {
     /// Cumulative count of direct-mapped fragment slot displacements.
     #[get(type(copy))]
     pub(crate) fragment_evictions: u64,
+    /// Cumulative count of O(log N) scroll-child range index hits.
+    #[get(type(copy))]
+    pub(crate) scroll_index_hits: u64,
 }
 
 /// Stateless scene-to-display-list compiler supporting z-order sorting, scroll clipping, frustum culling, and retained fragment caching.
@@ -176,14 +222,20 @@ pub struct PaintPass;
 /// Borrowed reusable scratch buffers threaded through recursive `PaintPass::emit_node` calls.
 #[derive(Debug)]
 pub(crate) struct PaintScratch<'a> {
-    /// Optional deferred top-layer portal queue (`None` while painting top-layer portals).
+    /// Optional deferred top-layer portal queue collecting escaping portals and nested overlays.
     pub(crate) portals: Option<&'a mut Vec<(i32, usize, NodeId)>>,
+    /// Active portal root currently being emitted so it paints itself while nested portals still defer.
+    pub(crate) active_portal_root: Option<NodeId>,
     /// Stack-sliced scratch vector reused for nested z-index child sorting.
     pub(crate) z_sort: &'a mut Vec<(i32, usize, NodeId)>,
+    /// Stack-sliced scratch vector reused for O(log N) visible scroll-child emission.
+    pub(crate) visible_children: &'a mut Vec<NodeId>,
     /// Ancestor handles on paths to live `Portal` / `Position::Fixed` descendants for lossless clipped-subtree culling.
     pub(crate) portal_ancestors: &'a [NodeId],
     /// Optional cross-frame retained fragment cache (`Some` during retained builds).
     pub(crate) fragments: Option<&'a mut PaintFragmentCache>,
     /// Flag set whenever any visited `NodeKind::Canvas` is dynamic or still awaiting static verification.
     pub(crate) saw_canvas: &'a mut bool,
+    /// True when layout recomputed node geometry on the current frame (invalidating cached scroll-child bounds).
+    pub(crate) layout_changed: bool,
 }

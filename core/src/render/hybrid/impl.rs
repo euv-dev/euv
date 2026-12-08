@@ -344,27 +344,9 @@ impl HybridRenderer {
                     radius,
                     border,
                 } => {
-                    let quad: GpuQuadInstance = GpuQuadInstance {
-                        rect: [
-                            rect.get_x() * scale,
-                            rect.get_y() * scale,
-                            rect.get_width() * scale,
-                            rect.get_height() * scale,
-                        ],
-                        clip: clip_arr,
-                        color: color.to_f32_array(),
-                        secondary_color: border.get_color().to_f32_array(),
-                        radii: [
-                            radius.get_top_left() * scale,
-                            radius.get_top_right() * scale,
-                            radius.get_bottom_right() * scale,
-                            radius.get_bottom_left() * scale,
-                        ],
-                        stroke_or_blur: border.get_width() * scale,
-                        angle_rad: 0.0,
-                        kind: GpuPrimitiveKind::RoundedRect as u32,
-                        reserved: 0,
-                    };
+                    let quad: GpuQuadInstance = GpuQuadInstance::from_rounded_rect(
+                        *rect, *color, *radius, *border, clip_arr, scale, false,
+                    );
                     Self::push_hybrid_primitive(
                         &mut batches,
                         active_clip,
@@ -377,27 +359,9 @@ impl HybridRenderer {
                     gradient,
                     radius,
                 } => {
-                    let quad: GpuQuadInstance = GpuQuadInstance {
-                        rect: [
-                            rect.get_x() * scale,
-                            rect.get_y() * scale,
-                            rect.get_width() * scale,
-                            rect.get_height() * scale,
-                        ],
-                        clip: clip_arr,
-                        color: gradient.get_start_color().to_f32_array(),
-                        secondary_color: gradient.get_end_color().to_f32_array(),
-                        radii: [
-                            radius.get_top_left() * scale,
-                            radius.get_top_right() * scale,
-                            radius.get_bottom_right() * scale,
-                            radius.get_bottom_left() * scale,
-                        ],
-                        stroke_or_blur: 0.0,
-                        angle_rad: gradient.get_angle_deg().to_radians(),
-                        kind: GpuPrimitiveKind::Gradient as u32,
-                        reserved: 0,
-                    };
+                    let quad: GpuQuadInstance = GpuQuadInstance::from_linear_gradient(
+                        *rect, *gradient, *radius, clip_arr, scale,
+                    );
                     Self::push_hybrid_primitive(
                         &mut batches,
                         active_clip,
@@ -410,30 +374,14 @@ impl HybridRenderer {
                     radius,
                     shadow,
                 } => {
-                    let blur_px: f32 = (shadow.get_blur_radius().max(0.5) * scale).min(max_blur_px);
-                    let spread_px: f32 = shadow.get_spread_radius() * scale;
-                    let pad: f32 = (blur_px * 1.5 + spread_px).max(1.0);
-                    let quad: GpuQuadInstance = GpuQuadInstance {
-                        rect: [
-                            (rect.get_x() + shadow.get_offset_x()) * scale - pad,
-                            (rect.get_y() + shadow.get_offset_y()) * scale - pad,
-                            rect.get_width() * scale + pad * 2.0,
-                            rect.get_height() * scale + pad * 2.0,
-                        ],
-                        clip: clip_arr,
-                        color: shadow.get_color().to_f32_array(),
-                        secondary_color: [0.0; 4],
-                        radii: [
-                            radius.get_top_left() * scale,
-                            radius.get_top_right() * scale,
-                            radius.get_bottom_right() * scale,
-                            radius.get_bottom_left() * scale,
-                        ],
-                        stroke_or_blur: (blur_px * 0.5).max(0.75),
-                        angle_rad: pad,
-                        kind: GpuPrimitiveKind::Shadow as u32,
-                        reserved: 0,
-                    };
+                    let quad: GpuQuadInstance = GpuQuadInstance::from_box_shadow(
+                        *rect,
+                        *radius,
+                        *shadow,
+                        clip_arr,
+                        scale,
+                        max_blur_px,
+                    );
                     Self::push_hybrid_primitive(
                         &mut batches,
                         active_clip,
@@ -542,19 +490,45 @@ impl HybridRenderer {
                 DrawCommand::TextCaret {
                     text_rect,
                     content_rect,
+                    text,
+                    style,
                     caret_height,
                     color,
-                    ..
+                    multiline,
                 } => {
-                    let caret_y: f32 = content_rect.get_y()
-                        + ((content_rect.get_height() - caret_height) * 0.5).max(0.0);
+                    let meas: TextLayoutResult = DeterministicTextMeasurer.measure(
+                        text,
+                        *style,
+                        if *multiline {
+                            Some(text_rect.get_width().max(1.0))
+                        } else {
+                            None
+                        },
+                    );
+                    let layout_tail: Option<(&str, usize, f32)> =
+                        meas.get_lines().last().map(|line: &TextLine| {
+                            (
+                                line.get_text().as_str(),
+                                meas.get_lines().len(),
+                                meas.get_line_height_px(),
+                            )
+                        });
+                    let SoftwareRenderer {
+                        font_provider,
+                        glyph_atlas: cpu_atlas,
+                        ..
+                    } = self.get_mut_software();
+                    let caret_quad: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+                        text,
+                        layout_tail,
+                        (*text_rect, *content_rect),
+                        *style,
+                        (*caret_height, scale, *multiline),
+                        Some(cpu_atlas),
+                        Some(font_provider),
+                    );
                     let quad: GpuQuadInstance = GpuQuadInstance {
-                        rect: [
-                            (text_rect.get_x() * scale).round(),
-                            (caret_y * scale).round(),
-                            (1.5 * scale).max(1.0),
-                            (caret_height * scale).max(2.0),
-                        ],
+                        rect: caret_quad,
                         clip: clip_arr,
                         color: color.to_f32_array(),
                         secondary_color: [0.0; 4],
@@ -659,23 +633,8 @@ impl HybridRenderer {
                     radius,
                     color,
                 } => {
-                    let rad_px: f32 = radius * scale;
-                    let quad: GpuQuadInstance = GpuQuadInstance {
-                        rect: [
-                            center.get_x() * scale - rad_px,
-                            center.get_y() * scale - rad_px,
-                            rad_px * 2.0,
-                            rad_px * 2.0,
-                        ],
-                        clip: clip_arr,
-                        color: color.to_f32_array(),
-                        secondary_color: [0.0; 4],
-                        radii: [rad_px; 4],
-                        stroke_or_blur: rad_px,
-                        angle_rad: 0.0,
-                        kind: GpuPrimitiveKind::Circle as u32,
-                        reserved: 0,
-                    };
+                    let quad: GpuQuadInstance =
+                        GpuQuadInstance::from_circle(*center, *radius, *color, clip_arr, scale);
                     Self::push_hybrid_primitive(
                         &mut batches,
                         active_clip,
@@ -689,32 +648,8 @@ impl HybridRenderer {
                     color,
                     width,
                 } => {
-                    let fx0: f32 = from.get_x() * scale;
-                    let fy0: f32 = from.get_y() * scale;
-                    let fx1: f32 = to.get_x() * scale;
-                    let fy1: f32 = to.get_y() * scale;
-                    let stroke_px: f32 = (width * scale).max(1.0);
-                    let pad: f32 = stroke_px * 0.5 + 1.5;
-                    let min_x: f32 = fx0.min(fx1) - pad;
-                    let min_y: f32 = fy0.min(fy1) - pad;
-                    let max_x: f32 = fx0.max(fx1) + pad;
-                    let max_y: f32 = fy0.max(fy1) + pad;
-                    let quad: GpuQuadInstance = GpuQuadInstance {
-                        rect: [
-                            min_x,
-                            min_y,
-                            (max_x - min_x).max(2.0),
-                            (max_y - min_y).max(2.0),
-                        ],
-                        clip: clip_arr,
-                        color: color.to_f32_array(),
-                        secondary_color: [0.0; 4],
-                        radii: [fx0, fy0, fx1, fy1],
-                        stroke_or_blur: stroke_px,
-                        angle_rad: (fy1 - fy0).atan2(fx1 - fx0),
-                        kind: GpuPrimitiveKind::Line as u32,
-                        reserved: 0,
-                    };
+                    let quad: GpuQuadInstance =
+                        GpuQuadInstance::from_line(*from, *to, *color, *width, clip_arr, scale);
                     Self::push_hybrid_primitive(
                         &mut batches,
                         active_clip,
@@ -723,31 +658,8 @@ impl HybridRenderer {
                     );
                 }
                 DrawCommand::Triangle { p0, p1, p2, color } => {
-                    let min_x: f32 = p0.get_x().min(p1.get_x()).min(p2.get_x()) * scale - 1.5;
-                    let min_y: f32 = p0.get_y().min(p1.get_y()).min(p2.get_y()) * scale - 1.5;
-                    let max_x: f32 = p0.get_x().max(p1.get_x()).max(p2.get_x()) * scale + 1.5;
-                    let max_y: f32 = p0.get_y().max(p1.get_y()).max(p2.get_y()) * scale + 1.5;
-                    let quad: GpuQuadInstance = GpuQuadInstance {
-                        rect: [
-                            min_x,
-                            min_y,
-                            (max_x - min_x).max(2.0),
-                            (max_y - min_y).max(2.0),
-                        ],
-                        clip: clip_arr,
-                        color: color.to_f32_array(),
-                        secondary_color: [p0.get_x() * scale, p0.get_y() * scale, 0.0, 0.0],
-                        radii: [
-                            p1.get_x() * scale,
-                            p1.get_y() * scale,
-                            p2.get_x() * scale,
-                            p2.get_y() * scale,
-                        ],
-                        stroke_or_blur: 0.0,
-                        angle_rad: 0.0,
-                        kind: GpuPrimitiveKind::Triangle as u32,
-                        reserved: 3,
-                    };
+                    let quad: GpuQuadInstance =
+                        GpuQuadInstance::from_triangle(*p0, *p1, *p2, *color, clip_arr, scale);
                     Self::push_hybrid_primitive(
                         &mut batches,
                         active_clip,

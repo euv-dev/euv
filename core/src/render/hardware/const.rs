@@ -175,7 +175,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let t = clamp(dot(norm_p, dir) * 0.5 + 0.5, 0.0, 1.0);
         let lin0 = in.color.rgb * in.color.rgb;
         let lin1 = in.aux_color.rgb * in.aux_color.rgb;
-        let grad_rgb = sqrt(clamp(mix(lin0, lin1, t), vec3<f32>(0.0), vec3<f32>(1.0)));
+        let grad_dither = ign_dither(in.pos.xy) * (1.0 / 255.0);
+        let grad_rgb = clamp(sqrt(clamp(mix(lin0, lin1, t), vec3<f32>(0.0), vec3<f32>(1.0))) + vec3<f32>(grad_dither), vec3<f32>(0.0), vec3<f32>(1.0));
         let grad_a = mix(in.color.a, in.aux_color.a, t) * cov_box * clip_cov;
         return vec4<f32>(grad_rgb, grad_a);
     }
@@ -490,7 +491,8 @@ fragment float4 euv_ui_fragment(
         float t = clamp(dot(norm_p, dir) * 0.5f + 0.5f, 0.0f, 1.0f);
         float3 lin0 = in.color.rgb * in.color.rgb;
         float3 lin1 = in.aux_color.rgb * in.aux_color.rgb;
-        float3 grad_rgb = sqrt(clamp(mix(lin0, lin1, t), 0.0f, 1.0f));
+        float grad_dither = euv_ign_dither(in.position.xy) * (1.0f / 255.0f);
+        float3 grad_rgb = clamp(sqrt(clamp(mix(lin0, lin1, t), 0.0f, 1.0f)) + grad_dither, 0.0f, 1.0f);
         float grad_a = mix(in.color.a, in.aux_color.a, t) * cov_box * clip_cov;
         return float4(grad_rgb, grad_a);
     }
@@ -823,7 +825,8 @@ void main() {
         float t = clamp(dot(norm_p, dir) * 0.5 + 0.5, 0.0, 1.0);
         vec3 lin0 = v_color.rgb * v_color.rgb;
         vec3 lin1 = v_aux_color.rgb * v_aux_color.rgb;
-        vec3 grad_rgb = sqrt(clamp(mix(lin0, lin1, t), 0.0, 1.0));
+        float grad_dither = ign_dither(gl_FragCoord.xy) * (1.0 / 255.0);
+        vec3 grad_rgb = clamp(sqrt(clamp(mix(lin0, lin1, t), 0.0, 1.0)) + vec3(grad_dither), 0.0, 1.0);
         float grad_a = mix(v_color.a, v_aux_color.a, t) * cov_box * clip_cov;
         frag_color = vec4(grad_rgb, grad_a);
         return;
@@ -1128,7 +1131,8 @@ float4 PSMain(PSInput input) : SV_TARGET {
         float t = saturate(dot(norm_p, dir) * 0.5 + 0.5);
         float3 lin0 = input.color.rgb * input.color.rgb;
         float3 lin1 = input.aux_color.rgb * input.aux_color.rgb;
-        float3 grad_rgb = sqrt(saturate(lerp(lin0, lin1, t)));
+        float grad_dither = IgnDither(input.pos.xy) * (1.0 / 255.0);
+        float3 grad_rgb = saturate(sqrt(saturate(lerp(lin0, lin1, t))) + grad_dither);
         float grad_a = lerp(input.color.a, input.aux_color.a, t) * cov_box * clip_cov;
         return float4(grad_rgb, grad_a);
     }

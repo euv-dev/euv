@@ -906,7 +906,7 @@ impl PlatformBackend for WearablePlatform {
     ///
     /// - `Vec<WindowEvent>` - Pending events.
     fn poll_events(&mut self) -> Vec<WindowEvent> {
-        take(self.get_mut_pending_events())
+        drain_events_preserving_capacity(self.get_mut_pending_events())
     }
 
     /// Updates frame pump pause state for AOD / screen-off freeze.
@@ -1098,9 +1098,7 @@ impl PlatformNavigation for WearablePlatform {
     ///
     /// - `Result<(), PlatformError>` - Navigation status.
     fn navigate_to(&mut self, route: &str) -> Result<(), PlatformError> {
-        if !route.is_empty() {
-            self.get_mut_route_stack().push(route.to_string());
-        }
+        let _: bool = host_navigate_to(self.get_mut_route_stack(), route);
         Ok(())
     }
 
@@ -1115,11 +1113,7 @@ impl PlatformNavigation for WearablePlatform {
     ///
     /// - `Result<(), PlatformError>` - Navigation status.
     fn navigate_back(&mut self, delta: u32) -> Result<(), PlatformError> {
-        for _ in 0..delta.max(1) {
-            if self.get_route_stack().len() > 1 {
-                let _: Option<String> = self.get_mut_route_stack().pop();
-            }
-        }
+        let _: u32 = host_navigate_back(self.get_mut_route_stack(), delta);
         Ok(())
     }
 
@@ -1133,10 +1127,7 @@ impl PlatformNavigation for WearablePlatform {
     ///
     /// - `&str` - Active route string.
     fn current_route(&self) -> &str {
-        self.get_route_stack()
-            .last()
-            .map(String::as_str)
-            .unwrap_or(WEARABLE_DEFAULT_ROUTE)
+        host_current_route(self.get_route_stack().as_slice(), WEARABLE_DEFAULT_ROUTE)
     }
 }
 

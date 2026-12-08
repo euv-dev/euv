@@ -736,3 +736,45 @@ fn cold_start_arena_preallocates_slim_32_slots() {
     assert_eq!(metrics.get_scopes_capacity(), 32);
     assert_eq!(metrics.get_live_edges(), 0);
 }
+
+#[test]
+fn batched_writes_and_lazy_memo_fanout_stay_coherent_across_epoch_skip() {
+    reset_reactive_runtime();
+    let sig: Signal<u64> = Signal::new(0);
+    let m1: Memo<u64> = Memo::new(move || sig.get() + 10);
+    let m2: Memo<u64> = Memo::new(move || sig.get() * 2);
+    let runs: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let runs_c: Rc<Cell<usize>> = runs.clone();
+    let observed: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    let observed_c: Rc<Cell<u64>> = observed.clone();
+    let _eff: Effect = Effect::new(move || {
+        runs_c.set(runs_c.get() + 1);
+        observed_c.set(m1.get() + m2.get());
+    });
+    assert_eq!(runs.get(), 1);
+    assert_eq!(observed.get(), 10);
+    batch(|| {
+        for val in 1..=32u64 {
+            let _: bool = sig.set(val);
+        }
+    });
+    assert_eq!(runs.get(), 2);
+    assert_eq!(observed.get(), 106);
+    assert_eq!(sig.try_get(), Some(32));
+    assert_eq!(sig.get_untracked(), 32);
+    let late_runs: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let late_runs_c: Rc<Cell<usize>> = late_runs.clone();
+    let late_val: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    let late_val_c: Rc<Cell<u64>> = late_val.clone();
+    let _late_eff: Effect = Effect::new(move || {
+        late_runs_c.set(late_runs_c.get() + 1);
+        late_val_c.set(sig.get());
+    });
+    assert_eq!(late_runs.get(), 1);
+    assert_eq!(late_val.get(), 32);
+    let _: bool = sig.set(40);
+    assert_eq!(late_runs.get(), 2);
+    assert_eq!(late_val.get(), 40);
+    assert_eq!(runs.get(), 3);
+    assert_eq!(observed.get(), 130);
+}

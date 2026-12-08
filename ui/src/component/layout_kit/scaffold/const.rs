@@ -22,6 +22,9 @@ pub(crate) const GAME_VIEWPORT_CHROME_RESERVE: f32 = 280.0;
 /// Minimum logical width of the control column inside horizontal `EuvSettingRow`.
 pub(crate) const SETTING_ROW_MIN_CONTROL_WIDTH: f32 = 120.0;
 
+/// Maximum percentage width of the control column inside horizontal `EuvSettingRow` so the copy column never collapses to zero width.
+pub(crate) const SETTING_ROW_MAX_CONTROL_PERCENT: f32 = 55.0;
+
 /// Overlay stack registration name for `EuvGameViewportFrame` fullscreen portal.
 pub(crate) const GAME_VIEWPORT_OVERLAY_NAME: &str = "EuvGameViewportFrameFullscreen";
 

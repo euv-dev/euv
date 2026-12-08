@@ -1522,7 +1522,7 @@ impl PlatformBackend for LinuxPlatform {
             ..
         } = self;
         linux_x11_pump_events(windows, pending_events);
-        take(pending_events)
+        drain_events_preserving_capacity(pending_events)
     }
 
     /// Blocks via POSIX `poll(display_fd, wakeup_pipe)` with zero CPU usage until a Wayland/X11 event or wakeup signal arrives.

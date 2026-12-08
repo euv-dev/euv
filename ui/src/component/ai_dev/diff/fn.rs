@@ -701,7 +701,11 @@ pub(crate) fn resolve_diff_code_lang(
     sample_code: &str,
 ) -> (String, CodeLang) {
     for title in [new_title, old_title] {
-        let lower: String = title.trim().to_ascii_lowercase();
+        let lower: String = title
+            .trim()
+            .trim_end_matches([')', ']', '>'])
+            .trim()
+            .to_ascii_lowercase();
         if lower.ends_with(DIFF_EXT_RS) {
             return (DIFF_LANG_RUST_BADGE.to_string(), CodeLang::Rust);
         }

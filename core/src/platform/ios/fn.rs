@@ -56,6 +56,18 @@ unsafe extern "C" {
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
+    /// Creates a calibrated `CGColorSpaceRef` matching the named color space (e.g. `kCGColorSpaceSRGB`).
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Named CoreGraphics color space constant (`CFStringRef`).
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Retained `CGColorSpaceRef`, or null if unavailable.
+    fn CGColorSpaceCreateWithName(name: *const c_void) -> *mut c_void;
+    /// Global CoreGraphics constant identifying the standard sRGB IEC61966-2.1 color space.
+    static kCGColorSpaceSRGB: *const c_void;
     /// Body of the `CGColorSpaceCreateDeviceRGB` free function.
     ///
     /// # Returns
@@ -400,14 +412,21 @@ pub(crate) fn ios_sync_metal_layer_metrics(layer_ptr: usize, phys_w: u32, phys_h
     }
 }
 
-/// Allocates a CoreGraphics device RGB color space pointer suitable for caching across frames.
+/// Allocates a calibrated CoreGraphics sRGB color space pointer (falling back to DeviceRGB) suitable for caching across frames.
 ///
 /// # Returns
 ///
 /// - `usize` - Raw `CGColorSpaceRef` pointer as `usize`.
 pub(crate) fn ios_create_device_rgb_space() -> usize {
-    // SAFETY: `CGColorSpaceCreateDeviceRGB` returns a retained `CGColorSpaceRef` valid for reuse.
-    unsafe { CGColorSpaceCreateDeviceRGB() as usize }
+    // SAFETY: `kCGColorSpaceSRGB` is a CoreGraphics framework constant; falls back to `CGColorSpaceCreateDeviceRGB`.
+    unsafe {
+        let srgb: *mut c_void = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        if !srgb.is_null() {
+            srgb as usize
+        } else {
+            CGColorSpaceCreateDeviceRGB() as usize
+        }
+    }
 }
 
 /// Presents an RGBA8 `Framebuffer` directly onto a UIKit `CALayer` / `CAMetalLayer` via safe `CFData` + cached `CGColorSpace`.
@@ -440,7 +459,7 @@ pub(crate) fn ios_present_cg_image(
     unsafe {
         let owned_space: bool = cached_space == 0;
         let color_space: *mut c_void = if owned_space {
-            CGColorSpaceCreateDeviceRGB()
+            ios_create_device_rgb_space() as *mut c_void
         } else {
             cached_space as *mut c_void
         };

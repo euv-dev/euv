@@ -767,7 +767,7 @@ pub(crate) struct LinuxEglGlesSurface {
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) scratch_ranges: Vec<(usize, usize, Rect, [f32; 2], bool)>,
+    pub(crate) scratch_ranges: Vec<(u32, u32, Rect, [f32; 2], bool)>,
     /// Heap-stable atomic VSync latch cleared by `wl_surface.frame` callback on Wayland.
     #[get(skip)]
     #[get_mut(skip)]

@@ -213,6 +213,8 @@ impl Default for IosPlatform {
                 is_sim,
             ),
             failover: MobileFailoverController::default(),
+            cached_glyph_atlas: (0, 0, 0),
+            cached_image_atlas: (0, 0, 0),
         }
     }
 }
@@ -642,7 +644,7 @@ impl PlatformBackend for IosPlatform {
     ///
     /// - `Vec<WindowEvent>` - Pending events.
     fn poll_events(&mut self) -> Vec<WindowEvent> {
-        take(self.get_mut_pending_events())
+        drain_events_preserving_capacity(self.get_mut_pending_events())
     }
 
     /// Pauses or resumes the attached UIKit `CADisplayLink` frame pump.
@@ -743,105 +745,29 @@ impl PlatformBackend for IosPlatform {
                 created
             }
         };
+        let mut glyph_cache: (u64, u32, u32) = self.get_cached_glyph_atlas();
+        let mut image_cache: (u64, u32, u32) = self.get_cached_image_atlas();
         let (draw_calls, presented_ns, exec_ns): (usize, u64, u64) = match driver_arc.lock() {
             Ok(mut drv) => {
                 if drv.get_surface_layer_handle() != layer_ptr {
                     drv.attach_metal_layer(layer_ptr);
                 }
-                if let Some(atlas) = submission.glyph_atlas_r8_ref()
-                    && atlas.get_width() > 0
-                    && atlas.get_height() > 0
-                {
-                    let atlas_w: u32 = atlas.get_width();
-                    let atlas_h: u32 = atlas.get_height();
-                    let stride: usize = atlas_w as usize;
-                    let pixels: &[u8] = atlas.get_pixels().as_slice();
-                    if submission.get_glyph_dirty_rects().is_empty() {
-                        let _: bool = drv.upload_texture_dirty_rect(
-                            GpuAtlasPixelFormat::R8Unorm,
-                            0,
-                            (atlas_w, atlas_h),
-                            (0, 0, atlas_w, atlas_h),
-                            pixels,
-                            stride,
-                        );
-                    } else {
-                        for rect in submission.get_glyph_dirty_rects().iter() {
-                            if let Some(clamped) = rect.clamp_to(atlas_w, atlas_h) {
-                                let off: usize = (clamped.get_y() as usize)
-                                    .saturating_mul(stride)
-                                    .saturating_add(clamped.get_x() as usize);
-                                if off < pixels.len() {
-                                    let _: bool = drv.upload_texture_dirty_rect(
-                                        GpuAtlasPixelFormat::R8Unorm,
-                                        0,
-                                        (atlas_w, atlas_h),
-                                        (
-                                            clamped.get_x(),
-                                            clamped.get_y(),
-                                            clamped.get_width(),
-                                            clamped.get_height(),
-                                        ),
-                                        &pixels[off..],
-                                        stride,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Some(atlas) = submission.image_atlas_rgba8_ref()
-                    && atlas.get_width() > 0
-                    && atlas.get_height() > 0
-                {
-                    let atlas_w: u32 = atlas.get_width();
-                    let atlas_h: u32 = atlas.get_height();
-                    let stride: usize = (atlas_w as usize).saturating_mul(4);
-                    let pixels: &[u8] = atlas.get_pixels().as_slice();
-                    if submission.get_image_dirty_rects().is_empty() {
-                        let _: bool = drv.upload_texture_dirty_rect(
-                            GpuAtlasPixelFormat::Rgba8Unorm,
-                            2,
-                            (atlas_w, atlas_h),
-                            (0, 0, atlas_w, atlas_h),
-                            pixels,
-                            stride,
-                        );
-                    } else {
-                        for rect in submission.get_image_dirty_rects().iter() {
-                            if let Some(clamped) = rect.clamp_to(atlas_w, atlas_h) {
-                                let off: usize = (clamped.get_y() as usize)
-                                    .saturating_mul(stride)
-                                    .saturating_add((clamped.get_x() as usize).saturating_mul(4));
-                                if off < pixels.len() {
-                                    let _: bool = drv.upload_texture_dirty_rect(
-                                        GpuAtlasPixelFormat::Rgba8Unorm,
-                                        2,
-                                        (atlas_w, atlas_h),
-                                        (
-                                            clamped.get_x(),
-                                            clamped.get_y(),
-                                            clamped.get_width(),
-                                            clamped.get_height(),
-                                        ),
-                                        &pixels[off..],
-                                        stride,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
+                upload_metal_submission_atlases(
+                    &mut drv,
+                    submission,
+                    &mut glyph_cache,
+                    &mut image_cache,
+                );
                 if submission.get_external_texture_handle() != 0 {
                     drv.set_external_texture(submission.get_external_texture_handle());
                 }
-                drv.set_pending_gpu_scene_pass(submission.gpu_scene_pass_ref().cloned());
                 let blur_draws: usize = submission.get_blur_passes().len();
-                let ui_draws: usize = drv.submit_batches(
+                let ui_draws: usize = drv.submit_batches_with_scene_pass(
                     submission.get_width(),
                     submission.get_height(),
                     submission.get_clear_color(),
                     submission.get_batches().as_slice(),
+                    submission.gpu_scene_pass_ref(),
                 )?;
                 (
                     ui_draws.saturating_add(blur_draws.saturating_mul(2)),
@@ -855,6 +781,8 @@ impl PlatformBackend for IosPlatform {
                 ));
             }
         };
+        self.set_cached_glyph_atlas(glyph_cache);
+        self.set_cached_image_atlas(image_cache);
         Ok(GpuPresentReceipt::new(
             true,
             draw_calls,

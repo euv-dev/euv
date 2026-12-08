@@ -24,16 +24,30 @@ pub use {
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     cmp::{Ordering, Reverse},
-    collections::{BinaryHeap, HashMap, VecDeque},
+    collections::{BTreeMap, BinaryHeap, HashMap, VecDeque},
     f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI, TAU},
     hash::Hash,
     mem::{replace, take},
+    path::{Path, PathBuf},
     rc::Rc,
     str::Chars,
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
+};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+    env,
+    fs::{self, DirEntry},
+    sync::Mutex,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+use resvg::{
+    render,
+    tiny_skia::{Pixmap, Transform},
+    usvg::{Options, Resolvers, Tree},
+};
 use {
     euv::*,
     lombok_macros::{CustomDebug, Data, Getter, New},
+    serde_json::{Map, Value, from_str},
 };

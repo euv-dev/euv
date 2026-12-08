@@ -534,3 +534,60 @@ fn optical_size_invariant_glyph_advances_match_deterministic_measurer_across_dpr
         }
     }
 }
+
+#[test]
+fn glyph_atlas_pack_rgba_shares_backing_buffers_across_same_revision() {
+    let provider: NativeSystemFont = NativeSystemFont::deterministic();
+    let mut atlas: GlyphAtlas = GlyphAtlas::default();
+    for ch in ['A', 'g', '9', '跨', '端'] {
+        let key: GlyphKey = GlyphKey::new(ch, 160, false);
+        let _: &RasterizedGlyph = atlas.get_or_rasterize_with(key, &provider);
+    }
+    let packed_a: PackedGlyphAtlas = atlas.pack_rgba_atlas();
+    let packed_b: PackedGlyphAtlas = atlas.pack_rgba_atlas();
+    assert_eq!(packed_a.get_revision(), packed_b.get_revision());
+    assert_eq!(packed_a.get_width(), packed_b.get_width());
+    assert_eq!(packed_a.get_height(), packed_b.get_height());
+    assert_eq!(packed_a.get_regions().len(), 5);
+    assert_eq!(packed_b.get_regions().len(), 5);
+    assert_eq!(
+        packed_a.get_pixels().as_ptr(),
+        packed_b.get_pixels().as_ptr()
+    );
+    let extra_key: GlyphKey = GlyphKey::new('框', 160, false);
+    let _: &RasterizedGlyph = atlas.get_or_rasterize_with(extra_key, &provider);
+    let packed_c: PackedGlyphAtlas = atlas.pack_rgba_atlas();
+    assert_ne!(packed_c.get_revision(), packed_a.get_revision());
+    assert_eq!(packed_c.get_regions().len(), 6);
+    assert!(packed_c.get_regions().contains_key(&extra_key));
+}
+
+#[test]
+fn deterministic_measurer_ascii_fast_paths_match_char_sum_exactly() {
+    let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
+    let mono_style: TextStyle = *TextStyle::default()
+        .set_font_size(14.0)
+        .set_family(FontFamily::Monospace)
+        .set_letter_spacing(0.5);
+    let prop_style: TextStyle = *TextStyle::default()
+        .set_font_size(15.5)
+        .set_weight(FontWeight::Bold)
+        .set_letter_spacing(0.25);
+    let samples: [&str; 3] = [
+        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!@#$%^&*()",
+        "Monospace line with tabs\tand spaces   12345",
+        "The quick brown fox jumps over the lazy dog 480Hz!",
+    ];
+    for style in [mono_style, prop_style] {
+        for sample in samples {
+            let expected_w: f32 = sample
+                .chars()
+                .map(|ch: char| measure_char_advance(ch, style))
+                .sum();
+            let measured: TextLayoutResult = measurer.measure(sample, style, None);
+            let measured_sz: Size = measurer.measure_size(sample, style, None);
+            assert!((measured.get_size().get_width() - expected_w).abs() <= 1e-3);
+            assert!((measured_sz.get_width() - expected_w).abs() <= 1e-3);
+        }
+    }
+}

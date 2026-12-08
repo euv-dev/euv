@@ -556,8 +556,8 @@ fn hit_test_resolved(
         return None;
     }
     let transform: Transform2D = paint.get_transform();
-    let shifted_bounds: Rect =
-        shifted_node_bounds(node.get_layout_box().get_bounds(), scroll_offset, transform);
+    let raw_bounds: Rect = node.get_layout_box().get_bounds();
+    let shifted_bounds: Rect = shifted_node_bounds(raw_bounds, scroll_offset, transform);
     let is_clipped: bool = matches!(layout.get_overflow(), Overflow::Hidden | Overflow::Scroll);
     let child_count: usize = query.tree.child_count(node_id);
     if child_count == 0 {
@@ -571,8 +571,11 @@ fn hit_test_resolved(
         return None;
     }
     if !is_clipped
-        && let Some(scale_factor) = query.active_cache
-        && let Some(sb) = scale_factor.subtree_bounds_for(node_id)
+        && let Some(sb) = query.tree.subtree_bounds_for(node_id).or_else(|| {
+            query
+                .active_cache
+                .and_then(|cache: &SplitLayoutCache| cache.subtree_bounds_for(node_id))
+        })
     {
         let shifted_sb: Rect = Rect::new(
             sb.get_x() - scroll_offset.get_x(),
@@ -649,21 +652,21 @@ fn hit_test_resolved(
         query,
         node_id,
         child_count,
-        shifted_bounds,
+        (raw_bounds, shifted_bounds, transform),
         child_scroll,
         effective_clip,
         visited,
     )
 }
 
-/// Hit-tests a container with two or more children using O(1) `HAS_NONZERO_Z_CHILD` reverse fast paths and stack/scratch z-sorting.
+/// Hit-tests a container with two or more children using O(log N) `SpatialChildIndex` binary search, O(1) `HAS_NONZERO_Z_CHILD` reverse fast paths, and stack/scratch z-sorting.
 ///
 /// # Arguments
 ///
 /// - `HitTestQuery<'_>` - Immutable hit-test query context.
 /// - `NodeId` - Parent container handle.
 /// - `usize` - Number of direct children under `node_id`.
-/// - `Rect` - Parent shifted bounds for self-hit fallback.
+/// - `(Rect, Rect, Transform2D)` - Parent `(raw_bounds, shifted_bounds, transform)` tuple.
 /// - `Point` - Accumulated child scroll offset.
 /// - `Option<Rect>` - Effective clip rectangle already containing `point`.
 /// - `&mut usize` - Visited node counter.
@@ -675,17 +678,56 @@ fn hit_test_multi_children(
     query: HitTestQuery<'_>,
     node_id: NodeId,
     child_count: usize,
-    shifted_bounds: Rect,
+    parent_geom: (Rect, Rect, Transform2D),
     child_scroll: Point,
     effective_clip: Option<Rect>,
     visited: &mut usize,
 ) -> Option<NodeId> {
+    let (raw_bounds, shifted_bounds, transform): (Rect, Rect, Transform2D) = parent_geom;
     let all_zero_z: bool = !query.tree.has_nonzero_z_child(node_id)
         || query
             .active_cache
             .and_then(|char_item: &SplitLayoutCache| char_item.has_nonzero_z_child(node_id))
             == Some(false);
     if all_zero_z {
+        if transform.get_scale_x() == 1.0
+            && transform.get_scale_y() == 1.0
+            && let Some(spatial) = query.tree.spatial_child_index(node_id)
+        {
+            let local_q: f32 = if spatial.axis == SPATIAL_AXIS_Y {
+                query.point.get_y() + child_scroll.get_y() - raw_bounds.get_y()
+            } else {
+                query.point.get_x() + child_scroll.get_x() - raw_bounds.get_x()
+            };
+            let upper: usize = spatial
+                .starts
+                .partition_point(|&start_coord: &f32| start_coord <= local_q);
+            let mut idx: usize = upper;
+            while idx > 0 {
+                idx -= 1;
+                if spatial.prefix_max_ends[idx] < local_q {
+                    break;
+                }
+                let child_id: NodeId = spatial.child_ids[idx];
+                if let Some(child_node) = query.tree.get_node(child_id)
+                    && let Some(hit) = hit_test_resolved(
+                        query,
+                        child_id,
+                        child_node,
+                        child_scroll,
+                        effective_clip,
+                        visited,
+                    )
+                {
+                    return Some(hit);
+                }
+            }
+            return if shifted_bounds.contains(query.point) {
+                Some(node_id)
+            } else {
+                None
+            };
+        }
         for child_id in query.tree.children_iter(node_id).rev() {
             if let Some(child_node) = query.tree.get_node(child_id)
                 && let Some(hit) = hit_test_resolved(
@@ -856,4 +898,765 @@ fn hit_test_z_sorted_scratch(
         })
         .is_ok();
     found
+}
+
+/// Returns `true` when two layout rectangles match within subpixel tolerance (`0.001` logical pixels).
+///
+/// # Arguments
+///
+/// - `Rect` - First rectangle.
+/// - `Rect` - Second rectangle.
+///
+/// # Returns
+///
+/// - `bool` - Whether position and dimensions match within `0.001` logical pixels.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+pub(crate) fn layout_rect_approx_eq(first: Rect, second: Rect) -> bool {
+    (first.get_x() - second.get_x()).abs() <= 0.001
+        && (first.get_y() - second.get_y()).abs() <= 0.001
+        && (first.get_width() - second.get_width()).abs() <= 0.001
+        && (first.get_height() - second.get_height()).abs() <= 0.001
+}
+
+/// Returns `true` when two layout sizes match within subpixel tolerance (`0.001` logical pixels).
+///
+/// # Arguments
+///
+/// - `Size` - First size.
+/// - `Size` - Second size.
+///
+/// # Returns
+///
+/// - `bool` - Whether width and height match within `0.001` logical pixels.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+pub(crate) fn layout_size_approx_eq(first: Size, second: Size) -> bool {
+    (first.get_width() - second.get_width()).abs() <= 0.001
+        && (first.get_height() - second.get_height()).abs() <= 0.001
+}
+
+/// Returns `true` when `length` depends on the root viewport dimensions (`vw` or `vh`).
+///
+/// # Arguments
+///
+/// - `Length` - Length value to classify.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `length` is `Length::ViewportWidth` or `Length::ViewportHeight`.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+pub(crate) fn layout_is_viewport_length(length: Length) -> bool {
+    matches!(length, Length::ViewportWidth(_) | Length::ViewportHeight(_))
+}
+
+/// Resolves outer sizing, min/max clamping, aspect ratio, chrome insets, and inner available space for one node.
+///
+/// # Arguments
+///
+/// - `LayoutStyle` - Node layout style.
+/// - `f32` - Border width in logical pixels.
+/// - `AvailableSpace` - Incoming parent available space and origin.
+///
+/// # Returns
+///
+/// - `ResolvedNodeConstraints` - Unified resolved constraints shared by serial and parallel solvers.
+#[must_use]
+pub(crate) fn resolve_node_constraints(
+    layout_style: LayoutStyle,
+    border_w: f32,
+    space: AvailableSpace,
+) -> ResolvedNodeConstraints {
+    let w_len: Length = layout_style.get_width();
+    let h_len: Length = layout_style.get_height();
+    let min_w_len: Length = layout_style.get_min_width();
+    let max_w_len: Length = layout_style.get_max_width();
+    let min_h_len: Length = layout_style.get_min_height();
+    let max_h_len: Length = layout_style.get_max_height();
+    let mut own_deps: u8 = LAYOUT_DEP_NONE;
+    if matches!(w_len, Length::Percent(_))
+        || matches!(min_w_len, Length::Percent(_))
+        || matches!(max_w_len, Length::Percent(_))
+    {
+        own_deps |= LAYOUT_DEP_AVAIL_W;
+    }
+    if matches!(h_len, Length::Percent(_))
+        || matches!(min_h_len, Length::Percent(_))
+        || matches!(max_h_len, Length::Percent(_))
+    {
+        own_deps |= LAYOUT_DEP_AVAIL_H;
+    }
+    if layout_is_viewport_length(w_len)
+        || layout_is_viewport_length(h_len)
+        || layout_is_viewport_length(min_w_len)
+        || layout_is_viewport_length(max_w_len)
+        || layout_is_viewport_length(min_h_len)
+        || layout_is_viewport_length(max_h_len)
+    {
+        own_deps |= LAYOUT_DEP_VIEWPORT;
+    }
+    let padding: Edges = layout_style.get_padding();
+    let chrome_h: f32 = padding.horizontal() + border_w * 2.0;
+    let chrome_v: f32 = padding.vertical() + border_w * 2.0;
+    let explicit_w: Option<f32> = w_len.resolve(space.get_width(), space.get_viewport());
+    let explicit_h: Option<f32> = h_len.resolve(space.get_height(), space.get_viewport());
+    let mut resolved_w: Option<f32> = explicit_w;
+    let mut resolved_h: Option<f32> = explicit_h;
+    let stretched_w: bool = resolved_w.is_none() && space.get_stretch_width();
+    let stretched_h: bool = resolved_h.is_none() && space.get_stretch_height();
+    if stretched_w {
+        resolved_w = Some(space.get_width());
+        own_deps |= LAYOUT_DEP_AVAIL_W;
+    }
+    if stretched_h {
+        resolved_h = Some(space.get_height());
+        own_deps |= LAYOUT_DEP_AVAIL_H;
+    }
+    let min_w: f32 = min_w_len
+        .resolve(space.get_width(), space.get_viewport())
+        .unwrap_or(0.0);
+    let min_h: f32 = min_h_len
+        .resolve(space.get_height(), space.get_viewport())
+        .unwrap_or(0.0);
+    let max_w: f32 = max_w_len
+        .resolve(space.get_width(), space.get_viewport())
+        .unwrap_or(f32::INFINITY)
+        .max(min_w);
+    let max_h: f32 = max_h_len
+        .resolve(space.get_height(), space.get_viewport())
+        .unwrap_or(f32::INFINITY)
+        .max(min_h);
+    if let Some(ratio) = layout_style.aspect_ratio_value()
+        && ratio > 0.0
+    {
+        if let Some(width_val) = resolved_w
+            && resolved_h.is_none()
+        {
+            resolved_h = Some(width_val.clamp(min_w, max_w) / ratio);
+        } else if let Some(height_val) = resolved_h
+            && resolved_w.is_none()
+        {
+            resolved_w = Some(height_val.clamp(min_h, max_h) * ratio);
+        }
+    }
+    let avail_w_outer: f32 = resolved_w
+        .unwrap_or(space.get_width())
+        .max(min_w)
+        .min(max_w);
+    let avail_h_outer: f32 = resolved_h
+        .unwrap_or(space.get_height())
+        .max(min_h)
+        .min(max_h);
+    let inner_avail_w: f32 = (avail_w_outer - chrome_h).max(0.0);
+    let inner_avail_h: f32 = (avail_h_outer - chrome_v).max(0.0);
+    let content_origin_x: f32 = space.get_origin_x() + padding.get_left() + border_w;
+    let content_origin_y: f32 = space.get_origin_y() + padding.get_top() + border_w;
+    ResolvedNodeConstraints {
+        own_deps,
+        resolved_w,
+        resolved_h,
+        explicit_w,
+        stretched_w,
+        min_w,
+        max_w,
+        min_h,
+        max_h,
+        chrome_h,
+        chrome_v,
+        inner_avail_w,
+        inner_avail_h,
+        content_origin_x,
+        content_origin_y,
+    }
+}
+
+/// Computes whether a flex container has a definite main-axis extent for `zero_basis` fast-path eligibility.
+///
+/// # Arguments
+///
+/// - `ContainerFrame` - Enclosing flex container frame.
+/// - `bool` - `true` for horizontal (`Row`/`RowReverse`) containers.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the container's main axis is definite enough to skip probing zero-basis grow items.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+pub(crate) fn flex_container_has_definite_main(frame: ContainerFrame, is_row: bool) -> bool {
+    if is_row {
+        frame.get_definite_width() || frame.get_parent_layout().get_flex_grow() > 0.0
+    } else {
+        frame.get_definite_height()
+    }
+}
+
+/// Precomputes Pass-1 flex item flags, grow/shrink factors, zero-basis shortcut, and dependency bits shared by serial and parallel solvers.
+///
+/// # Arguments
+///
+/// - `LayoutStyle` - Child layout style.
+/// - `bool` - `true` when the child is a `NodeKind::Text` node.
+/// - `TextStyle` - Child typography style.
+/// - `(bool, bool, bool, f32, f32, Size)` - Axis bundle `(is_row, wrap_enabled, has_definite_main, main_avail, cross_avail, viewport)`.
+///
+/// # Returns
+///
+/// - `(u16, f32, f32, PreparedFlexItemMeta, u8)` - Tuple `(flags, flex_grow, flex_shrink, meta, pass1_deps)`.
+#[must_use]
+pub(crate) fn prepare_flex_item_meta(
+    child_layout: LayoutStyle,
+    is_text_node: bool,
+    child_text: TextStyle,
+    axis_ctx: (bool, bool, bool, f32, f32, Size),
+) -> (u16, f32, f32, PreparedFlexItemMeta, u8) {
+    let (is_row, wrap_enabled, has_definite_main, main_avail, cross_avail, viewport): (
+        bool,
+        bool,
+        bool,
+        f32,
+        f32,
+        Size,
+    ) = axis_ctx;
+    let width_len: Length = child_layout.get_width();
+    let height_len: Length = child_layout.get_height();
+    let basis_len: Length = child_layout.get_flex_basis();
+    let has_px_main: bool = matches!(if is_row { width_len } else { height_len }, Length::Px(_));
+    let min_main_len: Length = if is_row {
+        child_layout.get_min_width()
+    } else {
+        child_layout.get_min_height()
+    };
+    let max_main_len: Length = if is_row {
+        child_layout.get_max_width()
+    } else {
+        child_layout.get_max_height()
+    };
+    let mut deps: u8 = LAYOUT_DEP_NONE;
+    if matches!(min_main_len, Length::Percent(_))
+        || matches!(max_main_len, Length::Percent(_))
+        || matches!(basis_len, Length::Percent(_))
+    {
+        deps |= if is_row {
+            LAYOUT_DEP_AVAIL_W
+        } else {
+            LAYOUT_DEP_AVAIL_H
+        };
+    }
+    if layout_is_viewport_length(min_main_len)
+        || layout_is_viewport_length(max_main_len)
+        || layout_is_viewport_length(basis_len)
+    {
+        deps |= LAYOUT_DEP_VIEWPORT;
+    }
+    let explicit_min_main: Option<f32> = min_main_len.resolve(main_avail, viewport);
+    let explicit_max_main: Option<f32> = max_main_len.resolve(main_avail, viewport);
+    let explicit_basis_main: Option<f32> = basis_len.resolve(main_avail, viewport);
+    let is_unwrapped_clip_text: bool =
+        is_text_node && child_text.get_overflow() == TextOverflow::Clip;
+    let grow: f32 = child_layout.get_flex_grow();
+    let shrink: f32 = child_layout.get_flex_shrink().max(0.0);
+    let width_auto: bool = width_len == Length::Auto;
+    let height_auto: bool = height_len == Length::Auto;
+    let mut flags: u16 = 0;
+    if width_auto {
+        flags |= FLEX_ITEM_WIDTH_AUTO;
+    }
+    if height_auto {
+        flags |= FLEX_ITEM_HEIGHT_AUTO;
+    }
+    if matches!(width_len, Length::Percent(_))
+        || matches!(child_layout.get_min_width(), Length::Percent(_))
+        || matches!(child_layout.get_max_width(), Length::Percent(_))
+    {
+        flags |= FLEX_ITEM_WIDTH_PERCENT;
+    }
+    if matches!(height_len, Length::Percent(_))
+        || matches!(child_layout.get_min_height(), Length::Percent(_))
+        || matches!(child_layout.get_max_height(), Length::Percent(_))
+    {
+        flags |= FLEX_ITEM_HEIGHT_PERCENT;
+    }
+    let mut zero_basis_size: Option<Size> = None;
+    if let Some(basis_raw) = explicit_basis_main {
+        let mut clamped_basis: f32 = basis_raw.max(explicit_min_main.unwrap_or(0.0));
+        if let Some(max_bound) = explicit_max_main {
+            clamped_basis = clamped_basis.min(max_bound);
+        }
+        if is_row {
+            if matches!(height_len, Length::Percent(_)) {
+                deps |= LAYOUT_DEP_AVAIL_H;
+            }
+            if layout_is_viewport_length(height_len) {
+                deps |= LAYOUT_DEP_VIEWPORT;
+            }
+            if let Some(resolved_h) = height_len.resolve(cross_avail, viewport) {
+                let min_h: f32 = child_layout
+                    .get_min_height()
+                    .resolve(cross_avail, viewport)
+                    .unwrap_or(0.0);
+                let max_h: f32 = child_layout
+                    .get_max_height()
+                    .resolve(cross_avail, viewport)
+                    .unwrap_or(f32::INFINITY)
+                    .max(min_h);
+                zero_basis_size = Some(Size::new(clamped_basis, resolved_h.clamp(min_h, max_h)));
+            } else if grow > 0.0 && has_definite_main {
+                zero_basis_size = Some(Size::new(clamped_basis, 0.0));
+            }
+        } else {
+            if matches!(width_len, Length::Percent(_)) {
+                deps |= LAYOUT_DEP_AVAIL_W;
+            }
+            if layout_is_viewport_length(width_len) {
+                deps |= LAYOUT_DEP_VIEWPORT;
+            }
+            if let Some(resolved_w) = width_len.resolve(cross_avail, viewport) {
+                let min_w: f32 = child_layout
+                    .get_min_width()
+                    .resolve(cross_avail, viewport)
+                    .unwrap_or(0.0);
+                let max_w: f32 = child_layout
+                    .get_max_width()
+                    .resolve(cross_avail, viewport)
+                    .unwrap_or(f32::INFINITY)
+                    .max(min_w);
+                zero_basis_size = Some(Size::new(resolved_w.clamp(min_w, max_w), clamped_basis));
+            } else if grow > 0.0 && has_definite_main {
+                zero_basis_size = Some(Size::new(0.0, clamped_basis));
+            }
+        }
+    } else {
+        let zero_basis: bool = !wrap_enabled
+            && has_definite_main
+            && grow > 0.0
+            && if is_row { width_auto } else { height_auto };
+        if zero_basis {
+            if is_row {
+                if matches!(height_len, Length::Percent(_)) {
+                    deps |= LAYOUT_DEP_AVAIL_H;
+                }
+                if layout_is_viewport_length(height_len) {
+                    deps |= LAYOUT_DEP_VIEWPORT;
+                }
+                let min_h: f32 = child_layout
+                    .get_min_height()
+                    .resolve(cross_avail, viewport)
+                    .unwrap_or(0.0);
+                let max_h: f32 = child_layout
+                    .get_max_height()
+                    .resolve(cross_avail, viewport)
+                    .unwrap_or(f32::INFINITY)
+                    .max(min_h);
+                let height_val: f32 = height_len
+                    .resolve(cross_avail, viewport)
+                    .map(|val: f32| val.clamp(min_h, max_h))
+                    .unwrap_or(0.0);
+                zero_basis_size = Some(Size::new(0.0, height_val));
+            } else {
+                if matches!(width_len, Length::Percent(_)) {
+                    deps |= LAYOUT_DEP_AVAIL_W;
+                }
+                if layout_is_viewport_length(width_len) {
+                    deps |= LAYOUT_DEP_VIEWPORT;
+                }
+                let min_w: f32 = child_layout
+                    .get_min_width()
+                    .resolve(cross_avail, viewport)
+                    .unwrap_or(0.0);
+                let max_w: f32 = child_layout
+                    .get_max_width()
+                    .resolve(cross_avail, viewport)
+                    .unwrap_or(f32::INFINITY)
+                    .max(min_w);
+                let width_val: f32 = width_len
+                    .resolve(cross_avail, viewport)
+                    .map(|val: f32| val.clamp(min_w, max_w))
+                    .unwrap_or(0.0);
+                zero_basis_size = Some(Size::new(width_val, 0.0));
+            }
+        }
+    }
+    (
+        flags,
+        grow,
+        shrink,
+        PreparedFlexItemMeta {
+            zero_basis_size,
+            explicit_basis_main,
+            explicit_min_main,
+            explicit_max_main,
+            is_unwrapped_clip_text,
+            has_px_main,
+        },
+        deps,
+    )
+}
+
+/// Computes the CSS §4.5/§9.7 minimum main-axis clamp floor for one flex item.
+///
+/// # Arguments
+///
+/// - `PreparedFlexItemMeta` - Precomputed item sizing metadata.
+/// - `Overflow` - Child overflow clipping behavior.
+/// - `bool` - `true` for horizontal flex lines.
+/// - `Size` - Measured item size after basis overrides.
+///
+/// # Returns
+///
+/// - `f32` - Resolved main-axis minimum size floor in logical pixels.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+pub(crate) fn resolve_flex_item_min_main(
+    meta: PreparedFlexItemMeta,
+    overflow: Overflow,
+    is_row: bool,
+    child_size: Size,
+) -> f32 {
+    if let Some(explicit_min) = meta.explicit_min_main {
+        explicit_min.max(0.0)
+    } else if overflow == Overflow::Scroll || (overflow == Overflow::Hidden && !meta.has_px_main) {
+        0.0
+    } else if is_row {
+        if meta.is_unwrapped_clip_text {
+            child_size.get_width()
+        } else {
+            0.0
+        }
+    } else {
+        child_size.get_height()
+    }
+}
+
+/// Computes the effective main-axis available extent and dependency bits for one flex line, matching both serial and parallel solvers.
+///
+/// # Arguments
+///
+/// - `ContainerFrame` - Enclosing flex container constraints.
+/// - `bool` - `true` for horizontal flex lines.
+/// - `bool` - `true` when flex wrapping is enabled.
+/// - `f32` - Aggregate `flex_grow` sum on the container.
+/// - `f32` - Inner available main-axis extent.
+///
+/// # Returns
+///
+/// - `(f32, u8)` - Tuple `(effective_main_avail, line_dep_bits)`.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+pub(crate) fn resolve_flex_effective_main_avail(
+    frame: ContainerFrame,
+    is_row: bool,
+    wrap_enabled: bool,
+    total_grow: f32,
+    main_avail: f32,
+) -> (f32, u8) {
+    let parent_layout: LayoutStyle = frame.get_parent_layout();
+    let mut line_deps: u8 = LAYOUT_DEP_NONE;
+    let has_definite_or_grow: bool =
+        frame.get_definite_width() || (total_grow > 0.0 && parent_layout.get_flex_grow() > 0.0);
+    let effective_main_avail: f32 = if is_row {
+        if has_definite_or_grow || wrap_enabled {
+            if total_grow > 0.0 {
+                line_deps |= LAYOUT_DEP_AVAIL_W;
+            }
+            main_avail
+        } else {
+            let min_w_len: Length = parent_layout.get_min_width();
+            if matches!(min_w_len, Length::Percent(_)) || layout_is_viewport_length(min_w_len) {
+                line_deps |= LAYOUT_DEP_VIEWPORT;
+            }
+            frame.get_min_inner_size().get_width()
+        }
+    } else if frame.get_definite_height() {
+        if total_grow > 0.0 {
+            line_deps |= LAYOUT_DEP_AVAIL_H;
+        }
+        main_avail
+    } else {
+        let min_h_len: Length = parent_layout.get_min_height();
+        if matches!(min_h_len, Length::Percent(_)) || layout_is_viewport_length(min_h_len) {
+            line_deps |= LAYOUT_DEP_VIEWPORT;
+        }
+        frame.get_min_inner_size().get_height()
+    };
+    (effective_main_avail, line_deps)
+}
+
+/// Mixes a 64-bit word into an FNV-1a layout fingerprint state.
+///
+/// # Arguments
+///
+/// - `u64` - Current FNV-1a hash state.
+/// - `u64` - Next 64-bit word to mix.
+///
+/// # Returns
+///
+/// - `u64` - Updated FNV-1a hash state.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+fn mix_layout_sig_word(state: u64, word: u64) -> u64 {
+    (state ^ word).wrapping_mul(0x0100_0000_01b3)
+}
+
+/// Encodes a `Length` value into a deterministic 64-bit fingerprint word.
+///
+/// # Arguments
+///
+/// - `Length` - CSS length dimension to encode.
+///
+/// # Returns
+///
+/// - `u64` - Deterministic discriminant + IEEE-754 bit encoding.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+fn encode_layout_length_sig(len: Length) -> u64 {
+    match len {
+        Length::Auto => 1,
+        Length::FitContent => 2,
+        Length::Px(val) => (3u64 << 32) | (val.to_bits() as u64),
+        Length::Percent(val) => (4u64 << 32) | (val.to_bits() as u64),
+        Length::ViewportWidth(val) => (5u64 << 32) | (val.to_bits() as u64),
+        Length::ViewportHeight(val) => (6u64 << 32) | (val.to_bits() as u64),
+        Length::Fraction(val) => (7u64 << 32) | (val.to_bits() as u64),
+    }
+}
+
+/// Encodes an `Option<f32>` offset into a deterministic 64-bit fingerprint word.
+///
+/// # Arguments
+///
+/// - `Option<f32>` - Optional offset coordinate.
+///
+/// # Returns
+///
+/// - `u64` - Deterministic presence bit + IEEE-754 bit encoding.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+fn encode_opt_f32_sig(opt: Option<f32>) -> u64 {
+    match opt {
+        Some(val) => (1u64 << 32) | (val.to_bits() as u64),
+        None => 0,
+    }
+}
+
+/// Computes a fast deterministic 64-bit fingerprint of a node's parent-facing `LayoutStyle` properties for O(dirty + depth) boundary validation.
+///
+/// # Arguments
+///
+/// - `&LayoutStyle` - Node layout style.
+///
+/// # Returns
+///
+/// - `u64` - 64-bit fingerprint covering display, position, flex props, margins, dimensions, min/max, overflow, and z-index.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+pub(crate) fn parent_facing_layout_sig(layout: &LayoutStyle) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let disp_tag: u64 = match layout.get_display() {
+        Display::Flex => 1,
+        Display::Grid => 2,
+        Display::Block => 3,
+        Display::None => 4,
+    };
+    let pos_tag: u64 = match layout.get_position() {
+        Position::Relative => 1,
+        Position::Absolute => 2,
+        Position::Fixed => 3,
+    };
+    let ov_tag: u64 = match layout.get_overflow() {
+        Overflow::Visible => 1,
+        Overflow::Hidden => 2,
+        Overflow::Scroll => 3,
+    };
+    let align_tag: u64 = match layout.get_align_self() {
+        AlignSelf::Auto => 1,
+        AlignSelf::Stretch => 2,
+        AlignSelf::Start => 3,
+        AlignSelf::Center => 4,
+        AlignSelf::End => 5,
+    };
+    h = mix_layout_sig_word(
+        h,
+        (disp_tag << 24) | (pos_tag << 16) | (ov_tag << 8) | align_tag,
+    );
+    h = mix_layout_sig_word(h, layout.get_z_index() as u32 as u64);
+    h = mix_layout_sig_word(
+        h,
+        ((layout.get_flex_grow().to_bits() as u64) << 32)
+            | (layout.get_flex_shrink().to_bits() as u64),
+    );
+    h = mix_layout_sig_word(h, encode_layout_length_sig(layout.get_flex_basis()));
+    h = mix_layout_sig_word(h, encode_layout_length_sig(layout.get_width()));
+    h = mix_layout_sig_word(h, encode_layout_length_sig(layout.get_height()));
+    h = mix_layout_sig_word(h, encode_layout_length_sig(layout.get_min_width()));
+    h = mix_layout_sig_word(h, encode_layout_length_sig(layout.get_max_width()));
+    h = mix_layout_sig_word(h, encode_layout_length_sig(layout.get_min_height()));
+    h = mix_layout_sig_word(h, encode_layout_length_sig(layout.get_max_height()));
+    let margin: Edges = layout.get_margin();
+    h = mix_layout_sig_word(
+        h,
+        ((margin.get_top().to_bits() as u64) << 32) | (margin.get_right().to_bits() as u64),
+    );
+    h = mix_layout_sig_word(
+        h,
+        ((margin.get_bottom().to_bits() as u64) << 32) | (margin.get_left().to_bits() as u64),
+    );
+    h = mix_layout_sig_word(h, encode_opt_f32_sig(layout.top_offset()));
+    h = mix_layout_sig_word(h, encode_opt_f32_sig(layout.right_offset()));
+    h = mix_layout_sig_word(h, encode_opt_f32_sig(layout.bottom_offset()));
+    mix_layout_sig_word(h, encode_opt_f32_sig(layout.left_offset()))
+}
+
+/// Builds the Pass-1 `ComputeSize` probe `AvailableSpace` for a flex item, applying definite cross-axis stretch on single-line containers so nested flex trees stay O(depth).
+///
+/// # Arguments
+///
+/// - `ContainerFrame` - Enclosing flex container constraints and origin.
+/// - `bool` - `true` for horizontal (`Row`/`RowReverse`) flex lines.
+/// - `bool` - `true` when `FlexWrap::Wrap` is enabled.
+/// - `AlignSelf` - Child `align-self` setting.
+/// - `u16` - Packed `FLEX_ITEM_*` constraint flags.
+/// - `Edges` - Child outer margin insets.
+///
+/// # Returns
+///
+/// - `(AvailableSpace, u8)` - Probe constraint space and any cross-axis dependency bits introduced by definite stretch.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+pub(crate) fn build_flex_pass1_probe_space(
+    frame: ContainerFrame,
+    is_row: bool,
+    wrap_enabled: bool,
+    align_self: AlignSelf,
+    flags: u16,
+    margin: Edges,
+) -> (AvailableSpace, u8) {
+    let parent_align: AlignItems = frame.get_parent_layout().get_align_items();
+    let align: AlignItems = match align_self {
+        AlignSelf::Auto => parent_align,
+        AlignSelf::Stretch => AlignItems::Stretch,
+        AlignSelf::Start => AlignItems::Start,
+        AlignSelf::Center => AlignItems::Center,
+        AlignSelf::End => AlignItems::End,
+    };
+    let inner_avail: Size = frame.get_inner_avail();
+    let content_origin: Point = frame.get_content_origin();
+    let stretch_w: bool = !wrap_enabled
+        && !is_row
+        && frame.get_definite_width()
+        && align == AlignItems::Stretch
+        && (flags & FLEX_ITEM_WIDTH_AUTO) != 0;
+    let stretch_h: bool = !wrap_enabled
+        && is_row
+        && frame.get_definite_height()
+        && align == AlignItems::Stretch
+        && (flags & FLEX_ITEM_HEIGHT_AUTO) != 0;
+    let probe_w: f32 = if stretch_w {
+        (inner_avail.get_width() - margin.horizontal()).max(0.0)
+    } else {
+        inner_avail.get_width()
+    };
+    let probe_h: f32 = if stretch_h {
+        (inner_avail.get_height() - margin.vertical()).max(0.0)
+    } else {
+        inner_avail.get_height()
+    };
+    let mut deps: u8 = LAYOUT_DEP_NONE;
+    if stretch_w {
+        deps |= LAYOUT_DEP_AVAIL_W;
+    }
+    if stretch_h {
+        deps |= LAYOUT_DEP_AVAIL_H;
+    }
+    let space: AvailableSpace = AvailableSpace::new(
+        probe_w,
+        probe_h,
+        frame.get_viewport(),
+        content_origin.get_x(),
+        content_origin.get_y(),
+    )
+    .with_stretch(stretch_w, stretch_h);
+    (space, deps)
+}
+
+/// Builds the Pass-2 cross-axis re-probe `AvailableSpace` after main-axis grow/shrink, preserving single-line definite cross-axis stretch.
+///
+/// # Arguments
+///
+/// - `FlexLineContext` - Shared flex line context.
+/// - `Size` - Current post-grow/shrink item dimensions.
+/// - `AlignSelf` - Child `align-self` setting.
+/// - `u16` - Packed `FLEX_ITEM_*` constraint flags.
+/// - `Edges` - Child outer margin insets.
+///
+/// # Returns
+///
+/// - `(AvailableSpace, u8)` - Re-probe constraint space and any cross-axis dependency bits introduced by definite stretch.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+pub(crate) fn build_flex_pass2_reprobe_space(
+    ctx: FlexLineContext,
+    item_size: Size,
+    align_self: AlignSelf,
+    flags: u16,
+    margin: Edges,
+) -> (AvailableSpace, u8) {
+    let frame: ContainerFrame = ctx.get_frame();
+    let is_row: bool = ctx.get_is_row();
+    let wrap_enabled: bool = ctx.get_wrap_enabled();
+    let line_count: usize = ctx.get_line_count();
+    let cross_avail: f32 = ctx.get_cross_avail();
+    let content_origin: Point = frame.get_content_origin();
+    let parent_align: AlignItems = frame.get_parent_layout().get_align_items();
+    let align: AlignItems = match align_self {
+        AlignSelf::Auto => parent_align,
+        AlignSelf::Stretch => AlignItems::Stretch,
+        AlignSelf::Start => AlignItems::Start,
+        AlignSelf::Center => AlignItems::Center,
+        AlignSelf::End => AlignItems::End,
+    };
+    let stretched_definite_cross: bool = !wrap_enabled
+        && line_count == 1
+        && align == AlignItems::Stretch
+        && if is_row {
+            frame.get_definite_height()
+        } else {
+            frame.get_definite_width()
+        };
+    let stretch_pw: bool =
+        (is_row && (flags & FLEX_ITEM_WIDTH_AUTO) != 0) || (!is_row && stretched_definite_cross);
+    let stretch_ph: bool =
+        (!is_row && (flags & FLEX_ITEM_HEIGHT_AUTO) != 0) || (is_row && stretched_definite_cross);
+    let probe_w: f32 = if is_row {
+        item_size.get_width()
+    } else if stretched_definite_cross {
+        (cross_avail - margin.horizontal()).max(0.0)
+    } else {
+        cross_avail
+    };
+    let probe_h: f32 = if is_row {
+        if stretched_definite_cross {
+            (cross_avail - margin.vertical()).max(0.0)
+        } else {
+            cross_avail
+        }
+    } else {
+        item_size.get_height()
+    };
+    let mut deps: u8 = LAYOUT_DEP_NONE;
+    if !is_row && stretched_definite_cross {
+        deps |= LAYOUT_DEP_AVAIL_W;
+    }
+    if is_row && stretched_definite_cross {
+        deps |= LAYOUT_DEP_AVAIL_H;
+    }
+    let space: AvailableSpace = AvailableSpace::new(
+        probe_w,
+        probe_h,
+        frame.get_viewport(),
+        content_origin.get_x(),
+        content_origin.get_y(),
+    )
+    .with_stretch(stretch_pw, stretch_ph);
+    (space, deps)
 }

@@ -176,27 +176,8 @@ impl GpuFrameSubmission {
             let base_instance: u32 = primitives.len() as u32;
             let instance_count: u32 = batch_prims.len() as u32;
             primitives.extend_from_slice(batch_prims);
-            let scissor: Rect = batch.get_scissor();
             let (scissor_x, scissor_y, scissor_w, scissor_h): (u32, u32, u32, u32) =
-                if scissor.get_width() > 0.0 && scissor.get_height() > 0.0 {
-                    let sx: u32 = scissor.get_x().max(0.0).floor() as u32;
-                    let sy: u32 = scissor.get_y().max(0.0).floor() as u32;
-                    let sw: u32 = scissor
-                        .get_width()
-                        .max(1.0)
-                        .ceil()
-                        .min((viewport_width.saturating_sub(sx)) as f32)
-                        as u32;
-                    let sh: u32 = scissor
-                        .get_height()
-                        .max(1.0)
-                        .ceil()
-                        .min((viewport_height.saturating_sub(sy)) as f32)
-                        as u32;
-                    (sx, sy, sw.max(1), sh.max(1))
-                } else {
-                    (0, 0, viewport_width, viewport_height)
-                };
+                compute_clamped_scissor_rect(batch.get_scissor(), viewport_width, viewport_height);
             let scroll: [f32; 2] = batch.get_scroll_offset();
             draw_ranges.push(DirectGpuBatchRange {
                 base_instance,

@@ -1,5 +1,3 @@
-use super::*;
-
 /// Wayland `wl_shm` 32-bit ARGB8888 pixel format code (little-endian `[B, G, R, A]`).
 pub const WL_SHM_FORMAT_ARGB8888: u32 = 0;
 
@@ -1113,24 +1111,3 @@ pub(crate) const LINUX_GL_UNPACK_SKIP_PIXELS: u32 = 0x0CF4;
 /// Unit quad triangle corners matching `GLSL_ES3_UI_VERTEX_SHADER` attribute location `0`.
 pub(crate) const LINUX_GL_UNIT_QUAD: [f32; 12] =
     [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0];
-
-/// Shared GLSL ES 3.00 fullscreen quad vertex shader for hardware 3D sky and ocean passes.
-pub(crate) const LINUX_GL_SCENE_FULLSCREEN_VERT: &str = GLSL_ES3_SCENE_FULLSCREEN_VERT;
-
-/// Shared GLSL ES 3.00 analytical ocean wave, refraction, foam, wake, and caustics fragment shader.
-pub(crate) const LINUX_GL_SCENE_OCEAN_FRAG: &str = GLSL_ES3_SCENE_OCEAN_FRAG;
-
-/// Shared GLSL ES 3.00 2D vector boat overlay vertex shader.
-pub(crate) const LINUX_GL_SCENE_BOAT_VERT: &str = GLSL_ES3_SCENE_BOAT_VERT;
-
-/// Shared GLSL ES 3.00 2D vector boat overlay fragment shader.
-pub(crate) const LINUX_GL_SCENE_BOAT_FRAG: &str = GLSL_ES3_SCENE_BOAT_FRAG;
-
-/// Shared GLSL ES 3.00 procedural atmospheric sky dome and dynamic cloud fragment shader.
-pub(crate) const LINUX_GL_SCENE_3D_SKY_FRAG: &str = GLSL_ES3_SCENE_3D_SKY_FRAG;
-
-/// Shared GLSL ES 3.00 instanced 3D PBR mesh vertex shader.
-pub(crate) const LINUX_GL_SCENE_3D_MESH_VERT: &str = GLSL_ES3_SCENE_3D_MESH_VERT;
-
-/// Shared GLSL ES 3.00 instanced 3D PBR open-world fragment shader with clearcoat, contact AO, multi-bounce GI, and safe view normalization.
-pub(crate) const LINUX_GL_SCENE_3D_MESH_FRAG: &str = GLSL_ES3_SCENE_3D_MESH_FRAG;

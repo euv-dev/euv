@@ -180,6 +180,31 @@ pub(crate) struct GpuClipEntry {
     pub(crate) rounded_clip_bits: u16,
 }
 
+/// Snapshot key governing O(1) cross-frame reuse of compiled `HardwareRenderer` batches when `DisplayList` and view parameters are unchanged.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct RetainedHardwareBatchKey {
+    /// Streaming fast digest from `DisplayList::fast_digest()`.
+    pub(crate) dl_digest: u64,
+    /// Command count of the compiled `DisplayList`.
+    pub(crate) dl_len: usize,
+    /// Target physical surface width in pixels.
+    pub(crate) phys_w: u32,
+    /// Target physical surface height in pixels.
+    pub(crate) phys_h: u32,
+    /// IEEE-754 bits of the clamped physical DPI scale factor.
+    pub(crate) scale_bits: u32,
+    /// IEEE-754 bits of `active_scroll_offset[0]`.
+    pub(crate) scroll_x_bits: u32,
+    /// IEEE-754 bits of `active_scroll_offset[1]`.
+    pub(crate) scroll_y_bits: u32,
+    /// Active retained layer identifier.
+    pub(crate) layer_id: u8,
+    /// Whether per-glyph atlas expansion was active during compilation.
+    pub(crate) per_glyph_atlas: bool,
+    /// CPU `GlyphAtlas::revision` at compilation time.
+    pub(crate) glyph_atlas_rev: u64,
+}
+
 /// Hardware GPU renderer compiling `DisplayList` streams into order-preserving coalesced instanced `GpuBatch` calls.
 #[derive(Data, Debug, Default)]
 pub struct HardwareRenderer {
@@ -277,4 +302,24 @@ pub struct HardwareRenderer {
     /// When `true` (enabled in direct GPU mode), expands `DrawCommand::TextRun` into per-glyph UV-mapped `PrimKind::GlyphAlpha8` quads.
     #[get(type(copy))]
     pub(crate) per_glyph_atlas: bool,
+    /// Last compiled display-list key enabling O(1) retained batch submission when unchanged.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) retained_batch_key: Option<RetainedHardwareBatchKey>,
+    /// Clear color captured during the last compiled frame for retained batch submission.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) retained_clear_color: Color,
+    /// Cumulative number of frames served directly from retained compiled GPU batches without recompiling `DisplayList`.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) retained_batch_hits: u64,
+    /// Reusable per-line glyph placement scratch buffer eliminating per-`TextRun` heap allocations.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) line_glyphs_scratch: Vec<(Option<GpuGlyphPlacement>, f32)>,
 }

@@ -54,3 +54,5 @@ pub(crate) const DIFF_LANG_TOML_BADGE: &str = "TOML";
 pub(crate) const DIFF_LANG_YAML_BADGE: &str = "YAML";
 /// Canonical display badge for unified diff text.
 pub(crate) const DIFF_LANG_DIFF_BADGE: &str = "DIFF";
+/// Four-space expansion applied to horizontal tab characters inside rendered diff code spans.
+pub(crate) const DIFF_TAB_SPACES: &str = "    ";

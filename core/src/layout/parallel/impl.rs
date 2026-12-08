@@ -29,11 +29,12 @@ impl WorkerLayoutScratch {
         *simd_text_measures = 0;
     }
 
-    /// Measures `text` with `text_style` using SIMD ASCII fast-path or `DeterministicTextMeasurer` backed by thread-local `TextSizeCache`.
+    /// Measures `text` with `text_style` using SIMD ASCII fast-path or `DeterministicTextMeasurer` backed by thread-local `TextSizeCache` and precomputed 128-bit text hash.
     ///
     /// # Arguments
     ///
     /// - `&str` - UTF-8 text payload.
+    /// - `(u64, u64)` - Precomputed 128-bit `(hash_a, hash_b)` identity from `SceneLayoutSoa::text_hashes`.
     /// - `bool` - `true` when `text` contains only ASCII bytes.
     /// - `TextStyle` - Active typography style.
     /// - `Option<f32>` - Optional maximum wrapping width in logical pixels.
@@ -44,11 +45,12 @@ impl WorkerLayoutScratch {
     pub(crate) fn measure_text_cached(
         &mut self,
         text: &str,
+        text_hash: (u64, u64),
         is_ascii: bool,
         text_style: TextStyle,
         max_width: Option<f32>,
     ) -> TextSizeMeasurement {
-        let (hash_a, hash_b): (u64, u64) = TextSizeCache::hash_text_128(text.as_bytes());
+        let (hash_a, hash_b): (u64, u64) = text_hash;
         let Self {
             text_size_cache,
             simd_text_measures,
@@ -163,31 +165,46 @@ impl WorkerScratchBank {
 
 /// Arena sizing and preparation helpers for `ParallelOutputArena`.
 impl ParallelOutputArena {
-    /// Ensures all output vectors match `arena_len` and copies baseline `LayoutBox` entries from `soa`.
+    /// Ensures output vectors cover `soa.layout_boxes.len()` and advances `pass_epoch` in O(1) without per-pass zeroing.
     ///
     /// # Arguments
     ///
-    /// - `&SceneLayoutSoa` - Synced layout SoA holding initial `layout_boxes`.
+    /// - `&SceneLayoutSoa` - Synced layout SoA holding arena slot length.
     pub(crate) fn prepare_from_soa(&mut self, soa: &SceneLayoutSoa) {
-        let src_boxes: &[LayoutBox] = soa.get_layout_boxes().as_slice();
-        let arena_len: usize = src_boxes.len();
+        let arena_len: usize = soa.get_layout_boxes().len();
         let Self {
             boxes,
             constraints,
             subtree_bounds,
             results,
+            active_len,
+            pass_epoch,
         } = self;
-        boxes.clear();
-        boxes.extend_from_slice(src_boxes);
-        constraints.clear();
-        constraints.resize(arena_len, None);
-        subtree_bounds.clear();
-        subtree_bounds.resize(arena_len, Rect::default());
-        results.clear();
-        results.resize(arena_len, ParallelNodeResult::default());
+        *active_len = arena_len;
+        let next_epoch: u32 = pass_epoch.wrapping_add(1);
+        if next_epoch == 0 {
+            *pass_epoch = 1;
+            for slot in results.iter_mut() {
+                slot.written_epoch = 0;
+            }
+        } else {
+            *pass_epoch = next_epoch;
+        }
+        if boxes.len() < arena_len {
+            boxes.resize(arena_len, LayoutBox::default());
+        }
+        if constraints.len() < arena_len {
+            constraints.resize(arena_len, None);
+        }
+        if subtree_bounds.len() < arena_len {
+            subtree_bounds.resize(arena_len, Rect::default());
+        }
+        if results.len() < arena_len {
+            results.resize(arena_len, ParallelNodeResult::default());
+        }
     }
 
-    /// Builds a raw disjoint-index output view covering all allocated arena slots.
+    /// Builds a raw disjoint-index output view covering all active arena slots for this pass.
     ///
     /// # Returns
     ///
@@ -198,13 +215,16 @@ impl ParallelOutputArena {
             constraints,
             subtree_bounds,
             results,
+            active_len,
+            pass_epoch,
         } = self;
         DisjointOutputView {
             boxes_ptr: boxes.as_mut_ptr(),
             constraints_ptr: constraints.as_mut_ptr(),
             subtree_bounds_ptr: subtree_bounds.as_mut_ptr(),
             results_ptr: results.as_mut_ptr(),
-            arena_len: boxes.len(),
+            arena_len: *active_len,
+            pass_epoch: *pass_epoch,
         }
     }
 }
@@ -442,6 +462,24 @@ impl Default for ParallelLayoutSolver {
             child_tasks: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             child_outcomes: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            dispatch_flow_scratch: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            dispatch_abs_scratch: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            stretched_records_scratch: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            shift_tasks_scratch: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            two_pass_ordered_scratch: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            two_pass_records_scratch: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            two_pass_meta_scratch: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            two_pass_lines_scratch: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            placement_meta_scratch: Vec::new(),
             last_stats: ParallelLayoutStats::default(),
         }
     }
@@ -467,6 +505,24 @@ impl Clone for ParallelLayoutSolver {
             child_tasks: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             child_outcomes: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            dispatch_flow_scratch: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            dispatch_abs_scratch: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            stretched_records_scratch: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            shift_tasks_scratch: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            two_pass_ordered_scratch: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            two_pass_records_scratch: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            two_pass_meta_scratch: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            two_pass_lines_scratch: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            placement_meta_scratch: Vec::new(),
             last_stats: *last_stats,
         }
     }
@@ -516,6 +572,24 @@ impl ParallelLayoutSolver {
             child_tasks,
             #[cfg(not(target_arch = "wasm32"))]
             child_outcomes,
+            #[cfg(not(target_arch = "wasm32"))]
+            dispatch_flow_scratch,
+            #[cfg(not(target_arch = "wasm32"))]
+            dispatch_abs_scratch,
+            #[cfg(not(target_arch = "wasm32"))]
+            stretched_records_scratch,
+            #[cfg(not(target_arch = "wasm32"))]
+            shift_tasks_scratch,
+            #[cfg(not(target_arch = "wasm32"))]
+            two_pass_ordered_scratch,
+            #[cfg(not(target_arch = "wasm32"))]
+            two_pass_records_scratch,
+            #[cfg(not(target_arch = "wasm32"))]
+            two_pass_meta_scratch,
+            #[cfg(not(target_arch = "wasm32"))]
+            two_pass_lines_scratch,
+            #[cfg(not(target_arch = "wasm32"))]
+            placement_meta_scratch,
             last_stats,
         } = self;
         scratch_bank.begin_pass();
@@ -524,6 +598,15 @@ impl ParallelLayoutSolver {
         {
             child_tasks.clear();
             child_outcomes.clear();
+            dispatch_flow_scratch.clear();
+            dispatch_abs_scratch.clear();
+            stretched_records_scratch.clear();
+            shift_tasks_scratch.clear();
+            two_pass_ordered_scratch.clear();
+            two_pass_records_scratch.clear();
+            two_pass_meta_scratch.clear();
+            two_pass_lines_scratch.clear();
+            placement_meta_scratch.clear();
         }
         let output_view: DisjointOutputView = output_arena.as_disjoint_view();
         #[cfg(not(target_arch = "wasm32"))]
@@ -546,6 +629,15 @@ impl ParallelLayoutSolver {
                 pool,
                 child_tasks,
                 child_outcomes,
+                dispatch_flow_scratch,
+                dispatch_abs_scratch,
+                stretched_records_scratch,
+                shift_tasks_scratch,
+                two_pass_ordered_scratch,
+                two_pass_records_scratch,
+                two_pass_meta_scratch,
+                two_pass_lines_scratch,
+                placement_meta_scratch,
                 dispatched_tasks: &mut dispatched_tasks,
             };
             Self::solve_node_dispatch(&mut fork_ctx, 0, root_space, LayoutRunMode::PerformLayout)
@@ -570,7 +662,6 @@ impl ParallelLayoutSolver {
             usize,
         ) = scratch_bank.aggregate_metrics();
         Self::commit_arena_to_tree(tree, soa, output_arena, split_cache);
-        soa.sync_gpu_outputs_from_boxes();
         *last_stats = ParallelLayoutStats::new(
             dispatched_tasks > 0,
             dispatched_tasks,
@@ -604,19 +695,48 @@ impl ParallelLayoutSolver {
             node_ids,
             layout_boxes,
             dirty_masks,
+            gpu_outputs,
             ..
         } = soa;
         let bfs_to_arena: &[u32] = topology.get_bfs_to_arena().as_slice();
-        let arena_len: usize = arena.boxes.len();
+        let child_counts: &[u32] = topology.get_child_count().as_slice();
+        let arena_len: usize = arena.active_len;
+        let pass_epoch: u32 = arena.pass_epoch;
+        split_cache.ensure_len(arena_len);
+        if gpu_outputs.len() != bfs_to_arena.len() {
+            gpu_outputs.resize(bfs_to_arena.len(), GpuLayoutNodeOutput::default());
+        }
         let soa_boxes: &mut [LayoutBox] = layout_boxes.as_mut_slice();
         let soa_dirty: &mut [u16] = dirty_masks.as_mut_slice();
-        for &arena_u32 in bfs_to_arena.iter() {
+        let gpu_out_slice: &mut [GpuLayoutNodeOutput] = gpu_outputs.as_mut_slice();
+        let mut wide_containers: [(NodeId, bool, bool); 32] =
+            [(NodeId::default(), false, false); 32];
+        let mut wide_count: usize = 0;
+        let mut wide_overflow: bool = false;
+        for (bfs_idx, &arena_u32) in bfs_to_arena.iter().enumerate() {
             let slot_idx: usize = arena_u32 as usize;
             if slot_idx >= arena_len {
                 continue;
             }
             let node_res: ParallelNodeResult = arena.results[slot_idx];
-            if !node_res.written {
+            if node_res.written_epoch != pass_epoch {
+                let prev_box: LayoutBox = soa_boxes[slot_idx];
+                let bounds: Rect = prev_box.get_bounds();
+                let content_bounds: Rect = prev_box.get_content_bounds();
+                gpu_out_slice[bfs_idx] = GpuLayoutNodeOutput {
+                    rect: [
+                        bounds.get_x(),
+                        bounds.get_y(),
+                        bounds.get_width(),
+                        bounds.get_height(),
+                    ],
+                    content_rect: [
+                        content_bounds.get_x(),
+                        content_bounds.get_y(),
+                        content_bounds.get_width(),
+                        content_bounds.get_height(),
+                    ],
+                };
                 continue;
             }
             let out_box: LayoutBox = arena.boxes[slot_idx];
@@ -624,8 +744,23 @@ impl ParallelLayoutSolver {
             let out_sub_bounds: Rect = arena.subtree_bounds[slot_idx];
             soa_boxes[slot_idx] = out_box;
             soa_dirty[slot_idx] &= !DIRTY_LAYOUT_PASS_MASK;
+            let bounds: Rect = out_box.get_bounds();
+            let content_bounds: Rect = out_box.get_content_bounds();
+            gpu_out_slice[bfs_idx] = GpuLayoutNodeOutput {
+                rect: [
+                    bounds.get_x(),
+                    bounds.get_y(),
+                    bounds.get_width(),
+                    bounds.get_height(),
+                ],
+                content_rect: [
+                    content_bounds.get_x(),
+                    content_bounds.get_y(),
+                    content_bounds.get_width(),
+                    content_bounds.get_height(),
+                ],
+            };
             let node_id: NodeId = node_ids[slot_idx];
-            let (_, content_gen): (usize, u32) = split_cache.prepare_node(node_id, true);
             if let Some(node) = tree.get_mut_nodes().get_mut(slot_idx) {
                 let mut had_hidden_sub: bool = false;
                 if node_res.hidden {
@@ -633,8 +768,8 @@ impl ParallelLayoutSolver {
                 }
                 let _: &mut LayoutBox = node
                     .get_mut_layout_box()
-                    .set_bounds(out_box.get_bounds())
-                    .set_content_bounds(out_box.get_content_bounds())
+                    .set_bounds(bounds)
+                    .set_content_bounds(content_bounds)
                     .set_content_size(out_box.get_content_size());
                 let _: &mut SceneNode = node.set_last_constraint(out_space_opt);
                 node.get_mut_dirty().remove(DIRTY_LAYOUT_PASS_MASK);
@@ -646,82 +781,70 @@ impl ParallelLayoutSolver {
                 let next_dirty: u16 = meta.get_dirty() & !DIRTY_LAYOUT_PASS_MASK;
                 let _: &mut NodeMeta = meta.set_dirty(next_dirty);
             }
-            if let Some(space) = out_space_opt {
-                split_cache.store_final(
-                    slot_idx,
-                    FinalLayoutSlot {
-                        space,
-                        subtree_gen: content_gen,
-                        size: node_res.size,
-                        bounds: node_res.natural_bounds,
-                        content_bounds: node_res.natural_content_bounds,
-                        content_size: out_box.get_content_size(),
-                        dep_flags: node_res.dep_flags,
-                        min_avail_w: node_res.min_avail_w,
-                        post_stretched: node_res.post_stretched,
-                        hidden: node_res.hidden,
-                    },
-                );
-                if !node_res.hidden {
-                    split_cache.store_measure(
-                        slot_idx,
-                        space,
-                        LayoutRunMode::PerformLayout,
-                        content_gen,
-                        (node_res.size, node_res.dep_flags, node_res.min_avail_w),
-                    );
+            let slot_opt: Option<FinalLayoutSlot> =
+                out_space_opt.map(|space: AvailableSpace| FinalLayoutSlot {
+                    space,
+                    subtree_gen: 0,
+                    size: node_res.size,
+                    bounds: node_res.natural_bounds,
+                    content_bounds: node_res.natural_content_bounds,
+                    content_size: out_box.get_content_size(),
+                    dep_flags: node_res.dep_flags,
+                    min_avail_w: node_res.min_avail_w,
+                    post_stretched: node_res.post_stretched,
+                    hidden: node_res.hidden,
+                    parent_facing_sig: node_res.parent_facing_sig,
+                });
+            split_cache.commit_parallel_slot(
+                slot_idx,
+                node_id.get_generation(),
+                slot_opt,
+                out_sub_bounds,
+                node_res.has_nonzero_z,
+            );
+            tree.store_subtree_bounds(slot_idx, node_id.get_generation(), out_sub_bounds);
+            let c_count: usize = child_counts.get(bfs_idx).copied().unwrap_or(0) as usize;
+            if c_count >= SPATIAL_INDEX_MIN_CHILDREN {
+                if wide_count < wide_containers.len() {
+                    wide_containers[wide_count] =
+                        (node_id, node_res.hidden, node_res.has_nonzero_z);
+                    wide_count += 1;
+                } else {
+                    wide_overflow = true;
                 }
             }
-            split_cache.store_subtree_meta(slot_idx, out_sub_bounds, node_res.has_nonzero_z);
         }
-    }
-
-    /// Returns whether two rectangles match within layout float tolerance (`0.001` px).
-    ///
-    /// # Arguments
-    ///
-    /// - `Rect` - First rectangle.
-    /// - `Rect` - Second rectangle.
-    ///
-    /// # Returns
-    ///
-    /// - `bool` - `true` when all four edges match within `0.001` px.
-    #[cfg_attr(not(target_arch = "wasm32"), inline)]
-    fn rect_approx_eq(first: Rect, second: Rect) -> bool {
-        (first.get_x() - second.get_x()).abs() <= 0.001
-            && (first.get_y() - second.get_y()).abs() <= 0.001
-            && (first.get_width() - second.get_width()).abs() <= 0.001
-            && (first.get_height() - second.get_height()).abs() <= 0.001
-    }
-
-    /// Returns whether two sizes match within layout float tolerance (`0.001` px).
-    ///
-    /// # Arguments
-    ///
-    /// - `Size` - First size.
-    /// - `Size` - Second size.
-    ///
-    /// # Returns
-    ///
-    /// - `bool` - `true` when width and height match within `0.001` px.
-    #[cfg_attr(not(target_arch = "wasm32"), inline)]
-    fn size_approx_eq(first: Size, second: Size) -> bool {
-        (first.get_width() - second.get_width()).abs() <= 0.001
-            && (first.get_height() - second.get_height()).abs() <= 0.001
-    }
-
-    /// Returns whether `length` depends on the root viewport dimensions (`vw`/`vh`).
-    ///
-    /// # Arguments
-    ///
-    /// - `Length` - Length value to classify.
-    ///
-    /// # Returns
-    ///
-    /// - `bool` - `true` for `ViewportWidth` or `ViewportHeight`.
-    #[cfg_attr(not(target_arch = "wasm32"), inline)]
-    fn is_viewport_length(length: Length) -> bool {
-        matches!(length, Length::ViewportWidth(_) | Length::ViewportHeight(_))
+        if !wide_overflow {
+            for &(node_id, is_hidden, has_nz) in wide_containers.iter().take(wide_count) {
+                if is_hidden {
+                    tree.remove_spatial_child_index(node_id);
+                } else {
+                    tree.rebuild_spatial_child_index(node_id, has_nz);
+                }
+            }
+        } else {
+            for (bfs_idx, &arena_u32) in bfs_to_arena.iter().enumerate() {
+                let c_count: usize = child_counts.get(bfs_idx).copied().unwrap_or(0) as usize;
+                if c_count < SPATIAL_INDEX_MIN_CHILDREN {
+                    continue;
+                }
+                let slot_idx: usize = arena_u32 as usize;
+                if slot_idx >= arena_len {
+                    continue;
+                }
+                let node_res: ParallelNodeResult = arena.results[slot_idx];
+                if node_res.written_epoch != pass_epoch {
+                    continue;
+                }
+                let node_id: NodeId = node_ids[slot_idx];
+                if node_res.hidden {
+                    tree.remove_spatial_child_index(node_id);
+                } else {
+                    tree.rebuild_spatial_child_index(node_id, node_res.has_nonzero_z);
+                }
+            }
+        }
+        tree.clear_dirty_layout_queue();
     }
 
     /// Translates a laid-out subtree rooted at `root_bfs` by `(delta_x, delta_y)` using SIMD 4-lane vector shifts.
@@ -767,37 +890,46 @@ impl ParallelLayoutSolver {
             }
             is_root = false;
             // SAFETY: Caller owns `root_bfs`'s entire subtree exclusively.
-            unsafe {
-                if let Some(mut saved_space) = output_view.read_constraint(arena_idx) {
-                    let next_ox: f32 = saved_space.get_origin_x() + delta_x;
-                    let next_oy: f32 = saved_space.get_origin_y() + delta_y;
-                    let _: &mut AvailableSpace =
-                        saved_space.set_origin_x(next_ox).set_origin_y(next_oy);
-                    output_view.write_constraint(arena_idx, saved_space);
+            let was_written: bool = unsafe {
+                let mut prev_res: ParallelNodeResult = output_view.read_result(arena_idx);
+                if prev_res.written_epoch == output_view.pass_epoch {
+                    if let Some(mut saved_space) = output_view.read_constraint(arena_idx) {
+                        let next_ox: f32 = saved_space.get_origin_x() + delta_x;
+                        let next_oy: f32 = saved_space.get_origin_y() + delta_y;
+                        let _: &mut AvailableSpace =
+                            saved_space.set_origin_x(next_ox).set_origin_y(next_oy);
+                        output_view.write_constraint(arena_idx, saved_space);
+                    }
+                    if style.get_display() == Display::None {
+                        false
+                    } else {
+                        let prev_sub: Rect = output_view.read_subtree_bounds(arena_idx);
+                        if prev_sub.get_width() > 0.0 || prev_sub.get_height() > 0.0 {
+                            output_view.write_subtree_bounds(
+                                arena_idx,
+                                simd_translate_rect(prev_sub, delta_x, delta_y),
+                            );
+                        }
+                        if !prev_res.hidden {
+                            prev_res.natural_bounds =
+                                simd_translate_rect(prev_res.natural_bounds, delta_x, delta_y);
+                            prev_res.natural_content_bounds = simd_translate_rect(
+                                prev_res.natural_content_bounds,
+                                delta_x,
+                                delta_y,
+                            );
+                            output_view.write_result(arena_idx, prev_res);
+                        }
+                        true
+                    }
+                } else {
+                    false
                 }
-            }
-            if style.get_display() == Display::None {
+            };
+            if !was_written {
                 continue;
             }
             translate_arena_scratch.push(arena_u32);
-            // SAFETY: Caller owns `root_bfs`'s subtree exclusively.
-            unsafe {
-                let prev_sub: Rect = output_view.read_subtree_bounds(arena_idx);
-                if prev_sub.get_width() > 0.0 || prev_sub.get_height() > 0.0 {
-                    output_view.write_subtree_bounds(
-                        arena_idx,
-                        simd_translate_rect(prev_sub, delta_x, delta_y),
-                    );
-                }
-                let mut prev_res: ParallelNodeResult = output_view.read_result(arena_idx);
-                if prev_res.written && !prev_res.hidden {
-                    prev_res.natural_bounds =
-                        simd_translate_rect(prev_res.natural_bounds, delta_x, delta_y);
-                    prev_res.natural_content_bounds =
-                        simd_translate_rect(prev_res.natural_content_bounds, delta_x, delta_y);
-                    output_view.write_result(arena_idx, prev_res);
-                }
-            }
             let (child_start, child_end): (usize, usize) =
                 topology.children_bfs_range(cur_bfs as usize);
             for child_bfs in child_start..child_end {
@@ -992,8 +1124,9 @@ impl ParallelLayoutSolver {
             && !is_reverse_dir
             && parent_layout.get_justify_content() == JustifyContent::Start;
         let mut shrinkable_flow_children: usize = 0;
-        let mut flow_children: Vec<u32> = Vec::with_capacity(child_count);
-        let mut abs_children: Vec<u32> = Vec::new();
+        let flow_start: usize = fork_ctx.dispatch_flow_scratch.len();
+        fork_ctx.dispatch_flow_scratch.reserve(child_count);
+        let abs_start: usize = fork_ctx.dispatch_abs_scratch.len();
         let mut flow_subtree_nodes: usize = 0;
         for (cur_bfs, &arena_u32) in bfs_to_arena
             .iter()
@@ -1061,7 +1194,7 @@ impl ParallelLayoutSolver {
                             }
                         }
                     }
-                    flow_children.push(cur_bfs as u32);
+                    fork_ctx.dispatch_flow_scratch.push(cur_bfs as u32);
                     let child_weight: usize = topology
                         .get_subtree_sizes()
                         .get(cur_bfs)
@@ -1071,12 +1204,14 @@ impl ParallelLayoutSolver {
                 }
                 Position::Absolute | Position::Fixed => {
                     if mode == LayoutRunMode::PerformLayout {
-                        abs_children.push(cur_bfs as u32);
+                        fork_ctx.dispatch_abs_scratch.push(cur_bfs as u32);
                     }
                 }
             }
         }
-        let flow_count: usize = flow_children.len();
+        let flow_end: usize = fork_ctx.dispatch_flow_scratch.len();
+        let abs_end: usize = fork_ctx.dispatch_abs_scratch.len();
+        let flow_count: usize = flow_end.saturating_sub(flow_start);
         if single_pass_ok && shrinkable_flow_children > 0 && (!is_row_dir || flow_count >= 2) {
             single_pass_ok = false;
         }
@@ -1086,7 +1221,7 @@ impl ParallelLayoutSolver {
             if single_pass_ok && can_fork_here {
                 Self::solve_flex_single_pass_parallel(
                     fork_ctx,
-                    flow_children.as_slice(),
+                    (flow_start, flow_end),
                     frame,
                     flex_dir,
                     mode,
@@ -1094,7 +1229,7 @@ impl ParallelLayoutSolver {
             } else if single_pass_ok {
                 Self::solve_flex_single_pass_recurse(
                     fork_ctx,
-                    flow_children.as_slice(),
+                    (flow_start, flow_end),
                     frame,
                     flex_dir,
                     mode,
@@ -1102,7 +1237,7 @@ impl ParallelLayoutSolver {
             } else {
                 Self::solve_flex_two_pass_dispatch(
                     fork_ctx,
-                    flow_children.as_slice(),
+                    (flow_start, flow_end),
                     frame,
                     flex_dir,
                     mode,
@@ -1110,24 +1245,77 @@ impl ParallelLayoutSolver {
                 )
             }
         } else if can_fork_here {
-            Self::solve_grid_parallel(fork_ctx, flow_children.as_slice(), frame, mode)
+            Self::solve_grid_parallel(fork_ctx, (flow_start, flow_end), frame, mode)
         } else {
-            Self::solve_grid_recurse(fork_ctx, flow_children.as_slice(), frame, mode)
+            Self::solve_grid_recurse(fork_ctx, (flow_start, flow_end), frame, mode)
         };
-        if mode == LayoutRunMode::PerformLayout && !abs_children.is_empty() {
+        fork_ctx.dispatch_flow_scratch.truncate(flow_start);
+        if mode == LayoutRunMode::PerformLayout && abs_end > abs_start {
             // SAFETY: Caller thread finishes absolute overlays serially on lane `0` after all workers join.
             let lane_zero: &mut WorkerLayoutScratch = unsafe { &mut *scratch_bank.lane_ptr(0) };
-            Self::solve_absolute_children_serial(
-                soa,
-                output_view,
-                lane_zero,
-                abs_children.as_slice(),
-                inner_avail,
-                viewport,
-                content_origin,
-            );
+            for &abs_bfs in &fork_ctx.dispatch_abs_scratch[abs_start..abs_end] {
+                Self::solve_absolute_child_serial(
+                    soa,
+                    output_view,
+                    lane_zero,
+                    abs_bfs,
+                    inner_avail,
+                    viewport,
+                    content_origin,
+                );
+            }
         }
+        fork_ctx.dispatch_abs_scratch.truncate(abs_start);
         flow_result
+    }
+
+    /// Executes queued disjoint subtree translations in parallel across `EngineWorkerPool` (or serially when below threshold).
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut ParallelForkContext<'_>` - Shared parallel fork-join context holding `shift_tasks_scratch`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn run_parallel_shift_wave(fork_ctx: &mut ParallelForkContext<'_>) {
+        let tasks: &[ParallelShiftTask] = fork_ctx.shift_tasks_scratch.as_slice();
+        if tasks.is_empty() {
+            return;
+        }
+        let soa: &SceneLayoutSoa = fork_ctx.soa;
+        let output_view: DisjointOutputView = fork_ctx.output_view;
+        let scratch_bank: &WorkerScratchBank = fork_ctx.scratch_bank;
+        let pool: &EngineWorkerPool = fork_ctx.pool;
+        if pool.worker_count() > 0 && tasks.len() >= PARALLEL_LAYOUT_MIN_CHILDREN {
+            pool.parallel_work_steal(
+                tasks,
+                |_: usize, task: &ParallelShiftTask, worker_lane: usize| {
+                    // SAFETY: `EngineWorkerPool` guarantees unique `worker_lane` per active thread and each task owns a disjoint child subtree.
+                    let scratch: &mut WorkerLayoutScratch =
+                        unsafe { &mut *scratch_bank.lane_ptr(worker_lane) };
+                    Self::translate_subtree_bfs(
+                        soa,
+                        output_view,
+                        scratch,
+                        task.bfs_index,
+                        task.delta_x,
+                        task.delta_y,
+                    );
+                },
+            );
+        } else {
+            // SAFETY: Caller thread executes small translation batch serially on lane `0`.
+            let lane_zero: &mut WorkerLayoutScratch = unsafe { &mut *scratch_bank.lane_ptr(0) };
+            for &task in tasks.iter() {
+                Self::translate_subtree_bfs(
+                    soa,
+                    output_view,
+                    lane_zero,
+                    task.bfs_index,
+                    task.delta_x,
+                    task.delta_y,
+                );
+            }
+        }
+        fork_ctx.shift_tasks_scratch.clear();
     }
 
     /// Executes the active `child_tasks` batch in parallel on `EngineWorkerPool` and populates `child_outcomes`.
@@ -1180,12 +1368,12 @@ impl ParallelLayoutSolver {
         );
     }
 
-    /// Lays out all cells of a `Display::Grid` container in one parallel work-stealing wave followed by SIMD row translation.
+    /// Lays out all cells of a `Display::Grid` container in one parallel work-stealing wave followed by parallel SIMD row translation.
     ///
     /// # Arguments
     ///
     /// - `&mut ParallelForkContext<'_>` - Shared parallel fork-join context.
-    /// - `&[u32]` - Direct normal-flow child BFS indices.
+    /// - `(usize, usize)` - Contiguous normal-flow child range inside `fork_ctx.dispatch_flow_scratch`.
     /// - `ContainerFrame` - Grid container constraints and origin.
     /// - `LayoutRunMode` - `ComputeSize` or `PerformLayout`.
     ///
@@ -1195,16 +1383,17 @@ impl ParallelLayoutSolver {
     #[cfg(not(target_arch = "wasm32"))]
     fn solve_grid_parallel(
         fork_ctx: &mut ParallelForkContext<'_>,
-        flow_children: &[u32],
+        flow_range: (usize, usize),
         frame: ContainerFrame,
         mode: LayoutRunMode,
     ) -> (Size, u8, f32) {
-        if flow_children.is_empty() {
+        let (flow_start, flow_end): (usize, usize) = flow_range;
+        let flow_len: usize = flow_end.saturating_sub(flow_start);
+        if flow_len == 0 {
             return (Size::default(), LAYOUT_DEP_NONE, 0.0);
         }
         let soa: &SceneLayoutSoa = fork_ctx.soa;
         let output_view: DisjointOutputView = fork_ctx.output_view;
-        let scratch_bank: &WorkerScratchBank = fork_ctx.scratch_bank;
         let parent_layout: LayoutStyle = frame.get_parent_layout();
         let inner_avail: Size = frame.get_inner_avail();
         let viewport: Size = frame.get_viewport();
@@ -1221,7 +1410,8 @@ impl ParallelLayoutSolver {
         let bfs_to_arena: &[u32] = soa.get_topology().get_bfs_to_arena().as_slice();
         let layout_styles: &[LayoutStyle] = soa.get_layout_styles().as_slice();
         fork_ctx.child_tasks.clear();
-        for (item_pos, &child_bfs) in flow_children.iter().enumerate() {
+        for item_pos in 0..flow_len {
+            let child_bfs: u32 = fork_ctx.dispatch_flow_scratch[flow_start + item_pos];
             let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
             let auto_w: bool = layout_styles[arena_idx].get_width() == Length::Auto;
             let col_idx: usize = item_pos % cols;
@@ -1236,12 +1426,11 @@ impl ParallelLayoutSolver {
             });
         }
         Self::run_parallel_child_wave(fork_ctx);
-        // SAFETY: All worker threads joined; lane `0` owns post-pass translation and row-stretch exclusively.
-        let lane_zero: &mut WorkerLayoutScratch = unsafe { &mut *scratch_bank.lane_ptr(0) };
+        fork_ctx.shift_tasks_scratch.clear();
         let mut y_cursor: f32 = 0.0;
         let mut grid_deps: u8 = LAYOUT_DEP_AVAIL_W;
         let mut idx: usize = 0;
-        let flow_len: usize = flow_children.len();
+        let mut any_post_stretch: bool = false;
         while idx < flow_len {
             let row_end: usize = (idx + cols).min(flow_len);
             let mut row_h: f32 = 0.0;
@@ -1255,38 +1444,20 @@ impl ParallelLayoutSolver {
             }
             if mode == LayoutRunMode::PerformLayout {
                 for pos in idx..row_end {
-                    let child_bfs: u32 = flow_children[pos];
+                    let child_bfs: u32 = fork_ctx.dispatch_flow_scratch[flow_start + pos];
                     let outcome: ParallelChildOutcome = fork_ctx.child_outcomes[pos];
                     if pos_y.abs() > 0.0001 {
-                        Self::translate_subtree_bfs(
-                            soa,
-                            output_view,
-                            lane_zero,
-                            child_bfs,
-                            0.0,
-                            pos_y,
-                        );
+                        fork_ctx.shift_tasks_scratch.push(ParallelShiftTask {
+                            bfs_index: child_bfs,
+                            delta_x: 0.0,
+                            delta_y: pos_y,
+                        });
                     }
-                    let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
                     let width_needs_adjust: bool = (outcome.size.get_width() - col_w).abs() > 0.001;
                     let height_needs_adjust: bool =
                         row_end - idx > 1 && min_row_h < row_h && outcome.size.get_height() < row_h;
                     if width_needs_adjust || height_needs_adjust {
-                        Self::apply_post_stretch(
-                            soa,
-                            output_view,
-                            arena_idx,
-                            if width_needs_adjust {
-                                Some(col_w)
-                            } else {
-                                None
-                            },
-                            if height_needs_adjust {
-                                Some(row_h)
-                            } else {
-                                None
-                            },
-                        );
+                        any_post_stretch = true;
                     }
                 }
             }
@@ -1296,6 +1467,50 @@ impl ParallelLayoutSolver {
             }
             idx = row_end;
         }
+        if mode == LayoutRunMode::PerformLayout {
+            Self::run_parallel_shift_wave(fork_ctx);
+            if any_post_stretch {
+                let mut stretch_idx: usize = 0;
+                while stretch_idx < flow_len {
+                    let row_end: usize = (stretch_idx + cols).min(flow_len);
+                    let mut row_h: f32 = 0.0;
+                    let mut min_row_h: f32 = f32::INFINITY;
+                    for &outcome in &fork_ctx.child_outcomes[stretch_idx..row_end] {
+                        let child_h: f32 = outcome.size.get_height();
+                        row_h = row_h.max(child_h);
+                        min_row_h = min_row_h.min(child_h);
+                    }
+                    for pos in stretch_idx..row_end {
+                        let child_bfs: u32 = fork_ctx.dispatch_flow_scratch[flow_start + pos];
+                        let outcome: ParallelChildOutcome = fork_ctx.child_outcomes[pos];
+                        let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
+                        let width_needs_adjust: bool =
+                            (outcome.size.get_width() - col_w).abs() > 0.001;
+                        let height_needs_adjust: bool = row_end - stretch_idx > 1
+                            && min_row_h < row_h
+                            && outcome.size.get_height() < row_h;
+                        if width_needs_adjust || height_needs_adjust {
+                            Self::apply_post_stretch(
+                                soa,
+                                output_view,
+                                arena_idx,
+                                if width_needs_adjust {
+                                    Some(col_w)
+                                } else {
+                                    None
+                                },
+                                if height_needs_adjust {
+                                    Some(row_h)
+                                } else {
+                                    None
+                                },
+                            );
+                        }
+                    }
+                    stretch_idx = row_end;
+                }
+            }
+        }
         (Size::new(inner_avail.get_width(), y_cursor), grid_deps, 0.0)
     }
 
@@ -1304,7 +1519,7 @@ impl ParallelLayoutSolver {
     /// # Arguments
     ///
     /// - `&mut ParallelForkContext<'_>` - Shared parallel fork-join context.
-    /// - `&[u32]` - Direct normal-flow child BFS indices.
+    /// - `(usize, usize)` - Contiguous normal-flow child range inside `fork_ctx.dispatch_flow_scratch`.
     /// - `ContainerFrame` - Grid container constraints and origin.
     /// - `LayoutRunMode` - `ComputeSize` or `PerformLayout`.
     ///
@@ -1314,10 +1529,12 @@ impl ParallelLayoutSolver {
     #[cfg(not(target_arch = "wasm32"))]
     fn solve_grid_recurse(
         fork_ctx: &mut ParallelForkContext<'_>,
-        flow_children: &[u32],
+        flow_range: (usize, usize),
         frame: ContainerFrame,
         mode: LayoutRunMode,
     ) -> (Size, u8, f32) {
+        let (flow_start, flow_end): (usize, usize) = flow_range;
+        let flow_len: usize = flow_end.saturating_sub(flow_start);
         let soa: &SceneLayoutSoa = fork_ctx.soa;
         let output_view: DisjointOutputView = fork_ctx.output_view;
         let parent_layout: LayoutStyle = frame.get_parent_layout();
@@ -1338,14 +1555,14 @@ impl ParallelLayoutSolver {
         let mut y_cursor: f32 = 0.0;
         let mut grid_deps: u8 = LAYOUT_DEP_AVAIL_W;
         let mut idx: usize = 0;
-        let flow_len: usize = flow_children.len();
         while idx < flow_len {
             let row_end: usize = (idx + cols).min(flow_len);
             let mut row_h: f32 = 0.0;
             let mut min_row_h: f32 = f32::INFINITY;
             let pos_y: f32 = origin_y + y_cursor;
             let mut pos_x: f32 = origin_x;
-            for &child_bfs in &flow_children[idx..row_end] {
+            for pos in idx..row_end {
+                let child_bfs: u32 = fork_ctx.dispatch_flow_scratch[flow_start + pos];
                 let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
                 let auto_w: bool = layout_styles[arena_idx].get_width() == Length::Auto;
                 let cell_space: AvailableSpace =
@@ -1365,7 +1582,8 @@ impl ParallelLayoutSolver {
                 pos_x += col_step;
             }
             if mode == LayoutRunMode::PerformLayout && row_end - idx > 1 && min_row_h < row_h {
-                for &child_bfs in &flow_children[idx..row_end] {
+                for pos in idx..row_end {
+                    let child_bfs: u32 = fork_ctx.dispatch_flow_scratch[flow_start + pos];
                     let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
                     // SAFETY: Caller thread owns grid row exclusively.
                     let cur_h: f32 = unsafe { output_view.read_box(arena_idx) }
@@ -1385,12 +1603,12 @@ impl ParallelLayoutSolver {
         (Size::new(inner_avail.get_width(), y_cursor), grid_deps, 0.0)
     }
 
-    /// Lays out all children of a single-pass Flex or Block container in one parallel wave followed by SIMD prefix-sum translation.
+    /// Lays out all children of a single-pass Flex or Block container in one parallel wave followed by parallel SIMD prefix-sum translation.
     ///
     /// # Arguments
     ///
     /// - `&mut ParallelForkContext<'_>` - Shared parallel fork-join context.
-    /// - `&[u32]` - Direct normal-flow child BFS indices.
+    /// - `(usize, usize)` - Contiguous normal-flow child range inside `fork_ctx.dispatch_flow_scratch`.
     /// - `ContainerFrame` - Flex container constraints and origin.
     /// - `FlexDirection` - Effective main-axis direction.
     /// - `LayoutRunMode` - `ComputeSize` or `PerformLayout`.
@@ -1401,17 +1619,18 @@ impl ParallelLayoutSolver {
     #[cfg(not(target_arch = "wasm32"))]
     fn solve_flex_single_pass_parallel(
         fork_ctx: &mut ParallelForkContext<'_>,
-        flow_children: &[u32],
+        flow_range: (usize, usize),
         frame: ContainerFrame,
         direction: FlexDirection,
         mode: LayoutRunMode,
     ) -> (Size, u8, f32) {
-        if flow_children.is_empty() {
+        let (flow_start, flow_end): (usize, usize) = flow_range;
+        let count_all: usize = flow_end.saturating_sub(flow_start);
+        if count_all == 0 {
             return (Size::default(), LAYOUT_DEP_NONE, 0.0);
         }
         let soa: &SceneLayoutSoa = fork_ctx.soa;
         let output_view: DisjointOutputView = fork_ctx.output_view;
-        let scratch_bank: &WorkerScratchBank = fork_ctx.scratch_bank;
         let parent_layout: LayoutStyle = frame.get_parent_layout();
         let inner_avail: Size = frame.get_inner_avail();
         let viewport: Size = frame.get_viewport();
@@ -1431,8 +1650,10 @@ impl ParallelLayoutSolver {
         let bfs_to_arena: &[u32] = soa.get_topology().get_bfs_to_arena().as_slice();
         let layout_styles: &[LayoutStyle] = soa.get_layout_styles().as_slice();
         fork_ctx.child_tasks.clear();
+        fork_ctx.child_tasks.reserve(count_all);
         let mut agg_deps: u8 = LAYOUT_DEP_NONE;
-        for &child_bfs in flow_children.iter() {
+        for offset in 0..count_all {
+            let child_bfs: u32 = fork_ctx.dispatch_flow_scratch[flow_start + offset];
             let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
             let child_layout: LayoutStyle = layout_styles[arena_idx];
             let margin: Edges = child_layout.get_margin();
@@ -1483,14 +1704,18 @@ impl ParallelLayoutSolver {
             });
         }
         Self::run_parallel_child_wave(fork_ctx);
-        // SAFETY: All workers joined; lane `0` performs prefix-sum translation and cross-stretch exclusively.
-        let lane_zero: &mut WorkerLayoutScratch = unsafe { &mut *scratch_bank.lane_ptr(0) };
+        fork_ctx.shift_tasks_scratch.clear();
+        fork_ctx.shift_tasks_scratch.reserve(count_all);
+        let rec_start: usize = fork_ctx.stretched_records_scratch.len();
+        if mode == LayoutRunMode::PerformLayout {
+            fork_ctx.stretched_records_scratch.reserve(count_all);
+        }
         let mut main_cursor: f32 = 0.0;
         let mut max_cross: f32 = 0.0;
         let mut agg_min_aw: f32 = 0.0;
-        let mut stretched_records: Vec<(usize, Size, Edges)> = Vec::new();
-        let count_all: usize = flow_children.len();
-        for (offset, &child_bfs) in flow_children.iter().enumerate() {
+        let mut any_post_stretch: bool = false;
+        for offset in 0..count_all {
+            let child_bfs: u32 = fork_ctx.dispatch_flow_scratch[flow_start + offset];
             let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
             let child_layout: LayoutStyle = layout_styles[arena_idx];
             let margin: Edges = child_layout.get_margin();
@@ -1522,28 +1747,23 @@ impl ParallelLayoutSolver {
                     (0.0, content_origin.get_y() + main_cursor + margin.get_top())
                 };
                 if shift_x.abs() > 0.0001 || shift_y.abs() > 0.0001 {
-                    Self::translate_subtree_bfs(
-                        soa,
-                        output_view,
-                        lane_zero,
-                        child_bfs,
-                        shift_x,
-                        shift_y,
-                    );
+                    fork_ctx.shift_tasks_scratch.push(ParallelShiftTask {
+                        bfs_index: child_bfs,
+                        delta_x: shift_x,
+                        delta_y: shift_y,
+                    });
                 }
                 if (stretch_w && target_w > outcome.size.get_width() + 0.01)
                     || (stretch_h && target_h > outcome.size.get_height() + 0.01)
                 {
-                    Self::apply_post_stretch(
-                        soa,
-                        output_view,
-                        arena_idx,
-                        Some(target_w),
-                        Some(target_h),
-                    );
+                    any_post_stretch = true;
                 }
                 if stretch_w {
-                    stretched_records.push((arena_idx, Size::new(target_w, target_h), margin));
+                    fork_ctx.stretched_records_scratch.push((
+                        arena_idx,
+                        Size::new(target_w, target_h),
+                        margin,
+                    ));
                 }
             }
             if is_row {
@@ -1557,15 +1777,51 @@ impl ParallelLayoutSolver {
                 main_cursor += main_gap;
             }
         }
-        if mode == LayoutRunMode::PerformLayout
-            && !stretched_records.is_empty()
-            && max_cross > cross_avail + 0.5
-        {
-            for (arena_idx, rec_size, rec_margin) in stretched_records.iter().copied() {
-                let widened: f32 = (max_cross - rec_margin.horizontal()).max(rec_size.get_width());
-                Self::apply_post_stretch(soa, output_view, arena_idx, Some(widened), None);
+        if mode == LayoutRunMode::PerformLayout {
+            Self::run_parallel_shift_wave(fork_ctx);
+            if any_post_stretch {
+                for offset in 0..count_all {
+                    let child_bfs: u32 = fork_ctx.dispatch_flow_scratch[flow_start + offset];
+                    let task: ParallelChildTask = fork_ctx.child_tasks[offset];
+                    let outcome: ParallelChildOutcome = fork_ctx.child_outcomes[offset];
+                    let stretch_w: bool = task.space.get_stretch_width();
+                    let stretch_h: bool = task.space.get_stretch_height();
+                    let target_w: f32 = if stretch_w {
+                        task.space.get_width().max(outcome.size.get_width())
+                    } else {
+                        outcome.size.get_width()
+                    };
+                    let target_h: f32 = if stretch_h {
+                        task.space.get_height().max(outcome.size.get_height())
+                    } else {
+                        outcome.size.get_height()
+                    };
+                    if (stretch_w && target_w > outcome.size.get_width() + 0.01)
+                        || (stretch_h && target_h > outcome.size.get_height() + 0.01)
+                    {
+                        let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
+                        Self::apply_post_stretch(
+                            soa,
+                            output_view,
+                            arena_idx,
+                            Some(target_w),
+                            Some(target_h),
+                        );
+                    }
+                }
+            }
+            if fork_ctx.stretched_records_scratch.len() > rec_start && max_cross > cross_avail + 0.5
+            {
+                for &(arena_idx, rec_size, rec_margin) in
+                    &fork_ctx.stretched_records_scratch[rec_start..]
+                {
+                    let widened: f32 =
+                        (max_cross - rec_margin.horizontal()).max(rec_size.get_width());
+                    Self::apply_post_stretch(soa, output_view, arena_idx, Some(widened), None);
+                }
             }
         }
+        fork_ctx.stretched_records_scratch.truncate(rec_start);
         let out_size: Size = if is_row {
             Size::new(main_cursor, max_cross)
         } else {
@@ -1579,7 +1835,7 @@ impl ParallelLayoutSolver {
     /// # Arguments
     ///
     /// - `&mut ParallelForkContext<'_>` - Shared parallel fork-join context.
-    /// - `&[u32]` - Direct normal-flow child BFS indices.
+    /// - `(usize, usize)` - Contiguous normal-flow child range inside `fork_ctx.dispatch_flow_scratch`.
     /// - `ContainerFrame` - Container constraints and origin.
     /// - `FlexDirection` - Effective main-axis direction.
     /// - `LayoutRunMode` - `ComputeSize` or `PerformLayout`.
@@ -1590,11 +1846,13 @@ impl ParallelLayoutSolver {
     #[cfg(not(target_arch = "wasm32"))]
     fn solve_flex_single_pass_recurse(
         fork_ctx: &mut ParallelForkContext<'_>,
-        flow_children: &[u32],
+        flow_range: (usize, usize),
         frame: ContainerFrame,
         direction: FlexDirection,
         mode: LayoutRunMode,
     ) -> (Size, u8, f32) {
+        let (flow_start, flow_end): (usize, usize) = flow_range;
+        let count_all: usize = flow_end.saturating_sub(flow_start);
         let soa: &SceneLayoutSoa = fork_ctx.soa;
         let output_view: DisjointOutputView = fork_ctx.output_view;
         let parent_layout: LayoutStyle = frame.get_parent_layout();
@@ -1619,9 +1877,9 @@ impl ParallelLayoutSolver {
         let mut max_cross: f32 = 0.0;
         let mut agg_deps: u8 = LAYOUT_DEP_NONE;
         let mut agg_min_aw: f32 = 0.0;
-        let mut stretched_records: Vec<(usize, Size, Edges)> = Vec::new();
-        let count_all: usize = flow_children.len();
-        for (offset, &child_bfs) in flow_children.iter().enumerate() {
+        let rec_start: usize = fork_ctx.stretched_records_scratch.len();
+        for offset in 0..count_all {
+            let child_bfs: u32 = fork_ctx.dispatch_flow_scratch[flow_start + offset];
             let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
             let child_layout: LayoutStyle = layout_styles[arena_idx];
             let margin: Edges = child_layout.get_margin();
@@ -1695,7 +1953,11 @@ impl ParallelLayoutSolver {
                     );
                 }
                 if stretch_w {
-                    stretched_records.push((arena_idx, Size::new(target_w, target_h), margin));
+                    fork_ctx.stretched_records_scratch.push((
+                        arena_idx,
+                        Size::new(target_w, target_h),
+                        margin,
+                    ));
                 }
             }
             if is_row {
@@ -1710,14 +1972,17 @@ impl ParallelLayoutSolver {
             }
         }
         if mode == LayoutRunMode::PerformLayout
-            && !stretched_records.is_empty()
+            && fork_ctx.stretched_records_scratch.len() > rec_start
             && max_cross > cross_avail + 0.5
         {
-            for (arena_idx, rec_size, rec_margin) in stretched_records.iter().copied() {
+            for &(arena_idx, rec_size, rec_margin) in
+                &fork_ctx.stretched_records_scratch[rec_start..]
+            {
                 let widened: f32 = (max_cross - rec_margin.horizontal()).max(rec_size.get_width());
                 Self::apply_post_stretch(soa, output_view, arena_idx, Some(widened), None);
             }
         }
+        fork_ctx.stretched_records_scratch.truncate(rec_start);
         let out_size: Size = if is_row {
             Size::new(main_cursor, max_cross)
         } else {
@@ -1731,7 +1996,7 @@ impl ParallelLayoutSolver {
     /// # Arguments
     ///
     /// - `&mut ParallelForkContext<'_>` - Shared parallel fork-join context.
-    /// - `&[u32]` - Direct normal-flow child BFS indices.
+    /// - `(usize, usize)` - Contiguous normal-flow child range inside `fork_ctx.dispatch_flow_scratch`.
     /// - `ContainerFrame` - Flex container constraints and origin.
     /// - `FlexDirection` - Effective main-axis direction.
     /// - `LayoutRunMode` - `ComputeSize` or `PerformLayout`.
@@ -1743,13 +2008,15 @@ impl ParallelLayoutSolver {
     #[cfg(not(target_arch = "wasm32"))]
     fn solve_flex_two_pass_dispatch(
         fork_ctx: &mut ParallelForkContext<'_>,
-        flow_children: &[u32],
+        flow_range: (usize, usize),
         frame: ContainerFrame,
         direction: FlexDirection,
         mode: LayoutRunMode,
         can_fork_here: bool,
     ) -> (Size, u8, f32) {
-        if flow_children.is_empty() {
+        let (flow_start, flow_end): (usize, usize) = flow_range;
+        let flow_len: usize = flow_end.saturating_sub(flow_start);
+        if flow_len == 0 {
             return (Size::default(), LAYOUT_DEP_NONE, 0.0);
         }
         let soa: &SceneLayoutSoa = fork_ctx.soa;
@@ -1759,33 +2026,51 @@ impl ParallelLayoutSolver {
             direction,
             FlexDirection::RowReverse | FlexDirection::ColumnReverse
         );
-        let ordered: Vec<u32> = if is_reverse {
-            flow_children.iter().copied().rev().collect()
-        } else {
-            flow_children.to_vec()
-        };
         if !can_fork_here {
             // SAFETY: Small two-pass flex runs serially on lane `0`.
             let lane_zero: &mut WorkerLayoutScratch = unsafe { &mut *scratch_bank.lane_ptr(0) };
-            let flow_start: usize = lane_zero.flow_scratch.len();
-            lane_zero.flow_scratch.extend_from_slice(ordered.as_slice());
-            let flow_end: usize = lane_zero.flow_scratch.len();
+            let serial_start: usize = lane_zero.flow_scratch.len();
+            if is_reverse {
+                lane_zero.flow_scratch.extend(
+                    fork_ctx.dispatch_flow_scratch[flow_start..flow_end]
+                        .iter()
+                        .copied()
+                        .rev(),
+                );
+            } else {
+                lane_zero
+                    .flow_scratch
+                    .extend_from_slice(&fork_ctx.dispatch_flow_scratch[flow_start..flow_end]);
+            }
+            let serial_end: usize = lane_zero.flow_scratch.len();
             let result: (Size, u8, f32) = Self::solve_flex_serial(
                 soa,
                 output_view,
                 lane_zero,
-                (flow_start, flow_end),
+                (serial_start, serial_end),
                 frame,
                 direction,
                 (false, false, mode),
             );
-            lane_zero.flow_scratch.truncate(flow_start);
+            lane_zero.flow_scratch.truncate(serial_start);
             return result;
+        }
+        fork_ctx.two_pass_ordered_scratch.clear();
+        if is_reverse {
+            fork_ctx.two_pass_ordered_scratch.extend(
+                fork_ctx.dispatch_flow_scratch[flow_start..flow_end]
+                    .iter()
+                    .copied()
+                    .rev(),
+            );
+        } else {
+            fork_ctx
+                .two_pass_ordered_scratch
+                .extend_from_slice(&fork_ctx.dispatch_flow_scratch[flow_start..flow_end]);
         }
         let parent_layout: LayoutStyle = frame.get_parent_layout();
         let inner_avail: Size = frame.get_inner_avail();
         let viewport: Size = frame.get_viewport();
-        let content_origin: Point = frame.get_content_origin();
         let is_row: bool = matches!(direction, FlexDirection::Row | FlexDirection::RowReverse);
         let main_gap: f32 = if is_row {
             parent_layout.get_column_gap()
@@ -1808,40 +2093,51 @@ impl ParallelLayoutSolver {
             inner_avail.get_width()
         };
         let wrap_enabled: bool = parent_layout.get_flex_wrap() == FlexWrap::Wrap;
-        let probe_template: AvailableSpace = AvailableSpace::new(
-            inner_avail.get_width(),
-            inner_avail.get_height(),
-            viewport,
-            content_origin.get_x(),
-            content_origin.get_y(),
-        );
         let bfs_to_arena: &[u32] = soa.get_topology().get_bfs_to_arena().as_slice();
         let layout_styles: &[LayoutStyle] = soa.get_layout_styles().as_slice();
         let node_kinds: &[SoaNodeKindTag] = soa.get_node_kinds().as_slice();
         let text_styles: &[TextStyle] = soa.get_text_styles().as_slice();
-        let mut records: Vec<ParallelFlexItem> = Vec::with_capacity(ordered.len());
-        let mut item_meta: Vec<PreparedFlexItemMeta> = Vec::with_capacity(ordered.len());
+        fork_ctx.two_pass_records_scratch.clear();
+        fork_ctx.two_pass_meta_scratch.clear();
         let mut pass1_deps: u8 = LAYOUT_DEP_NONE;
         fork_ctx.child_tasks.clear();
-        for &child_bfs in ordered.iter() {
+        let has_definite_main: bool = flex_container_has_definite_main(frame, is_row);
+        for &child_bfs in fork_ctx.two_pass_ordered_scratch.iter() {
             let (rec, meta, dep_bits): (ParallelFlexItem, PreparedFlexItemMeta, u8) =
                 Self::prepare_flex_item(
                     child_bfs,
                     layout_styles[bfs_to_arena[child_bfs as usize] as usize],
                     node_kinds[bfs_to_arena[child_bfs as usize] as usize],
                     text_styles[bfs_to_arena[child_bfs as usize] as usize],
-                    (is_row, wrap_enabled, main_avail, cross_avail, viewport),
+                    (
+                        is_row,
+                        wrap_enabled,
+                        has_definite_main,
+                        main_avail,
+                        cross_avail,
+                        viewport,
+                    ),
                 );
             pass1_deps |= dep_bits;
             if meta.zero_basis_size.is_none() {
+                let (probe_space, stretch_deps): (AvailableSpace, u8) =
+                    build_flex_pass1_probe_space(
+                        frame,
+                        is_row,
+                        wrap_enabled,
+                        rec.get_align_self(),
+                        rec.get_flags(),
+                        rec.get_margin(),
+                    );
+                pass1_deps |= stretch_deps;
                 fork_ctx.child_tasks.push(ParallelChildTask {
                     bfs_index: child_bfs,
-                    space: probe_template,
+                    space: probe_space,
                     mode: LayoutRunMode::ComputeSize,
                 });
             }
-            records.push(rec);
-            item_meta.push(meta);
+            fork_ctx.two_pass_records_scratch.push(rec);
+            fork_ctx.two_pass_meta_scratch.push(meta);
         }
         if !fork_ctx.child_tasks.is_empty() {
             Self::run_parallel_child_wave(fork_ctx);
@@ -1851,8 +2147,8 @@ impl ParallelLayoutSolver {
         let mut single_line_main: f32 = 0.0;
         let mut single_line_cross: f32 = 0.0;
         let mut pass1_min_aw: f32 = 0.0;
-        for (item_idx, rec) in records.iter_mut().enumerate() {
-            let meta: PreparedFlexItemMeta = item_meta[item_idx];
+        for (item_idx, rec) in fork_ctx.two_pass_records_scratch.iter_mut().enumerate() {
+            let meta: PreparedFlexItemMeta = fork_ctx.two_pass_meta_scratch[item_idx];
             total_grow += rec.get_flex_grow();
             let mut child_size: Size = if let Some(zero_size) = meta.zero_basis_size {
                 zero_size
@@ -1879,21 +2175,8 @@ impl ParallelLayoutSolver {
                     child_size.set_height(clamped_basis);
                 }
             }
-            let resolved_min_main: f32 = if let Some(explicit_min) = meta.explicit_min_main {
-                explicit_min.max(0.0)
-            } else if rec.get_overflow() == Overflow::Scroll
-                || (rec.get_overflow() == Overflow::Hidden && !meta.has_px_main)
-            {
-                0.0
-            } else if is_row {
-                if meta.is_unwrapped_clip_text {
-                    child_size.get_width()
-                } else {
-                    0.0
-                }
-            } else {
-                child_size.get_height()
-            };
+            let resolved_min_main: f32 =
+                resolve_flex_item_min_main(meta, rec.get_overflow(), is_row, child_size);
             let _: &mut ParallelFlexItem = rec.set_min_main(resolved_min_main).set_size(child_size);
             if !wrap_enabled {
                 if is_row {
@@ -1907,15 +2190,16 @@ impl ParallelLayoutSolver {
                 }
             }
         }
-        let mut lines: Vec<(usize, usize)> = Vec::new();
+        fork_ctx.two_pass_lines_scratch.clear();
         let mut wrap_deps: u8 = pass1_deps;
         let mut wrap_min_aw: f32 = pass1_min_aw;
+        let records_len: usize = fork_ctx.two_pass_records_scratch.len();
         if !wrap_enabled {
-            lines.push((0, records.len()));
+            fork_ctx.two_pass_lines_scratch.push((0, records_len));
         } else {
             let mut cur_line_start: usize = 0;
             let mut line_main: f32 = 0.0;
-            for (item_idx, item) in records.iter().enumerate() {
+            for (item_idx, item) in fork_ctx.two_pass_records_scratch.iter().enumerate() {
                 let item_main: f32 = if is_row {
                     item.get_size().get_width() + item.get_margin().horizontal()
                 } else {
@@ -1928,18 +2212,22 @@ impl ParallelLayoutSolver {
                     line_main + main_gap + item_main
                 };
                 if !line_empty && needed > main_avail && main_avail > 0.0 {
-                    lines.push((cur_line_start, item_idx));
+                    fork_ctx
+                        .two_pass_lines_scratch
+                        .push((cur_line_start, item_idx));
                     cur_line_start = item_idx;
                     line_main = item_main;
                 } else {
                     line_main = needed;
                 }
             }
-            if cur_line_start < records.len() {
-                lines.push((cur_line_start, records.len()));
+            if cur_line_start < records_len {
+                fork_ctx
+                    .two_pass_lines_scratch
+                    .push((cur_line_start, records_len));
             }
             if is_row {
-                if lines.len() > 1 {
+                if fork_ctx.two_pass_lines_scratch.len() > 1 {
                     wrap_deps |= LAYOUT_DEP_AVAIL_W;
                 } else {
                     wrap_min_aw = wrap_min_aw.max(line_main + 0.5);
@@ -1948,14 +2236,16 @@ impl ParallelLayoutSolver {
                 wrap_deps |= LAYOUT_DEP_AVAIL_H;
             }
         }
-        let line_count: usize = lines.len();
+        let line_count: usize = fork_ctx.two_pass_lines_scratch.len();
         let mut cross_cursor: f32 = 0.0;
         let mut max_main_extent: f32 = 0.0;
-        for (line_offset, &(line_start, line_end)) in lines.iter().enumerate() {
+        for line_offset in 0..line_count {
+            let (line_start, line_end): (usize, usize) =
+                fork_ctx.two_pass_lines_scratch[line_offset];
             let line_grow: f32 = if !wrap_enabled {
                 total_grow
             } else {
-                records[line_start..line_end]
+                fork_ctx.two_pass_records_scratch[line_start..line_end]
                     .iter()
                     .map(ParallelFlexItem::get_flex_grow)
                     .sum()
@@ -1979,7 +2269,7 @@ impl ParallelLayoutSolver {
             };
             let (line_size, l_deps, l_min_aw): (Size, u8, f32) = Self::solve_flex_line_parallel(
                 fork_ctx,
-                &mut records[line_start..line_end],
+                (line_start, line_end),
                 cross_cursor,
                 precomputed,
                 line_ctx,
@@ -2013,7 +2303,7 @@ impl ParallelLayoutSolver {
     /// # Arguments
     ///
     /// - `&mut ParallelForkContext<'_>` - Shared parallel fork-join context.
-    /// - `&mut [ParallelFlexItem]` - Mutable flex item slice for this line.
+    /// - `(usize, usize)` - Contiguous line item range inside `fork_ctx.two_pass_records_scratch`.
     /// - `f32` - Cross-axis starting offset.
     /// - `Option<(f32, f32)>` - Optional pre-accumulated `(items_main, line_cross)`.
     /// - `FlexLineContext` - Shared flex line layout parameters.
@@ -2024,11 +2314,13 @@ impl ParallelLayoutSolver {
     #[cfg(not(target_arch = "wasm32"))]
     fn solve_flex_line_parallel(
         fork_ctx: &mut ParallelForkContext<'_>,
-        line_items: &mut [ParallelFlexItem],
+        line_range: (usize, usize),
         cross_cursor: f32,
         precomputed: Option<(f32, f32)>,
         ctx: FlexLineContext,
     ) -> (Size, u8, f32) {
+        let (line_start, line_end): (usize, usize) = line_range;
+        let count: usize = line_end.saturating_sub(line_start);
         let soa: &SceneLayoutSoa = fork_ctx.soa;
         let output_view: DisjointOutputView = fork_ctx.output_view;
         let scratch_bank: &WorkerScratchBank = fork_ctx.scratch_bank;
@@ -2045,7 +2337,7 @@ impl ParallelLayoutSolver {
             soa,
             output_view,
             lane_zero,
-            line_items,
+            &mut fork_ctx.two_pass_records_scratch[line_start..line_end],
             precomputed,
             ctx,
         );
@@ -2068,7 +2360,6 @@ impl ParallelLayoutSolver {
         let cross_avail: f32 = ctx.get_cross_avail();
         let wrap_enabled: bool = ctx.get_wrap_enabled();
         let line_count: usize = ctx.get_line_count();
-        let count: usize = line_items.len();
         let rem: f32 = (effective_main_avail - final_used_main).max(0.0);
         let (mut main_cursor, extra_step): (f32, f32) = match parent_layout.get_justify_content() {
             JustifyContent::Start => (0.0, 0.0),
@@ -2108,8 +2399,9 @@ impl ParallelLayoutSolver {
         };
         let parent_align: AlignItems = parent_layout.get_align_items();
         fork_ctx.child_tasks.clear();
-        let mut placement_meta: Vec<FlexPlacementMeta> = Vec::with_capacity(count);
-        for (idx, rec) in line_items.iter().copied().enumerate() {
+        fork_ctx.placement_meta_scratch.clear();
+        for idx in 0..count {
+            let rec: ParallelFlexItem = fork_ctx.two_pass_records_scratch[line_start + idx];
             let child_size: Size = rec.get_size();
             let margin: Edges = rec.get_margin();
             let width_auto: bool = (rec.get_flags() & FLEX_ITEM_WIDTH_AUTO) != 0;
@@ -2193,7 +2485,7 @@ impl ParallelLayoutSolver {
                 space: final_space,
                 mode: LayoutRunMode::PerformLayout,
             });
-            placement_meta.push(FlexPlacementMeta {
+            fork_ctx.placement_meta_scratch.push(FlexPlacementMeta {
                 target_w,
                 target_h,
                 avail_item_cross,
@@ -2217,7 +2509,8 @@ impl ParallelLayoutSolver {
         let lane_zero_after: &mut WorkerLayoutScratch = unsafe { &mut *scratch_bank.lane_ptr(0) };
         let bfs_to_arena: &[u32] = soa.get_topology().get_bfs_to_arena().as_slice();
         let mut actual_line_cross: f32 = line_cross;
-        for (idx, rec) in line_items.iter().copied().enumerate() {
+        for idx in 0..count {
+            let rec: ParallelFlexItem = fork_ctx.two_pass_records_scratch[line_start + idx];
             let FlexPlacementMeta {
                 target_w,
                 target_h,
@@ -2226,7 +2519,7 @@ impl ParallelLayoutSolver {
                 align,
                 auto_cross_grow,
                 main_resized_item,
-            } = placement_meta[idx];
+            } = fork_ctx.placement_meta_scratch[idx];
             let placed_final: Size = fork_ctx.child_outcomes[idx].size;
             if auto_cross_grow && matches!(align, AlignItems::Center | AlignItems::End) {
                 let actual_item_cross: f32 = if is_row {
@@ -2319,108 +2612,7 @@ impl ParallelLayoutSolver {
         layout_style: LayoutStyle,
         space: AvailableSpace,
     ) -> ResolvedNodeConstraints {
-        let w_len: Length = layout_style.get_width();
-        let h_len: Length = layout_style.get_height();
-        let min_w_len: Length = layout_style.get_min_width();
-        let max_w_len: Length = layout_style.get_max_width();
-        let min_h_len: Length = layout_style.get_min_height();
-        let max_h_len: Length = layout_style.get_max_height();
-        let mut own_deps: u8 = LAYOUT_DEP_NONE;
-        if matches!(w_len, Length::Percent(_))
-            || matches!(min_w_len, Length::Percent(_))
-            || matches!(max_w_len, Length::Percent(_))
-        {
-            own_deps |= LAYOUT_DEP_AVAIL_W;
-        }
-        if matches!(h_len, Length::Percent(_))
-            || matches!(min_h_len, Length::Percent(_))
-            || matches!(max_h_len, Length::Percent(_))
-        {
-            own_deps |= LAYOUT_DEP_AVAIL_H;
-        }
-        if Self::is_viewport_length(w_len)
-            || Self::is_viewport_length(h_len)
-            || Self::is_viewport_length(min_w_len)
-            || Self::is_viewport_length(max_w_len)
-            || Self::is_viewport_length(min_h_len)
-            || Self::is_viewport_length(max_h_len)
-        {
-            own_deps |= LAYOUT_DEP_VIEWPORT;
-        }
-        let padding: Edges = layout_style.get_padding();
-        let border_w: f32 = soa.get_border_widths()[arena_idx];
-        let chrome_h: f32 = padding.horizontal() + border_w * 2.0;
-        let chrome_v: f32 = padding.vertical() + border_w * 2.0;
-        let explicit_w: Option<f32> = w_len.resolve(space.get_width(), space.get_viewport());
-        let explicit_h: Option<f32> = h_len.resolve(space.get_height(), space.get_viewport());
-        let mut resolved_w: Option<f32> = explicit_w;
-        let mut resolved_h: Option<f32> = explicit_h;
-        let stretched_w: bool = resolved_w.is_none() && space.get_stretch_width();
-        let stretched_h: bool = resolved_h.is_none() && space.get_stretch_height();
-        if stretched_w {
-            resolved_w = Some(space.get_width());
-            own_deps |= LAYOUT_DEP_AVAIL_W;
-        }
-        if stretched_h {
-            resolved_h = Some(space.get_height());
-            own_deps |= LAYOUT_DEP_AVAIL_H;
-        }
-        let min_w: f32 = min_w_len
-            .resolve(space.get_width(), space.get_viewport())
-            .unwrap_or(0.0);
-        let min_h: f32 = min_h_len
-            .resolve(space.get_height(), space.get_viewport())
-            .unwrap_or(0.0);
-        let max_w: f32 = max_w_len
-            .resolve(space.get_width(), space.get_viewport())
-            .unwrap_or(f32::INFINITY)
-            .max(min_w);
-        let max_h: f32 = max_h_len
-            .resolve(space.get_height(), space.get_viewport())
-            .unwrap_or(f32::INFINITY)
-            .max(min_h);
-        if let Some(ratio) = layout_style.aspect_ratio_value()
-            && ratio > 0.0
-        {
-            if let Some(width_val) = resolved_w
-                && resolved_h.is_none()
-            {
-                resolved_h = Some(width_val.clamp(min_w, max_w) / ratio);
-            } else if let Some(height_val) = resolved_h
-                && resolved_w.is_none()
-            {
-                resolved_w = Some(height_val.clamp(min_h, max_h) * ratio);
-            }
-        }
-        let avail_w_outer: f32 = resolved_w
-            .unwrap_or(space.get_width())
-            .max(min_w)
-            .min(max_w);
-        let avail_h_outer: f32 = resolved_h
-            .unwrap_or(space.get_height())
-            .max(min_h)
-            .min(max_h);
-        let inner_avail_w: f32 = (avail_w_outer - chrome_h).max(0.0);
-        let inner_avail_h: f32 = (avail_h_outer - chrome_v).max(0.0);
-        let content_origin_x: f32 = space.get_origin_x() + padding.get_left() + border_w;
-        let content_origin_y: f32 = space.get_origin_y() + padding.get_top() + border_w;
-        ResolvedNodeConstraints {
-            own_deps,
-            resolved_w,
-            resolved_h,
-            explicit_w,
-            stretched_w,
-            min_w,
-            max_w,
-            min_h,
-            max_h,
-            chrome_h,
-            chrome_v,
-            inner_avail_w,
-            inner_avail_h,
-            content_origin_x,
-            content_origin_y,
-        }
+        resolve_node_constraints(layout_style, soa.get_border_widths()[arena_idx], space)
     }
 
     /// Commits a solved node's border-box, content-box, subtree bounds, and metadata into `DisjointOutputView`.
@@ -2527,9 +2719,9 @@ impl ParallelLayoutSolver {
             (final_h - chrome_v).max(0.0),
         );
         let prev_box: LayoutBox = soa.get_layout_boxes()[arena_idx];
-        let changed: bool = !Self::rect_approx_eq(prev_box.get_bounds(), bounds)
-            || !Self::rect_approx_eq(prev_box.get_content_bounds(), content_bounds)
-            || !Self::size_approx_eq(prev_box.get_content_size(), content_size);
+        let changed: bool = !layout_rect_approx_eq(prev_box.get_bounds(), bounds)
+            || !layout_rect_approx_eq(prev_box.get_content_bounds(), content_bounds)
+            || !layout_size_approx_eq(prev_box.get_content_size(), content_size);
         if changed {
             scratch.nodes_changed = scratch.nodes_changed.saturating_add(1);
         }
@@ -2572,15 +2764,22 @@ impl ParallelLayoutSolver {
                 {
                     // SAFETY: Child `c_arena` finished executing prior to parent finalization.
                     let child_sb: Rect = unsafe {
-                        let stored: Rect = output_view.read_subtree_bounds(c_arena);
+                        let c_written: bool = output_view.read_result(c_arena).written_epoch
+                            == output_view.pass_epoch;
+                        let stored: Rect = if c_written {
+                            output_view.read_subtree_bounds(c_arena)
+                        } else {
+                            Rect::default()
+                        };
                         if stored.get_width() > 0.0 || stored.get_height() > 0.0 {
                             stored
                         } else {
-                            shifted_node_bounds(
-                                output_view.read_box(c_arena).get_bounds(),
-                                Point::default(),
-                                transforms[c_arena],
-                            )
+                            let c_bounds: Rect = if c_written {
+                                output_view.read_box(c_arena).get_bounds()
+                            } else {
+                                soa.get_layout_boxes()[c_arena].get_bounds()
+                            };
+                            shifted_node_bounds(c_bounds, Point::default(), transforms[c_arena])
                         }
                     };
                     if child_sb.get_width() > 0.0 && child_sb.get_height() > 0.0 {
@@ -2603,7 +2802,8 @@ impl ParallelLayoutSolver {
                     min_avail_w: final_min_aw,
                     post_stretched: false,
                     hidden: false,
-                    written: true,
+                    written_epoch: output_view.pass_epoch,
+                    parent_facing_sig: parent_facing_layout_sig(&layout_style),
                     has_nonzero_z,
                 },
             );
@@ -2696,7 +2896,7 @@ impl ParallelLayoutSolver {
         if layout_style.get_display() == Display::None {
             if mode == LayoutRunMode::PerformLayout {
                 let prev_box: LayoutBox = soa.get_layout_boxes()[arena_idx];
-                if !Self::rect_approx_eq(prev_box.get_bounds(), Rect::default()) {
+                if !layout_rect_approx_eq(prev_box.get_bounds(), Rect::default()) {
                     scratch.nodes_changed = scratch.nodes_changed.saturating_add(1);
                 }
                 let mut hidden_box: LayoutBox = prev_box;
@@ -2718,7 +2918,8 @@ impl ParallelLayoutSolver {
                             min_avail_w: 0.0,
                             post_stretched: false,
                             hidden: true,
-                            written: true,
+                            written_epoch: output_view.pass_epoch,
+                            parent_facing_sig: parent_facing_layout_sig(&layout_style),
                             has_nonzero_z: false,
                         },
                     );
@@ -2766,8 +2967,10 @@ impl ParallelLayoutSolver {
                     Size::new(constraints.inner_avail_w, constraints.inner_avail_h)
                 } else {
                     let sample_str: &str = soa.text_for_arena(arena_idx);
+                    let text_hash: (u64, u64) = soa.get_text_hashes()[arena_idx];
                     let measured: TextSizeMeasurement = scratch.measure_text_cached(
                         sample_str,
+                        text_hash,
                         text_slice.get_is_ascii(),
                         text_style,
                         Some(constraints.inner_avail_w.max(1.0)),
@@ -2788,8 +2991,10 @@ impl ParallelLayoutSolver {
                     Size::new(constraints.inner_avail_w, constraints.inner_avail_h)
                 } else {
                     let sample_str: &str = soa.text_for_arena(arena_idx);
+                    let text_hash: (u64, u64) = soa.get_text_hashes()[arena_idx];
                     let measured: TextSizeMeasurement = scratch.measure_text_cached(
                         sample_str,
+                        text_hash,
                         text_slice.get_is_ascii(),
                         text_style,
                         Some(constraints.inner_avail_w.max(1.0)),
@@ -3020,46 +3225,46 @@ impl ParallelLayoutSolver {
         };
         scratch.flow_scratch.truncate(flow_start);
         if mode == LayoutRunMode::PerformLayout && abs_end > abs_start {
-            let abs_copy: Vec<u32> = scratch.abs_scratch[abs_start..abs_end].to_vec();
-            scratch.abs_scratch.truncate(abs_start);
-            Self::solve_absolute_children_serial(
-                soa,
-                output_view,
-                scratch,
-                abs_copy.as_slice(),
-                inner_avail,
-                viewport,
-                content_origin,
-            );
-        } else {
-            scratch.abs_scratch.truncate(abs_start);
+            for abs_idx in abs_start..abs_end {
+                let abs_bfs: u32 = scratch.abs_scratch[abs_idx];
+                Self::solve_absolute_child_serial(
+                    soa,
+                    output_view,
+                    scratch,
+                    abs_bfs,
+                    inner_avail,
+                    viewport,
+                    content_origin,
+                );
+            }
         }
+        scratch.abs_scratch.truncate(abs_start);
         flow_result
     }
 
-    /// Places `Position::Absolute` and `Position::Fixed` overlay children serially on `scratch`.
+    /// Places one `Position::Absolute` or `Position::Fixed` overlay child serially on `scratch`.
     ///
     /// # Arguments
     ///
     /// - `&SceneLayoutSoa` - Read-only layout SoA.
     /// - `DisjointOutputView` - Disjoint arena output writer.
     /// - `&mut WorkerLayoutScratch` - Exclusive lane scratch buffers.
-    /// - `&[u32]` - BFS indices of absolute/fixed children.
+    /// - `u32` - BFS index of the absolute/fixed child.
     /// - `Size` - Parent inner available size.
     /// - `Size` - Root viewport dimensions.
     /// - `Point` - Parent content origin in root coordinates.
-    fn solve_absolute_children_serial(
+    fn solve_absolute_child_serial(
         soa: &SceneLayoutSoa,
         output_view: DisjointOutputView,
         scratch: &mut WorkerLayoutScratch,
-        abs_children: &[u32],
+        abs_bfs: u32,
         inner_avail: Size,
         viewport: Size,
         content_origin: Point,
     ) {
         let bfs_to_arena: &[u32] = soa.get_topology().get_bfs_to_arena().as_slice();
         let layout_styles: &[LayoutStyle] = soa.get_layout_styles().as_slice();
-        for &abs_bfs in abs_children.iter() {
+        {
             let arena_idx: usize = bfs_to_arena[abs_bfs as usize] as usize;
             let child_layout: LayoutStyle = layout_styles[arena_idx];
             let is_fixed: bool = child_layout.get_position() == Position::Fixed;
@@ -3143,7 +3348,7 @@ impl ParallelLayoutSolver {
     /// - `LayoutStyle` - Child layout style.
     /// - `SoaNodeKindTag` - Child semantic kind tag.
     /// - `TextStyle` - Child text style.
-    /// - `(bool, bool, f32, f32, Size)` - Context tuple `(is_row, wrap_enabled, main_avail, cross_avail, viewport)`.
+    /// - `(bool, bool, bool, f32, f32, Size)` - Context tuple `(is_row, wrap_enabled, has_definite_main, main_avail, cross_avail, viewport)`.
     ///
     /// # Returns
     ///
@@ -3153,152 +3358,25 @@ impl ParallelLayoutSolver {
         child_layout: LayoutStyle,
         kind_tag: SoaNodeKindTag,
         child_text: TextStyle,
-        axis_ctx: (bool, bool, f32, f32, Size),
+        axis_ctx: (bool, bool, bool, f32, f32, Size),
     ) -> (ParallelFlexItem, PreparedFlexItemMeta, u8) {
-        let (is_row, wrap_enabled, main_avail, cross_avail, viewport): (
-            bool,
-            bool,
-            f32,
-            f32,
-            Size,
-        ) = axis_ctx;
-        let width_len: Length = child_layout.get_width();
-        let height_len: Length = child_layout.get_height();
-        let basis_len: Length = child_layout.get_flex_basis();
-        let has_px_main: bool =
-            matches!(if is_row { width_len } else { height_len }, Length::Px(_));
-        let min_main_len: Length = if is_row {
-            child_layout.get_min_width()
-        } else {
-            child_layout.get_min_height()
-        };
-        let max_main_len: Length = if is_row {
-            child_layout.get_max_width()
-        } else {
-            child_layout.get_max_height()
-        };
-        let mut deps: u8 = LAYOUT_DEP_NONE;
-        if matches!(min_main_len, Length::Percent(_))
-            || matches!(max_main_len, Length::Percent(_))
-            || matches!(basis_len, Length::Percent(_))
-        {
-            deps |= if is_row {
-                LAYOUT_DEP_AVAIL_W
-            } else {
-                LAYOUT_DEP_AVAIL_H
-            };
-        }
-        if Self::is_viewport_length(min_main_len)
-            || Self::is_viewport_length(max_main_len)
-            || Self::is_viewport_length(basis_len)
-        {
-            deps |= LAYOUT_DEP_VIEWPORT;
-        }
-        let explicit_min_main: Option<f32> = min_main_len.resolve(main_avail, viewport);
-        let explicit_max_main: Option<f32> = max_main_len.resolve(main_avail, viewport);
-        let explicit_basis_main: Option<f32> = basis_len.resolve(main_avail, viewport);
-        let is_unwrapped_clip_text: bool =
-            kind_tag == SoaNodeKindTag::Text && child_text.get_overflow() == TextOverflow::Clip;
-        let grow: f32 = child_layout.get_flex_grow();
-        let shrink: f32 = child_layout.get_flex_shrink().max(0.0);
-        let width_auto: bool = width_len == Length::Auto;
-        let height_auto: bool = height_len == Length::Auto;
-        let mut factor_val: u16 = 0;
-        if width_auto {
-            factor_val |= FLEX_ITEM_WIDTH_AUTO;
-        }
-        if height_auto {
-            factor_val |= FLEX_ITEM_HEIGHT_AUTO;
-        }
-        if matches!(width_len, Length::Percent(_))
-            || matches!(child_layout.get_min_width(), Length::Percent(_))
-            || matches!(child_layout.get_max_width(), Length::Percent(_))
-        {
-            factor_val |= FLEX_ITEM_WIDTH_PERCENT;
-        }
-        if matches!(height_len, Length::Percent(_))
-            || matches!(child_layout.get_min_height(), Length::Percent(_))
-            || matches!(child_layout.get_max_height(), Length::Percent(_))
-        {
-            factor_val |= FLEX_ITEM_HEIGHT_PERCENT;
-        }
-        let mut zero_basis_size: Option<Size> = None;
-        if let Some(basis_raw) = explicit_basis_main {
-            let mut clamped_basis: f32 = basis_raw.max(explicit_min_main.unwrap_or(0.0));
-            if let Some(max_bound) = explicit_max_main {
-                clamped_basis = clamped_basis.min(max_bound);
-            }
-            if is_row {
-                if matches!(height_len, Length::Percent(_)) {
-                    deps |= LAYOUT_DEP_AVAIL_H;
-                }
-                if Self::is_viewport_length(height_len) {
-                    deps |= LAYOUT_DEP_VIEWPORT;
-                }
-                if let Some(resolved_h) = height_len.resolve(cross_avail, viewport) {
-                    zero_basis_size = Some(Size::new(clamped_basis, resolved_h));
-                } else if grow > 0.0 {
-                    zero_basis_size = Some(Size::new(clamped_basis, 0.0));
-                }
-            } else {
-                if matches!(width_len, Length::Percent(_)) {
-                    deps |= LAYOUT_DEP_AVAIL_W;
-                }
-                if Self::is_viewport_length(width_len) {
-                    deps |= LAYOUT_DEP_VIEWPORT;
-                }
-                if let Some(resolved_w) = width_len.resolve(cross_avail, viewport) {
-                    zero_basis_size = Some(Size::new(resolved_w, clamped_basis));
-                } else if grow > 0.0 {
-                    zero_basis_size = Some(Size::new(0.0, clamped_basis));
-                }
-            }
-        } else {
-            let zero_basis: bool =
-                !wrap_enabled && grow > 0.0 && if is_row { width_auto } else { height_auto };
-            if zero_basis {
-                if is_row {
-                    if matches!(height_len, Length::Percent(_)) {
-                        deps |= LAYOUT_DEP_AVAIL_H;
-                    }
-                    if Self::is_viewport_length(height_len) {
-                        deps |= LAYOUT_DEP_VIEWPORT;
-                    }
-                    let height_val: f32 = height_len.resolve(cross_avail, viewport).unwrap_or(0.0);
-                    zero_basis_size = Some(Size::new(0.0, height_val));
-                } else {
-                    if matches!(width_len, Length::Percent(_)) {
-                        deps |= LAYOUT_DEP_AVAIL_W;
-                    }
-                    if Self::is_viewport_length(width_len) {
-                        deps |= LAYOUT_DEP_VIEWPORT;
-                    }
-                    let width_val: f32 = width_len.resolve(cross_avail, viewport).unwrap_or(0.0);
-                    zero_basis_size = Some(Size::new(width_val, 0.0));
-                }
-            }
-        }
+        let (flags, grow, shrink, meta, deps): (u16, f32, f32, PreparedFlexItemMeta, u8) =
+            prepare_flex_item_meta(
+                child_layout,
+                kind_tag == SoaNodeKindTag::Text,
+                child_text,
+                axis_ctx,
+            );
         let mut rec: ParallelFlexItem = ParallelFlexItem::new(
             child_bfs,
             Size::default(),
             child_layout.get_margin(),
             child_layout.get_align_self(),
             child_layout.get_overflow(),
-            factor_val,
+            flags,
         );
         let _: &mut ParallelFlexItem = rec.set_flex_grow(grow).set_flex_shrink(shrink);
-        (
-            rec,
-            PreparedFlexItemMeta {
-                zero_basis_size,
-                explicit_basis_main,
-                explicit_min_main,
-                explicit_max_main,
-                is_unwrapped_clip_text,
-                has_px_main,
-            },
-            deps,
-        )
+        (rec, meta, deps)
     }
 
     /// Resolves flex-grow, 4-pass CSS flex-shrink, and auto-cross re-probing for one flex line slice.
@@ -3328,45 +3406,17 @@ impl ParallelLayoutSolver {
         let wrap_enabled: bool = ctx.get_wrap_enabled();
         let main_gap: f32 = ctx.get_main_gap();
         let main_avail: f32 = ctx.get_main_avail();
-        let cross_avail: f32 = ctx.get_cross_avail();
         let total_grow: f32 = ctx.get_total_grow();
         let parent_layout: LayoutStyle = frame.get_parent_layout();
-        let viewport: Size = frame.get_viewport();
-        let content_origin: Point = frame.get_content_origin();
         let count: usize = line_items.len();
         let gaps_total: f32 = if count > 1 {
             main_gap * ((count - 1) as f32)
         } else {
             0.0
         };
-        let mut line_deps: u8 = LAYOUT_DEP_NONE;
         let mut line_min_aw: f32 = 0.0;
-        let has_definite_or_grow: bool = frame.get_definite_width() || total_grow > 0.0;
-        let effective_main_avail: f32 = if is_row {
-            if has_definite_or_grow || wrap_enabled {
-                if total_grow > 0.0 {
-                    line_deps |= LAYOUT_DEP_AVAIL_W;
-                }
-                main_avail
-            } else {
-                let min_w_len: Length = parent_layout.get_min_width();
-                if matches!(min_w_len, Length::Percent(_)) || Self::is_viewport_length(min_w_len) {
-                    line_deps |= LAYOUT_DEP_VIEWPORT;
-                }
-                frame.get_min_inner_size().get_width()
-            }
-        } else if frame.get_definite_height() {
-            if total_grow > 0.0 {
-                line_deps |= LAYOUT_DEP_AVAIL_H;
-            }
-            main_avail
-        } else {
-            let min_h_len: Length = parent_layout.get_min_height();
-            if matches!(min_h_len, Length::Percent(_)) || Self::is_viewport_length(min_h_len) {
-                line_deps |= LAYOUT_DEP_VIEWPORT;
-            }
-            frame.get_min_inner_size().get_height()
-        };
+        let (effective_main_avail, mut line_deps): (f32, u8) =
+            resolve_flex_effective_main_avail(frame, is_row, wrap_enabled, total_grow, main_avail);
         let has_main_cap: bool = parent_layout.get_overflow() != Overflow::Scroll
             && if is_row {
                 frame.get_definite_width() || parent_layout.get_max_width() != Length::Auto
@@ -3485,28 +3535,15 @@ impl ParallelLayoutSolver {
                             (item.get_flags() & FLEX_ITEM_WIDTH_AUTO) != 0
                         };
                     if auto_cross {
-                        let probe_w: f32 = if is_row {
-                            item.get_size().get_width()
-                        } else {
-                            cross_avail
-                        };
-                        let probe_h: f32 = if is_row {
-                            cross_avail
-                        } else {
-                            item.get_size().get_height()
-                        };
-                        let stretch_pw: bool =
-                            is_row && (item.get_flags() & FLEX_ITEM_WIDTH_AUTO) != 0;
-                        let stretch_ph: bool =
-                            !is_row && (item.get_flags() & FLEX_ITEM_HEIGHT_AUTO) != 0;
-                        let probe_sp: AvailableSpace = AvailableSpace::new(
-                            probe_w,
-                            probe_h,
-                            viewport,
-                            content_origin.get_x(),
-                            content_origin.get_y(),
-                        )
-                        .with_stretch(stretch_pw, stretch_ph);
+                        let (probe_sp, stretch_deps): (AvailableSpace, u8) =
+                            build_flex_pass2_reprobe_space(
+                                ctx,
+                                item.get_size(),
+                                item.get_align_self(),
+                                item.get_flags(),
+                                item.get_margin(),
+                            );
+                        line_deps |= stretch_deps;
                         let (measured, c_deps, c_min_aw): (Size, u8, f32) = Self::solve_node_serial(
                             soa,
                             output_view,
@@ -3752,18 +3789,12 @@ impl ParallelLayoutSolver {
             return (out_size, agg_deps, agg_min_aw);
         }
         let items_start: usize = scratch.flex_items_scratch.len();
-        let probe_template: AvailableSpace = AvailableSpace::new(
-            inner_avail.get_width(),
-            inner_avail.get_height(),
-            viewport,
-            content_origin.get_x(),
-            content_origin.get_y(),
-        );
         let mut total_grow: f32 = 0.0;
         let mut single_line_main: f32 = 0.0;
         let mut single_line_cross: f32 = 0.0;
         let mut pass1_deps: u8 = LAYOUT_DEP_NONE;
         let mut pass1_min_aw: f32 = 0.0;
+        let has_definite_main: bool = flex_container_has_definite_main(frame, is_row);
         for flow_idx in flow_start..flow_end {
             let child_bfs: u32 = scratch.flow_scratch[flow_idx];
             let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
@@ -3773,27 +3804,36 @@ impl ParallelLayoutSolver {
                     layout_styles[arena_idx],
                     node_kinds[arena_idx],
                     text_styles[arena_idx],
-                    (is_row, wrap_enabled, main_avail, cross_avail, viewport),
+                    (
+                        is_row,
+                        wrap_enabled,
+                        has_definite_main,
+                        main_avail,
+                        cross_avail,
+                        viewport,
+                    ),
                 );
-            let PreparedFlexItemMeta {
-                zero_basis_size,
-                explicit_basis_main,
-                explicit_min_main,
-                explicit_max_main,
-                is_unwrapped_clip_text,
-                has_px_main,
-            } = meta;
             pass1_deps |= dep_bits;
             total_grow += rec.get_flex_grow();
-            let mut child_size: Size = if let Some(zb) = zero_basis_size {
+            let mut child_size: Size = if let Some(zb) = meta.zero_basis_size {
                 zb
             } else {
+                let (probe_space, stretch_deps): (AvailableSpace, u8) =
+                    build_flex_pass1_probe_space(
+                        frame,
+                        is_row,
+                        wrap_enabled,
+                        rec.get_align_self(),
+                        rec.get_flags(),
+                        rec.get_margin(),
+                    );
+                pass1_deps |= stretch_deps;
                 let (measured, c_deps, c_min_aw): (Size, u8, f32) = Self::solve_node_serial(
                     soa,
                     output_view,
                     scratch,
                     child_bfs,
-                    probe_template,
+                    probe_space,
                     LayoutRunMode::ComputeSize,
                 );
                 pass1_deps |= c_deps;
@@ -3802,11 +3842,11 @@ impl ParallelLayoutSolver {
                 }
                 measured
             };
-            if let Some(basis_raw) = explicit_basis_main
-                && zero_basis_size.is_none()
+            if let Some(basis_raw) = meta.explicit_basis_main
+                && meta.zero_basis_size.is_none()
             {
-                let mut clamped_basis: f32 = basis_raw.max(explicit_min_main.unwrap_or(0.0));
-                if let Some(max_bound) = explicit_max_main {
+                let mut clamped_basis: f32 = basis_raw.max(meta.explicit_min_main.unwrap_or(0.0));
+                if let Some(max_bound) = meta.explicit_max_main {
                     clamped_basis = clamped_basis.min(max_bound);
                 }
                 if is_row {
@@ -3815,21 +3855,8 @@ impl ParallelLayoutSolver {
                     child_size.set_height(clamped_basis);
                 }
             }
-            let resolved_min_main: f32 = if let Some(explicit_min) = explicit_min_main {
-                explicit_min.max(0.0)
-            } else if rec.get_overflow() == Overflow::Scroll
-                || (rec.get_overflow() == Overflow::Hidden && !has_px_main)
-            {
-                0.0
-            } else if is_row {
-                if is_unwrapped_clip_text {
-                    child_size.get_width()
-                } else {
-                    0.0
-                }
-            } else {
-                child_size.get_height()
-            };
+            let resolved_min_main: f32 =
+                resolve_flex_item_min_main(meta, rec.get_overflow(), is_row, child_size);
             let _: &mut ParallelFlexItem = rec.set_min_main(resolved_min_main).set_size(child_size);
             if !wrap_enabled {
                 if is_row {
@@ -3989,7 +4016,9 @@ impl ParallelLayoutSolver {
     ) -> (Size, u8, f32) {
         let (line_start, line_end): (usize, usize) = line_range;
         let mut local_items: Vec<ParallelFlexItem> =
-            scratch.flex_items_scratch[line_start..line_end].to_vec();
+            scratch.line_items_pool.pop().unwrap_or_default();
+        local_items.clear();
+        local_items.extend_from_slice(&scratch.flex_items_scratch[line_start..line_end]);
         let (
             final_used_main,
             line_cross,
@@ -4008,6 +4037,8 @@ impl ParallelLayoutSolver {
         let is_row: bool = ctx.get_is_row();
         let mode: LayoutRunMode = ctx.get_mode();
         if mode == LayoutRunMode::ComputeSize {
+            local_items.clear();
+            scratch.line_items_pool.push(local_items);
             let sz: Size = if is_row {
                 Size::new(final_used_main, line_cross)
             } else {
@@ -4218,6 +4249,8 @@ impl ParallelLayoutSolver {
                 main_cursor += main_gap + extra_step;
             }
         }
+        local_items.clear();
+        scratch.line_items_pool.push(local_items);
         let sz: Size = if is_row {
             Size::new(final_used_main, actual_line_cross)
         } else {

@@ -1034,3 +1034,1279 @@ fn macos_metal_live_resize_transaction_flag_defaults_false_and_toggles() {
     driver.set_present_with_transaction(false);
     assert!(!driver.get_present_with_transaction());
 }
+
+#[test]
+fn canonical_glsl_es3_scene_shaders_preserve_unified_pbr_and_ocean_contracts() {
+    let shaders: [&str; 7] = [
+        GLSL_ES3_SCENE_FULLSCREEN_VERT,
+        GLSL_ES3_SCENE_OCEAN_FRAG,
+        GLSL_ES3_SCENE_BOAT_VERT,
+        GLSL_ES3_SCENE_BOAT_FRAG,
+        GLSL_ES3_SCENE_3D_SKY_FRAG,
+        GLSL_ES3_SCENE_3D_MESH_VERT,
+        GLSL_ES3_SCENE_3D_MESH_FRAG,
+    ];
+    for shader in shaders.iter() {
+        assert!(shader.starts_with("#version 300 es"));
+    }
+    assert!(GLSL_ES3_SCENE_OCEAN_FRAG.contains("EUV_OCEAN_WAVES"));
+    assert!(GLSL_ES3_SCENE_3D_MESH_FRAG.contains("max(length(to_cam), 0.0001)"));
+    assert!(GLSL_ES3_SCENE_3D_MESH_FRAG.contains("float clearcoat"));
+    assert!(GLSL_ES3_SCENE_3D_MESH_FRAG.contains("contact_ao"));
+}
+
+#[test]
+fn coalesce_window_events_merges_bursts_and_preserves_discrete_order() {
+    let w1: WindowId = WindowId::new(1);
+    let w2: WindowId = WindowId::new(2);
+    let move_a: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        Point::new(10.0, 20.0),
+        PointerButton::default(),
+        0.0,
+        Modifiers::default(),
+    );
+    let move_b: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        Point::new(40.0, 55.0),
+        PointerButton::default(),
+        0.0,
+        Modifiers::default(),
+    );
+    let move_other_ptr: PointerEvent = PointerEvent::new(
+        2,
+        PointerDevice::Touch,
+        Point::new(70.0, 80.0),
+        PointerButton::Primary,
+        1.0,
+        Modifiers::default(),
+    );
+    let down_ev: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        Point::new(40.0, 55.0),
+        PointerButton::Primary,
+        1.0,
+        Modifiers::default(),
+    );
+    let mut events: Vec<WindowEvent> = vec![
+        WindowEvent::PointerMove(w1, move_a),
+        WindowEvent::PointerMove(w1, move_b),
+        WindowEvent::PointerMove(w1, move_other_ptr),
+        WindowEvent::PointerDown(w1, down_ev),
+        WindowEvent::Scroll(w1, Point::new(0.0, 12.5)),
+        WindowEvent::Scroll(w1, Point::new(-2.5, 7.5)),
+        WindowEvent::Scroll(w2, Point::new(1.0, 1.0)),
+        WindowEvent::Resized(w1, 800, 600, 2.0),
+        WindowEvent::Resized(w1, 1024, 768, 2.0),
+        WindowEvent::RedrawRequested(w1),
+        WindowEvent::RedrawRequested(w1),
+    ];
+    coalesce_window_events(&mut events);
+    assert_eq!(events.len(), 7);
+    assert_eq!(events[0], WindowEvent::PointerMove(w1, move_b));
+    assert_eq!(events[1], WindowEvent::PointerMove(w1, move_other_ptr));
+    assert_eq!(events[2], WindowEvent::PointerDown(w1, down_ev));
+    assert_eq!(events[3], WindowEvent::Scroll(w1, Point::new(-2.5, 20.0)));
+    assert_eq!(events[4], WindowEvent::Scroll(w2, Point::new(1.0, 1.0)));
+    assert_eq!(events[5], WindowEvent::Resized(w1, 1024, 768, 2.0));
+    assert_eq!(events[6], WindowEvent::RedrawRequested(w1));
+    let mut queue: Vec<WindowEvent> = Vec::with_capacity(16);
+    let empty_drained: Vec<WindowEvent> = drain_events_preserving_capacity(&mut queue);
+    assert!(empty_drained.is_empty());
+    assert!(queue.capacity() >= 16);
+    queue.push(WindowEvent::RedrawRequested(w1));
+    queue.push(WindowEvent::RedrawRequested(w1));
+    let drained: Vec<WindowEvent> = drain_events_preserving_capacity(&mut queue);
+    assert_eq!(drained, vec![WindowEvent::RedrawRequested(w1)]);
+    assert!(queue.is_empty());
+}
+
+#[test]
+fn should_upload_atlas_skips_unchanged_revisions_and_triggers_on_changes() {
+    let empty_rects: [PixelDirtyRect; 0] = [];
+    let dirty_rects: [PixelDirtyRect; 1] = [PixelDirtyRect::new(0, 0, 16, 16)];
+    assert!(!should_upload_atlas(0, 0, 0, 1, 0, 512, &empty_rects));
+    assert!(should_upload_atlas(0, 0, 0, 1, 512, 512, &empty_rects));
+    assert!(!should_upload_atlas(5, 512, 512, 5, 512, 512, &empty_rects));
+    assert!(should_upload_atlas(5, 512, 512, 5, 512, 512, &dirty_rects));
+    assert!(should_upload_atlas(5, 512, 512, 6, 512, 512, &empty_rects));
+    assert!(should_upload_atlas(5, 512, 512, 5, 1024, 512, &empty_rects));
+}
+
+#[test]
+fn shared_backend_pixel_scissor_damage_and_pbr_packers_are_exact_and_reusable() {
+    assert_eq!(
+        compute_clamped_scissor_rect(Rect::default(), 1920, 1080),
+        (0, 0, 1920, 1080)
+    );
+    assert_eq!(
+        compute_clamped_scissor_rect(Rect::new(10.2, 20.8, 100.3, 50.1), 1920, 1080),
+        (10, 20, 101, 51)
+    );
+    assert_eq!(
+        compute_clamped_scissor_rect(Rect::new(1900.0, 1070.0, 100.0, 50.0), 1920, 1080),
+        (1900, 1070, 20, 10)
+    );
+    let mut fb: Framebuffer = Framebuffer::allocate(4, 4);
+    fb.clear(Color::rgba(0x11, 0x22, 0x33, 0x44));
+    let mut bgra: Vec<u8> = Vec::with_capacity(64);
+    pack_rgba_subrect_to_bgra_into(&fb, 1, 1, 2, 2, false, &mut bgra);
+    assert_eq!(bgra.len(), 16);
+    assert_eq!(&bgra[0..4], &[0x33, 0x22, 0x11, 0x44]);
+    let cap_after_first: usize = bgra.capacity();
+    pack_rgba_subrect_to_bgra_into(&fb, 0, 0, 2, 2, true, &mut bgra);
+    assert_eq!(bgra.capacity(), cap_after_first);
+    assert_eq!(&bgra[0..4], &[0x33, 0x22, 0x11, 0xFF]);
+    let mut rects: Vec<(u32, u32, u32, u32)> = Vec::new();
+    normalize_damage_rects_into(&fb, DamageRegion::full(), &mut rects);
+    assert_eq!(rects, vec![(0, 0, 4, 4)]);
+    let mut partial: DamageRegion = DamageRegion::default();
+    partial.add_rect(Rect::new(1.0, 1.0, 2.0, 2.0));
+    normalize_damage_rects_into(&fb, partial, &mut rects);
+    assert_eq!(rects, vec![(1, 1, 2, 2)]);
+    let mut tex_scratch: Vec<f32> = Vec::new();
+    let morphs: [[f32; 4]; 2] = [[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0]];
+    let morph_rows: usize = pack_pbr_morph_deltas_into(&morphs, &mut tex_scratch);
+    assert_eq!(morph_rows, 1);
+    assert_eq!(tex_scratch.len(), 256 * 4);
+    assert_eq!(
+        &tex_scratch[0..8],
+        &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    );
+    let mut bone: [f32; 16] = [0.0; 16];
+    bone[0] = 1.0;
+    bone[5] = 1.0;
+    bone[10] = 1.0;
+    bone[15] = 1.0;
+    let bone_rows: usize = pack_pbr_bone_matrices_into(&[bone], &mut tex_scratch);
+    assert_eq!(bone_rows, 1);
+    assert_eq!(tex_scratch.len(), 256 * 4);
+    assert_eq!(tex_scratch[0], 1.0);
+    assert_eq!(tex_scratch[15], 1.0);
+    let mut batch: GpuBatch = GpuBatch::default();
+    batch.set_scissor(Rect::new(0.0, 0.0, 100.0, 100.0));
+    batch
+        .get_mut_primitives()
+        .push(GpuPrimitiveInstance::default());
+    let mut prim_scratch: Vec<GpuPrimitiveInstance> = Vec::new();
+    let mut range_scratch: Vec<(u32, u32, Rect, [f32; 2], bool)> = Vec::new();
+    let has_blur: bool = flatten_gpu_batches_into(&[batch], &mut prim_scratch, &mut range_scratch);
+    assert!(!has_blur);
+    assert_eq!(prim_scratch.len(), 1);
+    assert_eq!(range_scratch.len(), 1);
+    assert_eq!(range_scratch[0].0, 0);
+    assert_eq!(range_scratch[0].1, 1);
+}
+
+#[test]
+fn gpu_ocean_shaders_enforce_slope_aware_horizon_aa_far_early_out_and_ign_dithering() {
+    let hlsl_ocean: &str = include_str!("../../src/platform/windows/const.rs");
+    for &(label, src, deriv_tok) in [
+        ("glsl_es3", GLSL_ES3_SCENE_OCEAN_FRAG, "dFdx(ray.y)"),
+        ("windows_hlsl", hlsl_ocean, "ddx(ray.y)"),
+    ]
+    .iter()
+    {
+        assert!(
+            src.contains(deriv_tok),
+            "{label} ocean shader must compute roll-aware screen-space derivative {deriv_tok}"
+        );
+        assert!(
+            src.contains("far_aa") && src.contains("near_aa") && src.contains("waterline_fade"),
+            "{label} ocean shader must apply 2D slope-aware coastal AA and waterline fade on both far and near islands"
+        );
+        assert!(
+            src.contains("euv_horizon_sky_col") && src.contains("neg_ry_true <= d_ry * 1.10"),
+            "{label} ocean shader must share exact sky-matched horizon mist and early-out far-horizon pixels"
+        );
+        assert!(
+            src.contains("cap_span") && src.contains("52.9829189"),
+            "{label} ocean shader must use directional capillary span and IGN dithering"
+        );
+        assert!(
+            src.contains("smoothstep(22.0, 44.0, dist)"),
+            "{label} ocean shader must smoothly ramp coastal island reflections without a dist pop"
+        );
+        assert!(
+            !src.contains("sign(ky)") && !src.contains("sdot > 0.988"),
+            "{label} ocean shader must never reintroduce discontinuous sign(ky) or hard sun cutoff"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_ime_hover_event_translation_and_lifecycle_full_coverage() {
+    unsafe extern "C" {
+        fn objc_msgSend();
+    }
+    static MOCK_WIN_NUM: AtomicUsize = AtomicUsize::new(0);
+    static MOCK_WIN_VISIBLE: AtomicBool = AtomicBool::new(true);
+    static MOCK_WIN_MINI: AtomicBool = AtomicBool::new(false);
+    static MOCK_WIN_KEY: AtomicBool = AtomicBool::new(true);
+    static MOCK_WIN_SCALE_BITS: AtomicU32 = AtomicU32::new(2.0f32.to_bits());
+    static MOCK_WIN_SCREEN_X_BITS: AtomicU64 = AtomicU64::new(100.0f64.to_bits());
+    static MOCK_WIN_SCREEN_Y_BITS: AtomicU64 = AtomicU64::new(100.0f64.to_bits());
+    static MOCK_VIEW_W_BITS: AtomicU64 = AtomicU64::new(800.0f64.to_bits());
+    static MOCK_VIEW_H_BITS: AtomicU64 = AtomicU64::new(600.0f64.to_bits());
+    static MOCK_VIEW_CTX_PTR: AtomicUsize = AtomicUsize::new(0);
+    static MOCK_VIEW_CONSUME_IME: AtomicBool = AtomicBool::new(false);
+    static MOCK_EV_TYPE: AtomicUsize = AtomicUsize::new(0);
+    static MOCK_EV_WIN_PTR: AtomicUsize = AtomicUsize::new(0);
+    static MOCK_EV_MODS: AtomicUsize = AtomicUsize::new(0);
+    static MOCK_EV_LOC_X_BITS: AtomicU64 = AtomicU64::new(100.0f64.to_bits());
+    static MOCK_EV_LOC_Y_BITS: AtomicU64 = AtomicU64::new(100.0f64.to_bits());
+    static MOCK_EV_KEY_CODE: AtomicU32 = AtomicU32::new(0);
+    static MOCK_EV_CHARS_PTR: AtomicUsize = AtomicUsize::new(0);
+    static MOCK_EV_UNMOD_PTR: AtomicUsize = AtomicUsize::new(0);
+    static MOCK_EV_SCROLL_X_BITS: AtomicU64 = AtomicU64::new(0);
+    static MOCK_EV_SCROLL_Y_BITS: AtomicU64 = AtomicU64::new(0);
+    static MOCK_EV_PRECISE: AtomicBool = AtomicBool::new(true);
+    static MOCK_CTX_HANDLED: AtomicUsize = AtomicUsize::new(0);
+    static MOCK_APP_SENT: AtomicUsize = AtomicUsize::new(0);
+    static TEST_NS_STR_CACHE: OnceLock<usize> = OnceLock::new();
+    unsafe extern "C" fn mock_win_number(_s: *mut c_void, _c: *mut c_void) -> isize {
+        MOCK_WIN_NUM.load(Ordering::Acquire) as isize
+    }
+    unsafe extern "C" fn mock_win_is_mini(_s: *mut c_void, _c: *mut c_void) -> i8 {
+        i8::from(MOCK_WIN_MINI.load(Ordering::Acquire))
+    }
+    unsafe extern "C" fn mock_win_is_visible(_s: *mut c_void, _c: *mut c_void) -> i8 {
+        i8::from(MOCK_WIN_VISIBLE.load(Ordering::Acquire))
+    }
+    unsafe extern "C" fn mock_win_is_key(_s: *mut c_void, _c: *mut c_void) -> i8 {
+        i8::from(MOCK_WIN_KEY.load(Ordering::Acquire))
+    }
+    unsafe extern "C" fn mock_win_scale(_s: *mut c_void, _c: *mut c_void) -> f64 {
+        f64::from(f32::from_bits(MOCK_WIN_SCALE_BITS.load(Ordering::Acquire)))
+    }
+    unsafe extern "C" fn mock_win_screen(_s: *mut c_void, _c: *mut c_void) -> *mut c_void {
+        null_mut()
+    }
+    unsafe extern "C" fn mock_win_to_screen(
+        _s: *mut c_void,
+        _c: *mut c_void,
+        _pt: CgPoint,
+    ) -> CgPoint {
+        CgPoint {
+            x: f64::from_bits(MOCK_WIN_SCREEN_X_BITS.load(Ordering::Acquire)),
+            y: f64::from_bits(MOCK_WIN_SCREEN_Y_BITS.load(Ordering::Acquire)),
+        }
+    }
+    unsafe extern "C" fn mock_win_from_screen(
+        _s: *mut c_void,
+        _c: *mut c_void,
+        pt: CgPoint,
+    ) -> CgPoint {
+        pt
+    }
+    unsafe extern "C" fn mock_win_frame(_s: *mut c_void, _c: *mut c_void) -> CgRect {
+        CgRect {
+            origin: CgPoint { x: 40.0, y: 50.0 },
+            size: CgSize {
+                width: 800.0,
+                height: 600.0,
+            },
+        }
+    }
+    unsafe extern "C" fn mock_win_make_first(
+        _s: *mut c_void,
+        _c: *mut c_void,
+        _r: *mut c_void,
+    ) -> i8 {
+        1
+    }
+    unsafe extern "C" fn mock_win_style_mask(_s: *mut c_void, _c: *mut c_void) -> usize {
+        15
+    }
+    unsafe extern "C" fn mock_win_void_usize(_s: *mut c_void, _c: *mut c_void, _v: usize) {}
+    unsafe extern "C" fn mock_win_void_bool(_s: *mut c_void, _c: *mut c_void, _v: i8) {}
+    unsafe extern "C" fn mock_win_void_ptr(
+        _s: *mut c_void,
+        _c: *mut c_void,
+        _v: *mut c_void,
+    ) -> *mut c_void {
+        null_mut()
+    }
+    unsafe extern "C" fn mock_win_void_rect_bool(
+        _s: *mut c_void,
+        _c: *mut c_void,
+        _r: CgRect,
+        _d: i8,
+    ) {
+    }
+    unsafe extern "C" fn mock_view_bounds(_s: *mut c_void, _c: *mut c_void) -> CgRect {
+        CgRect {
+            origin: CgPoint { x: 0.0, y: 0.0 },
+            size: CgSize {
+                width: f64::from_bits(MOCK_VIEW_W_BITS.load(Ordering::Acquire)),
+                height: f64::from_bits(MOCK_VIEW_H_BITS.load(Ordering::Acquire)),
+            },
+        }
+    }
+    unsafe extern "C" fn mock_view_convert(
+        _s: *mut c_void,
+        _c: *mut c_void,
+        pt: CgPoint,
+        _from: *mut c_void,
+    ) -> CgPoint {
+        pt
+    }
+    unsafe extern "C" fn mock_view_input_ctx(_s: *mut c_void, _c: *mut c_void) -> *mut c_void {
+        MOCK_VIEW_CTX_PTR.load(Ordering::Acquire) as *mut c_void
+    }
+    unsafe extern "C" fn mock_view_interpret(
+        _s: *mut c_void,
+        _c: *mut c_void,
+        _arr: *mut c_void,
+    ) -> *mut c_void {
+        if MOCK_VIEW_CONSUME_IME.load(Ordering::Acquire) {
+            let ime_cls: *mut c_void = macos_ime_view_class();
+            if !ime_cls.is_null() {
+                let raw: *mut c_void = objc_send_ptr0(ime_cls, objc_sel("alloc\0"));
+                let ime_v: *mut c_void = objc_send_ptr0(raw, objc_sel("init\0"));
+                let txt: *mut c_void = macos_ns_string("汉");
+                unsafe {
+                    let ins: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, NsRange) =
+                        transmute(objc_msgSend as *const ());
+                    ins(
+                        ime_v,
+                        objc_sel("insertText:replacementRange:\0"),
+                        txt,
+                        NsRange {
+                            location: 0,
+                            length: 0,
+                        },
+                    );
+                }
+                let _: *mut c_void = objc_send_ptr0(ime_v, objc_sel("release\0"));
+            }
+        }
+        null_mut()
+    }
+    unsafe extern "C" fn mock_ctx_handle(_s: *mut c_void, _c: *mut c_void, _ev: *mut c_void) -> i8 {
+        MOCK_CTX_HANDLED.fetch_add(1, Ordering::Relaxed);
+        1
+    }
+    unsafe extern "C" fn mock_ctx_noop(_s: *mut c_void, _c: *mut c_void) -> *mut c_void {
+        MOCK_CTX_HANDLED.fetch_add(1, Ordering::Relaxed);
+        null_mut()
+    }
+    unsafe extern "C" fn mock_app_send(
+        _s: *mut c_void,
+        _c: *mut c_void,
+        _ev: *mut c_void,
+    ) -> *mut c_void {
+        MOCK_APP_SENT.fetch_add(1, Ordering::Relaxed);
+        null_mut()
+    }
+    unsafe extern "C" fn mock_ev_type(_s: *mut c_void, _c: *mut c_void) -> usize {
+        MOCK_EV_TYPE.load(Ordering::Acquire)
+    }
+    unsafe extern "C" fn mock_ev_win(_s: *mut c_void, _c: *mut c_void) -> *mut c_void {
+        MOCK_EV_WIN_PTR.load(Ordering::Acquire) as *mut c_void
+    }
+    unsafe extern "C" fn mock_ev_mods(_s: *mut c_void, _c: *mut c_void) -> usize {
+        MOCK_EV_MODS.load(Ordering::Acquire)
+    }
+    unsafe extern "C" fn mock_ev_loc(_s: *mut c_void, _c: *mut c_void) -> CgPoint {
+        CgPoint {
+            x: f64::from_bits(MOCK_EV_LOC_X_BITS.load(Ordering::Acquire)),
+            y: f64::from_bits(MOCK_EV_LOC_Y_BITS.load(Ordering::Acquire)),
+        }
+    }
+    unsafe extern "C" fn mock_ev_keycode(_s: *mut c_void, _c: *mut c_void) -> u16 {
+        MOCK_EV_KEY_CODE.load(Ordering::Acquire) as u16
+    }
+    unsafe extern "C" fn mock_ev_chars(_s: *mut c_void, _c: *mut c_void) -> *mut c_void {
+        MOCK_EV_CHARS_PTR.load(Ordering::Acquire) as *mut c_void
+    }
+    unsafe extern "C" fn mock_ev_unmod(_s: *mut c_void, _c: *mut c_void) -> *mut c_void {
+        MOCK_EV_UNMOD_PTR.load(Ordering::Acquire) as *mut c_void
+    }
+    unsafe extern "C" fn mock_ev_sx(_s: *mut c_void, _c: *mut c_void) -> f64 {
+        f64::from_bits(MOCK_EV_SCROLL_X_BITS.load(Ordering::Acquire))
+    }
+    unsafe extern "C" fn mock_ev_sy(_s: *mut c_void, _c: *mut c_void) -> f64 {
+        f64::from_bits(MOCK_EV_SCROLL_Y_BITS.load(Ordering::Acquire))
+    }
+    unsafe extern "C" fn mock_ev_precise(_s: *mut c_void, _c: *mut c_void) -> i8 {
+        i8::from(MOCK_EV_PRECISE.load(Ordering::Acquire))
+    }
+    assert!(!macos_point_inside_content_bounds(
+        f32::NAN,
+        10.0,
+        800.0,
+        600.0
+    ));
+    assert!(!macos_point_inside_content_bounds(
+        10.0,
+        f32::INFINITY,
+        800.0,
+        600.0
+    ));
+    assert!(!macos_point_inside_content_bounds(10.0, 10.0, 0.0, 600.0));
+    assert!(!macos_point_inside_content_bounds(10.0, 10.0, 800.0, -1.0));
+    assert!(!macos_point_inside_content_bounds(-0.1, 10.0, 800.0, 600.0));
+    assert!(!macos_point_inside_content_bounds(
+        800.0, 10.0, 800.0, 600.0
+    ));
+    assert!(macos_point_inside_content_bounds(0.0, 0.0, 800.0, 600.0));
+    assert!(macos_point_inside_content_bounds(
+        799.5, 599.5, 800.0, 600.0
+    ));
+    assert!(!macos_window_number_is_unoccluded(0, 0));
+    assert!(!macos_window_number_is_unoccluded(-5, -5));
+    assert!(!macos_window_number_is_unoccluded(10, 11));
+    assert!(macos_window_number_is_unoccluded(42, 42));
+    assert!(!macos_pointer_event_targets_unoccluded_window(
+        0,
+        100,
+        42,
+        42,
+        Point::new(10.0, 10.0),
+        Size::new(800.0, 600.0),
+    ));
+    assert!(!macos_pointer_event_targets_unoccluded_window(
+        99,
+        100,
+        42,
+        42,
+        Point::new(10.0, 10.0),
+        Size::new(800.0, 600.0),
+    ));
+    assert!(!macos_pointer_event_targets_unoccluded_window(
+        100,
+        100,
+        42,
+        43,
+        Point::new(10.0, 10.0),
+        Size::new(800.0, 600.0),
+    ));
+    assert!(!macos_pointer_event_targets_unoccluded_window(
+        100,
+        100,
+        42,
+        42,
+        Point::new(900.0, 10.0),
+        Size::new(800.0, 600.0),
+    ));
+    assert!(macos_pointer_event_targets_unoccluded_window(
+        100,
+        100,
+        42,
+        42,
+        Point::new(10.0, 10.0),
+        Size::new(800.0, 600.0),
+    ));
+    assert_eq!(
+        objc_send_point0(null_mut(), objc_sel("mouseLocation\0")).x,
+        0.0
+    );
+    assert_eq!(
+        objc_send_point_point1(
+            null_mut(),
+            objc_sel("convertPointToScreen:\0"),
+            CgPoint::default()
+        )
+        .x,
+        0.0
+    );
+    assert_eq!(
+        objc_send_point_from_view(
+            null_mut(),
+            objc_sel("convertPoint:fromView:\0"),
+            CgPoint { x: 7.0, y: 9.0 },
+            null_mut(),
+        )
+        .x,
+        7.0
+    );
+    assert_eq!(
+        objc_send_window_number_at_point(
+            null_mut(),
+            objc_sel("windowNumberAtPoint:belowWindowWithWindowNumber:\0"),
+            CgPoint::default(),
+            0,
+        ),
+        0
+    );
+    objc_send_void_ptr1(null_mut(), objc_sel("addTrackingArea:\0"), null_mut());
+    assert!(!objc_send_bool1(
+        null_mut(),
+        objc_sel("handleEvent:\0"),
+        null_mut()
+    ));
+    assert!(macos_extract_ns_text(null_mut()).is_empty());
+    macos_install_tracking_area(null_mut());
+    macos_sync_metal_layer_metrics(0, 100, 100, 2.0);
+    assert!(!macos_window_is_unoccluded_at_window_point(
+        null_mut(),
+        CgPoint::default()
+    ));
+    assert!(!macos_live_cursor_inside_unoccluded_window(
+        null_mut(),
+        null_mut(),
+        800.0,
+        600.0,
+    ));
+    macos_with_autorelease_pool(|| {
+        let s1: *mut c_void = macos_cached_ns_string(&TEST_NS_STR_CACHE, "euv.cached.key");
+        let s2: *mut c_void = macos_cached_ns_string(&TEST_NS_STR_CACHE, "euv.cached.key");
+        assert!(!s1.is_null());
+        assert_eq!(s1, s2);
+        assert_eq!(macos_extract_ns_text(s1), "euv.cached.key");
+        let attr_cls: *mut c_void = objc_class("NSAttributedString\0");
+        if !attr_cls.is_null() {
+            let alloc_a: *mut c_void = objc_send_ptr0(attr_cls, objc_sel("alloc\0"));
+            let attr_s: *mut c_void = objc_send_ptr1(
+                alloc_a,
+                objc_sel("initWithString:\0"),
+                macos_ns_string("attr-ok"),
+            );
+            assert_eq!(macos_extract_ns_text(attr_s), "attr-ok");
+            let _: *mut c_void = objc_send_ptr0(attr_s, objc_sel("release\0"));
+        }
+        let cs: usize = macos_create_device_rgb_space();
+        assert_ne!(cs, 0);
+        let layer_cls: *mut c_void = objc_class("CAMetalLayer\0");
+        let metal_layer: *mut c_void = objc_send_ptr0(layer_cls, objc_sel("layer\0"));
+        assert!(!metal_layer.is_null());
+        macos_sync_metal_layer_metrics(metal_layer as usize, 640, 480, 2.0);
+        let super_obj: *mut c_void = objc_class("NSObject\0");
+        let win_cls: *mut c_void = if !objc_class("EuvCovMockWin\0").is_null() {
+            objc_class("EuvCovMockWin\0")
+        } else {
+            unsafe {
+                let c: *mut c_void =
+                    objc_allocateClassPair(super_obj, c"EuvCovMockWin".as_ptr(), 0);
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("windowNumber\0"),
+                    mock_win_number as *const c_void,
+                    c"q@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("isMiniaturized\0"),
+                    mock_win_is_mini as *const c_void,
+                    c"c@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("isVisible\0"),
+                    mock_win_is_visible as *const c_void,
+                    c"c@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("isKeyWindow\0"),
+                    mock_win_is_key as *const c_void,
+                    c"c@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("backingScaleFactor\0"),
+                    mock_win_scale as *const c_void,
+                    c"d@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("screen\0"),
+                    mock_win_screen as *const c_void,
+                    c"@@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("convertPointToScreen:\0"),
+                    mock_win_to_screen as *const c_void,
+                    c"{CGPoint=dd}@:{CGPoint=dd}".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("convertPointFromScreen:\0"),
+                    mock_win_from_screen as *const c_void,
+                    c"{CGPoint=dd}@:{CGPoint=dd}".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("frame\0"),
+                    mock_win_frame as *const c_void,
+                    c"{CGRect={CGPoint=dd}{CGSize=dd}}@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("makeFirstResponder:\0"),
+                    mock_win_make_first as *const c_void,
+                    c"c@:@".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("styleMask\0"),
+                    mock_win_style_mask as *const c_void,
+                    c"Q@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("setStyleMask:\0"),
+                    mock_win_void_usize as *const c_void,
+                    c"v@:Q".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("setTitlebarAppearsTransparent:\0"),
+                    mock_win_void_bool as *const c_void,
+                    c"v@:c".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("setTitleVisibility:\0"),
+                    mock_win_void_usize as *const c_void,
+                    c"v@:q".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("setTitle:\0"),
+                    mock_win_void_ptr as *const c_void,
+                    c"v@:@".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("toggleFullScreen:\0"),
+                    mock_win_void_ptr as *const c_void,
+                    c"v@:@".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("setFrame:display:\0"),
+                    mock_win_void_rect_bool as *const c_void,
+                    c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}c".as_ptr(),
+                );
+                objc_registerClassPair(c);
+                c
+            }
+        };
+        let view_cls: *mut c_void = if !objc_class("EuvCovMockView\0").is_null() {
+            objc_class("EuvCovMockView\0")
+        } else {
+            unsafe {
+                let c: *mut c_void =
+                    objc_allocateClassPair(super_obj, c"EuvCovMockView".as_ptr(), 0);
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("bounds\0"),
+                    mock_view_bounds as *const c_void,
+                    c"{CGRect={CGPoint=dd}{CGSize=dd}}@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("convertPoint:fromView:\0"),
+                    mock_view_convert as *const c_void,
+                    c"{CGPoint=dd}@:{CGPoint=dd}@".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("inputContext\0"),
+                    mock_view_input_ctx as *const c_void,
+                    c"@@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("interpretKeyEvents:\0"),
+                    mock_view_interpret as *const c_void,
+                    c"v@:@".as_ptr(),
+                );
+                objc_registerClassPair(c);
+                c
+            }
+        };
+        let ctx_cls: *mut c_void = if !objc_class("EuvCovMockInputCtx\0").is_null() {
+            objc_class("EuvCovMockInputCtx\0")
+        } else {
+            unsafe {
+                let c: *mut c_void =
+                    objc_allocateClassPair(super_obj, c"EuvCovMockInputCtx".as_ptr(), 0);
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("handleEvent:\0"),
+                    mock_ctx_handle as *const c_void,
+                    c"c@:@".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("activate\0"),
+                    mock_ctx_noop as *const c_void,
+                    c"v@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("discardMarkedText\0"),
+                    mock_ctx_noop as *const c_void,
+                    c"v@:".as_ptr(),
+                );
+                objc_registerClassPair(c);
+                c
+            }
+        };
+        let app_cls: *mut c_void = if !objc_class("EuvCovMockApp\0").is_null() {
+            objc_class("EuvCovMockApp\0")
+        } else {
+            unsafe {
+                let c: *mut c_void =
+                    objc_allocateClassPair(super_obj, c"EuvCovMockApp".as_ptr(), 0);
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("sendEvent:\0"),
+                    mock_app_send as *const c_void,
+                    c"v@:@".as_ptr(),
+                );
+                objc_registerClassPair(c);
+                c
+            }
+        };
+        let ev_cls: *mut c_void = if !objc_class("EuvCovMockEvent\0").is_null() {
+            objc_class("EuvCovMockEvent\0")
+        } else {
+            unsafe {
+                let c: *mut c_void =
+                    objc_allocateClassPair(super_obj, c"EuvCovMockEvent".as_ptr(), 0);
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("type\0"),
+                    mock_ev_type as *const c_void,
+                    c"Q@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("window\0"),
+                    mock_ev_win as *const c_void,
+                    c"@@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("modifierFlags\0"),
+                    mock_ev_mods as *const c_void,
+                    c"Q@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("locationInWindow\0"),
+                    mock_ev_loc as *const c_void,
+                    c"{CGPoint=dd}@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("keyCode\0"),
+                    mock_ev_keycode as *const c_void,
+                    c"S@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("characters\0"),
+                    mock_ev_chars as *const c_void,
+                    c"@@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("charactersIgnoringModifiers\0"),
+                    mock_ev_unmod as *const c_void,
+                    c"@@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("scrollingDeltaX\0"),
+                    mock_ev_sx as *const c_void,
+                    c"d@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("scrollingDeltaY\0"),
+                    mock_ev_sy as *const c_void,
+                    c"d@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("hasPreciseScrollingDeltas\0"),
+                    mock_ev_precise as *const c_void,
+                    c"c@:".as_ptr(),
+                );
+                objc_registerClassPair(c);
+                c
+            }
+        };
+        let mock_win: *mut c_void = objc_send_ptr0(
+            objc_send_ptr0(win_cls, objc_sel("alloc\0")),
+            objc_sel("init\0"),
+        );
+        let mock_view: *mut c_void = objc_send_ptr0(
+            objc_send_ptr0(view_cls, objc_sel("alloc\0")),
+            objc_sel("init\0"),
+        );
+        let mock_ctx: *mut c_void = objc_send_ptr0(
+            objc_send_ptr0(ctx_cls, objc_sel("alloc\0")),
+            objc_sel("init\0"),
+        );
+        let mock_app: *mut c_void = objc_send_ptr0(
+            objc_send_ptr0(app_cls, objc_sel("alloc\0")),
+            objc_sel("init\0"),
+        );
+        let mock_ev: *mut c_void = objc_send_ptr0(
+            objc_send_ptr0(ev_cls, objc_sel("alloc\0")),
+            objc_sel("init\0"),
+        );
+        MOCK_VIEW_CTX_PTR.store(mock_ctx as usize, Ordering::Release);
+        let ime_cls_a: *mut c_void = macos_ime_view_class();
+        let ime_cls_b: *mut c_void = macos_ime_view_class();
+        assert!(!ime_cls_a.is_null());
+        assert_eq!(ime_cls_a, ime_cls_b);
+        let ime_alloc: *mut c_void = objc_send_ptr0(ime_cls_a, objc_sel("alloc\0"));
+        let ime_view: *mut c_void = unsafe {
+            let init_f: unsafe extern "C" fn(*mut c_void, *mut c_void, CgRect) -> *mut c_void =
+                transmute(objc_msgSend as *const ());
+            init_f(
+                ime_alloc,
+                objc_sel("initWithFrame:\0"),
+                CgRect {
+                    origin: CgPoint { x: 0.0, y: 0.0 },
+                    size: CgSize {
+                        width: 800.0,
+                        height: 600.0,
+                    },
+                },
+            )
+        };
+        assert!(!ime_view.is_null());
+        macos_install_tracking_area(ime_view);
+        assert!(objc_send_bool0(
+            ime_view,
+            objc_sel("acceptsFirstResponder\0")
+        ));
+        assert!(objc_send_bool0(ime_view, objc_sel("canBecomeKeyView\0")));
+        macos_set_ime_state(0, 0, false, Rect::new(12.0, 24.0, 120.0, 22.0));
+        assert!(!objc_send_bool0(ime_view, objc_sel("hasMarkedText\0")));
+        let empty_mr: NsRange = unsafe {
+            let f: unsafe extern "C" fn(*mut c_void, *mut c_void) -> NsRange =
+                transmute(objc_msgSend as *const ());
+            f(ime_view, objc_sel("markedRange\0"))
+        };
+        assert_eq!(empty_mr.length, 0);
+        let sel_r: NsRange = unsafe {
+            let f: unsafe extern "C" fn(*mut c_void, *mut c_void) -> NsRange =
+                transmute(objc_msgSend as *const ());
+            f(ime_view, objc_sel("selectedRange\0"))
+        };
+        assert_eq!(sel_r.location, 0);
+        assert!(!objc_send_ptr0(ime_view, objc_sel("validAttributesForMarkedText\0")).is_null());
+        let attr_sub: *mut c_void = unsafe {
+            let f: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                NsRange,
+                *mut NsRange,
+            ) -> *mut c_void = transmute(objc_msgSend as *const ());
+            f(
+                ime_view,
+                objc_sel("attributedSubstringForProposedRange:actualRange:\0"),
+                sel_r,
+                null_mut(),
+            )
+        };
+        assert!(attr_sub.is_null());
+        let char_idx: usize = unsafe {
+            let f: unsafe extern "C" fn(*mut c_void, *mut c_void, CgPoint) -> usize =
+                transmute(objc_msgSend as *const ());
+            f(
+                ime_view,
+                objc_sel("characterIndexForPoint:\0"),
+                CgPoint { x: 5.0, y: 5.0 },
+            )
+        };
+        assert_eq!(char_idx, 0);
+        let mut actual_r: NsRange = NsRange::default();
+        let rect_no_win: CgRect = unsafe {
+            let f: unsafe extern "C" fn(*mut c_void, *mut c_void, NsRange, *mut NsRange) -> CgRect =
+                transmute(objc_msgSend as *const ());
+            f(
+                ime_view,
+                objc_sel("firstRectForCharacterRange:actualRange:\0"),
+                NsRange {
+                    location: 1,
+                    length: 2,
+                },
+                &mut actual_r,
+            )
+        };
+        assert_eq!(actual_r.location, 1);
+        assert!(rect_no_win.size.width >= 2.0);
+        macos_set_ime_state(
+            mock_win as usize,
+            mock_view as usize,
+            true,
+            Rect::new(15.0, 30.0, 90.0, 20.0),
+        );
+        let rect_with_win: CgRect = unsafe {
+            let f: unsafe extern "C" fn(*mut c_void, *mut c_void, NsRange, *mut NsRange) -> CgRect =
+                transmute(objc_msgSend as *const ());
+            f(
+                ime_view,
+                objc_sel("firstRectForCharacterRange:actualRange:\0"),
+                NsRange {
+                    location: 0,
+                    length: 1,
+                },
+                null_mut(),
+            )
+        };
+        assert!((rect_with_win.origin.x - 55.0).abs() < 0.01);
+        unsafe {
+            let ins: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, NsRange) =
+                transmute(objc_msgSend as *const ());
+            let mark: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+                NsRange,
+                NsRange,
+            ) = transmute(objc_msgSend as *const ());
+            let do_cmd: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
+                transmute(objc_msgSend as *const ());
+            let set_sz: unsafe extern "C" fn(*mut c_void, *mut c_void, CgSize) =
+                transmute(objc_msgSend as *const ());
+            ins(
+                ime_view,
+                objc_sel("insertText:replacementRange:\0"),
+                macos_ns_string("\x01\u{F700}"),
+                sel_r,
+            );
+            ins(
+                ime_view,
+                objc_sel("insertText:replacementRange:\0"),
+                macos_ns_string("hello"),
+                sel_r,
+            );
+            mark(
+                ime_view,
+                objc_sel("setMarkedText:selectedRange:replacementRange:\0"),
+                macos_ns_string("你好"),
+                NsRange {
+                    location: 0,
+                    length: 2,
+                },
+                sel_r,
+            );
+            assert!(objc_send_bool0(ime_view, objc_sel("hasMarkedText\0")));
+            let mr_fn: unsafe extern "C" fn(*mut c_void, *mut c_void) -> NsRange =
+                transmute(objc_msgSend as *const ());
+            assert_eq!(mr_fn(ime_view, objc_sel("markedRange\0")).length, 2);
+            ins(
+                ime_view,
+                objc_sel("insertText:replacementRange:\0"),
+                macos_ns_string("世界"),
+                sel_r,
+            );
+            mark(
+                ime_view,
+                objc_sel("setMarkedText:selectedRange:replacementRange:\0"),
+                macos_ns_string(""),
+                sel_r,
+                sel_r,
+            );
+            let _: *mut c_void = objc_send_ptr0(ime_view, objc_sel("unmarkText\0"));
+            do_cmd(
+                ime_view,
+                objc_sel("doCommandBySelector:\0"),
+                objc_sel("insertNewline:\0"),
+            );
+            set_sz(
+                ime_view,
+                objc_sel("setFrameSize:\0"),
+                CgSize {
+                    width: 640.0,
+                    height: 480.0,
+                },
+            );
+            mark(
+                ime_view,
+                objc_sel("setMarkedText:selectedRange:replacementRange:\0"),
+                macos_ns_string("拼"),
+                NsRange {
+                    location: 0,
+                    length: 1,
+                },
+                sel_r,
+            );
+        }
+        macos_set_ime_state(
+            mock_win as usize,
+            mock_view as usize,
+            false,
+            Rect::default(),
+        );
+        let ns_win_cls: *mut c_void = objc_class("NSWindow\0");
+        let probed_pt: CgPoint = CgPoint { x: 100.0, y: 100.0 };
+        let top_at_100: isize = objc_send_window_number_at_point(
+            ns_win_cls,
+            objc_sel("windowNumberAtPoint:belowWindowWithWindowNumber:\0"),
+            probed_pt,
+            0,
+        );
+        MOCK_WIN_NUM.store(0, Ordering::Release);
+        assert!(!macos_window_is_unoccluded_at_window_point(
+            mock_win, probed_pt
+        ));
+        assert!(!macos_live_cursor_inside_unoccluded_window(
+            mock_win, mock_view, 800.0, 600.0
+        ));
+        let unoccluded_num: isize = if top_at_100 > 0 { top_at_100 } else { 1 };
+        MOCK_WIN_NUM.store(unoccluded_num as usize, Ordering::Release);
+        let _: bool = macos_window_is_unoccluded_at_window_point(mock_win, probed_pt);
+        let _: bool = macos_live_cursor_inside_unoccluded_window(mock_win, mock_view, 800.0, 600.0);
+        let mut mac_plat: MacOsPlatform = MacOsPlatform::default();
+        let wid: WindowId = WindowId::new(77);
+        let mut w_cfg: WindowConfig = WindowConfig::default();
+        w_cfg.set_visible(false);
+        let w_state: WindowState = WindowState::from_config(wid, &w_cfg, 2.0);
+        let mut metal_driver: Option<Arc<Mutex<NativeGpuDriver>>> = None;
+        let mut drv: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
+        if drv.get_device_handle() != 0 && drv.get_pipeline_handle() != 0 {
+            drv.attach_metal_layer(metal_layer as usize);
+            metal_driver = Some(Arc::new(Mutex::new(drv)));
+        }
+        let _: Option<MacOsWindowRecord> = mac_plat.get_mut_windows().insert(
+            wid,
+            MacOsWindowRecord {
+                config: w_cfg,
+                state: w_state,
+                ns_window: mock_win as usize,
+                ns_view: mock_view as usize,
+                metal_layer: metal_layer as usize,
+                ns_delegate: 0,
+                revealed: false,
+                pointer_inside: true,
+                last_screen_ptr: 0,
+                saved_windowed_frame: None,
+                saved_style_mask: 0,
+                presentation_path: MacOsPresentationPath::GpuDirect,
+                cpu_mirror_active: false,
+                last_telemetry: MacOsPresentTelemetry::default(),
+                metal_driver,
+                cached_glyph_atlas: (0, 0, 0),
+                cached_image_atlas: (0, 0, 0),
+            },
+        );
+        let mut out_ev: Vec<WindowEvent> = Vec::new();
+        MOCK_EV_TYPE.store(15, Ordering::Release);
+        assert!(!macos_translate_single_event(
+            mock_ev,
+            mac_plat.get_mut_windows(),
+            &mut out_ev
+        ));
+        MOCK_EV_WIN_PTR.store(0x1234, Ordering::Release);
+        MOCK_EV_TYPE.store(5, Ordering::Release);
+        let _: bool =
+            macos_translate_single_event(mock_ev, mac_plat.get_mut_windows(), &mut out_ev);
+        assert!(out_ev.contains(&WindowEvent::PointerLeave(wid)));
+        out_ev.clear();
+        MOCK_EV_WIN_PTR.store(mock_win as usize, Ordering::Release);
+        MOCK_EV_LOC_X_BITS.store(120.0f64.to_bits(), Ordering::Release);
+        MOCK_EV_LOC_Y_BITS.store(120.0f64.to_bits(), Ordering::Release);
+        MOCK_EV_MODS.store(0, Ordering::Release);
+        unsafe {
+            let mark: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+                NsRange,
+                NsRange,
+            ) = transmute(objc_msgSend as *const ());
+            mark(
+                ime_view,
+                objc_sel("setMarkedText:selectedRange:replacementRange:\0"),
+                macos_ns_string("中"),
+                NsRange {
+                    location: 0,
+                    length: 1,
+                },
+                sel_r,
+            );
+        }
+        for ev_t in [1usize, 2, 3, 4, 5, 5, 6, 6, 9, 22, 22, 99] {
+            MOCK_EV_TYPE.store(ev_t, Ordering::Release);
+            MOCK_EV_SCROLL_X_BITS.store(0.0f64.to_bits(), Ordering::Release);
+            MOCK_EV_SCROLL_Y_BITS.store((-2.0f64).to_bits(), Ordering::Release);
+            MOCK_EV_PRECISE.store(
+                ev_t == 22 && out_ev.len().is_multiple_of(2),
+                Ordering::Release,
+            );
+            let _: bool =
+                macos_translate_single_event(mock_ev, mac_plat.get_mut_windows(), &mut out_ev);
+        }
+        MOCK_EV_TYPE.store(22, Ordering::Release);
+        MOCK_EV_PRECISE.store(false, Ordering::Release);
+        MOCK_EV_MODS.store(1 << 17, Ordering::Release);
+        let _: bool =
+            macos_translate_single_event(mock_ev, mac_plat.get_mut_windows(), &mut out_ev);
+        MOCK_EV_MODS.store(0, Ordering::Release);
+        MOCK_EV_LOC_X_BITS.store(9999.0f64.to_bits(), Ordering::Release);
+        MOCK_EV_TYPE.store(5, Ordering::Release);
+        if let Some(rec) = mac_plat.get_mut_windows().get_mut(&wid) {
+            rec.set_pointer_inside(true);
+        }
+        let _: bool =
+            macos_translate_single_event(mock_ev, mac_plat.get_mut_windows(), &mut out_ev);
+        let a_ns: *mut c_void = macos_ns_string("a");
+        let c_ns: *mut c_void = macos_ns_string("c");
+        let q_ns: *mut c_void = macos_ns_string("q");
+        let sp_ns: *mut c_void = macos_ns_string(" ");
+        MOCK_EV_TYPE.store(10, Ordering::Release);
+        MOCK_EV_KEY_CODE.store(49, Ordering::Release);
+        MOCK_EV_CHARS_PTR.store(sp_ns as usize, Ordering::Release);
+        MOCK_EV_UNMOD_PTR.store(sp_ns as usize, Ordering::Release);
+        MOCK_EV_MODS.store(1 << 18, Ordering::Release);
+        assert!(macos_translate_single_event(
+            mock_ev,
+            mac_plat.get_mut_windows(),
+            &mut out_ev
+        ));
+        MOCK_EV_MODS.store(0, Ordering::Release);
+        macos_set_ime_state(mock_win as usize, mock_view as usize, true, Rect::default());
+        MOCK_EV_KEY_CODE.store(0, Ordering::Release);
+        MOCK_EV_CHARS_PTR.store(a_ns as usize, Ordering::Release);
+        MOCK_EV_UNMOD_PTR.store(a_ns as usize, Ordering::Release);
+        MOCK_VIEW_CONSUME_IME.store(false, Ordering::Release);
+        assert!(!macos_translate_single_event(
+            mock_ev,
+            mac_plat.get_mut_windows(),
+            &mut out_ev
+        ));
+        MOCK_VIEW_CONSUME_IME.store(true, Ordering::Release);
+        assert!(!macos_translate_single_event(
+            mock_ev,
+            mac_plat.get_mut_windows(),
+            &mut out_ev
+        ));
+        macos_set_ime_state(0, 0, false, Rect::default());
+        assert!(!macos_translate_single_event(
+            mock_ev,
+            mac_plat.get_mut_windows(),
+            &mut out_ev
+        ));
+        MOCK_EV_KEY_CODE.store(49, Ordering::Release);
+        MOCK_EV_CHARS_PTR.store(macos_ns_string("\x01") as usize, Ordering::Release);
+        assert!(!macos_translate_single_event(
+            mock_ev,
+            mac_plat.get_mut_windows(),
+            &mut out_ev
+        ));
+        MOCK_EV_KEY_CODE.store(8, Ordering::Release);
+        MOCK_EV_CHARS_PTR.store(c_ns as usize, Ordering::Release);
+        MOCK_EV_UNMOD_PTR.store(c_ns as usize, Ordering::Release);
+        MOCK_EV_MODS.store(1 << 20, Ordering::Release);
+        assert!(!macos_translate_single_event(
+            mock_ev,
+            mac_plat.get_mut_windows(),
+            &mut out_ev
+        ));
+        MOCK_EV_KEY_CODE.store(12, Ordering::Release);
+        MOCK_EV_CHARS_PTR.store(q_ns as usize, Ordering::Release);
+        MOCK_EV_UNMOD_PTR.store(q_ns as usize, Ordering::Release);
+        assert!(macos_translate_single_event(
+            mock_ev,
+            mac_plat.get_mut_windows(),
+            &mut out_ev
+        ));
+        MOCK_EV_TYPE.store(11, Ordering::Release);
+        MOCK_EV_MODS.store(0, Ordering::Release);
+        assert!(!macos_translate_single_event(
+            mock_ev,
+            mac_plat.get_mut_windows(),
+            &mut out_ev
+        ));
+        MOCK_EV_MODS.store(1 << 20, Ordering::Release);
+        assert!(macos_translate_single_event(
+            mock_ev,
+            mac_plat.get_mut_windows(),
+            &mut out_ev
+        ));
+        MOCK_EV_TYPE.store(12, Ordering::Release);
+        macos_dispatch_single_event(mock_app, mock_ev, mac_plat.get_mut_windows(), &mut out_ev);
+        assert!(MOCK_APP_SENT.load(Ordering::Relaxed) >= 1);
+        assert!(
+            mac_plat
+                .apply_command(WindowCommand::SetIme(
+                    WindowId::new(999),
+                    true,
+                    Rect::default()
+                ))
+                .is_err()
+        );
+        assert!(
+            mac_plat
+                .apply_command(WindowCommand::SetIme(
+                    wid,
+                    true,
+                    Rect::new(4.0, 8.0, 60.0, 18.0)
+                ))
+                .is_ok()
+        );
+        MOCK_VIEW_W_BITS.store(900.0f64.to_bits(), Ordering::Release);
+        MOCK_VIEW_H_BITS.store(700.0f64.to_bits(), Ordering::Release);
+        assert!(
+            mac_plat
+                .apply_command(WindowCommand::SetFullscreen(
+                    wid,
+                    FullscreenMode::Borderless
+                ))
+                .is_ok()
+        );
+        assert!(
+            mac_plat
+                .apply_command(WindowCommand::SetFullscreen(wid, FullscreenMode::Windowed))
+                .is_ok()
+        );
+        if let Some(rec) = mac_plat.get_mut_windows().get_mut(&wid) {
+            rec.set_pointer_inside(true);
+            rec.get_mut_state().set_focused(false);
+        }
+        MOCK_WIN_MINI.store(true, Ordering::Release);
+        let ev_mini: Vec<WindowEvent> = mac_plat.finish_native_events(Vec::new());
+        assert!(ev_mini.contains(&WindowEvent::PointerLeave(wid)));
+        MOCK_WIN_MINI.store(false, Ordering::Release);
+        MOCK_WIN_VISIBLE.store(true, Ordering::Release);
+        MOCK_WIN_KEY.store(true, Ordering::Release);
+        MOCK_VIEW_W_BITS.store(960.0f64.to_bits(), Ordering::Release);
+        MOCK_VIEW_H_BITS.store(720.0f64.to_bits(), Ordering::Release);
+        let ev_norm: Vec<WindowEvent> =
+            mac_plat.finish_native_events(vec![WindowEvent::RedrawRequested(wid)]);
+        assert!(ev_norm.iter().any(
+            |ev: &WindowEvent| matches!(ev, WindowEvent::Resized(id, 960, 720, _) if *id == wid)
+        ));
+        if let Some(rec) = mac_plat.get_mut_windows().get_mut(&wid) {
+            rec.set_pointer_inside(true);
+            rec.set_revealed(true);
+            rec.get_mut_config().set_visible(true);
+        }
+        MOCK_WIN_KEY.store(false, Ordering::Release);
+        MOCK_WIN_VISIBLE.store(false, Ordering::Release);
+        let ev_close: Vec<WindowEvent> = mac_plat.finish_native_events(Vec::new());
+        assert!(ev_close.contains(&WindowEvent::CloseRequested(wid)));
+        if let Some(rec) = mac_plat.get_mut_windows().get_mut(&wid) {
+            rec.get_mut_config().set_visible(false);
+        }
+        let mut sub: GpuFrameSubmission = GpuFrameSubmission::default();
+        sub.set_width(64);
+        sub.set_height(64);
+        let _: Result<GpuPresentReceipt, PlatformError> = mac_plat.present_gpu_frame(wid, &sub);
+        let _: Option<String> = mac_plat.read_clipboard();
+        macos_set_ime_state(0, 0, false, Rect::default());
+        let _: *mut c_void = objc_send_ptr0(ime_view, objc_sel("release\0"));
+        let _: *mut c_void = objc_send_ptr0(mock_win, objc_sel("release\0"));
+        let _: *mut c_void = objc_send_ptr0(mock_view, objc_sel("release\0"));
+        let _: *mut c_void = objc_send_ptr0(mock_ctx, objc_sel("release\0"));
+        let _: *mut c_void = objc_send_ptr0(mock_app, objc_sel("release\0"));
+        let _: *mut c_void = objc_send_ptr0(mock_ev, objc_sel("release\0"));
+    });
+}

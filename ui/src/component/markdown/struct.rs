@@ -161,6 +161,16 @@ pub struct EuvCodeBlock {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) size_mode: EuvCodeBlockSizeMode,
+    /// When `true`, expands the code block root and scrollable viewport to fill `100%` of its parent height even for short files.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) fill_height: bool,
+    /// When `true`, mounts the code block collapsed to its single-line header bar until expanded by the user (`false` by default).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) collapsed_by_default: bool,
     /// Optional text selection and copy mode for code lines (`None` defaults to `TextSelectMode::SelectAndCopy`).
     #[new(skip)]
     #[get(skip)]
@@ -267,6 +277,11 @@ pub struct EuvMarkdownQuote {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) code_block_size_mode: EuvCodeBlockSizeMode,
+    /// When `true`, mounts nested `EuvCodeBlock` blocks inside the callout collapsed by default (`false` by default).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) code_blocks_collapsed_by_default: bool,
     /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
     #[get(skip)]
@@ -317,6 +332,11 @@ pub struct EuvMarkdownList {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) code_block_size_mode: EuvCodeBlockSizeMode,
+    /// When `true`, mounts nested `EuvCodeBlock` blocks inside list items collapsed by default (`false` by default).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) code_blocks_collapsed_by_default: bool,
     /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
     #[get(skip)]
@@ -476,6 +496,11 @@ pub struct EuvMarkdownDetails {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) code_block_size_mode: EuvCodeBlockSizeMode,
+    /// When `true`, mounts fenced `EuvCodeBlock` blocks inside expanded details collapsed by default (`false` by default).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) code_blocks_collapsed_by_default: bool,
     /// Optional link-click handler inside expanded details.
     #[new(skip)]
     #[debug(skip)]
@@ -523,6 +548,11 @@ pub struct EuvMarkdown {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) code_block_size_mode: EuvCodeBlockSizeMode,
+    /// When `true`, mounts fenced `EuvCodeBlock` blocks collapsed by default (`false` by default).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) code_blocks_collapsed_by_default: bool,
     /// Optional link-click handler receiving the destination URL.
     #[new(skip)]
     #[debug(skip)]

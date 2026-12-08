@@ -86,6 +86,8 @@ pub struct WorkerLayoutScratch {
     pub(crate) translate_arena_scratch: Vec<u32>,
     /// Iterative BFS traversal stack used to collect descendants without recursion.
     pub(crate) translate_bfs_scratch: Vec<u32>,
+    /// Reusable pool of per-line flex item buffers for recursive `solve_flex_line_serial` frames.
+    pub(crate) line_items_pool: Vec<Vec<ParallelFlexItem>>,
     /// Thread-local lock-free 2-way set-associative interval text measurement cache.
     pub(crate) text_size_cache: TextSizeCache,
     /// Count of nodes computed on this worker lane during the active pass.
@@ -122,8 +124,10 @@ pub(crate) struct ParallelNodeResult {
     pub(crate) post_stretched: bool,
     /// Whether this node resolved under `Display::None`.
     pub(crate) hidden: bool,
-    /// Whether this slot was written during the active parallel layout pass.
-    pub(crate) written: bool,
+    /// `ParallelOutputArena::pass_epoch` stamp identifying slots written during the active layout pass.
+    pub(crate) written_epoch: u32,
+    /// Precomputed 64-bit parent-facing `LayoutStyle` fingerprint populated in parallel on worker lanes.
+    pub(crate) parent_facing_sig: u64,
     /// Whether any direct child has non-zero `z_index`.
     pub(crate) has_nonzero_z: bool,
 }
@@ -139,6 +143,10 @@ pub(crate) struct ParallelOutputArena {
     pub(crate) subtree_bounds: Vec<Rect>,
     /// Computed per-node final metadata and `SplitLayoutCache` sync flags.
     pub(crate) results: Vec<ParallelNodeResult>,
+    /// Active arena slot count for the current pass (`<= boxes.len()`).
+    pub(crate) active_len: usize,
+    /// Monotonic per-pass epoch eliminating per-pass zeroing of `constraints`, `subtree_bounds`, and `results`.
+    pub(crate) pass_epoch: u32,
 }
 
 /// Raw disjoint-index writer handle shared across worker threads executing strictly disjoint sibling subtrees.
@@ -154,6 +162,20 @@ pub(crate) struct DisjointOutputView {
     pub(crate) results_ptr: *mut ParallelNodeResult,
     /// Arena slot length shared by all four output slices.
     pub(crate) arena_len: usize,
+    /// Active pass epoch stamped onto every written `ParallelNodeResult`.
+    pub(crate) pass_epoch: u32,
+}
+
+/// Per-task subtree translation specification dispatched across `EngineWorkerPool` after parallel child sizing.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ParallelShiftTask {
+    /// Target child BFS root whose disjoint subtree will be translated.
+    pub(crate) bfs_index: u32,
+    /// Horizontal translation delta in logical pixels.
+    pub(crate) delta_x: f32,
+    /// Vertical translation delta in logical pixels.
+    pub(crate) delta_y: f32,
 }
 
 /// Per-task placement record written back by parallel Grid or single-pass Flex workers.
@@ -205,6 +227,24 @@ pub(crate) struct ParallelForkContext<'a> {
     pub(crate) child_tasks: &'a mut Vec<ParallelChildTask>,
     /// Reusable per-task outcome buffer for the active parallel wave.
     pub(crate) child_outcomes: &'a mut Vec<ParallelChildOutcome>,
+    /// Reusable stack of normal-flow child BFS indices for caller-thread dispatch frames.
+    pub(crate) dispatch_flow_scratch: &'a mut Vec<u32>,
+    /// Reusable stack of absolute/fixed child BFS indices for caller-thread dispatch frames.
+    pub(crate) dispatch_abs_scratch: &'a mut Vec<u32>,
+    /// Reusable stack of post-stretch candidate records for single-pass flex dispatch frames.
+    pub(crate) stretched_records_scratch: &'a mut Vec<(usize, Size, Edges)>,
+    /// Reusable batch of disjoint child subtree translation tasks executed across `EngineWorkerPool`.
+    pub(crate) shift_tasks_scratch: &'a mut Vec<ParallelShiftTask>,
+    /// Reusable ordered flow-child buffer for two-pass parallel flex dispatch.
+    pub(crate) two_pass_ordered_scratch: &'a mut Vec<u32>,
+    /// Reusable flex item record buffer for two-pass parallel flex dispatch.
+    pub(crate) two_pass_records_scratch: &'a mut Vec<ParallelFlexItem>,
+    /// Reusable prepared flex item metadata buffer for two-pass parallel flex dispatch.
+    pub(crate) two_pass_meta_scratch: &'a mut Vec<PreparedFlexItemMeta>,
+    /// Reusable flex line range buffer for two-pass parallel flex dispatch.
+    pub(crate) two_pass_lines_scratch: &'a mut Vec<(usize, usize)>,
+    /// Reusable Pass-3 placement metadata buffer for parallel flex lines.
+    pub(crate) placement_meta_scratch: &'a mut Vec<FlexPlacementMeta>,
     /// Cumulative dispatched parallel task counter for this pass.
     pub(crate) dispatched_tasks: &'a mut usize,
 }
@@ -294,6 +334,33 @@ pub struct ParallelLayoutSolver {
     /// Reusable scratch slice of per-task outcomes written to disjoint indices by workers.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) child_outcomes: Vec<ParallelChildOutcome>,
+    /// Reusable stack of normal-flow child BFS indices for caller-thread dispatch frames.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) dispatch_flow_scratch: Vec<u32>,
+    /// Reusable stack of absolute/fixed child BFS indices for caller-thread dispatch frames.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) dispatch_abs_scratch: Vec<u32>,
+    /// Reusable stack of post-stretch candidate records for single-pass flex dispatch frames.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) stretched_records_scratch: Vec<(usize, Size, Edges)>,
+    /// Reusable batch of disjoint child subtree translation tasks executed across `EngineWorkerPool`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) shift_tasks_scratch: Vec<ParallelShiftTask>,
+    /// Reusable ordered flow-child buffer for two-pass parallel flex dispatch.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) two_pass_ordered_scratch: Vec<u32>,
+    /// Reusable flex item record buffer for two-pass parallel flex dispatch.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) two_pass_records_scratch: Vec<ParallelFlexItem>,
+    /// Reusable prepared flex item metadata buffer for two-pass parallel flex dispatch.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) two_pass_meta_scratch: Vec<PreparedFlexItemMeta>,
+    /// Reusable flex line range buffer for two-pass parallel flex dispatch.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) two_pass_lines_scratch: Vec<(usize, usize)>,
+    /// Reusable Pass-3 placement metadata buffer for parallel flex lines.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) placement_meta_scratch: Vec<FlexPlacementMeta>,
     /// Diagnostics captured from the most recent `compute_tree` invocation.
     pub(crate) last_stats: ParallelLayoutStats,
 }

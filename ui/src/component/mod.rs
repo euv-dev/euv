@@ -25,13 +25,14 @@ mod shadcn_extra;
 mod streaming_md;
 mod surface;
 mod viewport3d;
+mod vscode_explorer;
 
 pub use {
     ai_dev::*, button::*, card::*, chart::*, data_display::*, data_kit::*, display::*, doc_kit::*,
     form::*, form_extra::*, forms_kit::*, fullscreen_btn::*, layout::*, layout_kit::*, markdown::*,
     media::*, mermaid::*, nav_extra::*, navigation::*, overlay::*, overlay_extra::*,
     scene_studio::*, shadcn_complete::*, shadcn_extra::*, streaming_md::*, surface::*,
-    viewport3d::*,
+    viewport3d::*, vscode_explorer::*,
 };
 
 pub(crate) use shadcn_complete::contains_ascii_ignore_case;

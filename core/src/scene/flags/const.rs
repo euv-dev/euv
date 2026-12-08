@@ -63,6 +63,21 @@ pub const NODE_FLAG_HAS_SCOPE: u16 = 1 << 6;
 /// Per-node structural flag indicating the node is currently enqueued in `SceneTree::dirty_paint_nodes`.
 pub(crate) const NODE_FLAG_IN_DIRTY_PAINT_QUEUE: u16 = 1 << 7;
 
+/// Per-node structural flag indicating the node is currently enqueued in `SceneTree::dirty_layout_nodes`.
+pub(crate) const NODE_FLAG_IN_DIRTY_LAYOUT_QUEUE: u16 = 1 << 8;
+
+/// Maximum per-pass dirty layout nodes tracked before falling back to full top-down layout traversal.
+pub(crate) const DIRTY_LAYOUT_QUEUE_MAX: usize = 64;
+
+/// Minimum direct child count required before a monotonic container builds an O(log N) `SpatialChildIndex`.
+pub(crate) const SPATIAL_INDEX_MIN_CHILDREN: usize = 32;
+
+/// Spatial child index axis tag for monotonically non-decreasing Y coordinates.
+pub(crate) const SPATIAL_AXIS_Y: u8 = 0;
+
+/// Spatial child index axis tag for monotonically non-decreasing X coordinates.
+pub(crate) const SPATIAL_AXIS_X: u8 = 1;
+
 pub(crate) const DIRTY_LAYOUT_PASS_MASK: u16 =
     DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_TEXT + DIRTY_CHILDREN;
 

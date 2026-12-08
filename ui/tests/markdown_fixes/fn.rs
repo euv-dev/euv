@@ -1544,7 +1544,7 @@ fn button_and_toggle_hover_press_click_keep_constant_width_border_and_scale() {
     let _: FrameStats = app.step_frame().unwrap();
     let btn_id: NodeId = btn_ref.get();
     let tog_id: NodeId = tog_ref.get();
-    let snapshot = |app_ref: &App, nid: NodeId| -> (f32, f32, bool, Transform2D) {
+    let snapshot = move |app_ref: &App, nid: NodeId| -> (f32, f32, bool, Transform2D) {
         app_ref.get_scene().with_read(
             |tree: &SceneTree| {
                 let scene_node: &SceneNode = tree.get_node(nid).unwrap();
@@ -2793,4 +2793,498 @@ fn markdown_image_lightbox_mouse_sweep_has_zero_scrim_color_shift() {
         "expected 0.00 pixel color drift on lightbox scrim/chrome/image-margin across pointer sweep, got max_drift={max_drift}:\n{}",
         drift_log.join("\n")
     );
+}
+
+#[test]
+fn code_block_collapsed_by_default_toggles_cleanly_and_preserves_copy_and_fullscreen() {
+    reset_reactive_runtime();
+    reset_fullscreen_state();
+    EuvOverlayStack::dismiss_all();
+    let sample_code: &str = "fn greet(name: &str) -> String {\n    let msg: String = format!(\"hello {name}\");\n    println!(\"{msg}\");\n    msg\n}";
+    for (mode, vp_w) in [(ThemeMode::Light, 360u32), (ThemeMode::Dark, 800u32)] {
+        reset_reactive_runtime();
+        reset_fullscreen_state();
+        EuvOverlayStack::dismiss_all();
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
+        let mut win: WindowConfig = WindowConfig::default();
+        win.set_size(vp_w, 640).set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        cfg.set_window(win);
+        let mut app: App = App::headless(cfg).expect("headless app");
+        let cb_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let cb_set: Rc<Cell<NodeId>> = Rc::clone(&cb_slot);
+        let copied_payload: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+        let copied_capture: Rc<RefCell<String>> = Rc::clone(&copied_payload);
+        let code_owned: String = sample_code.to_string();
+        let _: NodeId = app.mount(move || {
+            let block_id: NodeId = EuvCodeBlock::new(code_owned, tokens)
+                .language("rust")
+                .filename("src/greet.rs")
+                .line_numbers(true)
+                .collapsed_by_default(true)
+                .on_copy(move |txt: &str| {
+                    *copied_capture.borrow_mut() = txt.to_string();
+                })
+                .mount();
+            cb_set.set(block_id);
+            let wrap_st: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Padding(Edges::all(12.0))
+            };
+            view! {
+                column {
+                    style: wrap_st
+                    { block_id }
+                }
+            }
+        });
+        let _: FrameStats = app.step_frame().expect("collapsed initial frame");
+        let cb_id: NodeId = cb_slot.get();
+        let (collapsed_h, cb_right, scroll_disp, texts): (f32, f32, Display, Vec<String>) =
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let bounds: Rect = tree.node_screen_bounds(cb_id).expect("cb bounds");
+                    let kids: Vec<NodeId> = tree.children_vec(cb_id);
+                    let sc_disp: Display = tree
+                        .get_node(kids[2])
+                        .expect("scroll body")
+                        .style_ref()
+                        .get_layout()
+                        .get_display();
+                    let div_disp: Display = tree
+                        .get_node(kids[1])
+                        .expect("divider")
+                        .style_ref()
+                        .get_layout()
+                        .get_display();
+                    assert_eq!(div_disp, Display::None);
+                    let mut txts: Vec<String> = Vec::new();
+                    collect_scene_texts(tree, kids[0], &mut txts);
+                    (bounds.get_height(), bounds.right(), sc_disp, txts)
+                },
+                (0.0, 0.0, Display::Flex, Vec::new()),
+            );
+        assert_eq!(scroll_disp, Display::None);
+        assert!(
+            collapsed_h > 24.0 && collapsed_h < 64.0,
+            "collapsed code block must be a single-line header with zero blank void, got {collapsed_h}"
+        );
+        assert!(texts.iter().any(|t: &String| t == "src/greet.rs"));
+        assert!(texts.iter().any(|t: &String| t == "5 lines"));
+        assert!(texts.iter().any(|t: &String| t == CODE_BUTTON_EXPAND));
+        for btn_lbl in [CODE_BUTTON_EXPAND, CODE_BUTTON_COPY, CODE_BUTTON_FULLSCREEN] {
+            let btn_pt: Point =
+                find_a11y_center_in_app(&app, A11yRole::Button, btn_lbl).expect("header btn");
+            assert!(
+                btn_pt.get_x() > 0.0 && btn_pt.get_x() < cb_right,
+                "header button {btn_lbl} clipped outside code block width at vp_w={vp_w}: x={}, cb_right={cb_right}",
+                btn_pt.get_x()
+            );
+        }
+        let copy_pt: Point =
+            find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_COPY).expect("copy btn");
+        click_in_app(&mut app, copy_pt);
+        assert_eq!(copied_payload.borrow().as_str(), sample_code);
+        let fs_pt: Point = find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_FULLSCREEN)
+            .expect("fs btn");
+        click_in_app(&mut app, fs_pt);
+        for _ in 0..8 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("fs anim");
+        }
+        assert!(is_fullscreen_active());
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+        ));
+        for _ in 0..24 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("fs close");
+        }
+        assert!(!is_fullscreen_active());
+        let expand_pt: Point = find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_EXPAND)
+            .expect("expand btn");
+        click_in_app(&mut app, expand_pt);
+        let (expanded_h, expanded_disp): (f32, Display) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let bounds: Rect = tree.node_screen_bounds(cb_id).expect("expanded bounds");
+                let kids: Vec<NodeId> = tree.children_vec(cb_id);
+                let sc_disp: Display = tree
+                    .get_node(kids[2])
+                    .expect("scroll body")
+                    .style_ref()
+                    .get_layout()
+                    .get_display();
+                let div_disp: Display = tree
+                    .get_node(kids[1])
+                    .expect("divider")
+                    .style_ref()
+                    .get_layout()
+                    .get_display();
+                assert_eq!(div_disp, Display::Flex);
+                (bounds.get_height(), sc_disp)
+            },
+            (0.0, Display::None),
+        );
+        assert_eq!(expanded_disp, Display::Flex);
+        assert!(
+            expanded_h > collapsed_h + 40.0,
+            "expanded height ({expanded_h}) must exceed collapsed height ({collapsed_h})"
+        );
+        let collapse_pt: Point =
+            find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_COLLAPSE)
+                .expect("collapse btn");
+        click_in_app(&mut app, collapse_pt);
+        let (recollapsed_h, recollapsed_disp): (f32, Display) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let bounds: Rect = tree.node_screen_bounds(cb_id).expect("recollapsed bounds");
+                let kids: Vec<NodeId> = tree.children_vec(cb_id);
+                let sc_disp: Display = tree
+                    .get_node(kids[2])
+                    .expect("scroll body")
+                    .style_ref()
+                    .get_layout()
+                    .get_display();
+                (bounds.get_height(), sc_disp)
+            },
+            (0.0, Display::Flex),
+        );
+        assert_eq!(recollapsed_disp, Display::None);
+        assert!((recollapsed_h - collapsed_h).abs() < 1.0);
+    }
+    reset_fullscreen_state();
+    EuvOverlayStack::dismiss_all();
+}
+
+#[test]
+fn markdown_and_chat_message_forward_code_blocks_collapsed_by_default() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let md_src: String = "Intro paragraph.\n\n```rust\nfn alpha() -> i32 {\n    1 + 2\n}\n```\n\n> Nested quote:\n>\n> ```json\n> {\"ok\": true}\n> ```".to_string();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(800, 720).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let md_for_static: String = md_src.clone();
+    let _: NodeId = app.mount(move || {
+        EuvMarkdown::new(md_for_static, tokens)
+            .code_blocks_collapsed_by_default(true)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("md collapsed frame");
+    let md_expand_count: usize = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .filter(|node: &&SceneNode| {
+                    node.get_alive()
+                        && node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                            a.get_role() == A11yRole::Button && a.get_label() == CODE_BUTTON_EXPAND
+                        })
+                })
+                .count()
+        },
+        0,
+    );
+    assert_eq!(md_expand_count, 2);
+    reset_reactive_runtime();
+    let mut chat_win: WindowConfig = WindowConfig::default();
+    chat_win
+        .set_size(800, 720)
+        .set_render(RenderConfig::software());
+    let mut chat_cfg: AppConfig = AppConfig::default();
+    chat_cfg.set_window(chat_win);
+    let mut chat_app: App = App::headless(chat_cfg).expect("chat headless app");
+    let chat_content: Signal<String> = Signal::new(
+        "Here is a snippet:\n\n```rust\nfn main() {\n    let x: i32 = 42;\n    println!(\"{x}\");\n}\n```"
+            .to_string(),
+    );
+    let chat_streaming: Signal<bool> = Signal::new(false);
+    let _: NodeId = chat_app.mount(move || {
+        EuvChatMessage::new(ChatRole::Assistant, chat_content, chat_streaming, tokens)
+            .code_blocks_collapsed_by_default(true)
+            .mount()
+    });
+    let _: FrameStats = chat_app.step_frame().expect("chat collapsed frame");
+    let scroll_hidden_before: bool = chat_app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|node: &SceneNode| {
+                node.get_alive()
+                    && matches!(node.get_kind(), NodeKind::ScrollView)
+                    && node.style_ref().get_layout().get_display() == Display::None
+            })
+        },
+        false,
+    );
+    assert!(scroll_hidden_before);
+    let expand_pt: Point = find_a11y_center_in_app(&chat_app, A11yRole::Button, CODE_BUTTON_EXPAND)
+        .expect("chat code expand btn");
+    click_in_app(&mut chat_app, expand_pt);
+    let collapse_btn_visible: bool =
+        find_a11y_center_in_app(&chat_app, A11yRole::Button, CODE_BUTTON_COLLAPSE).is_some();
+    assert!(collapse_btn_visible);
+    let scroll_hidden_after: bool = chat_app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|node: &SceneNode| {
+                node.get_alive()
+                    && matches!(node.get_kind(), NodeKind::ScrollView)
+                    && node.style_ref().get_layout().get_display() == Display::None
+            })
+        },
+        true,
+    );
+    assert!(!scroll_hidden_after);
+}
+
+#[test]
+fn markdown_image_loading_state_renders_zero_buttons_or_button_chrome() {
+    reset_reactive_runtime();
+    clear_network_image_cache();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(900, 700).clone());
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let md_src: String = "![](/unloaded/photo-1.jpg)\n![Scenic View](/unloaded/photo-2.jpg)\n\nInline ![](/unloaded/inline-1.jpg) and ![Inline Alt](/unloaded/inline-2.jpg) text.".to_string();
+    let root_id: NodeId =
+        app.mount(move || EuvMarkdown::new(md_src, tokens).asset_base("./").mount());
+    let _: FrameStats = app.step_frame().expect("loading frame");
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut stack: Vec<NodeId> = vec![root_id];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid)
+                    && node.get_alive()
+                {
+                    if node.style_ref().get_layout().get_display() == Display::None {
+                        continue;
+                    }
+                    if let Some(a11y) = node.a11y_props_ref() {
+                        assert_ne!(
+                            a11y.get_role(),
+                            A11yRole::Button,
+                            "image loading state must render zero A11yRole::Button nodes, found '{}'",
+                            a11y.get_label()
+                        );
+                    }
+                    assert!(
+                        node.get_handlers()
+                            .handler_for(&UiEventKind::Click(Point::default()))
+                            .is_none(),
+                        "image loading state must not attach clickable button handlers"
+                    );
+                    assert!(
+                        !node.get_interaction().get_focusable(),
+                        "image loading state must not expose focusable button nodes"
+                    );
+                    assert_ne!(
+                        node.style_ref().get_paint().get_cursor(),
+                        CursorIcon::Pointer,
+                        "image loading state must not display pointer button cursor"
+                    );
+                    assert_eq!(
+                        node.style_ref().get_paint().get_border().get_width(),
+                        0.0,
+                        "image loading state must not draw bordered button chrome"
+                    );
+                    if let NodeKind::Text(txt) = node.get_kind() {
+                        assert_ne!(
+                            txt.as_str(),
+                            "Loading image...",
+                            "image loading state must not render 'Loading image...' pill button text"
+                        );
+                    }
+                }
+                for kid in tree.children_vec(nid).into_iter() {
+                    stack.push(kid);
+                }
+            }
+        },
+        (),
+    );
+    let loaded_buf: ImageBuffer = ImageBuffer::new(800, 600, vec![160u8; 800 * 600 * 4]);
+    cache_network_image("./unloaded/photo-2.jpg", loaded_buf);
+    let mut loaded_cfg: AppConfig = AppConfig::default();
+    loaded_cfg.set_window(WindowConfig::default().set_size(900, 700).clone());
+    let mut loaded_app: App = App::headless(loaded_cfg).expect("loaded headless app");
+    let loaded_md: String = "![Scenic View](/unloaded/photo-2.jpg)".to_string();
+    let _: NodeId =
+        loaded_app.mount(move || EuvMarkdown::new(loaded_md, tokens).asset_base("./").mount());
+    let _: FrameStats = loaded_app.step_frame().expect("after load frame");
+    let img_pt: Point = find_a11y_center_in_app(&loaded_app, A11yRole::Image, "Scenic View")
+        .expect("loaded block image center");
+    click_in_app(&mut loaded_app, img_pt);
+    for _ in 0..6_usize {
+        let _: FrameStats = loaded_app.step_game_frame(1.0 / 60.0).expect("open anim");
+    }
+    assert!(
+        find_active_lightbox_portal(&loaded_app).is_some(),
+        "loaded image must still open interactive lightbox on click"
+    );
+    EuvOverlayStack::dismiss_all();
+    clear_network_image_cache();
+}
+
+#[test]
+fn markdown_image_lightbox_mouse_wheel_zoom_is_snappy_symmetric_and_clamped() {
+    reset_reactive_runtime();
+    clear_network_image_cache();
+    let photo: ImageBuffer = ImageBuffer::new(1600, 1000, vec![140u8; 1600 * 1000 * 4]);
+    cache_network_image("./img/wheel-zoom.png", photo);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(1000, 700).clone());
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let md_src: String = "![Wheel Photo](/img/wheel-zoom.png)".to_string();
+    let _: NodeId = app.mount(move || EuvMarkdown::new(md_src, tokens).asset_base("./").mount());
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let img_pt: Point =
+        find_a11y_center_in_app(&app, A11yRole::Image, "Wheel Photo").expect("wheel photo center");
+    click_in_app(&mut app, img_pt);
+    for _ in 0..8_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("open anim");
+    }
+    let portal_id: NodeId =
+        find_active_lightbox_portal(&app).expect("active lightbox portal after click");
+    let read_zoom_pct = move |app_ref: &App| -> u32 {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut txts: Vec<String> = Vec::new();
+                collect_scene_texts(tree, portal_id, &mut txts);
+                txts.iter()
+                    .find_map(|s: &String| {
+                        s.strip_suffix('%')
+                            .and_then(|n: &str| n.parse::<u32>().ok())
+                    })
+                    .unwrap_or(0)
+            },
+            0,
+        )
+    };
+    assert_eq!(read_zoom_pct(&app), 100);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(500.0, 350.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -48.0)));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("wheel zoom in");
+    let after_one_notch: u32 = read_zoom_pct(&app);
+    assert!(
+        after_one_notch >= 130,
+        "single standard mouse-wheel notch (dy=-48) must zoom snappily to >=130%, got {after_one_notch}%"
+    );
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 48.0)));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("wheel zoom out");
+    let after_reverse_notch: u32 = read_zoom_pct(&app);
+    assert!(
+        (99..=101).contains(&after_reverse_notch),
+        "equal opposite wheel notch must symmetrically return to ~100%, got {after_reverse_notch}%"
+    );
+    for _ in 0..12_usize {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -80.0)));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("wheel clamp max");
+    }
+    assert_eq!(read_zoom_pct(&app), 400);
+    for _ in 0..16_usize {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 80.0)));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("wheel clamp min");
+    }
+    assert_eq!(read_zoom_pct(&app), 50);
+    EuvOverlayStack::dismiss_all();
+    clear_network_image_cache();
+}
+
+#[test]
+fn markdown_code_block_fill_height_collapse_expand_and_inline_badge_placeholder_coverage() {
+    reset_reactive_runtime();
+    clear_network_image_cache();
+    let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let tokens: ThemeTokens = theme_state.current_tokens();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(800, 720).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("code block headless app");
+    let md_badges: String = "Status ![](/img.shields.io/badge/ci-pass.svg) and ![CI](/img.shields.io/badge/build-ok.svg)".to_string();
+    let theme_mount: UiThemeState = theme_state.clone();
+    let root_id: NodeId = app.mount(move || {
+        provide_theme(theme_mount);
+        let cb_fill: NodeId = EuvCodeBlock::new(
+            "fn alpha() -> u32 {\n    let very_long_identifier_line_for_horizontal_scrolling: u32 = 123456789;\n    very_long_identifier_line_for_horizontal_scrolling\n}".to_string(),
+            tokens,
+        )
+        .language("rust")
+        .fill_height(true)
+        .collapsed_by_default(true)
+        .mount();
+        let cb_single: NodeId = EuvCodeBlock::new("single_line_only".to_string(), tokens)
+            .language("txt")
+            .mount();
+        let md_node: NodeId = EuvMarkdown::new(md_badges, tokens)
+            .code_blocks_collapsed_by_default(true)
+            .asset_base("./")
+            .mount();
+        let host_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(500.0))
+            FlexDirection::Column
+            Gap(SPACE_SM)
+        };
+        view! {
+            column {
+                style: host_st
+                { cb_fill }
+                { cb_single }
+                { md_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("code block init");
+    let expand_pt: Point = find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_EXPAND)
+        .expect("fill_height expand btn");
+    click_in_app(&mut app, expand_pt);
+    let collapse_pt: Point = find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_COLLAPSE)
+        .expect("fill_height collapse btn");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(collapse_pt.get_x(), collapse_pt.get_y() + 60.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(80.0, 0.0)));
+    let _: FrameStats = app.step_frame().expect("code block hscroll");
+    click_in_app(&mut app, collapse_pt);
+    let expand_again: Point = find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_EXPAND)
+        .expect("re-collapsed expand btn");
+    assert!(expand_again.get_x() > 0.0);
+    let _: bool = theme_state.get_mode().set_if_changed(ThemeMode::Dark);
+    let _: FrameStats = app.step_frame().expect("code block dark theme");
+    let cb_root: NodeId = app.get_scene().with_read(
+        |tree: &SceneTree| tree.children_vec(root_id)[0],
+        NodeId::default(),
+    );
+    let header_left: Option<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let hdr: NodeId = tree.children_vec(cb_root)[0];
+            tree.children_vec(hdr).into_iter().next()
+        },
+        None,
+    );
+    if let Some(left_id) = header_left {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                if let Some(h) = tree.get_node(left_id).and_then(|n: &SceneNode| {
+                    n.get_handlers()
+                        .handler_for(&UiEventKind::Click(Point::default()))
+                }) && let Ok(mut f) = h.try_borrow_mut()
+                {
+                    f(&UiEvent::new(left_id, UiEventKind::Click(Point::default())));
+                }
+            },
+            (),
+        );
+        let _: FrameStats = app.step_frame().expect("header left click toggle");
+    }
+    assert!(find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_COLLAPSE).is_some());
+    clear_network_image_cache();
 }

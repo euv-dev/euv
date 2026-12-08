@@ -13,13 +13,22 @@ impl TextShapingKey {
     /// - `(u64, u64)` - Dual 64-bit hash pair `(hash_a, hash_b)`.
     #[must_use]
     pub fn hash_bytes_128(bytes: &[u8]) -> (u64, u64) {
-        let mut ha: u64 = SHAPING_FNV_OFFSET_A;
-        let mut hb: u64 = SHAPING_FNV_OFFSET_B;
-        for (idx, &blue_val) in bytes.iter().enumerate() {
-            ha ^= blue_val as u64;
-            ha = ha.wrapping_mul(SHAPING_FNV_PRIME);
-            hb ^= (blue_val as u64).wrapping_add((idx as u64).wrapping_mul(31));
-            hb = hb.wrapping_mul(SHAPING_FNV_PRIME);
+        let mut ha: u64 = SHAPING_FNV_OFFSET_A ^ (bytes.len() as u64);
+        let mut hb: u64 = SHAPING_FNV_OFFSET_B ^ ((bytes.len() as u64).wrapping_mul(31));
+        let (chunks, tail): (&[[u8; 8]], &[u8]) = bytes.as_chunks::<8>();
+        for (chunk_idx, blk) in chunks.iter().enumerate() {
+            let word: u64 = u64::from_le_bytes(*blk);
+            ha = (ha ^ word).wrapping_mul(SHAPING_FNV_PRIME);
+            hb = (hb
+                ^ word
+                    .rotate_left(17)
+                    .wrapping_add((chunk_idx as u64).wrapping_mul(31)))
+            .wrapping_mul(SHAPING_FNV_PRIME);
+        }
+        for (idx, &byte_val) in tail.iter().enumerate() {
+            ha = (ha ^ (byte_val as u64)).wrapping_mul(SHAPING_FNV_PRIME);
+            hb = (hb ^ (byte_val as u64).wrapping_add((idx as u64).wrapping_mul(31)))
+                .wrapping_mul(SHAPING_FNV_PRIME);
         }
         (ha, hb)
     }

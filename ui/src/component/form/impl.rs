@@ -356,11 +356,16 @@ impl EuvSwitch {
         let on_toggle = move |_: &UiEvent| {
             let _: bool = checked.set(!checked.get_untracked());
         };
+        let has_label: bool = !label_owned.trim().is_empty();
         let row_quaternary_style: Style = style! {
             AlignItems::Center
-            Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Padding(if has_label {
+                Edges::symmetric(SPACE_XS, SPACE_SM)
+                } else {
+                    Edges::all(SPACE_XS)
+            })
             Radius(theme_geometry.get_radius_sm())
-            Gap(SPACE_SM)
+            if has_label { Gap(SPACE_SM) } else { Gap(0.0) }
             CursorIcon::Pointer
         };
         let row_fifth_style: Style = style! {
@@ -381,7 +386,7 @@ impl EuvSwitch {
             theme_geometry.get_shadow_xs()
         };
         let text_tertiary_style: Style = style! {
-            FlexGrow(1.0)
+            if has_label { Display::Flex } else { Display::None }
             FlexShrink(1.0)
             MinWidth(Length::Px(0.0))
             FontSize(13.5)
@@ -587,11 +592,16 @@ impl EuvCheckbox {
                 });
             }
         };
+        let has_label: bool = !label_owned.trim().is_empty();
         let row_secondary_style: Style = style! {
             AlignItems::Center
-            Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Padding(if has_label {
+                Edges::symmetric(SPACE_XS, SPACE_SM)
+                } else {
+                    Edges::all(SPACE_XS)
+            })
             Radius(theme_geometry.get_radius_sm())
-            Gap(SPACE_SM)
+            if has_label { Gap(SPACE_SM) } else { Gap(0.0) }
             CursorIcon::Pointer
         };
         let row_tertiary_style: Style = style! {
@@ -609,7 +619,7 @@ impl EuvCheckbox {
             Height(Length::Px(12.0))
         };
         let text_secondary_style: Style = style! {
-            FlexGrow(1.0)
+            if has_label { Display::Flex } else { Display::None }
             FlexShrink(1.0)
             MinWidth(Length::Px(0.0))
             FontSize(13.5)
