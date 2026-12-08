@@ -1,11 +1,11 @@
-name: Sync workspace versions
+name: sync workspace versions
 description: Prepare workspace dependency versions from the root release version.
 runs:
   using: composite
   steps:
-    - name: Install pinned crate-cli and sync workspace
+    - name: install latest crate-cli and sync workspace
       shell: bash
       run: |
         set -euo pipefail
-        cargo install crate-cli --version '=10.3.0' --locked --force
+        cargo install --force crate-cli
         crate sync

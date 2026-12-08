@@ -57,24 +57,23 @@ crate_bin = shutil.which("crate", path=env["PATH"])
 if crate_bin is None:
     print(
         "pre-commit (.githooks/euv): 'crate' not found on PATH. "
-        "Install with: cargo install crate-cli --version 11.3.0 --locked",
+        "Install with: cargo install --force crate-cli",
         file=sys.stderr,
     )
     sys.exit(1)
 
-print("pre-commit (.githooks/euv): running crate fmt ...", flush=True)
-res = subprocess.run([crate_bin, "fmt"], cwd=str(repo), env=env)
-if res.returncode != 0:
-    sys.exit(res.returncode)
-
-print("pre-commit (.githooks/euv): running cargo run -p euv-cli -- fmt ...", flush=True)
-res = subprocess.run(
-    ["cargo", "run", "-p", "euv-cli", "--", "fmt"],
-    cwd=str(repo),
-    env=env,
-)
-if res.returncode != 0:
-    sys.exit(res.returncode)
+print("pre-commit (.githooks/euv): running crate fmt + euv-cli fmt (double-pass) ...", flush=True)
+for _ in range(2):
+    res = subprocess.run([crate_bin, "fmt"], cwd=str(repo), env=env)
+    if res.returncode != 0:
+        sys.exit(res.returncode)
+    res = subprocess.run(
+        ["cargo", "run", "-p", "euv-cli", "--", "fmt"],
+        cwd=str(repo),
+        env=env,
+    )
+    if res.returncode != 0:
+        sys.exit(res.returncode)
 
 print("pre-commit (.githooks/euv): running cargo fmt --all ...", flush=True)
 res = subprocess.run(["cargo", "fmt", "--all"], cwd=str(repo), env=env)
