@@ -799,6 +799,46 @@ fn emoji_grapheme_combining_atlas_and_measurer_coverage_matrix() {
         .rasterize(GlyphKey::from_text_style('\u{200B}', 20.0, style))
         .unwrap();
     assert_eq!(zw_sys.get_advance(), 0);
+    let mut zw_buf: Vec<u8> = vec![1, 2, 3];
+    let zw_into: (u32, u32, u32) = rasterize_native_glyph_into(
+        GlyphKey::from_text_style('\u{200B}', 20.0, style),
+        &mut zw_buf,
+    )
+    .unwrap();
+    assert_eq!(zw_into, (0, 0, 0));
+    assert!(zw_buf.is_empty());
+    let mono_a_key: GlyphKey = GlyphKey::from_text_style('A', 20.0, style);
+    let mono_check_key: GlyphKey = GlyphKey::from_text_style('✓', 20.0, style);
+    let color_smile_key: GlyphKey = GlyphKey::from_text_style('😀', 20.0, style);
+    assert!(should_accept_native_glyph_bitmap(mono_a_key, 12, 16, 192));
+    assert!(should_accept_native_glyph_bitmap(
+        mono_check_key,
+        12,
+        16,
+        192
+    ));
+    assert!(!should_accept_native_glyph_bitmap(
+        color_smile_key,
+        28,
+        31,
+        868
+    ));
+    assert!(!should_accept_native_glyph_bitmap(color_smile_key, 0, 0, 0));
+    assert!(should_accept_native_glyph_bitmap(
+        color_smile_key,
+        28,
+        31,
+        3472
+    ));
+    let batch_keys: [GlyphKey; 3] = [
+        GlyphKey::from_text_style('\u{200B}', 20.0, style),
+        mono_a_key,
+        color_smile_key,
+    ];
+    let batch_out: Vec<Option<RasterizedGlyph>> = sys.rasterize_batch(&batch_keys);
+    assert_eq!(batch_out.len(), 3);
+    assert_eq!(batch_out[0].as_ref().unwrap().get_advance(), 0);
+    assert!(batch_out[2].as_ref().unwrap().is_color_rgba());
     let accent_sys: RasterizedGlyph = sys.rasterize_cluster("e\u{0301}", 24.0, style).unwrap();
     assert!(accent_sys.get_advance() > 0);
     assert!(!accent_sys.is_color_rgba());

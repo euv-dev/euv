@@ -571,6 +571,49 @@ pub fn rasterize_native_cluster(
     }
 }
 
+/// Returns `true` when `ch` is a Unicode emoji pictograph with default color emoji presentation (`U+1F300..=U+1FAFF`).
+///
+/// # Arguments
+///
+/// - `char` - Unicode scalar value to inspect.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the scalar must render as color RGBA8 rather than a monochrome outline fallback.
+#[inline(always)]
+#[must_use]
+pub(crate) fn is_default_color_emoji_scalar(ch: char) -> bool {
+    let cp: u32 = ch as u32;
+    (0x1F300..=0x1FAFF).contains(&cp)
+}
+
+/// Validates whether a native OS rasterizer bitmap satisfies color-emoji presentation requirements for `key`.
+///
+/// # Arguments
+///
+/// - `GlyphKey` - Quantized glyph descriptor.
+/// - `u32` - Rasterized bitmap width in pixels.
+/// - `u32` - Rasterized bitmap height in pixels.
+/// - `usize` - Rasterized pixel buffer length in bytes (`w * h` for alpha8, `w * h * 4` for color RGBA8).
+///
+/// # Returns
+///
+/// - `bool` - `false` when `key` is a default color emoji pictograph that the OS rasterized as a monochrome outline.
+#[inline(always)]
+#[must_use]
+pub fn should_accept_native_glyph_bitmap(
+    key: GlyphKey,
+    width: u32,
+    height: u32,
+    buf_len: usize,
+) -> bool {
+    if !is_default_color_emoji_scalar(key.codepoint) {
+        return true;
+    }
+    let px_count: usize = (width as usize).saturating_mul(height as usize);
+    px_count > 0 && buf_len == px_count.saturating_mul(4)
+}
+
 /// Rasterizes a glyph through the active OS native font API, falling back to `None` if unavailable.
 ///
 /// # Arguments
@@ -582,40 +625,55 @@ pub fn rasterize_native_cluster(
 /// - `Option<RasterizedGlyph>` - Anti-aliased native OS glyph bitmap when available.
 #[must_use]
 pub fn rasterize_native_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
-    #[cfg(target_os = "android")]
-    {
-        if let Some(ft_glyph) = rasterize_freetype_glyph(key) {
-            return Some(ft_glyph);
-        }
-        try_external_glyph_rasterizer(key)
+    if is_zero_width_or_combining(key.codepoint) {
+        return Some(RasterizedGlyph::new(0, 0, 0, Vec::new()));
     }
-    #[cfg(not(target_os = "android"))]
-    {
-        if let Some(ext) = try_external_glyph_rasterizer(key) {
-            return Some(ext);
-        }
-        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+    let raw_opt: Option<RasterizedGlyph> = {
+        #[cfg(target_os = "android")]
         {
-            rasterize_coretext_glyph(key)
+            if let Some(ft_glyph) = rasterize_freetype_glyph(key) {
+                Some(ft_glyph)
+            } else {
+                try_external_glyph_rasterizer(key)
+            }
         }
-        #[cfg(target_os = "windows")]
+        #[cfg(not(target_os = "android"))]
         {
-            rasterize_win32_gdi_glyph(key)
+            if let Some(ext) = try_external_glyph_rasterizer(key) {
+                Some(ext)
+            } else {
+                #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+                {
+                    rasterize_coretext_glyph(key)
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    rasterize_win32_gdi_glyph(key)
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    rasterize_web_canvas_glyph(key)
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    rasterize_freetype_glyph(key)
+                }
+                #[cfg(not(any(target_arch = "wasm32", unix, windows)))]
+                {
+                    let _: GlyphKey = key;
+                    None
+                }
+            }
         }
-        #[cfg(target_arch = "wasm32")]
-        {
-            rasterize_web_canvas_glyph(key)
-        }
-        #[cfg(target_os = "linux")]
-        {
-            rasterize_freetype_glyph(key)
-        }
-        #[cfg(not(any(target_arch = "wasm32", unix, windows)))]
-        {
-            let _: GlyphKey = key;
-            None
-        }
-    }
+    };
+    raw_opt.filter(|glyph: &RasterizedGlyph| {
+        should_accept_native_glyph_bitmap(
+            key,
+            glyph.get_width(),
+            glyph.get_height(),
+            glyph.get_coverage().len(),
+        )
+    })
 }
 
 /// Rasterizes a glyph through the active OS native font API directly into reusable `dst` staging storage.
@@ -630,52 +688,71 @@ pub fn rasterize_native_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
 /// - `Option<(u32, u32, u32)>` - Tuple `(width, height, advance)` when native rasterization succeeded.
 #[must_use]
 pub fn rasterize_native_glyph_into(key: GlyphKey, dst: &mut Vec<u8>) -> Option<(u32, u32, u32)> {
-    #[cfg(target_os = "android")]
-    {
-        if let Some(metrics) = rasterize_freetype_glyph_into(key, dst) {
-            return Some(metrics);
-        }
-        let ext: RasterizedGlyph = try_external_glyph_rasterizer(key)?;
+    if is_zero_width_or_combining(key.codepoint) {
         dst.clear();
-        dst.extend_from_slice(ext.get_coverage().as_slice());
-        Some((ext.get_width(), ext.get_height(), ext.get_advance()))
+        return Some((0, 0, 0));
     }
-    #[cfg(not(target_os = "android"))]
-    {
-        if let Some(ext) = try_external_glyph_rasterizer(key) {
-            dst.clear();
-            dst.extend_from_slice(ext.get_coverage().as_slice());
-            return Some((ext.get_width(), ext.get_height(), ext.get_advance()));
-        }
-        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+    let raw_metrics: Option<(u32, u32, u32)> = {
+        #[cfg(target_os = "android")]
         {
-            rasterize_coretext_glyph_into(key, dst)
+            if let Some(metrics) = rasterize_freetype_glyph_into(key, dst) {
+                Some(metrics)
+            } else if let Some(ext) = try_external_glyph_rasterizer(key) {
+                dst.clear();
+                dst.extend_from_slice(ext.get_coverage().as_slice());
+                Some((ext.get_width(), ext.get_height(), ext.get_advance()))
+            } else {
+                None
+            }
         }
-        #[cfg(target_os = "windows")]
+        #[cfg(not(target_os = "android"))]
         {
-            rasterize_win32_gdi_glyph_into(key, dst)
+            if let Some(ext) = try_external_glyph_rasterizer(key) {
+                dst.clear();
+                dst.extend_from_slice(ext.get_coverage().as_slice());
+                Some((ext.get_width(), ext.get_height(), ext.get_advance()))
+            } else {
+                #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+                {
+                    rasterize_coretext_glyph_into(key, dst)
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    rasterize_win32_gdi_glyph_into(key, dst)
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    rasterize_freetype_glyph_into(key, dst)
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    if let Some(web_glyph) = rasterize_web_canvas_glyph(key) {
+                        dst.clear();
+                        dst.extend_from_slice(web_glyph.get_coverage().as_slice());
+                        Some((
+                            web_glyph.get_width(),
+                            web_glyph.get_height(),
+                            web_glyph.get_advance(),
+                        ))
+                    } else {
+                        None
+                    }
+                }
+                #[cfg(not(any(target_arch = "wasm32", unix, windows)))]
+                {
+                    let _: (GlyphKey, &mut Vec<u8>) = (key, dst);
+                    None
+                }
+            }
         }
-        #[cfg(target_os = "linux")]
-        {
-            rasterize_freetype_glyph_into(key, dst)
+    };
+    if let Some((w, h, adv)) = raw_metrics {
+        if should_accept_native_glyph_bitmap(key, w, h, dst.len()) {
+            return Some((w, h, adv));
         }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let web_glyph: RasterizedGlyph = rasterize_web_canvas_glyph(key)?;
-            dst.clear();
-            dst.extend_from_slice(web_glyph.get_coverage().as_slice());
-            Some((
-                web_glyph.get_width(),
-                web_glyph.get_height(),
-                web_glyph.get_advance(),
-            ))
-        }
-        #[cfg(not(any(target_arch = "wasm32", unix, windows)))]
-        {
-            let _: (GlyphKey, &mut Vec<u8>) = (key, dst);
-            None
-        }
+        dst.clear();
     }
+    None
 }
 
 /// Batch-rasterizes a slice of missing `GlyphKey` entries in a single OS/Web pass (`<= 1` readback on Web).
@@ -692,52 +769,73 @@ pub fn rasterize_native_glyph_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedG
     if keys.is_empty() {
         return Vec::new();
     }
-    #[cfg(target_os = "android")]
-    {
-        let mut results: Vec<Option<RasterizedGlyph>> = rasterize_freetype_batch(keys);
-        for (idx, &key) in keys.iter().enumerate() {
-            if results.get(idx).is_none_or(Option::is_none)
-                && let Some(ext) = try_external_glyph_rasterizer(key)
-            {
-                if idx < results.len() {
-                    results[idx] = Some(ext);
-                } else {
-                    results.push(Some(ext));
+    let mut results: Vec<Option<RasterizedGlyph>> = {
+        #[cfg(target_os = "android")]
+        {
+            let mut batch: Vec<Option<RasterizedGlyph>> = rasterize_freetype_batch(keys);
+            for (idx, &key) in keys.iter().enumerate() {
+                if batch.get(idx).is_none_or(Option::is_none)
+                    && let Some(ext) = try_external_glyph_rasterizer(key)
+                {
+                    if idx < batch.len() {
+                        batch[idx] = Some(ext);
+                    } else {
+                        batch.push(Some(ext));
+                    }
                 }
             }
+            batch
         }
-        results
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        if !EXTERNAL_GLYPH_RASTERIZER.load(Ordering::Acquire).is_null() {
-            let mut results: Vec<Option<RasterizedGlyph>> = Vec::with_capacity(keys.len());
-            for &key in keys.iter() {
-                results.push(rasterize_native_glyph(key));
+        #[cfg(not(target_os = "android"))]
+        {
+            if !EXTERNAL_GLYPH_RASTERIZER.load(Ordering::Acquire).is_null() {
+                let mut ext_results: Vec<Option<RasterizedGlyph>> = Vec::with_capacity(keys.len());
+                for &key in keys.iter() {
+                    ext_results.push(rasterize_native_glyph(key));
+                }
+                return ext_results;
             }
-            return results;
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+            {
+                rasterize_coretext_batch(keys)
+            }
+            #[cfg(target_os = "windows")]
+            {
+                rasterize_win32_gdi_batch(keys)
+            }
+            #[cfg(target_os = "linux")]
+            {
+                rasterize_freetype_batch(keys)
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                rasterize_web_canvas_batch(keys)
+            }
+            #[cfg(not(any(target_arch = "wasm32", unix, windows)))]
+            {
+                vec![None; keys.len()]
+            }
         }
-        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
-        {
-            rasterize_coretext_batch(keys)
+    };
+    for (idx, &key) in keys.iter().enumerate() {
+        if is_zero_width_or_combining(key.codepoint) {
+            if idx < results.len() {
+                results[idx] = Some(RasterizedGlyph::new(0, 0, 0, Vec::new()));
+            }
+            continue;
         }
-        #[cfg(target_os = "windows")]
+        if let Some(Some(glyph)) = results.get(idx)
+            && !should_accept_native_glyph_bitmap(
+                key,
+                glyph.get_width(),
+                glyph.get_height(),
+                glyph.get_coverage().len(),
+            )
         {
-            rasterize_win32_gdi_batch(keys)
-        }
-        #[cfg(target_os = "linux")]
-        {
-            rasterize_freetype_batch(keys)
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            rasterize_web_canvas_batch(keys)
-        }
-        #[cfg(not(any(target_arch = "wasm32", unix, windows)))]
-        {
-            vec![None; keys.len()]
+            results[idx] = None;
         }
     }
+    results
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
