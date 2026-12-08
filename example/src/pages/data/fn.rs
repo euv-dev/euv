@@ -52,8 +52,13 @@ pub(crate) fn mount_data_vlist_card(state: &ShowcaseState, tokens: ThemeTokens) 
     };
     let scroll_readout = move || -> String {
         let pos_y: f32 = scroll_y.get();
-        let top_row: usize = (pos_y / DATA_VLIST_ROW_H).floor() as usize;
-        format!("scroll_y={pos_y:.0}px | top_row=#{top_row} / {DATA_VLIST_ROWS}")
+        let safe_y: f32 = if pos_y.is_finite() && pos_y > 0.0 {
+            pos_y
+        } else {
+            0.0
+        };
+        let top_row: usize = (safe_y / DATA_VLIST_ROW_H).floor() as usize;
+        format!("scroll_y={safe_y:.0}px | top_row=#{top_row} / {DATA_VLIST_ROWS}")
     };
     let column_quaternary_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -320,7 +325,212 @@ pub(crate) fn mount_data_tree_progress_card(state: &ShowcaseState, tokens: Theme
     }
 }
 
-/// Mounts the Data Display page featuring `EuvStatGrid`, 100k `EuvVirtualList`, `EuvDataTable`, fullscreen `EuvTable`, `EuvTree`, and `EuvProgress`.
+/// Builds the multi-level demonstration project tree showcasing embedded `vscode-icons` folders, language files, and Git status badges.
+///
+/// # Returns
+///
+/// - `Vec<EuvFileTreeNode>` - Hierarchical project tree for the interactive `EuvFileExplorer` showcase card.
+#[must_use]
+pub(crate) fn build_showcase_file_tree_nodes() -> Vec<EuvFileTreeNode> {
+    vec![
+        EuvFileTreeNode::dir(
+            DATA_EXP_DIR_SRC,
+            DATA_EXP_DIR_SRC,
+            vec![
+                EuvFileTreeNode::file(DATA_EXP_PATH_LIB_RS, DATA_EXP_NAME_LIB_RS)
+                    .with_git_status(VscodeGitStatus::Modified),
+                EuvFileTreeNode::file(DATA_EXP_PATH_MAIN_RS, DATA_EXP_NAME_MAIN_RS),
+                EuvFileTreeNode::file(DATA_EXP_PATH_STYLES_CSS, DATA_EXP_NAME_STYLES_CSS),
+                EuvFileTreeNode::file(DATA_EXP_PATH_INDEX_HTML, DATA_EXP_NAME_INDEX_HTML)
+                    .with_git_status(VscodeGitStatus::Untracked),
+            ],
+        ),
+        EuvFileTreeNode::dir(
+            DATA_EXP_DIR_CRATES,
+            DATA_EXP_DIR_CRATES,
+            vec![
+                EuvFileTreeNode::dir(
+                    DATA_EXP_DIR_CRATES_UI,
+                    DATA_EXP_NAME_UI,
+                    vec![
+                        EuvFileTreeNode::file(DATA_EXP_PATH_UI_CARGO, DATA_EXP_NAME_CARGO_TOML)
+                            .with_git_status(VscodeGitStatus::Modified),
+                        EuvFileTreeNode::file(DATA_EXP_PATH_UI_EXPLORER, DATA_EXP_NAME_EXPLORER_RS)
+                            .with_git_status(VscodeGitStatus::Added),
+                    ],
+                ),
+                EuvFileTreeNode::dir(
+                    DATA_EXP_DIR_CRATES_WEB,
+                    DATA_EXP_NAME_WEB,
+                    vec![
+                        EuvFileTreeNode::file(DATA_EXP_PATH_WEB_PKG, DATA_EXP_NAME_PKG_JSON),
+                        EuvFileTreeNode::file(DATA_EXP_PATH_WEB_TSCONFIG, DATA_EXP_NAME_TSCONFIG),
+                    ],
+                ),
+            ],
+        ),
+        EuvFileTreeNode::dir(
+            DATA_EXP_DIR_ASSETS,
+            DATA_EXP_DIR_ASSETS,
+            vec![
+                EuvFileTreeNode::file(DATA_EXP_PATH_SCHEMA_SQL, DATA_EXP_NAME_SCHEMA_SQL),
+                EuvFileTreeNode::file(DATA_EXP_PATH_DEPLOY_YML, DATA_EXP_NAME_DEPLOY_YML)
+                    .with_git_status(VscodeGitStatus::Added),
+            ],
+        ),
+        EuvFileTreeNode::dir(
+            DATA_EXP_DIR_GITHUB,
+            DATA_EXP_DIR_GITHUB,
+            vec![EuvFileTreeNode::dir(
+                DATA_EXP_DIR_WORKFLOWS,
+                DATA_EXP_NAME_WORKFLOWS,
+                vec![EuvFileTreeNode::file(
+                    DATA_EXP_PATH_CI_YML,
+                    DATA_EXP_NAME_CI_YML,
+                )],
+            )],
+        ),
+        EuvFileTreeNode::dir(
+            DATA_EXP_DIR_TARGET,
+            DATA_EXP_DIR_TARGET,
+            vec![
+                EuvFileTreeNode::file(DATA_EXP_PATH_DEBUG_LOG, DATA_EXP_NAME_DEBUG_LOG)
+                    .with_git_status(VscodeGitStatus::Ignored),
+            ],
+        )
+        .with_git_status(VscodeGitStatus::Ignored),
+        EuvFileTreeNode::file(DATA_EXP_NAME_CARGO_TOML, DATA_EXP_NAME_CARGO_TOML)
+            .with_git_status(VscodeGitStatus::Modified),
+        EuvFileTreeNode::file(DATA_EXP_NAME_DOCKERFILE, DATA_EXP_NAME_DOCKERFILE),
+        EuvFileTreeNode::file(DATA_EXP_NAME_README_MD, DATA_EXP_NAME_README_MD),
+        EuvFileTreeNode::file(DATA_EXP_NAME_GITIGNORE, DATA_EXP_NAME_GITIGNORE),
+    ]
+}
+
+/// Mounts the interactive VS Code File Explorer showcase card powered by `EuvFileExplorer` and the embedded 1,664-icon `vscode-icons` bundle.
+///
+/// # Arguments
+///
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted interactive File Explorer card node.
+pub(crate) fn mount_data_file_explorer_card(tokens: ThemeTokens) -> NodeId {
+    let nodes: Vec<EuvFileTreeNode> = build_showcase_file_tree_nodes();
+    let mut initial_expanded: BTreeSet<String> = BTreeSet::new();
+    let _: bool = initial_expanded.insert(DATA_EXP_DIR_SRC.to_string());
+    let _: bool = initial_expanded.insert(DATA_EXP_DIR_CRATES.to_string());
+    let _: bool = initial_expanded.insert(DATA_EXP_DIR_CRATES_UI.to_string());
+    let _: bool = initial_expanded.insert(DATA_EXP_DIR_ASSETS.to_string());
+    let expanded_dirs: Signal<BTreeSet<String>> = Signal::new(initial_expanded);
+    let selected_path: Signal<String> = Signal::new(DATA_EXP_PATH_LIB_RS.to_string());
+    let filter_query: Signal<String> = Signal::new(String::new());
+    let explorer_node: NodeId = EuvFileExplorer::new(nodes, tokens)
+        .title(DATA_EXPLORER_ROOT_TITLE)
+        .expanded_dirs(expanded_dirs)
+        .selected_path(selected_path)
+        .filter_query(filter_query)
+        .filter_placeholder(DATA_EXPLORER_FILTER_PH)
+        .show_filter(true)
+        .show_toolbar(true)
+        .max_height(DATA_EXPLORER_VIEWPORT_H)
+        .mount();
+    let status_readout = move || -> String {
+        let cur_path: String = selected_path.get();
+        let active_label: &str = if cur_path.is_empty() {
+            DATA_TREE_NONE
+        } else {
+            cur_path.as_str()
+        };
+        let open_count: usize = expanded_dirs.get().len();
+        format!(
+            "{DATA_EXPLORER_SELECTED_PREFIX}: {active_label}  |  {DATA_EXPLORER_EXPANDED_PREFIX}: {open_count}"
+        )
+    };
+    let wrap_style: Style = style! {
+        Width(Length::Percent(100.0))
+        MinWidth(Length::Px(0.0))
+        Gap(SPACE_MD)
+    };
+    let footer_bar_style = move || -> Style {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_pal: ThemePalette = live_tok.get_palette();
+        let live_geom: ThemeGeometry = live_tok.get_geometry();
+        style! {
+            Width(Length::Percent(100.0))
+            MinWidth(Length::Px(0.0))
+            FlexDirection::Row
+            FlexWrap::Wrap
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Gap(SPACE_SM)
+            Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+            Background(live_pal.get_muted())
+            Border::new(live_geom.get_border_width(), live_pal.get_border())
+            Radius(live_geom.get_radius_sm())
+        }
+    };
+    let status_text_style = move || -> Style {
+        let live_pal: ThemePalette = use_live_tokens(tokens).get_palette();
+        style! {
+            FontSize(12.0)
+            FontWeight::Medium
+            TextColor(live_pal.get_foreground())
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+        }
+    };
+    let legend_row_style: Style = style! {
+        FlexDirection::Row
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(SPACE_XS)
+    };
+    view! {
+        EuvCard {
+            title: DATA_EXPLORER_TITLE.to_string()
+            tokens: tokens
+            subtitle: DATA_EXPLORER_SUB
+            column {
+                style: wrap_style
+                { explorer_node }
+                row {
+                    bind_style: footer_bar_style
+                    text {
+                        bind_style: status_text_style
+                        { status_readout }
+                    }
+                    row {
+                        style: legend_row_style
+                        EuvTag {
+                            label: DATA_EXPLORER_GIT_LEGEND_MOD.to_string()
+                            tone: EuvTone::Primary
+                            tokens: tokens
+                        }
+                        EuvTag {
+                            label: DATA_EXPLORER_GIT_LEGEND_ADD.to_string()
+                            tone: EuvTone::Success
+                            tokens: tokens
+                        }
+                        EuvTag {
+                            label: DATA_EXPLORER_GIT_LEGEND_UNT.to_string()
+                            tone: EuvTone::Warning
+                            tokens: tokens
+                        }
+                        EuvTag {
+                            label: DATA_EXPLORER_GIT_LEGEND_IGN.to_string()
+                            tone: EuvTone::Neutral
+                            tokens: tokens
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Mounts the Data Display page featuring `EuvStatGrid`, interactive `EuvFileExplorer`, 100k `EuvVirtualList`, `EuvDataTable`, fullscreen `EuvTable`, `EuvTree`, and `EuvProgress`.
 ///
 /// # Arguments
 ///
@@ -331,6 +541,7 @@ pub(crate) fn mount_data_tree_progress_card(state: &ShowcaseState, tokens: Theme
 ///
 /// - `NodeId` - Mounted data display page node.
 pub fn mount_data_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+    let explorer_card: NodeId = mount_data_file_explorer_card(tokens);
     let top_cards: Vec<NodeId> = vec![
         mount_data_vlist_card(state, tokens),
         mount_data_datatable_card(state, tokens),
@@ -367,6 +578,7 @@ pub fn mount_data_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 }
             }
             { top_grid }
+            { explorer_card }
             { bottom_grid }
         }
     }

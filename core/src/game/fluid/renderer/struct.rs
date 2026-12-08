@@ -30,13 +30,61 @@ pub struct LiquidOpticalRenderer {
     pub(crate) bloom_b: Vec<[f32; 3]>,
     /// Pre-baked `SKY_LUT_W x SKY_LUT_H` spherical stormy-sunset sky dome radiance LUT (excluding full-res sun disk).
     pub(crate) sky_lut: Vec<[f32; 3]>,
+    /// Start keyframe spherical sky LUT blended smoothly into `sky_lut` across `SKY_LUT_REFRESH_INTERVAL_SECS`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) sky_lut_a: Vec<[f32; 3]>,
+    /// End keyframe spherical sky LUT blended smoothly into `sky_lut` across `SKY_LUT_REFRESH_INTERVAL_SECS`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) sky_lut_b: Vec<[f32; 3]>,
+    /// Incrementally baked next spherical sky LUT staging buffer eliminating periodic rebake stalls.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) sky_lut_work: Vec<[f32; 3]>,
     /// Pre-baked `REFL_LUT_W x REFL_LUT_H` spherical ocean-reflection sky radiance LUT.
     pub(crate) refl_lut: Vec<[f32; 3]>,
+    /// Start keyframe hemi-octahedral reflection sky LUT blended smoothly into `refl_lut`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) refl_lut_a: Vec<[f32; 3]>,
+    /// End keyframe hemi-octahedral reflection sky LUT blended smoothly into `refl_lut`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) refl_lut_b: Vec<[f32; 3]>,
+    /// Incrementally baked next hemi-octahedral reflection sky LUT staging buffer.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) refl_lut_work: Vec<[f32; 3]>,
     /// Precomputed 1025-entry L1-resident ACES filmic tone-mapping + sRGB gamma LUT eliminating per-pixel `powf`.
     pub(crate) aces_lut: Vec<u8>,
-    /// Simulation timestamp at which `sky_lut` and `refl_lut` were last baked.
+    /// Simulation timestamp at which `sky_lut` and `refl_lut` were last blended.
     #[get(type(copy))]
     pub(crate) last_sky_lut_time: f32,
+    /// Simulation timestamp of the active start keyframe `(sky_lut_a, refl_lut_a)`.
+    #[get(type(copy))]
+    pub(crate) sky_lut_t0: f32,
+    /// Simulation timestamp of the active end keyframe `(sky_lut_b, refl_lut_b)`.
+    #[get(type(copy))]
+    pub(crate) sky_lut_t1: f32,
+    /// Simulation timestamp target for the incrementally baked `(sky_lut_work, refl_lut_work)` staging keyframe.
+    #[get(type(copy))]
+    pub(crate) sky_lut_work_time: f32,
+    /// Next primary sky LUT row index to bake in `sky_lut_work` (`SKY_LUT_H` when complete).
+    #[get(type(copy))]
+    pub(crate) sky_lut_work_row: usize,
+    /// Next reflection LUT row index to bake in `refl_lut_work` (`REFL_LUT_H` when complete).
+    #[get(type(copy))]
+    pub(crate) refl_lut_work_row: usize,
+    /// Last sun direction vector baked into the spherical sky LUT keyframes.
+    #[get(type(copy))]
+    pub(crate) last_sky_sun_dir: [f32; 3],
     /// Last rendered output width in pixels.
     #[get(type(copy))]
     pub(crate) last_width: u32,

@@ -39,9 +39,36 @@ pub(crate) const STRESS_KPI_BUDGET_CAP: &str = "Real per-frame latency vs target
 pub(crate) const STRESS_SUMMARY_READY: &str =
     "Ready: click any scenario button or Run All 10 Stress Tests to collect real device metrics.";
 pub(crate) const STRESS_STATUS_IDLE: &str = "IDLE";
+pub(crate) const STRESS_STATUS_QUEUED: &str = "QUEUED";
+pub(crate) const STRESS_STATUS_RUNNING: &str = "RUNNING";
 pub(crate) const STRESS_STATUS_PASS: &str = "PASS";
 pub(crate) const STRESS_STATUS_WARN: &str = "OVER";
 pub(crate) const STRESS_UNIT_NA: &str = "Pending";
+pub(crate) const STRESS_METRIC_QUEUED: &str = "Queued for serial execution...";
+pub(crate) const STRESS_METRIC_RUNNING: &str = "Running isolated serial benchmark...";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STRESS_WORKER_THREAD_NAME: &str = "euv-stress-serial-worker";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STRESS_WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const STRESS_ALL_IDS: [&str; 10] = [
+    STRESS_ID_VLIST_100K,
+    STRESS_ID_LAYOUT_2000,
+    STRESS_ID_REACTIVE_1000,
+    STRESS_ID_WASM_HOTSWAP,
+    STRESS_ID_DRAWER_ANIM,
+    STRESS_ID_TOUCH_HITTEST,
+    STRESS_ID_HIDPI_SHADOW,
+    STRESS_ID_CJK_ATLAS,
+    STRESS_ID_GAME_2D_3D,
+    STRESS_ID_MACRO_MOUNT,
+];
+pub(crate) const STRESS_CORE_IDS: [&str; 5] = [
+    STRESS_ID_VLIST_100K,
+    STRESS_ID_LAYOUT_2000,
+    STRESS_ID_REACTIVE_1000,
+    STRESS_ID_WASM_HOTSWAP,
+    STRESS_ID_DRAWER_ANIM,
+];
 pub(crate) const STRESS_CAT_LIST: &str = "LIST";
 pub(crate) const STRESS_CAT_LAYOUT: &str = "LAYOUT";
 pub(crate) const STRESS_CAT_REACTIVE: &str = "REACTIVE";

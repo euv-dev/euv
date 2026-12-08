@@ -946,30 +946,7 @@ impl EuvCodeBlock {
             .set_row_gap(SPACE_SM)
             .set_column_gap(SPACE_SM)
             .set_overflow(Overflow::Hidden);
-        left_st
-            .get_mut_paint()
-            .set_cursor(CursorIcon::Pointer)
-            .set_pointer_events(PointerEvents::Auto);
         let left_row: NodeId = tree.create_view(left_st);
-        let mut chevron_st: Style = Style::default();
-        chevron_st
-            .get_mut_layout()
-            .set_width(Length::Px(12.0))
-            .set_height(Length::Px(12.0))
-            .set_flex_shrink(0.0);
-        let paint_chevron: CanvasDrawCallback = Rc::new(RefCell::new(
-            move |bounds: Rect, draw_commands: &mut DisplayList| {
-                let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-                let cur_fg: Color = resolve_toolbar_header_surface(cur_tok.get_palette()).get_fg();
-                draw_code_collapse_chevron(
-                    collapsed_sig.get_untracked(),
-                    bounds,
-                    draw_commands,
-                    cur_fg,
-                );
-            },
-        ));
-        let chevron_node: NodeId = tree.create_canvas(chevron_st, paint_chevron);
         let mut title_st: Style = Style::default();
         title_st
             .get_mut_layout()
@@ -991,7 +968,7 @@ impl EuvCodeBlock {
             .set_color(palette.get_muted_foreground())
             .set_overflow(TextOverflow::Clip);
         let lines_txt: NodeId = tree.create_text(lines_text, lines_st);
-        tree.append_children(left_row, &[chevron_node, title_txt, lines_txt]);
+        tree.append_children(left_row, &[title_txt, lines_txt]);
         let mut right_st: Style = Style::default();
         right_st
             .get_mut_layout()
@@ -1248,7 +1225,6 @@ impl EuvCodeBlock {
                                 .set_color(live_tok.get_palette().get_muted_foreground());
                             scene_tree.mark_dirty(lines_txt, DIRTY_PAINT);
                         }
-                        scene_tree.mark_dirty(chevron_node, DIRTY_PAINT);
                     },
                     (),
                 );
@@ -1489,19 +1465,10 @@ impl EuvCodeBlock {
                 (),
             );
         }));
-        let on_toggle_header: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
-            let next: bool = !collapsed_sig.get_untracked();
-            let _: bool = collapsed_sig.set_if_changed(next);
-        }));
         let on_toggle_btn: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
             let next: bool = !collapsed_sig.get_untracked();
             let _: bool = collapsed_sig.set_if_changed(next);
         }));
-        if let Some(left_node) = tree.get_node_mut(left_row) {
-            left_node
-                .get_mut_handlers()
-                .set_on_click(Some(on_toggle_header));
-        }
         if let Some(t_node) = tree.get_node_mut(toggle_btn) {
             t_node.get_mut_handlers().set_on_click(Some(on_toggle_btn));
             t_node.get_mut_interaction().set_focusable(true);
@@ -1593,7 +1560,6 @@ impl EuvCodeBlock {
                                     .set_min_height(Length::Px(0.0));
                             }
                         }
-                        scene_tree.mark_dirty(chevron_node, DIRTY_PAINT);
                         scene_tree.mark_dirty(root, dirty_all);
                     },
                     (),

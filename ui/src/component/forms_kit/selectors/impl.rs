@@ -164,6 +164,10 @@ impl EuvMultiSelect {
         };
         let popover_style: Style = style! {
             if init_open { Display::Flex } else { Display::None }
+            if init_open { PointerEvents::Auto } else { PointerEvents::None }
+            FlexDirection::Column
+            Position::Absolute
+            Inset(Some(init_geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0))
             Width(Length::Percent(100.0))
             Padding(Edges::all(SPACE_SM))
             Gap(SPACE_XS)
@@ -172,6 +176,9 @@ impl EuvMultiSelect {
             Radius(init_geometry.get_radius_lg())
             init_geometry.get_shadow_md()
             Overflow::Hidden
+            StopEventPropagation(true)
+            StopScrollPropagation(true)
+            ZIndex(Z_INDEX_FLOATING)
         };
         let toolbar_style: Style = style! {
             Width(Length::Percent(100.0))
@@ -423,6 +430,8 @@ impl EuvMultiSelect {
                 Self::clear_all(selected_sig);
             })
             .mount();
+        let backdrop: NodeId =
+            mount_floating_portal_backdrop(&mut ctx, open_sig, Z_INDEX_FLOATING, init_open);
         let mut trigger_node: NodeId = NodeId::default();
         let mut popover_node: NodeId = NodeId::default();
         let mut count_node: NodeId = NodeId::default();
@@ -445,7 +454,7 @@ impl EuvMultiSelect {
                         painter: paint_chev
                     }
                 }
-                column {
+                portal {
                     node_ref: popover_node
                     style: popover_style
                     role: A11yRole::Menu
@@ -474,6 +483,7 @@ impl EuvMultiSelect {
                         bind_children: build_options
                     }
                 }
+                { backdrop }
             }
         };
         let opts_key: Rc<[String]> = Rc::clone(&options_rc);
@@ -525,65 +535,28 @@ impl EuvMultiSelect {
         };
         ctx.on_key(trigger_node, on_key_nav.clone());
         ctx.on_key(popover_node, on_key_nav);
+        let vp_sig: Signal<Size> = ctx.get_viewport_size();
+        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let handle_open: SceneHandle = ctx.get_scene().clone();
         let handle_theme: SceneHandle = ctx.get_scene().clone();
-        let prev_open: Cell<bool> = Cell::new(init_open);
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
                 EuvOverlayStack::bind_signal(open_sig, MULTI_SELECT_OVERLAY_NAME, Z_INDEX_FLOATING);
-            let _: Effect = Effect::new(move || {
-                let is_open: bool = open_sig.get();
-                if prev_open.replace(is_open) == is_open {
-                    return;
-                }
-                handle_open.with_write(
-                    |tree: &mut SceneTree| {
-                        tree.cancel_subtree_transitions(popover_node);
-                        if let Some(panel) = tree.get_node_mut(popover_node) {
-                            let st: &mut Style = panel.get_mut_style();
-                            if is_open {
-                                let _: &mut LayoutStyle =
-                                    st.get_mut_layout().set_display(Display::Flex);
-                                let _: &mut PaintStyle =
-                                    st.get_mut_paint().set_pointer_events(PointerEvents::Auto);
-                            } else {
-                                let _: &mut PaintStyle =
-                                    st.get_mut_paint().set_pointer_events(PointerEvents::None);
-                            }
-                        }
-                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        tree.mark_dirty(popover_node, dirty_l | DIRTY_PAINT);
-                        if is_open {
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    popover_node,
-                                    Point::new(0.0, -6.0),
-                                    Point::new(0.0, 0.0),
-                                    1.0,
-                                    1.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                        } else {
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    popover_node,
-                                    Point::new(0.0, 0.0),
-                                    Point::new(0.0, -6.0),
-                                    1.0,
-                                    0.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    true,
-                                )
-                                .with_easing(MOTION_EASE_EXIT),
-                            );
-                        }
-                    },
-                    (),
-                );
-            });
+            let _: Effect = bind_floating_portal_effect(
+                handle_open,
+                open_sig,
+                vp_sig,
+                safe_sig,
+                FloatingPortalAnchor {
+                    trigger: trigger_node,
+                    popup: popover_node,
+                    backdrop: Some(backdrop),
+                    match_trigger_width: true,
+                    max_height_cap: FLOATING_PORTAL_MAX_HEIGHT,
+                    extra_dirty: None,
+                },
+                init_open,
+            );
             Effect::new(move || {
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
                 let live_p: ThemePalette = live_tok.get_palette();
@@ -861,6 +834,10 @@ impl EuvRichSelect {
         };
         let popover_style: Style = style! {
             if init_open { Display::Flex } else { Display::None }
+            if init_open { PointerEvents::Auto } else { PointerEvents::None }
+            FlexDirection::Column
+            Position::Absolute
+            Inset(Some(init_geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0))
             Width(Length::Percent(100.0))
             Padding(Edges::all(CONTROL_INSET))
             Gap(CONTROL_INSET)
@@ -869,6 +846,9 @@ impl EuvRichSelect {
             Radius(init_geometry.get_radius_lg())
             init_geometry.get_shadow_md()
             Overflow::Hidden
+            StopEventPropagation(true)
+            StopScrollPropagation(true)
+            ZIndex(Z_INDEX_FLOATING)
         };
         let opts_for_trig: Rc<[EuvRichSelectOption]> = Rc::clone(&options_rc);
         let ph_for_trig: String = resolved_placeholder;
@@ -1069,6 +1049,8 @@ impl EuvRichSelect {
         let paint_chev = move |bounds: Rect, display_list: &mut DisplayList| {
             paint_selector_chevron(base_tokens, bounds, display_list);
         };
+        let backdrop: NodeId =
+            mount_floating_portal_backdrop(&mut ctx, open_sig, Z_INDEX_FLOATING, init_open);
         let mut trigger_node: NodeId = NodeId::default();
         let mut popover_node: NodeId = NodeId::default();
         let menu_scroll_style: Style = style! {
@@ -1098,7 +1080,7 @@ impl EuvRichSelect {
                             painter: paint_chev
                         }
                     }
-                    column {
+                    portal {
                         node_ref: popover_node
                         style: popover_style
                         role: A11yRole::Menu
@@ -1108,6 +1090,7 @@ impl EuvRichSelect {
                             bind_children: build_option_rows
                         }
                     }
+                    { backdrop }
                 }
             }
         } else {
@@ -1130,13 +1113,14 @@ impl EuvRichSelect {
                             painter: paint_chev
                         }
                     }
-                    column {
+                    portal {
                         node_ref: popover_node
                         style: popover_style
                         role: A11yRole::Menu
                         a11y_label: RICH_SELECT_OVERLAY_NAME.to_string()
                         bind_children: build_option_rows
                     }
+                    { backdrop }
                 }
             }
         };
@@ -1195,65 +1179,32 @@ impl EuvRichSelect {
         };
         ctx.on_key(trigger_node, on_key_nav.clone());
         ctx.on_key(popover_node, on_key_nav);
+        let vp_sig: Signal<Size> = ctx.get_viewport_size();
+        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let handle_open: SceneHandle = ctx.get_scene().clone();
         let handle_theme: SceneHandle = ctx.get_scene().clone();
-        let prev_open: Cell<bool> = Cell::new(init_open);
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
                 EuvOverlayStack::bind_signal(open_sig, RICH_SELECT_OVERLAY_NAME, Z_INDEX_FLOATING);
-            let _: Effect = Effect::new(move || {
-                let is_open: bool = open_sig.get();
-                if prev_open.replace(is_open) == is_open {
-                    return;
-                }
-                handle_open.with_write(
-                    |tree: &mut SceneTree| {
-                        tree.cancel_subtree_transitions(popover_node);
-                        if let Some(panel) = tree.get_node_mut(popover_node) {
-                            let st: &mut Style = panel.get_mut_style();
-                            if is_open {
-                                let _: &mut LayoutStyle =
-                                    st.get_mut_layout().set_display(Display::Flex);
-                                let _: &mut PaintStyle =
-                                    st.get_mut_paint().set_pointer_events(PointerEvents::Auto);
-                            } else {
-                                let _: &mut PaintStyle =
-                                    st.get_mut_paint().set_pointer_events(PointerEvents::None);
-                            }
-                        }
-                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        tree.mark_dirty(popover_node, dirty_l | DIRTY_PAINT);
-                        if is_open {
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    popover_node,
-                                    Point::new(0.0, -6.0),
-                                    Point::new(0.0, 0.0),
-                                    1.0,
-                                    1.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                        } else {
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    popover_node,
-                                    Point::new(0.0, 0.0),
-                                    Point::new(0.0, -6.0),
-                                    1.0,
-                                    0.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    true,
-                                )
-                                .with_easing(MOTION_EASE_EXIT),
-                            );
-                        }
+            let _: Effect = bind_floating_portal_effect(
+                handle_open,
+                open_sig,
+                vp_sig,
+                safe_sig,
+                FloatingPortalAnchor {
+                    trigger: trigger_node,
+                    popup: popover_node,
+                    backdrop: Some(backdrop),
+                    match_trigger_width: true,
+                    max_height_cap: if max_menu_h > 0.0 {
+                        0.0
+                    } else {
+                        FLOATING_PORTAL_MAX_HEIGHT
                     },
-                    (),
-                );
-            });
+                    extra_dirty: None,
+                },
+                init_open,
+            );
             Effect::new(move || {
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
                 let live_p: ThemePalette = live_tok.get_palette();
@@ -1512,6 +1463,10 @@ impl EuvCascader {
         };
         let popover_style: Style = style! {
             if init_open { Display::Flex } else { Display::None }
+            if init_open { PointerEvents::Auto } else { PointerEvents::None }
+            FlexDirection::Column
+            Position::Absolute
+            Inset(Some(init_geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0))
             Width(Length::Percent(100.0))
             Padding(Edges::all(CONTROL_INSET))
             Gap(SPACE_XS)
@@ -1520,6 +1475,9 @@ impl EuvCascader {
             Radius(init_geometry.get_radius_lg())
             init_geometry.get_shadow_md()
             Overflow::Hidden
+            StopEventPropagation(true)
+            StopScrollPropagation(true)
+            ZIndex(Z_INDEX_FLOATING)
         };
         let cols_row_style: Style = style! {
             Width(Length::Percent(100.0))
@@ -1673,6 +1631,8 @@ impl EuvCascader {
             }
             col_nodes
         };
+        let backdrop: NodeId =
+            mount_floating_portal_backdrop(&mut ctx, open_sig, Z_INDEX_FLOATING, init_open);
         let mut trigger_node: NodeId = NodeId::default();
         let mut trigger_txt_node: NodeId = NodeId::default();
         let mut clear_node: NodeId = NodeId::default();
@@ -1710,7 +1670,7 @@ impl EuvCascader {
                         painter: paint_chev
                     }
                 }
-                column {
+                portal {
                     node_ref: popover_node
                     style: popover_style
                     role: A11yRole::Menu
@@ -1720,77 +1680,32 @@ impl EuvCascader {
                         bind_children: build_columns
                     }
                 }
+                { backdrop }
             }
         };
-        let on_esc = move |ui_event: &UiEvent| {
-            if matches!(
-                ui_event.get_kind(),
-                UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-            ) {
-                let _: bool = open_sig.set_if_changed(false);
-            }
-        };
-        ctx.on_key(trigger_node, on_esc);
-        ctx.on_key(popover_node, on_esc);
+        attach_floating_portal_close_keys(&mut ctx, open_sig, &[trigger_node, popover_node]);
+        let vp_sig: Signal<Size> = ctx.get_viewport_size();
+        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let handle_open: SceneHandle = ctx.get_scene().clone();
         let handle_theme: SceneHandle = ctx.get_scene().clone();
-        let prev_open: Cell<bool> = Cell::new(init_open);
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
                 EuvOverlayStack::bind_signal(open_sig, CASCADER_OVERLAY_NAME, Z_INDEX_FLOATING);
-            let _: Effect = Effect::new(move || {
-                let is_open: bool = open_sig.get();
-                if prev_open.replace(is_open) == is_open {
-                    return;
-                }
-                handle_open.with_write(
-                    |tree: &mut SceneTree| {
-                        tree.cancel_subtree_transitions(popover_node);
-                        if let Some(panel) = tree.get_node_mut(popover_node) {
-                            let st: &mut Style = panel.get_mut_style();
-                            if is_open {
-                                let _: &mut LayoutStyle =
-                                    st.get_mut_layout().set_display(Display::Flex);
-                                let _: &mut PaintStyle =
-                                    st.get_mut_paint().set_pointer_events(PointerEvents::Auto);
-                            } else {
-                                let _: &mut PaintStyle =
-                                    st.get_mut_paint().set_pointer_events(PointerEvents::None);
-                            }
-                        }
-                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        tree.mark_dirty(popover_node, dirty_l | DIRTY_PAINT);
-                        if is_open {
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    popover_node,
-                                    Point::new(0.0, -6.0),
-                                    Point::new(0.0, 0.0),
-                                    1.0,
-                                    1.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                        } else {
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    popover_node,
-                                    Point::new(0.0, 0.0),
-                                    Point::new(0.0, -6.0),
-                                    1.0,
-                                    0.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    true,
-                                )
-                                .with_easing(MOTION_EASE_EXIT),
-                            );
-                        }
-                    },
-                    (),
-                );
-            });
+            let _: Effect = bind_floating_portal_effect(
+                handle_open,
+                open_sig,
+                vp_sig,
+                safe_sig,
+                FloatingPortalAnchor {
+                    trigger: trigger_node,
+                    popup: popover_node,
+                    backdrop: Some(backdrop),
+                    match_trigger_width: true,
+                    max_height_cap: FLOATING_PORTAL_MAX_HEIGHT,
+                    extra_dirty: None,
+                },
+                init_open,
+            );
             Effect::new(move || {
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
                 let live_p: ThemePalette = live_tok.get_palette();

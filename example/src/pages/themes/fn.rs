@@ -303,8 +303,22 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let geometry: ThemeGeometry = tokens.get_geometry();
     let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
+    let pref_sig: Signal<ThemeModePreference> = state.get_theme().get_mode_preference();
+    let sys_dark_sig: Signal<bool> = current_context().get_system_prefers_dark();
     let state_for_cycle: ShowcaseState = state.clone();
     let state_for_mode: ShowcaseState = state.clone();
+    let state_for_pref: ShowcaseState = state.clone();
+    let init_pref_idx: usize = match pref_sig.get_untracked() {
+        ThemeModePreference::Light => 0,
+        ThemeModePreference::Dark => 1,
+        ThemeModePreference::System => 2,
+    };
+    let mode_pref_sel_sig: Signal<usize> = Signal::new(init_pref_idx);
+    let mode_pref_options: Vec<String> = vec![
+        MODE_LIGHT_STR.to_string(),
+        MODE_DARK_STR.to_string(),
+        MODE_SYSTEM_STR.to_string(),
+    ];
     let active_text = move || -> String {
         format!(
             "{PREFIX_ACTIVE_SCHEME}{} ({:?})",
@@ -442,6 +456,11 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     }
                 }
             };
+            let mut ctx_tile: Context = current_context();
+            ctx_tile.on_pointer_cancel(row_node, move |_: &UiEvent| {
+                let _: bool = hovered_sig.set_if_changed(false);
+                let _: bool = pressed_sig.set_if_changed(false);
+            });
             owned_scheme_nodes.push(row_node);
             owned_scheme_nodes.push(dot_node);
             owned_scheme_nodes.push(lbl_node);
@@ -524,6 +543,11 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             text {
                 style: text_style
                 { active_text }
+            }
+            EuvSegmented {
+                options: mode_pref_options
+                selected: mode_pref_sel_sig
+                tokens: tokens
             }
             EuvActionRow {
                 EuvButton {
@@ -694,6 +718,24 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let sc_anim: SceneHandle = sc_a11y.clone();
     let shared_rows: Rc<[(DesignScheme, NodeId)]> = Rc::from(scheme_row_handles);
     let (page_theme_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let target_sel: usize = match pref_sig.get() {
+                ThemeModePreference::Light => 0,
+                ThemeModePreference::Dark => 1,
+                ThemeModePreference::System => 2,
+            };
+            let _: bool = mode_pref_sel_sig.set_if_changed(target_sel);
+        });
+        let _: Effect = Effect::new(move || {
+            let target_pref: ThemeModePreference = match mode_pref_sel_sig.get() {
+                0 => ThemeModePreference::Light,
+                1 => ThemeModePreference::Dark,
+                _ => ThemeModePreference::System,
+            };
+            if pref_sig.get_untracked() != target_pref {
+                state_for_pref.set_theme_mode_preference(target_pref, sys_dark_sig.get_untracked());
+            }
+        });
         let _: Effect = Effect::new(move || {
             let cur_scheme: DesignScheme = scheme_sig.get();
             let rows_ref: Rc<[(DesignScheme, NodeId)]> = Rc::clone(&shared_rows);

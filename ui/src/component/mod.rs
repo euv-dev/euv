@@ -1,4 +1,5 @@
 mod ai_dev;
+mod ai_dynamic;
 mod button;
 mod card;
 mod chart;
@@ -28,13 +29,20 @@ mod viewport3d;
 mod vscode_explorer;
 
 pub use {
-    ai_dev::*, button::*, card::*, chart::*, data_display::*, data_kit::*, display::*, doc_kit::*,
-    form::*, form_extra::*, forms_kit::*, fullscreen_btn::*, layout::*, layout_kit::*, markdown::*,
-    media::*, mermaid::*, nav_extra::*, navigation::*, overlay::*, overlay_extra::*,
-    scene_studio::*, shadcn_complete::*, shadcn_extra::*, streaming_md::*, surface::*,
-    viewport3d::*, vscode_explorer::*,
+    ai_dev::*, ai_dynamic::*, button::*, card::*, chart::*, data_display::*, data_kit::*,
+    display::*, doc_kit::*, form::*, form_extra::*, forms_kit::*, fullscreen_btn::*, layout::*,
+    layout_kit::*, markdown::*, media::*, mermaid::*, nav_extra::*, navigation::*, overlay::*,
+    overlay_extra::*, scene_studio::*, shadcn_complete::*, shadcn_extra::*, streaming_md::*,
+    surface::*, viewport3d::*, vscode_explorer::*,
 };
 
-pub(crate) use shadcn_complete::contains_ascii_ignore_case;
+pub(crate) use {
+    overlay_extra::{
+        FLOATING_PORTAL_GAP, FLOATING_PORTAL_MAX_HEIGHT, FloatingPortalAnchor,
+        attach_floating_portal_close_keys, bind_floating_portal_effect,
+        mount_floating_portal_backdrop,
+    },
+    shadcn_complete::contains_ascii_ignore_case,
+};
 
 use super::*;

@@ -255,6 +255,52 @@ pub fn create_showcase_app(
     )
 }
 
+/// Builds a headless showcase `App` backed by a custom `PlatformStorageHandle` and initial OS dark-mode state for persistence verification.
+///
+/// # Arguments
+///
+/// - `PlatformStorageHandle` - Persistent KV storage handle shared across simulated app restarts.
+/// - `bool` - Initial host OS dark-mode preference (`true` for dark, `false` for light).
+/// - `RenderMode` - Initial rendering pipeline mode.
+///
+/// # Returns
+///
+/// - `Result<(App, ShowcaseState), PlatformError>` - Initialized showcase app and state.
+pub fn create_showcase_app_with_storage(
+    storage: PlatformStorageHandle,
+    system_prefers_dark: bool,
+    mode: RenderMode,
+) -> Result<(App, ShowcaseState), PlatformError> {
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let render_cfg: RenderConfig = default_showcase_render_config(mode, true);
+    let mut window_cfg: WindowConfig = WindowConfig::default();
+    window_cfg
+        .set_title(SHOWCASE_WINDOW_TITLE.to_string())
+        .set_size(SHOWCASE_WINDOW_WIDTH, SHOWCASE_WINDOW_HEIGHT)
+        .set_render(render_cfg)
+        .set_icon(Some(euv_brand_logo_image()));
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(window_cfg);
+    let backend: Box<dyn PlatformBackend> = Box::new(
+        HeadlessPlatform::default()
+            .with_storage(storage)
+            .with_system_dark_mode(system_prefers_dark),
+    );
+    let mut app: App = App::with_platform(app_cfg, backend)?;
+    let state: ShowcaseState = ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), false);
+    state.set_default_host_platform_idx(host_platform_matrix_index(app.platform_kind()));
+    app.attach_game_host(state.get_game_host().clone());
+    app.attach_game_host(state.get_game3d_host().clone());
+    app.attach_game_host(state.get_water_host().clone());
+    app.attach_game_host(state.get_blender_host().clone());
+    let mount_state: ShowcaseState = state.clone();
+    let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
+    state.sync_adaptive_from_app(&mut app);
+    Ok((app, state))
+}
+
 /// Builds an `App` and reactive `ShowcaseState` reporting a specific host `PlatformKind` (for native mobile hosts).
 ///
 /// # Arguments
@@ -1353,8 +1399,13 @@ pub fn web_commit_independent_canvas_switch(
 #[cfg(target_arch = "wasm32")]
 #[must_use]
 pub fn web_dual_canvas_snapshot() -> ShowcaseWebDualCanvasCoordinator {
-    WEB_DUAL_CANVAS_COORDINATOR
-        .with(|cell: &RefCell<ShowcaseWebDualCanvasCoordinator>| cell.borrow().clone())
+    WEB_DUAL_CANVAS_COORDINATOR.with(|cell: &RefCell<ShowcaseWebDualCanvasCoordinator>| {
+        if let Ok(guard) = cell.try_borrow() {
+            guard.clone()
+        } else {
+            ShowcaseWebDualCanvasCoordinator::default()
+        }
+    })
 }
 
 /// Returns `true` when the active WebAssembly `App` should pump `requestAnimationFrame` frames.
@@ -2182,11 +2233,12 @@ fn web_has_render_work() -> bool {
         match slot.try_borrow() {
             Ok(guard) => guard
                 .as_ref()
-                .map(|(app, _): &(App, ShowcaseState)| {
+                .map(|(app, state): &(App, ShowcaseState)| {
                     app.has_active_animations()
                         || app.has_active_scroll_motion()
                         || app.has_dirty_scene()
                         || app.get_idle_badge_paint_pending()
+                        || state.has_pending_async_work()
                 })
                 .unwrap_or(false),
             Err(_) => false,
@@ -3068,6 +3120,7 @@ fn web_flush_frame(dt_secs: f32) -> u64 {
         let Some((app, state)) = borrow.as_mut() else {
             return 0;
         };
+        let _: bool = state.poll_async_loads();
         let auto_switch: bool = state.get_adaptive_auto_switch().get_untracked();
         let desired_mode: AdaptiveSwitchMode = if auto_switch {
             AdaptiveSwitchMode::AutoSwitch
@@ -4660,12 +4713,7 @@ pub fn euv_host_theme(is_dark: bool) -> bool {
             .get_context()
             .get_theme_mode()
             .get_untracked();
-        let mode_changed: bool = runtime_ref
-            .get_state()
-            .get_theme()
-            .get_mode()
-            .set_if_changed(theme);
-        if system_theme == theme && !mode_changed {
+        if system_theme == theme {
             return false;
         }
         runtime_ref

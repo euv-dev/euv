@@ -358,6 +358,8 @@ impl GlyphAtlas {
             pending_reclaim,
             pending_reclaim_bytes,
             reclaimed_entries,
+            cluster_entries,
+            cluster_index,
             ..
         } = self;
         let completed: u64 = *completed_fence_id;
@@ -376,6 +378,8 @@ impl GlyphAtlas {
         entry_last_used.clear();
         entry_fence_ids.clear();
         ascii_tables.clear();
+        cluster_entries.clear();
+        cluster_index.clear();
         *last_ascii_style_sig = 0;
         *last_ascii_table_idx = 0;
         *resident_bytes = 0;
@@ -1212,8 +1216,133 @@ impl GlyphAtlas {
     #[inline(always)]
     #[must_use]
     pub(crate) fn glyph_by_slot(&self, slot: u32) -> &RasterizedGlyph {
-        let Self { entries, .. } = self;
+        let Self {
+            entries,
+            cluster_entries,
+            ..
+        } = self;
+        if (slot & CLUSTER_GLYPH_SLOT_BIT) != 0 {
+            let idx: usize = (slot & !CLUSTER_GLYPH_SLOT_BIT) as usize;
+            return &cluster_entries[idx].2;
+        }
         &entries[slot as usize].1
+    }
+
+    /// Computes a deterministic 64-bit FNV-1a hash of a grapheme cluster string for zero-allocation lookup.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Extended grapheme cluster UTF-8 slice.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - 64-bit cluster hash.
+    #[inline(always)]
+    #[must_use]
+    fn hash_cluster_str(cluster: &str) -> u64 {
+        let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
+        for &byte_val in cluster.as_bytes() {
+            hash ^= byte_val as u64;
+            hash = hash.wrapping_mul(0x0100_0000_01B3);
+        }
+        hash
+    }
+
+    /// Returns a tagged arena slot for a multi-codepoint extended grapheme cluster, rasterizing through `provider` on a cache miss.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable glyph atlas reference.
+    /// - `&str` - Extended grapheme cluster UTF-8 slice.
+    /// - `f32` - Effective physical font size in pixels.
+    /// - `TextStyle` - Active typography style.
+    /// - `&dyn SystemFontProvider` - Native or deterministic font provider.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Tagged slot index readable via `glyph_by_slot`.
+    pub fn get_or_rasterize_cluster_slot_with(
+        &mut self,
+        cluster: &str,
+        physical_size: f32,
+        style: TextStyle,
+        provider: &dyn SystemFontProvider,
+    ) -> u32 {
+        let clamped: f32 =
+            physical_size.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_ANALYTIC_MAX_PHYSICAL_PX);
+        let size_tenths: u16 = (clamped * 10.0 + 0.5) as u16;
+        let style_sig: u32 = Self::pack_style_sig(
+            size_tenths,
+            style.get_weight().is_bold(),
+            style.get_family() == FontFamily::Monospace,
+            style.get_italic(),
+        );
+        let cluster_hash: u64 = Self::hash_cluster_str(cluster);
+        {
+            let Self {
+                cluster_entries,
+                cluster_index,
+                cache_hits,
+                ..
+            } = self;
+            if let Some(&idx) = cluster_index.get(&(cluster_hash, style_sig))
+                && let Some((cached_text, cached_sig, _)) = cluster_entries.get(idx as usize)
+                && *cached_sig == style_sig
+                && cached_text.as_str() == cluster
+            {
+                *cache_hits = cache_hits.wrapping_add(1);
+                return CLUSTER_GLYPH_SLOT_BIT | idx;
+            }
+            for (idx, (cached_text, cached_sig, _)) in cluster_entries.iter().enumerate() {
+                if *cached_sig == style_sig && cached_text.as_str() == cluster {
+                    *cache_hits = cache_hits.wrapping_add(1);
+                    return CLUSTER_GLYPH_SLOT_BIT | (idx as u32);
+                }
+            }
+        }
+        let glyph: RasterizedGlyph = provider
+            .rasterize_cluster(cluster, clamped, style)
+            .unwrap_or_else(|| rasterize_cluster_deterministic(cluster, clamped, style));
+        let Self {
+            cluster_entries,
+            cluster_index,
+            cache_misses,
+            revision,
+            ..
+        } = self;
+        let idx: u32 = cluster_entries.len() as u32;
+        cluster_entries.push((cluster.to_string(), style_sig, glyph));
+        let _: &mut u32 = cluster_index
+            .entry((cluster_hash, style_sig))
+            .or_insert(idx);
+        *cache_misses = cache_misses.wrapping_add(1);
+        *revision = revision.wrapping_add(1);
+        CLUSTER_GLYPH_SLOT_BIT | idx
+    }
+
+    /// Returns the cached `RasterizedGlyph` for a multi-codepoint extended grapheme cluster, rasterizing through `provider` on a miss.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable glyph atlas reference.
+    /// - `&str` - Extended grapheme cluster UTF-8 slice.
+    /// - `f32` - Effective physical font size in pixels.
+    /// - `TextStyle` - Active typography style.
+    /// - `&dyn SystemFontProvider` - Native or deterministic font provider.
+    ///
+    /// # Returns
+    ///
+    /// - `&RasterizedGlyph` - Cached alpha8 or straight RGBA8 cluster bitmap.
+    pub fn get_or_rasterize_cluster_with(
+        &mut self,
+        cluster: &str,
+        physical_size: f32,
+        style: TextStyle,
+        provider: &dyn SystemFontProvider,
+    ) -> &RasterizedGlyph {
+        let slot: u32 =
+            self.get_or_rasterize_cluster_slot_with(cluster, physical_size, style, provider);
+        self.glyph_by_slot(slot)
     }
 
     /// Returns the cached `RasterizedGlyph` for `key`, rasterizing and inserting it on a miss.
@@ -1302,6 +1431,18 @@ impl GlyphAtlas {
         let gh: usize = glyph.get_height() as usize;
         let cov: &[u8] = glyph.get_coverage().as_slice();
         let row_stride: usize = atlas_w * 4;
+        if glyph.is_color_rgba() {
+            let mut src_off: usize = 0;
+            let mut dst_off: usize = ((ry as usize) * atlas_w + (rx as usize)) * 4;
+            let copy_bytes: usize = gw * 4;
+            for _ in 0..gh {
+                pixels[dst_off..dst_off + copy_bytes]
+                    .copy_from_slice(&cov[src_off..src_off + copy_bytes]);
+                src_off += copy_bytes;
+                dst_off += row_stride;
+            }
+            return;
+        }
         let mut src_off: usize = 0;
         let mut dst_off: usize = ((ry as usize) * atlas_w + (rx as usize)) * 4;
         for _ in 0..gh {
@@ -1356,6 +1497,19 @@ impl GlyphAtlas {
         }
         let cov: &[u8] = glyph.get_coverage().as_slice();
         let row_stride: usize = atlas_w * 4;
+        if glyph.is_color_rgba() {
+            let mut src_off: usize = 0;
+            let mut dst_off: usize = ((ry as usize) * atlas_w + (rx as usize)) * 4;
+            let copy_bytes: usize = gw * 4;
+            let full_row_bytes: usize = full_w * 4;
+            for _ in 0..gh {
+                pixels[dst_off..dst_off + copy_bytes]
+                    .copy_from_slice(&cov[src_off..src_off + copy_bytes]);
+                src_off += full_row_bytes;
+                dst_off += row_stride;
+            }
+            return;
+        }
         let mut src_off: usize = 0;
         let mut dst_off: usize = ((ry as usize) * atlas_w + (rx as usize)) * 4;
         for _ in 0..gh {

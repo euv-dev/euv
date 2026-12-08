@@ -3271,20 +3271,128 @@ fn markdown_code_block_fill_height_collapse_expand_and_inline_badge_placeholder_
         None,
     );
     if let Some(left_id) = header_left {
-        app.get_scene().with_read(
+        let left_has_click: bool = app.get_scene().with_read(
             |tree: &SceneTree| {
-                if let Some(h) = tree.get_node(left_id).and_then(|n: &SceneNode| {
-                    n.get_handlers()
-                        .handler_for(&UiEventKind::Click(Point::default()))
-                }) && let Ok(mut f) = h.try_borrow_mut()
-                {
-                    f(&UiEvent::new(left_id, UiEventKind::Click(Point::default())));
-                }
+                tree.get_node(left_id)
+                    .and_then(|n: &SceneNode| {
+                        n.get_handlers()
+                            .handler_for(&UiEventKind::Click(Point::default()))
+                    })
+                    .is_some()
             },
-            (),
+            true,
         );
-        let _: FrameStats = app.step_frame().expect("header left click toggle");
+        assert!(!left_has_click);
     }
+    let expand_final: Point = find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_EXPAND)
+        .expect("expand button remains active until right toggle clicked");
+    click_in_app(&mut app, expand_final);
     assert!(find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_COLLAPSE).is_some());
     clear_network_image_cache();
+}
+
+#[test]
+fn code_block_only_right_toggle_button_controls_collapse_not_left_header() {
+    reset_reactive_runtime();
+    clear_provided_theme();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(900, 620)
+        .set_render(RenderConfig::software());
+    let mut app: App = App::headless(cfg).expect("headless code block dedup app");
+    let root_id: NodeId = app.mount(move || {
+        let block: NodeId = EuvCodeBlock::new(
+            "fn alpha() -> i32 { 1 }\nfn beta() -> i32 { 2 }\nfn gamma() -> i32 { 3 }".to_string(),
+            tokens,
+        )
+        .language("rust")
+        .mount();
+        let host_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+        };
+        view! {
+            column {
+                style: host_st
+                { block }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("initial code block dedup frame");
+    let (left_id, left_bounds, left_cursor, left_has_click, left_canvas_count): (
+        NodeId,
+        Rect,
+        CursorIcon,
+        bool,
+        usize,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let cb_root: NodeId = tree.children_vec(root_id)[0];
+            let hdr_row: NodeId = tree.children_vec(cb_root)[0];
+            let left_row: NodeId = tree.children_vec(hdr_row)[0];
+            let left_node: &SceneNode = tree.get_node(left_row).expect("left_row exists");
+            let cursor: CursorIcon = left_node.style_ref().paint_ref().get_cursor();
+            let has_click: bool = left_node
+                .get_handlers()
+                .handler_for(&UiEventKind::Click(Point::default()))
+                .is_some();
+            let canvas_count: usize = tree
+                .children_vec(left_row)
+                .into_iter()
+                .filter(|&cid: &NodeId| {
+                    tree.get_node(cid)
+                        .is_some_and(|n: &SceneNode| matches!(n.get_kind(), NodeKind::Canvas(_)))
+                })
+                .count();
+            let bounds: Rect = tree.node_screen_bounds(left_row).unwrap_or_default();
+            (left_row, bounds, cursor, has_click, canvas_count)
+        },
+        (
+            NodeId::default(),
+            Rect::default(),
+            CursorIcon::Pointer,
+            true,
+            1,
+        ),
+    );
+    assert_ne!(left_id, NodeId::default());
+    assert_eq!(
+        left_cursor,
+        CursorIcon::Default,
+        "left header must not show pointer hover cursor"
+    );
+    assert!(
+        !left_has_click,
+        "left header must not attach duplicate collapse click handler"
+    );
+    assert_eq!(
+        left_canvas_count, 0,
+        "left header must not mount duplicate collapse chevron canvas"
+    );
+    let left_center: Point = Point::new(
+        left_bounds.get_x() + left_bounds.get_width() * 0.5,
+        left_bounds.get_y() + left_bounds.get_height() * 0.5,
+    );
+    click_in_app(&mut app, left_center);
+    assert!(
+        find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_COLLAPSE).is_some(),
+        "clicking left header must keep code block expanded"
+    );
+    let collapse_pt: Point = find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_COLLAPSE)
+        .expect("right collapse button");
+    click_in_app(&mut app, collapse_pt);
+    let expand_pt: Point = find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_EXPAND)
+        .expect("right toggle button must collapse code block");
+    click_in_app(&mut app, left_center);
+    assert!(
+        find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_EXPAND).is_some(),
+        "clicking left header while collapsed must not expand code block"
+    );
+    click_in_app(&mut app, expand_pt);
+    assert!(
+        find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_COLLAPSE).is_some(),
+        "right toggle button must expand code block again"
+    );
 }

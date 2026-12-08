@@ -156,6 +156,7 @@ impl Default for SceneTree {
             dirty_layout_nodes: Vec::new(),
             dirty_layout_overflow: true,
             paint_only_revision: 0,
+            pending_interaction_events: Vec::new(),
         }
     }
 }
@@ -3266,35 +3267,52 @@ impl SceneTree {
         any_updated
     }
 
-    /// Clears transient hover, pressed, and focus flags within `root`'s subtree in O(depth) using `FocusManager` ancestor checks.
+    /// Clears transient hover, pressed, and focus flags within `root`'s subtree in O(depth) using `FocusManager` ancestor checks, queueing `PointerLeave`, `PointerCancel`, and `Blur` callbacks for safe outside-borrow dispatch.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable scene tree.
-    /// - `NodeId` - Root node being hidden.
+    /// - `NodeId` - Root node being hidden, detached, or disposed.
     pub fn clear_subtree_hover(&mut self, root: NodeId) {
         let hovered_opt: Option<NodeId> = self.get_focus().hovered_node();
+        let mut cleared_leave_nodes: Vec<NodeId> = Vec::new();
         if let Some(hovered_id) = hovered_opt
             && self.is_in_subtree(hovered_id, root)
         {
+            let prev_tint_target: Option<NodeId> =
+                PaintPass::resolve_hover_tint_target(self, hovered_opt);
             self.get_mut_focus().set_hovered(None);
             let mut walk: Option<NodeId> = Some(hovered_id);
             while let Some(cur) = walk {
                 let mut dirty_paint: bool = false;
+                let mut leave_handler: Option<UiEventHandler> = None;
                 let next_parent: Option<NodeId> = if let Some(node) = self.get_node_mut(cur) {
                     if node.get_interaction().get_hovered() {
                         node.get_mut_interaction().set_hovered(false);
                         dirty_paint = node.hover_paint().is_some()
                             || node.style_ref().layout_ref().get_overflow() == Overflow::Scroll;
+                        leave_handler = node.get_handlers().handler_for(&UiEventKind::PointerLeave);
+                        cleared_leave_nodes.push(cur);
                     }
                     node.parent_id()
                 } else {
                     None
                 };
+                if let Some(handler) = leave_handler {
+                    let Self {
+                        pending_interaction_events,
+                        ..
+                    } = self;
+                    pending_interaction_events
+                        .push((handler, UiEvent::new(cur, UiEventKind::PointerLeave)));
+                }
                 if dirty_paint {
                     self.mark_dirty(cur, DIRTY_PAINT);
                 }
                 walk = next_parent;
+            }
+            if let Some(tint_id) = prev_tint_target {
+                self.mark_dirty(tint_id, DIRTY_PAINT);
             }
         }
         let pressed_opt: Option<NodeId> = self.get_focus().pressed_node();
@@ -3302,18 +3320,73 @@ impl SceneTree {
             && self.is_in_subtree(pressed_id, root)
         {
             self.get_mut_focus().set_pressed(None);
+            let mut cancel_event: Option<(UiEventHandler, UiEvent)> = None;
             if let Some(node) = self.get_node_mut(pressed_id) {
                 node.get_mut_interaction().set_pressed(false);
+                if let Some(handler) = node.get_handlers().handler_for(&UiEventKind::PointerCancel)
+                {
+                    cancel_event = Some((
+                        handler,
+                        UiEvent::new(pressed_id, UiEventKind::PointerCancel),
+                    ));
+                } else if !cleared_leave_nodes.contains(&pressed_id)
+                    && let Some(handler) =
+                        node.get_handlers().handler_for(&UiEventKind::PointerLeave)
+                {
+                    cancel_event =
+                        Some((handler, UiEvent::new(pressed_id, UiEventKind::PointerLeave)));
+                }
             }
+            if let Some(ev) = cancel_event {
+                let Self {
+                    pending_interaction_events,
+                    ..
+                } = self;
+                pending_interaction_events.push(ev);
+            }
+            self.mark_dirty(pressed_id, DIRTY_PAINT);
         }
         let focused_opt: Option<NodeId> = self.get_focus().focused_node();
         if let Some(focused_id) = focused_opt
             && self.is_in_subtree(focused_id, root)
         {
             self.get_mut_focus().set_focused(None);
+            let mut blur_event: Option<(UiEventHandler, UiEvent)> = None;
             if let Some(node) = self.get_node_mut(focused_id) {
                 node.get_mut_interaction().set_focused(false);
+                if let Some(handler) = node.get_handlers().handler_for(&UiEventKind::Blur) {
+                    blur_event = Some((handler, UiEvent::new(focused_id, UiEventKind::Blur)));
+                }
             }
+            if let Some(ev) = blur_event {
+                let Self {
+                    pending_interaction_events,
+                    ..
+                } = self;
+                pending_interaction_events.push(ev);
+            }
+            self.mark_dirty(focused_id, DIRTY_PAINT);
+        }
+    }
+
+    /// Drains any deferred interaction teardown callbacks (`PointerLeave`, `PointerCancel`, `Blur`) queued by subtree hide/detach/dispose operations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<(UiEventHandler, UiEvent)>` - Ordered callbacks ready to invoke outside any tree borrow.
+    pub(crate) fn take_pending_interaction_events(&mut self) -> Vec<(UiEventHandler, UiEvent)> {
+        let Self {
+            pending_interaction_events,
+            ..
+        } = self;
+        if pending_interaction_events.is_empty() {
+            Vec::new()
+        } else {
+            take(pending_interaction_events)
         }
     }
 
@@ -5607,6 +5680,19 @@ impl SceneHandle {
         }
     }
 
+    /// Drains any deferred interaction teardown callbacks queued inside the retained `SceneTree`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<(UiEventHandler, UiEvent)>` - Ordered callbacks ready to invoke outside any tree borrow.
+    pub(crate) fn take_pending_interaction_events(&self) -> Vec<(UiEventHandler, UiEvent)> {
+        self.with_write(SceneTree::take_pending_interaction_events, Vec::new())
+    }
+
     /// Updates virtualized scroll metrics `(scroll_y, content_height)` on `id` for accurate scrollbar thumbs.
     ///
     /// # Arguments
@@ -6197,6 +6283,7 @@ impl Context {
         let breakpoint: Signal<Breakpoint> = Signal::new_detached(Breakpoint::Expanded);
         let viewport_size: Signal<Size> = Signal::new_detached(Size::new(1200.0, 800.0));
         let theme_mode: Signal<ThemeMode> = Signal::new_detached(ThemeMode::Light);
+        let system_prefers_dark: Signal<bool> = Signal::new_detached(false);
         let safe_area: Signal<SafeAreaInsets> = Signal::new_detached(SafeAreaInsets::default());
         let gesture: Signal<Option<GestureEvent>> = Signal::new_detached(None);
         let swipe_drag_offset: Signal<f32> = Signal::new_detached(0.0);
@@ -6220,10 +6307,11 @@ impl Context {
         let immersive_fullscreen: Signal<bool> = Signal::new_detached(false);
         let device_motion: Signal<DeviceMotionSample> =
             Signal::new_detached(DeviceMotionSample::default());
-        let owned_signals: [SignalId; 24] = [
+        let owned_signals: [SignalId; 25] = [
             breakpoint.id(),
             viewport_size.id(),
             theme_mode.id(),
+            system_prefers_dark.id(),
             safe_area.id(),
             gesture.id(),
             swipe_drag_offset.id(),
@@ -6251,6 +6339,7 @@ impl Context {
             breakpoint,
             viewport_size,
             theme_mode,
+            system_prefers_dark,
             platform,
             safe_area,
             gesture,
@@ -6279,6 +6368,7 @@ impl Context {
                 clock_ms: Cell::new(0),
                 next_timer_id: Cell::new(0),
                 pending_timers: RefCell::new(Vec::new()),
+                storage: RefCell::new(PlatformStorageHandle::in_memory()),
                 owned_signals,
                 runtime_epoch: current_runtime_epoch(),
             }),
@@ -6311,6 +6401,130 @@ impl Context {
     #[must_use]
     pub fn safe_area(&self) -> SafeAreaInsets {
         self.get_safe_area().get()
+    }
+
+    /// Returns the reactive `Signal<bool>` reflecting whether the host OS currently prefers Dark appearance.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<bool>` - Reactive system dark-mode preference signal.
+    #[must_use]
+    pub fn system_prefers_dark_signal(&self) -> Signal<bool> {
+        self.get_system_prefers_dark()
+    }
+
+    /// Reads whether the host OS currently prefers Dark appearance reactively, subscribing the enclosing `Effect` or `Memo`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the host OS is in Dark appearance; `false` for Light.
+    #[must_use]
+    pub fn system_prefers_dark(&self) -> bool {
+        self.get_system_prefers_dark().get()
+    }
+
+    /// Returns a cloned handle to the active cross-platform persistent key-value storage backend.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformStorageHandle` - Cloned persistent storage handle.
+    #[must_use]
+    pub fn storage_handle(&self) -> PlatformStorageHandle {
+        let Self { shared, .. } = self;
+        shared.storage.borrow().clone()
+    }
+
+    /// Replaces the active cross-platform persistent key-value storage handle bound to this context.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `PlatformStorageHandle` - Storage handle provided by the platform backend or test harness.
+    pub fn set_storage(&self, storage: PlatformStorageHandle) {
+        let Self { shared, .. } = self;
+        *shared.storage.borrow_mut() = storage;
+    }
+
+    /// Reads a UTF-8 value persisted under `key` from cross-platform local storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `&str` - Non-empty preference key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Persisted value when present; `None` if missing or when `key` is empty.
+    #[must_use]
+    pub fn storage_get(&self, key: &str) -> Option<String> {
+        if key.is_empty() {
+            return None;
+        }
+        let handle: PlatformStorageHandle = self.storage_handle();
+        handle.get(key)
+    }
+
+    /// Persists a UTF-8 `value` under `key` in cross-platform local storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `&str` - Non-empty preference key.
+    /// - `&str` - UTF-8 value to persist.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when persisted successfully; `false` when `key` is empty or the backend rejected the write.
+    pub fn storage_set(&self, key: &str, value: &str) -> bool {
+        if key.is_empty() {
+            return false;
+        }
+        let handle: PlatformStorageHandle = self.storage_handle();
+        handle.set(key, value).is_ok()
+    }
+
+    /// Removes `key` from cross-platform local storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `&str` - Non-empty preference key to remove.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when removed successfully; `false` when `key` is empty or the backend rejected the removal.
+    pub fn storage_remove(&self, key: &str) -> bool {
+        if key.is_empty() {
+            return false;
+        }
+        let handle: PlatformStorageHandle = self.storage_handle();
+        handle.remove(key).is_ok()
+    }
+
+    /// Clears all persisted key-value entries from cross-platform local storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when cleared successfully; `false` on backend error.
+    pub fn storage_clear(&self) -> bool {
+        let handle: PlatformStorageHandle = self.storage_handle();
+        handle.clear().is_ok()
     }
 
     /// Returns the reactive `Signal<bool>` indicating whether immersive fullscreen mode is active.

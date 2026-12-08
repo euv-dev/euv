@@ -852,3 +852,562 @@ pub(crate) fn host_apply_common_window_state(
         | WindowCommand::SetStatusBarStyle(_, _) => false,
     }
 }
+
+/// Resolves the canonical OS-standard JSON preferences file path from explicit environment inputs for deterministic cross-platform testing.
+///
+/// # Arguments
+///
+/// - `Option<&str>` - Explicit `EUV_PREFS_PATH` override when set.
+/// - `Option<&str>` - User home directory (`HOME` / `USERPROFILE`).
+/// - `Option<&str>` - Optional `XDG_CONFIG_HOME` directory on Unix/Linux.
+/// - `Option<&str>` - Optional `APPDATA` roaming directory on Windows.
+/// - `bool` - `true` when targeting macOS (`~/Library/Application Support/euv/prefs.json`).
+/// - `bool` - `true` when targeting Windows (`%APPDATA%\euv\prefs.json`).
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Resolved preferences JSON path when a root directory is available.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn resolve_default_prefs_path_for(
+    env_override: Option<&str>,
+    home: Option<&str>,
+    xdg_config: Option<&str>,
+    appdata: Option<&str>,
+    is_macos: bool,
+    is_windows: bool,
+) -> Option<PathBuf> {
+    if let Some(raw_override) = env_override {
+        let trimmed: &str = raw_override.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    if is_macos {
+        let home_dir: &str = home.map(str::trim).filter(|val: &&str| !val.is_empty())?;
+        return Some(
+            PathBuf::from(home_dir)
+                .join(PREFS_MACOS_LIBRARY_DIR)
+                .join(PREFS_MACOS_APP_SUPPORT_DIR)
+                .join(PREFS_APP_DIR_NAME)
+                .join(PREFS_FILE_NAME),
+        );
+    }
+    if is_windows {
+        let base_dir: &str = appdata
+            .map(str::trim)
+            .filter(|val: &&str| !val.is_empty())
+            .or_else(|| home.map(str::trim).filter(|val: &&str| !val.is_empty()))?;
+        return Some(
+            PathBuf::from(base_dir)
+                .join(PREFS_APP_DIR_NAME)
+                .join(PREFS_FILE_NAME),
+        );
+    }
+    if let Some(xdg_dir) = xdg_config
+        .map(str::trim)
+        .filter(|val: &&str| !val.is_empty())
+    {
+        return Some(
+            PathBuf::from(xdg_dir)
+                .join(PREFS_APP_DIR_NAME)
+                .join(PREFS_FILE_NAME),
+        );
+    }
+    let home_dir: &str = home.map(str::trim).filter(|val: &&str| !val.is_empty())?;
+    Some(
+        PathBuf::from(home_dir)
+            .join(PREFS_UNIX_CONFIG_DIR)
+            .join(PREFS_APP_DIR_NAME)
+            .join(PREFS_FILE_NAME),
+    )
+}
+
+/// Resolves the active process's persistent JSON preferences path, honoring `EUV_PREFS_PATH` when set.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Target preferences JSON file path.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn resolve_default_prefs_path() -> Option<PathBuf> {
+    let env_override: Option<String> = env::var(ENV_EUV_PREFS_PATH).ok();
+    let home: Option<String> = env::var(PREFS_ENV_HOME)
+        .ok()
+        .or_else(|| env::var(PREFS_ENV_USERPROFILE).ok());
+    let xdg_config: Option<String> = env::var(PREFS_ENV_XDG_CONFIG_HOME).ok();
+    let appdata: Option<String> = env::var(PREFS_ENV_APPDATA).ok();
+    resolve_default_prefs_path_for(
+        env_override.as_deref(),
+        home.as_deref(),
+        xdg_config.as_deref(),
+        appdata.as_deref(),
+        cfg!(target_os = "macos"),
+        cfg!(target_os = "windows"),
+    )
+}
+
+/// Loads all UTF-8 string entries from a JSON preferences file, returning an empty map cleanly when missing or corrupted.
+///
+/// # Arguments
+///
+/// - `&Path` - Source JSON preferences file path.
+///
+/// # Returns
+///
+/// - `BTreeMap<String, String>` - Loaded key-value entries.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn load_prefs_json_map(path: &Path) -> BTreeMap<String, String> {
+    let Ok(raw_text) = fs::read_to_string(path) else {
+        return BTreeMap::new();
+    };
+    let Ok(Value::Object(obj)) = from_str::<Value>(raw_text.as_str()) else {
+        return BTreeMap::new();
+    };
+    let mut map: BTreeMap<String, String> = BTreeMap::new();
+    for (key, value) in obj {
+        if let Value::String(text) = value {
+            let _: Option<String> = map.insert(key, text);
+        }
+    }
+    map
+}
+
+/// Atomically persists `entries` as deterministic JSON to `path` via sibling temporary file creation and rename.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination JSON preferences file path.
+/// - `&BTreeMap<String, String>` - Sorted key-value preference map to persist.
+///
+/// # Returns
+///
+/// - `Result<(), PlatformError>` - Atomic write status.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_prefs_json_map_atomic(
+    path: &Path,
+    entries: &BTreeMap<String, String>,
+) -> Result<(), PlatformError> {
+    if let Some(parent_dir) = path.parent()
+        && !parent_dir.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent_dir)
+            .map_err(|err: io::Error| PlatformError::SurfaceError(err.to_string()))?;
+    }
+    let payload: String = to_string_pretty(entries)
+        .map_err(|err: serde_json::Error| PlatformError::SurfaceError(err.to_string()))?;
+    let seq: u64 = PREFS_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |dur: Duration| dur.as_nanos());
+    let tmp_name: String = format!(".{PREFS_FILE_NAME}.{stamp}.{seq}.tmp");
+    let tmp_path: PathBuf = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
+        _ => PathBuf::from(tmp_name),
+    };
+    let write_res: Result<(), io::Error> = (|| -> Result<(), io::Error> {
+        let mut file: File = File::create(&tmp_path)?;
+        file.write_all(payload.as_bytes())?;
+        let _: Result<(), io::Error> = file.sync_all();
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _: Result<(), io::Error> = fs::remove_file(&tmp_path);
+        return Err(PlatformError::SurfaceError(err.to_string()));
+    }
+    if let Err(first_err) = fs::rename(&tmp_path, path) {
+        let _: Result<(), io::Error> = fs::remove_file(path);
+        if let Err(second_err) = fs::rename(&tmp_path, path) {
+            let _: Result<(), io::Error> = fs::remove_file(&tmp_path);
+            return Err(PlatformError::SurfaceError(format!(
+                "{first_err}; {second_err}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Reads a single key from the atomic JSON preferences store under the process-wide file lock.
+///
+/// # Arguments
+///
+/// - `Option<&Path>` - Optional explicit file path overriding OS default resolution.
+/// - `&str` - Preference key.
+///
+/// # Returns
+///
+/// - `Option<String>` - Stored value when present.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn disk_prefs_get(custom_path: Option<&Path>, key: &str) -> Option<String> {
+    let resolved: PathBuf = match custom_path {
+        Some(path) => path.to_path_buf(),
+        None => resolve_default_prefs_path()?,
+    };
+    let lock: &Mutex<()> = PREFS_FILE_LOCK.get_or_init(|| Mutex::new(()));
+    let _guard: MutexGuard<'_, ()> = lock
+        .lock()
+        .unwrap_or_else(|poison: PoisonError<MutexGuard<'_, ()>>| poison.into_inner());
+    load_prefs_json_map(&resolved).remove(key)
+}
+
+/// Inserts or updates a single key in the atomic JSON preferences store under the process-wide file lock.
+///
+/// # Arguments
+///
+/// - `Option<&Path>` - Optional explicit file path overriding OS default resolution.
+/// - `&str` - Preference key.
+/// - `&str` - Preference value.
+///
+/// # Returns
+///
+/// - `Result<(), PlatformError>` - Persistence status.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn disk_prefs_set(
+    custom_path: Option<&Path>,
+    key: &str,
+    value: &str,
+) -> Result<(), PlatformError> {
+    let resolved: PathBuf = match custom_path {
+        Some(path) => path.to_path_buf(),
+        None => resolve_default_prefs_path()
+            .ok_or_else(|| PlatformError::SurfaceError(ERR_PREFS_PATH_UNAVAILABLE.to_string()))?,
+    };
+    let lock: &Mutex<()> = PREFS_FILE_LOCK.get_or_init(|| Mutex::new(()));
+    let _guard: MutexGuard<'_, ()> = lock
+        .lock()
+        .unwrap_or_else(|poison: PoisonError<MutexGuard<'_, ()>>| poison.into_inner());
+    let mut map: BTreeMap<String, String> = load_prefs_json_map(&resolved);
+    let _: Option<String> = map.insert(key.to_string(), value.to_string());
+    save_prefs_json_map_atomic(&resolved, &map)
+}
+
+/// Removes a single key from the atomic JSON preferences store under the process-wide file lock.
+///
+/// # Arguments
+///
+/// - `Option<&Path>` - Optional explicit file path overriding OS default resolution.
+/// - `&str` - Preference key to remove.
+///
+/// # Returns
+///
+/// - `Result<(), PlatformError>` - Removal status.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn disk_prefs_remove(
+    custom_path: Option<&Path>,
+    key: &str,
+) -> Result<(), PlatformError> {
+    let resolved: PathBuf = match custom_path {
+        Some(path) => path.to_path_buf(),
+        None => resolve_default_prefs_path()
+            .ok_or_else(|| PlatformError::SurfaceError(ERR_PREFS_PATH_UNAVAILABLE.to_string()))?,
+    };
+    let lock: &Mutex<()> = PREFS_FILE_LOCK.get_or_init(|| Mutex::new(()));
+    let _guard: MutexGuard<'_, ()> = lock
+        .lock()
+        .unwrap_or_else(|poison: PoisonError<MutexGuard<'_, ()>>| poison.into_inner());
+    let mut map: BTreeMap<String, String> = load_prefs_json_map(&resolved);
+    if map.remove(key).is_some() {
+        save_prefs_json_map_atomic(&resolved, &map)?;
+    }
+    Ok(())
+}
+
+/// Clears all keys from the atomic JSON preferences store under the process-wide file lock.
+///
+/// # Arguments
+///
+/// - `Option<&Path>` - Optional explicit file path overriding OS default resolution.
+///
+/// # Returns
+///
+/// - `Result<(), PlatformError>` - Clear status.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn disk_prefs_clear(custom_path: Option<&Path>) -> Result<(), PlatformError> {
+    let resolved: PathBuf = match custom_path {
+        Some(path) => path.to_path_buf(),
+        None => resolve_default_prefs_path()
+            .ok_or_else(|| PlatformError::SurfaceError(ERR_PREFS_PATH_UNAVAILABLE.to_string()))?,
+    };
+    let lock: &Mutex<()> = PREFS_FILE_LOCK.get_or_init(|| Mutex::new(()));
+    let _guard: MutexGuard<'_, ()> = lock
+        .lock()
+        .unwrap_or_else(|poison: PoisonError<MutexGuard<'_, ()>>| poison.into_inner());
+    save_prefs_json_map_atomic(&resolved, &BTreeMap::new())
+}
+
+/// Parses a normalized theme token (`dark`/`light`/`prefer-dark`/`prefer-light`/`1`/`0`) into `ThemeMode`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw token text.
+///
+/// # Returns
+///
+/// - `Option<ThemeMode>` - Parsed theme mode when recognized.
+#[must_use]
+pub fn parse_theme_mode_token(raw: &str) -> Option<ThemeMode> {
+    let lower: String = raw.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        THEME_TOKEN_DARK | "prefer-dark" | "night" | "darkaqua" | "1" | THEME_TOKEN_TRUE => {
+            Some(ThemeMode::Dark)
+        }
+        THEME_TOKEN_LIGHT | "prefer-light" | "day" | "aqua" | "0" | THEME_TOKEN_FALSE => {
+            Some(ThemeMode::Light)
+        }
+        _ => None,
+    }
+}
+
+/// Parses standard terminal `COLORFGBG` (`fg;bg` or `fg;extra;bg`) into `ThemeMode`.
+///
+/// # Arguments
+///
+/// - `&str` - `COLORFGBG` environment variable string.
+///
+/// # Returns
+///
+/// - `Option<ThemeMode>` - Detected dark or light background theme when parseable.
+#[must_use]
+pub fn parse_colorfgbg_theme(raw: &str) -> Option<ThemeMode> {
+    let bg_str: &str = raw
+        .split(';')
+        .map(str::trim)
+        .rfind(|part: &&str| !part.is_empty())?;
+    let bg: u16 = bg_str.parse::<u16>().ok()?;
+    if bg < 7 || bg == 8 {
+        return Some(ThemeMode::Dark);
+    }
+    if bg <= 15 {
+        return Some(ThemeMode::Light);
+    }
+    if (232..=243).contains(&bg) {
+        return Some(ThemeMode::Dark);
+    }
+    if (244..=255).contains(&bg) {
+        return Some(ThemeMode::Light);
+    }
+    if (16..=231).contains(&bg) {
+        let idx: u16 = bg - 16;
+        let r_level: u16 = idx / 36;
+        let g_level: u16 = (idx % 36) / 6;
+        let b_level: u16 = idx % 6;
+        let luma_weighted: u16 = r_level * 21 + g_level * 72 + b_level * 7;
+        return Some(if luma_weighted < 250 {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        });
+    }
+    None
+}
+
+/// Parses GTK `settings.ini` contents for `gtk-application-prefer-dark-theme`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw UTF-8 contents of `settings.ini`.
+///
+/// # Returns
+///
+/// - `Option<ThemeMode>` - Parsed dark or light preference when declared.
+#[must_use]
+pub fn parse_gtk_settings_ini_theme(contents: &str) -> Option<ThemeMode> {
+    for raw_line in contents.lines() {
+        let trimmed: &str = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+            continue;
+        }
+        let Some((key, val)) = trimmed.split_once('=') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case(GTK_PREFER_DARK_KEY) {
+            let lower_val: String = val.trim().to_ascii_lowercase();
+            let raw: &str = lower_val.as_str();
+            if raw == "1" || raw == THEME_TOKEN_TRUE || raw == "yes" {
+                return Some(ThemeMode::Dark);
+            }
+            if raw == "0" || raw == THEME_TOKEN_FALSE || raw == "no" {
+                return Some(ThemeMode::Light);
+            }
+            return None;
+        }
+    }
+    None
+}
+
+/// Resolves Linux desktop appearance from fast non-blocking environment and GTK config hints.
+///
+/// # Arguments
+///
+/// - `Option<&str>` - `EUV_SYSTEM_THEME` override value.
+/// - `Option<&str>` - `GTK_THEME` environment value.
+/// - `Option<&str>` - Secondary desktop hint (`ADW_DEBUG_COLOR_SCHEME` / `QT_STYLE_OVERRIDE` / `KDE_COLOR_SCHEME`).
+/// - `Option<&str>` - Optional contents of `gtk-3.0/settings.ini` or `gtk-4.0/settings.ini`.
+/// - `Option<&str>` - Optional `COLORFGBG` environment value.
+///
+/// # Returns
+///
+/// - `ThemeMode` - Resolved Linux appearance mode (`ThemeMode::Light` fallback).
+#[must_use]
+pub fn parse_linux_theme_hints(
+    euv_theme: Option<&str>,
+    gtk_theme: Option<&str>,
+    desktop_hint: Option<&str>,
+    gtk_ini: Option<&str>,
+    colorfgbg: Option<&str>,
+) -> ThemeMode {
+    if let Some(mode) = euv_theme.and_then(parse_theme_mode_token) {
+        return mode;
+    }
+    if let Some(raw_gtk) = gtk_theme {
+        let lower: String = raw_gtk.trim().to_ascii_lowercase();
+        if lower == THEME_TOKEN_DARK
+            || lower.contains(GTK_THEME_COLON_DARK)
+            || lower.ends_with(GTK_THEME_DASH_DARK)
+        {
+            return ThemeMode::Dark;
+        }
+        if lower == THEME_TOKEN_LIGHT
+            || lower.contains(GTK_THEME_COLON_LIGHT)
+            || lower.ends_with(GTK_THEME_DASH_LIGHT)
+        {
+            return ThemeMode::Light;
+        }
+    }
+    if let Some(raw_hint) = desktop_hint {
+        let lower: String = raw_hint.trim().to_ascii_lowercase();
+        if lower.contains(THEME_TOKEN_DARK) {
+            return ThemeMode::Dark;
+        }
+        if lower.contains(THEME_TOKEN_LIGHT) {
+            return ThemeMode::Light;
+        }
+    }
+    if let Some(mode) = gtk_ini.and_then(parse_gtk_settings_ini_theme) {
+        return mode;
+    }
+    if let Some(mode) = colorfgbg.and_then(parse_colorfgbg_theme) {
+        return mode;
+    }
+    ThemeMode::Light
+}
+
+/// Converts an optional Windows `AppsUseLightTheme` `REG_DWORD` registry value into `ThemeMode` (`Some(0) => Dark`, otherwise `=> Light`).
+///
+/// # Arguments
+///
+/// - `Option<u32>` - Registry value read from `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`.
+///
+/// # Returns
+///
+/// - `ThemeMode` - Resolved Windows appearance mode.
+#[must_use]
+pub fn parse_windows_light_theme_registry(reg_value: Option<u32>) -> ThemeMode {
+    match reg_value {
+        Some(dword) => parse_windows_apps_use_light_theme(dword),
+        None => ThemeMode::Light,
+    }
+}
+
+/// Resolves macOS appearance from `NSAppearance.name` with `NSUserDefaults AppleInterfaceStyle` fallback.
+///
+/// # Arguments
+///
+/// - `Option<&str>` - `NSApp.effectiveAppearance.name` UTF-8 string when available.
+/// - `Option<&str>` - `NSUserDefaults.standardUserDefaults.stringForKey:@"AppleInterfaceStyle"` fallback value.
+///
+/// # Returns
+///
+/// - `ThemeMode` - Resolved macOS appearance mode.
+#[must_use]
+pub fn parse_macos_appearance_name(
+    appearance_name: Option<&str>,
+    apple_interface_style: Option<&str>,
+) -> ThemeMode {
+    if let Some(name) = appearance_name
+        .map(str::trim)
+        .filter(|val: &&str| !val.is_empty())
+    {
+        return if name.to_ascii_lowercase().contains(THEME_TOKEN_DARK) {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+    }
+    if let Some(style) = apple_interface_style
+        .map(str::trim)
+        .filter(|val: &&str| !val.is_empty())
+        && style.to_ascii_lowercase().contains(THEME_TOKEN_DARK)
+    {
+        return ThemeMode::Dark;
+    }
+    ThemeMode::Light
+}
+
+/// Detects active Linux desktop light/dark appearance via fast non-blocking environment and GTK config inspection.
+///
+/// # Returns
+///
+/// - `ThemeMode` - Detected Linux appearance mode.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn detect_linux_system_theme() -> ThemeMode {
+    let euv_theme: Option<String> = env::var(ENV_EUV_SYSTEM_THEME).ok();
+    let gtk_theme: Option<String> = env::var(PREFS_ENV_GTK_THEME).ok();
+    let desktop_hint: Option<String> = env::var(PREFS_ENV_ADW_DEBUG_COLOR_SCHEME)
+        .ok()
+        .or_else(|| env::var(PREFS_ENV_QT_STYLE_OVERRIDE).ok())
+        .or_else(|| env::var(PREFS_ENV_KDE_COLOR_SCHEME).ok());
+    let config_root: Option<PathBuf> = env::var(PREFS_ENV_XDG_CONFIG_HOME)
+        .ok()
+        .filter(|val: &String| !val.trim().is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var(PREFS_ENV_HOME)
+                .ok()
+                .filter(|val: &String| !val.trim().is_empty())
+                .map(|home: String| PathBuf::from(home).join(PREFS_UNIX_CONFIG_DIR))
+        });
+    let gtk_ini: Option<String> = config_root.and_then(|root: PathBuf| {
+        fs::read_to_string(root.join(GTK4_CONFIG_DIR).join(GTK_SETTINGS_INI_FILE))
+            .ok()
+            .or_else(|| {
+                fs::read_to_string(root.join(GTK3_CONFIG_DIR).join(GTK_SETTINGS_INI_FILE)).ok()
+            })
+    });
+    let colorfgbg: Option<String> = env::var(PREFS_ENV_COLORFGBG).ok();
+    parse_linux_theme_hints(
+        euv_theme.as_deref(),
+        gtk_theme.as_deref(),
+        desktop_hint.as_deref(),
+        gtk_ini.as_deref(),
+        colorfgbg.as_deref(),
+    )
+}
+
+/// Detects active terminal light/dark appearance via `EUV_SYSTEM_THEME` and `COLORFGBG`, falling back to `default_mode`.
+///
+/// # Arguments
+///
+/// - `ThemeMode` - Fallback theme mode when neither environment variable is set.
+///
+/// # Returns
+///
+/// - `ThemeMode` - Resolved terminal appearance mode.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn detect_terminal_system_theme(default_mode: ThemeMode) -> ThemeMode {
+    if let Ok(raw_override) = env::var(ENV_EUV_SYSTEM_THEME)
+        && let Some(mode) = parse_theme_mode_token(raw_override.as_str())
+    {
+        return mode;
+    }
+    if let Ok(raw_cfgbg) = env::var(PREFS_ENV_COLORFGBG)
+        && let Some(mode) = parse_colorfgbg_theme(raw_cfgbg.as_str())
+    {
+        return mode;
+    }
+    default_mode
+}

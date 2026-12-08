@@ -23,6 +23,139 @@ pub fn web_system_theme() -> ThemeMode {
     }
 }
 
+/// Registers a one-time browser `matchMedia("(prefers-color-scheme: dark)")` `change` listener that wakes demand-driven rendering immediately.
+pub(crate) fn web_attach_dark_mode_listener() {
+    let already: bool = WEB_DARK_MEDIA_LISTENER_ATTACHED.with(Cell::get);
+    if already {
+        return;
+    }
+    let Some(win) = window() else {
+        return;
+    };
+    let Ok(Some(mql)) = win.match_media(WEB_DARK_MEDIA_QUERY) else {
+        return;
+    };
+    let on_change: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(|_ev: Event| {
+        notify_frame_needed();
+    }) as Box<dyn FnMut(Event)>);
+    if mql
+        .add_event_listener_with_callback(WEB_EVENT_CHANGE, on_change.as_ref().unchecked_ref())
+        .is_ok()
+    {
+        on_change.forget();
+        WEB_DARK_MEDIA_LISTENER_ATTACHED.with(|flag: &Cell<bool>| flag.set(true));
+    }
+}
+
+/// Reads a UTF-8 string from `window.localStorage` (`None` when unavailable or restricted).
+///
+/// # Arguments
+///
+/// - `&str` - Preference key.
+///
+/// # Returns
+///
+/// - `Option<String>` - Stored preference value when present.
+#[must_use]
+pub(crate) fn web_local_storage_get(key: &str) -> Option<String> {
+    let win: Window = window()?;
+    let storage: JsValue = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_LOCAL_STORAGE))
+        .ok()
+        .filter(|val: &JsValue| !val.is_null() && !val.is_undefined())?;
+    let get_fn: Function = Reflect::get(&storage, &JsValue::from_str(WEB_METHOD_GET_ITEM))
+        .ok()?
+        .dyn_into::<Function>()
+        .ok()?;
+    let result: JsValue = get_fn.call1(&storage, &JsValue::from_str(key)).ok()?;
+    result.as_string()
+}
+
+/// Persists a UTF-8 string into `window.localStorage` (`false` when restricted or quota exceeded).
+///
+/// # Arguments
+///
+/// - `&str` - Preference key.
+/// - `&str` - Preference value.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `localStorage.setItem` succeeded.
+#[must_use]
+pub(crate) fn web_local_storage_set(key: &str, value: &str) -> bool {
+    let Some(win) = window() else {
+        return false;
+    };
+    let Ok(storage) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_LOCAL_STORAGE)) else {
+        return false;
+    };
+    if storage.is_null() || storage.is_undefined() {
+        return false;
+    }
+    let Ok(set_val) = Reflect::get(&storage, &JsValue::from_str(WEB_METHOD_SET_ITEM)) else {
+        return false;
+    };
+    let Ok(set_fn) = set_val.dyn_into::<Function>() else {
+        return false;
+    };
+    set_fn
+        .call2(&storage, &JsValue::from_str(key), &JsValue::from_str(value))
+        .is_ok()
+}
+
+/// Removes `key` from `window.localStorage` (`false` when restricted).
+///
+/// # Arguments
+///
+/// - `&str` - Preference key.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `localStorage.removeItem` succeeded.
+#[must_use]
+pub(crate) fn web_local_storage_remove(key: &str) -> bool {
+    let Some(win) = window() else {
+        return false;
+    };
+    let Ok(storage) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_LOCAL_STORAGE)) else {
+        return false;
+    };
+    if storage.is_null() || storage.is_undefined() {
+        return false;
+    }
+    let Ok(rem_val) = Reflect::get(&storage, &JsValue::from_str(WEB_METHOD_REMOVE_ITEM)) else {
+        return false;
+    };
+    let Ok(rem_fn) = rem_val.dyn_into::<Function>() else {
+        return false;
+    };
+    rem_fn.call1(&storage, &JsValue::from_str(key)).is_ok()
+}
+
+/// Clears `window.localStorage` (`false` when restricted).
+///
+/// # Returns
+///
+/// - `bool` - `true` when `localStorage.clear` succeeded.
+#[must_use]
+pub(crate) fn web_local_storage_clear() -> bool {
+    let Some(win) = window() else {
+        return false;
+    };
+    let Ok(storage) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_LOCAL_STORAGE)) else {
+        return false;
+    };
+    if storage.is_null() || storage.is_undefined() {
+        return false;
+    }
+    let Ok(clr_val) = Reflect::get(&storage, &JsValue::from_str(WEB_METHOD_CLEAR)) else {
+        return false;
+    };
+    let Ok(clr_fn) = clr_val.dyn_into::<Function>() else {
+        return false;
+    };
+    clr_fn.call0(&storage).is_ok()
+}
+
 /// Queries the browser's `window.devicePixelRatio`, clamped to `[WEB_DPR_MIN, WEB_DPR_MAX]` so mobile/web canvases never downscale below 1x physical pixels.
 ///
 /// # Returns
@@ -2981,12 +3114,12 @@ fn web_execute_gl2_scene_pass(
                         );
                         if byte_len > ocean_res.boat_vbo_cap {
                             ocean_res.boat_vbo_cap = byte_len.max(1024).next_power_of_two();
+                            gl.buffer_data_with_i32(
+                                WebGl2RenderingContext::ARRAY_BUFFER,
+                                ocean_res.boat_vbo_cap as i32,
+                                WebGl2RenderingContext::STREAM_DRAW,
+                            );
                         }
-                        gl.buffer_data_with_i32(
-                            WebGl2RenderingContext::ARRAY_BUFFER,
-                            ocean_res.boat_vbo_cap as i32,
-                            WebGl2RenderingContext::STREAM_DRAW,
-                        );
                         gl.buffer_sub_data_with_i32_and_array_buffer_view(
                             WebGl2RenderingContext::ARRAY_BUFFER,
                             0,

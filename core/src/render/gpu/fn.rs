@@ -2544,6 +2544,9 @@ fn metal_submit_ring_frame(
         scene_ocean_sky_texture_handle,
         scene_ocean_sky_last_time,
         scene_ocean_sky_last_sun,
+        scene_ocean_sky_texture_handles,
+        scene_ocean_sky_last_times,
+        scene_ocean_sky_last_suns,
         scene_wake_texture_handle,
         scene_wake_texture_handles,
         scene_texture_dims,
@@ -2787,9 +2790,9 @@ fn metal_submit_ring_frame(
                                 &mut scene_texture_dims_slots[slot_idx],
                             ),
                             (
-                                scene_ocean_sky_texture_handle,
-                                scene_ocean_sky_last_time,
-                                scene_ocean_sky_last_sun,
+                                &mut scene_ocean_sky_texture_handles[slot_idx],
+                                &mut scene_ocean_sky_last_times[slot_idx],
+                                &mut scene_ocean_sky_last_suns[slot_idx],
                             ),
                             (&mut scene_buf_handles, scene_3d_vertex_revision),
                             (pbr_scene_resources, slot_idx, tex_rgba8),
@@ -2798,6 +2801,9 @@ fn metal_submit_ring_frame(
                         *scene_color_texture_handle = scene_color_texture_handles[slot_idx];
                         *scene_depth_texture_handle = scene_depth_texture_handles[slot_idx];
                         *scene_texture_dims = scene_texture_dims_slots[slot_idx];
+                        *scene_ocean_sky_texture_handle = scene_ocean_sky_texture_handles[slot_idx];
+                        *scene_ocean_sky_last_time = scene_ocean_sky_last_times[slot_idx];
+                        *scene_ocean_sky_last_sun = scene_ocean_sky_last_suns[slot_idx];
                         *scene_wake_texture_handle = scene_wake_texture_handles[slot_idx];
                         *scene_3d_vertex_buffer_handle = scene_buf_handles[0];
                         *scene_3d_vertex_capacity = scene_buf_handles[1];
@@ -3267,7 +3273,7 @@ fn metal_encode_gpu_scene_pass(
                 + (sun[1] - sky_last_sun[1]).abs()
                 + (sun[2] - sky_last_sun[2]).abs();
             let sim_time: f32 = ocean.get_sim_time();
-            if *sky_tex_h == 0 || (sim_time - *sky_last_time).abs() >= 0.10 || sun_delta > 1.0e-3 {
+            if *sky_tex_h == 0 || (sim_time - *sky_last_time).abs() >= 0.015 || sun_delta > 1.0e-3 {
                 if *sky_tex_h == 0 {
                     let unified_mem: bool = cfg!(target_arch = "aarch64");
                     *sky_tex_h = metal_create_offscreen_render_texture(
@@ -3440,11 +3446,12 @@ fn metal_encode_gpu_scene_pass(
         return None;
     }
     mtl_send_void_ptr1(att0, sel.set_texture as *mut c_void, color_tex);
-    mtl_send_void_usize(
-        att0,
-        sel.set_load_action as *mut c_void,
-        MTL_LOAD_ACTION_CLEAR,
-    );
+    let color_load_action: usize = if matches!(scene_pass, DirectGpuScenePass::OceanFluid(_)) {
+        MTL_LOAD_ACTION_DONT_CARE
+    } else {
+        MTL_LOAD_ACTION_CLEAR
+    };
+    mtl_send_void_usize(att0, sel.set_load_action as *mut c_void, color_load_action);
     unsafe {
         let send_clear: unsafe extern "C" fn(*mut c_void, *mut c_void, MtlClearColor) =
             transmute(objc_msgSend as *const c_void);

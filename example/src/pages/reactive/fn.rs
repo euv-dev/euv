@@ -58,12 +58,12 @@ pub(crate) fn mount_reactive_signal_card(state: &ShowcaseState, tokens: ThemeTok
     let doubled_text = move || -> String { format!("{PREFIX_DOUBLED}{}", doubled.get()) };
     let derived_text = move || -> String { derived_info.get() };
     let on_inc = move |_: &UiEvent| {
-        let _: bool = counter.set(counter.get_untracked() + 1);
+        let _: bool = counter.set(counter.get_untracked().saturating_add(1));
     };
     let on_batch = move |_: &UiEvent| {
         batch(|| {
             for _ in 0..10 {
-                let _: bool = counter.set(counter.get_untracked() + 1);
+                let _: bool = counter.set(counter.get_untracked().saturating_add(1));
             }
         });
     };

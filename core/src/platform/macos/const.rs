@@ -179,6 +179,36 @@ pub(crate) const OBJC_SEL_RELEASE: &str = "release\0";
 /// Objective-C selector for `setFrameSize:`.
 pub(crate) const OBJC_SEL_SET_FRAME_SIZE: &str = "setFrameSize:\0";
 
+/// Objective-C selector for `setFrame:` on `CALayer` / `NSView`.
+pub(crate) const OBJC_SEL_SET_FRAME: &str = "setFrame:\0";
+
+/// Objective-C selector for `setAutoresizingMask:` on `NSView`.
+pub(crate) const OBJC_SEL_SET_AUTORESIZING_MASK: &str = "setAutoresizingMask:\0";
+
+/// Objective-C selector for `inLiveResize` on `NSWindow`.
+pub(crate) const OBJC_SEL_IN_LIVE_RESIZE: &str = "inLiveResize\0";
+
+/// Objective-C class name for `CATransaction`.
+pub(crate) const OBJC_CLS_CA_TRANSACTION: &str = "CATransaction\0";
+
+/// Objective-C selector for `begin` on `CATransaction`.
+pub(crate) const OBJC_SEL_BEGIN: &str = "begin\0";
+
+/// Objective-C selector for `commit` on `CATransaction`.
+pub(crate) const OBJC_SEL_COMMIT: &str = "commit\0";
+
+/// Objective-C selector for `setDisableActions:` on `CATransaction`.
+pub(crate) const OBJC_SEL_SET_DISABLE_ACTIONS: &str = "setDisableActions:\0";
+
+/// Objective-C selector for `contentsScale` on `CAMetalLayer`.
+pub(crate) const OBJC_SEL_CONTENTS_SCALE: &str = "contentsScale\0";
+
+/// Objective-C selector for `drawableSize` on `CAMetalLayer`.
+pub(crate) const OBJC_SEL_DRAWABLE_SIZE: &str = "drawableSize\0";
+
+/// Objective-C selector for `presentsWithTransaction` on `CAMetalLayer`.
+pub(crate) const OBJC_SEL_PRESENTS_WITH_TRANSACTION: &str = "presentsWithTransaction\0";
+
 /// Objective-C selector for `setLayerContentsPlacement:`.
 pub(crate) const OBJC_SEL_SET_LAYER_CONTENTS_PLACEMENT: &str = "setLayerContentsPlacement:\0";
 
@@ -186,11 +216,14 @@ pub(crate) const OBJC_SEL_SET_LAYER_CONTENTS_PLACEMENT: &str = "setLayerContents
 pub(crate) const OBJC_SEL_SET_LAYER_CONTENTS_REDRAW_POLICY: &str =
     "setLayerContentsRedrawPolicy:\0";
 
+/// AppKit `NSViewWidthSizable | NSViewHeightSizable` autoresizing mask (`2 | 16 = 18`).
+pub(crate) const NS_VIEW_WIDTH_HEIGHT_SIZABLE: usize = 18;
+
 /// AppKit `NSViewLayerContentsPlacementTopLeft` preventing frame stretching during live window resize.
 pub(crate) const NS_VIEW_LAYER_CONTENTS_PLACEMENT_TOP_LEFT: isize = 11;
 
-/// AppKit `NSViewLayerContentsRedrawDuringViewResize` keeping redraws synchronized during live resize.
-pub(crate) const NS_VIEW_LAYER_CONTENTS_REDRAW_DURING_VIEW_RESIZE: isize = 2;
+/// AppKit `NSViewLayerContentsRedrawNever` (`0`) preventing AppKit from clearing `CAMetalLayer` backing during view resize.
+pub(crate) const NS_VIEW_LAYER_CONTENTS_REDRAW_NEVER: isize = 0;
 
 /// Objective-C selector for `arrayWithObject:`.
 pub(crate) const OBJC_SEL_ARRAY_WITH_OBJECT: &str = "arrayWithObject:\0";
@@ -412,8 +445,17 @@ pub(crate) const NS_DEFAULT_RUN_LOOP_MODE: &str = "kCFRunLoopDefaultMode";
 /// AppKit event mask matching any event (`NSEventMaskAny`).
 pub(crate) const NS_EVENT_MASK_ANY: usize = usize::MAX;
 
-/// Objective-C dark appearance name substring.
-pub(crate) const MACOS_DARK_APPEARANCE_MARKER: &str = "Dark";
+/// Objective-C class name for `NSUserDefaults`.
+pub(crate) const OBJC_CLS_NS_USER_DEFAULTS: &str = "NSUserDefaults\0";
+
+/// Objective-C selector for `standardUserDefaults` on `NSUserDefaults`.
+pub(crate) const OBJC_SEL_STANDARD_USER_DEFAULTS: &str = "standardUserDefaults\0";
+
+/// Objective-C selector for `stringForKey:` on `NSUserDefaults`.
+pub(crate) const OBJC_SEL_STRING_FOR_KEY: &str = "stringForKey:\0";
+
+/// Foundation `NSUserDefaults` key storing macOS Dark/Light appearance (`AppleInterfaceStyle`).
+pub(crate) const MACOS_APPLE_INTERFACE_STYLE_KEY: &str = "AppleInterfaceStyle";
 
 /// AppKit style mask bit for titled window.
 pub(crate) const NS_WINDOW_STYLE_TITLED: usize = 1 << 0;

@@ -195,3 +195,23 @@ impl Hash for GlyphKey {
         state.write_u64(self.pack_u64());
     }
 }
+
+/// Pixel format inspection helpers for `RasterizedGlyph`.
+impl RasterizedGlyph {
+    /// Returns `true` when `coverage` stores packed straight RGBA8 color pixels (`width * height * 4` bytes) rather than monochrome alpha8 coverage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Rasterized glyph bitmap reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when this glyph carries full-color RGBA8 pixel data.
+    #[inline(always)]
+    #[must_use]
+    pub fn is_color_rgba(&self) -> bool {
+        let px_count: usize =
+            (self.get_width() as usize).saturating_mul(self.get_height() as usize);
+        px_count > 0 && self.get_coverage().len() == px_count.saturating_mul(4)
+    }
+}

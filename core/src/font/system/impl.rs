@@ -188,6 +188,36 @@ impl SystemFontProvider for NativeSystemFont {
         dst.extend_from_slice(glyph.get_coverage().as_slice());
         Some((glyph.get_width(), glyph.get_height(), glyph.get_advance()))
     }
+
+    /// Rasterizes a multi-codepoint extended grapheme cluster via the active OS native shaping engine (`CoreText`, Web Canvas, or fallback) with deterministic color emoji fallback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Font provider reference.
+    /// - `&str` - Extended grapheme cluster UTF-8 slice.
+    /// - `f32` - Effective physical font size in pixels.
+    /// - `TextStyle` - Active typography style.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<RasterizedGlyph>` - Rasterized alpha8 or straight RGBA8 glyph bitmap.
+    fn rasterize_cluster(
+        &self,
+        cluster: &str,
+        physical_size: f32,
+        style: TextStyle,
+    ) -> Option<RasterizedGlyph> {
+        if !self.get_deterministic_only()
+            && let Some(native_cluster) = rasterize_native_cluster(cluster, physical_size, style)
+        {
+            return Some(native_cluster);
+        }
+        Some(rasterize_cluster_deterministic(
+            cluster,
+            physical_size,
+            style,
+        ))
+    }
 }
 
 /// Bounded pre-cached CSS font string operations eliminating per-glyph `format!` allocations.
@@ -335,10 +365,15 @@ impl CoreTextFontCache {
     pub(crate) const fn new() -> Self {
         Self {
             gray_space: null_mut(),
+            rgb_space: null_mut(),
             scratch_ctx: null_mut(),
             scratch_buf: Vec::new(),
             scratch_w: 0,
             scratch_h: 0,
+            rgba_scratch_ctx: null_mut(),
+            rgba_scratch_buf: Vec::new(),
+            rgba_scratch_w: 0,
+            rgba_scratch_h: 0,
             count: 0,
             clock_hand: 0,
             index: [CORETEXT_INDEX_EMPTY; CORETEXT_FONT_INDEX_CAP],
@@ -351,7 +386,7 @@ impl CoreTextFontCache {
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 /// Implements [`Drop`] for [`CoreTextFontCache`].
 impl Drop for CoreTextFontCache {
-    /// Releases the scratch `CGBitmapContextRef`, every cached `CTFontRef`, and the singleton `CGColorSpaceRef`.
+    /// Releases the scratch `CGBitmapContextRef` handles, every cached `CTFontRef`, and the singleton `CGColorSpaceRef` handles.
     ///
     /// # Arguments
     ///
@@ -359,14 +394,22 @@ impl Drop for CoreTextFontCache {
     fn drop(&mut self) {
         let Self {
             gray_space,
+            rgb_space,
             scratch_ctx,
+            rgba_scratch_ctx,
             count,
             slots,
             ..
         } = self;
-        release_coretext_cache(*gray_space, *scratch_ctx, &mut slots[..*count]);
+        release_coretext_cache(
+            (*gray_space, *rgb_space),
+            (*scratch_ctx, *rgba_scratch_ctx),
+            &mut slots[..*count],
+        );
         *scratch_ctx = null_mut();
+        *rgba_scratch_ctx = null_mut();
         *gray_space = null_mut();
+        *rgb_space = null_mut();
         *count = 0;
     }
 }

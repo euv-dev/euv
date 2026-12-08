@@ -221,7 +221,7 @@ impl App {
         mut platform: Box<dyn PlatformBackend>,
     ) -> Result<Self, PlatformError> {
         install_panic_forensics_hook();
-        let window_state: WindowState = platform.create_window(config.get_window())?;
+        let mut window_state: WindowState = platform.create_window(config.get_window())?;
         update_runtime_context(
             None,
             Some((
@@ -255,9 +255,16 @@ impl App {
         let dynamic_hub: DynamicUpdateHub = context.get_dynamic_hub().clone();
         let _: bool = context.get_breakpoint().set(window_state.breakpoint());
         let _: bool = context.get_viewport_size().set(window_state.logical_size());
-        let _: bool = context
-            .get_theme_mode()
-            .set(window_state.get_system_theme());
+        let initial_system_dark: bool = platform.system_prefers_dark();
+        let initial_system_theme: ThemeMode = if initial_system_dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        window_state.set_system_theme(initial_system_theme);
+        let _: bool = context.get_theme_mode().set(initial_system_theme);
+        let _: bool = context.get_system_prefers_dark().set(initial_system_dark);
+        context.set_storage(platform.persistent_storage());
         let _: bool = context.get_safe_area().set(window_state.get_safe_area());
         let _: bool = context.get_orientation().set(ScreenOrientation::from_size(
             window_state.get_logical_width(),
@@ -1348,11 +1355,13 @@ impl App {
             demote_direct_drag,
             cancel_pointers,
             pressed_stale,
+            hover_stale,
             fling_action,
             smooth_action,
         ): (
             Option<NodeId>,
             Option<ActiveGesture>,
+            bool,
             bool,
             bool,
             bool,
@@ -1433,6 +1442,10 @@ impl App {
                     .get_focus()
                     .pressed_node()
                     .is_some_and(|id: NodeId| !tree.is_node_visible(id));
+                let h_bad: bool = tree
+                    .get_focus()
+                    .hovered_node()
+                    .is_some_and(|id: NodeId| !tree.is_node_interactive(id));
                 let f_act: u8 = match fling_target_opt {
                     Some(fid) if !tree.is_node_interactive(fid) => {
                         if tree.get_node(fid).is_none() && !barrier_dismissed {
@@ -1457,11 +1470,12 @@ impl App {
                     demote_drag,
                     should_cancel,
                     p_bad,
+                    h_bad,
                     f_act,
                     s_act,
                 )
             },
-            (None, None, false, false, false, false, 0, 0),
+            (None, None, false, false, false, false, false, 0, 0),
         );
         if let Some(next_origin) = repaired_origin {
             self.get_mut_gesture_arena()
@@ -1493,6 +1507,14 @@ impl App {
             }
         } else if pressed_stale {
             self.cancel_pressed_node_with_event();
+        }
+        if hover_stale && !cancel_pointers {
+            self.clear_hover_chain();
+        }
+        let pending_teardown: Vec<(UiEventHandler, UiEvent)> =
+            self.get_scene().take_pending_interaction_events();
+        if !pending_teardown.is_empty() {
+            Self::invoke_callbacks(pending_teardown);
         }
         if fling_action == 1 {
             self.set_scroll_velocity(Point::default());
@@ -1593,6 +1615,30 @@ impl App {
             || self.get_resume_zero_dt_pending()
         {
             return true;
+        }
+        if self.get_last_rendered_scale() > 0.0 {
+            let ws: WindowState = self.get_window_state();
+            let vp: Size = ws.logical_size();
+            let prev_vp: Size = self.get_last_rendered_viewport();
+            let scale: f32 = ws.get_scale_factor();
+            let phys_w: u32 = if ws.get_physical_width() > 0 {
+                ws.get_physical_width()
+            } else {
+                ((vp.get_width() * scale).round() as u32).max(1)
+            };
+            let phys_h: u32 = if ws.get_physical_height() > 0 {
+                ws.get_physical_height()
+            } else {
+                ((vp.get_height() * scale).round() as u32).max(1)
+            };
+            if scale.to_bits() != self.get_last_rendered_scale().to_bits()
+                || (vp.get_width() - prev_vp.get_width()).abs() > 1e-3
+                || (vp.get_height() - prev_vp.get_height()).abs() > 1e-3
+                || phys_w != self.get_renderer().get_surface_width()
+                || phys_h != self.get_renderer().get_surface_height()
+            {
+                return true;
+            }
         }
         let prev_rev: u64 = self.get_last_rendered_revision();
         self.get_scene().with_read(
@@ -2094,12 +2140,13 @@ impl App {
                     let next_pw: u32 = ((*width) * safe_scale).round().max(1.0) as u32;
                     let next_ph: u32 = ((*height) * safe_scale).round().max(1.0) as u32;
                     let prev_ws: WindowState = self.get_window_state();
-                    if prev_ws.get_physical_width() != next_pw
+                    let dpi_changed: bool = (prev_ws.get_scale_factor() - safe_scale).abs() > 0.001;
+                    let dims_changed: bool = prev_ws.get_physical_width() != next_pw
                         || prev_ws.get_physical_height() != next_ph
                         || prev_ws.get_scale_factor().to_bits() != safe_scale.to_bits()
                         || (prev_ws.get_logical_width() - *width).abs() > 1e-3
-                        || (prev_ws.get_logical_height() - *height).abs() > 1e-3
-                    {
+                        || (prev_ws.get_logical_height() - *height).abs() > 1e-3;
+                    if dims_changed {
                         self.get_mut_window_state().set_logical_width(*width);
                         self.get_mut_window_state().set_logical_height(*height);
                         self.get_mut_window_state().set_scale_factor(safe_scale);
@@ -2118,6 +2165,35 @@ impl App {
                             .get_viewport_size()
                             .set_if_changed(logical_size);
                     });
+                    let differs_from_rendered: bool = self.get_last_rendered_scale() > 0.0
+                        && (self.get_last_rendered_scale().to_bits() != safe_scale.to_bits()
+                            || (self.get_last_rendered_viewport().get_width() - *width).abs()
+                                > 1e-3
+                            || (self.get_last_rendered_viewport().get_height() - *height).abs()
+                                > 1e-3
+                            || self.get_renderer().get_surface_width() != next_pw
+                            || self.get_renderer().get_surface_height() != next_ph);
+                    if dims_changed || differs_from_rendered {
+                        self.flush_reactive_and_scene_updates();
+                        let scene: SceneHandle = self.get_scene().clone();
+                        scene.with_write(
+                            |tree: &mut SceneTree| {
+                                let root: NodeId = tree.get_root();
+                                let layout_bits: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree.mark_dirty(root, layout_bits | DIRTY_PAINT);
+                            },
+                            (),
+                        );
+                        self.set_pending_full_damage(if dpi_changed {
+                            FullRedrawReason::DpiChange
+                        } else {
+                            FullRedrawReason::Resize
+                        });
+                        if dims_changed {
+                            self.clear_hover_chain();
+                        }
+                        notify_frame_needed();
+                    }
                 }
                 SystemEvent::SafeAreaChanged(raw_insets) => {
                     let insets: SafeAreaInsets = Self::sanitize_safe_area(*raw_insets);
@@ -2143,8 +2219,14 @@ impl App {
                 }
                 SystemEvent::ThemeChanged(mode) => {
                     let previous_theme: ThemeMode = self.get_window_state().get_system_theme();
-                    let signal_changed: bool =
+                    let next_dark: bool = *mode == ThemeMode::Dark;
+                    let theme_signal_changed: bool =
                         self.get_context().get_theme_mode().set_if_changed(*mode);
+                    let dark_signal_changed: bool = self
+                        .get_context()
+                        .get_system_prefers_dark()
+                        .set_if_changed(next_dark);
+                    let signal_changed: bool = theme_signal_changed || dark_signal_changed;
                     if *mode != previous_theme || signal_changed {
                         self.get_mut_window_state().set_system_theme(*mode);
                         let dpr: f32 = self.get_window_state().get_scale_factor();
@@ -2158,6 +2240,7 @@ impl App {
                         next_ctx.set_locale_hash(cur_ctx.get_locale_hash());
                         let _: usize = self.get_mut_route_prewarmer().invalidate_context(next_ctx);
                         self.set_pending_full_damage(FullRedrawReason::Forced);
+                        notify_frame_needed();
                     }
                 }
                 SystemEvent::LocaleChanged(locale) => {
@@ -2826,12 +2909,31 @@ impl App {
         let lw: f32 = metrics.get_logical_width() as f32;
         let lh: f32 = metrics.get_logical_height() as f32;
         let cur_ws: WindowState = self.get_window_state();
-        if cur_ws.get_physical_width() == pw
+        let ws_unchanged: bool = cur_ws.get_physical_width() == pw
             && cur_ws.get_physical_height() == ph
             && cur_ws.get_scale_factor().to_bits() == safe_scale.to_bits()
             && (cur_ws.get_logical_width() - lw).abs() < 1e-3
-            && (cur_ws.get_logical_height() - lh).abs() < 1e-3
-        {
+            && (cur_ws.get_logical_height() - lh).abs() < 1e-3;
+        if ws_unchanged {
+            let needs_surface_sync: bool = self.get_last_rendered_scale() > 0.0
+                && (self.get_last_rendered_scale().to_bits() != safe_scale.to_bits()
+                    || (self.get_last_rendered_viewport().get_width() - lw).abs() > 1e-3
+                    || (self.get_last_rendered_viewport().get_height() - lh).abs() > 1e-3
+                    || self.get_renderer().get_surface_width() != pw
+                    || self.get_renderer().get_surface_height() != ph);
+            if needs_surface_sync {
+                let scene: SceneHandle = self.get_scene().clone();
+                scene.with_write(
+                    |tree: &mut SceneTree| {
+                        let root: NodeId = tree.get_root();
+                        let layout_bits: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        tree.mark_dirty(root, layout_bits | DIRTY_PAINT);
+                    },
+                    (),
+                );
+                self.set_pending_full_damage(FullRedrawReason::Resize);
+                notify_frame_needed();
+            }
             return;
         }
         let prev_scale: f32 = cur_ws.get_scale_factor();
@@ -2863,6 +2965,7 @@ impl App {
             },
             (),
         );
+        self.clear_hover_chain();
         self.set_pending_full_damage(if dpi_changed {
             FullRedrawReason::DpiChange
         } else {
@@ -2962,8 +3065,10 @@ impl App {
                         || sanitized_insets != self.get_context().get_safe_area().get_untracked()
                 }
                 WindowEvent::ThemeChanged(_, next_mode) => {
+                    let next_dark: bool = *next_mode == ThemeMode::Dark;
                     *next_mode != self.get_window_state().get_system_theme()
                         || *next_mode != self.get_context().get_theme_mode().get_untracked()
+                        || next_dark != self.get_context().get_system_prefers_dark().get_untracked()
                 }
                 WindowEvent::PointerDown(..)
                 | WindowEvent::PointerUp(..)
@@ -2989,8 +3094,11 @@ impl App {
                                 != self.get_context().get_safe_area().get_untracked()
                     }
                     SystemEvent::ThemeChanged(next_mode) => {
+                        let next_dark: bool = *next_mode == ThemeMode::Dark;
                         *next_mode != self.get_window_state().get_system_theme()
                             || *next_mode != self.get_context().get_theme_mode().get_untracked()
+                            || next_dark
+                                != self.get_context().get_system_prefers_dark().get_untracked()
                     }
                     SystemEvent::KeyboardVisibilityChanged { visible, height } => {
                         let safe_height: f32 = if *visible && height.is_finite() && *height > 0.0 {
@@ -3140,6 +3248,40 @@ impl App {
                             scale_factor: ws.get_scale_factor(),
                         });
                     }
+                    self.clear_hover_chain();
+                }
+                let differs_from_rendered: bool = self.get_last_rendered_scale() > 0.0
+                    && (self.get_last_rendered_scale().to_bits()
+                        != updated_window.get_scale_factor().to_bits()
+                        || (self.get_last_rendered_viewport().get_width()
+                            - updated_window.get_logical_width())
+                        .abs()
+                            > 1e-3
+                        || (self.get_last_rendered_viewport().get_height()
+                            - updated_window.get_logical_height())
+                        .abs()
+                            > 1e-3
+                        || self.get_renderer().get_surface_width()
+                            != updated_window.get_physical_width()
+                        || self.get_renderer().get_surface_height()
+                            != updated_window.get_physical_height());
+                if viewport_changed || differs_from_rendered {
+                    let dpi_changed_final: bool =
+                        (previous_window.get_scale_factor() - safe_scale).abs() > 0.001;
+                    let scene: SceneHandle = self.get_scene().clone();
+                    scene.with_write(
+                        |tree: &mut SceneTree| {
+                            let root: NodeId = tree.get_root();
+                            let layout_bits: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree.mark_dirty(root, layout_bits | DIRTY_PAINT);
+                        },
+                        (),
+                    );
+                    self.set_pending_full_damage(if dpi_changed_final {
+                        FullRedrawReason::DpiChange
+                    } else {
+                        FullRedrawReason::Resize
+                    });
                     notify_frame_needed();
                 }
             }
@@ -3273,7 +3415,13 @@ impl App {
         for _ in 0..MAX_FLUSH_ITERATIONS {
             flush_effects();
             let drained: usize = self.get_scene().flush_deferred_writes();
-            if drained == 0 && !self.get_scene().has_deferred_writes() {
+            let pending_events: Vec<(UiEventHandler, UiEvent)> =
+                self.get_scene().take_pending_interaction_events();
+            let had_events: bool = !pending_events.is_empty();
+            if had_events {
+                Self::invoke_callbacks(pending_events);
+            }
+            if drained == 0 && !had_events && !self.get_scene().has_deferred_writes() {
                 break;
             }
         }
@@ -3437,8 +3585,12 @@ impl App {
                         .window_id_for_native_handle(native_window)
                         .unwrap_or_else(|| app.get_window_state().get_id())
                 };
-                let Self { platform, .. } = app;
-                platform.set_live_resize_active(wid, false);
+                {
+                    let Self { platform, .. } = app;
+                    platform.set_live_resize_active(wid, false);
+                }
+                app.set_pending_full_damage(FullRedrawReason::Resize);
+                notify_frame_needed();
             }
         }
     }
@@ -3480,6 +3632,17 @@ impl App {
             platform.sync_live_resize_surface(wid, safe_lw, safe_lh, safe_pw, safe_ph, safe_scale);
         }
         self.set_exact_physical_viewport(safe_pw, safe_ph, safe_scale);
+        self.flush_reactive_and_scene_updates();
+        let scene: SceneHandle = self.get_scene().clone();
+        scene.with_write(
+            |tree: &mut SceneTree| {
+                let root: NodeId = tree.get_root();
+                let layout_bits: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                tree.mark_dirty(root, layout_bits | DIRTY_PAINT);
+            },
+            (),
+        );
+        self.set_pending_full_damage(FullRedrawReason::Resize);
         self.set_idle_badge_paint_pending(false);
         let phase_mark: PhaseMark = Self::phase_start(self.get_telemetry_enabled());
         let _: FrameStats = self.step_frame_after_events(true, phase_mark)?;
@@ -3824,6 +3987,7 @@ impl App {
         let _: bool = take_frame_needed();
         let mut webview_sync_rect: Option<(Rect, f32)> = None;
         let mut webview_sync_close: bool = false;
+        let mut programmatic_scroll_moved: bool = false;
         let (
             scene_rev,
             has_transitions_after,
@@ -4054,6 +4218,7 @@ impl App {
                         }
                     }
                     if tree.flush_scroll_into_view_requests() {
+                        scroll_adjusted_after_layout = true;
                         damage = DamageRegion::full();
                         if full_reason == FullRedrawReason::None {
                             full_reason = FullRedrawReason::Forced;
@@ -4075,12 +4240,14 @@ impl App {
                             || l_stats.get_nodes_computed() > 0)
                             && tree.ensure_focused_input_visible_above_keyboard()
                         {
+                            scroll_adjusted_after_layout = true;
                             damage = DamageRegion::full();
                             if full_reason == FullRedrawReason::None {
                                 full_reason = FullRedrawReason::Forced;
                             }
                         }
                     }
+                    programmatic_scroll_moved = scroll_adjusted_after_layout;
                     let l_us: u64 = Self::phase_lap_us(&mut phase_mark);
                     let mut clipped_scroll_contained: bool = false;
                     if l_stats.get_nodes_computed() > 0 && !damage.get_full_damage() {
@@ -4155,6 +4322,10 @@ impl App {
                 (0, false, false, false, LayoutStats::default(), 0, 0, false),
             )
         };
+        if programmatic_scroll_moved {
+            self.clear_hover_chain();
+            self.flush_reactive_and_scene_updates();
+        }
         if let Some((webview_bounds, webview_alpha)) = webview_sync_rect {
             let _: bool = sync_webview_sheet_frame(webview_bounds, webview_alpha);
         } else if webview_sync_close {
@@ -4403,7 +4574,9 @@ impl App {
                                         DamageRegion::full(),
                                     )
                                 } else {
-                                    Ok(())
+                                    Err(PlatformError::SurfaceError(
+                                        ERR_GPU_PRESENT_NO_FRAME.to_string(),
+                                    ))
                                 }
                             }
                         }
@@ -4991,12 +5164,13 @@ impl App {
             self.set_scrollbar_grab_offset(0.0);
             self.set_text_selecting_node(None);
             self.cancel_pressed_node_with_event();
+            self.clear_hover_chain();
         } else {
             self.sync_remaining_pointer_state();
         }
     }
 
-    /// Clears the pressed scene node, marks it dirty, and emits `UiEventKind::PointerCancel` outside the scene borrow.
+    /// Clears the pressed scene node, marks it dirty, and emits `UiEventKind::PointerCancel` (or `PointerLeave` fallback when unhovered) outside the scene borrow.
     ///
     /// # Arguments
     ///
@@ -5008,6 +5182,8 @@ impl App {
             |tree: &mut SceneTree| {
                 let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
                 if let Some(prev_id) = tree.get_focus().pressed_node() {
+                    let hovered_now: Option<NodeId> = tree.get_focus().hovered_node();
+                    let in_hover_chain: bool = Self::has_ancestor(tree, hovered_now, prev_id);
                     tree.get_mut_focus().set_pressed(None);
                     if let Some(node) = tree.get_node_mut(prev_id) {
                         node.get_mut_interaction().set_pressed(false);
@@ -5017,6 +5193,14 @@ impl App {
                             out.push((
                                 height_val,
                                 UiEvent::new(prev_id, UiEventKind::PointerCancel),
+                            ));
+                        } else if !in_hover_chain
+                            && let Some(leave_handler) =
+                                node.get_handlers().handler_for(&UiEventKind::PointerLeave)
+                        {
+                            out.push((
+                                leave_handler,
+                                UiEvent::new(prev_id, UiEventKind::PointerLeave),
                             ));
                         }
                     }
@@ -5037,6 +5221,65 @@ impl App {
             |tree: &mut SceneTree| {
                 let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
                 Self::sync_hover_chain(tree, None, show_desktop_scrollbar, &mut out);
+                out
+            },
+            Vec::new(),
+        );
+        if self.get_last_cursor() != CursorIcon::Default
+            && self.get_active_pointers().is_empty()
+            && !self.get_scrollbar_dragging()
+        {
+            self.set_last_cursor(CursorIcon::Default);
+            let wid: WindowId = self.get_window_state().get_id();
+            self.queue_window_command(WindowCommand::SetCursor(wid, CursorIcon::Default));
+        }
+        Self::invoke_callbacks(callbacks);
+    }
+
+    /// Clears hover from all descendant content inside a scrolling container while preserving a passive desktop `ScrollView` ancestor's scrollbar hover so composite-only scroll frames avoid spurious `DIRTY_PAINT` invalidations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    fn clear_hover_for_scroll(&mut self) {
+        let show_desktop_scrollbar: bool = self.shows_desktop_scrollbars();
+        let keep_scroll_ancestor: bool = show_desktop_scrollbar
+            && self.get_pointer_inside_window()
+            && self.get_active_pointers().is_empty()
+            && !self.get_scrollbar_dragging()
+            && self.get_last_pointer_device() == PointerDevice::Mouse;
+        let scene: SceneHandle = self.get_scene().clone();
+        let callbacks: Vec<(UiEventHandler, UiEvent)> = scene.with_write(
+            |tree: &mut SceneTree| {
+                let prev: Option<NodeId> = tree.get_focus().hovered_node();
+                if prev.is_none() {
+                    return Vec::new();
+                }
+                let next_hover: Option<NodeId> = if keep_scroll_ancestor {
+                    let mut walk: Option<NodeId> = prev;
+                    let mut anchor: Option<NodeId> = None;
+                    while let Some(nid) = walk {
+                        let Some(node) = tree.get_node(nid) else {
+                            break;
+                        };
+                        if node.style_ref().layout_ref().get_overflow() == Overflow::Scroll
+                            && node.hover_paint().is_none()
+                            && node
+                                .get_handlers()
+                                .handler_for(&UiEventKind::PointerLeave)
+                                .is_none()
+                        {
+                            anchor = Some(nid);
+                            break;
+                        }
+                        walk = node.parent_id();
+                    }
+                    anchor
+                } else {
+                    None
+                };
+                let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
+                Self::sync_hover_chain(tree, next_hover, show_desktop_scrollbar, &mut out);
                 out
             },
             Vec::new(),
@@ -5124,6 +5367,7 @@ impl App {
             self.set_scrollbar_grab_offset(0.0);
             self.set_text_selecting_node(None);
             self.cancel_pressed_node_with_event();
+            self.clear_hover_chain();
         } else {
             self.sync_remaining_pointer_state();
         }
@@ -5727,11 +5971,9 @@ impl App {
             }
         }
         if mag <= SMOOTH_SCROLL_SETTLE_EPS {
-            let prev_ptr: Point = self.get_input_state().get_pointer_position();
             let target_pos: Point = self.get_smooth_scroll_pos();
-            self.get_mut_input_state().set_pointer_position(target_pos);
-            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(pending, locked);
-            self.get_mut_input_state().set_pointer_position(prev_ptr);
+            let _: ScrollDispatchOutcome =
+                self.handle_scroll_on_target(pending, locked, target_pos);
             self.set_smooth_scroll_pending(Point::default());
             self.set_smooth_scroll_velocity(Point::default());
             self.set_smooth_scroll_target(None);
@@ -5786,12 +6028,9 @@ impl App {
                 settles_now = true;
             }
         }
-        let prev_ptr: Point = self.get_input_state().get_pointer_position();
         let target_pos: Point = self.get_smooth_scroll_pos();
-        self.get_mut_input_state().set_pointer_position(target_pos);
         let outcome: ScrollDispatchOutcome =
-            self.handle_scroll_on_target(Point::new(eff_dx, eff_dy), locked);
-        self.get_mut_input_state().set_pointer_position(prev_ptr);
+            self.handle_scroll_on_target(Point::new(eff_dx, eff_dy), locked, target_pos);
         if !outcome.get_moved() || settles_now {
             self.set_smooth_scroll_pending(Point::default());
             self.set_smooth_scroll_velocity(Point::default());
@@ -5860,12 +6099,9 @@ impl App {
         if self.get_last_pointer_device() != PointerDevice::Mouse || locked_target.is_some() {
             self.set_last_touch_event_ns(self.get_monotonic_clock_ns().max(1));
         }
-        let prev_ptr: Point = self.get_input_state().get_pointer_position();
         let fling_pos: Point = self.get_scroll_fling_pos();
-        self.get_mut_input_state().set_pointer_position(fling_pos);
         let outcome: ScrollDispatchOutcome =
-            self.handle_scroll_on_target(Point::new(dx, dy), locked_target);
-        self.get_mut_input_state().set_pointer_position(prev_ptr);
+            self.handle_scroll_on_target(Point::new(dx, dy), locked_target, fling_pos);
         let next_vx: f32 = vel.get_x() * decay;
         let next_vy: f32 = vel.get_y() * decay;
         if !outcome.get_moved() || next_vx.hypot(next_vy) < 0.35 {
@@ -6310,6 +6546,7 @@ impl App {
                         let outcome: ScrollDispatchOutcome = self.handle_scroll_on_target(
                             Point::new(dispatch_dx, raw_dy),
                             Some(preferred_target),
+                            pos,
                         );
                         if outcome.get_moved() {
                             if let Some(next_owner) = outcome.active_target()
@@ -6378,6 +6615,7 @@ impl App {
                         let outcome: ScrollDispatchOutcome = self.handle_scroll_on_target(
                             Point::new(raw_dx, dispatch_dy),
                             Some(preferred_target),
+                            pos,
                         );
                         if outcome.get_moved() {
                             if let Some(next_owner) = outcome.active_target()
@@ -6488,6 +6726,7 @@ impl App {
                                                 .handle_scroll_on_target(
                                                     Point::new(init_dx, raw_dy),
                                                     Some(scroll_node),
+                                                    pos,
                                                 );
                                             if outcome.get_moved() {
                                                 if let Some(next_owner) = outcome.active_target()
@@ -6539,6 +6778,7 @@ impl App {
                                                 .handle_scroll_on_target(
                                                     Point::new(raw_dx, init_dy),
                                                     Some(scroll_node),
+                                                    pos,
                                                 );
                                             if outcome.get_moved() {
                                                 if let Some(next_owner) = outcome.active_target()
@@ -6637,6 +6877,7 @@ impl App {
                                 let outcome: ScrollDispatchOutcome = self.handle_scroll_on_target(
                                     Point::new(-total_dx, -total_dy),
                                     Some(scroll_node),
+                                    pos,
                                 );
                                 if let Some(next_owner) = outcome.active_target()
                                     && next_owner != scroll_node
@@ -6678,6 +6919,11 @@ impl App {
             }
         }
         let is_scrollbar_drag: bool = self.get_scrollbar_dragging();
+        let is_scrollbar_gesture: bool = is_scrollbar_drag
+            || matches!(
+                self.get_gesture_arena().get_active(),
+                ActiveGesture::ScrollbarDrag(_)
+            );
         let drag_axis: u8 = self.get_scrollbar_drag_axis();
         let grab_offset: f32 = self.get_scrollbar_grab_offset();
         let text_sel_node: Option<NodeId> = {
@@ -6876,7 +7122,9 @@ impl App {
                     } else {
                         None
                     };
-                    if !is_touch {
+                    if is_scrollbar_gesture {
+                        Self::sync_hover_chain(tree, None, show_desktop_scrollbar, out);
+                    } else if !is_touch {
                         Self::sync_hover_chain(tree, hit, show_desktop_scrollbar, out);
                     }
                     let mut resolved_cursor: CursorIcon = CursorIcon::Default;
@@ -7069,6 +7317,7 @@ impl App {
         self.publish_active_touches();
         if self.get_active_pointers().len() >= 2 {
             self.cancel_pressed_node_with_event();
+            self.clear_hover_chain();
             self.get_mut_gesture_arena()
                 .claim(ActiveGesture::Pinch, true);
             self.set_gesture_origin(None);
@@ -7166,19 +7415,7 @@ impl App {
                 let overlay_barrier: Option<NodeId> = GestureArena::find_overlay_barrier(tree, hit);
                 let origin_scroll_anchor: Option<NodeId> =
                     GestureArena::find_scroll_anchor(tree, hit);
-                let mut hover_out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
-                Self::sync_hover_chain(
-                    tree,
-                    if ptr.get_device() == PointerDevice::Touch {
-                        None
-                    } else {
-                        hit
-                    },
-                    show_desktop_scrollbar,
-                    &mut hover_out,
-                );
                 let mut scrollbar_target: Option<(NodeId, u8)> = None;
-                let sb_callbacks: Vec<(UiEventHandler, UiEvent)> = hover_out;
                 if ptr.get_device() != PointerDevice::Touch && show_desktop_scrollbar {
                     let hit_is_interactive: bool = hit.is_some_and(|hid: NodeId| {
                         let mut cur: Option<NodeId> = Some(hid);
@@ -7352,8 +7589,23 @@ impl App {
                         sb_walk = next_parent;
                     }
                 }
+                let mut hover_out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
+                let next_down_hover: Option<NodeId> = if scrollbar_target.is_some()
+                    || ptr.get_device() == PointerDevice::Touch
+                    || ptr.get_device() == PointerDevice::Stylus
+                {
+                    None
+                } else {
+                    hit
+                };
+                Self::sync_hover_chain(tree, next_down_hover, show_desktop_scrollbar, &mut hover_out);
+                let sb_callbacks: Vec<(UiEventHandler, UiEvent)> = hover_out;
                 if let Some((sb_id, sb_axis)) = scrollbar_target {
                     tree.get_mut_focus().set_pressed(Some(sb_id));
+                    if let Some(sb_node) = tree.get_node_mut(sb_id) {
+                        sb_node.get_mut_interaction().set_pressed(true);
+                    }
+                    tree.mark_dirty(sb_id, DIRTY_PAINT);
                     return PointerDownPlan {
                         callbacks: sb_callbacks,
                         scrollbar_axis: sb_axis,
@@ -7629,7 +7881,7 @@ impl App {
         if let Some((sb_id, track_delta)) = scrollbar_track_scroll {
             if self.platform_kind() == PlatformKind::Headless {
                 let _: ScrollDispatchOutcome =
-                    self.handle_scroll_on_target(track_delta, Some(sb_id));
+                    self.handle_scroll_on_target(track_delta, Some(sb_id), pos);
             } else {
                 if prev_smooth_target == Some(sb_id) {
                     self.set_smooth_scroll_pending(prev_smooth_pending);
@@ -7901,11 +8153,21 @@ impl App {
             self.set_text_last_click_node(None);
             self.set_text_last_click_pos(None);
         }
+        let viewport_size: Size = self.get_window_state().logical_size();
+        let in_viewport: bool = Self::point_in_viewport(pos, viewport_size);
+        let show_desktop_scrollbar: bool = self.shows_desktop_scrollbars();
         let scene: SceneHandle = self.get_scene().clone();
-        let (callbacks, tapped_focused_input): (Vec<(UiEventHandler, UiEvent)>, bool) = scene
-            .with_write(
-                |tree: &mut SceneTree| {
-                    let hit: Option<NodeId> = hit_test(tree, pos);
+        let (callbacks, tapped_focused_input, hover_cleared): (
+            Vec<(UiEventHandler, UiEvent)>,
+            bool,
+            bool,
+        ) = scene.with_write(
+            |tree: &mut SceneTree| {
+                let hit: Option<NodeId> = if in_viewport {
+                    hit_test(tree, pos)
+                } else {
+                    None
+                };
                     let pressed: Option<NodeId> = tree.get_focus().pressed_node();
                     tree.get_mut_focus().set_pressed(None);
                     let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
@@ -8016,13 +8278,30 @@ impl App {
                             }
                         }
                     }
-                    if ptr.get_device() == PointerDevice::Touch {
-                        Self::sync_hover_chain(tree, None, false, &mut out);
-                    }
-                    (out, retapped_input)
+                    let next_up_hover: Option<NodeId> = if ptr.get_device() == PointerDevice::Touch
+                        || ptr.get_device() == PointerDevice::Stylus
+                        || is_non_click_winner
+                    {
+                        None
+                    } else if in_viewport {
+                        hit
+                    } else {
+                        None
+                    };
+                    Self::sync_hover_chain(tree, next_up_hover, show_desktop_scrollbar, &mut out);
+                    (out, retapped_input, next_up_hover.is_none())
                 },
-                (Vec::new(), false),
+                (Vec::new(), false, false),
             );
+        if hover_cleared
+            && self.get_last_cursor() != CursorIcon::Default
+            && self.get_active_pointers().is_empty()
+            && !self.get_scrollbar_dragging()
+        {
+            self.set_last_cursor(CursorIcon::Default);
+            let wid: WindowId = self.get_window_state().get_id();
+            self.queue_window_command(WindowCommand::SetCursor(wid, CursorIcon::Default));
+        }
         if tapped_focused_input {
             self.sync_ime_focus_forced(true);
         } else if !suppress_click {
@@ -8107,6 +8386,7 @@ impl App {
             return;
         }
         self.get_mut_gesture_arena().mark_wheel_scroll_burst();
+        self.clear_hover_for_scroll();
         let has_active_touch: bool = self
             .get_active_pointer_devices()
             .values()
@@ -8133,7 +8413,8 @@ impl App {
             self.set_smooth_scroll_pending(Point::default());
             self.set_smooth_scroll_velocity(Point::default());
             self.set_smooth_scroll_target(None);
-            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(delta, None);
+            let cur_pos: Point = self.get_input_state().get_pointer_position();
+            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(delta, None, cur_pos);
             return;
         }
         let now_ns: u64 = self.get_monotonic_clock_ns();
@@ -8160,7 +8441,8 @@ impl App {
                 .unwrap_or(delta);
             self.set_scroll_velocity(Point::default());
             self.set_touch_scroll_target(None);
-            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(apply_delta, None);
+            let cur_pos: Point = self.get_input_state().get_pointer_position();
+            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(apply_delta, None, cur_pos);
             return;
         }
         self.clear_input_resample_ring();
@@ -8274,6 +8556,7 @@ impl App {
         if mag <= 0.0001 {
             return;
         }
+        self.clear_hover_for_scroll();
         self.clear_input_resample_ring();
         self.set_scroll_velocity(Point::default());
         self.set_touch_scroll_target(None);
@@ -8318,6 +8601,7 @@ impl App {
     /// - `&Self` - Mutable app.
     /// - `Point` - Logical scroll delta `(dx, dy)`.
     /// - `Option<NodeId>` - Optional starting scroll target captured by gesture arbitration or smooth scroll.
+    /// - `Point` - Logical coordinates used to resolve the target scroll container when `locked_target` is absent.
     ///
     /// # Returns
     ///
@@ -8326,8 +8610,8 @@ impl App {
         &mut self,
         delta: Point,
         locked_target: Option<NodeId>,
+        lookup_pos: Point,
     ) -> ScrollDispatchOutcome {
-        let pointer_pos: Point = self.get_input_state().get_pointer_position();
         let outcome: ScrollDispatchOutcome = {
             let Self {
                 scene, frame_arena, ..
@@ -8346,7 +8630,7 @@ impl App {
                         locked_target.filter(|id: &NodeId| tree.is_node_interactive(*id));
                     let mut cursor: Option<NodeId> = live_locked
                         .or_else(|| {
-                            let hit: Option<NodeId> = hit_test(tree, pointer_pos);
+                            let hit: Option<NodeId> = hit_test(tree, lookup_pos);
                             find_scroll_chain_target(tree, hit, delta).or(hit)
                         })
                         .or_else(|| {
@@ -8590,34 +8874,8 @@ impl App {
             )
         };
         self.invoke_reused_callbacks();
-        if outcome.get_moved() && self.get_active_pointers().is_empty() {
-            let viewport_size: Size = self.get_window_state().logical_size();
-            let allow_hover_sync: bool = self.get_pointer_inside_window()
-                && Self::point_in_viewport(pointer_pos, viewport_size)
-                && self.get_last_pointer_device() == PointerDevice::Mouse
-                && (self.get_last_touch_event_ns() == 0
-                    || self
-                        .get_monotonic_clock_ns()
-                        .saturating_sub(self.get_last_touch_event_ns())
-                        >= 600_000_000);
-            let show_desktop_scrollbar: bool = self.shows_desktop_scrollbars();
-            let Self {
-                scene, frame_arena, ..
-            } = self;
-            frame_arena.callbacks.clear();
-            let out: &mut Vec<(UiEventHandler, UiEvent)> = &mut frame_arena.callbacks;
-            scene.with_write(
-                |tree: &mut SceneTree| {
-                    let next_hover: Option<NodeId> = if allow_hover_sync {
-                        hit_test(tree, pointer_pos)
-                    } else {
-                        None
-                    };
-                    Self::sync_hover_chain(tree, next_hover, show_desktop_scrollbar, out);
-                },
-                (),
-            );
-            self.invoke_reused_callbacks();
+        if outcome.get_moved() {
+            self.clear_hover_for_scroll();
         }
         outcome
     }

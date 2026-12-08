@@ -1368,6 +1368,79 @@ impl PlatformBackend for HarmonyPlatform {
         self.get_theme()
     }
 
+    /// Returns a persistent HarmonyOS preference storage handle (`disk_json` when `EUV_PREFS_PATH` is configured, else shared in-memory mirror).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformStorageHandle` - Cloneable HarmonyOS storage handle.
+    fn persistent_storage(&self) -> PlatformStorageHandle {
+        #[cfg(not(target_arch = "wasm32"))]
+        if env::var(ENV_EUV_PREFS_PATH).is_ok() {
+            return PlatformStorageHandle::disk_json();
+        }
+        PlatformStorageHandle::from_shared_map(Arc::new(Mutex::new(self.get_storage().clone())))
+    }
+
+    /// Reads a key from HarmonyOS preferences storage via `PlatformStorage`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS platform reference.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Stored value when present.
+    fn read_persisted_value(&self, key: &str) -> Option<String> {
+        self.storage_get(key)
+    }
+
+    /// Persists a key-value pair into HarmonyOS preferences storage via `PlatformStorage`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `&str` - Storage key.
+    /// - `&str` - UTF-8 value.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Persistence status.
+    fn write_persisted_value(&mut self, key: &str, value: &str) -> Result<(), PlatformError> {
+        self.storage_set(key, value)
+    }
+
+    /// Removes a key from HarmonyOS preferences storage via `PlatformStorage`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Removal status.
+    fn remove_persisted_value(&mut self, key: &str) -> Result<(), PlatformError> {
+        self.storage_remove(key)
+    }
+
+    /// Clears HarmonyOS preferences storage via `PlatformStorage`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Clear status.
+    fn clear_persisted_values(&mut self) -> Result<(), PlatformError> {
+        self.storage_clear()
+    }
+
     /// Returns the active HarmonyOS hardware display refresh rate in Hertz.
     ///
     /// # Arguments

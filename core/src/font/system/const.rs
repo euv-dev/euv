@@ -11,8 +11,7 @@ pub const FONT_FAMILY_HARMONY_SYSTEM: &str = "HarmonyOS Sans / HarmonyOS Sans SC
 /// Display family name for Android NDK FreeType/AFontMatcher system UI font.
 pub const FONT_FAMILY_ANDROID_SYSTEM: &str = "Roboto / Noto Sans CJK";
 /// Display family name for Web browser Canvas system font.
-pub const FONT_FAMILY_WEB_SYSTEM: &str =
-    "Inter, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif";
+pub const FONT_FAMILY_WEB_SYSTEM: &str = "Inter, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Noto Color Emoji\", sans-serif";
 /// Display family name for Web browser Canvas monospace code font.
 pub const FONT_FAMILY_WEB_MONO: &str =
     "\"JetBrains Mono\", \"SF Mono\", Menlo, Monaco, Consolas, ui-monospace, monospace";
@@ -46,6 +45,10 @@ pub(crate) const CT_FONT_UI_EMPHASIZED_SYSTEM: u32 = 3;
 pub(crate) const CT_FONT_TRAIT_ITALIC: u32 = 1 << 0;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CT_FONT_TRAIT_BOLD: u32 = 1 << 1;
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+pub(crate) const CT_FONT_TRAIT_COLOR_GLYPHS: u32 = 1 << 13;
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+pub(crate) const CG_IMAGE_ALPHA_PREMULTIPLIED_LAST: u32 = 1;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CT_FONT_ORIENTATION_DEFAULT: u32 = 0;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
@@ -161,9 +164,13 @@ pub(crate) const SYM_FT_LOAD_GLYPH: &str = "FT_Load_Glyph";
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const FT_LOAD_RENDER: i32 = 4;
 #[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) const FT_LOAD_COLOR: i32 = 1 << 20;
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const FT_PIXEL_MODE_MONO: u8 = 1;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const FT_PIXEL_MODE_GRAY: u8 = 2;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) const FT_PIXEL_MODE_BGRA: u8 = 7;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const RTLD_LAZY_FONT: i32 = 1;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]

@@ -802,6 +802,75 @@ impl PlatformBackend for QuickAppPlatform {
         self.get_device_metrics().get_theme()
     }
 
+    /// Returns a persistent QuickApp preference storage handle backed by mirrored `@system.storage`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - QuickApp platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformStorageHandle` - Cloneable storage handle.
+    fn persistent_storage(&self) -> PlatformStorageHandle {
+        PlatformStorageHandle::from_shared_map(Arc::new(Mutex::new(self.get_storage().clone())))
+    }
+
+    /// Reads a key from mirrored QuickApp `@system.storage`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - QuickApp platform reference.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Stored value when present.
+    fn read_persisted_value(&self, key: &str) -> Option<String> {
+        self.storage_get(key)
+    }
+
+    /// Persists a key-value pair and emits `QuickAppHostCommand::StorageSet`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable QuickApp platform.
+    /// - `&str` - Storage key.
+    /// - `&str` - UTF-8 value.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Persistence status.
+    fn write_persisted_value(&mut self, key: &str, value: &str) -> Result<(), PlatformError> {
+        self.storage_set(key, value)
+    }
+
+    /// Removes a key and emits `QuickAppHostCommand::StorageDelete`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable QuickApp platform.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Removal status.
+    fn remove_persisted_value(&mut self, key: &str) -> Result<(), PlatformError> {
+        self.storage_remove(key)
+    }
+
+    /// Clears mirrored storage and emits `QuickAppHostCommand::StorageClear`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable QuickApp platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Clear status.
+    fn clear_persisted_values(&mut self) -> Result<(), PlatformError> {
+        self.storage_clear()
+    }
+
     /// Returns the uncapped QuickApp host display refresh rate in Hertz.
     ///
     /// # Arguments

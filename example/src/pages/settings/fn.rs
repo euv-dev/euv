@@ -13,44 +13,35 @@ use super::*;
 pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
-    let sys_theme_sig: Signal<ThemeMode> = use_system_theme();
-    let initial_mode_idx: usize = match mode_sig.get_untracked() {
-        ThemeMode::Light => 0,
-        ThemeMode::Dark => 1,
+    let pref_sig: Signal<ThemeModePreference> = state.get_theme().get_mode_preference();
+    let sys_dark_sig: Signal<bool> = current_context().get_system_prefers_dark();
+    let state_mode: ShowcaseState = state.clone();
+    let initial_mode_idx: usize = match pref_sig.get_untracked() {
+        ThemeModePreference::Light => 0,
+        ThemeModePreference::Dark => 1,
+        ThemeModePreference::System => 2,
     };
     let mode_sel_sig: Signal<usize> = Signal::new(initial_mode_idx);
-    let expected_sys_mode: Rc<Cell<Option<ThemeMode>>> = Rc::new(Cell::new(None));
-    let expected_sys_in: Rc<Cell<Option<ThemeMode>>> = Rc::clone(&expected_sys_mode);
-    let expected_sys_out: Rc<Cell<Option<ThemeMode>>> = Rc::clone(&expected_sys_mode);
     let scheme_val_sig: Signal<String> =
         Signal::new(scheme_display_label(scheme_sig.get_untracked()).to_string());
     let scheme_open_sig: Signal<bool> = Signal::new(false);
     let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
-            let live_mode: ThemeMode = mode_sig.get();
-            let cur_sel: usize = mode_sel_sig.get_untracked();
-            if cur_sel == 2 && expected_sys_in.get() == Some(live_mode) {
-                return;
-            }
-            expected_sys_in.set(None);
-            let target_sel: usize = match live_mode {
-                ThemeMode::Light => 0,
-                ThemeMode::Dark => 1,
+            let target_sel: usize = match pref_sig.get() {
+                ThemeModePreference::Light => 0,
+                ThemeModePreference::Dark => 1,
+                ThemeModePreference::System => 2,
             };
             let _: bool = mode_sel_sig.set_if_changed(target_sel);
         });
         let _: Effect = Effect::new(move || {
-            let sel: usize = mode_sel_sig.get();
-            if sel == 0 {
-                expected_sys_out.set(None);
-                let _: bool = mode_sig.set_if_changed(ThemeMode::Light);
-            } else if sel == 1 {
-                expected_sys_out.set(None);
-                let _: bool = mode_sig.set_if_changed(ThemeMode::Dark);
-            } else {
-                let sys: ThemeMode = sys_theme_sig.get();
-                expected_sys_out.set(Some(sys));
-                let _: bool = mode_sig.set_if_changed(sys);
+            let target_pref: ThemeModePreference = match mode_sel_sig.get() {
+                0 => ThemeModePreference::Light,
+                1 => ThemeModePreference::Dark,
+                _ => ThemeModePreference::System,
+            };
+            if pref_sig.get_untracked() != target_pref {
+                state_mode.set_theme_mode_preference(target_pref, sys_dark_sig.get_untracked());
             }
         });
         Effect::new(move || {

@@ -1,3 +1,5 @@
+use super::*;
+
 /// Unified 8-variant primitive kind encoded in `GpuPrimitiveInstance::kind_flags` bits `[0..4]`.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -60,4 +62,17 @@ pub enum GpuPrimitiveKind {
     BackdropBlur = 8,
     /// External GPU render-target surface (3D or fluid shader pass).
     ExternalSurface = 9,
+}
+
+/// Per-cluster GPU atlas placement resolved during `HardwareRenderer` `TextRun` expansion.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum LineGlyphSlot {
+    /// Whitespace advance with no quad emission.
+    Space,
+    /// Monochrome alpha8 glyph packed into `IncrementalGpuGlyphAtlas`.
+    Alpha(GpuGlyphPlacement),
+    /// Full-color RGBA8 emoji glyph packed into `IncrementalGpuImageAtlas`.
+    ColorImage(GpuImagePlacement),
+    /// Monochrome multi-codepoint cluster expanded to white+alpha RGBA8 in `IncrementalGpuImageAtlas`.
+    TintedImage(GpuImagePlacement),
 }

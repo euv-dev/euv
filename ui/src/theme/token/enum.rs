@@ -45,3 +45,15 @@ pub enum InteractionRole {
     /// Select / dropdown / combobox / context-menu option item (`EuvSelect`, `EuvDropdown`, `EuvCombobox`, `EuvContextMenu`).
     OptionItem,
 }
+
+/// Persisted appearance mode preference allowing applications to follow OS Light/Dark mode or lock an explicit mode.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum ThemeModePreference {
+    /// Tracks live host OS / browser `prefers-color-scheme` changes automatically.
+    #[default]
+    System,
+    /// Forces Light appearance regardless of host OS setting.
+    Light,
+    /// Forces Dark appearance regardless of host OS setting.
+    Dark,
+}

@@ -419,8 +419,8 @@ pub(crate) fn mount_window_services_card(
         let mut svc: PlatformServiceHub = PlatformServiceHub::new(platform);
         let fired: bool = svc.trigger_haptic(HapticStyle::Medium);
         svc.announce_a11y(WINDOW_A11Y_PULSE_MSG.to_string(), A11yLiveRegion::Polite);
-        let _: bool = a11y_count.set(a11y_count.get_untracked() + 1);
-        let _: bool = haptic_count.set(haptic_count.get_untracked() + 1);
+        let _: bool = a11y_count.set(a11y_count.get_untracked().saturating_add(1));
+        let _: bool = haptic_count.set(haptic_count.get_untracked().saturating_add(1));
         let _: bool = native_feedback.set(format!(
             "Dispatched Haptic pulse (ok={fired}) + A11y announcement #{}",
             a11y_count.get_untracked()

@@ -1,5 +1,132 @@
 use super::*;
 
+/// Default preference values for `ShowcasePersistedSettings`.
+impl Default for ShowcasePersistedSettings {
+    /// Returns the canonical default showcase shell and runtime preferences.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default settings snapshot.
+    fn default() -> Self {
+        Self {
+            auto_hide_chrome: true,
+            show_fps_hud: true,
+            swipe_routing: true,
+            reduced_motion: false,
+            adaptive_auto_switch: false,
+        }
+    }
+}
+
+/// Serialization and `Context` storage helpers for `ShowcasePersistedSettings`.
+impl ShowcasePersistedSettings {
+    /// Encodes all five persisted boolean preferences into a deterministic semicolon-separated key-value payload.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Settings snapshot reference.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Encoded storage string.
+    #[must_use]
+    pub fn encode(&self) -> String {
+        let b_auto: u8 = u8::from(self.get_auto_hide_chrome());
+        let b_fps: u8 = u8::from(self.get_show_fps_hud());
+        let b_swipe: u8 = u8::from(self.get_swipe_routing());
+        let b_reduced: u8 = u8::from(self.get_reduced_motion());
+        let b_adaptive: u8 = u8::from(self.get_adaptive_auto_switch());
+        format!(
+            "{SETTINGS_KEY_AUTO_HIDE}={b_auto};{SETTINGS_KEY_SHOW_FPS}={b_fps};{SETTINGS_KEY_SWIPE}={b_swipe};{SETTINGS_KEY_REDUCED_MOTION}={b_reduced};{SETTINGS_KEY_ADAPTIVE_AUTO}={b_adaptive}"
+        )
+    }
+
+    /// Decodes a persisted showcase settings payload, returning `None` when empty or containing zero valid known keys.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw persisted payload string.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Parsed settings snapshot with defaults for omitted fields, or `None` when invalid.
+    #[must_use]
+    pub fn decode(raw: &str) -> Option<Self> {
+        let mut parsed: Self = Self::default();
+        let mut matched: usize = 0;
+        for entry in raw.split(';') {
+            let trimmed: &str = entry.trim();
+            let Some((key, val)) = trimmed.split_once('=') else {
+                continue;
+            };
+            let bool_opt: Option<bool> = match val.trim() {
+                "1" | "true" => Some(true),
+                "0" | "false" => Some(false),
+                _ => None,
+            };
+            let Some(flag) = bool_opt else {
+                continue;
+            };
+            match key.trim() {
+                SETTINGS_KEY_AUTO_HIDE => {
+                    let _: &mut Self = parsed.set_auto_hide_chrome(flag);
+                    matched = matched.saturating_add(1);
+                }
+                SETTINGS_KEY_SHOW_FPS => {
+                    let _: &mut Self = parsed.set_show_fps_hud(flag);
+                    matched = matched.saturating_add(1);
+                }
+                SETTINGS_KEY_SWIPE => {
+                    let _: &mut Self = parsed.set_swipe_routing(flag);
+                    matched = matched.saturating_add(1);
+                }
+                SETTINGS_KEY_REDUCED_MOTION => {
+                    let _: &mut Self = parsed.set_reduced_motion(flag);
+                    matched = matched.saturating_add(1);
+                }
+                SETTINGS_KEY_ADAPTIVE_AUTO => {
+                    let _: &mut Self = parsed.set_adaptive_auto_switch(flag);
+                    matched = matched.saturating_add(1);
+                }
+                _ => {}
+            }
+        }
+        if matched > 0 { Some(parsed) } else { None }
+    }
+
+    /// Loads and decodes `ShowcasePersistedSettings` from `ctx` under `key`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Context` - Active framework mounting context.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Decoded settings snapshot when present and valid.
+    #[must_use]
+    pub fn load_from_context(ctx: &Context, key: &str) -> Option<Self> {
+        let raw: String = ctx.storage_get(key)?;
+        Self::decode(&raw)
+    }
+
+    /// Encodes and writes `ShowcasePersistedSettings` into `ctx` under `key`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Settings snapshot reference.
+    /// - `&Context` - Active framework mounting context.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when persistence succeeded.
+    pub fn save_to_context(&self, ctx: &Context, key: &str) -> bool {
+        let encoded: String = self.encode();
+        ctx.storage_set(key, &encoded)
+    }
+}
+
 /// Lazy constructor for `ReactiveSignals`.
 impl ReactiveSignals {
     /// Materializes the `/reactive` counter and derived `computed!` memo on first access.
@@ -406,11 +533,19 @@ impl LazyWaterScene {
         motion_sig_cell: Rc<Cell<Option<Signal<DeviceMotionSample>>>>,
     ) -> Self {
         let scene: GyroLiquidGameScene = {
-            if let Some(existing) = scene_cell.borrow().as_ref() {
-                existing.clone()
+            let existing_opt: Option<GyroLiquidGameScene> =
+                if let Ok(guard) = scene_cell.try_borrow() {
+                    guard.as_ref().cloned()
+                } else {
+                    None
+                };
+            if let Some(existing) = existing_opt {
+                existing
             } else {
                 let created: GyroLiquidGameScene = GyroLiquidGameScene::with_config(config);
-                *scene_cell.borrow_mut() = Some(created.clone());
+                if let Ok(mut slot) = scene_cell.try_borrow_mut() {
+                    *slot = Some(created.clone());
+                }
                 created
             }
         };
@@ -522,12 +657,20 @@ impl LazyWaterScene {
     /// - `GyroLiquidGameScene` - Active shareable liquid physics scene handle.
     #[must_use]
     pub(crate) fn ensure_scene(&self) -> GyroLiquidGameScene {
-        if let Some(existing) = self.get_scene_cell().borrow().as_ref() {
-            return existing.clone();
+        let existing_opt: Option<GyroLiquidGameScene> =
+            if let Ok(guard) = self.get_scene_cell().try_borrow() {
+                guard.as_ref().cloned()
+            } else {
+                None
+            };
+        if let Some(existing) = existing_opt {
+            return existing;
         }
         let created: GyroLiquidGameScene =
             GyroLiquidGameScene::with_config(Self::max_quality_config());
-        *self.get_scene_cell().borrow_mut() = Some(created.clone());
+        if let Ok(mut slot) = self.get_scene_cell().try_borrow_mut() {
+            *slot = Some(created.clone());
+        }
         created
     }
 }
@@ -824,7 +967,11 @@ impl ShowcaseState {
         let state: Self = Self {
             route: Signal::new(ROUTE_OVERVIEW.to_string()),
             state_scope,
-            theme: UiThemeState::new(DesignScheme::default(), ThemeMode::Light),
+            theme: UiThemeState::new_with_preference(
+                DesignScheme::default(),
+                ThemeModePreference::System,
+                false,
+            ),
             game_host,
             game3d_host,
             water_host,
@@ -878,6 +1025,7 @@ impl ShowcaseState {
             charts_loaded: Rc::new(Cell::new(false)),
             bg_workers_enabled,
             default_host_plat_idx: Rc::new(Cell::new(0)),
+            system_prefers_dark_cached: Rc::new(Cell::new(false)),
             reactive_signals: Rc::new(Cell::new(None)),
             render_window_signals: Rc::new(Cell::new(None)),
             forms_signals: Rc::new(Cell::new(None)),
@@ -889,6 +1037,7 @@ impl ShowcaseState {
             media_signals: Rc::new(Cell::new(None)),
             markdown_signals: Rc::new(Cell::new(None)),
             stress_signals: Rc::new(Cell::new(None)),
+            stress_queue: Rc::new(RefCell::new(StressSerialQueueState::default())),
             charts_signals: Rc::new(Cell::new(None)),
             water_signals,
             blender_signals,
@@ -1233,23 +1382,125 @@ impl ShowcaseState {
         );
     }
 
+    /// Captures a snapshot of the five persisted showcase shell and runtime preferences without subscribing to signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `ShowcasePersistedSettings` - Current showcase settings snapshot.
+    #[must_use]
+    pub fn snapshot_persisted_settings(&self) -> ShowcasePersistedSettings {
+        let mut snap: ShowcasePersistedSettings = ShowcasePersistedSettings::default();
+        let _: &mut ShowcasePersistedSettings = snap
+            .set_auto_hide_chrome(self.get_auto_hide_chrome().get_untracked())
+            .set_show_fps_hud(self.get_show_fps_hud().get_untracked())
+            .set_swipe_routing(self.get_swipe_routing().get_untracked())
+            .set_reduced_motion(self.get_reduced_motion().get_untracked())
+            .set_adaptive_auto_switch(self.get_adaptive_auto_switch().get_untracked());
+        snap
+    }
+
+    /// Applies a `ShowcasePersistedSettings` snapshot to all reactive showcase preference signals in a single batch.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    /// - `ShowcasePersistedSettings` - Settings snapshot to apply.
+    pub fn apply_persisted_settings(&self, settings: ShowcasePersistedSettings) {
+        batch(|| {
+            let _: bool = self
+                .get_auto_hide_chrome()
+                .set_if_changed(settings.get_auto_hide_chrome());
+            let _: bool = self
+                .get_show_fps_hud()
+                .set_if_changed(settings.get_show_fps_hud());
+            let _: bool = self
+                .get_swipe_routing()
+                .set_if_changed(settings.get_swipe_routing());
+            let _: bool = self
+                .get_reduced_motion()
+                .set_if_changed(settings.get_reduced_motion());
+            let _: bool = self
+                .get_adaptive_auto_switch()
+                .set_if_changed(settings.get_adaptive_auto_switch());
+        });
+        set_reduced_motion(settings.get_reduced_motion());
+    }
+
+    /// Loads persisted theme and showcase settings from `ctx`, binds live OS appearance tracking, and registers reactive persistence effects in the current scope.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    /// - `&Context` - Active framework mounting context.
+    pub fn bind_persistence(&self, ctx: &Context) {
+        let (_theme_prefs, _theme_fx): (UiPersistedPrefs, Effect) = self
+            .get_theme()
+            .enable_persistence(ctx, SHOWCASE_THEME_PREFS_KEY);
+        if let Some(saved_settings) =
+            ShowcasePersistedSettings::load_from_context(ctx, SHOWCASE_SETTINGS_PREFS_KEY)
+        {
+            self.apply_persisted_settings(saved_settings);
+        }
+        let sys_dark_sig: Signal<bool> = ctx.get_system_prefers_dark();
+        let sys_dark_cache: Rc<Cell<bool>> = Rc::clone(self.get_system_prefers_dark_cached());
+        sys_dark_cache.set(sys_dark_sig.get_untracked());
+        let _: Effect = Effect::new(move || {
+            sys_dark_cache.set(sys_dark_sig.get());
+        });
+        let auto_hide_sig: Signal<bool> = self.get_auto_hide_chrome();
+        let show_fps_sig: Signal<bool> = self.get_show_fps_hud();
+        let swipe_sig: Signal<bool> = self.get_swipe_routing();
+        let reduced_sig: Signal<bool> = self.get_reduced_motion();
+        let adaptive_sig: Signal<bool> = self.get_adaptive_auto_switch();
+        let persist_ctx: Context = ctx.clone();
+        let last_saved: Cell<ShowcasePersistedSettings> =
+            Cell::new(self.snapshot_persisted_settings());
+        let _: Effect = Effect::new(move || {
+            let mut next: ShowcasePersistedSettings = ShowcasePersistedSettings::default();
+            let _: &mut ShowcasePersistedSettings = next
+                .set_auto_hide_chrome(auto_hide_sig.get())
+                .set_show_fps_hud(show_fps_sig.get())
+                .set_swipe_routing(swipe_sig.get())
+                .set_reduced_motion(reduced_sig.get())
+                .set_adaptive_auto_switch(adaptive_sig.get());
+            set_reduced_motion(next.get_reduced_motion());
+            if last_saved.replace(next) != next {
+                let _: bool = next.save_to_context(&persist_ctx, SHOWCASE_SETTINGS_PREFS_KEY);
+            }
+        });
+    }
+
+    /// Sets the showcase theme mode preference (`System`, `Light`, or `Dark`) and resolves effective `ThemeMode`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    /// - `ThemeModePreference` - Desired appearance mode preference.
+    /// - `bool` - Current host OS dark-mode flag.
+    pub fn set_theme_mode_preference(&self, pref: ThemeModePreference, system_prefers_dark: bool) {
+        self.get_theme()
+            .set_mode_preference(pref, system_prefers_dark);
+    }
+
     /// Resets all reactive shell and runtime preferences to canonical showcase defaults.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Reactive showcase state reference.
     pub fn reset_preferences_to_defaults(&self) {
+        let sys_dark: bool = self.get_system_prefers_dark_cached().get();
         batch(|| {
-            let _: bool = self.get_auto_hide_chrome().set_if_changed(true);
-            let _: bool = self.get_show_fps_hud().set_if_changed(true);
-            let _: bool = self.get_swipe_routing().set_if_changed(true);
-            let _: bool = self.get_reduced_motion().set_if_changed(false);
-            let _: bool = self.get_adaptive_auto_switch().set_if_changed(false);
+            self.apply_persisted_settings(ShowcasePersistedSettings::default());
             let _: bool = self
                 .get_theme()
                 .get_scheme()
                 .set_if_changed(DesignScheme::default());
-            let _: bool = self.get_theme().get_mode().set_if_changed(ThemeMode::Light);
+            self.get_theme()
+                .set_mode_preference(ThemeModePreference::System, sys_dark);
         });
     }
 
@@ -1491,7 +1742,11 @@ impl ShowcaseState {
     /// - `bool` - Whether the liquid simulation handle is materialized.
     #[must_use]
     pub fn has_water_scene_initialized(&self) -> bool {
-        self.get_water_scene_cell().borrow().is_some()
+        if let Ok(guard) = self.get_water_scene_cell().try_borrow() {
+            guard.is_some()
+        } else {
+            false
+        }
     }
 
     /// Returns the shared `GyroLiquidGameScene`, materializing it lazily on first `/water` visit.
@@ -1505,12 +1760,20 @@ impl ShowcaseState {
     /// - `GyroLiquidGameScene` - Active shareable liquid physics scene handle.
     #[must_use]
     pub fn get_or_init_water_scene(&self) -> GyroLiquidGameScene {
-        if let Some(existing) = self.get_water_scene_cell().borrow().as_ref() {
-            return existing.clone();
+        let existing_opt: Option<GyroLiquidGameScene> =
+            if let Ok(guard) = self.get_water_scene_cell().try_borrow() {
+                guard.as_ref().cloned()
+            } else {
+                None
+            };
+        if let Some(existing) = existing_opt {
+            return existing;
         }
         let created: GyroLiquidGameScene =
             GyroLiquidGameScene::with_config(LazyWaterScene::max_quality_config());
-        *self.get_water_scene_cell().borrow_mut() = Some(created.clone());
+        if let Ok(mut slot) = self.get_water_scene_cell().try_borrow_mut() {
+            *slot = Some(created.clone());
+        }
         let _: bool = self
             .water_group()
             .get_stats()
@@ -3652,7 +3915,34 @@ impl ShowcaseState {
                 .set_if_changed(DEFAULT_WASM_STATUS.to_string());
             committed = true;
         }
+        if poll_stress_queue(self) {
+            committed = true;
+        }
         committed
+    }
+
+    /// Returns `true` when any background asset loader or serial Stress Lab benchmark worker is still in progress.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` while background or queued serial work remains pending.
+    #[must_use]
+    pub fn has_pending_async_work(&self) -> bool {
+        let media_busy: bool = self
+            .get_media_signals()
+            .get()
+            .is_some_and(|media: MediaSignals| media.get_media_bg_task().get_untracked().is_some());
+        let wasm_busy: bool =
+            self.get_dynamic_signals()
+                .get()
+                .is_some_and(|dyn_group: DynamicSignals| {
+                    dyn_group.get_wasm_bg_task().get_untracked().is_some()
+                });
+        (media_busy || wasm_busy) || is_stress_queue_busy(self)
     }
 
     /// Lazily initializes the Stress Lab workload descriptors on first `/stress` visit.
@@ -3964,14 +4254,15 @@ impl ShowcaseState {
                     }
                 }
                 if let Some(m_name) = mode_opt {
-                    let next_mode: ThemeMode = if m_name.eq_ignore_ascii_case(THEME_MODE_DARK) {
-                        ThemeMode::Dark
-                    } else if m_name.eq_ignore_ascii_case(THEME_MODE_LIGHT) {
-                        ThemeMode::Light
-                    } else {
-                        return Err(format!("Unknown theme mode: {m_name}"));
-                    };
-                    let _: bool = theme_set.get_mode().set_if_changed(next_mode);
+                    let (next_pref, next_dark): (ThemeModePreference, bool) =
+                        if m_name.eq_ignore_ascii_case(THEME_MODE_DARK) {
+                            (ThemeModePreference::Dark, true)
+                        } else if m_name.eq_ignore_ascii_case(THEME_MODE_LIGHT) {
+                            (ThemeModePreference::Light, false)
+                        } else {
+                            return Err(format!("Unknown theme mode: {m_name}"));
+                        };
+                    theme_set.set_mode_preference(next_pref, next_dark);
                 }
                 Ok(())
             })
@@ -4078,15 +4369,18 @@ impl ShowcaseState {
                             let m_name: &str = value.as_str().ok_or_else(|| {
                                 "Config key 'theme.mode' expects 'Light' or 'Dark'".to_string()
                             })?;
-                            let next_mode: ThemeMode =
+                            let next_pref: ThemeModePreference =
                                 if m_name.eq_ignore_ascii_case(THEME_MODE_DARK) {
-                                    ThemeMode::Dark
+                                    ThemeModePreference::Dark
                                 } else if m_name.eq_ignore_ascii_case(THEME_MODE_LIGHT) {
-                                    ThemeMode::Light
+                                    ThemeModePreference::Light
                                 } else {
                                     return Err(format!("Unknown theme mode: {m_name}"));
                                 };
-                            let _: bool = node_style.get_theme().get_mode().set_if_changed(next_mode);
+                            let sys_dark: bool =
+                                node_style.get_system_prefers_dark_cached().get();
+                            node_style.set_theme_mode_preference(next_pref, sys_dark);
+                            let next_mode: ThemeMode = next_pref.resolve(sys_dark);
                             Ok(Value::String(
                                 if next_mode == ThemeMode::Dark {
                                     THEME_MODE_DARK
@@ -4478,18 +4772,13 @@ impl ShowcaseState {
         let _: bool = self.get_theme().get_scheme().set_if_changed(next);
     }
 
-    /// Toggles between light and dark theme modes.
+    /// Toggles between explicit light and dark theme modes, overriding `System` follow mode.
     ///
     /// # Arguments
     ///
     /// - `&Self` - State reference.
     pub fn toggle_theme_mode(&self) {
-        let cur: ThemeMode = self.get_theme().get_mode().get_untracked();
-        let next: ThemeMode = match cur {
-            ThemeMode::Light => ThemeMode::Dark,
-            ThemeMode::Dark => ThemeMode::Light,
-        };
-        let _: bool = self.get_theme().get_mode().set_if_changed(next);
+        self.get_theme().toggle_mode();
     }
 
     /// Snapshots active running/playing state across all 15 showcase pages and freezes 2D/3D engines and media players for background.
@@ -6298,7 +6587,7 @@ impl GameScene for DemoOpenWorld3DScene {
                 || input.is_key_just_pressed(KeyCode::Character('V'))
             {
                 let vehicle_sig: Signal<usize> = signals.get_engine3d_vehicle_idx();
-                let next_vehicle: usize = (vehicle_sig.get_untracked() + 1) % 2;
+                let next_vehicle: usize = vehicle_sig.get_untracked().wrapping_add(1) % 2;
                 let _: bool = vehicle_sig.set_if_changed(next_vehicle);
             }
             if input.is_key_just_pressed(KeyCode::Character('r'))

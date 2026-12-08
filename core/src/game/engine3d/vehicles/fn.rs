@@ -191,16 +191,16 @@ pub fn build_sculpted_vehicle(
 #[must_use]
 fn lamborghini_sub_materials() -> Vec<PbrMaterial> {
     vec![
-        PbrMaterial::glass(Color::hex(0x0A1220), 0.04),
-        PbrMaterial::dielectric(Color::hex(0x111419), 0.86),
-        PbrMaterial::pbr(Color::hex(0x94A3B8), 0.88, 0.18, 0.66),
-        PbrMaterial::pbr(Color::hex(0x141820), 0.32, 0.28, 0.34),
-        PbrMaterial::neon(Color::hex(0xFF1744), 4.0),
-        PbrMaterial::neon(Color::hex(0xF8FCFF), 3.8),
-        PbrMaterial::dielectric(Color::hex(0x07090D), 0.94),
-        PbrMaterial::pbr(Color::hex(0xFACC15), 0.20, 0.20, 0.44),
-        PbrMaterial::metallic(Color::hex(0xD8E0EA), 0.16),
-        PbrMaterial::pbr(Color::hex(0xDC2626), 0.42, 0.24, 0.38),
+        PbrMaterial::glass(Color::hex(0x18222C), 0.04),
+        PbrMaterial::dielectric(Color::hex(0x2D2E30), 0.86),
+        PbrMaterial::pbr(Color::hex(0xBABCC0), 0.90, 0.22, 0.72),
+        PbrMaterial::pbr(Color::hex(0x222427), 0.16, 0.34, 0.24),
+        PbrMaterial::neon(Color::hex(0xCC1618), 3.6),
+        PbrMaterial::neon(Color::hex(0xFFF4E0), 3.4),
+        PbrMaterial::dielectric(Color::hex(0x1A1B1D), 0.92),
+        PbrMaterial::pbr(Color::hex(0xBD8A18), 0.26, 0.24, 0.38),
+        PbrMaterial::metallic(Color::hex(0xB8B4AC), 0.22),
+        PbrMaterial::pbr(Color::hex(0x9E2220), 0.38, 0.26, 0.34),
     ]
 }
 
@@ -212,16 +212,16 @@ fn lamborghini_sub_materials() -> Vec<PbrMaterial> {
 #[must_use]
 fn mustang_s650_sub_materials() -> Vec<PbrMaterial> {
     vec![
-        PbrMaterial::glass(Color::hex(0x0C1524), 0.05),
-        PbrMaterial::dielectric(Color::hex(0x111419), 0.86),
-        PbrMaterial::metallic(Color::hex(0xD0DCEB), 0.16),
-        PbrMaterial::pbr(Color::hex(0x131720), 0.28, 0.32, 0.28),
-        PbrMaterial::neon(Color::hex(0xFF1744), 4.2),
-        PbrMaterial::neon(Color::hex(0xF8FCFF), 4.0),
-        PbrMaterial::dielectric(Color::hex(0x07090D), 0.94),
-        PbrMaterial::pbr(Color::hex(0x090C12), 0.18, 0.08, 0.68),
-        PbrMaterial::pbr(Color::hex(0xE11D48), 0.24, 0.20, 0.42),
-        PbrMaterial::metallic(Color::hex(0x94A3B8), 0.14),
+        PbrMaterial::glass(Color::hex(0x18222C), 0.05),
+        PbrMaterial::dielectric(Color::hex(0x2D2E30), 0.86),
+        PbrMaterial::metallic(Color::hex(0xC8CACD), 0.20),
+        PbrMaterial::pbr(Color::hex(0x222427), 0.16, 0.36, 0.22),
+        PbrMaterial::neon(Color::hex(0xCC1618), 3.8),
+        PbrMaterial::neon(Color::hex(0xFFF4E0), 3.6),
+        PbrMaterial::dielectric(Color::hex(0x1A1B1D), 0.92),
+        PbrMaterial::pbr(Color::hex(0x1A1C1F), 0.14, 0.12, 0.62),
+        PbrMaterial::pbr(Color::hex(0xA61C20), 0.24, 0.24, 0.38),
+        PbrMaterial::metallic(Color::hex(0x8A8E94), 0.20),
     ]
 }
 
@@ -233,14 +233,14 @@ fn mustang_s650_sub_materials() -> Vec<PbrMaterial> {
 #[must_use]
 fn npc_vehicle_sub_materials() -> Vec<PbrMaterial> {
     vec![
-        PbrMaterial::glass(Color::hex(0x0E1828), 0.06),
-        PbrMaterial::dielectric(Color::hex(0x12161B), 0.88),
-        PbrMaterial::metallic(Color::hex(0xCBD5E1), 0.20),
-        PbrMaterial::pbr(Color::hex(0x1C212B), 0.22, 0.40, 0.24),
-        PbrMaterial::neon(Color::hex(0xFF1F40), 3.2),
-        PbrMaterial::neon(Color::hex(0xFFF9EC), 3.0),
-        PbrMaterial::dielectric(Color::hex(0x080A0E), 0.94),
-        PbrMaterial::metallic(Color::hex(0xE2E8F0), 0.16),
+        PbrMaterial::glass(Color::hex(0x1A242E), 0.06),
+        PbrMaterial::dielectric(Color::hex(0x2C2D2F), 0.88),
+        PbrMaterial::metallic(Color::hex(0xC0C2C5), 0.24),
+        PbrMaterial::pbr(Color::hex(0x26282B), 0.12, 0.42, 0.18),
+        PbrMaterial::neon(Color::hex(0xC8181A), 3.0),
+        PbrMaterial::neon(Color::hex(0xFFF3DC), 2.8),
+        PbrMaterial::dielectric(Color::hex(0x1A1B1D), 0.92),
+        PbrMaterial::metallic(Color::hex(0xC8CCD0), 0.20),
     ]
 }
 
@@ -260,10 +260,10 @@ fn standalone_wheel_sub_materials(
     accent_mat: PbrMaterial,
 ) -> Vec<PbrMaterial> {
     vec![
-        PbrMaterial::dielectric(Color::hex(0x111419), 0.86),
+        PbrMaterial::dielectric(Color::hex(0x2D2E30), 0.86),
         rim_mat,
-        PbrMaterial::dielectric(Color::hex(0x06080C), 0.92),
-        PbrMaterial::metallic(Color::hex(0x9AA7B8), 0.24),
+        PbrMaterial::dielectric(Color::hex(0x181A1D), 0.80),
+        PbrMaterial::metallic(Color::hex(0x8E9296), 0.28),
         accent_mat,
     ]
 }
@@ -1058,12 +1058,12 @@ pub fn build_lamborghini_wheel_mesh(name: &str) -> Mesh3D {
         WheelSpokePattern::LamborghiniY10,
     );
     let sub_mats: Vec<PbrMaterial> = standalone_wheel_sub_materials(
-        PbrMaterial::metallic(Color::hex(0xD8E2EE), 0.16),
-        PbrMaterial::pbr(Color::hex(0xFACC15), 0.20, 0.20, 0.44),
+        PbrMaterial::metallic(Color::hex(0xC2C4C7), 0.20),
+        PbrMaterial::pbr(Color::hex(0xBD8A18), 0.26, 0.24, 0.38),
     );
     builder.finish(
         resolved,
-        PbrMaterial::dielectric(Color::hex(0x111419), 0.86),
+        PbrMaterial::dielectric(Color::hex(0x2D2E30), 0.86),
         sub_mats,
     )
 }
@@ -1662,12 +1662,12 @@ pub fn build_mustang_s650_wheel_mesh(name: &str) -> Mesh3D {
         WheelSpokePattern::MustangSplit5,
     );
     let sub_mats: Vec<PbrMaterial> = standalone_wheel_sub_materials(
-        PbrMaterial::metallic(Color::hex(0xDCE6F4), 0.14),
-        PbrMaterial::pbr(Color::hex(0xE11D48), 0.24, 0.20, 0.42),
+        PbrMaterial::metallic(Color::hex(0xCBCDD0), 0.18),
+        PbrMaterial::pbr(Color::hex(0xA61C20), 0.24, 0.24, 0.38),
     );
     builder.finish(
         resolved,
-        PbrMaterial::dielectric(Color::hex(0x111419), 0.86),
+        PbrMaterial::dielectric(Color::hex(0x2D2E30), 0.86),
         sub_mats,
     )
 }
@@ -2407,12 +2407,12 @@ pub fn build_npc_wheel_mesh(kind: SculptedVehicleKind, name: &str) -> Mesh3D {
                 WheelSpokePattern::ModernMultiSpoke,
             );
             let sub_mats: Vec<PbrMaterial> = standalone_wheel_sub_materials(
-                PbrMaterial::metallic(Color::hex(0xE2E8F0), 0.16),
-                PbrMaterial::metallic(Color::hex(0xF8FAFC), 0.12),
+                PbrMaterial::metallic(Color::hex(0xC2C4C7), 0.22),
+                PbrMaterial::metallic(Color::hex(0xD4D7DC), 0.18),
             );
             builder.finish(
                 resolved,
-                PbrMaterial::dielectric(Color::hex(0x12161B), 0.88),
+                PbrMaterial::dielectric(Color::hex(0x2C2D2F), 0.88),
                 sub_mats,
             )
         }

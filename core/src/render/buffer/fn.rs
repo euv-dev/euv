@@ -290,6 +290,60 @@ pub(crate) fn blend_glyph_row_span(dst_span: &mut [u8], coverage: &[u8], color: 
     shaded
 }
 
+/// Blends one straight RGBA8 color emoji glyph scanline span over `dst_span` modulated by text `opacity_alpha`.
+///
+/// # Arguments
+///
+/// - `&mut [u8]` - Destination RGBA8 framebuffer row slice covering `src_rgba.len() / 4` pixels.
+/// - `&[u8]` - Source straight RGBA8 color glyph scanline slice.
+/// - `u8` - Text opacity alpha multiplier (`0..=255`).
+///
+/// # Returns
+///
+/// - `usize` - Number of non-transparent pixels shaded.
+#[inline(always)]
+pub(crate) fn blend_color_glyph_row_span(
+    dst_span: &mut [u8],
+    src_rgba: &[u8],
+    opacity_alpha: u8,
+) -> usize {
+    if opacity_alpha == 0 {
+        return 0;
+    }
+    let dst_px: &mut [[u8; 4]] = dst_span.as_chunks_mut::<4>().0;
+    let src_px: &[[u8; 4]] = src_rgba.as_chunks::<4>().0;
+    let len: usize = dst_px.len().min(src_px.len());
+    let op_u32: u32 = opacity_alpha as u32;
+    let mut shaded: usize = 0;
+    for (dst, src) in dst_px[..len].iter_mut().zip(src_px[..len].iter()) {
+        let raw_a: u32 = src[3] as u32;
+        if raw_a == 0 {
+            continue;
+        }
+        let eff_a: u32 = if op_u32 == 255 {
+            raw_a
+        } else {
+            let prod: u32 = raw_a * op_u32 + 128;
+            (prod + (prod >> 8)) >> 8
+        };
+        if eff_a == 0 {
+            continue;
+        }
+        if eff_a == 255 {
+            *dst = [src[0], src[1], src[2], 255];
+        } else {
+            let src_lin: [f32; 3] = [
+                SRGB_TO_LIN_LUT[src[0] as usize],
+                SRGB_TO_LIN_LUT[src[1] as usize],
+                SRGB_TO_LIN_LUT[src[2] as usize],
+            ];
+            blend_glyph_pixel_linear(dst, src_lin, eff_a);
+        }
+        shaded += 1;
+    }
+    shaded
+}
+
 /// Fills an RGBA8 byte span with solid `rgba` using `slice::fill` for uniform-byte colors and 32-byte wide stores otherwise.
 ///
 /// # Arguments

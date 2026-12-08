@@ -210,6 +210,88 @@ pub trait PlatformBackend: WindowController {
     /// - `ThemeMode` - Detected OS appearance mode.
     fn system_theme(&self) -> ThemeMode;
 
+    /// Returns whether the active operating system or browser currently prefers dark appearance.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Backend reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the active OS appearance is `ThemeMode::Dark`.
+    fn system_prefers_dark(&self) -> bool {
+        self.system_theme() == ThemeMode::Dark
+    }
+
+    /// Returns a shared `PlatformStorageHandle` backing immediate persistent preference reads and writes from `Context` and `App`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Backend reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformStorageHandle` - Cloneable persistent key-value storage handle.
+    fn persistent_storage(&self) -> PlatformStorageHandle {
+        PlatformStorageHandle::in_memory()
+    }
+
+    /// Reads a UTF-8 value associated with `key` from this backend's persistent preference store.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Backend reference.
+    /// - `&str` - Preference key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Stored preference value when present.
+    fn read_persisted_value(&self, key: &str) -> Option<String> {
+        self.persistent_storage().get(key)
+    }
+
+    /// Persists a UTF-8 `value` under `key` in this backend's persistent preference store.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable backend reference.
+    /// - `&str` - Preference key.
+    /// - `&str` - UTF-8 value to persist.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Persistence status.
+    fn write_persisted_value(&mut self, key: &str, value: &str) -> Result<(), PlatformError> {
+        self.persistent_storage().set(key, value)
+    }
+
+    /// Removes `key` from this backend's persistent preference store.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable backend reference.
+    /// - `&str` - Preference key to delete.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Removal status.
+    fn remove_persisted_value(&mut self, key: &str) -> Result<(), PlatformError> {
+        self.persistent_storage().remove(key)
+    }
+
+    /// Clears all keys from this backend's persistent preference store.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable backend reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Clear status.
+    fn clear_persisted_values(&mut self) -> Result<(), PlatformError> {
+        self.persistent_storage().clear()
+    }
+
     /// Queries the active display's native hardware refresh rate in Hertz (`60.0` fallback).
     ///
     /// # Arguments

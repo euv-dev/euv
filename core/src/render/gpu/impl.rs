@@ -54,6 +54,11 @@ impl NativeGpuDriver {
             scene_ocean_sky_texture_handle: 0,
             scene_ocean_sky_last_time: -1.0e9,
             scene_ocean_sky_last_sun: [0.0, 0.0, 0.0],
+            scene_ocean_sky_texture_handles: [0; GPU_DRIVER_RING_SLOTS],
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            scene_ocean_sky_last_times: [-1.0e9; GPU_DRIVER_RING_SLOTS],
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            scene_ocean_sky_last_suns: [[0.0, 0.0, 0.0]; GPU_DRIVER_RING_SLOTS],
             scene_wake_texture_handle: 0,
             scene_wake_texture_handles: [0; GPU_DRIVER_RING_SLOTS],
             scene_texture_dims: (0, 0),
@@ -421,6 +426,7 @@ impl Drop for NativeGpuDriver {
             scene_color_texture_handles,
             scene_depth_texture_handles,
             scene_ocean_sky_texture_handle,
+            scene_ocean_sky_texture_handles,
             scene_wake_texture_handle,
             scene_wake_texture_handles,
             scene_3d_vertex_buffer_handle,
@@ -496,13 +502,14 @@ impl Drop for NativeGpuDriver {
             scene_color_texture_handles[slot_idx] = 0;
             release_native_gpu_object(scene_depth_texture_handles[slot_idx]);
             scene_depth_texture_handles[slot_idx] = 0;
+            release_native_gpu_object(scene_ocean_sky_texture_handles[slot_idx]);
+            scene_ocean_sky_texture_handles[slot_idx] = 0;
         }
         *scene_3d_instance_buffer_handle = 0;
         *scene_boat_buffer_handle = 0;
         *scene_wake_texture_handle = 0;
         *scene_color_texture_handle = 0;
         *scene_depth_texture_handle = 0;
-        release_native_gpu_object(*scene_ocean_sky_texture_handle);
         *scene_ocean_sky_texture_handle = 0;
         release_native_gpu_object(*blur_scene_texture_handle);
         release_native_gpu_object(*blur_half_texture_handle);

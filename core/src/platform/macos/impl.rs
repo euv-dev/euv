@@ -182,6 +182,11 @@ impl MacOsPlatform {
             return false;
         }
         driver.attach_metal_layer(layer_ptr);
+        let layer_obj: *mut c_void = layer_ptr as *mut c_void;
+        let tx_sel: *mut c_void = objc_sel(OBJC_SEL_PRESENTS_WITH_TRANSACTION);
+        if objc_send_bool1(layer_obj, objc_sel(OBJC_SEL_RESPONDS_TO_SELECTOR), tx_sel) {
+            driver.set_present_with_transaction(objc_send_bool0(layer_obj, tx_sel));
+        }
         let MacOsWindowRecord { metal_driver, .. } = rec;
         *metal_driver = Some(Arc::new(Mutex::new(driver)));
         rec.set_presentation_path(MacOsPresentationPath::GpuDirect);
@@ -1131,32 +1136,61 @@ impl PlatformBackend for MacOsPlatform {
                         updated_refresh_hz = Some(screen_hz);
                     }
                 }
-                if let Some((width_val, height_val)) = macos_view_logical_size(view_ptr) {
+                let layer_ptr: *mut c_void = rec.get_metal_layer() as *mut c_void;
+                let responds_sel: *mut c_void = objc_sel(OBJC_SEL_RESPONDS_TO_SELECTOR);
+                let in_live_sel: *mut c_void = objc_sel(OBJC_SEL_IN_LIVE_RESIZE);
+                let in_live_resize: bool = !win_ptr.is_null()
+                    && objc_send_bool1(win_ptr, responds_sel, in_live_sel)
+                    && objc_send_bool0(win_ptr, in_live_sel);
+                let tx_sel: *mut c_void = objc_sel(OBJC_SEL_PRESENTS_WITH_TRANSACTION);
+                if !in_live_resize
+                    && !layer_ptr.is_null()
+                    && objc_send_bool1(layer_ptr, responds_sel, tx_sel)
+                    && objc_send_bool0(layer_ptr, tx_sel)
+                {
+                    objc_send_void_bool(
+                        layer_ptr,
+                        objc_sel(OBJC_SEL_SET_PRESENTS_WITH_TRANSACTION),
+                        false,
+                    );
+                    let MacOsWindowRecord { metal_driver, .. } = rec;
+                    if let Some(driver_arc) = metal_driver.as_ref()
+                        && let Ok(mut drv) = driver_arc.lock()
+                    {
+                        drv.set_present_with_transaction(false);
+                    }
+                }
+                if let Some((lw_f64, lh_f64)) = macos_view_logical_size_f64(view_ptr) {
+                    let width_val: u32 = lw_f64.round().max(1.0) as u32;
+                    let height_val: u32 = lh_f64.round().max(1.0) as u32;
                     let prev_w: u32 = rec.get_state().get_logical_width().round() as u32;
                     let prev_h: u32 = rec.get_state().get_logical_height().round() as u32;
+                    let prev_pw: u32 = rec.get_state().get_physical_width();
+                    let prev_ph: u32 = rec.get_state().get_physical_height();
                     let prev_scale: f32 = rec.get_state().get_scale_factor();
-                    let scale: f32 = macos_window_backing_scale(win_ptr);
+                    let scale: f32 = clamp_viewport_scale(macos_window_backing_scale(win_ptr));
+                    let phys_w: u32 = compute_lossless_physical_dim(lw_f64, scale);
+                    let phys_h: u32 = compute_lossless_physical_dim(lh_f64, scale);
                     if width_val != prev_w
                         || height_val != prev_h
+                        || phys_w != prev_pw
+                        || phys_h != prev_ph
                         || (scale - prev_scale).abs() > 0.01
                     {
-                        let clamped_scale: f32 = clamp_viewport_scale(scale);
-                        let phys_w: u32 =
-                            compute_lossless_physical_dim(f64::from(width_val), clamped_scale);
-                        let phys_h: u32 =
-                            compute_lossless_physical_dim(f64::from(height_val), clamped_scale);
                         macos_sync_metal_layer_metrics(
                             rec.get_metal_layer(),
                             phys_w,
                             phys_h,
-                            clamped_scale,
+                            scale,
                         );
+                        rec.get_mut_config().set_width(width_val);
+                        rec.get_mut_config().set_height(height_val);
                         rec.get_mut_state().set_logical_width(width_val as f32);
                         rec.get_mut_state().set_logical_height(height_val as f32);
-                        rec.get_mut_state().set_scale_factor(clamped_scale);
+                        rec.get_mut_state().set_scale_factor(scale);
                         rec.get_mut_state().set_physical_width(phys_w);
                         rec.get_mut_state().set_physical_height(phys_h);
-                        resized_events.push((*id, width_val, height_val, clamped_scale));
+                        resized_events.push((*id, width_val, height_val, scale));
                     }
                 }
             }
@@ -1368,7 +1402,14 @@ impl PlatformBackend for MacOsPlatform {
         if needs_attach && !self.attach_metal_direct_driver(id) {
             return Ok(GpuPresentReceipt::default());
         }
-        let (driver_arc, ns_window, should_reveal): (Arc<Mutex<NativeGpuDriver>>, usize, bool) = {
+        let (driver_arc, ns_window, metal_layer, live_scale, was_software_cg, should_reveal): (
+            Arc<Mutex<NativeGpuDriver>>,
+            usize,
+            usize,
+            f32,
+            bool,
+            bool,
+        ) = {
             let rec: &MacOsWindowRecord = self
                 .get_windows()
                 .get(&id)
@@ -1377,9 +1418,18 @@ impl PlatformBackend for MacOsPlatform {
             let Some(arc) = metal_driver.clone() else {
                 return Ok(GpuPresentReceipt::default());
             };
+            let win_ptr: usize = rec.get_ns_window();
+            let scale: f32 = clamp_viewport_scale(if win_ptr != 0 {
+                macos_window_backing_scale(win_ptr as *mut c_void)
+            } else {
+                rec.get_state().get_scale_factor()
+            });
             (
                 arc,
-                rec.get_ns_window(),
+                win_ptr,
+                rec.get_metal_layer(),
+                scale,
+                rec.get_presentation_path() == MacOsPresentationPath::SoftwareCgImage,
                 !rec.get_revealed() && rec.get_config().get_visible(),
             )
         };
@@ -1391,36 +1441,51 @@ impl PlatformBackend for MacOsPlatform {
             (rec.get_cached_glyph_atlas(), rec.get_cached_image_atlas())
         };
         let (blur_draws, presented_time_ns, gpu_exec_ns): (usize, u64, u64) =
-            match driver_arc.lock() {
-                Ok(mut drv) => {
-                    upload_metal_submission_atlases(
-                        &mut drv,
-                        submission,
-                        &mut glyph_cache,
-                        &mut image_cache,
-                    );
-                    if submission.get_external_texture_handle() != 0 {
-                        drv.set_external_texture(submission.get_external_texture_handle());
+            macos_with_autorelease_pool(|| -> Result<(usize, u64, u64), PlatformError> {
+                if metal_layer != 0 {
+                    if was_software_cg {
+                        let _: *mut c_void = objc_send_ptr1(
+                            metal_layer as *mut c_void,
+                            objc_sel(OBJC_SEL_SET_CONTENTS),
+                            null_mut(),
+                        );
                     }
-                    let _: usize = drv.submit_batches_with_scene_pass(
+                    macos_sync_metal_layer_metrics(
+                        metal_layer,
                         submission.get_width(),
                         submission.get_height(),
-                        submission.get_clear_color(),
-                        submission.get_batches().as_slice(),
-                        submission.gpu_scene_pass_ref(),
-                    )?;
-                    (
-                        submission.get_blur_passes().len(),
-                        drv.get_last_presented_time_ns(),
-                        drv.get_last_gpu_exec_ns(),
-                    )
+                        live_scale,
+                    );
                 }
-                Err(_) => {
-                    return Err(PlatformError::SurfaceError(
+                match driver_arc.lock() {
+                    Ok(mut drv) => {
+                        upload_metal_submission_atlases(
+                            &mut drv,
+                            submission,
+                            &mut glyph_cache,
+                            &mut image_cache,
+                        );
+                        if submission.get_external_texture_handle() != 0 {
+                            drv.set_external_texture(submission.get_external_texture_handle());
+                        }
+                        let _: usize = drv.submit_batches_with_scene_pass(
+                            submission.get_width(),
+                            submission.get_height(),
+                            submission.get_clear_color(),
+                            submission.get_batches().as_slice(),
+                            submission.gpu_scene_pass_ref(),
+                        )?;
+                        Ok((
+                            submission.get_blur_passes().len(),
+                            drv.get_last_presented_time_ns(),
+                            drv.get_last_gpu_exec_ns(),
+                        ))
+                    }
+                    Err(_) => Err(PlatformError::SurfaceError(
                         ERR_MACOS_METAL_DIRECT_UNAVAILABLE.to_string(),
-                    ));
+                    )),
                 }
-            };
+            })?;
         if should_reveal {
             macos_with_autorelease_pool(|| {
                 macos_reveal_native_window(ns_window);
@@ -1509,6 +1574,19 @@ impl PlatformBackend for MacOsPlatform {
     /// - `ThemeMode` - Active macOS system appearance.
     fn system_theme(&self) -> ThemeMode {
         macos_system_theme()
+    }
+
+    /// Returns the atomic disk JSON preference storage handle (`~/Library/Application Support/euv/prefs.json` or `EUV_PREFS_PATH`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformStorageHandle` - Persistent disk JSON storage handle.
+    fn persistent_storage(&self) -> PlatformStorageHandle {
+        PlatformStorageHandle::disk_json()
     }
 
     /// Queries the native macOS display refresh rate via `NSScreen.maximumFramesPerSecond`.
@@ -1642,22 +1720,7 @@ impl PlatformBackend for MacOsPlatform {
         let safe_pw: u32 = physical_width.max(1);
         let safe_ph: u32 = physical_height.max(1);
         let safe_scale: f32 = clamp_viewport_scale(scale_factor);
-        let layer_ptr: *mut c_void = rec.get_metal_layer() as *mut c_void;
-        if !layer_ptr.is_null() {
-            objc_send_void_f64(
-                layer_ptr,
-                objc_sel(OBJC_SEL_SET_CONTENTS_SCALE),
-                f64::from(safe_scale),
-            );
-            objc_send_void_size(
-                layer_ptr,
-                objc_sel(OBJC_SEL_SET_DRAWABLE_SIZE),
-                CgSize {
-                    width: f64::from(safe_pw),
-                    height: f64::from(safe_ph),
-                },
-            );
-        }
+        macos_sync_metal_layer_metrics(rec.get_metal_layer(), safe_pw, safe_ph, safe_scale);
         rec.get_mut_config().set_width(safe_lw);
         rec.get_mut_config().set_height(safe_lh);
         rec.get_mut_state().set_logical_width(safe_lw as f32);
@@ -1665,5 +1728,64 @@ impl PlatformBackend for MacOsPlatform {
         rec.get_mut_state().set_scale_factor(safe_scale);
         rec.get_mut_state().set_physical_width(safe_pw);
         rec.get_mut_state().set_physical_height(safe_ph);
+    }
+}
+
+/// `PlatformStorage` implementation backed by macOS atomic JSON preference storage.
+impl PlatformStorage for MacOsPlatform {
+    /// Reads a key from persistent macOS JSON preference storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - macOS platform reference.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Stored value when present.
+    fn storage_get(&self, key: &str) -> Option<String> {
+        self.persistent_storage().get(key)
+    }
+
+    /// Persists a key-value pair into macOS JSON preference storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable macOS platform.
+    /// - `&str` - Storage key.
+    /// - `&str` - UTF-8 value.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Persistence status.
+    fn storage_set(&mut self, key: &str, value: &str) -> Result<(), PlatformError> {
+        self.persistent_storage().set(key, value)
+    }
+
+    /// Removes `key` from macOS JSON preference storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable macOS platform.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Removal status.
+    fn storage_remove(&mut self, key: &str) -> Result<(), PlatformError> {
+        self.persistent_storage().remove(key)
+    }
+
+    /// Clears all keys from macOS JSON preference storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable macOS platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Clear status.
+    fn storage_clear(&mut self) -> Result<(), PlatformError> {
+        self.persistent_storage().clear()
     }
 }

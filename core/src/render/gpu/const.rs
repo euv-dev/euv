@@ -671,12 +671,12 @@ fragment float4 euv_scene_ocean_frag(
         float neg_ry_true = max(-ray.y, 1.0e-4);
         float dist_true = 1.42 / neg_ry_true;
         float dist = min(dist_true, 600.0);
-        float horiz_blend_early = exp(-neg_ry_true * 115.0);
-        float dist_haze_early = 1.0 - exp(-dist * 0.0018);
-        float pixel_hor_aa_early = 1.0 - smoothstep(0.0, max(d_ry * 2.2, 0.0016), neg_ry_true);
-        float atm_mix_early = clamp(max(max(horiz_blend_early, dist_haze_early), pixel_hor_aa_early), 0.0, 1.0);
-        float atm_w_early = clamp((atm_mix_early - 0.002) * (1.0 / 0.998), 0.0, 1.0);
-        if (atm_w_early >= 0.996) {
+        float horiz_blend = exp(-neg_ry_true * 115.0);
+        float dist_haze = 1.0 - exp(-dist * 0.0018);
+        float pixel_hor_aa = 1.0 - smoothstep(d_ry * 0.5, d_ry * 3.2, neg_ry_true);
+        float atm_mix = clamp(max(max(horiz_blend, dist_haze), pixel_hor_aa), 0.0, 1.0);
+        float atm_w = clamp((atm_mix - 0.002) * (1.0 / 0.998), 0.0, 1.0);
+        if (atm_w >= 0.996) {
             float3 h_ray = normalize(float3(ray.x, max(0.0005, d_ry * 0.5), ray.z));
             if (use_sky_lut) {
                 float4 h_sky = euv_sample_sky_lut(sky_tex, h_ray);
@@ -765,7 +765,7 @@ fragment float4 euv_scene_ocean_frag(
         float near_steep = 1.0 + 0.52 * exp(-dist * 0.068);
         grad *= near_steep;
         float cap_span = max(px_span_x, px_span_z * 0.58);
-        float cap_nyq1 = cap_span * 14.5 * 2.25;
+        float cap_nyq1 = cap_span * 14.5 * 2.45;
         float cap_aa1 = (cap_nyq1 < 4.5) ? exp(-0.5 * cap_nyq1 * cap_nyq1) : 0.0;
         normal_var += 0.0014 * (1.0 - cap_aa1 * cap_aa1) * ag_cap;
         if (cap_aa1 > 0.001) {
@@ -776,8 +776,10 @@ fragment float4 euv_scene_ocean_frag(
             float g1b = cos(p1b) * 0.052 * cap_aa1 * agitation;
             float g1c = cos(p1c) * 0.042 * cap_aa1 * agitation;
             grad += float2(0.8572, 0.5150) * g1a + float2(-0.4226, 0.9063) * g1b + float2(0.9613, -0.2756) * g1c;
+            float cap1_curv = 0.064 * 18.7 * cap_aa1 * ag_cap * cap_span;
+            normal_var += min(cap1_curv * cap1_curv * 0.25, 0.030);
         }
-        float cap_nyq2 = cap_span * 34.0 * 2.25;
+        float cap_nyq2 = cap_span * 34.0 * 2.45;
         float cap_aa2 = (cap_nyq2 < 4.5) ? exp(-0.5 * cap_nyq2 * cap_nyq2) : 0.0;
         normal_var += 0.0008 * (1.0 - cap_aa2 * cap_aa2) * ag_cap;
         if (cap_aa2 > 0.001) {
@@ -786,15 +788,17 @@ fragment float4 euv_scene_ocean_frag(
             float g2a = cos(p2a) * 0.036 * cap_aa2 * agitation;
             float g2b = cos(p2b) * 0.026 * cap_aa2 * agitation;
             grad += float2(-0.7547, -0.6561) * g2a + float2(0.2924, -0.9563) * g2b;
+            float cap2_curv = 0.036 * 36.5 * cap_aa2 * ag_cap * cap_span;
+            normal_var += min(cap2_curv * cap2_curv * 0.25, 0.022);
         }
-        float eff_nvar = clamp(normal_var + min(px_span * 0.008, 0.024), 0.0012, 0.18);
         float wake_foam = 0.0;
         if (wake_active > 0.001 && dist < 140.0) {
             float2 wake_uv = clamp(in.uv, float2(0.5 / 96.0, 0.5 / 72.0), float2(1.0 - 0.5 / 96.0, 1.0 - 0.5 / 72.0));
             float4 wk = wake_tex.sample(s_lin, wake_uv, level(0.0));
             float2 edge_d = min(in.uv, float2(1.0) - in.uv);
             float edge_win = smoothstep(0.0, 0.045, edge_d.x) * smoothstep(0.0, 0.045, edge_d.y);
-            float w_gain = clamp(wake_active, 0.0, 1.0) * edge_win;
+            float wake_dist_fade = 1.0 - smoothstep(95.0, 140.0, dist);
+            float w_gain = clamp(wake_active, 0.0, 1.0) * edge_win * wake_dist_fade;
             float2 flow = clamp((wk.rg - float2(128.0 / 255.0)) * 4.0 * 0.22, float2(-0.20), float2(0.20)) * w_gain;
             grad += flow;
             wake_foam = wk.b * w_gain;
@@ -803,17 +807,19 @@ fragment float4 euv_scene_ocean_frag(
         float2 rot_bd = float2(raw_bd.x * roll_cos - raw_bd.y * roll_sin, raw_bd.x * roll_sin + raw_bd.y * roll_cos);
         float2 boat_local = float2(rot_bd.x / 0.145, rot_bd.y / 0.036);
         float boat_ring_d2 = dot(boat_local, boat_local);
-        float rip_nyq = px_span * 16.5 * 1.8;
+        float rip_nyq = px_span * 16.5 * 2.25;
         float rip_aa = (rip_nyq < 4.5) ? exp(-0.5 * rip_nyq * rip_nyq) : 0.0;
-        if (boat_ring_d2 > 0.30 && boat_ring_d2 < 12.8) {
+        if (boat_ring_d2 > 0.30 && boat_ring_d2 < 12.8 && rip_aa > 0.001) {
             float r_hull = sqrt(boat_ring_d2);
-            float rip_env = exp(-max(r_hull - 0.85, 0.0) * 1.08) * smoothstep(0.55, 0.92, r_hull);
+            float rip_env = exp(-max(r_hull - 0.85, 0.0) * 1.08) * smoothstep(0.55, 0.92, r_hull) * rip_aa;
             float rip_ph = (fract(r_hull * 16.5 * INV_TAU) - fract(sim_time * 4.2 * INV_TAU)) * TAU;
-            float rip_wave = cos(rip_ph) * 0.36 * rip_env * rip_aa;
+            float rip_wave = cos(rip_ph) * 0.36 * rip_env;
             float inv_rh = 1.0 / max(r_hull, 0.1);
             grad += float2(boat_local.x * inv_rh * rip_wave, boat_local.y * inv_rh * rip_wave * 1.38);
+            float rip_curv = 0.36 * 16.5 * rip_env * px_span;
+            normal_var += min(rip_curv * rip_curv * 0.20, 0.024);
         }
-        if (boat_local.x > 0.32 && boat_local.x < 5.6 && abs(boat_local.y - 0.22) < 3.4) {
+        if (boat_local.x > 0.32 && boat_local.x < 5.6 && abs(boat_local.y - 0.22) < 3.4 && rip_aa > 0.001) {
             float kx = boat_local.x - 0.32;
             float ky = boat_local.y - 0.22;
             float arm_y = 0.42 + kx * 0.36;
@@ -822,7 +828,10 @@ fragment float4 euv_scene_ocean_frag(
             float k_ph = (fract((d_arm * 6.5 - kx * 1.9) * INV_TAU) - fract(sim_time * 3.4 * INV_TAU)) * TAU;
             float k_sl = cos(k_ph) * 0.26 * k_env;
             grad += float2(-0.34, clamp(ky * 4.0, -1.0, 1.0)) * k_sl;
+            float k_curv = 0.26 * 6.5 * k_env * px_span;
+            normal_var += min(k_curv * k_curv * 0.20, 0.018);
         }
+        float eff_nvar = clamp(normal_var + min(px_span * 0.008, 0.024), 0.0012, 0.18);
         float3 norm = normalize(float3(-grad.x, 1.0, -grad.y));
         float3 view_dir = -ray;
         float raw_ndv = dot(norm, view_dir);
@@ -847,7 +856,7 @@ fragment float4 euv_scene_ocean_frag(
         }
         float ax_w = ray.x / max(ray.z, 0.25);
         float isl_ref_dist_w = smoothstep(22.0, 44.0, dist);
-        if (isl_ref_dist_w > 0.001) {
+        if (isl_ref_dist_w > 0.001 && neg_ry_true < 0.098 && atm_w < 0.94) {
             float2 ih_w = euv_coastal_island_h_filtered(ax_w + grad.x * 0.045, d_rx / max(ray.z, 0.25));
             float isl_ref_h = max(ih_w.y, ih_w.x * 0.55);
             float ref_band = (1.0 - smoothstep(0.0, isl_ref_h * 1.25 + 0.008, neg_ry_true))
@@ -857,37 +866,42 @@ fragment float4 euv_scene_ocean_frag(
             sky_refl = mix(sky_refl, float3(0.14, 0.26, 0.36), ref_band * 0.46);
         }
         float cloud_sun_vis = 1.0;
-        if (dist > 4.0 && dist < 240.0) {
+        if (dist > 4.0 && dist < 240.0 && atm_w < 0.92) {
             float2 cs_uv = (wp0 + sun_dir.xz * 22.0) * 0.026 + float2(sim_time * 0.016, -sim_time * 0.009);
             float cs_n1 = euv_scene_noise(cs_uv);
             float cs_n2 = 0.5 + 0.5 * sin(cs_uv.x * 4.3 + cs_uv.y * 2.9 + 1.4);
             float cs_cov = smoothstep(0.45, 0.74, cs_n1 * 0.74 + cs_n2 * 0.26);
-            float cs_dist = smoothstep(4.0, 14.0, dist) * exp(-dist * 0.0038);
+            float cs_dist = smoothstep(4.0, 14.0, dist) * exp(-dist * 0.0038)
+                * (1.0 - smoothstep(160.0, 240.0, dist))
+                * (1.0 - smoothstep(0.75, 0.92, atm_w));
             cloud_sun_vis = mix(1.0, 0.42, cs_cov * cs_dist);
         }
-        float3 hv_raw = view_dir + sun_dir;
-        float hv2 = dot(hv_raw, hv_raw);
-        float3 half_vec = (hv2 > 1.0e-6) ? (hv_raw * rsqrt(hv2)) : float3(0.0, 1.0, 0.0);
         float ndl = max(dot(norm, sun_dir), 0.0);
-        float ndh = max(dot(norm, half_vec), 0.0);
-        float vdh = clamp(dot(view_dir, half_vec), 0.0, 1.0);
-        float om_vh = 1.0 - vdh;
-        float om_vh2 = om_vh * om_vh;
-        float fresnel_h = 0.0204 + 0.9796 * (om_vh2 * om_vh2 * om_vh);
-        float a1_sq = 0.0012 + eff_nvar * 0.56;
-        float d1 = ndh * ndh * (a1_sq - 1.0) + 1.0;
-        float ndf1 = a1_sq / max(3.14159265 * d1 * d1, 1.0e-5);
-        float k1 = sqrt(a1_sq) * 0.5;
-        float vis1 = 0.25 / max((ndv * (1.0 - k1) + k1) * (ndl * (1.0 - k1) + k1), 0.014);
-        float a2_sq = 0.0068 + eff_nvar * 0.72;
-        float d2 = ndh * ndh * (a2_sq - 1.0) + 1.0;
-        float ndf2 = a2_sq / max(3.14159265 * d2 * d2, 1.0e-5);
-        float k2 = sqrt(a2_sq) * 0.5;
-        float vis2 = 0.25 / max((ndv * (1.0 - k2) + k2) * (ndl * (1.0 - k2) + k2), 0.034);
-        float core_e = min(ndf1 * vis1 * ndl * fresnel_h, 11.0);
-        float sheen_e = min(ndf2 * vis2 * ndl * fresnel_h, 2.0);
-        float grazing_mask = smoothstep(-0.02, 0.07, raw_ndv) * smoothstep(d_ry * 1.0, d_ry * 7.0, neg_ry_true);
-        float3 spec = (float3(1.62, 1.44, 1.16) * (core_e * 0.80) + float3(1.32, 0.98, 0.62) * (sheen_e * 0.22)) * (0.50 + 0.50 * cloud_sun_vis) * grazing_mask;
+        float grazing_mask = smoothstep(-0.02, 0.07, raw_ndv) * smoothstep(d_ry * 2.0, d_ry * 8.5, neg_ry_true);
+        float3 spec = float3(0.0);
+        if (grazing_mask > 0.001 && ndl > 0.001) {
+            float3 hv_raw = view_dir + sun_dir;
+            float hv2 = dot(hv_raw, hv_raw);
+            float3 half_vec = (hv2 > 1.0e-6) ? (hv_raw * rsqrt(hv2)) : float3(0.0, 1.0, 0.0);
+            float ndh = max(dot(norm, half_vec), 0.0);
+            float vdh = clamp(dot(view_dir, half_vec), 0.0, 1.0);
+            float om_vh = 1.0 - vdh;
+            float om_vh2 = om_vh * om_vh;
+            float fresnel_h = 0.0204 + 0.9796 * (om_vh2 * om_vh2 * om_vh);
+            float a1_sq = 0.0016 + eff_nvar * 0.64;
+            float d1 = ndh * ndh * (a1_sq - 1.0) + 1.0;
+            float ndf1 = a1_sq / max(3.14159265 * d1 * d1, 1.0e-5);
+            float k1 = sqrt(a1_sq) * 0.5;
+            float vis1 = 0.25 / max((ndv * (1.0 - k1) + k1) * (ndl * (1.0 - k1) + k1), 0.014);
+            float a2_sq = 0.0076 + eff_nvar * 0.78;
+            float d2 = ndh * ndh * (a2_sq - 1.0) + 1.0;
+            float ndf2 = a2_sq / max(3.14159265 * d2 * d2, 1.0e-5);
+            float k2 = sqrt(a2_sq) * 0.5;
+            float vis2 = 0.25 / max((ndv * (1.0 - k2) + k2) * (ndl * (1.0 - k2) + k2), 0.034);
+            float core_e = min(ndf1 * vis1 * ndl * fresnel_h, 9.0);
+            float sheen_e = min(ndf2 * vis2 * ndl * fresnel_h, 2.0);
+            spec = (float3(1.62, 1.44, 1.16) * (core_e * 0.80) + float3(1.32, 0.98, 0.62) * (sheen_e * 0.22)) * (0.50 + 0.50 * cloud_sun_vis) * grazing_mask;
+        }
         float crest_h = clamp((h + 0.12) * 1.95, 0.0, 1.0);
         float crest_thin = smoothstep(0.22, 0.88, crest_h);
         float trough_ao = 0.34 + 0.66 * smoothstep(-0.28, 0.22, h);
@@ -902,7 +916,7 @@ fragment float4 euv_scene_ocean_frag(
         if (dist < 68.0) {
             float shoal_n = euv_scene_noise(wp0 * 0.042 + float2(-1.8, 3.4));
             float flank_bias = smoothstep(0.24, 0.88, abs(ax_w));
-            shoal_w = smoothstep(0.52, 0.84, shoal_n + flank_bias * 0.20) * exp(-dist * 0.020) * (1.0 - fresnel * 0.82);
+            shoal_w = smoothstep(0.52, 0.84, shoal_n + flank_bias * 0.20) * exp(-dist * 0.020) * (1.0 - smoothstep(48.0, 68.0, dist)) * (1.0 - fresnel * 0.82);
         }
         float3 deep_trough = float3(0.002, 0.038, 0.185);
         float3 mid_sea = float3(0.005, 0.138, 0.395);
@@ -983,11 +997,6 @@ fragment float4 euv_scene_ocean_frag(
                 hdr = mix(hdr, float3(0.96, 0.98, 1.0), hull_foam);
             }
         }
-        float horiz_blend = exp(-neg_ry_true * 115.0);
-        float dist_haze = 1.0 - exp(-dist * 0.0018);
-        float pixel_hor_aa = 1.0 - smoothstep(0.0, max(d_ry * 2.2, 0.0016), neg_ry_true);
-        float atm_mix = clamp(max(max(horiz_blend, dist_haze), pixel_hor_aa), 0.0, 1.0);
-        float atm_w = clamp((atm_mix - 0.002) * (1.0 / 0.998), 0.0, 1.0);
         if (atm_w > 0.0) {
             float3 h_ray = normalize(float3(ray.x, max(0.0005, d_ry * 0.5), ray.z));
             float3 fog_col;
@@ -1104,8 +1113,8 @@ static inline float3 euv_city_env_radiance(
                 if (hit_y < 3.45) {
                     float su_s = hit_u * 0.26;
                     float sh = euv_scene_hash(float2(floor(su_s), 7.0));
-                    float3 shop_glow = (sh < 0.40) ? float3(1.22, 0.80, 0.36) : ((sh < 0.62) ? float3(0.30, 0.92, 1.24) : ((sh < 0.80) ? float3(1.16, 0.34, 0.72) : float3(0.0)));
-                    float3 mean_shop = float3(0.76, 0.58, 0.54);
+                    float3 shop_glow = (sh < 0.40) ? float3(0.92, 0.64, 0.34) : ((sh < 0.62) ? float3(0.76, 0.78, 0.80) : ((sh < 0.80) ? float3(0.84, 0.54, 0.26) : float3(0.0)));
+                    float3 mean_shop = float3(0.52, 0.43, 0.31);
                     float shop_coh = 1.0 - smoothstep(0.10, 0.28, refl_blur);
                     facade_col += mix(mean_shop, shop_glow, shop_coh) * (0.72 * rough_att);
                 } else {
@@ -1113,8 +1122,8 @@ static inline float3 euv_city_env_radiance(
                     float sy = hit_y * 0.33;
                     float pane = euv_box_pulse(su, 0.14, 0.86, refl_blur) * euv_box_pulse(sy, 0.18, 0.84, refl_blur);
                     float ch = euv_scene_hash(float2(floor(su), floor(sy)));
-                    float3 win_glow = (ch < 0.22) ? float3(1.28, 0.88, 0.44) : ((ch < 0.33) ? float3(0.30, 0.90, 1.28) : ((ch < 0.42) ? float3(0.98, 0.96, 0.90) : ((ch < 0.50) ? float3(1.10, 0.36, 0.74) : float3(0.0))));
-                    float3 mean_win = float3(0.49, 0.40, 0.36);
+                    float3 win_glow = (ch < 0.22) ? float3(0.96, 0.72, 0.40) : ((ch < 0.33) ? float3(0.78, 0.82, 0.86) : ((ch < 0.42) ? float3(0.86, 0.58, 0.30) : ((ch < 0.50) ? float3(0.58, 0.64, 0.68) : float3(0.0))));
+                    float3 mean_win = float3(0.26, 0.22, 0.16);
                     float win_coh = 1.0 - smoothstep(0.10, 0.28, refl_blur);
                     facade_col += mix(mean_win, win_glow, win_coh) * (pane * (0.38 + 0.56 * rough_att));
                 }
@@ -1138,7 +1147,7 @@ static inline float3 euv_city_env_radiance(
                 float spread = 0.72 + roughness * 4.4;
                 float lamp_glow = exp(-(du_l * du_l + ds_l * ds_l * 0.32) / (spread * spread)) * exp(-t_lamp * 0.020);
                 float lp_h = fract(abs(l_idx) * 0.25);
-                float3 lamp_c = (lp_h < 0.25) ? float3(1.48, 0.96, 0.42) : ((lp_h < 0.50) ? float3(0.45, 1.15, 1.50) : ((lp_h < 0.75) ? float3(1.40, 0.58, 0.90) : float3(1.44, 1.06, 0.58)));
+                float3 lamp_c = (lp_h < 0.25) ? float3(1.08, 0.76, 0.42) : ((lp_h < 0.50) ? float3(1.05, 0.86, 0.64) : ((lp_h < 0.75) ? float3(1.10, 0.68, 0.32) : float3(1.02, 0.82, 0.54)));
                 env += lamp_c * (lamp_glow * (1.28 - roughness * 0.72));
             }
         }
@@ -1510,7 +1519,7 @@ fragment float4 euv_scene_3d_mesh_frag(
                 float cob_joint = clamp(cob_su + cob_sv - cob_su * cob_sv, 0.0, 1.0);
                 float cob_h = euv_scene_hash(float2(floor(cob_u), cob_row));
                 float cob_var = 0.90 + 0.20 * mix(0.5, cob_h, 1.0 - smoothstep(0.08, 0.26, fw_xz));
-                float3 plaza_tone = mix(float3(0.30, 0.31, 0.33), float3(0.37, 0.36, 0.34), is_inner);
+                float3 plaza_tone = mix(float3(0.17, 0.175, 0.18), float3(0.22, 0.21, 0.195), is_inner);
                 float3 cobble_col = plaza_tone * cob_var * mix(1.0, 0.66, cob_joint) * (1.0 + grain_n * 0.14 * micro_fade);
                 float west_park = smoothstep(-53.0, -59.0, wpx) * smoothstep(-132.0, -124.0, wpx) * smoothstep(286.0, 276.0, abs(wpz));
                 float est_park = smoothstep(24.0, 17.0, min(abs(wpz + 266.0), abs(wpz - 266.0))) * smoothstep(-130.0, -120.0, wpx) * smoothstep(144.0, 138.0, wpx);
@@ -1524,8 +1533,8 @@ fragment float4 euv_scene_3d_mesh_frag(
                 float grass_n1 = euv_scene_noise(float2(wpx * 0.085 + 3.4, wpz * 0.085 - 1.9));
                 float grass_n2 = euv_scene_noise(float2(wpx * 0.42 - 7.1, wpz * 0.42 + 4.8));
                 float clover_n = (micro_fade > 0.005) ? euv_scene_noise(float2(wpx * 3.8 + 1.5, wpz * 3.8 - 2.3)) : 0.5;
-                float3 grass_col = mix(float3(0.068, 0.165, 0.056), float3(0.145, 0.255, 0.082), grass_n1 * 0.62 + grass_n2 * 0.38);
-                grass_col = mix(grass_col, float3(0.195, 0.285, 0.098), smoothstep(0.58, 0.85, clover_n) * 0.42 * micro_fade);
+                float3 grass_col = mix(float3(0.034, 0.068, 0.022), float3(0.072, 0.112, 0.036), grass_n1 * 0.62 + grass_n2 * 0.38);
+                grass_col = mix(grass_col, float3(0.098, 0.132, 0.044), smoothstep(0.58, 0.85, clover_n) * 0.42 * micro_fade);
                 grass_col *= (0.92 + 0.16 * grain_n * micro_fade);
                 float3 land_col = mix(cobble_col, grass_col, park_w);
                 float shore_sand_w = smoothstep(10.8, 7.6, d_river) * (1.0 - bridge_deck);
@@ -1569,8 +1578,8 @@ fragment float4 euv_scene_3d_mesh_frag(
                     float rock_n1 = euv_scene_noise(float2(wpx * 0.045 + mtn_h * 0.12, wpz * 0.045 - mtn_h * 0.09));
                     float rock_n2 = euv_scene_noise(float2(wpx * 0.22 - 4.1, wpz * 0.22 + mtn_h * 0.48));
                     float strata = 0.5 + 0.5 * sin(mtn_h * 1.15 + rock_n1 * 3.8);
-                    float3 foothill_col = mix(float3(0.085, 0.195, 0.068), float3(0.135, 0.225, 0.082), grass_n1);
-                    float3 alpine_pine = mix(float3(0.062, 0.138, 0.062), float3(0.115, 0.165, 0.075), grass_n2);
+                    float3 foothill_col = mix(float3(0.042, 0.084, 0.028), float3(0.068, 0.104, 0.038), grass_n1);
+                    float3 alpine_pine = mix(float3(0.028, 0.058, 0.026), float3(0.052, 0.076, 0.034), grass_n2);
                     float3 granite_col = mix(float3(0.22, 0.23, 0.25), float3(0.42, 0.41, 0.39), rock_n1 * 0.55 + strata * 0.45) * (0.85 + 0.28 * rock_n2);
                     float3 veg_col = mix(foothill_col, alpine_pine, smoothstep(10.0, 28.0, mtn_h));
                     float slope_rock = smoothstep(0.965, 0.855, norm.y);
@@ -1646,7 +1655,7 @@ fragment float4 euv_scene_3d_mesh_frag(
                     }
                     water_norm = normalize(float3(-total_ripple.x, 1.0, -total_ripple.y));
                 }
-                float3 dry_road = (base_col * 1.38 + float3(0.036, 0.038, 0.042))
+                float3 dry_road = (base_col * 1.38 + float3(0.028, 0.029, 0.030))
                     * (1.0 + grain_n * 0.34 * micro_fade)
                     * (1.0 - 0.14 * tire_wear)
                     * (1.0 - 0.22 * gutter_band);
@@ -1654,7 +1663,7 @@ fragment float4 euv_scene_3d_mesh_frag(
                 float yellow_w = euv_box_band(abs_u, 0.135, 0.305, fw_u) * om_curb;
                 if (yellow_w > 0.005) {
                     float pv = 0.94 + grain_n * 0.16 * micro_fade;
-                    road_col = mix(road_col, float3(0.92, 0.65, 0.10) * pv, yellow_w * 0.95);
+                    road_col = mix(road_col, float3(0.58, 0.38, 0.05) * pv, yellow_w * 0.95);
                 }
                 float dash_on = euv_box_pulse(road_s * 0.12472407, 0.0, 0.42, fw_s * 0.12472407);
                 float lane_w = euv_box_band(abs_u, 4.565, 4.735, fw_u) * dash_on * om_curb;
@@ -1667,7 +1676,7 @@ fragment float4 euv_scene_3d_mesh_frag(
                 float white_w = max(max(shoulder_w, lane_w), cross_w);
                 if (white_w > 0.005) {
                     float pv = 0.92 + grain_n * 0.14 * micro_fade;
-                    road_col = mix(road_col, float3(0.82, 0.85, 0.90) * pv, white_w * 0.92);
+                    road_col = mix(road_col, float3(0.58, 0.57, 0.54) * pv, white_w * 0.92);
                 }
                 float3 damp_col = pow(max(road_col, float3(1.0e-4)), float3(1.35)) * 0.60;
                 float3 surf_road_col = mix(road_col, damp_col, wet_porosity);
@@ -1678,13 +1687,13 @@ fragment float4 euv_scene_3d_mesh_frag(
                     float sub_abs_u = abs(sub_u);
                     float sub_s = road_s + dot(ref_shift, tan_dir);
                     float sub_agg = (micro_fade > 0.005) ? (euv_scene_noise(float2((wpx + ref_shift.x) * 24.0 + 7.3, (wpz + ref_shift.y) * 24.0 - 4.1)) - 0.5) : 0.0;
-                    float3 sub_base = (base_col * 1.38 + float3(0.036, 0.038, 0.042))
+                    float3 sub_base = (base_col * 1.38 + float3(0.028, 0.029, 0.030))
                         * (1.0 + sub_agg * 0.30 * micro_fade)
                         * (1.0 - 0.14 * tire_wear)
                         * (1.0 - 0.22 * gutter_band);
                     float sy_w = euv_box_band(sub_abs_u, 0.135, 0.305, fw_u) * om_curb;
                     if (sy_w > 0.005) {
-                        sub_base = mix(sub_base, float3(0.92, 0.65, 0.10) * (0.92 + sub_agg * 0.14 * micro_fade), sy_w * 0.95);
+                        sub_base = mix(sub_base, float3(0.58, 0.38, 0.05) * (0.92 + sub_agg * 0.14 * micro_fade), sy_w * 0.95);
                     }
                     float sd_on = euv_box_pulse(sub_s * 0.12472407, 0.0, 0.42, fw_s * 0.12472407);
                     float sl_w = euv_box_band(sub_abs_u, 4.565, 4.735, fw_u) * sd_on * om_curb;
@@ -1693,7 +1702,7 @@ fragment float4 euv_scene_3d_mesh_frag(
                     float sc_w = sc_z * euv_box_band(sub_abs_u, 0.55, 8.65, fw_u) * euv_box_pulse(sub_u * 0.85, 0.0, 0.50, fw_u * 0.85) * 0.88 * om_curb;
                     float sw_w = max(max(ss_w, sl_w), sc_w);
                     if (sw_w > 0.005) {
-                        sub_base = mix(sub_base, float3(0.82, 0.85, 0.90) * (0.90 + sub_agg * 0.12 * micro_fade), sw_w * 0.92);
+                        sub_base = mix(sub_base, float3(0.58, 0.57, 0.54) * (0.90 + sub_agg * 0.12 * micro_fade), sw_w * 0.92);
                     }
                     float3 sub_damp = pow(max(sub_base, float3(1.0e-4)), float3(1.35)) * 0.58;
                     float3 beer_atten = exp(-w_depth * float3(1.15, 0.88, 0.72));
@@ -1702,7 +1711,7 @@ fragment float4 euv_scene_3d_mesh_frag(
                 }
                 float curb_joint = euv_box_pulse(road_s * 0.833, 0.0, 0.045, fw_s * 0.833);
                 float curb_bevel = euv_box_band(abs_u, 10.22, 10.42, fw_u);
-                float3 curb_col = mix(float3(0.42, 0.43, 0.45), float3(0.50, 0.51, 0.52), curb_bevel)
+                float3 curb_col = mix(float3(0.22, 0.22, 0.21), float3(0.28, 0.28, 0.27), curb_bevel)
                     * mix(1.0, 0.72, curb_joint)
                     * (1.0 + grain_n * 0.14 * micro_fade);
                 float slab_s = road_s * 0.50;
@@ -1714,8 +1723,8 @@ fragment float4 euv_scene_3d_mesh_frag(
                 float slab_var = 0.92 + 0.16 * mix(0.5, slab_h, 1.0 - smoothstep(0.08, 0.28, fw_xz));
                 float tactile_w = euv_box_band(abs_u, 10.84, 11.16, fw_u);
                 float walk_damp = smoothstep(0.52, 0.74, euv_scene_noise(float2(wpx * 0.18 - 1.4, wpz * 0.18 + 3.2))) * walk_w;
-                float3 walk_slab = float3(0.32, 0.33, 0.35) * slab_var * mix(1.0, 0.66, slab_joint) * (1.0 + grain_n * 0.16 * micro_fade);
-                walk_slab = mix(walk_slab, float3(0.56, 0.46, 0.24) * (0.90 + 0.18 * grain_n * micro_fade), tactile_w * 0.58);
+                float3 walk_slab = float3(0.19, 0.19, 0.185) * slab_var * mix(1.0, 0.66, slab_joint) * (1.0 + grain_n * 0.16 * micro_fade);
+                walk_slab = mix(walk_slab, float3(0.38, 0.30, 0.13) * (0.90 + 0.18 * grain_n * micro_fade), tactile_w * 0.58);
                 float3 walk_col = mix(walk_slab, walk_slab * 0.68, walk_damp * 0.65);
                 base_col = mix(mix(surf_road_col, curb_col, curb_w), walk_col, walk_w);
                 metallic = 0.0;
@@ -1743,7 +1752,7 @@ fragment float4 euv_scene_3d_mesh_frag(
                 float l_den = l_ndh * l_ndh * (l_a2 - 1.0) + 1.0;
                 float l_spec = min(l_a2 / max(3.14159265 * l_den * l_den, 0.0005), 6.0);
                 float lp_h = fract(abs(l_idx) * 0.25);
-                float3 lamp_col = (lp_h < 0.25) ? float3(1.15, 0.78, 0.34) : ((lp_h < 0.50) ? float3(0.36, 0.88, 1.18) : ((lp_h < 0.75) ? float3(1.10, 0.44, 0.72) : float3(1.12, 0.84, 0.46)));
+                float3 lamp_col = (lp_h < 0.25) ? float3(1.08, 0.76, 0.42) : ((lp_h < 0.50) ? float3(1.05, 0.86, 0.64) : ((lp_h < 0.75) ? float3(1.10, 0.68, 0.32) : float3(1.02, 0.82, 0.54)));
                 local_lamp_light = lamp_col * (lamp_att * l_ndl) * (base_col * 0.48 + float3(0.02 + 0.06 * wet_porosity) * l_spec);
                 if (water_mask > 0.005) {
                     float wl_ndl = max(dot(water_norm, lamp_dir), 0.0);
@@ -1795,7 +1804,7 @@ fragment float4 euv_scene_3d_mesh_frag(
                 float b_h = euv_scene_hash(float2(floor(b_u), b_row));
                 float b_coh = 1.0 - smoothstep(0.14, 0.36, max(fw_u_w * 2.1, fw_y_w * 6.2));
                 float3 brick_t = base_col * (0.84 + 0.32 * mix(0.5, b_h, b_coh));
-                arch_wall_col = mix(brick_t, float3(0.46, 0.43, 0.39), mortar * 0.72);
+                arch_wall_col = mix(brick_t, float3(0.26, 0.24, 0.21), mortar * 0.72);
                 arch_wall_rough = mix(0.76, 0.90, mortar);
             } else if (is_stone_wall > 0.5 && mat_fade > 0.01) {
                 float s_row = floor(world_y * 1.35);
@@ -1825,9 +1834,9 @@ fragment float4 euv_scene_3d_mesh_frag(
                 float fw_fy_s = max(fw_y_w / 3.45, 0.0005);
                 float pane_w = euv_box_pulse(su_s, 0.11, 0.89, fw_su_s) * euv_box_band(fy_s, 0.18, 0.89, fw_fy_s) * dist_fade;
                 float sh = euv_scene_hash(float2(floor(su_s), 7.0));
-                float3 shop_glow = (sh < 0.40) ? float3(1.24, 0.82, 0.38) : ((sh < 0.62) ? float3(0.30, 0.92, 1.24) : ((sh < 0.80) ? float3(1.18, 0.34, 0.72) : float3(0.0)));
+                float3 shop_glow = (sh < 0.40) ? float3(0.92, 0.64, 0.34) : ((sh < 0.62) ? float3(0.76, 0.78, 0.80) : ((sh < 0.80) ? float3(0.84, 0.54, 0.26) : float3(0.0)));
                 float shop_coh = 1.0 - smoothstep(0.08, 0.22, max(fw_su_s, fw_fy_s));
-                float3 shop_eff = mix(float3(0.77, 0.59, 0.55), shop_glow, shop_coh);
+                float3 shop_eff = mix(float3(0.52, 0.43, 0.31), shop_glow, shop_coh);
                 base_col = mix(arch_wall_col * 0.72, base_col * 0.40, pane_w);
                 emissive += shop_eff * (pane_w * mix(0.84, 0.58 + 0.56 * (1.0 - fy_s), shop_coh) * 0.96);
                 roughness = mix(arch_wall_rough, mix(0.24, 0.12, shop_coh), pane_w);
@@ -1858,18 +1867,18 @@ fragment float4 euv_scene_3d_mesh_frag(
                 float cell_glass_mul = clamp(0.34 + 0.22 * fy_win, 0.30, 0.60);
                 if (ch < 0.22) {
                     cell_glass_mul = 0.86;
-                    cell_em = float3(1.28, 0.88, 0.44) * (room_lvl * eff_blind);
+                    cell_em = float3(0.96, 0.72, 0.40) * (room_lvl * eff_blind);
                 } else if (ch < 0.33) {
                     cell_glass_mul = 0.84;
-                    cell_em = float3(0.30, 0.90, 1.28) * (room_lvl * eff_blind);
+                    cell_em = float3(0.78, 0.82, 0.86) * (room_lvl * eff_blind);
                 } else if (ch < 0.42) {
                     cell_glass_mul = 0.88;
-                    cell_em = float3(0.98, 0.96, 0.90) * (room_lvl * eff_blind * 0.84);
+                    cell_em = float3(0.86, 0.58, 0.30) * (room_lvl * eff_blind * 0.84);
                 } else if (ch < 0.50) {
                     cell_glass_mul = 0.84;
-                    cell_em = float3(1.10, 0.36, 0.74) * (room_lvl * eff_blind * 0.88);
+                    cell_em = float3(0.58, 0.64, 0.68) * (room_lvl * eff_blind * 0.88);
                 }
-                float3 mean_em = float3(0.36, 0.29, 0.26);
+                float3 mean_em = float3(0.26, 0.22, 0.16);
                 base_col = mix(wall_base, base_col * mix(0.65, cell_glass_mul, cell_detail), pane_w);
                 emissive += mix(mean_em, cell_em, cell_detail) * pane_w;
                 roughness = mix(arch_wall_rough, mix(0.26, 0.10, cell_detail), pane_w);
@@ -1920,7 +1929,7 @@ fragment float4 euv_scene_3d_mesh_frag(
         float bh = euv_scene_hash(float2(floor(bu), row));
         float bcoh = 1.0 - smoothstep(0.14, 0.38, max(fw_u_m * 2.2, fw_v_m * 6.0));
         float gr = (euv_scene_noise(float2(u_coord * 8.0, v_coord * 8.0)) - 0.5) * 0.14 * m_fade;
-        base_col = mix(base_col * (0.82 + 0.34 * mix(0.5, bh, bcoh) + gr), float3(0.48, 0.45, 0.40), mortar * 0.75);
+        base_col = mix(base_col * (0.82 + 0.34 * mix(0.5, bh, bcoh) + gr), float3(0.26, 0.24, 0.21), mortar * 0.75);
         metallic = 0.0;
         roughness = mix(0.78, 0.92, mortar);
         env_boost = 0.55;
@@ -2145,8 +2154,8 @@ fragment float4 euv_scene_3d_mesh_frag(
     float sky_w = norm.y * 0.5 + 0.5;
     float side_w = 1.0 - abs(norm.y);
     float3 upper_gi = u.sky_zenith_aspect.rgb * 0.92 + u.sky_horizon_tod.rgb * 0.38;
-    float3 lower_gi = u.sky_horizon_tod.rgb * 0.28 + float3(0.07, 0.06, 0.08);
-    float3 city_bounce = (float3(0.20, 0.15, 0.14) + u.sky_horizon_tod.rgb * 0.22) * side_w;
+    float3 lower_gi = u.sky_horizon_tod.rgb * 0.28 + float3(0.055, 0.055, 0.052);
+    float3 city_bounce = (float3(0.11, 0.105, 0.098) + u.sky_horizon_tod.rgb * 0.22) * side_w;
     float3 hemi = mix(lower_gi, upper_gi, sky_w) + city_bounce * 0.45;
     float3 refl_dir = reflect(-view_dir, norm);
     float3 env_refl = euv_city_env_radiance(

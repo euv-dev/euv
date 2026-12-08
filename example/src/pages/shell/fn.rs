@@ -129,6 +129,8 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
     let sys_log_sig: Signal<Vec<String>> = state.get_system_event_log();
     let sys_count_sig: Signal<u32> = state.get_system_event_count();
     let (ev_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let persist_ctx: Context = current_context();
+        state.bind_persistence(&persist_ctx);
         let _: SystemEventSubscription = on_background(move || {
             bg_state.freeze_for_background();
         });

@@ -443,3 +443,10 @@ pub struct LiveResizeTrampolineGuard {
     /// Previously registered `(callback, context_addr)` restored when this guard drops.
     pub(crate) previous: Option<LiveResizeTrampolineEntry>,
 }
+
+/// Shared thread-safe persistent key-value storage handle exposed by `PlatformBackend` so `Context` and `App` persist preferences immediately across all platforms.
+#[derive(Clone, CustomDebug)]
+pub struct PlatformStorageHandle {
+    /// Concrete storage driver backing this handle.
+    pub(crate) backend: PlatformStorageBackend,
+}

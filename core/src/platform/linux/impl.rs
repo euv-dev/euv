@@ -1702,7 +1702,7 @@ impl PlatformBackend for LinuxPlatform {
         Ok(())
     }
 
-    /// Returns active system theme mode.
+    /// Returns active Linux desktop light/dark appearance via fast non-blocking environment and GTK config hints.
     ///
     /// # Arguments
     ///
@@ -1712,7 +1712,20 @@ impl PlatformBackend for LinuxPlatform {
     ///
     /// - `ThemeMode` - Active appearance mode.
     fn system_theme(&self) -> ThemeMode {
-        ThemeMode::Light
+        detect_linux_system_theme()
+    }
+
+    /// Returns the atomic disk JSON preference storage handle (`$XDG_CONFIG_HOME/euv/prefs.json`, `~/.config/euv/prefs.json`, or `EUV_PREFS_PATH`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformStorageHandle` - Persistent disk JSON storage handle.
+    fn persistent_storage(&self) -> PlatformStorageHandle {
+        PlatformStorageHandle::disk_json()
     }
 
     /// Queries the native Linux display refresh rate via XRandR or `EUV_REFRESH_RATE_HZ`.
@@ -1776,5 +1789,64 @@ impl PlatformBackend for LinuxPlatform {
     /// - `PresentMode` - Active Linux presentation synchronization policy.
     fn present_mode(&self) -> PresentMode {
         self.get_active_present_mode()
+    }
+}
+
+/// `PlatformStorage` implementation backed by Linux atomic JSON preference storage.
+impl PlatformStorage for LinuxPlatform {
+    /// Reads a key from persistent Linux JSON preference storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Linux platform reference.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Stored value when present.
+    fn storage_get(&self, key: &str) -> Option<String> {
+        self.persistent_storage().get(key)
+    }
+
+    /// Persists a key-value pair into Linux JSON preference storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Linux platform.
+    /// - `&str` - Storage key.
+    /// - `&str` - UTF-8 value.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Persistence status.
+    fn storage_set(&mut self, key: &str, value: &str) -> Result<(), PlatformError> {
+        self.persistent_storage().set(key, value)
+    }
+
+    /// Removes `key` from Linux JSON preference storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Linux platform.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Removal status.
+    fn storage_remove(&mut self, key: &str) -> Result<(), PlatformError> {
+        self.persistent_storage().remove(key)
+    }
+
+    /// Clears all keys from Linux JSON preference storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Linux platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Clear status.
+    fn storage_clear(&mut self) -> Result<(), PlatformError> {
+        self.persistent_storage().clear()
     }
 }

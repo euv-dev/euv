@@ -59,8 +59,8 @@ fn summarize_samples(samples: &[f64]) -> (f64, f64, f64) {
     let len: usize = sorted.len();
     let avg: f64 = sum / (len as f64);
     let p95_idx: usize = ((len * 95) / 100).min(len - 1);
-    let p95: f64 = sorted[p95_idx];
-    let max: f64 = sorted[len - 1];
+    let p95: f64 = sorted.get(p95_idx).copied().unwrap_or(0.0);
+    let max: f64 = sorted.last().copied().unwrap_or(0.0);
     (avg, p95, max)
 }
 
@@ -416,7 +416,9 @@ fn run_stress_layout_2000(entry: &mut StressCaseResult) {
     let mut total_computed: usize = 0;
     let mut total_skipped: usize = 0;
     for step in 0..40usize {
-        let target: NodeId = leaf_nodes[step % leaf_nodes.len()];
+        let Some(&target) = leaf_nodes.get(step % leaf_nodes.len().max(1)) else {
+            break;
+        };
         let dt: f64 = measure_ms(|| {
             scene.with_write(
                 |tree: &mut SceneTree| {
@@ -1055,22 +1057,17 @@ fn run_stress_macro_mount(entry: &mut StressCaseResult) {
     finalize_case(entry, &samples, false, details);
 }
 
-/// Executes a single interactive stress scenario by `scenario_id` and updates `state` signals immediately.
+/// Dispatches a single stress benchmark scenario body into `entry` on the current thread.
 ///
 /// # Arguments
 ///
-/// - `&ShowcaseState` - Reactive showcase state storing stress telemetry.
+/// - `&mut StressCaseResult` - Result slot populated with live timing metrics.
 /// - `&str` - Stable scenario identifier (`STRESS_ID_*`).
-pub fn execute_stress_case(state: &ShowcaseState, scenario_id: &str) {
-    let results_sig: Signal<Vec<StressCaseResult>> = state.get_stress_results();
-    let summary_sig: Signal<String> = state.get_stress_summary();
-    let mut rows: Vec<StressCaseResult> = results_sig.get_untracked();
-    let Some(entry) = rows
-        .iter_mut()
-        .find(|item: &&mut StressCaseResult| item.get_id().as_str() == scenario_id)
-    else {
-        return;
-    };
+///
+/// # Returns
+///
+/// - `bool` - `true` when `scenario_id` matched a known scenario; `false` otherwise.
+fn run_stress_case_body(entry: &mut StressCaseResult, scenario_id: &str) -> bool {
     match scenario_id {
         STRESS_ID_VLIST_100K => run_stress_vlist_100k(entry),
         STRESS_ID_LAYOUT_2000 => run_stress_layout_2000(entry),
@@ -1082,9 +1079,169 @@ pub fn execute_stress_case(state: &ShowcaseState, scenario_id: &str) {
         STRESS_ID_CJK_ATLAS => run_stress_cjk_atlas(entry),
         STRESS_ID_GAME_2D_3D => run_stress_game_2d_3d(entry),
         STRESS_ID_MACRO_MOUNT => run_stress_macro_mount(entry),
-        _ => return,
+        _ => return false,
     }
-    let summary: String = format!(
+    true
+}
+
+/// Executes a single stress scenario under the process-wide serial lock with isolated thread-local state so live showcase UI scopes and overlays are never corrupted.
+///
+/// # Arguments
+///
+/// - `StressCaseResult` - Owned baseline result entry to populate.
+/// - `&str` - Stable scenario identifier (`STRESS_ID_*`).
+///
+/// # Returns
+///
+/// - `(StressCaseResult, f64)` - Updated telemetry entry and total wall-clock elapsed milliseconds.
+fn run_stress_case_isolated(
+    mut entry: StressCaseResult,
+    scenario_id: &str,
+) -> (StressCaseResult, f64) {
+    let _serial_guard: MutexGuard<'_, ()> = match STRESS_EXECUTION_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(poison) => poison.into_inner(),
+    };
+    let active_now: usize = STRESS_ACTIVE_RUNNERS
+        .fetch_add(1, Ordering::SeqCst)
+        .saturating_add(1);
+    let _: usize = STRESS_PEAK_CONCURRENT_RUNNERS.fetch_max(active_now, Ordering::SeqCst);
+    let _runner_guard: StressRunnerGuard = StressRunnerGuard;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let sid_owned: String = scenario_id.to_string();
+        let entry_for_thread: StressCaseResult = entry.clone();
+        let spawned: Result<JoinHandle<(StressCaseResult, f64)>, Error> = Builder::new()
+            .name(STRESS_WORKER_THREAD_NAME.to_string())
+            .stack_size(STRESS_WORKER_STACK_BYTES)
+            .spawn(move || {
+                let mut local_entry: StressCaseResult = entry_for_thread;
+                let dt: f64 = measure_ms(|| {
+                    let _: bool = run_stress_case_body(&mut local_entry, &sid_owned);
+                });
+                (local_entry, dt)
+            });
+        if let Ok(handle) = spawned
+            && let Ok((finished_entry, dt)) = handle.join()
+        {
+            return (finished_entry, dt);
+        }
+        flush_effects();
+        let dt: f64 = untracked(|| {
+            measure_ms(|| {
+                let _: bool = run_stress_case_body(&mut entry, scenario_id);
+            })
+        });
+        (entry, dt)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        flush_effects();
+        let dt: f64 = untracked(|| {
+            measure_ms(|| {
+                let _: bool = run_stress_case_body(&mut entry, scenario_id);
+            })
+        });
+        (entry, dt)
+    }
+}
+
+/// Returns the peak number of concurrently executing stress benchmarks observed in this process (invariant: `<= 1`).
+///
+/// # Returns
+///
+/// - `usize` - Maximum concurrent active benchmark count observed so far.
+#[must_use]
+pub fn stress_peak_concurrent_runners() -> usize {
+    STRESS_PEAK_CONCURRENT_RUNNERS.load(Ordering::SeqCst)
+}
+
+/// Returns the number of stress benchmarks currently executing in this process (`0` or `1`).
+///
+/// # Returns
+///
+/// - `usize` - Current active benchmark count.
+#[must_use]
+pub fn stress_active_runners() -> usize {
+    STRESS_ACTIVE_RUNNERS.load(Ordering::SeqCst)
+}
+
+/// Returns `true` when `state`'s Stress Lab serial queue has an active or queued benchmark.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state.
+///
+/// # Returns
+///
+/// - `bool` - `true` when serial benchmark execution is active or pending.
+#[must_use]
+pub fn is_stress_queue_busy(state: &ShowcaseState) -> bool {
+    if let Ok(queue) = state.get_stress_queue().try_borrow() {
+        queue.is_busy()
+    } else {
+        false
+    }
+}
+
+/// Returns an immutable [`StressQueueSnapshot`] inspecting active, queued, and peak concurrency invariants.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state.
+///
+/// # Returns
+///
+/// - `StressQueueSnapshot` - Current serial queue telemetry snapshot.
+#[must_use]
+pub fn stress_queue_snapshot(state: &ShowcaseState) -> StressQueueSnapshot {
+    if let Ok(queue) = state.get_stress_queue().try_borrow() {
+        queue.snapshot()
+    } else {
+        StressQueueSnapshot {
+            active_id: None,
+            pending_len: 0,
+            current_running: 0,
+            max_concurrent_running: 0,
+            execution_order: Vec::new(),
+        }
+    }
+}
+
+/// Updates the status badge of a single stress scenario row without discarding prior metrics.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state.
+/// - `&str` - Target scenario identifier (`STRESS_ID_*`).
+/// - `&str` - Next status string (`STRESS_STATUS_QUEUED` or `STRESS_STATUS_RUNNING`).
+fn set_stress_row_status(state: &ShowcaseState, scenario_id: &str, status: &str) {
+    let results_sig: Signal<Vec<StressCaseResult>> = state.get_stress_results();
+    let mut rows: Vec<StressCaseResult> = results_sig.get_untracked();
+    let mut changed: bool = false;
+    for row in rows.iter_mut() {
+        if row.get_id().as_str() == scenario_id && row.get_status().as_str() != status {
+            let _: &mut StressCaseResult = row.set_status(status.to_string());
+            changed = true;
+            break;
+        }
+    }
+    if changed {
+        let _: bool = results_sig.set(rows);
+    }
+}
+
+/// Formats the single-scenario completion summary line.
+///
+/// # Arguments
+///
+/// - `&StressCaseResult` - Completed stress scenario telemetry entry.
+///
+/// # Returns
+///
+/// - `String` - Formatted summary line for the Stress Lab readout.
+fn format_single_stress_summary(entry: &StressCaseResult) -> String {
+    format!(
         "{} -> {} | avg={:.2}ms p95={:.2}ms max={:.2}ms ({}) [{}]",
         entry.get_title(),
         entry.get_status(),
@@ -1093,41 +1250,391 @@ pub fn execute_stress_case(state: &ShowcaseState, scenario_id: &str) {
         entry.get_max_ms(),
         entry.get_throughput(),
         entry.get_details()
-    );
+    )
+}
+
+/// Commits one completed stress scenario result into reactive showcase signals and updates batch summary when the serial queue drains.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state.
+/// - `StressCaseResult` - Completed benchmark telemetry entry.
+/// - `usize` - Total scenarios scheduled in this serial batch.
+/// - `usize` - Remaining scenarios still queued behind this entry.
+/// - `f64` - Accumulated batch elapsed milliseconds.
+fn commit_stress_result(
+    state: &ShowcaseState,
+    entry: StressCaseResult,
+    batch_total: usize,
+    remaining_pending: usize,
+    batch_elapsed_ms: f64,
+) {
+    let results_sig: Signal<Vec<StressCaseResult>> = state.get_stress_results();
+    let summary_sig: Signal<String> = state.get_stress_summary();
+    let mut rows: Vec<StressCaseResult> = results_sig.get_untracked();
+    let single_summary: String = format_single_stress_summary(&entry);
+    if let Some(slot) = rows
+        .iter_mut()
+        .find(|item: &&mut StressCaseResult| item.get_id().as_str() == entry.get_id().as_str())
+    {
+        *slot = entry;
+    }
+    let summary: String = if remaining_pending == 0 && batch_total > 1 {
+        let completed: usize = rows
+            .iter()
+            .filter(|red_val: &&StressCaseResult| red_val.get_runs() > 0)
+            .count();
+        let passed: usize = rows
+            .iter()
+            .filter(|radius_val: &&StressCaseResult| {
+                radius_val.get_status().as_str() == STRESS_STATUS_PASS
+            })
+            .count();
+        format!(
+            "Completed {completed}/{} scenarios ({passed}/{completed} within budget) in {batch_elapsed_ms:.1}ms total (serial).",
+            rows.len()
+        )
+    } else if remaining_pending > 0 {
+        format!("{single_summary} | {remaining_pending} queued next (serial)")
+    } else {
+        single_summary
+    };
     batch(|| {
         let _: bool = results_sig.set(rows);
         let _: bool = summary_sig.set_if_changed(summary);
     });
 }
 
-/// Executes a slice of stress scenario identifiers sequentially and updates live summary telemetry.
+/// Pops the next queued scenario and dispatches a single off-thread serial worker when none is currently active.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state.
+///
+/// # Returns
+///
+/// - `bool` - `true` when a new background serial worker was started.
+#[cfg(not(target_arch = "wasm32"))]
+fn start_next_stress_job_async(state: &ShowcaseState) -> bool {
+    let next_dispatch: Option<(u64, String, usize, usize)> = {
+        let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() else {
+            return false;
+        };
+        if queue.active_worker_ref().is_some() || queue.active_id_ref().is_some() {
+            return false;
+        }
+        let Some(next_id) = queue.get_mut_pending().pop_front() else {
+            return false;
+        };
+        let gen_id: u64 = queue.get_generation();
+        let step_num: usize = queue.get_batch_completed().saturating_add(1);
+        let total_num: usize = queue.get_batch_total().max(step_num);
+        queue.mark_running(next_id.clone());
+        Some((gen_id, next_id, step_num, total_num))
+    };
+    let Some((generation, scenario_id, step_num, total_num)) = next_dispatch else {
+        return false;
+    };
+    let rows: Vec<StressCaseResult> = state.get_stress_results().get_untracked();
+    let Some(base_entry) = rows
+        .iter()
+        .find(|item: &&StressCaseResult| item.get_id().as_str() == scenario_id.as_str())
+        .cloned()
+    else {
+        if let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() {
+            queue.mark_finished(0.0);
+        }
+        return false;
+    };
+    let title_for_status: String = base_entry.get_title().clone();
+    set_stress_row_status(state, &scenario_id, STRESS_STATUS_RUNNING);
+    let _: bool = state.get_stress_summary().set_if_changed(format!(
+        "Running serial benchmark {step_num}/{total_num}: {title_for_status}..."
+    ));
+    let sid_worker: String = scenario_id.clone();
+    let worker: BackgroundTask<StressWorkerOutput> = BackgroundTask::spawn(move || {
+        let (result, elapsed_ms): (StressCaseResult, f64) =
+            run_stress_case_isolated(base_entry, &sid_worker);
+        StressWorkerOutput {
+            generation,
+            result,
+            elapsed_ms,
+        }
+    });
+    if let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() {
+        let _: &mut StressSerialQueueState = queue.set_active_worker(Some(worker));
+    }
+    notify_frame_needed();
+    true
+}
+
+/// Drains every queued scenario synchronously in strict FIFO serial order (used in headless/deterministic test mode).
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state.
+fn drain_stress_queue_sync(state: &ShowcaseState) {
+    loop {
+        let next_step: Option<String> = {
+            let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() else {
+                return;
+            };
+            if queue.active_id_ref().is_some() {
+                return;
+            }
+            let Some(next_id) = queue.get_mut_pending().pop_front() else {
+                return;
+            };
+            queue.mark_running(next_id.clone());
+            Some(next_id)
+        };
+        let Some(scenario_id) = next_step else {
+            return;
+        };
+        let rows: Vec<StressCaseResult> = state.get_stress_results().get_untracked();
+        let Some(base_entry) = rows
+            .iter()
+            .find(|item: &&StressCaseResult| item.get_id().as_str() == scenario_id.as_str())
+            .cloned()
+        else {
+            if let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() {
+                queue.mark_finished(0.0);
+            }
+            continue;
+        };
+        let (finished_entry, elapsed_ms): (StressCaseResult, f64) =
+            run_stress_case_isolated(base_entry, &scenario_id);
+        let (batch_total, remaining_pending, batch_elapsed_ms): (usize, usize, f64) = {
+            let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() else {
+                return;
+            };
+            queue.mark_finished(elapsed_ms);
+            (
+                queue.get_batch_total(),
+                queue.get_pending().len(),
+                queue.get_batch_elapsed_ms(),
+            )
+        };
+        commit_stress_result(
+            state,
+            finished_entry,
+            batch_total,
+            remaining_pending,
+            batch_elapsed_ms,
+        );
+    }
+}
+
+/// Enqueues one or more stress scenario IDs into the FIFO serial queue, guaranteeing strictly one benchmark runs at a time.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state storing stress telemetry and serial queue state.
+/// - `&[&str]` - Ordered scenario IDs (`STRESS_ID_*`) to enqueue.
+///
+/// # Returns
+///
+/// - `usize` - Number of newly enqueued unique scenario IDs.
+pub fn enqueue_stress_cases(state: &ShowcaseState, ids: &[&str]) -> usize {
+    state.ensure_stress_loaded();
+    let mut newly_added: Vec<&str> = Vec::with_capacity(ids.len());
+    if let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() {
+        for &scenario_id in ids.iter() {
+            if STRESS_ALL_IDS.contains(&scenario_id) && queue.enqueue_unique(scenario_id) {
+                newly_added.push(scenario_id);
+            }
+        }
+    }
+    let added_count: usize = newly_added.len();
+    for scenario_id in newly_added.into_iter() {
+        set_stress_row_status(state, scenario_id, STRESS_STATUS_QUEUED);
+    }
+    if state.get_bg_workers_enabled().get() {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if !start_next_stress_job_async(state) && added_count > 0 {
+                let pending_len: usize = stress_queue_snapshot(state).get_pending_len();
+                let _: bool = state.get_stress_summary().set_if_changed(format!(
+                    "Queued {added_count} more benchmark(s) ({pending_len} waiting in serial queue)."
+                ));
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if added_count > 0 {
+                let pending_len: usize = stress_queue_snapshot(state).get_pending_len();
+                let _: bool = state.get_stress_summary().set_if_changed(format!(
+                    "Queued {pending_len} benchmark(s) for isolated serial execution..."
+                ));
+                notify_frame_needed();
+            }
+        }
+    } else {
+        drain_stress_queue_sync(state);
+    }
+    added_count
+}
+
+/// Polls the serial Stress Lab queue, committing at most one completed benchmark per call and dispatching the next queued item in FIFO order.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state.
+///
+/// # Returns
+///
+/// - `bool` - `true` if a benchmark result was committed or a frame-stepped scenario completed on this tick.
+pub fn poll_stress_queue(state: &ShowcaseState) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let finished_opt: Option<(StressWorkerOutput, usize, usize, f64, bool)> = {
+            let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() else {
+                return false;
+            };
+            let taken: Option<StressWorkerOutput> =
+                queue.active_worker_ref().and_then(BackgroundTask::try_take);
+            if let Some(output) = taken {
+                let is_current: bool = output.get_generation() == queue.get_generation();
+                if is_current {
+                    queue.mark_finished(output.get_elapsed_ms());
+                } else {
+                    let _: &mut StressSerialQueueState = queue.set_active_worker(None);
+                }
+                Some((
+                    output,
+                    queue.get_batch_total(),
+                    queue.get_pending().len(),
+                    queue.get_batch_elapsed_ms(),
+                    is_current,
+                ))
+            } else {
+                None
+            }
+        };
+        if let Some((output, batch_total, remaining_pending, batch_elapsed_ms, is_current)) =
+            finished_opt
+        {
+            if is_current {
+                commit_stress_result(
+                    state,
+                    output.get_result().clone(),
+                    batch_total,
+                    remaining_pending,
+                    batch_elapsed_ms,
+                );
+                let _: bool = start_next_stress_job_async(state);
+                notify_frame_needed();
+                return true;
+            }
+            return false;
+        }
+        if state.get_bg_workers_enabled().get() {
+            let has_idle_pending: bool = if let Ok(queue) = state.get_stress_queue().try_borrow() {
+                queue.active_worker_ref().is_none()
+                    && queue.active_id_ref().is_none()
+                    && !queue.get_pending().is_empty()
+            } else {
+                false
+            };
+            if has_idle_pending {
+                let _: bool = start_next_stress_job_async(state);
+                return true;
+            }
+        }
+        false
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let next_step: Option<String> = {
+            let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() else {
+                return false;
+            };
+            if queue.active_id_ref().is_some() {
+                return false;
+            }
+            let Some(next_id) = queue.get_mut_pending().pop_front() else {
+                return false;
+            };
+            queue.mark_running(next_id.clone());
+            Some(next_id)
+        };
+        let Some(scenario_id) = next_step else {
+            return false;
+        };
+        set_stress_row_status(state, &scenario_id, STRESS_STATUS_RUNNING);
+        let rows: Vec<StressCaseResult> = state.get_stress_results().get_untracked();
+        let Some(base_entry) = rows
+            .iter()
+            .find(|item: &&StressCaseResult| item.get_id().as_str() == scenario_id.as_str())
+            .cloned()
+        else {
+            if let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() {
+                queue.mark_finished(0.0);
+            }
+            return false;
+        };
+        let (finished_entry, elapsed_ms): (StressCaseResult, f64) =
+            run_stress_case_isolated(base_entry, &scenario_id);
+        let (batch_total, remaining_pending, batch_elapsed_ms): (usize, usize, f64) = {
+            let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() else {
+                return false;
+            };
+            queue.mark_finished(elapsed_ms);
+            (
+                queue.get_batch_total(),
+                queue.get_pending().len(),
+                queue.get_batch_elapsed_ms(),
+            )
+        };
+        commit_stress_result(
+            state,
+            finished_entry,
+            batch_total,
+            remaining_pending,
+            batch_elapsed_ms,
+        );
+        if remaining_pending > 0 {
+            notify_frame_needed();
+        }
+        true
+    }
+}
+
+/// Cancels any pending queued stress benchmarks and resets all Stress Lab telemetry entries to `IDLE`.
 ///
 /// # Arguments
 ///
 /// - `&ShowcaseState` - Reactive showcase state storing stress telemetry.
-/// - `&[&str]` - Ordered list of scenario IDs to run.
-pub fn execute_stress_batch(state: &ShowcaseState, ids: &[&str]) {
-    let mut total_ms: f64 = 0.0;
-    for scenario_id in ids.iter() {
-        let dt: f64 = measure_ms(|| execute_stress_case(state, scenario_id));
-        total_ms += dt;
+pub fn reset_stress_telemetry(state: &ShowcaseState) {
+    if let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() {
+        queue.reset();
     }
-    let rows: Vec<StressCaseResult> = state.get_stress_results().get_untracked();
-    let completed: usize = rows
-        .iter()
-        .filter(|red_val: &&StressCaseResult| red_val.get_runs() > 0)
-        .count();
-    let passed: usize = rows
-        .iter()
-        .filter(|radius_val: &&StressCaseResult| {
-            radius_val.get_status().as_str() == STRESS_STATUS_PASS
-        })
-        .count();
-    let summary: String = format!(
-        "Completed {completed}/{} scenarios ({passed}/{completed} within budget) in {total_ms:.1}ms total.",
-        rows.len()
-    );
-    let _: bool = state.get_stress_summary().set_if_changed(summary);
+    batch(|| {
+        let _: bool = state.get_stress_results().set(default_stress_results());
+        let _: bool = state
+            .get_stress_summary()
+            .set_if_changed(STRESS_SUMMARY_READY.to_string());
+    });
+}
+
+/// Executes a single interactive stress scenario by `scenario_id` through the isolated serial queue.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state storing stress telemetry.
+/// - `&str` - Stable scenario identifier (`STRESS_ID_*`).
+pub fn execute_stress_case(state: &ShowcaseState, scenario_id: &str) {
+    let _: usize = enqueue_stress_cases(state, &[scenario_id]);
+}
+
+/// Executes a slice of stress scenario identifiers strictly serially through the isolated queue.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state storing stress telemetry.
+/// - `&[&str]` - Ordered list of scenario IDs to run serially.
+pub fn execute_stress_batch(state: &ShowcaseState, ids: &[&str]) {
+    let _: usize = enqueue_stress_cases(state, ids);
 }
 
 /// Mounts the declarative Interactive UI Stress & Performance Lab page (`/stress`).
@@ -1206,37 +1713,13 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         vec![kpi_grid]
     };
     let on_run_all = move |_: &UiEvent| {
-        let all_ids: [&str; 10] = [
-            STRESS_ID_VLIST_100K,
-            STRESS_ID_LAYOUT_2000,
-            STRESS_ID_REACTIVE_1000,
-            STRESS_ID_WASM_HOTSWAP,
-            STRESS_ID_DRAWER_ANIM,
-            STRESS_ID_TOUCH_HITTEST,
-            STRESS_ID_HIDPI_SHADOW,
-            STRESS_ID_CJK_ATLAS,
-            STRESS_ID_GAME_2D_3D,
-            STRESS_ID_MACRO_MOUNT,
-        ];
-        execute_stress_batch(&st_all, &all_ids);
+        let _: usize = enqueue_stress_cases(&st_all, &STRESS_ALL_IDS);
     };
     let on_run_core = move |_: &UiEvent| {
-        let core_ids: [&str; 5] = [
-            STRESS_ID_VLIST_100K,
-            STRESS_ID_LAYOUT_2000,
-            STRESS_ID_REACTIVE_1000,
-            STRESS_ID_WASM_HOTSWAP,
-            STRESS_ID_DRAWER_ANIM,
-        ];
-        execute_stress_batch(&st_core, &core_ids);
+        let _: usize = enqueue_stress_cases(&st_core, &STRESS_CORE_IDS);
     };
     let on_reset = move |_: &UiEvent| {
-        batch(|| {
-            let _: bool = st_reset.get_stress_results().set(default_stress_results());
-            let _: bool = st_reset
-                .get_stress_summary()
-                .set_if_changed(STRESS_SUMMARY_READY.to_string());
-        });
+        reset_stress_telemetry(&st_reset);
     };
     let summary_text = move || -> String { summary_sig.get() };
     let summary_style = move || -> Style {
@@ -1247,133 +1730,202 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             TextColor(live.get_palette().get_primary())
         }
     };
-    let build_scenario_grid = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let live_p: ThemePalette = live_tok.get_palette();
-        let live_g: ThemeGeometry = live_tok.get_geometry();
-        let rows: Vec<StressCaseResult> = results_sig.get();
-        let mut cards: Vec<NodeId> = Vec::with_capacity(rows.len());
-        for item in rows.into_iter() {
-            let sid: String = item.get_id().clone();
-            let st_run: ShowcaseState = st_list.clone();
-            let status_tone: EuvTone = match item.get_status().as_str() {
-                STRESS_STATUS_PASS => EuvTone::Success,
-                STRESS_STATUS_WARN => EuvTone::Warning,
-                _ => EuvTone::Neutral,
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_p: ThemePalette = init_tok.get_palette();
+    let init_g: ThemeGeometry = init_tok.get_geometry();
+    let initial_rows: Vec<StressCaseResult> = default_stress_results();
+    let mut cards: Vec<NodeId> = Vec::with_capacity(initial_rows.len());
+    for (idx, item) in initial_rows.into_iter().enumerate() {
+        let sid: String = item.get_id().clone();
+        let st_run: ShowcaseState = st_list.clone();
+        let title_str: String = item.get_title().clone();
+        let cat_str: String = item.get_category().clone();
+        let default_desc: String = item.get_description().clone();
+        let default_budget: f64 = item.get_budget_ms();
+        let btn_label: String = item.get_button_label().clone();
+        let on_run_case = move |_: &UiEvent| {
+            let _: usize = enqueue_stress_cases(&st_run, &[sid.as_str()]);
+        };
+        let status_text = move || -> String {
+            results_sig
+                .get()
+                .get(idx)
+                .map(|row: &StressCaseResult| row.get_status().clone())
+                .unwrap_or_else(|| STRESS_STATUS_IDLE.to_string())
+        };
+        let status_badge_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(tokens);
+            let live_p: ThemePalette = live.get_palette();
+            let live_g: ThemeGeometry = live.get_geometry();
+            let st: String = results_sig
+                .get()
+                .get(idx)
+                .map(|row: &StressCaseResult| row.get_status().clone())
+                .unwrap_or_else(|| STRESS_STATUS_IDLE.to_string());
+            let role: SurfaceRole = match st.as_str() {
+                STRESS_STATUS_PASS => SurfaceRole::Success,
+                STRESS_STATUS_WARN => SurfaceRole::Warning,
+                STRESS_STATUS_RUNNING => SurfaceRole::Primary,
+                _ => SurfaceRole::Muted,
             };
-            let metric_line: String = if item.get_runs() == 0 {
+            let surf: SurfaceColors = live_p.surface(role);
+            style! {
+                Padding(Edges::symmetric(2.0, SPACE_SM))
+                AlignItems::Center
+                JustifyContent::Center
+                Background(surf.get_bg())
+                Border::new(live_g.get_border_width(), surf.get_border())
+                Radius(live_g.get_radius_sm())
+            }
+        };
+        let status_label_style = move || -> Style {
+            let live: ThemeTokens = use_live_tokens(tokens);
+            let live_p: ThemePalette = live.get_palette();
+            let st: String = results_sig
+                .get()
+                .get(idx)
+                .map(|row: &StressCaseResult| row.get_status().clone())
+                .unwrap_or_else(|| STRESS_STATUS_IDLE.to_string());
+            let role: SurfaceRole = match st.as_str() {
+                STRESS_STATUS_PASS => SurfaceRole::Success,
+                STRESS_STATUS_WARN => SurfaceRole::Warning,
+                STRESS_STATUS_RUNNING => SurfaceRole::Primary,
+                _ => SurfaceRole::Muted,
+            };
+            let surf: SurfaceColors = live_p.surface(role);
+            style! {
+                FontSize(11.0)
+                FontWeight::SemiBold
+                TextColor(surf.get_fg())
+            }
+        };
+        let detail_text = move || -> String {
+            let rows: Vec<StressCaseResult> = results_sig.get();
+            match rows.get(idx) {
+                Some(row) if row.get_runs() > 0 => {
+                    format!("{} | {}", row.get_description(), row.get_details())
+                }
+                Some(row) => row.get_description().clone(),
+                None => default_desc.clone(),
+            }
+        };
+        let metric_text = move || -> String {
+            let rows: Vec<StressCaseResult> = results_sig.get();
+            let Some(row) = rows.get(idx) else {
+                return format!(
+                    "Budget <= {:.2}ms | Status: {STRESS_STATUS_IDLE} | Click button to run",
+                    default_budget
+                );
+            };
+            if row.get_status().as_str() == STRESS_STATUS_RUNNING {
+                return STRESS_METRIC_RUNNING.to_string();
+            }
+            if row.get_status().as_str() == STRESS_STATUS_QUEUED {
+                return STRESS_METRIC_QUEUED.to_string();
+            }
+            if row.get_runs() == 0 {
                 format!(
                     "Budget <= {:.2}ms | Status: {} | Click button to run",
-                    item.get_budget_ms(),
-                    item.get_status()
+                    row.get_budget_ms(),
+                    row.get_status()
                 )
             } else {
                 format!(
                     "Avg: {:.2}ms | P95: {:.2}ms | Max: {:.2}ms | Budget <= {:.2}ms | {} (runs={})",
-                    item.get_avg_ms(),
-                    item.get_p95_ms(),
-                    item.get_max_ms(),
-                    item.get_budget_ms(),
-                    item.get_throughput(),
-                    item.get_runs()
+                    row.get_avg_ms(),
+                    row.get_p95_ms(),
+                    row.get_max_ms(),
+                    row.get_budget_ms(),
+                    row.get_throughput(),
+                    row.get_runs()
                 )
-            };
-            let detail_line: String = if item.get_runs() == 0 {
-                item.get_description().clone()
-            } else {
-                format!("{} | {}", item.get_description(), item.get_details())
-            };
-            let title_str: String = item.get_title().clone();
-            let cat_str: String = item.get_category().clone();
-            let status_str: String = item.get_status().clone();
-            let btn_label: String = item.get_button_label().clone();
-            let on_run_case = move |_: &UiEvent| {
-                execute_stress_case(&st_run, &sid);
-            };
-            let column_secondary_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Padding(Edges::all(SPACE_MD))
-                Gap(SPACE_SM)
-                Overflow::Hidden
-                Background(live_p.get_card())
-                Border::new(live_g.get_border_width(), live_p.get_border())
-                Radius(live_g.get_radius_md())
-            };
-            let row_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FlexWrap::Wrap
-                JustifyContent::SpaceBetween
-                AlignItems::Center
-                Gap(SPACE_SM)
-            };
-            let text_style: Style = style! {
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
-                FontSize(14.0)
-                FontWeight::Bold
-                TextColor(live_p.get_card_foreground())
-            };
-            let row_secondary_style: Style = style! {
-                Gap(SPACE_XS)
-                AlignItems::Center
-            };
-            let text_secondary_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(12.5)
-                TextColor(live_p.get_muted_foreground())
-            };
-            let text_tertiary_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(12.5)
-                FontWeight::SemiBold
-                TextColor(live_p.get_card_foreground())
-            };
-            let item_card: NodeId = view! {
-                column {
-                    style: column_secondary_style
+            }
+        };
+        let column_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+            Overflow::Hidden
+            Background(init_p.get_card())
+            Border::new(init_g.get_border_width(), init_p.get_border())
+            Radius(init_g.get_radius_md())
+        };
+        let row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexWrap::Wrap
+            JustifyContent::SpaceBetween
+            AlignItems::Center
+            Gap(SPACE_SM)
+        };
+        let text_style: Style = style! {
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(14.0)
+            FontWeight::Bold
+            TextColor(init_p.get_card_foreground())
+        };
+        let row_secondary_style: Style = style! {
+            Gap(SPACE_XS)
+            AlignItems::Center
+        };
+        let text_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.5)
+            TextColor(init_p.get_muted_foreground())
+        };
+        let text_tertiary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.5)
+            FontWeight::SemiBold
+            TextColor(init_p.get_card_foreground())
+        };
+        let item_card: NodeId = view! {
+            column {
+                style: column_secondary_style
+                row {
+                    style: row_style
+                    text {
+                        style: text_style
+                        { title_str }
+                    }
                     row {
-                        style: row_style
-                        text {
-                            style: text_style
-                            { title_str }
+                        style: row_secondary_style
+                        EuvBadge {
+                            label: cat_str
+                            tone: EuvTone::Primary
+                            tokens: init_tok
                         }
                         row {
-                            style: row_secondary_style
-                            EuvBadge {
-                                label: cat_str
-                                tone: EuvTone::Primary
-                                tokens: live_tok
+                            bind_style: status_badge_style
+                            text {
+                                bind_style: status_label_style
+                                { status_text }
                             }
-                            EuvBadge {
-                                label: status_str
-                                tone: status_tone
-                                tokens: live_tok
-                            }
-                        }
-                    }
-                    text {
-                        style: text_secondary_style
-                        { detail_line }
-                    }
-                    text {
-                        style: text_tertiary_style
-                        { metric_line }
-                    }
-                    EuvActionRow {
-                        EuvButton {
-                            label: btn_label
-                            tokens: live_tok
-                            outline()
-                            small()
-                            on_click: on_run_case
                         }
                     }
                 }
-            };
-            cards.push(item_card);
-        }
-        vec![mount_responsive_grid(cards, 3)]
-    };
+                text {
+                    style: text_secondary_style
+                    { detail_text }
+                }
+                text {
+                    style: text_tertiary_style
+                    { metric_text }
+                }
+                EuvActionRow {
+                    EuvButton {
+                        label: btn_label
+                        tokens: init_tok
+                        outline()
+                        small()
+                        on_click: on_run_case
+                    }
+                }
+            }
+        };
+        cards.push(item_card);
+    }
+    let scenario_grid: NodeId = mount_responsive_grid(cards, 3);
     let column_style: Style = style! {
         Width(Length::Percent(100.0))
     };
@@ -1421,10 +1973,7 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 title: STRESS_SCENARIOS_TITLE.to_string()
                 tokens: tokens
                 subtitle: STRESS_SCENARIOS_SUB
-                column {
-                    style: column_style
-                    bind_children: build_scenario_grid
-                }
+                { scenario_grid }
             }
         }
     }

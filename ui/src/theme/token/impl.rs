@@ -1017,3 +1017,261 @@ impl ThemePalette {
         SurfaceColors::new(next_bg, fixed_fg, fixed_border)
     }
 }
+
+/// Canonical identifiers, display labels, cycling, and OS resolution helpers for `ThemeModePreference`.
+impl ThemeModePreference {
+    /// Returns all three appearance mode preferences in canonical order (`System`, `Light`, `Dark`).
+    ///
+    /// # Returns
+    ///
+    /// - `[Self; 3]` - Complete ordered preference array.
+    #[must_use]
+    pub const fn all() -> [Self; 3] {
+        [Self::System, Self::Light, Self::Dark]
+    }
+
+    /// Returns the canonical lowercase persistence identifier for this mode preference.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mode preference variant.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - `"system"`, `"light"`, or `"dark"`.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match *self {
+            Self::System => THEME_MODE_PREF_SYSTEM,
+            Self::Light => THEME_MODE_PREF_LIGHT,
+            Self::Dark => THEME_MODE_PREF_DARK,
+        }
+    }
+
+    /// Returns the concise human-readable label for mode switchers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mode preference variant.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - `"System"`, `"Light"`, or `"Dark"`.
+    #[must_use]
+    pub const fn display_label(&self) -> &'static str {
+        match *self {
+            Self::System => THEME_MODE_LABEL_SYSTEM,
+            Self::Light => THEME_MODE_LABEL_LIGHT,
+            Self::Dark => THEME_MODE_LABEL_DARK,
+        }
+    }
+
+    /// Parses a persisted mode preference string (case-insensitive, whitespace-trimmed).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw serialized preference string.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Parsed mode preference when recognized; `None` otherwise.
+    #[must_use]
+    pub fn from_str_id(raw: &str) -> Option<Self> {
+        let normalized: String = raw.trim().to_ascii_lowercase();
+        match normalized.as_str() {
+            THEME_MODE_PREF_SYSTEM => Some(Self::System),
+            THEME_MODE_PREF_LIGHT => Some(Self::Light),
+            THEME_MODE_PREF_DARK => Some(Self::Dark),
+            _ => None,
+        }
+    }
+
+    /// Resolves this preference into a concrete `ThemeMode` given the host OS dark-mode flag.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Active mode preference.
+    /// - `bool` - Whether the host OS currently prefers Dark appearance.
+    ///
+    /// # Returns
+    ///
+    /// - `ThemeMode` - Effective `ThemeMode::Light` or `ThemeMode::Dark`.
+    #[must_use]
+    pub const fn resolve(self, system_prefers_dark: bool) -> ThemeMode {
+        match self {
+            Self::System if system_prefers_dark => ThemeMode::Dark,
+            Self::System | Self::Light => ThemeMode::Light,
+            Self::Dark => ThemeMode::Dark,
+        }
+    }
+
+    /// Advances to the next mode preference in `System -> Light -> Dark -> System` order.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Current mode preference.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Next mode preference in the cycle.
+    #[must_use]
+    pub const fn cycle(self) -> Self {
+        match self {
+            Self::System => Self::Light,
+            Self::Light => Self::Dark,
+            Self::Dark => Self::System,
+        }
+    }
+}
+
+/// Default persisted preference baseline (`Shadcn`, `ThemeModePreference::System`).
+impl Default for UiPersistedPrefs {
+    /// Returns the default versioned preference state (`Shadcn` + `System` appearance).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default preference payload.
+    fn default() -> Self {
+        Self {
+            version: UI_PREFS_FORMAT_VERSION,
+            scheme: DesignScheme::Shadcn,
+            mode_preference: ThemeModePreference::System,
+            locale: String::new(),
+            sidebar_collapsed: false,
+            compact_density: false,
+        }
+    }
+}
+
+/// Deterministic versioned serialization and `Context` storage helpers for `UiPersistedPrefs`.
+impl UiPersistedPrefs {
+    /// Encodes this preference payload into a compact, zero-dependency, line-delimited versioned string.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Preference payload reference.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Deterministic UTF-8 serialization safe for all platform KV stores.
+    #[must_use]
+    pub fn encode(&self) -> String {
+        let clean_locale: String = self
+            .get_locale()
+            .chars()
+            .filter(|ch: &char| *ch != '\n' && *ch != '\r')
+            .collect();
+        let sb_flag: u8 = u8::from(self.get_sidebar_collapsed());
+        let cd_flag: u8 = u8::from(self.get_compact_density());
+        format!(
+            "{}={}\n{}={}\n{}={}\n{}={}\n{}={}\n{}={}",
+            UI_PREFS_KEY_VERSION,
+            UI_PREFS_FORMAT_VERSION,
+            UI_PREFS_KEY_SCHEME,
+            self.get_scheme().as_str(),
+            UI_PREFS_KEY_MODE,
+            self.get_mode_preference().as_str(),
+            UI_PREFS_KEY_LOCALE,
+            clean_locale,
+            UI_PREFS_KEY_SIDEBAR_COLLAPSED,
+            sb_flag,
+            UI_PREFS_KEY_COMPACT_DENSITY,
+            cd_flag,
+        )
+    }
+
+    /// Decodes a persisted payload produced by `UiPersistedPrefs::encode`, tolerating unknown future keys and rejecting corrupt input.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw UTF-8 string read from platform KV storage.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Parsed preferences when valid; `None` when empty or malformed.
+    #[must_use]
+    pub fn decode(raw: &str) -> Option<Self> {
+        let mut prefs: Self = Self::default();
+        let mut saw_known_field: bool = false;
+        for line in raw.lines() {
+            let trimmed: &str = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let (key, val): (&str, &str) = trimmed.split_once('=')?;
+            let key_clean: &str = key.trim();
+            let val_clean: &str = val.trim();
+            match key_clean {
+                UI_PREFS_KEY_VERSION => {
+                    let parsed_v: u32 = val_clean.parse::<u32>().ok()?;
+                    if parsed_v == 0 {
+                        return None;
+                    }
+                    let _: &mut Self = prefs.set_version(parsed_v);
+                    saw_known_field = true;
+                }
+                UI_PREFS_KEY_SCHEME => {
+                    let scheme: DesignScheme = DesignScheme::from_str_id(val_clean)?;
+                    let _: &mut Self = prefs.set_scheme(scheme);
+                    saw_known_field = true;
+                }
+                UI_PREFS_KEY_MODE => {
+                    let mode_pref: ThemeModePreference =
+                        ThemeModePreference::from_str_id(val_clean)?;
+                    let _: &mut Self = prefs.set_mode_preference(mode_pref);
+                    saw_known_field = true;
+                }
+                UI_PREFS_KEY_LOCALE => {
+                    let _: &mut Self = prefs.set_locale(val_clean.to_string());
+                    saw_known_field = true;
+                }
+                UI_PREFS_KEY_SIDEBAR_COLLAPSED => {
+                    let flag: bool = val_clean == UI_PREFS_BOOL_ONE
+                        || val_clean.eq_ignore_ascii_case(UI_PREFS_BOOL_TRUE);
+                    let _: &mut Self = prefs.set_sidebar_collapsed(flag);
+                    saw_known_field = true;
+                }
+                UI_PREFS_KEY_COMPACT_DENSITY => {
+                    let flag: bool = val_clean == UI_PREFS_BOOL_ONE
+                        || val_clean.eq_ignore_ascii_case(UI_PREFS_BOOL_TRUE);
+                    let _: &mut Self = prefs.set_compact_density(flag);
+                    saw_known_field = true;
+                }
+                _ => {}
+            }
+        }
+        if saw_known_field { Some(prefs) } else { None }
+    }
+
+    /// Loads persisted preferences from `ctx` under `storage_key`, returning `None` when absent or corrupt.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Context` - Active framework mounting context.
+    /// - `&str` - Persistent KV storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Decoded preferences when stored and valid.
+    #[must_use]
+    pub fn load_from_context(ctx: &Context, storage_key: &str) -> Option<Self> {
+        let raw: String = ctx.storage_get(storage_key)?;
+        Self::decode(&raw)
+    }
+
+    /// Persists this preference payload into `ctx` under `storage_key`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Preference payload reference.
+    /// - `&Context` - Active framework mounting context.
+    /// - `&str` - Persistent KV storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the backend persisted the payload successfully.
+    pub fn save_to_context(&self, ctx: &Context, storage_key: &str) -> bool {
+        let encoded: String = self.encode();
+        ctx.storage_set(storage_key, &encoded)
+    }
+}

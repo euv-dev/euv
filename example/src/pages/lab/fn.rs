@@ -138,10 +138,10 @@ pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeT
         let locked: bool = block_scroll.get();
         let stop_clk: bool = stop_bubble.get();
         let on_outer_click = move |_: &UiEvent| {
-            let _: bool = parent_clicks.set(parent_clicks.get_untracked() + 1);
+            let _: bool = parent_clicks.set(parent_clicks.get_untracked().saturating_add(1));
         };
         let on_inner_click = move |_: &UiEvent| {
-            let _: bool = child_clicks.set(child_clicks.get_untracked() + 1);
+            let _: bool = child_clicks.set(child_clicks.get_untracked().saturating_add(1));
         };
         let rows: Vec<NodeId> = (1..=8_usize)
             .map(|row_i: usize| {
@@ -261,7 +261,7 @@ pub(crate) fn mount_lab_rtl_recipe_card(state: &ShowcaseState, tokens: ThemeToke
     let rtl_sig: Signal<bool> = state.get_lab_rtl_mode();
     let preserve_cnt: Signal<u32> = state.get_lab_resize_preserve_count();
     let on_increment = move |_: &UiEvent| {
-        let _: bool = preserve_cnt.set(preserve_cnt.get_untracked() + 1);
+        let _: bool = preserve_cnt.set(preserve_cnt.get_untracked().saturating_add(1));
     };
     let counter_readout = move || -> String {
         format!(

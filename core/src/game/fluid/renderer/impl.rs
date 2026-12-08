@@ -23,9 +23,21 @@ impl Default for LiquidOpticalRenderer {
             bloom_a: Vec::new(),
             bloom_b: Vec::new(),
             sky_lut: vec![[0.0, 0.0, 0.0]; SKY_LUT_W * SKY_LUT_H],
+            sky_lut_a: vec![[0.0, 0.0, 0.0]; SKY_LUT_W * SKY_LUT_H],
+            sky_lut_b: vec![[0.0, 0.0, 0.0]; SKY_LUT_W * SKY_LUT_H],
+            sky_lut_work: vec![[0.0, 0.0, 0.0]; SKY_LUT_W * SKY_LUT_H],
             refl_lut: vec![[0.0, 0.0, 0.0]; REFL_LUT_W * REFL_LUT_H],
+            refl_lut_a: vec![[0.0, 0.0, 0.0]; REFL_LUT_W * REFL_LUT_H],
+            refl_lut_b: vec![[0.0, 0.0, 0.0]; REFL_LUT_W * REFL_LUT_H],
+            refl_lut_work: vec![[0.0, 0.0, 0.0]; REFL_LUT_W * REFL_LUT_H],
             aces_lut: build_aces_srgb_lut(),
             last_sky_lut_time: -1.0e9,
+            sky_lut_t0: -1.0e9,
+            sky_lut_t1: -1.0e9,
+            sky_lut_work_time: -1.0e9,
+            sky_lut_work_row: 0,
+            refl_lut_work_row: 0,
+            last_sky_sun_dir: [0.0, 0.0, 0.0],
             last_width: 0,
             last_height: 0,
             cam_initialized: false,
@@ -173,7 +185,177 @@ impl LiquidOpticalRenderer {
         }
     }
 
-    /// Refreshes the pre-baked primary storm-cloud and ocean-reflection spherical sky LUTs in parallel whenever cloud drift exceeds `SKY_LUT_REFRESH_INTERVAL_SECS`.
+    /// Bakes primary spherical sky LUT rows `[row_start, row_end)` into `dst_lut` for `sun_dir` and `bake_time`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [[f32; 3]]` - Destination spherical sky LUT buffer (`len == SKY_LUT_W * SKY_LUT_H`).
+    /// - `[f32; 3]` - Normalized 3D sun direction `[lx, ly, lz]`.
+    /// - `f32` - Simulation timestamp in seconds for volumetric cloud drift.
+    /// - `usize` - Inclusive starting LUT row index.
+    /// - `usize` - Exclusive ending LUT row index.
+    fn bake_sky_lut_rows(
+        dst_lut: &mut [[f32; 3]],
+        sun_dir: [f32; 3],
+        bake_time: f32,
+        row_start: usize,
+        row_end: usize,
+    ) {
+        let clamped_end: usize = row_end.min(SKY_LUT_H);
+        if row_start >= clamped_end {
+            return;
+        }
+        let inv_sky_w: f32 = 1.0 / ((SKY_LUT_W - 1) as f32);
+        let inv_sky_h: f32 = 1.0 / ((SKY_LUT_H - 1) as f32);
+        let row_count: usize = clamped_end - row_start;
+        if row_count <= 4 {
+            for row_idx in row_start..clamped_end {
+                let norm_v: f32 = (row_idx as f32) * inv_sky_h;
+                let base_ry: f32 = norm_v * norm_v;
+                let row: &mut [[f32; 3]] =
+                    &mut dst_lut[(row_idx * SKY_LUT_W)..((row_idx + 1) * SKY_LUT_W)];
+                for (col_idx, dst) in row.iter_mut().enumerate() {
+                    let mut rx: f32 = (col_idx as f32) * inv_sky_w * 2.0 - 1.0;
+                    let mut ry: f32 = base_ry;
+                    let horiz_sq: f32 = rx * rx + ry * ry;
+                    let rz: f32 = if horiz_sq >= 1.0 {
+                        let inv_norm: f32 = 1.0 / horiz_sq.sqrt();
+                        rx *= inv_norm;
+                        ry *= inv_norm;
+                        0.0
+                    } else {
+                        (1.0 - horiz_sq).sqrt()
+                    };
+                    *dst = eval_storm_sunset_sky([rx, ry, rz], sun_dir, bake_time, true);
+                }
+            }
+            return;
+        }
+        let sky_ptr: usize = dst_lut.as_mut_ptr() as usize;
+        let grain: usize = if row_count <= 16 { 4 } else { 12 };
+        parallel_for_ranges(row_count, grain, |r0: usize, r1: usize| {
+            let base: *mut [f32; 3] = sky_ptr as *mut [f32; 3];
+            for rel_row in r0..r1 {
+                let row_idx: usize = row_start + rel_row;
+                let norm_v: f32 = (row_idx as f32) * inv_sky_h;
+                let base_ry: f32 = norm_v * norm_v;
+                // SAFETY: `parallel_for_ranges` partitions `[row_start, clamped_end)` into disjoint rows of `dst_lut`.
+                let row: &mut [[f32; 3]] =
+                    unsafe { from_raw_parts_mut(base.add(row_idx * SKY_LUT_W), SKY_LUT_W) };
+                for (col_idx, dst) in row.iter_mut().enumerate() {
+                    let mut rx: f32 = (col_idx as f32) * inv_sky_w * 2.0 - 1.0;
+                    let mut ry: f32 = base_ry;
+                    let horiz_sq: f32 = rx * rx + ry * ry;
+                    let rz: f32 = if horiz_sq >= 1.0 {
+                        let inv_norm: f32 = 1.0 / horiz_sq.sqrt();
+                        rx *= inv_norm;
+                        ry *= inv_norm;
+                        0.0
+                    } else {
+                        (1.0 - horiz_sq).sqrt()
+                    };
+                    *dst = eval_storm_sunset_sky([rx, ry, rz], sun_dir, bake_time, true);
+                }
+            }
+        });
+    }
+
+    /// Bakes hemi-octahedral reflection LUT rows `[row_start, row_end)` into `dst_lut` for `sun_dir` and `bake_time`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [[f32; 3]]` - Destination reflection LUT buffer (`len == REFL_LUT_W * REFL_LUT_H`).
+    /// - `[f32; 3]` - Normalized 3D sun direction `[lx, ly, lz]`.
+    /// - `f32` - Simulation timestamp in seconds for volumetric cloud drift.
+    /// - `usize` - Inclusive starting LUT row index.
+    /// - `usize` - Exclusive ending LUT row index.
+    fn bake_refl_lut_rows(
+        dst_lut: &mut [[f32; 3]],
+        sun_dir: [f32; 3],
+        bake_time: f32,
+        row_start: usize,
+        row_end: usize,
+    ) {
+        let clamped_end: usize = row_end.min(REFL_LUT_H);
+        if row_start >= clamped_end {
+            return;
+        }
+        let inv_refl_w: f32 = 1.0 / ((REFL_LUT_W - 1) as f32);
+        let inv_refl_h: f32 = 1.0 / ((REFL_LUT_H - 1) as f32);
+        let row_count: usize = clamped_end - row_start;
+        if row_count <= 4 {
+            for row_idx in row_start..clamped_end {
+                let sv: f32 = (row_idx as f32) * inv_refl_h * 2.0 - 1.0;
+                let row: &mut [[f32; 3]] =
+                    &mut dst_lut[(row_idx * REFL_LUT_W)..((row_idx + 1) * REFL_LUT_W)];
+                for (col_idx, dst) in row.iter_mut().enumerate() {
+                    let su: f32 = (col_idx as f32) * inv_refl_w * 2.0 - 1.0;
+                    let oct_px: f32 = 0.5 * (su + sv);
+                    let oct_pz: f32 = 0.5 * (su - sv);
+                    let oct_py: f32 = (1.0 - oct_px.abs() - oct_pz.abs()).max(0.0);
+                    let inv_norm: f32 =
+                        1.0 / (oct_px * oct_px + oct_py * oct_py + oct_pz * oct_pz).sqrt();
+                    *dst = eval_storm_sunset_sky(
+                        [oct_px * inv_norm, oct_py * inv_norm, oct_pz * inv_norm],
+                        sun_dir,
+                        bake_time,
+                        false,
+                    );
+                }
+            }
+            return;
+        }
+        let refl_ptr: usize = dst_lut.as_mut_ptr() as usize;
+        let grain: usize = if row_count <= 12 { 4 } else { 16 };
+        parallel_for_ranges(row_count, grain, |r0: usize, r1: usize| {
+            let base: *mut [f32; 3] = refl_ptr as *mut [f32; 3];
+            for rel_row in r0..r1 {
+                let row_idx: usize = row_start + rel_row;
+                let sv: f32 = (row_idx as f32) * inv_refl_h * 2.0 - 1.0;
+                // SAFETY: `parallel_for_ranges` partitions `[row_start, clamped_end)` into disjoint rows of `dst_lut`.
+                let row: &mut [[f32; 3]] =
+                    unsafe { from_raw_parts_mut(base.add(row_idx * REFL_LUT_W), REFL_LUT_W) };
+                for (col_idx, dst) in row.iter_mut().enumerate() {
+                    let su: f32 = (col_idx as f32) * inv_refl_w * 2.0 - 1.0;
+                    let oct_px: f32 = 0.5 * (su + sv);
+                    let oct_pz: f32 = 0.5 * (su - sv);
+                    let oct_py: f32 = (1.0 - oct_px.abs() - oct_pz.abs()).max(0.0);
+                    let inv_norm: f32 =
+                        1.0 / (oct_px * oct_px + oct_py * oct_py + oct_pz * oct_pz).sqrt();
+                    *dst = eval_storm_sunset_sky(
+                        [oct_px * inv_norm, oct_py * inv_norm, oct_pz * inv_norm],
+                        sun_dir,
+                        bake_time,
+                        false,
+                    );
+                }
+            }
+        });
+    }
+
+    /// Blends keyframe sky LUTs `(lut_a, lut_b)` by `alpha` into `dst` so volumetric clouds drift continuously every frame with zero periodic pop.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [[f32; 3]]` - Active sampled LUT destination.
+    /// - `&[[f32; 3]]` - Start keyframe LUT.
+    /// - `&[[f32; 3]]` - End keyframe LUT.
+    /// - `f32` - Linear interpolation weight in `[0.0, 1.0]`.
+    fn blend_sky_lut_slices(
+        dst: &mut [[f32; 3]],
+        lut_a: &[[f32; 3]],
+        lut_b: &[[f32; 3]],
+        alpha: f32,
+    ) {
+        let om_a: f32 = 1.0 - alpha;
+        for (out_px, (a_px, b_px)) in dst.iter_mut().zip(lut_a.iter().zip(lut_b.iter())) {
+            out_px[0] = a_px[0] * om_a + b_px[0] * alpha;
+            out_px[1] = a_px[1] * om_a + b_px[1] * alpha;
+            out_px[2] = a_px[2] * om_a + b_px[2] * alpha;
+        }
+    }
+
+    /// Maintains smoothly cross-faded spherical sky and ocean-reflection LUTs with amortized row-by-row background keyframe baking, eliminating periodic 10Hz sky pops and rebake frame-time spikes.
     ///
     /// # Arguments
     ///
@@ -182,75 +364,142 @@ impl LiquidOpticalRenderer {
     fn ensure_sky_luts(&mut self, sun_dir: [f32; 3], sim_time: f32) {
         let sky_len: usize = SKY_LUT_W * SKY_LUT_H;
         let refl_len: usize = REFL_LUT_W * REFL_LUT_H;
-        let elapsed: f32 = (sim_time - self.get_last_sky_lut_time()).abs();
-        {
-            let Self {
-                sky_lut, refl_lut, ..
-            } = self;
-            let needs_resize: bool = sky_lut.len() != sky_len || refl_lut.len() != refl_len;
-            if !needs_resize && elapsed < SKY_LUT_REFRESH_INTERVAL_SECS {
-                return;
-            }
-            if sky_lut.len() != sky_len {
-                sky_lut.resize(sky_len, [0.0, 0.0, 0.0]);
-            }
-            if refl_lut.len() != refl_len {
-                refl_lut.resize(refl_len, [0.0, 0.0, 0.0]);
-            }
-            let sky_ptr: usize = sky_lut.as_mut_ptr() as usize;
-            let inv_sky_w: f32 = 1.0 / ((SKY_LUT_W - 1) as f32);
-            let inv_sky_h: f32 = 1.0 / ((SKY_LUT_H - 1) as f32);
-            parallel_for_ranges(SKY_LUT_H, 12, |y0: usize, y1: usize| {
-                let base: *mut [f32; 3] = sky_ptr as *mut [f32; 3];
-                for row_idx in y0..y1 {
-                    let norm_v: f32 = (row_idx as f32) * inv_sky_h;
-                    let base_ry: f32 = norm_v * norm_v;
-                    // SAFETY: `parallel_for_ranges` partitions `[0, SKY_LUT_H)` into disjoint rows of `sky_lut`.
-                    let row: &mut [[f32; 3]] =
-                        unsafe { from_raw_parts_mut(base.add(row_idx * SKY_LUT_W), SKY_LUT_W) };
-                    for (col_idx, dst) in row.iter_mut().enumerate() {
-                        let mut rx: f32 = (col_idx as f32) * inv_sky_w * 2.0 - 1.0;
-                        let mut ry: f32 = base_ry;
-                        let horiz_sq: f32 = rx * rx + ry * ry;
-                        let rz: f32 = if horiz_sq >= 1.0 {
-                            let inv_norm: f32 = 1.0 / horiz_sq.sqrt();
-                            rx *= inv_norm;
-                            ry *= inv_norm;
-                            0.0
-                        } else {
-                            (1.0 - horiz_sq).sqrt()
-                        };
-                        *dst = eval_storm_sunset_sky([rx, ry, rz], sun_dir, sim_time, true);
-                    }
-                }
-            });
-            let refl_ptr: usize = refl_lut.as_mut_ptr() as usize;
-            let inv_refl_w: f32 = 1.0 / ((REFL_LUT_W - 1) as f32);
-            let inv_refl_h: f32 = 1.0 / ((REFL_LUT_H - 1) as f32);
-            parallel_for_ranges(REFL_LUT_H, 16, |y0: usize, y1: usize| {
-                let base: *mut [f32; 3] = refl_ptr as *mut [f32; 3];
-                for row_idx in y0..y1 {
-                    let sv: f32 = (row_idx as f32) * inv_refl_h * 2.0 - 1.0;
-                    // SAFETY: `parallel_for_ranges` partitions `[0, REFL_LUT_H)` into disjoint rows of `refl_lut`.
-                    let row: &mut [[f32; 3]] =
-                        unsafe { from_raw_parts_mut(base.add(row_idx * REFL_LUT_W), REFL_LUT_W) };
-                    for (col_idx, dst) in row.iter_mut().enumerate() {
-                        let su: f32 = (col_idx as f32) * inv_refl_w * 2.0 - 1.0;
-                        let oct_px: f32 = 0.5 * (su + sv);
-                        let oct_pz: f32 = 0.5 * (su - sv);
-                        let oct_py: f32 = (1.0 - oct_px.abs() - oct_pz.abs()).max(0.0);
-                        let inv_norm: f32 =
-                            1.0 / (oct_px * oct_px + oct_py * oct_py + oct_pz * oct_pz).sqrt();
-                        *dst = eval_storm_sunset_sky(
-                            [oct_px * inv_norm, oct_py * inv_norm, oct_pz * inv_norm],
-                            sun_dir,
-                            sim_time,
-                            false,
-                        );
-                    }
-                }
-            });
+        let prev_sun: [f32; 3] = self.get_last_sky_sun_dir();
+        let sun_delta: f32 = (sun_dir[0] - prev_sun[0]).abs()
+            + (sun_dir[1] - prev_sun[1]).abs()
+            + (sun_dir[2] - prev_sun[2]).abs();
+        let last_time: f32 = self.get_last_sky_lut_time();
+        let t0: f32 = self.get_sky_lut_t0();
+        let t1: f32 = self.get_sky_lut_t1();
+        let mut work_time: f32 = self.get_sky_lut_work_time();
+        let mut sky_work_row: usize = self.get_sky_lut_work_row();
+        let mut refl_work_row: usize = self.get_refl_lut_work_row();
+        let Self {
+            sky_lut,
+            sky_lut_a,
+            sky_lut_b,
+            sky_lut_work,
+            refl_lut,
+            refl_lut_a,
+            refl_lut_b,
+            refl_lut_work,
+            ..
+        } = self;
+        let needs_resize: bool = sky_lut.len() != sky_len
+            || sky_lut_a.len() != sky_len
+            || sky_lut_b.len() != sky_len
+            || sky_lut_work.len() != sky_len
+            || refl_lut.len() != refl_len
+            || refl_lut_a.len() != refl_len
+            || refl_lut_b.len() != refl_len
+            || refl_lut_work.len() != refl_len;
+        if needs_resize {
+            sky_lut.resize(sky_len, [0.0, 0.0, 0.0]);
+            sky_lut_a.resize(sky_len, [0.0, 0.0, 0.0]);
+            sky_lut_b.resize(sky_len, [0.0, 0.0, 0.0]);
+            sky_lut_work.resize(sky_len, [0.0, 0.0, 0.0]);
+            refl_lut.resize(refl_len, [0.0, 0.0, 0.0]);
+            refl_lut_a.resize(refl_len, [0.0, 0.0, 0.0]);
+            refl_lut_b.resize(refl_len, [0.0, 0.0, 0.0]);
+            refl_lut_work.resize(refl_len, [0.0, 0.0, 0.0]);
         }
+        let cold_or_jump: bool = needs_resize
+            || last_time < -1.0e8
+            || sun_delta > 1.0e-3
+            || sim_time < t0 - 1.0e-4
+            || sim_time > t1 + SKY_LUT_REFRESH_INTERVAL_SECS;
+        if cold_or_jump {
+            let next_t1: f32 = sim_time + SKY_LUT_REFRESH_INTERVAL_SECS;
+            Self::bake_sky_lut_rows(sky_lut_a.as_mut_slice(), sun_dir, sim_time, 0, SKY_LUT_H);
+            Self::bake_sky_lut_rows(sky_lut_b.as_mut_slice(), sun_dir, next_t1, 0, SKY_LUT_H);
+            Self::bake_refl_lut_rows(refl_lut_a.as_mut_slice(), sun_dir, sim_time, 0, REFL_LUT_H);
+            Self::bake_refl_lut_rows(refl_lut_b.as_mut_slice(), sun_dir, next_t1, 0, REFL_LUT_H);
+            sky_lut.copy_from_slice(sky_lut_a.as_slice());
+            refl_lut.copy_from_slice(refl_lut_a.as_slice());
+            self.set_sky_lut_t0(sim_time);
+            self.set_sky_lut_t1(next_t1);
+            self.set_sky_lut_work_time(next_t1 + SKY_LUT_REFRESH_INTERVAL_SECS);
+            self.set_sky_lut_work_row(0);
+            self.set_refl_lut_work_row(0);
+            self.set_last_sky_sun_dir(sun_dir);
+            self.set_last_sky_lut_time(sim_time);
+            return;
+        }
+        let mut active_t0: f32 = t0;
+        let mut active_t1: f32 = t1;
+        if sim_time >= active_t1 {
+            if sky_work_row < SKY_LUT_H {
+                Self::bake_sky_lut_rows(
+                    sky_lut_work.as_mut_slice(),
+                    sun_dir,
+                    work_time,
+                    sky_work_row,
+                    SKY_LUT_H,
+                );
+            }
+            if refl_work_row < REFL_LUT_H {
+                Self::bake_refl_lut_rows(
+                    refl_lut_work.as_mut_slice(),
+                    sun_dir,
+                    work_time,
+                    refl_work_row,
+                    REFL_LUT_H,
+                );
+            }
+            swap(sky_lut_a, sky_lut_b);
+            swap(sky_lut_b, sky_lut_work);
+            swap(refl_lut_a, refl_lut_b);
+            swap(refl_lut_b, refl_lut_work);
+            active_t0 = active_t1;
+            active_t1 = work_time;
+            work_time = active_t1 + SKY_LUT_REFRESH_INTERVAL_SECS;
+            sky_work_row = 0;
+            refl_work_row = 0;
+        }
+        if sky_work_row < SKY_LUT_H {
+            let next_end: usize = (sky_work_row + SKY_LUT_ROWS_PER_FRAME).min(SKY_LUT_H);
+            Self::bake_sky_lut_rows(
+                sky_lut_work.as_mut_slice(),
+                sun_dir,
+                work_time,
+                sky_work_row,
+                next_end,
+            );
+            sky_work_row = next_end;
+        }
+        if refl_work_row < REFL_LUT_H {
+            let next_end: usize = (refl_work_row + REFL_LUT_ROWS_PER_FRAME).min(REFL_LUT_H);
+            Self::bake_refl_lut_rows(
+                refl_lut_work.as_mut_slice(),
+                sun_dir,
+                work_time,
+                refl_work_row,
+                next_end,
+            );
+            refl_work_row = next_end;
+        }
+        if (sim_time - last_time).abs() > 1.0e-5 {
+            let span: f32 = (active_t1 - active_t0).max(1.0e-4);
+            let alpha: f32 = ((sim_time - active_t0) / span).clamp(0.0, 1.0);
+            Self::blend_sky_lut_slices(
+                sky_lut.as_mut_slice(),
+                sky_lut_a.as_slice(),
+                sky_lut_b.as_slice(),
+                alpha,
+            );
+            Self::blend_sky_lut_slices(
+                refl_lut.as_mut_slice(),
+                refl_lut_a.as_slice(),
+                refl_lut_b.as_slice(),
+                alpha,
+            );
+        }
+        self.set_sky_lut_t0(active_t0);
+        self.set_sky_lut_t1(active_t1);
+        self.set_sky_lut_work_time(work_time);
+        self.set_sky_lut_work_row(sky_work_row);
+        self.set_refl_lut_work_row(refl_work_row);
+        self.set_last_sky_sun_dir(sun_dir);
         self.set_last_sky_lut_time(sim_time);
     }
 
@@ -1028,10 +1277,11 @@ impl LiquidOpticalRenderer {
         let hdr_ptr: usize = hdr_rgb.as_mut_ptr() as usize;
         let bloom_ptr: usize = bloom_a.as_mut_ptr() as usize;
         let hdr_stride: usize = out_w * 3;
-        parallel_for_ranges(out_h, FLUID_RENDER_BAND_ROWS, |y0: usize, y1: usize| {
+        parallel_for_ranges(out_h, FLUID_RENDER_BAND_ROWS, |r0: usize, r1: usize| {
             let hdr_base: *mut f32 = hdr_ptr as *mut f32;
             let bloom_base: *mut [f32; 3] = bloom_ptr as *mut [f32; 3];
-            for pos_y in y0..y1 {
+            for rev_y in r0..r1 {
+                let pos_y: usize = out_h - 1 - rev_y;
                 // SAFETY: `parallel_for_ranges` partitions `[0, out_h)` into disjoint scanlines within `hdr_rgb`.
                 let hdr_row: &mut [f32] =
                     unsafe { from_raw_parts_mut(hdr_base.add(pos_y * hdr_stride), hdr_stride) };
@@ -1060,7 +1310,7 @@ impl LiquidOpticalRenderer {
         let aces_slice: &[u8] = aces_lut.as_slice();
         let rgba_ptr: usize = rgba_out.as_mut_ptr() as usize;
         let rgba_stride: usize = out_w * 4;
-        parallel_for_ranges(out_h, FLUID_RENDER_BAND_ROWS, |y0: usize, y1: usize| {
+        parallel_for_ranges(out_h, 16, |y0: usize, y1: usize| {
             let rgba_base: *mut u8 = rgba_ptr as *mut u8;
             for pos_y in y0..y1 {
                 let hdr_row: &[f32] = &hdr_slice[(pos_y * hdr_stride)..((pos_y + 1) * hdr_stride)];

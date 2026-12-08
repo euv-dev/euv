@@ -130,4 +130,10 @@ pub struct IosPlatform {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) cached_image_atlas: (u64, u32, u32),
+    /// Last polled UIKit appearance theme for live change detection.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) last_theme: ThemeMode,
+    /// Persistent `NSUserDefaults` preference storage handle with in-memory fallback.
+    pub(crate) storage: PlatformStorageHandle,
 }

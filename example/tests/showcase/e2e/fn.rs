@@ -1263,6 +1263,11 @@ fn twitter_bottom_nav_swipe_routing_live_fps_drawer_drag_and_dropdown_width_work
     );
     assert!(trigger_w > 300.0);
     assert!((trigger_w - menu_w).abs() < 1.0);
+    let _: FrameStats = click_at(&mut app, Point::new(8.0, 8.0));
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(!state.get_dropdown_open().get_untracked());
     let _: FrameStats = click_label(&mut app, "Toggle Sheet");
     for _ in 0..20 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();

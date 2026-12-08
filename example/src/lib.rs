@@ -24,12 +24,18 @@ use euv_automation::{
     UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyFinding, UiAnomalyReport, UiAnomalySeverity,
 };
 use euv_automation::{AiAppHooks, AiSchemaProtocol, Value};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use std::thread::yield_now;
 use std::{
     cell::{Cell, RefCell},
+    collections::{BTreeSet, VecDeque},
     f32::consts::{FRAC_PI_6, PI},
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 #[cfg(target_arch = "wasm32")]
 use std::{
@@ -42,7 +48,7 @@ use std::{
     env, fs,
     io::{Error, Read, Write},
     net::{SocketAddr, TcpListener},
-    thread::spawn,
+    thread::{Builder, JoinHandle, spawn},
     time::Instant,
 };
 use {

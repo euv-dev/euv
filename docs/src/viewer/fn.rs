@@ -6535,6 +6535,20 @@ fn mount_docs_scheme_dropdown_portal(
     let open_sig: Signal<bool> = state.get_scheme_menu_open();
     let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
+    let pref_sig: Signal<ThemeModePreference> = state.get_theme().get_mode_preference();
+    let sys_dark_sig: Signal<bool> = ctx.get_system_prefers_dark();
+    let mode_prefs: [ThemeModePreference; 3] = ThemeModePreference::all();
+    let init_pref_idx: usize = match pref_sig.get_untracked() {
+        ThemeModePreference::System => 0,
+        ThemeModePreference::Light => 1,
+        ThemeModePreference::Dark => 2,
+    };
+    let mode_idx_sig: Signal<usize> = Signal::new(init_pref_idx);
+    let mode_labels: Vec<String> = mode_prefs
+        .into_iter()
+        .map(|pref: ThemeModePreference| pref.display_label().to_string())
+        .collect();
+    let mode_picker: NodeId = EuvSegmented::new(mode_labels, mode_idx_sig, tokens).mount();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -6683,6 +6697,7 @@ fn mount_docs_scheme_dropdown_portal(
                 style: column_secondary_style
                 role: A11yRole::Menu
                 a11y_label: BTN_SCHEME_A11Y.to_string()
+                { mode_picker }
                 scroll {
                     node_ref: scroll_list
                     style: scroll_style
@@ -6725,7 +6740,26 @@ fn mount_docs_scheme_dropdown_portal(
         }
         target_node_id
     };
+    let theme_for_mode_picker: UiThemeState = state.get_theme().clone();
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let idx: usize = mode_idx_sig.get();
+            let chosen: ThemeModePreference = ThemeModePreference::all()
+                .get(idx)
+                .copied()
+                .unwrap_or(ThemeModePreference::System);
+            if pref_sig.get_untracked() != chosen {
+                theme_for_mode_picker.set_mode_preference(chosen, sys_dark_sig.get_untracked());
+            }
+        });
+        let _: Effect = Effect::new(move || {
+            let cur_idx: usize = match pref_sig.get() {
+                ThemeModePreference::System => 0,
+                ThemeModePreference::Light => 1,
+                ThemeModePreference::Dark => 2,
+            };
+            let _: bool = mode_idx_sig.set_if_changed(cur_idx);
+        });
         let _: Effect =
             EuvOverlayStack::bind_signal(open_sig, DOCS_SCHEME_OVERLAY_NAME, DOCS_DROPDOWN_Z_INDEX);
         let _: Effect = Effect::new(move || {
@@ -6958,6 +6992,13 @@ fn resolve_docs_topbar_icon_btn_style(
 ///
 /// - `NodeId` - Mounted documentation application root handle.
 pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
+    let mut rctx: Context = current_context();
+    let (prefs_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let (_, fx): (UiPersistedPrefs, Effect) = state
+            .get_theme()
+            .enable_persistence(&rctx, DOCS_THEME_PREFS_STORAGE_KEY);
+        fx
+    });
     provide_theme(state.get_theme().clone());
     ensure_docs_routes_registered(state);
     let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
@@ -6982,8 +7023,13 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let cmd_actions_pick: Rc<Cell<(usize, usize)>> = Rc::clone(&cmd_action_indices);
     let cmd_state: DocsViewerState = state.clone();
     let cmd_state_mount: DocsViewerState = state.clone();
-    let mut rctx: Context = current_context();
     let cmd_ctx: Context = rctx.clone();
+    rctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(cmd_host, prefs_scope);
+        },
+        (),
+    );
     let (cmd_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             if !cmd_open.get() || cmd_mounted.replace(true) {
@@ -8707,6 +8753,10 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
     let search_query: Signal<String> = Signal::new(String::new());
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
     let state: DocsViewerState = DocsViewerState::new(site, active_route, search_query, tokens);
+    let _: bool = state
+        .get_theme()
+        .get_mode_preference()
+        .set_if_changed(ThemeModePreference::System);
     if let Some(anchor) = initial_anchor {
         let _: bool = state.get_active_toc_slug().set_if_changed(anchor.clone());
         let _: bool = state

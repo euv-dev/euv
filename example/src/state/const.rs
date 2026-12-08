@@ -90,6 +90,10 @@ pub const URL_WASM_TRAP: &str = "euv-cdn://faults/trap.wasm";
 pub const URL_WASM_OVERSIZED: &str = "euv-cdn://faults/oversized.wasm";
 /// Application brand title displayed in the shell chrome.
 pub const SHOWCASE_BRAND: &str = "Euv Studio";
+/// Persistent KV storage key for showcase `UiPersistedPrefs` (design scheme & mode preference).
+pub const SHOWCASE_THEME_PREFS_KEY: &str = "euv.example.ui.prefs.v1";
+/// Persistent KV storage key for showcase shell and runtime preferences.
+pub const SHOWCASE_SETTINGS_PREFS_KEY: &str = "euv.example.settings.v1";
 
 pub(crate) const SHOWCASE_BUNDLE_ID: &str = "dev.euv.showcase";
 pub(crate) const THEME_MODE_DARK: &str = "Dark";
@@ -265,3 +269,13 @@ pub(crate) const HUD_2D_LOADING_TITLE: &str = "Loading 2D Arcade Arena...";
 pub(crate) const HUD_WATER_LOADING_TITLE: &str = "Loading SI PBF Liquid Studio...";
 /// Loading banner title shown on Frame 0 while deferring `/blender` PBR studio hydration.
 pub(crate) const HUD_BLENDER_LOADING_TITLE: &str = "Loading Blender PBR Studio...";
+/// Encoded field key for `auto_hide_chrome` in persisted showcase settings.
+pub(crate) const SETTINGS_KEY_AUTO_HIDE: &str = "auto_hide_chrome";
+/// Encoded field key for `show_fps_hud` in persisted showcase settings.
+pub(crate) const SETTINGS_KEY_SHOW_FPS: &str = "show_fps_hud";
+/// Encoded field key for `swipe_routing` in persisted showcase settings.
+pub(crate) const SETTINGS_KEY_SWIPE: &str = "swipe_routing";
+/// Encoded field key for `reduced_motion` in persisted showcase settings.
+pub(crate) const SETTINGS_KEY_REDUCED_MOTION: &str = "reduced_motion";
+/// Encoded field key for `adaptive_auto_switch` in persisted showcase settings.
+pub(crate) const SETTINGS_KEY_ADAPTIVE_AUTO: &str = "adaptive_auto_switch";

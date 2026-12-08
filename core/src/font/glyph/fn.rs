@@ -62,6 +62,330 @@ pub fn glyph_bitmap_rows(ch: char) -> [u8; BITMAP_GLYPH_HEIGHT] {
     }
 }
 
+/// Returns `true` when `ch` is a Unicode Regional Indicator symbol (`U+1F1E6..=U+1F1FF`) used to form two-letter flag emoji.
+///
+/// # Arguments
+///
+/// - `char` - Unicode scalar value to inspect.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `ch` is a Regional Indicator code point.
+#[inline(always)]
+#[must_use]
+pub fn is_regional_indicator(ch: char) -> bool {
+    let cp: u32 = ch as u32;
+    (0x1F1E6..=0x1F1FF).contains(&cp)
+}
+
+/// Returns `true` when `ch` is an Emoji Fitzpatrick skin-tone modifier (`U+1F3FB..=U+1F3FF`).
+///
+/// # Arguments
+///
+/// - `char` - Unicode scalar value to inspect.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `ch` is a skin-tone modifier.
+#[inline(always)]
+#[must_use]
+pub fn is_emoji_modifier(ch: char) -> bool {
+    let cp: u32 = ch as u32;
+    (0x1F3FB..=0x1F3FF).contains(&cp)
+}
+
+/// Returns `true` when `ch` is a zero-width formatting control, variation selector, tag character, skin-tone modifier, or Unicode combining mark that extends the preceding grapheme cluster without adding horizontal advance.
+///
+/// # Arguments
+///
+/// - `char` - Unicode scalar value to classify.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `ch` is zero-width or combining.
+#[inline(always)]
+#[must_use]
+pub fn is_zero_width_or_combining(ch: char) -> bool {
+    let cp: u32 = ch as u32;
+    if cp < 0x0300 {
+        return false;
+    }
+    ZERO_WIDTH_CODEPOINTS.contains(&cp)
+        || cp == 0x20E3
+        || (0x1F3FB..=0x1F3FF).contains(&cp)
+        || (0xE0020..=0xE007F).contains(&cp)
+        || (0x0300..=0x036F).contains(&cp)
+        || (0x0483..=0x0489).contains(&cp)
+        || (0x0591..=0x05BD).contains(&cp)
+        || cp == 0x05BF
+        || cp == 0x05C1
+        || cp == 0x05C2
+        || cp == 0x05C4
+        || cp == 0x05C5
+        || cp == 0x05C7
+        || (0x0610..=0x061A).contains(&cp)
+        || (0x064B..=0x065F).contains(&cp)
+        || cp == 0x0670
+        || (0x06D6..=0x06DC).contains(&cp)
+        || (0x06DF..=0x06E4).contains(&cp)
+        || cp == 0x06E7
+        || cp == 0x06E8
+        || (0x06EA..=0x06ED).contains(&cp)
+        || (0x0900..=0x0903).contains(&cp)
+        || (0x093A..=0x094F).contains(&cp)
+        || (0x0951..=0x0957).contains(&cp)
+        || cp == 0x0962
+        || cp == 0x0963
+        || cp == 0x0E31
+        || (0x0E34..=0x0E3A).contains(&cp)
+        || (0x0E47..=0x0E4E).contains(&cp)
+        || (0x1AB0..=0x1AFF).contains(&cp)
+        || (0x1DC0..=0x1DFF).contains(&cp)
+        || (0x20D0..=0x20FF).contains(&cp)
+        || (0x302A..=0x302F).contains(&cp)
+        || cp == 0x3099
+        || cp == 0x309A
+        || (0xFE20..=0xFE2F).contains(&cp)
+}
+
+/// Returns `true` when `ch` extends a preceding grapheme cluster (combining mark, variation selector, keycap enclosing mark, emoji skin-tone modifier, or tag sequence byte).
+///
+/// # Arguments
+///
+/// - `char` - Candidate trailing scalar value.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `ch` attaches to the preceding base scalar without breaking the cluster.
+#[inline(always)]
+#[must_use]
+fn is_grapheme_extend_char(ch: char) -> bool {
+    let cp: u32 = ch as u32;
+    cp != 0x200B && cp != 0x200C && cp != 0x200D && is_zero_width_or_combining(ch)
+}
+
+/// Returns `true` when `cluster` should render with color emoji presentation rather than monochrome text presentation.
+///
+/// # Arguments
+///
+/// - `&str` - Single extended grapheme cluster slice.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `cluster` is an emoji pictograph, flag, keycap, skin-tone, ZWJ, or VS16 emoji sequence.
+#[must_use]
+pub fn is_emoji_presentation_cluster(cluster: &str) -> bool {
+    if cluster.is_empty() || cluster.is_ascii() {
+        return false;
+    }
+    let mut has_emoji: bool = false;
+    let mut has_vs15: bool = false;
+    let mut has_vs16: bool = false;
+    let mut has_zwj: bool = false;
+    let mut has_keycap: bool = false;
+    let mut has_skin_mod: bool = false;
+    let mut ri_count: usize = 0;
+    for ch in cluster.chars() {
+        let cp: u32 = ch as u32;
+        if cp == 0xFE0E {
+            has_vs15 = true;
+        } else if cp == 0xFE0F {
+            has_vs16 = true;
+        } else if cp == 0x200D {
+            has_zwj = true;
+        } else if cp == 0x20E3 {
+            has_keycap = true;
+        } else if is_emoji_modifier(ch) {
+            has_skin_mod = true;
+        } else if is_regional_indicator(ch) {
+            ri_count += 1;
+        } else if is_emoji_unicode(ch) {
+            has_emoji = true;
+        }
+    }
+    if has_vs15 && !has_vs16 && !has_zwj && !has_skin_mod && !has_keycap && ri_count < 2 {
+        return false;
+    }
+    let has_join_or_vs: bool = has_vs16 || has_zwj;
+    let has_key_or_skin: bool = has_keycap || has_skin_mod;
+    let has_flag_or_base: bool = has_emoji || ri_count >= 2;
+    let has_ext: bool = has_join_or_vs || has_key_or_skin;
+    has_flag_or_base || has_ext
+}
+
+/// Advances `byte_pos` to the exact UTF-8 byte boundary immediately following the extended grapheme cluster starting at `byte_pos`.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 text string.
+/// - `usize` - Starting byte offset inside `text`.
+///
+/// # Returns
+///
+/// - `usize` - Exclusive ending byte offset of the grapheme cluster (`<= text.len()`).
+#[must_use]
+pub fn next_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
+    let mut start: usize = byte_pos.min(text.len());
+    while start > 0 && !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    if start >= text.len() {
+        return text.len();
+    }
+    let bytes: &[u8] = text.as_bytes();
+    let first_byte: u8 = bytes[start];
+    if first_byte < 0x80 {
+        if first_byte == b'\r' && start + 1 < bytes.len() && bytes[start + 1] == b'\n' {
+            return start + 2;
+        }
+        let next_pos: usize = start + 1;
+        if next_pos >= bytes.len() || bytes[next_pos] < 0x80 {
+            return next_pos;
+        }
+    }
+    let Some((_, first_ch)) = text[start..].char_indices().next() else {
+        return text.len();
+    };
+    let mut end: usize = start + first_ch.len_utf8();
+    if is_regional_indicator(first_ch) {
+        if let Some((_, second_ch)) = text[end..].char_indices().next()
+            && is_regional_indicator(second_ch)
+        {
+            end += second_ch.len_utf8();
+        }
+        return end;
+    }
+    while let Some((_, next_ch)) = text[end..].char_indices().next() {
+        if is_grapheme_extend_char(next_ch) {
+            end += next_ch.len_utf8();
+            continue;
+        }
+        if next_ch == '\u{200D}' {
+            let after_zwj: usize = end + next_ch.len_utf8();
+            if let Some((_, joined_ch)) = text[after_zwj..].char_indices().next()
+                && !joined_ch.is_control()
+                && !joined_ch.is_whitespace()
+            {
+                end = after_zwj + joined_ch.len_utf8();
+                continue;
+            }
+            end = after_zwj;
+            break;
+        }
+        break;
+    }
+    end
+}
+
+/// Returns the exact UTF-8 byte boundary of the extended grapheme cluster strictly preceding `byte_pos` (or `0` when at start).
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 text string.
+/// - `usize` - Current byte offset inside `text`.
+///
+/// # Returns
+///
+/// - `usize` - Starting byte offset of the immediately preceding grapheme cluster.
+#[must_use]
+pub fn prev_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
+    let mut target: usize = byte_pos.min(text.len());
+    while target > 0 && !text.is_char_boundary(target) {
+        target -= 1;
+    }
+    if target == 0 {
+        return 0;
+    }
+    let line_anchor: usize = text[..target]
+        .rfind('\n')
+        .map(|nl_idx: usize| {
+            if nl_idx + 1 < target {
+                nl_idx + 1
+            } else {
+                nl_idx
+            }
+        })
+        .unwrap_or(0);
+    let mut cursor: usize = line_anchor;
+    let mut prev: usize = line_anchor;
+    while cursor < target {
+        prev = cursor;
+        let next: usize = next_grapheme_boundary(text, cursor);
+        if next <= cursor {
+            break;
+        }
+        cursor = next;
+    }
+    prev
+}
+
+/// Snaps an arbitrary byte offset `byte_pos` to the nearest enclosing extended grapheme cluster start boundary in `text`.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 text string.
+/// - `usize` - Candidate byte offset.
+///
+/// # Returns
+///
+/// - `usize` - Valid extended grapheme cluster boundary `<= text.len()`.
+#[must_use]
+pub fn snap_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
+    let mut clamped: usize = byte_pos.min(text.len());
+    while clamped > 0 && !text.is_char_boundary(clamped) {
+        clamped -= 1;
+    }
+    if clamped == 0 || clamped == text.len() {
+        return clamped;
+    }
+    let line_anchor: usize = text[..clamped]
+        .rfind('\n')
+        .map(|nl_idx: usize| nl_idx + 1)
+        .unwrap_or(0);
+    let mut cursor: usize = line_anchor;
+    while cursor < clamped {
+        let next: usize = next_grapheme_boundary(text, cursor);
+        if next <= cursor {
+            break;
+        }
+        if next > clamped {
+            return cursor;
+        }
+        cursor = next;
+    }
+    cursor
+}
+
+/// Computes deterministic logical advance width for one extended grapheme cluster under `style`.
+///
+/// # Arguments
+///
+/// - `&str` - Extended grapheme cluster slice.
+/// - `TextStyle` - Active typography style.
+///
+/// # Returns
+///
+/// - `f32` - Advance width in logical pixels (`0.0` for invisible zero-width formatters).
+#[must_use]
+pub fn measure_grapheme_advance(cluster: &str, style: TextStyle) -> f32 {
+    if cluster.is_empty() {
+        return 0.0;
+    }
+    if cluster.len() == 1 {
+        let ch: char = cluster.as_bytes()[0] as char;
+        return measure_char_advance(ch, style);
+    }
+    if is_emoji_presentation_cluster(cluster) {
+        return style.get_font_size() * WIDE_EMOJI_ADVANCE_RATIO + style.get_letter_spacing();
+    }
+    for ch in cluster.chars() {
+        if !is_zero_width_or_combining(ch) {
+            return measure_char_advance(ch, style);
+        }
+    }
+    0.0
+}
+
 /// Computes deterministic logical advance width for a character under `style`.
 ///
 /// # Arguments
@@ -76,7 +400,7 @@ pub fn glyph_bitmap_rows(ch: char) -> [u8; BITMAP_GLYPH_HEIGHT] {
 #[must_use]
 pub fn measure_char_advance(ch: char, style: TextStyle) -> f32 {
     let code: u32 = ch as u32;
-    if ZERO_WIDTH_CODEPOINTS.contains(&code) {
+    if is_zero_width_or_combining(ch) {
         return 0.0;
     }
     let is_mono: bool = style.get_family() == FontFamily::Monospace;
@@ -390,6 +714,9 @@ pub fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
         return evaluate_glyph_sdf(&field, key.physical_size_px());
     }
     let code: u32 = key.get_codepoint() as u32;
+    if is_zero_width_or_combining(key.get_codepoint()) {
+        return RasterizedGlyph::new(0, 0, 0, Vec::new());
+    }
     if code > ASCII_LAST_PRINTABLE {
         return rasterize_unicode_deterministic(key);
     }

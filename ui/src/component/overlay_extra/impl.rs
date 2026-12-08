@@ -1364,6 +1364,9 @@ impl EuvPopover {
         };
         let column_sixth_style: Style = style! {
             if init_open { Display::Flex } else { Display::None }
+            FlexDirection::Column
+            Position::Absolute
+            Inset(Some(geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0))
             Padding(Edges::all(SPACE_MD))
             Gap(SPACE_SM)
             Background(card_s.get_bg())
@@ -1372,22 +1375,28 @@ impl EuvPopover {
             Overflow::Hidden
             geometry.get_shadow_md()
             if init_open { PointerEvents::Auto } else { PointerEvents::None }
-            ZIndex(Z_INDEX_FLOATING)
+            StopEventPropagation(true)
+            StopScrollPropagation(true)
+            ZIndex(Z_INDEX_DRAWER - 10)
         };
+        let backdrop: NodeId =
+            mount_floating_portal_backdrop(&mut ctx, open, Z_INDEX_DRAWER - 10, init_open);
         let wrap: NodeId = view! {
             column {
                 style: column_fifth_style
                 { trigger }
-                column {
+                portal {
                     node_ref: card
                     style: column_sixth_style
                     { content }
                 }
+                { backdrop }
             }
         };
+        let vp_sig: Signal<Size> = ctx.get_viewport_size();
+        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let handle: SceneHandle = ctx.get_scene().clone();
         let handle_theme: SceneHandle = handle.clone();
-        let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(init_open));
         let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
         let has_live_theme: bool = active_theme_state().is_some();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -1420,122 +1429,21 @@ impl EuvPopover {
                     (),
                 );
             });
-            Effect::new(move || {
-                let is_open: bool = open.get();
-                let was_open: bool = prev_open.replace(is_open);
-                if is_open == was_open {
-                    return;
-                }
-                if is_open {
-                    handle.with_write(
-                        |tree: &mut SceneTree| {
-                            let was_visible: bool =
-                                tree.get_node(card).is_some_and(|scene_node: &SceneNode| {
-                                    scene_node.style_ref().get_layout().get_display()
-                                        != Display::None
-                                });
-                            let (op, tx, ty, scale_factor): (f32, f32, f32, f32) = if was_visible {
-                                tree.get_node(card)
-                                    .map(|node_entry: &SceneNode| {
-                                        let paint_style: PaintStyle =
-                                            node_entry.style_ref().get_paint();
-                                        let transform_val: Transform2D =
-                                            paint_style.get_transform();
-                                        (
-                                            paint_style.get_opacity(),
-                                            transform_val.get_translate_x(),
-                                            transform_val.get_translate_y(),
-                                            transform_val.get_scale_x(),
-                                        )
-                                    })
-                                    .unwrap_or((0.0, 0.0, -8.0, 0.95))
-                            } else {
-                                (0.0, 0.0, -8.0, 0.95)
-                            };
-                            tree.cancel_subtree_transitions(card);
-                            if let Some(normal_vec) = tree.get_node_mut(card) {
-                                let computed_style: &mut Style = normal_vec.get_mut_style();
-                                computed_style.get_mut_layout().set_display(Display::Flex);
-                                computed_style
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::Auto);
-                            }
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(card, dirty_l | DIRTY_PAINT);
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    card,
-                                    Point::new(tx, ty),
-                                    Point::new(0.0, 0.0),
-                                    op,
-                                    1.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    false,
-                                )
-                                .with_scale(scale_factor, 1.0)
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                        },
-                        (),
-                    );
-                } else {
-                    handle.with_write(
-                        |tree: &mut SceneTree| {
-                            let is_hidden: bool =
-                                tree.get_node(card).is_none_or(|total_len: &SceneNode| {
-                                    total_len.style_ref().get_layout().get_display()
-                                        == Display::None
-                                });
-                            if is_hidden {
-                                if let Some(item_count_primary) = tree.get_node_mut(card) {
-                                    item_count_primary
-                                        .get_mut_style()
-                                        .get_mut_paint()
-                                        .set_pointer_events(PointerEvents::None);
-                                }
-                                return;
-                            }
-                            let (op, tx, ty, dpi_scale): (f32, f32, f32, f32) = tree
-                                .get_node(card)
-                                .map(|scene_node_primary: &SceneNode| {
-                                    let node_paint_style: PaintStyle =
-                                        scene_node_primary.style_ref().get_paint();
-                                    let object_transform: Transform2D =
-                                        node_paint_style.get_transform();
-                                    (
-                                        node_paint_style.get_opacity(),
-                                        object_transform.get_translate_x(),
-                                        object_transform.get_translate_y(),
-                                        object_transform.get_scale_x(),
-                                    )
-                                })
-                                .unwrap_or((1.0, 0.0, 0.0, 1.0));
-                            tree.cancel_subtree_transitions(card);
-                            if let Some(item_count_secondary) = tree.get_node_mut(card) {
-                                item_count_secondary
-                                    .get_mut_style()
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None);
-                                tree.mark_dirty(card, DIRTY_PAINT);
-                            }
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    card,
-                                    Point::new(tx, ty),
-                                    Point::new(0.0, -6.0),
-                                    op,
-                                    0.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    true,
-                                )
-                                .with_scale(dpi_scale, 0.96)
-                                .with_easing(MOTION_EASE_EXIT),
-                            );
-                        },
-                        (),
-                    );
-                }
-            })
+            bind_floating_portal_effect(
+                handle,
+                open,
+                vp_sig,
+                safe_sig,
+                FloatingPortalAnchor {
+                    trigger,
+                    popup: card,
+                    backdrop: Some(backdrop),
+                    match_trigger_width: false,
+                    max_height_cap: 0.0,
+                    extra_dirty: None,
+                },
+                init_open,
+            )
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
@@ -1549,17 +1457,7 @@ impl EuvPopover {
         ctx.on_click(trigger, move |_: &UiEvent| {
             let _: bool = open.set(!open.get_untracked());
         });
-        for key_target in [trigger, card].into_iter() {
-            ctx.on_key(key_target, move |ui_event: &UiEvent| {
-                if matches!(
-                    ui_event.get_kind(),
-                    UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-                ) && open.get_untracked()
-                {
-                    let _: bool = open.set_if_changed(false);
-                }
-            });
-        }
+        attach_floating_portal_close_keys(&mut ctx, open, &[trigger, card]);
         wrap
     }
 }
@@ -2031,6 +1929,9 @@ impl EuvDropdown {
         };
         let column_tertiary_style: Style = style! {
             if init_open { Display::Flex } else { Display::None }
+            FlexDirection::Column
+            Position::Absolute
+            Inset(Some(geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0))
             Width(Length::Percent(100.0))
             Padding(Edges::all(CONTROL_INSET))
             Gap(CONTROL_INSET)
@@ -2040,8 +1941,12 @@ impl EuvDropdown {
             geometry.get_shadow_md()
             Overflow::Hidden
             if init_open { PointerEvents::Auto } else { PointerEvents::None }
-            ZIndex(Z_INDEX_FLOATING)
+            StopEventPropagation(true)
+            StopScrollPropagation(true)
+            ZIndex(Z_INDEX_DRAWER - 10)
         };
+        let backdrop: NodeId =
+            mount_floating_portal_backdrop(&mut ctx, open, Z_INDEX_DRAWER - 10, init_open);
         let wrap: NodeId = view! {
             column {
                 style: column_secondary_style
@@ -2062,28 +1967,36 @@ impl EuvDropdown {
                         painter: paint_chevron
                     }
                 }
-                column {
+                portal {
                     node_ref: menu
                     style: column_tertiary_style
                     role: A11yRole::Menu
                     ..menu_items
                 }
+                { backdrop }
             }
         };
         ctx.on_key(trigger_node, on_escape);
+        ctx.on_key(menu, on_escape);
+        let vp_sig: Signal<Size> = ctx.get_viewport_size();
+        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let handle: SceneHandle = ctx.get_scene().clone();
         let handle_items: SceneHandle = handle.clone();
         let owned_item_nodes: Vec<NodeId> = item_pairs
             .iter()
             .flat_map(|&(row_id, txt_id): &(NodeId, NodeId)| [row_id, txt_id])
             .collect();
-        let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(init_open));
         let prev_item_state: Cell<(Option<usize>, Option<usize>, ThemeKey)> =
             Cell::new((init_sel, None, init_tok.key()));
         let has_live_theme: bool = active_theme_state().is_some();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
                 EuvOverlayStack::bind_signal(open, DROPDOWN_OVERLAY_NAME, Z_INDEX_DRAWER - 10);
+            let _: Effect = Effect::new(move || {
+                if !open.get() {
+                    let _: bool = hovered_idx.set_if_changed(None);
+                }
+            });
             let _: Effect = Effect::new(move || {
                 let sel: Option<usize> = last_selected.get();
                 let hov: Option<usize> = hovered_idx.get();
@@ -2168,126 +2081,21 @@ impl EuvDropdown {
                     (),
                 );
             });
-            Effect::new(move || {
-                let is_open: bool = open.get();
-                let was_open: bool = prev_open.replace(is_open);
-                if is_open == was_open {
-                    return;
-                }
-                if is_open {
-                    handle.with_write(
-                        |tree: &mut SceneTree| {
-                            let was_visible: bool =
-                                tree.get_node(menu).is_some_and(|scene_node: &SceneNode| {
-                                    scene_node.style_ref().get_layout().get_display()
-                                        != Display::None
-                                });
-                            let (op, tx, ty, scale_factor): (f32, f32, f32, f32) = if was_visible {
-                                tree.get_node(menu)
-                                    .map(|scene_node_primary: &SceneNode| {
-                                        let paint_style: PaintStyle =
-                                            scene_node_primary.style_ref().get_paint();
-                                        let transform_val: Transform2D =
-                                            paint_style.get_transform();
-                                        (
-                                            paint_style.get_opacity(),
-                                            transform_val.get_translate_x(),
-                                            transform_val.get_translate_y(),
-                                            transform_val.get_scale_x(),
-                                        )
-                                    })
-                                    .unwrap_or((0.0, 0.0, -8.0, 0.95))
-                            } else {
-                                (0.0, 0.0, -8.0, 0.95)
-                            };
-                            tree.cancel_subtree_transitions(menu);
-                            if let Some(item_count_secondary) = tree.get_node_mut(menu) {
-                                let computed_style: &mut Style =
-                                    item_count_secondary.get_mut_style();
-                                computed_style.get_mut_layout().set_display(Display::Flex);
-                                computed_style
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::Auto);
-                            }
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(menu, dirty_l | DIRTY_PAINT);
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    menu,
-                                    Point::new(tx, ty),
-                                    Point::new(0.0, 0.0),
-                                    op,
-                                    1.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    false,
-                                )
-                                .with_scale(scale_factor, 1.0)
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                        },
-                        (),
-                    );
-                } else {
-                    let _: bool = hovered_idx.set_if_changed(None);
-                    handle.with_write(
-                        |tree: &mut SceneTree| {
-                            let is_hidden: bool = tree.get_node(menu).is_none_or(
-                                |scene_node_secondary: &SceneNode| {
-                                    scene_node_secondary.style_ref().get_layout().get_display()
-                                        == Display::None
-                                },
-                            );
-                            if is_hidden {
-                                if let Some(item_count_next) = tree.get_node_mut(menu) {
-                                    item_count_next
-                                        .get_mut_style()
-                                        .get_mut_paint()
-                                        .set_pointer_events(PointerEvents::None);
-                                }
-                                return;
-                            }
-                            let (op, tx, ty, dpi_scale): (f32, f32, f32, f32) = tree
-                                .get_node(menu)
-                                .map(|scene_node_next: &SceneNode| {
-                                    let node_paint_style: PaintStyle =
-                                        scene_node_next.style_ref().get_paint();
-                                    let object_transform: Transform2D =
-                                        node_paint_style.get_transform();
-                                    (
-                                        node_paint_style.get_opacity(),
-                                        object_transform.get_translate_x(),
-                                        object_transform.get_translate_y(),
-                                        object_transform.get_scale_x(),
-                                    )
-                                })
-                                .unwrap_or((1.0, 0.0, 0.0, 1.0));
-                            tree.cancel_subtree_transitions(menu);
-                            tree.clear_subtree_hover(menu);
-                            if let Some(item_count_alt) = tree.get_node_mut(menu) {
-                                item_count_alt
-                                    .get_mut_style()
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None);
-                                tree.mark_dirty(menu, DIRTY_PAINT);
-                            }
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    menu,
-                                    Point::new(tx, ty),
-                                    Point::new(0.0, -6.0),
-                                    op,
-                                    0.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    true,
-                                )
-                                .with_scale(dpi_scale, 0.96)
-                                .with_easing(MOTION_EASE_EXIT),
-                            );
-                        },
-                        (),
-                    );
-                }
-            })
+            bind_floating_portal_effect(
+                handle,
+                open,
+                vp_sig,
+                safe_sig,
+                FloatingPortalAnchor {
+                    trigger: trigger_node,
+                    popup: menu,
+                    backdrop: Some(backdrop),
+                    match_trigger_width: true,
+                    max_height_cap: FLOATING_PORTAL_MAX_HEIGHT,
+                    extra_dirty: Some(chevron_node),
+                },
+                init_open,
+            )
         });
         let init_trig_hover_bg: Color = theme_palette
             .interaction_colors(InteractionRole::OutlineSurface, false, true, false)

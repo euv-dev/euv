@@ -254,4 +254,14 @@ pub struct GlyphAtlas {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) packed_rgba_cache: CachedPackedRgbaAtlas,
+    /// Contiguous flat arena of multi-codepoint grapheme cluster glyphs `(cluster_text, style_sig, glyph)`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cluster_entries: Vec<(String, u32, RasterizedGlyph)>,
+    /// Fast lookup map indexing `(cluster_hash, style_sig)` to the first matching index in `cluster_entries`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cluster_index: HashMap<(u64, u32), u32>,
 }

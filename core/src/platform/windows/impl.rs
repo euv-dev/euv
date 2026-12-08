@@ -935,7 +935,7 @@ impl PlatformBackend for WindowsPlatform {
         Ok(())
     }
 
-    /// Returns default system theme mode.
+    /// Queries the active Windows light/dark application appearance via the Personalize registry key.
     ///
     /// # Arguments
     ///
@@ -945,7 +945,20 @@ impl PlatformBackend for WindowsPlatform {
     ///
     /// - `ThemeMode` - Active appearance mode.
     fn system_theme(&self) -> ThemeMode {
-        ThemeMode::Light
+        win32_system_theme()
+    }
+
+    /// Returns the atomic disk JSON preference storage handle (`%APPDATA%\euv\prefs.json` or `EUV_PREFS_PATH`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformStorageHandle` - Persistent disk JSON storage handle.
+    fn persistent_storage(&self) -> PlatformStorageHandle {
+        PlatformStorageHandle::disk_json()
     }
 
     /// Queries the active Win32 monitor refresh rate via GDI `GetDeviceCaps`.
@@ -1057,5 +1070,64 @@ impl PlatformBackend for WindowsPlatform {
             .set_logical_height(((safe_ph as f32) / safe_scale).max(1.0));
         rec.get_mut_state().set_physical_width(safe_pw);
         rec.get_mut_state().set_physical_height(safe_ph);
+    }
+}
+
+/// `PlatformStorage` implementation backed by Windows atomic JSON preference storage.
+impl PlatformStorage for WindowsPlatform {
+    /// Reads a key from persistent Windows JSON preference storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Windows platform reference.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Stored value when present.
+    fn storage_get(&self, key: &str) -> Option<String> {
+        self.persistent_storage().get(key)
+    }
+
+    /// Persists a key-value pair into Windows JSON preference storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Windows platform.
+    /// - `&str` - Storage key.
+    /// - `&str` - UTF-8 value.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Persistence status.
+    fn storage_set(&mut self, key: &str, value: &str) -> Result<(), PlatformError> {
+        self.persistent_storage().set(key, value)
+    }
+
+    /// Removes `key` from Windows JSON preference storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Windows platform.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Removal status.
+    fn storage_remove(&mut self, key: &str) -> Result<(), PlatformError> {
+        self.persistent_storage().remove(key)
+    }
+
+    /// Clears all keys from Windows JSON preference storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Windows platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Clear status.
+    fn storage_clear(&mut self) -> Result<(), PlatformError> {
+        self.persistent_storage().clear()
     }
 }

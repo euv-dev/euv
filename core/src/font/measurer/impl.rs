@@ -148,26 +148,50 @@ impl DeterministicTextMeasurer {
             return (width, byte_len);
         }
         let mut char_count: usize = 0;
-        for ch in raw_line.chars() {
-            let code: u32 = ch as u32;
-            let char_width: f32 = if ZERO_WIDTH_CODEPOINTS.contains(&code) {
-                0.0
-            } else if code < 128 {
+        let mut byte_idx: usize = 0;
+        let line_len: usize = raw_line.len();
+        while byte_idx < line_len {
+            let next_idx: usize = next_grapheme_boundary(raw_line, byte_idx);
+            let cluster: &str = &raw_line[byte_idx..next_idx];
+            let cluster_w: f32 = if cluster.len() == 1 {
+                let code: u8 = cluster.as_bytes()[0];
                 Self::ascii_advance(
-                    code as u8,
+                    code,
                     is_mono,
                     font_size,
                     bold_factor,
                     letter_spacing,
                     mono_w,
                 )
-            } else if is_wide_unicode(ch) {
-                Self::wide_advance(ch, font_size, letter_spacing, wide_w)
+            } else if is_emoji_presentation_cluster(cluster) {
+                font_size * WIDE_EMOJI_ADVANCE_RATIO + letter_spacing
             } else {
-                non_ascii_w
+                let mut resolved_w: f32 = 0.0;
+                for ch in cluster.chars() {
+                    if !is_zero_width_or_combining(ch) {
+                        let code: u32 = ch as u32;
+                        resolved_w = if code < 128 {
+                            Self::ascii_advance(
+                                code as u8,
+                                is_mono,
+                                font_size,
+                                bold_factor,
+                                letter_spacing,
+                                mono_w,
+                            )
+                        } else if is_wide_unicode(ch) {
+                            Self::wide_advance(ch, font_size, letter_spacing, wide_w)
+                        } else {
+                            non_ascii_w
+                        };
+                        break;
+                    }
+                }
+                resolved_w
             };
-            width += char_width;
+            width += cluster_w;
             char_count += 1;
+            byte_idx = next_idx;
         }
         (width, char_count)
     }
@@ -196,7 +220,7 @@ impl DeterministicTextMeasurer {
         max_width: Option<f32>,
         metrics: (bool, f32, f32, f32, f32, f32, f32, f32),
     ) -> f32 {
-        let (is_mono, font_size, bold_factor, letter_spacing, mono_w, wide_w, non_ascii_w, _): (
+        let (is_mono, font_size, bold_factor, letter_spacing, mono_w, _, _, _): (
             bool,
             f32,
             f32,
@@ -226,28 +250,29 @@ impl DeterministicTextMeasurer {
             }
             let target_w: f32 = (limit - ellipsis_w).max(0.0);
             let mut acc: f32 = 0.0;
-            for ch in raw_line.chars() {
-                let code: u32 = ch as u32;
-                let char_width: f32 = if ZERO_WIDTH_CODEPOINTS.contains(&code) {
-                    0.0
-                } else if code < 128 {
+            let mut byte_idx: usize = 0;
+            while byte_idx < raw_line.len() {
+                let next_idx: usize = next_grapheme_boundary(raw_line, byte_idx);
+                let cluster: &str = &raw_line[byte_idx..next_idx];
+                let char_width: f32 = if cluster.len() == 1 {
                     Self::ascii_advance(
-                        code as u8,
+                        cluster.as_bytes()[0],
                         is_mono,
                         font_size,
                         bold_factor,
                         letter_spacing,
                         mono_w,
                     )
-                } else if is_wide_unicode(ch) {
-                    Self::wide_advance(ch, font_size, letter_spacing, wide_w)
+                } else if is_emoji_presentation_cluster(cluster) {
+                    font_size * WIDE_EMOJI_ADVANCE_RATIO + letter_spacing
                 } else {
-                    non_ascii_w
+                    measure_grapheme_advance(cluster, style)
                 };
                 if acc + char_width > target_w {
                     break;
                 }
                 acc += char_width;
+                byte_idx = next_idx;
             }
             return acc + ellipsis_w;
         }
@@ -500,28 +525,38 @@ impl DeterministicTextMeasurer {
                 }
             }
         } else {
-            for (byte_idx, ch) in raw_line.char_indices() {
-                let code: u32 = ch as u32;
-                let is_zero_width: bool = ZERO_WIDTH_CODEPOINTS.contains(&code);
-                let wide: bool = !is_zero_width && is_wide_unicode(ch);
-                let char_width: f32 = if is_zero_width {
-                    0.0
-                } else if code < 128 {
-                    Self::ascii_advance(
-                        code as u8,
-                        is_mono,
-                        font_size,
-                        bold_factor,
-                        letter_spacing,
-                        mono_w,
-                    )
-                } else if wide {
-                    Self::wide_advance(ch, font_size, letter_spacing, wide_w)
+            let mut byte_idx: usize = 0;
+            while byte_idx < raw_line.len() {
+                let ch_end: usize = next_grapheme_boundary(raw_line, byte_idx);
+                let cluster: &str = &raw_line[byte_idx..ch_end];
+                let is_space: bool = cluster == " ";
+                let is_emoji_cluster: bool = is_emoji_presentation_cluster(cluster);
+                let base_ch_opt: Option<char> = cluster
+                    .chars()
+                    .find(|ch: &char| !is_zero_width_or_combining(*ch));
+                let wide: bool = is_emoji_cluster || base_ch_opt.is_some_and(is_wide_unicode);
+                let char_width: f32 = if is_emoji_cluster {
+                    font_size * WIDE_EMOJI_ADVANCE_RATIO + letter_spacing
+                } else if let Some(ch) = base_ch_opt {
+                    let code: u32 = ch as u32;
+                    if code < 128 {
+                        Self::ascii_advance(
+                            code as u8,
+                            is_mono,
+                            font_size,
+                            bold_factor,
+                            letter_spacing,
+                            mono_w,
+                        )
+                    } else if wide {
+                        Self::wide_advance(ch, font_size, letter_spacing, wide_w)
+                    } else {
+                        non_ascii_w
+                    }
                 } else {
-                    non_ascii_w
+                    0.0
                 };
-                let ch_end: usize = byte_idx + ch.len_utf8();
-                if ch == ' ' {
+                if is_space {
                     if cur_state.0 && cur_state.4 + word_w > limit {
                         Self::flush_wrapped_line(raw_line, space_w, &mut cur_state, lines, true);
                     }
@@ -598,6 +633,7 @@ impl DeterministicTextMeasurer {
                     word_end = ch_end;
                     word_w += char_width;
                 }
+                byte_idx = ch_end;
             }
         }
         if word_has_chars {
@@ -696,27 +732,38 @@ impl DeterministicTextMeasurer {
                 }
             }
         } else {
-            for ch in raw_line.chars() {
-                let code: u32 = ch as u32;
-                let is_zero_width: bool = ZERO_WIDTH_CODEPOINTS.contains(&code);
-                let wide: bool = !is_zero_width && is_wide_unicode(ch);
-                let char_width: f32 = if is_zero_width {
-                    0.0
-                } else if code < 128 {
-                    Self::ascii_advance(
-                        code as u8,
-                        is_mono,
-                        font_size,
-                        bold_factor,
-                        letter_spacing,
-                        mono_w,
-                    )
-                } else if wide {
-                    Self::wide_advance(ch, font_size, letter_spacing, wide_w)
+            let mut byte_idx: usize = 0;
+            while byte_idx < raw_line.len() {
+                let ch_end: usize = next_grapheme_boundary(raw_line, byte_idx);
+                let cluster: &str = &raw_line[byte_idx..ch_end];
+                let is_space: bool = cluster == " ";
+                let is_emoji_cluster: bool = is_emoji_presentation_cluster(cluster);
+                let base_ch_opt: Option<char> = cluster
+                    .chars()
+                    .find(|ch: &char| !is_zero_width_or_combining(*ch));
+                let wide: bool = is_emoji_cluster || base_ch_opt.is_some_and(is_wide_unicode);
+                let char_width: f32 = if is_emoji_cluster {
+                    font_size * WIDE_EMOJI_ADVANCE_RATIO + letter_spacing
+                } else if let Some(ch) = base_ch_opt {
+                    let code: u32 = ch as u32;
+                    if code < 128 {
+                        Self::ascii_advance(
+                            code as u8,
+                            is_mono,
+                            font_size,
+                            bold_factor,
+                            letter_spacing,
+                            mono_w,
+                        )
+                    } else if wide {
+                        Self::wide_advance(ch, font_size, letter_spacing, wide_w)
+                    } else {
+                        non_ascii_w
+                    }
                 } else {
-                    non_ascii_w
+                    0.0
                 };
-                if ch == ' ' {
+                if is_space {
                     if cur_state.0 && cur_state.1 + word_w > limit {
                         Self::flush_wrapped_size(
                             space_w,
@@ -789,6 +836,7 @@ impl DeterministicTextMeasurer {
                     word_has_chars = true;
                     word_w += char_width;
                 }
+                byte_idx = ch_end;
             }
         }
         if word_has_chars {
@@ -825,7 +873,7 @@ impl DeterministicTextMeasurer {
             && limit > 0.0
             && char_count > 2
         {
-            let (is_mono, font_size, bold_factor, letter_spacing, mono_w, wide_w, non_ascii_w, _): (
+            let (is_mono, font_size, bold_factor, letter_spacing, mono_w, _, _, _): (
                 bool,
                 f32,
                 f32,
@@ -850,29 +898,30 @@ impl DeterministicTextMeasurer {
                 let target_w: f32 = (limit - ellipsis_w).max(0.0);
                 let mut acc: f32 = 0.0;
                 let mut cut_bytes: usize = 0;
-                for (byte_idx, ch) in raw_line.char_indices() {
-                    let code: u32 = ch as u32;
-                    let char_width: f32 = if ZERO_WIDTH_CODEPOINTS.contains(&code) {
-                        0.0
-                    } else if code < 128 {
+                let mut byte_idx: usize = 0;
+                while byte_idx < raw_line.len() {
+                    let next_idx: usize = next_grapheme_boundary(raw_line, byte_idx);
+                    let cluster: &str = &raw_line[byte_idx..next_idx];
+                    let char_width: f32 = if cluster.len() == 1 {
                         Self::ascii_advance(
-                            code as u8,
+                            cluster.as_bytes()[0],
                             is_mono,
                             font_size,
                             bold_factor,
                             letter_spacing,
                             mono_w,
                         )
-                    } else if is_wide_unicode(ch) {
-                        Self::wide_advance(ch, font_size, letter_spacing, wide_w)
+                    } else if is_emoji_presentation_cluster(cluster) {
+                        font_size * WIDE_EMOJI_ADVANCE_RATIO + letter_spacing
                     } else {
-                        non_ascii_w
+                        measure_grapheme_advance(cluster, style)
                     };
                     if acc + char_width > target_w {
                         break;
                     }
                     acc += char_width;
-                    cut_bytes = byte_idx + ch.len_utf8();
+                    cut_bytes = next_idx;
+                    byte_idx = next_idx;
                 }
                 let mut truncated: String = String::with_capacity(cut_bytes + 3);
                 truncated.push_str(&raw_line[..cut_bytes]);

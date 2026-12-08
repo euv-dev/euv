@@ -637,3 +637,140 @@ pub fn ios_direct_gpu_batches_from_frame(batch: &DirectGpuFrameBatch) -> Vec<Gpu
     }
     out
 }
+
+/// Allocates an autoreleased `NSString*` from UTF-8 text on iOS via `stringWithUTF8String:`.
+///
+/// # Arguments
+///
+/// - `&str` - UTF-8 string slice.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Autoreleased `NSString*` pointer, or null on failure.
+pub(crate) fn ios_ns_string(text: &str) -> *mut c_void {
+    let Ok(c_str) = CString::new(text) else {
+        return null_mut();
+    };
+    // SAFETY: Static null-terminated Objective-C class and selector names with valid `CString`.
+    unsafe {
+        let cls: *mut c_void = objc_getClass(UIKIT_CLS_NS_STRING.as_ptr().cast::<c_char>());
+        if cls.is_null() {
+            return null_mut();
+        }
+        let sel: *mut c_void =
+            sel_registerName(UIKIT_SEL_STRING_WITH_UTF8.as_ptr().cast::<c_char>());
+        let func: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void =
+            transmute(objc_msgSend as *const ());
+        func(cls, sel, c_str.as_ptr())
+    }
+}
+
+/// Reads a UTF-8 string preference from `NSUserDefaults.standardUserDefaults`.
+///
+/// # Arguments
+///
+/// - `&str` - Preference key.
+///
+/// # Returns
+///
+/// - `Option<String>` - Stored preference value when present.
+#[must_use]
+pub(crate) fn ios_user_defaults_get(key: &str) -> Option<String> {
+    let key_ns: *mut c_void = ios_ns_string(key);
+    if key_ns.is_null() {
+        return None;
+    }
+    // SAFETY: Invokes `[[NSUserDefaults standardUserDefaults] stringForKey:]` and `UTF8String`.
+    unsafe {
+        let cls: *mut c_void = objc_getClass(UIKIT_CLS_NS_USER_DEFAULTS.as_ptr().cast::<c_char>());
+        let sel_std: *mut c_void =
+            sel_registerName(UIKIT_SEL_STANDARD_USER_DEFAULTS.as_ptr().cast::<c_char>());
+        let defaults: *mut c_void = uikit_send_ptr0(cls, sel_std);
+        if defaults.is_null() {
+            return None;
+        }
+        let sel_get: *mut c_void =
+            sel_registerName(UIKIT_SEL_STRING_FOR_KEY.as_ptr().cast::<c_char>());
+        let get_fn: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void =
+            transmute(objc_msgSend as *const ());
+        let val_ns: *mut c_void = get_fn(defaults, sel_get, key_ns);
+        if val_ns.is_null() {
+            return None;
+        }
+        let sel_utf8: *mut c_void =
+            sel_registerName(UIKIT_SEL_UTF8_STRING.as_ptr().cast::<c_char>());
+        let utf8_ptr: *const c_char = uikit_send_ptr0(val_ns, sel_utf8).cast::<c_char>();
+        if utf8_ptr.is_null() {
+            return None;
+        }
+        CStr::from_ptr(utf8_ptr).to_str().ok().map(str::to_string)
+    }
+}
+
+/// Persists a UTF-8 string preference into `NSUserDefaults.standardUserDefaults`.
+///
+/// # Arguments
+///
+/// - `&str` - Preference key.
+/// - `&str` - Preference value.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `NSUserDefaults` was available and updated.
+#[must_use]
+pub(crate) fn ios_user_defaults_set(key: &str, value: &str) -> bool {
+    let key_ns: *mut c_void = ios_ns_string(key);
+    let val_ns: *mut c_void = ios_ns_string(value);
+    if key_ns.is_null() || val_ns.is_null() {
+        return false;
+    }
+    // SAFETY: Invokes `[[NSUserDefaults standardUserDefaults] setObject:forKey:]`.
+    unsafe {
+        let cls: *mut c_void = objc_getClass(UIKIT_CLS_NS_USER_DEFAULTS.as_ptr().cast::<c_char>());
+        let sel_std: *mut c_void =
+            sel_registerName(UIKIT_SEL_STANDARD_USER_DEFAULTS.as_ptr().cast::<c_char>());
+        let defaults: *mut c_void = uikit_send_ptr0(cls, sel_std);
+        if defaults.is_null() {
+            return false;
+        }
+        let sel_set: *mut c_void =
+            sel_registerName(UIKIT_SEL_SET_OBJECT_FOR_KEY.as_ptr().cast::<c_char>());
+        let set_fn: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, *mut c_void) =
+            transmute(objc_msgSend as *const ());
+        set_fn(defaults, sel_set, val_ns, key_ns);
+        true
+    }
+}
+
+/// Removes a preference key from `NSUserDefaults.standardUserDefaults`.
+///
+/// # Arguments
+///
+/// - `&str` - Preference key.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `NSUserDefaults` was available and updated.
+#[must_use]
+pub(crate) fn ios_user_defaults_remove(key: &str) -> bool {
+    let key_ns: *mut c_void = ios_ns_string(key);
+    if key_ns.is_null() {
+        return false;
+    }
+    // SAFETY: Invokes `[[NSUserDefaults standardUserDefaults] removeObjectForKey:]`.
+    unsafe {
+        let cls: *mut c_void = objc_getClass(UIKIT_CLS_NS_USER_DEFAULTS.as_ptr().cast::<c_char>());
+        let sel_std: *mut c_void =
+            sel_registerName(UIKIT_SEL_STANDARD_USER_DEFAULTS.as_ptr().cast::<c_char>());
+        let defaults: *mut c_void = uikit_send_ptr0(cls, sel_std);
+        if defaults.is_null() {
+            return false;
+        }
+        let sel_rem: *mut c_void =
+            sel_registerName(UIKIT_SEL_REMOVE_OBJECT_FOR_KEY.as_ptr().cast::<c_char>());
+        let rem_fn: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
+            transmute(objc_msgSend as *const ());
+        rem_fn(defaults, sel_rem, key_ns);
+        true
+    }
+}

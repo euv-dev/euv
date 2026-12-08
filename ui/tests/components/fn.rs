@@ -10318,3 +10318,743 @@ fn vscode_explorer_full_palette_manifest_git_status_and_row_interactions() {
     assert_eq!(clicked.borrow().len(), 4);
     let _: Result<(), _> = fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn floating_dropdowns_zero_layout_shift_zero_close_void_and_escape_card_clip() {
+    reset_reactive_runtime();
+    clear_provided_theme();
+    EuvOverlayStack::clear();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(960, 760)
+        .set_render(RenderConfig::software());
+    let mut app: App = App::headless(cfg).expect("headless floating dropdown app");
+    let sel_idx: Signal<usize> = Signal::new(0);
+    let sel_open: Signal<bool> = Signal::new(false);
+    let dd_open: Signal<bool> = Signal::new(false);
+    let pop_open: Signal<bool> = Signal::new(false);
+    let combo_idx: Signal<usize> = Signal::new(0);
+    let combo_open: Signal<bool> = Signal::new(false);
+    let date_day: Signal<u32> = Signal::new(12);
+    let date_open: Signal<bool> = Signal::new(false);
+    let ctx_open: Signal<bool> = Signal::new(false);
+    let hover_open: Signal<bool> = Signal::new(false);
+    let multi_sel: Signal<Vec<usize>> = Signal::new(vec![0]);
+    let multi_open: Signal<bool> = Signal::new(false);
+    let rich_val: Signal<String> = Signal::new("opt_a".to_string());
+    let rich_open: Signal<bool> = Signal::new(false);
+    let casc_path: Signal<Vec<String>> = Signal::new(Vec::new());
+    let casc_open: Signal<bool> = Signal::new(false);
+    type FloatingDropdownCase = (&'static str, Signal<bool>, NodeId, NodeId, bool, bool);
+    type FloatingDropdownCases = Rc<RefCell<Vec<FloatingDropdownCase>>>;
+    let widget_refs: FloatingDropdownCases = Rc::new(RefCell::new(Vec::new()));
+    let refs_mount: FloatingDropdownCases = Rc::clone(&widget_refs);
+    let _: NodeId = app.mount(move || {
+        let mut cards: Vec<NodeId> = Vec::with_capacity(10);
+        let mk_card = move |widget_id: NodeId, marker_label: &str| -> (NodeId, NodeId) {
+            let mut marker_id: NodeId = NodeId::default();
+            let marker_st: Style = style! {
+                Width(Length::Percent(100.0))
+                Height(Length::Px(28.0))
+                AlignItems::Center
+                Padding(Edges::symmetric(0.0, SPACE_SM))
+            };
+            let txt_st: Style = style! {
+                FontSize(12.0)
+                TextColor(tokens.get_palette().get_foreground())
+            };
+            let inner_st: Style = style! {
+                Width(Length::Percent(100.0))
+                Gap(SPACE_XS)
+            };
+            let body: NodeId = view! {
+                column {
+                    style: inner_st
+                    { widget_id }
+                    row {
+                        node_ref: marker_id
+                        style: marker_st
+                        text {
+                            style: txt_st
+                            { marker_label }
+                        }
+                    }
+                }
+            };
+            let card: NodeId = EuvCard::new("Card".to_string(), tokens)
+                .children(vec![body])
+                .mount();
+            (card, marker_id)
+        };
+        let sel_w: NodeId = EuvSelect::new(
+            vec!["Alpha".to_string(), "Beta".to_string(), "Gamma".to_string()],
+            sel_idx,
+            sel_open,
+            tokens,
+        )
+        .mount();
+        let (sel_card, sel_marker): (NodeId, NodeId) = mk_card(sel_w, "below-select");
+        cards.push(sel_card);
+        refs_mount
+            .borrow_mut()
+            .push(("EuvSelect", sel_open, sel_w, sel_marker, true, true));
+        let dd_w: NodeId = EuvDropdown::new(
+            "Actions".to_string(),
+            vec![
+                "Edit".to_string(),
+                "Duplicate".to_string(),
+                "Archive".to_string(),
+            ],
+            tokens,
+        )
+        .open(dd_open)
+        .mount();
+        let (dd_card, dd_marker): (NodeId, NodeId) = mk_card(dd_w, "below-dropdown");
+        cards.push(dd_card);
+        refs_mount
+            .borrow_mut()
+            .push(("EuvDropdown", dd_open, dd_w, dd_marker, true, true));
+        let pop_trig: NodeId = EuvButton::new("Open Popover".to_string(), tokens)
+            .outline()
+            .small()
+            .on_click(move |_: &UiEvent| {
+                let _: bool = pop_open.set(!pop_open.get_untracked());
+            })
+            .mount();
+        let pop_txt_st: Style = style! {
+            FontSize(13.0)
+            TextColor(tokens.get_palette().get_foreground())
+        };
+        let pop_body: NodeId = view! {
+            text {
+                style: pop_txt_st
+                { "Popover floating content" }
+            }
+        };
+        let pop_w: NodeId = EuvPopover::new(pop_open, pop_trig, pop_body, tokens).mount();
+        let (pop_card, pop_marker): (NodeId, NodeId) = mk_card(pop_w, "below-popover");
+        cards.push(pop_card);
+        refs_mount
+            .borrow_mut()
+            .push(("EuvPopover", pop_open, pop_w, pop_marker, false, true));
+        let combo_w: NodeId = EuvCombobox::new(
+            vec!["Rust".to_string(), "Zig".to_string(), "Gleam".to_string()],
+            combo_idx,
+            combo_open,
+            tokens,
+        )
+        .mount();
+        let (combo_card, combo_marker): (NodeId, NodeId) = mk_card(combo_w, "below-combobox");
+        cards.push(combo_card);
+        refs_mount.borrow_mut().push((
+            "EuvCombobox",
+            combo_open,
+            combo_w,
+            combo_marker,
+            true,
+            true,
+        ));
+        let date_w: NodeId =
+            EuvDatePicker::new("Nov 2026".to_string(), date_day, date_open, tokens).mount();
+        let (date_card, date_marker): (NodeId, NodeId) = mk_card(date_w, "below-datepicker");
+        cards.push(date_card);
+        refs_mount
+            .borrow_mut()
+            .push(("EuvDatePicker", date_open, date_w, date_marker, true, true));
+        let ctx_w: NodeId = EuvContextMenu::new(
+            "Surface".to_string(),
+            vec!["Copy".to_string(), "Inspect".to_string()],
+            tokens,
+        )
+        .open(ctx_open)
+        .mount();
+        let (ctx_card, ctx_marker): (NodeId, NodeId) = mk_card(ctx_w, "below-context-menu");
+        cards.push(ctx_card);
+        refs_mount
+            .borrow_mut()
+            .push(("EuvContextMenu", ctx_open, ctx_w, ctx_marker, true, true));
+        let hover_w: NodeId = EuvHoverCard::new("@euv".to_string(), "Euv UI".to_string(), tokens)
+            .description("Native Rust UI")
+            .open(hover_open)
+            .mount();
+        let (hover_card, hover_marker): (NodeId, NodeId) = mk_card(hover_w, "below-hover-card");
+        cards.push(hover_card);
+        refs_mount.borrow_mut().push((
+            "EuvHoverCard",
+            hover_open,
+            hover_w,
+            hover_marker,
+            false,
+            false,
+        ));
+        let multi_w: NodeId = EuvMultiSelect::new(
+            vec![
+                "Web".to_string(),
+                "Desktop".to_string(),
+                "Mobile".to_string(),
+            ],
+            multi_sel,
+            multi_open,
+            tokens,
+        )
+        .mount();
+        let (multi_card, multi_marker): (NodeId, NodeId) = mk_card(multi_w, "below-multi-select");
+        cards.push(multi_card);
+        refs_mount.borrow_mut().push((
+            "EuvMultiSelect",
+            multi_open,
+            multi_w,
+            multi_marker,
+            true,
+            true,
+        ));
+        let rich_w: NodeId = EuvRichSelect::new(
+            vec![
+                EuvRichSelectOption::new("opt_a".to_string(), "Alpha Plan".to_string()),
+                EuvRichSelectOption::new("opt_b".to_string(), "Beta Plan".to_string()),
+            ],
+            rich_val,
+            rich_open,
+            tokens,
+        )
+        .mount();
+        let (rich_card, rich_marker): (NodeId, NodeId) = mk_card(rich_w, "below-rich-select");
+        cards.push(rich_card);
+        refs_mount
+            .borrow_mut()
+            .push(("EuvRichSelect", rich_open, rich_w, rich_marker, true, true));
+        let casc_w: NodeId = EuvCascader::new(
+            vec![
+                EuvCascaderOption::new("us".to_string(), "United States".to_string()).child(
+                    EuvCascaderOption::new("ca".to_string(), "California".to_string()),
+                ),
+            ],
+            casc_path,
+            casc_open,
+            tokens,
+        )
+        .mount();
+        let (casc_card, casc_marker): (NodeId, NodeId) = mk_card(casc_w, "below-cascader");
+        cards.push(casc_card);
+        refs_mount
+            .borrow_mut()
+            .push(("EuvCascader", casc_open, casc_w, casc_marker, true, true));
+        let grid_st: Style = style! {
+            GridColumns(2)
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+        };
+        let host: NodeId = view! {
+            grid {
+                style: grid_st
+            }
+        };
+        current_context().append_many(host, cards.as_slice());
+        host
+    });
+    let _: FrameStats = app.step_frame().expect("initial floating dropdown frame");
+    let cases: Vec<FloatingDropdownCase> = widget_refs.borrow().clone();
+    for (name, open_sig, widget_id, marker_id, match_width, has_backdrop) in cases.into_iter() {
+        let base_marker_y: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.node_screen_bounds(marker_id)
+                    .unwrap_or_default()
+                    .get_y()
+            },
+            0.0,
+        );
+        let _: bool = open_sig.set(true);
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                for _ in 0..5 {
+                    let _: bool = tree.tick_transitions(0.05);
+                }
+            },
+            (),
+        );
+        let _: FrameStats = app.step_frame().expect("open floating dropdown frame");
+        let (open_marker_y, is_portal, disp_open, pe_open, trig_b, pop_b): (
+            f32,
+            bool,
+            Display,
+            PointerEvents,
+            Rect,
+            Rect,
+        ) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let kids: Vec<NodeId> = tree.children_vec(widget_id);
+                let pop_node: &SceneNode = tree.get_node(kids[1]).expect("popup node");
+                (
+                    tree.node_screen_bounds(marker_id)
+                        .unwrap_or_default()
+                        .get_y(),
+                    matches!(pop_node.get_kind(), NodeKind::Portal),
+                    pop_node.style_ref().get_layout().get_display(),
+                    pop_node.style_ref().get_paint().get_pointer_events(),
+                    tree.node_screen_bounds(kids[0]).unwrap_or_default(),
+                    tree.node_screen_bounds(kids[1]).unwrap_or_default(),
+                )
+            },
+            (
+                0.0,
+                false,
+                Display::None,
+                PointerEvents::None,
+                Rect::default(),
+                Rect::default(),
+            ),
+        );
+        assert!(
+            (open_marker_y - base_marker_y).abs() <= 0.01,
+            "{name} shifted sibling below on open: before={base_marker_y} after={open_marker_y}"
+        );
+        assert!(
+            is_portal,
+            "{name} popup must mount as NodeKind::Portal to escape EuvCard Overflow::Hidden"
+        );
+        assert_eq!(disp_open, Display::Flex, "{name} popup must be visible");
+        assert_eq!(
+            pe_open,
+            PointerEvents::Auto,
+            "{name} popup must accept pointer events when open"
+        );
+        assert!(
+            pop_b.get_width() > 40.0 && pop_b.get_height() > 20.0,
+            "{name} popup must have non-zero screen bounds: {pop_b:?}"
+        );
+        assert!(
+            pop_b.get_x() >= 0.0 && pop_b.right() <= 961.0 && pop_b.get_y() >= 0.0,
+            "{name} popup must be clamped within viewport: {pop_b:?}"
+        );
+        if match_width {
+            assert!(
+                (pop_b.get_width() - trig_b.get_width()).abs() <= 1.0,
+                "{name} popup width ({}) must align 1:1 with trigger width ({})",
+                pop_b.get_width(),
+                trig_b.get_width()
+            );
+        }
+        let _: bool = open_sig.set(false);
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let _: bool = tree.tick_transitions(0.04);
+            },
+            (),
+        );
+        let _: FrameStats = app.step_frame().expect("mid-exit floating dropdown frame");
+        let (mid_marker_y, mid_pe): (f32, PointerEvents) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let kids: Vec<NodeId> = tree.children_vec(widget_id);
+                let pop_node: &SceneNode = tree.get_node(kids[1]).expect("popup node");
+                (
+                    tree.node_screen_bounds(marker_id)
+                        .unwrap_or_default()
+                        .get_y(),
+                    pop_node.style_ref().get_paint().get_pointer_events(),
+                )
+            },
+            (0.0, PointerEvents::Auto),
+        );
+        assert!(
+            (mid_marker_y - base_marker_y).abs() <= 0.01,
+            "{name} propped up blank void during close transition: before={base_marker_y} mid={mid_marker_y}"
+        );
+        assert_eq!(
+            mid_pe,
+            PointerEvents::None,
+            "{name} must disable pointer events during close animation"
+        );
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                for _ in 0..6 {
+                    let _: bool = tree.tick_transitions(0.05);
+                }
+            },
+            (),
+        );
+        let _: FrameStats = app.step_frame().expect("settled floating dropdown frame");
+        let (end_marker_y, end_disp): (f32, Display) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let kids: Vec<NodeId> = tree.children_vec(widget_id);
+                let pop_node: &SceneNode = tree.get_node(kids[1]).expect("popup node");
+                (
+                    tree.node_screen_bounds(marker_id)
+                        .unwrap_or_default()
+                        .get_y(),
+                    pop_node.style_ref().get_layout().get_display(),
+                )
+            },
+            (0.0, Display::Flex),
+        );
+        assert!(
+            (end_marker_y - base_marker_y).abs() <= 0.01,
+            "{name} shifted sibling after close settled: before={base_marker_y} end={end_marker_y}"
+        );
+        assert_eq!(
+            end_disp,
+            Display::None,
+            "{name} popup must hide after close transition completes"
+        );
+        if has_backdrop {
+            let _: bool = open_sig.set(true);
+            app.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    for _ in 0..5 {
+                        let _: bool = tree.tick_transitions(0.05);
+                    }
+                },
+                (),
+            );
+            let _: FrameStats = app.step_frame().expect("reopen for backdrop test");
+            click_point_in_ui(&mut app, Point::new(2.0, 2.0));
+            let _: FrameStats = app.step_frame().expect("backdrop dismiss frame");
+            assert!(
+                !open_sig.get_untracked(),
+                "{name} must dismiss when clicking outside on transparent portal backdrop"
+            );
+            app.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    for _ in 0..6 {
+                        let _: bool = tree.tick_transitions(0.05);
+                    }
+                },
+                (),
+            );
+            let _: FrameStats = app.step_frame().expect("backdrop settle frame");
+        }
+    }
+}
+
+#[test]
+fn floating_portal_flip_above_resize_escape_and_form_input_variants_coverage() {
+    reset_reactive_runtime();
+    clear_provided_theme();
+    EuvOverlayStack::clear();
+    let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let tokens: ThemeTokens = theme_state.current_tokens();
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(480, 260)
+        .set_render(RenderConfig::software());
+    let mut app: App = App::headless(cfg).expect("headless flip portal app");
+    let sel_idx: Signal<usize> = Signal::new(0);
+    let sel_open: Signal<bool> = Signal::new(false);
+    let in_sm: Signal<String> = Signal::new("sm".to_string());
+    let in_md: Signal<String> = Signal::new("md".to_string());
+    let in_lg: Signal<String> = Signal::new("lg".to_string());
+    let sel_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sel_mount: Rc<Cell<NodeId>> = Rc::clone(&sel_ref);
+    let theme_mount: UiThemeState = theme_state.clone();
+    let _: NodeId = app.mount(move || {
+        provide_theme(theme_mount);
+        let inp1: NodeId = EuvInput::new(in_sm, "small".to_string(), tokens)
+            .size(EuvInputSize::Sm)
+            .disabled(true)
+            .mount();
+        let inp2: NodeId = EuvInput::new(in_md, "medium".to_string(), tokens)
+            .size(EuvInputSize::Md)
+            .password(true)
+            .mount();
+        let custom_st: Style = style! {
+            Width(Length::Percent(100.0))
+        };
+        let inp3: NodeId = EuvInput::new(in_lg, "large".to_string(), tokens)
+            .size(EuvInputSize::Lg)
+            .style(custom_st)
+            .mount();
+        let spacer_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(110.0))
+        };
+        let sel_w: NodeId = EuvSelect::new(
+            vec![
+                "Opt 1".to_string(),
+                "Opt 2".to_string(),
+                "Opt 3".to_string(),
+                "Opt 4".to_string(),
+            ],
+            sel_idx,
+            sel_open,
+            tokens,
+        )
+        .mount();
+        sel_mount.set(sel_w);
+        let host_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_SM))
+            Gap(SPACE_XS)
+        };
+        view! {
+            column {
+                style: host_st
+                { inp1 }
+                { inp2 }
+                { inp3 }
+                view {
+                    style: spacer_st
+                }
+                { sel_w }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("flip initial frame");
+    let _: bool = sel_open.set(true);
+    let _: FrameStats = app.step_frame().expect("flip open above frame");
+    let (trig_b, pop_b): (Rect, Rect) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let kids: Vec<NodeId> = tree.children_vec(sel_ref.get());
+            (
+                tree.node_screen_bounds(kids[0]).unwrap_or_default(),
+                tree.node_screen_bounds(kids[1]).unwrap_or_default(),
+            )
+        },
+        (Rect::default(), Rect::default()),
+    );
+    assert!(pop_b.get_y() < trig_b.get_y());
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 600, 320, 1.0));
+    let _: FrameStats = app.step_frame().expect("resize while portal open frame");
+    let bd_id: NodeId = app.get_scene().with_read(
+        |tree: &SceneTree| tree.children_vec(sel_ref.get())[2],
+        NodeId::default(),
+    );
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let esc: UiEvent = UiEvent::new(
+                bd_id,
+                UiEventKind::KeyDown(KeyCode::Escape, Modifiers::default()),
+            );
+            if let Some(h) = tree
+                .get_node(bd_id)
+                .and_then(|n: &SceneNode| n.get_handlers().handler_for(esc.get_kind()))
+                && let Ok(mut f) = h.try_borrow_mut()
+            {
+                f(&esc);
+            }
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().expect("escape dismiss backdrop frame");
+    assert!(!sel_open.get_untracked());
+    let _: bool = sel_open.set(true);
+    let _: FrameStats = app.step_frame().expect("reopen for trigger key dismiss");
+    let trig_id: NodeId = app.get_scene().with_read(
+        |tree: &SceneTree| tree.children_vec(sel_ref.get())[0],
+        NodeId::default(),
+    );
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let back: UiEvent = UiEvent::new(
+                trig_id,
+                UiEventKind::KeyDown(KeyCode::Back, Modifiers::default()),
+            );
+            if let Some(h) = tree
+                .get_node(trig_id)
+                .and_then(|n: &SceneNode| n.get_handlers().handler_for(back.get_kind()))
+                && let Ok(mut f) = h.try_borrow_mut()
+            {
+                f(&back);
+            }
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().expect("back key dismiss trigger frame");
+    assert!(!sel_open.get_untracked());
+    let _: bool = theme_state.get_mode().set_if_changed(ThemeMode::Dark);
+    let _: FrameStats = app.step_frame().expect("dark theme input variants frame");
+}
+
+#[test]
+fn theme_mode_preference_persistence_across_restart_and_live_system_color_scheme_sync() {
+    reset_reactive_runtime();
+    clear_provided_theme();
+    for scheme in DesignScheme::all().into_iter() {
+        assert_eq!(DesignScheme::from_str_id(scheme.as_str()), Some(scheme));
+        assert_eq!(
+            DesignScheme::from_str_id(&format!("  {}  ", scheme.as_str().to_uppercase())),
+            Some(scheme)
+        );
+    }
+    assert_eq!(DesignScheme::from_str_id("nonexistent_scheme"), None);
+    let all_prefs: [ThemeModePreference; 3] = ThemeModePreference::all();
+    assert_eq!(
+        all_prefs,
+        [
+            ThemeModePreference::System,
+            ThemeModePreference::Light,
+            ThemeModePreference::Dark,
+        ]
+    );
+    for pref in all_prefs.into_iter() {
+        assert_eq!(ThemeModePreference::from_str_id(pref.as_str()), Some(pref));
+        assert!(!pref.display_label().is_empty());
+    }
+    assert_eq!(ThemeModePreference::from_str_id("unknown"), None);
+    assert_eq!(ThemeModePreference::System.resolve(false), ThemeMode::Light);
+    assert_eq!(ThemeModePreference::System.resolve(true), ThemeMode::Dark);
+    assert_eq!(ThemeModePreference::Light.resolve(true), ThemeMode::Light);
+    assert_eq!(ThemeModePreference::Dark.resolve(false), ThemeMode::Dark);
+    assert_eq!(
+        ThemeModePreference::System.cycle(),
+        ThemeModePreference::Light
+    );
+    assert_eq!(
+        ThemeModePreference::Light.cycle(),
+        ThemeModePreference::Dark
+    );
+    assert_eq!(
+        ThemeModePreference::Dark.cycle(),
+        ThemeModePreference::System
+    );
+    let mut custom_prefs: UiPersistedPrefs = UiPersistedPrefs::default();
+    let _: &mut UiPersistedPrefs = custom_prefs
+        .set_scheme(DesignScheme::Cupertino)
+        .set_mode_preference(ThemeModePreference::Dark)
+        .set_locale("zh-CN\n\r".to_string())
+        .set_sidebar_collapsed(true)
+        .set_compact_density(true);
+    let encoded: String = custom_prefs.encode();
+    let decoded: UiPersistedPrefs =
+        UiPersistedPrefs::decode(&format!("{encoded}\n\nfuture_unknown=abc"))
+            .expect("decode valid prefs with unknown key");
+    assert_eq!(decoded.get_scheme(), DesignScheme::Cupertino);
+    assert_eq!(decoded.get_mode_preference(), ThemeModePreference::Dark);
+    assert_eq!(decoded.get_locale(), "zh-CN");
+    assert!(decoded.get_sidebar_collapsed());
+    assert!(decoded.get_compact_density());
+    assert!(UiPersistedPrefs::decode("").is_none());
+    assert!(UiPersistedPrefs::decode("malformed_no_equals").is_none());
+    assert!(UiPersistedPrefs::decode("v=0\nscheme=shadcn").is_none());
+    assert!(UiPersistedPrefs::decode("scheme=not_a_scheme").is_none());
+    assert!(UiPersistedPrefs::decode("mode=not_a_mode").is_none());
+    assert!(UiPersistedPrefs::decode("unknown_only=1").is_none());
+    let shared_storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
+    let mut cfg1: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg1
+        .get_mut_window()
+        .set_size(640, 480)
+        .set_render(RenderConfig::software());
+    let platform1: HeadlessPlatform = HeadlessPlatform::default()
+        .with_storage(shared_storage.clone())
+        .with_system_dark_mode(false);
+    let mut app1: App = App::with_platform(cfg1, Box::new(platform1)).expect("app1 with storage");
+    let theme1: UiThemeState =
+        UiThemeState::new_with_preference(DesignScheme::Shadcn, ThemeModePreference::System, false);
+    let theme1_mount: UiThemeState = theme1.clone();
+    let _: NodeId = app1.mount(move || {
+        let ctx: Context = current_context();
+        let (loaded, persist_fx): (UiPersistedPrefs, Effect) =
+            theme1_mount.enable_persistence(&ctx, UI_PREFS_DEFAULT_STORAGE_KEY);
+        assert_eq!(loaded.get_scheme(), DesignScheme::Shadcn);
+        assert_eq!(loaded.get_mode_preference(), ThemeModePreference::System);
+        let root_st: Style = style! {
+            Width(Length::Percent(100.0))
+        };
+        let root: NodeId = view! {
+            column {
+                style: root_st
+            }
+        };
+        let (sc, _): (Scope, Effect) = Scope::run(|_: Scope| persist_fx);
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(root, sc);
+            },
+            (),
+        );
+        root
+    });
+    let _: FrameStats = app1.step_frame().expect("app1 initial frame");
+    assert_eq!(theme1.get_mode().get_untracked(), ThemeMode::Light);
+    let wid1: WindowId = app1.get_window_state().get_id();
+    app1.dispatch_window_event(WindowEvent::ThemeChanged(wid1, ThemeMode::Dark));
+    let _: FrameStats = app1.step_frame().expect("app1 os dark switch");
+    assert_eq!(
+        theme1.get_mode().get_untracked(),
+        ThemeMode::Dark,
+        "System preference must follow live OS Dark change"
+    );
+    app1.dispatch_window_event(WindowEvent::ThemeChanged(wid1, ThemeMode::Light));
+    let _: FrameStats = app1.step_frame().expect("app1 os light switch");
+    assert_eq!(
+        theme1.get_mode().get_untracked(),
+        ThemeMode::Light,
+        "System preference must follow live OS Light change"
+    );
+    theme1.cycle_mode_preference(false);
+    assert_eq!(
+        theme1.get_mode_preference().get_untracked(),
+        ThemeModePreference::Light
+    );
+    theme1.toggle_mode();
+    assert_eq!(theme1.get_mode().get_untracked(), ThemeMode::Dark);
+    assert_eq!(
+        theme1.get_mode_preference().get_untracked(),
+        ThemeModePreference::Dark
+    );
+    theme1.select_scheme(DesignScheme::Cupertino);
+    let _: FrameStats = app1
+        .step_frame()
+        .expect("app1 persist explicit dark cupertino");
+    app1.dispatch_window_event(WindowEvent::ThemeChanged(wid1, ThemeMode::Light));
+    let _: FrameStats = app1
+        .step_frame()
+        .expect("app1 os light ignored when locked dark");
+    assert_eq!(
+        theme1.get_mode().get_untracked(),
+        ThemeMode::Dark,
+        "Explicit Dark override must ignore OS Light change"
+    );
+    drop(app1);
+    reset_reactive_runtime();
+    clear_provided_theme();
+    let mut cfg2: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg2
+        .get_mut_window()
+        .set_size(640, 480)
+        .set_render(RenderConfig::software());
+    let platform2: HeadlessPlatform = HeadlessPlatform::default()
+        .with_storage(shared_storage)
+        .with_system_dark_mode(false);
+    let mut app2: App = App::with_platform(cfg2, Box::new(platform2)).expect("app2 restarted");
+    let theme2: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let theme2_mount: UiThemeState = theme2.clone();
+    let _: NodeId = app2.mount(move || {
+        let ctx: Context = current_context();
+        let (loaded, persist_fx): (UiPersistedPrefs, Effect) =
+            theme2_mount.enable_persistence(&ctx, UI_PREFS_DEFAULT_STORAGE_KEY);
+        assert_eq!(loaded.get_scheme(), DesignScheme::Cupertino);
+        assert_eq!(loaded.get_mode_preference(), ThemeModePreference::Dark);
+        let bind_fx: Effect = theme2_mount.bind_system_color_scheme(&ctx);
+        let root_st: Style = style! {
+            Width(Length::Percent(100.0))
+        };
+        let root: NodeId = view! {
+            column {
+                style: root_st
+            }
+        };
+        let (sc, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let _: Effect = bind_fx;
+            persist_fx
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(root, sc);
+            },
+            (),
+        );
+        root
+    });
+    let _: FrameStats = app2.step_frame().expect("app2 restored frame");
+    assert_eq!(theme2.get_scheme().get_untracked(), DesignScheme::Cupertino);
+    assert_eq!(theme2.get_mode().get_untracked(), ThemeMode::Dark);
+    assert_eq!(
+        theme2.get_mode_preference().get_untracked(),
+        ThemeModePreference::Dark
+    );
+}

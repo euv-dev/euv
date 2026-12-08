@@ -7565,3 +7565,291 @@ fn game_engine3d_drivable_mountains_realistic_trees_clouds_and_granite_crags() {
     let hlsl_src: &str = include_str!("../../src/platform/windows/const.rs");
     assert!(hlsl_src.contains("detail_mode > 6.5 && detail_mode < 7.5 && !is_front"));
 }
+
+#[test]
+fn game_engine3d_srgb_to_linear_color_decoding_eliminates_double_gamma() {
+    let black: Vec3 = Vec3::from_color(Color::rgb(0, 0, 0));
+    let white: Vec3 = Vec3::from_color(Color::rgb(255, 255, 255));
+    let mid_gray: Vec3 = Vec3::from_color(Color::rgb(128, 128, 128));
+    let dark_charcoal: Vec3 = Vec3::from_color(Color::hex(0x282A2D));
+    assert!(
+        black.get_x().abs() < 1.0e-6
+            && black.get_y().abs() < 1.0e-6
+            && black.get_z().abs() < 1.0e-6
+    );
+    assert!(
+        (white.get_x() - 1.0).abs() < 1.0e-5
+            && (white.get_y() - 1.0).abs() < 1.0e-5
+            && (white.get_z() - 1.0).abs() < 1.0e-5
+    );
+    assert!(
+        (mid_gray.get_x() - 0.215_86).abs() < 0.01,
+        "sRGB 128 must decode to linear ~0.2159 instead of raw 0.502, got {:.4}",
+        mid_gray.get_x()
+    );
+    assert!(
+        dark_charcoal.get_x() < 0.03
+            && dark_charcoal.get_y() < 0.03
+            && dark_charcoal.get_z() < 0.035,
+        "dark charcoal #282A2D must decode to true dark linear < 0.035, got ({:.4}, {:.4}, {:.4})",
+        dark_charcoal.get_x(),
+        dark_charcoal.get_y(),
+        dark_charcoal.get_z()
+    );
+    let mut prev_lin: f32 = -1.0;
+    for byte_val in 0u8..=255u8 {
+        let lin: f32 = Vec3::from_color(Color::rgb(byte_val, byte_val, byte_val)).get_x();
+        assert!(
+            lin > prev_lin,
+            "sRGB->linear LUT must be strictly monotonic at {byte_val}: {lin} <= {prev_lin}"
+        );
+        prev_lin = lin;
+    }
+}
+
+#[test]
+fn game_engine3d_racing_world_photorealistic_pbr_albedo_and_lighting_calibration() {
+    let luma_of: fn(Vec3) -> f32 =
+        |rgb: Vec3| -> f32 { 0.2126 * rgb.get_x() + 0.7152 * rgb.get_y() + 0.0722 * rgb.get_z() };
+    let chroma_of: fn(Vec3) -> f32 = |rgb: Vec3| -> f32 {
+        let hi: f32 = rgb.get_x().max(rgb.get_y()).max(rgb.get_z());
+        let lo: f32 = rgb.get_x().min(rgb.get_y()).min(rgb.get_z());
+        hi - lo
+    };
+    let mut world: World3D = World3D::create_open_world_city();
+    let sunset_sun: DirectionalLight3D = world.get_sun();
+    let sunset_hor: Vec3 = sunset_sun.get_sky_horizon();
+    assert!(
+        sunset_hor.get_x() > sunset_hor.get_y() && sunset_hor.get_y() > sunset_hor.get_z() * 1.15,
+        "GoldenSunset horizon must be warm amber-gold (R > G > B), got ({:.3}, {:.3}, {:.3})",
+        sunset_hor.get_x(),
+        sunset_hor.get_y(),
+        sunset_hor.get_z()
+    );
+    let _: TimeOfDayPreset3D = world.cycle_time_of_day_preset();
+    let midnight_hor: Vec3 = world.get_sun().get_sky_horizon();
+    assert!(
+        midnight_hor.get_x() < 0.08 && midnight_hor.get_z() < 0.12,
+        "Midnight horizon must be realistic urban night sky rather than neon magenta, got ({:.3}, {:.3}, {:.3})",
+        midnight_hor.get_x(),
+        midnight_hor.get_y(),
+        midnight_hor.get_z()
+    );
+    let _: TimeOfDayPreset3D = world.cycle_time_of_day_preset();
+    let _: TimeOfDayPreset3D = world.cycle_time_of_day_preset();
+    let _: TimeOfDayPreset3D = world.cycle_time_of_day_preset();
+    let mut checked_road: bool = false;
+    let mut checked_traffic: usize = 0;
+    let mut checked_foliage: usize = 0;
+    let mut checked_cherry: usize = 0;
+    let mut checked_buildings: usize = 0;
+    let mut checked_lamps: usize = 0;
+    for obj in world.get_objects().iter() {
+        let name: &str = obj.get_name().as_str();
+        let mat: PbrMaterial = obj.get_material();
+        let rgb: Vec3 = mat.get_base_color();
+        let luma: f32 = luma_of(rgb);
+        if name == "city_ground" {
+            checked_road = true;
+            assert!(
+                (0.010..=0.045).contains(&luma),
+                "asphalt base linear luminance must be dark charcoal [0.010, 0.045], got {luma:.4}"
+            );
+            assert!(
+                chroma_of(rgb) < 0.012,
+                "asphalt must be neutral charcoal without blue tint, got ({:.4}, {:.4}, {:.4})",
+                rgb.get_x(),
+                rgb.get_y(),
+                rgb.get_z()
+            );
+            assert!(
+                mat.get_roughness() >= 0.70,
+                "dry asphalt roughness must be matte >= 0.70, got {:.3}",
+                mat.get_roughness()
+            );
+        } else if name.starts_with("ai_traffic_") {
+            checked_traffic += 1;
+            assert!(
+                mat.get_metallic() <= 0.60,
+                "traffic car {name} must use realistic automotive clearcoat metallic <= 0.60, got {:.3}",
+                mat.get_metallic()
+            );
+            assert!(
+                (0.12..=0.24).contains(&mat.get_roughness()),
+                "traffic car {name} roughness must be glossy automotive clearcoat, got {:.3}",
+                mat.get_roughness()
+            );
+            let is_neon_cyan: bool = rgb.get_z() > 0.45 && rgb.get_y() > 0.35 && rgb.get_x() < 0.12;
+            let is_neon_lime: bool = rgb.get_y() > 0.35 && rgb.get_x() < 0.08 && rgb.get_z() < 0.15;
+            let is_neon_magenta: bool =
+                rgb.get_x() > 0.45 && rgb.get_z() > 0.30 && rgb.get_y() < 0.15;
+            assert!(
+                !is_neon_cyan && !is_neon_lime && !is_neon_magenta,
+                "traffic car {name} has unrealistic neon/cartoon paint ({:.3}, {:.3}, {:.3})",
+                rgb.get_x(),
+                rgb.get_y(),
+                rgb.get_z()
+            );
+        } else if name.starts_with("palm_")
+            || name.starts_with("waterfront_palm_")
+            || name.starts_with("eco_tree_oak_")
+            || name.starts_with("eco_tree_cypress_")
+            || name.starts_with("eco_tree_willow_")
+            || name.starts_with("eco_tree_pine_")
+            || name.starts_with("eco_shrub_")
+            || name.starts_with("eco_boxwood_hedge_")
+            || name.starts_with("eco_grass_clump_")
+        {
+            checked_foliage += 1;
+            assert!(
+                (0.020..=0.220).contains(&luma),
+                "foliage {name} linear luminance must be natural botanical [0.020, 0.220], got {luma:.4}"
+            );
+            assert!(
+                rgb.get_y() <= 0.25 && rgb.get_y() > rgb.get_z() * 1.40,
+                "foliage {name} must be natural muted chlorophyll green (not neon/mint), got ({:.4}, {:.4}, {:.4})",
+                rgb.get_x(),
+                rgb.get_y(),
+                rgb.get_z()
+            );
+            assert!(
+                mat.get_roughness() >= 0.55 && mat.get_metallic() <= 0.08,
+                "foliage {name} must be matte dielectric, got m={:.2} r={:.2}",
+                mat.get_metallic(),
+                mat.get_roughness()
+            );
+        } else if name.starts_with("eco_tree_cherry_") {
+            checked_cherry += 1;
+            assert!(
+                rgb.get_y() > 0.25 && chroma_of(rgb) < 0.35,
+                "cherry blossom {name} must be soft natural sakura blush (not neon pink), got ({:.4}, {:.4}, {:.4})",
+                rgb.get_x(),
+                rgb.get_y(),
+                rgb.get_z()
+            );
+        } else if name.starts_with("tower_")
+            || name.starts_with("landmark_tower_")
+            || name.starts_with("eco_perimeter_bldg_")
+        {
+            checked_buildings += 1;
+            if mat.get_metallic() < 0.55 {
+                assert!(
+                    (0.05..=0.55).contains(&luma),
+                    "masonry/stone building {name} linear luminance must be grounded [0.05, 0.55], got {luma:.4}"
+                );
+            } else {
+                assert!(
+                    luma <= 0.18,
+                    "glass curtain-wall building {name} must have dark realistic diffuse albedo <= 0.18, got {luma:.4}"
+                );
+            }
+        } else if name.starts_with("lamp_head_") || name.starts_with("arch_glow_") {
+            checked_lamps += 1;
+            assert!(
+                rgb.get_x() >= rgb.get_y() * 0.90 && rgb.get_x() >= rgb.get_z() * 1.05,
+                "streetlamp/arch {name} must emit natural warm roadway light (no neon cyan/pink), got ({:.3}, {:.3}, {:.3})",
+                rgb.get_x(),
+                rgb.get_y(),
+                rgb.get_z()
+            );
+        }
+    }
+    assert!(checked_road, "must audit city_ground road material");
+    assert!(checked_traffic >= 8, "must audit all AI traffic vehicles");
+    assert!(
+        checked_foliage >= 20,
+        "must audit city trees, shrubs, and grass"
+    );
+    assert!(checked_cherry >= 1, "must audit cherry blossom trees");
+    assert!(
+        checked_buildings >= 20,
+        "must audit city towers and buildings"
+    );
+    assert!(
+        checked_lamps >= 8,
+        "must audit streetlamps and overhead arches"
+    );
+    for style in [
+        HeroVehicleStyle::AventadorV12,
+        HeroVehicleStyle::ShelbyCobra,
+    ] {
+        let hero_mat: PbrMaterial = World3D::hero_vehicle_material(style);
+        let hero_rgb: Vec3 = hero_mat.get_base_color();
+        let hero_luma: f32 = luma_of(hero_rgb);
+        assert!(
+            (0.02..=0.35).contains(&hero_luma) && hero_rgb.get_x() < 0.85,
+            "hero vehicle {style:?} paint must be photorealistic automotive finish, got ({:.3}, {:.3}, {:.3})",
+            hero_rgb.get_x(),
+            hero_rgb.get_y(),
+            hero_rgb.get_z()
+        );
+        assert!(
+            (0.28..=0.55).contains(&hero_mat.get_metallic())
+                && (0.10..=0.20).contains(&hero_mat.get_roughness()),
+            "hero vehicle {style:?} must have metallic clearcoat PBR parameters, got m={:.2} r={:.2}",
+            hero_mat.get_metallic(),
+            hero_mat.get_roughness()
+        );
+    }
+    let lambo_mesh: Mesh3D = Mesh3D::lamborghini_revuelto(
+        "audit_lambo",
+        World3D::hero_vehicle_material(HeroVehicleStyle::AventadorV12),
+    );
+    let sub_mats: &[PbrMaterial] = lambo_mesh.get_sub_materials().as_slice();
+    let glass_luma: f32 = luma_of(sub_mats[0].get_base_color());
+    let tire_rgb: Vec3 = sub_mats[1].get_base_color();
+    let tire_luma: f32 = luma_of(tire_rgb);
+    let rim_rgb: Vec3 = sub_mats[2].get_base_color();
+    let tail_rgb: Vec3 = sub_mats[4].get_base_color();
+    assert!(
+        glass_luma < 0.05 && sub_mats[0].get_roughness() <= 0.10,
+        "automotive cabin glass must be dark tinted glossy, got luma={glass_luma:.4}"
+    );
+    assert!(
+        (0.015..=0.050).contains(&tire_luma)
+            && chroma_of(tire_rgb) < 0.010
+            && sub_mats[1].get_roughness() >= 0.82,
+        "vulcanized rubber tire must be neutral dark matte charcoal [0.015, 0.050], got luma={tire_luma:.4} rgb=({:.4},{:.4},{:.4})",
+        tire_rgb.get_x(),
+        tire_rgb.get_y(),
+        tire_rgb.get_z()
+    );
+    assert!(
+        sub_mats[2].get_metallic() >= 0.85
+            && (0.16..=0.34).contains(&sub_mats[2].get_roughness())
+            && chroma_of(rim_rgb) < 0.06,
+        "forged alloy rim must be neutral brushed metallic aluminum, got m={:.2} r={:.2} rgb=({:.3},{:.3},{:.3})",
+        sub_mats[2].get_metallic(),
+        sub_mats[2].get_roughness(),
+        rim_rgb.get_x(),
+        rim_rgb.get_y(),
+        rim_rgb.get_z()
+    );
+    assert!(
+        tail_rgb.get_x() > tail_rgb.get_y() * 4.0 && tail_rgb.get_x() > tail_rgb.get_z() * 4.0,
+        "taillight must be deep ruby red rather than hot pink, got ({:.3}, {:.3}, {:.3})",
+        tail_rgb.get_x(),
+        tail_rgb.get_y(),
+        tail_rgb.get_z()
+    );
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let quality: RenderQualityConfig = RenderQualityConfig::default();
+    let frame: ImageBuffer = renderer.render_world(&mut world, 240, 135, &quality);
+    let pixels: &[u8] = frame.get_pixels();
+    let px_count: f64 =
+        ((frame.get_width() as usize) * (frame.get_height() as usize)).max(1) as f64;
+    let mut sum_luma: f64 = 0.0;
+    let mut sum_sq: f64 = 0.0;
+    for chunk in pixels.as_chunks::<4>().0 {
+        let px_luma: f64 =
+            0.2126 * (chunk[0] as f64) + 0.7152 * (chunk[1] as f64) + 0.0722 * (chunk[2] as f64);
+        sum_luma += px_luma;
+        sum_sq += px_luma * px_luma;
+    }
+    let mean_luma: f64 = sum_luma / px_count;
+    let std_luma: f64 = (sum_sq / px_count - mean_luma * mean_luma).max(0.0).sqrt();
+    assert!(
+        (35.0..=195.0).contains(&mean_luma) && std_luma > 14.0,
+        "rendered photorealistic racing frame must have balanced exposure and contrast (mean={mean_luma:.1}, std={std_luma:.1})"
+    );
+}

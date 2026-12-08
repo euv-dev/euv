@@ -69,3 +69,7 @@ pub(crate) const IDLE_SETTLE_SECS: f32 = 0.35;
 
 /// Continuous static duration in milliseconds before firing a one-shot host settle timer to paint `Idle`.
 pub(crate) const IDLE_SETTLE_MS: u64 = 350;
+
+/// Error message emitted when direct GPU presentation reports unpresented and no software fallback framebuffer is ready.
+pub(crate) const ERR_GPU_PRESENT_NO_FRAME: &str =
+    "direct GPU present returned unpresented without software fallback";

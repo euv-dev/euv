@@ -15,20 +15,29 @@ pub const FLUID_MAX_RESOLUTION_SCALE: f32 = 2.0;
 /// Default lossless optical resolution scale multiplier (`1.0x` native 1:1 physical pixels).
 pub const FLUID_DEFAULT_RESOLUTION_SCALE: f32 = 1.0;
 
-/// Pre-baked spherical primary storm-cloud sky LUT width in texels.
-pub(crate) const SKY_LUT_W: usize = 384;
+/// Pre-baked spherical primary storm-cloud sky LUT width in texels (`256x128` fits in L2 cache while analytical sun & coastal horizon remain full-res).
+pub(crate) const SKY_LUT_W: usize = 256;
 
 /// Pre-baked spherical primary storm-cloud sky LUT height in texels.
-pub(crate) const SKY_LUT_H: usize = 192;
+pub(crate) const SKY_LUT_H: usize = 128;
 
 /// Pre-baked hemi-octahedral 360-degree ocean-reflection sky LUT width in texels.
-pub(crate) const REFL_LUT_W: usize = 80;
+pub(crate) const REFL_LUT_W: usize = 64;
 
 /// Pre-baked hemi-octahedral 360-degree ocean-reflection sky LUT height in texels.
-pub(crate) const REFL_LUT_H: usize = 80;
+pub(crate) const REFL_LUT_H: usize = 64;
 
-/// Cloud drift interval in seconds between amortized spherical sky LUT refreshes (`10 Hz`).
-pub(crate) const SKY_LUT_REFRESH_INTERVAL_SECS: f32 = 0.10;
+/// Cloud drift interpolation window in seconds between incrementally baked spherical sky LUT keyframes (`1.20s` keyframes smoothly cross-faded every frame for zero periodic pop and minimal per-frame bake cost).
+pub(crate) const SKY_LUT_REFRESH_INTERVAL_SECS: f32 = 1.20;
+
+/// Number of primary spherical sky LUT rows baked per frame single-threaded into the background staging keyframe (`128 / 2 = 64` frames < `72` frames at 60Hz).
+pub(crate) const SKY_LUT_ROWS_PER_FRAME: usize = 2;
+
+/// Number of hemi-octahedral reflection LUT rows baked per frame single-threaded into the background staging keyframe.
+pub(crate) const REFL_LUT_ROWS_PER_FRAME: usize = 1;
+
+/// Reciprocal of `pi` (`1 / pi`) for branchless range reduction in `fast_cos`.
+pub(crate) const FAST_TRIG_INV_PI: f32 = 1.0 / PI;
 
 /// Number of entries in the L1-resident ACES filmic + sRGB gamma LUT (`0..=1024`).
 pub(crate) const ACES_LUT_SIZE: usize = 1025;
@@ -54,8 +63,8 @@ pub(crate) const FLUID_FIELD_MIN_DIM: usize = 48;
 /// Schlick Fresnel base normal-incidence reflectance for air-water (`((1.333 - 1) / (1.333 + 1))^2 ≈ 0.0204`).
 pub(crate) const WATER_FRESNEL_F0: f32 = 0.0204;
 
-/// Parallel worker band height in output scanlines for native multi-threaded optical shading.
-pub(crate) const FLUID_RENDER_BAND_ROWS: usize = 16;
+/// Parallel worker band height in output scanlines balancing LPT work-stealing with low atomic overhead across heterogeneous near-water and sky rows.
+pub(crate) const FLUID_RENDER_BAND_ROWS: usize = 8;
 
 /// Perspective camera focal length matching a natural ~50mm cinematic ocean lens.
 pub(crate) const OCEAN_CAMERA_FOCAL: f32 = 1.62;
@@ -95,6 +104,42 @@ pub(crate) const OCEAN_WAVE_TAIL_RMS: [f32; 8] = [
 /// Precomputed per-octave Gerstner slope variance terms (`0.10 * (amp * freq)^2`) hoisted out of the hot water pixel loop.
 pub(crate) const OCEAN_WAVE_RMS_SQ: [f32; 8] = [
     0.0018824, 0.0026140, 0.0032443, 0.0035857, 0.0038848, 0.0040756, 0.0045497, 0.0041067,
+];
+
+/// Precomputed per-octave frequency-scaled wave direction vectors `(dir_x * freq, dir_z * freq)` eliminating two multiplications per octave.
+pub(crate) const OCEAN_WAVE_DIR_FREQ: [[f32; 2]; 8] = [
+    [0.2419 * 0.56, 0.9703 * 0.56],
+    [-0.5592 * 0.94, 0.8290 * 0.94],
+    [0.7986 * 1.58, 0.6018 * 1.58],
+    [-0.9455 * 2.63, 0.3256 * 2.63],
+    [0.5299 * 4.38, 0.8480 * 4.38],
+    [-0.7880 * 7.21, -0.6157 * 7.21],
+    [0.7314 * 11.85, -0.6820 * 11.85],
+    [-0.3746 * 19.30, 0.9272 * 19.30],
+];
+
+/// Precomputed per-octave wave slope scale (`amp * freq`) hoisted out of the hot water pixel loop.
+pub(crate) const OCEAN_WAVE_AMP_FREQ: [f32; 8] = [
+    0.245 * 0.56,
+    0.172 * 0.94,
+    0.114 * 1.58,
+    0.072 * 2.63,
+    0.045 * 4.38,
+    0.028 * 7.21,
+    0.018 * 11.85,
+    0.0105 * 19.30,
+];
+
+/// Precomputed per-octave wave curvature scale (`amp * freq * freq`) hoisted out of the hot water pixel loop.
+pub(crate) const OCEAN_WAVE_AMP_FREQ2: [f32; 8] = [
+    0.245 * 0.56 * 0.56,
+    0.172 * 0.94 * 0.94,
+    0.114 * 1.58 * 1.58,
+    0.072 * 2.63 * 2.63,
+    0.045 * 4.38 * 4.38,
+    0.028 * 7.21 * 7.21,
+    0.018 * 11.85 * 11.85,
+    0.0105 * 19.30 * 19.30,
 ];
 
 /// Total number of watertight 3D origami paper boat triangles projected per frame.

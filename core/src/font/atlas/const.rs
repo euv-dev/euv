@@ -48,3 +48,6 @@ pub(crate) const ASCII_DIGIT_ZERO: u8 = b'0';
 
 /// Highest ASCII decimal digit byte (`9`) prewarmed in a single batch when any digit glyph is requested.
 pub(crate) const ASCII_DIGIT_NINE: u8 = b'9';
+
+/// Tag bit distinguishing multi-codepoint grapheme cluster arena slots from single-scalar `entries` slots.
+pub(crate) const CLUSTER_GLYPH_SLOT_BIT: u32 = 0x4000_0000;

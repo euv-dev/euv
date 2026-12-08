@@ -1526,7 +1526,8 @@ fn mount_blender_studio_tab(
         notify_frame_needed();
     };
     let on_cycle_tint = move |_: &UiEvent| {
-        let next_idx: usize = (tint_sig.get_untracked() + 1) % BLENDER_BASE_COLOR_SWATCHES.len();
+        let next_idx: usize =
+            tint_sig.get_untracked().wrapping_add(1) % BLENDER_BASE_COLOR_SWATCHES.len();
         let _: bool = tint_sig.set_if_changed(next_idx);
     };
     let tint_caption = move || -> String {

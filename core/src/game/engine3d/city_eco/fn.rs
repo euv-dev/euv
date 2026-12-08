@@ -883,10 +883,10 @@ fn build_traffic_pole_mesh() -> Mesh3D {
         Vec3::new(3.52, 4.92, 0.21),
         1,
     );
-    let pole_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x334155), 0.34);
+    let pole_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x3A3D42), 0.36);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::metallic(Color::hex(0x1E293B), 0.42),
-        PbrMaterial::dielectric(Color::hex(0x0F172A), 0.46),
+        PbrMaterial::metallic(Color::hex(0x26282C), 0.42),
+        PbrMaterial::dielectric(Color::hex(0x1C1E22), 0.48),
     ];
     finalize_eco_mesh(
         ECO_MESH_TRAFFIC_POLE,
@@ -923,7 +923,7 @@ fn build_traffic_lens_mesh() -> Mesh3D {
         verts,
         tris,
         tri_mats,
-        PbrMaterial::neon(Color::hex(0x10B981), 3.4),
+        PbrMaterial::neon(Color::hex(0x1D9458), 3.4),
         Vec::new(),
         true,
     )
@@ -955,9 +955,9 @@ fn build_gantry_leg_mesh() -> Mesh3D {
         Vec3::new(0.18, 6.65, 0.18),
         0,
     );
-    let steel_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x94A3B8), 0.32);
+    let steel_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x8A8D90), 0.38);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0x64748B), 0.72)
+        PbrMaterial::dielectric(Color::hex(0x7D7B76), 0.78)
             .with_surface_detail(SurfaceDetailMode::StoneCobble),
     ];
     finalize_eco_mesh(
@@ -1047,11 +1047,11 @@ fn build_gantry_sign_mesh() -> Mesh3D {
             2,
         );
     }
-    let steel_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x94A3B8), 0.34);
+    let steel_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x8A8D90), 0.38);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::pbr(Color::hex(0x047857), 0.14, 0.34, 0.28),
-        PbrMaterial::neon(Color::hex(0xF8FAFC), 0.42),
-        PbrMaterial::neon(Color::hex(0xFBBF24), 0.65),
+        PbrMaterial::pbr(Color::hex(0x1C5C3D), 0.08, 0.42, 0.18),
+        PbrMaterial::neon(Color::hex(0xD6D4CE), 0.24),
+        PbrMaterial::neon(Color::hex(0xC48C1E), 0.32),
     ];
     finalize_eco_mesh(
         ECO_MESH_GANTRY_SIGN,
@@ -1087,7 +1087,7 @@ fn build_roadside_sign_mesh(kind: RoadsideSignKind3D) -> Mesh3D {
         6,
         0,
     );
-    let pole_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x94A3B8), 0.32);
+    let pole_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x8A8D90), 0.38);
     match kind {
         RoadsideSignKind3D::StopOctagon => {
             append_eco_z_disc(
@@ -1108,8 +1108,8 @@ fn build_roadside_sign_mesh(kind: RoadsideSignKind3D) -> Mesh3D {
                 2,
             );
             let sub_mats: Vec<PbrMaterial> = vec![
-                PbrMaterial::pbr(Color::hex(0xDC2626), 0.12, 0.34, 0.25),
-                PbrMaterial::neon(Color::hex(0xFFFFFF), 0.36),
+                PbrMaterial::pbr(Color::hex(0xA42424), 0.08, 0.40, 0.18),
+                PbrMaterial::neon(Color::hex(0xD6D4CE), 0.20),
             ];
             finalize_eco_mesh(
                 ECO_MESH_SIGN_STOP,
@@ -1140,8 +1140,8 @@ fn build_roadside_sign_mesh(kind: RoadsideSignKind3D) -> Mesh3D {
                 2,
             );
             let sub_mats: Vec<PbrMaterial> = vec![
-                PbrMaterial::pbr(Color::hex(0xF59E0B), 0.12, 0.32, 0.28),
-                PbrMaterial::dielectric(Color::hex(0x111827), 0.55),
+                PbrMaterial::pbr(Color::hex(0xC88D1C), 0.08, 0.38, 0.20),
+                PbrMaterial::dielectric(Color::hex(0x1D1F22), 0.58),
             ];
             finalize_eco_mesh(
                 ECO_MESH_SIGN_CROSSWALK,
@@ -1171,8 +1171,8 @@ fn build_roadside_sign_mesh(kind: RoadsideSignKind3D) -> Mesh3D {
                 2,
             );
             let sub_mats: Vec<PbrMaterial> = vec![
-                PbrMaterial::pbr(Color::hex(0xF8FAFC), 0.08, 0.30, 0.22),
-                PbrMaterial::dielectric(Color::hex(0x0F172A), 0.50),
+                PbrMaterial::pbr(Color::hex(0xD4D2CC), 0.06, 0.38, 0.16),
+                PbrMaterial::dielectric(Color::hex(0x1E2024), 0.54),
             ];
             finalize_eco_mesh(
                 ECO_MESH_SIGN_SPEED,
@@ -1202,8 +1202,8 @@ fn build_roadside_sign_mesh(kind: RoadsideSignKind3D) -> Mesh3D {
                 2,
             );
             let sub_mats: Vec<PbrMaterial> = vec![
-                PbrMaterial::pbr(Color::hex(0x059669), 0.14, 0.34, 0.24),
-                PbrMaterial::pbr(Color::hex(0x0284C7), 0.14, 0.34, 0.24),
+                PbrMaterial::pbr(Color::hex(0x1F5E3F), 0.08, 0.40, 0.18),
+                PbrMaterial::pbr(Color::hex(0x25537A), 0.08, 0.40, 0.18),
             ];
             finalize_eco_mesh(
                 ECO_MESH_SIGN_WAYFINDING,
@@ -2154,11 +2154,11 @@ fn build_trash_bin_mesh() -> Mesh3D {
         (16, 0, 0.0),
         1,
     );
-    let body_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x64748B), 0.34);
+    let body_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x5A5D61), 0.38);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::metallic(Color::hex(0x1E293B), 0.42),
-        PbrMaterial::pbr(Color::hex(0x0284C7), 0.18, 0.32, 0.28),
-        PbrMaterial::dielectric(Color::hex(0x8A5634), 0.72),
+        PbrMaterial::metallic(Color::hex(0x2D3035), 0.44),
+        PbrMaterial::pbr(Color::hex(0x2A5D84), 0.12, 0.40, 0.20),
+        PbrMaterial::dielectric(Color::hex(0x6D4A30), 0.76),
     ];
     finalize_eco_mesh(
         ECO_MESH_TRASH_BIN,
@@ -2295,10 +2295,10 @@ fn build_park_bench_mesh() -> Mesh3D {
             2,
         );
     }
-    let cedar_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x9A5B32), 0.70);
+    let cedar_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x754D30), 0.74);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::metallic(Color::hex(0x1E293B), 0.38),
-        PbrMaterial::metallic(Color::hex(0xCBD5E1), 0.26),
+        PbrMaterial::metallic(Color::hex(0x292B2E), 0.42),
+        PbrMaterial::metallic(Color::hex(0xA8ACB0), 0.30),
     ];
     finalize_eco_mesh(
         ECO_MESH_PARK_BENCH,
@@ -2356,8 +2356,8 @@ fn build_bollard_mesh() -> Mesh3D {
         (16, 0, 0.0),
         1,
     );
-    let steel_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x64748B), 0.28);
-    let sub_mats: Vec<PbrMaterial> = vec![PbrMaterial::neon(Color::hex(0xFBBF24), 0.85)];
+    let steel_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x6E7175), 0.34);
+    let sub_mats: Vec<PbrMaterial> = vec![PbrMaterial::neon(Color::hex(0xC88F22), 0.45)];
     finalize_eco_mesh(
         ECO_MESH_BOLLARD,
         verts,
@@ -2436,8 +2436,8 @@ fn build_fire_hydrant_mesh() -> Mesh3D {
         12,
         1,
     );
-    let red_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0xDC2626), 0.24, 0.32, 0.34);
-    let sub_mats: Vec<PbrMaterial> = vec![PbrMaterial::metallic(Color::hex(0xCBD5E1), 0.26)];
+    let red_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x9B2522), 0.14, 0.38, 0.24);
+    let sub_mats: Vec<PbrMaterial> = vec![PbrMaterial::metallic(Color::hex(0xB2B5B8), 0.30)];
     finalize_eco_mesh(
         ECO_MESH_FIRE_HYDRANT,
         verts,
@@ -2573,11 +2573,11 @@ fn build_bus_shelter_mesh() -> Mesh3D {
             0,
         );
     }
-    let frame_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x334155), 0.28);
+    let frame_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x34373C), 0.34);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::pbr(Color::hex(0x7DD3FC), 0.76, 0.10, 0.82),
-        PbrMaterial::neon(Color::hex(0xE0F2FE), 0.95),
-        PbrMaterial::dielectric(Color::hex(0x9A5B32), 0.68),
+        PbrMaterial::glass(Color::hex(0x495E6B), 0.08),
+        PbrMaterial::neon(Color::hex(0xE6DEC8), 0.45),
+        PbrMaterial::dielectric(Color::hex(0x754D30), 0.74),
     ];
     finalize_eco_mesh(
         ECO_MESH_BUS_SHELTER,
@@ -2677,8 +2677,8 @@ fn build_promenade_lamp_mesh() -> Mesh3D {
             0,
         );
     }
-    let iron_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x1E293B), 0.34);
-    let sub_mats: Vec<PbrMaterial> = vec![PbrMaterial::neon(Color::hex(0xFDE68A), 2.4)];
+    let iron_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x25272B), 0.38);
+    let sub_mats: Vec<PbrMaterial> = vec![PbrMaterial::neon(Color::hex(0xFFE0A6), 1.8)];
     finalize_eco_mesh(
         ECO_MESH_PROMENADE_LAMP,
         verts,
@@ -2780,12 +2780,12 @@ fn build_bridge_parapet_mesh() -> Mesh3D {
             );
         }
     }
-    let stone_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x94A3B8), 0.74)
+    let stone_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x8C8880), 0.78)
         .with_surface_detail(SurfaceDetailMode::StoneCobble);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0xCBD5E1), 0.58)
+        PbrMaterial::dielectric(Color::hex(0xA6A299), 0.66)
             .with_surface_detail(SurfaceDetailMode::StoneCobble),
-        PbrMaterial::metallic(Color::hex(0x334155), 0.30),
+        PbrMaterial::metallic(Color::hex(0x3D4045), 0.34),
     ];
     finalize_eco_mesh(
         ECO_MESH_BRIDGE_PARAPET,
@@ -2871,9 +2871,9 @@ fn build_footbridge_mesh() -> Mesh3D {
     append_eco_curved_tube(&mut verts, &mut tris, &mut tri_mats, &right_mid_rail, 5, 0);
     append_eco_curved_tube(&mut verts, &mut tris, &mut tri_mats, &left_arch_rib, 8, 0);
     append_eco_curved_tube(&mut verts, &mut tris, &mut tri_mats, &right_arch_rib, 8, 0);
-    let stone_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xA8A29E), 0.72)
+    let stone_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x918B82), 0.76)
         .with_surface_detail(SurfaceDetailMode::StoneCobble);
-    let sub_mats: Vec<PbrMaterial> = vec![PbrMaterial::dielectric(Color::hex(0x92400E), 0.72)];
+    let sub_mats: Vec<PbrMaterial> = vec![PbrMaterial::dielectric(Color::hex(0x6C4428), 0.76)];
     finalize_eco_mesh(
         ECO_MESH_FOOTBRIDGE,
         verts,
@@ -2911,10 +2911,10 @@ fn build_river_embankment_mesh() -> Mesh3D {
         Vec3::new(0.85, 0.86, 4.6),
         1,
     );
-    let stone_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x78716C), 0.78)
+    let stone_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x726E66), 0.80)
         .with_surface_detail(SurfaceDetailMode::StoneCobble);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0x94A3B8), 0.68)
+        PbrMaterial::dielectric(Color::hex(0x8A867E), 0.74)
             .with_surface_detail(SurfaceDetailMode::StoneCobble),
     ];
     finalize_eco_mesh(
@@ -2964,10 +2964,10 @@ fn build_road_bridge_deck_mesh() -> Mesh3D {
             1,
         );
     }
-    let road_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0E131C), 0.08, 0.24, 0.62)
+    let road_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x323437), 0.04, 0.80, 0.14)
         .with_surface_detail(SurfaceDetailMode::RoadSurface);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0x94A3B8), 0.74)
+        PbrMaterial::dielectric(Color::hex(0x8C8880), 0.78)
             .with_surface_detail(SurfaceDetailMode::StoneCobble),
     ];
     finalize_eco_mesh(
@@ -3030,7 +3030,7 @@ fn build_river_water_strip_mesh(name: &str, north_start: f32, north_end: f32) ->
         tri_mats.push(0);
         tri_mats.push(0);
     }
-    let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0E7490), 0.08, 0.08, 0.84)
+    let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x1E5A68), 0.08, 0.08, 0.84)
         .with_surface_detail(SurfaceDetailMode::RiverWater);
     finalize_eco_mesh(name, verts, tris, tri_mats, river_mat, Vec::new(), false)
 }
@@ -3136,7 +3136,7 @@ fn build_river_elbow_water_mesh(
             tri_mats.push(0);
         }
     }
-    let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0E7490), 0.08, 0.08, 0.84)
+    let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x1E5A68), 0.08, 0.08, 0.84)
         .with_surface_detail(SurfaceDetailMode::RiverWater);
     let mesh: Mesh3D = finalize_eco_mesh(name, verts, tris, tri_mats, river_mat, Vec::new(), false);
     (mesh, origin)
@@ -3201,7 +3201,7 @@ fn build_estuary_water_strip_mesh(
         tri_mats.push(0);
         tri_mats.push(0);
     }
-    let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0E7490), 0.08, 0.08, 0.84)
+    let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x1E5A68), 0.08, 0.08, 0.84)
         .with_surface_detail(SurfaceDetailMode::RiverWater);
     finalize_eco_mesh(name, verts, tris, tri_mats, river_mat, Vec::new(), false)
 }
@@ -3297,12 +3297,12 @@ fn build_midrise_brick_mesh() -> Mesh3D {
         Vec3::new(0.41, 0.985, -0.14),
         2,
     );
-    let brick_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x9A4B3A), 0.12, 0.56, 0.22)
+    let brick_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x864838), 0.04, 0.78, 0.12)
         .with_surface_detail(SurfaceDetailMode::MasonryBrick);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0xCBD5E1), 0.62)
+        PbrMaterial::dielectric(Color::hex(0xA6A096), 0.68)
             .with_surface_detail(SurfaceDetailMode::StoneCobble),
-        PbrMaterial::metallic(Color::hex(0x475569), 0.44),
+        PbrMaterial::metallic(Color::hex(0x4A4D50), 0.44),
     ];
     finalize_eco_mesh(
         ECO_MESH_MIDRISE_BRICK,
@@ -3344,12 +3344,12 @@ fn build_midrise_brick_lod1() -> Mesh3D {
         (&r7, 2),
     ];
     Mesh3D::push_stepped_polygon_shell(&mut verts, &mut tris, &mut tri_mats, &shell_rings, (1, 2));
-    let brick_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x9A4B3A), 0.12, 0.56, 0.22)
+    let brick_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x864838), 0.04, 0.78, 0.12)
         .with_surface_detail(SurfaceDetailMode::MasonryBrick);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0xCBD5E1), 0.62)
+        PbrMaterial::dielectric(Color::hex(0xA6A096), 0.68)
             .with_surface_detail(SurfaceDetailMode::StoneCobble),
-        PbrMaterial::metallic(Color::hex(0x475569), 0.44),
+        PbrMaterial::metallic(Color::hex(0x4A4D50), 0.44),
     ];
     finalize_eco_mesh(
         &format!("{ECO_MESH_MIDRISE_BRICK}_{MESH_LOD1_SUFFIX}"),
@@ -3423,12 +3423,12 @@ fn build_terrace_stone_mesh() -> Mesh3D {
         Vec3::new(0.24, 0.222, 0.500),
         2,
     );
-    let facade_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0xB8A68E), 0.26, 0.34, 0.40)
+    let facade_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0xAE9F8A), 0.08, 0.62, 0.18)
         .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0x94A3B8), 0.58)
+        PbrMaterial::dielectric(Color::hex(0x8F8C86), 0.66)
             .with_surface_detail(SurfaceDetailMode::StoneCobble),
-        PbrMaterial::metallic(Color::hex(0x334155), 0.36),
+        PbrMaterial::metallic(Color::hex(0x36383C), 0.38),
     ];
     finalize_eco_mesh(
         ECO_MESH_TERRACE_STONE,
@@ -3468,12 +3468,12 @@ fn build_terrace_stone_lod1() -> Mesh3D {
         (&r6, 2),
     ];
     Mesh3D::push_stepped_polygon_shell(&mut verts, &mut tris, &mut tri_mats, &shell_rings, (1, 2));
-    let facade_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0xB8A68E), 0.26, 0.34, 0.40)
+    let facade_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0xAE9F8A), 0.08, 0.62, 0.18)
         .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0x94A3B8), 0.58)
+        PbrMaterial::dielectric(Color::hex(0x8F8C86), 0.66)
             .with_surface_detail(SurfaceDetailMode::StoneCobble),
-        PbrMaterial::metallic(Color::hex(0x334155), 0.36),
+        PbrMaterial::metallic(Color::hex(0x36383C), 0.38),
     ];
     finalize_eco_mesh(
         &format!("{ECO_MESH_TERRACE_STONE}_{MESH_LOD1_SUFFIX}"),
@@ -3523,10 +3523,10 @@ fn build_coastal_hill_mesh() -> Mesh3D {
         7.1,
         2,
     );
-    let granite_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x6C737B), 0.90);
+    let granite_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x6E6D6A), 0.90);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0x4E555E), 0.92),
-        PbrMaterial::dielectric(Color::hex(0x5A6655), 0.88),
+        PbrMaterial::dielectric(Color::hex(0x4D4E4F), 0.92),
+        PbrMaterial::dielectric(Color::hex(0x4A563C), 0.88),
     ];
     finalize_eco_mesh(
         ECO_MESH_COASTAL_HILL,
@@ -3734,13 +3734,13 @@ fn build_tree_oak_lod() -> MeshLodChain {
             slot,
         );
     }
-    let canopy_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x2F7A3E), 0.78)
+    let canopy_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x485E30), 0.80)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0x5E4330), 0.88),
-        PbrMaterial::dielectric(Color::hex(0x4D9B4C), 0.74)
+        PbrMaterial::dielectric(Color::hex(0x4E4136), 0.90),
+        PbrMaterial::dielectric(Color::hex(0x5A7039), 0.76)
             .with_surface_detail(SurfaceDetailMode::OrganicFoliage),
-        PbrMaterial::dielectric(Color::hex(0x1E572C), 0.82)
+        PbrMaterial::dielectric(Color::hex(0x334522), 0.84)
             .with_surface_detail(SurfaceDetailMode::OrganicFoliage),
     ];
     let lod0: Mesh3D = finalize_eco_mesh(
@@ -3849,11 +3849,11 @@ fn build_tree_cypress_lod() -> MeshLodChain {
         (19.5, 0.26),
         2,
     );
-    let cypress_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x1B5439), 0.78)
+    let cypress_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x2C422B), 0.80)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0x5A4131), 0.88),
-        PbrMaterial::dielectric(Color::hex(0x2A704B), 0.74)
+        PbrMaterial::dielectric(Color::hex(0x4B3E33), 0.90),
+        PbrMaterial::dielectric(Color::hex(0x3A5337), 0.76)
             .with_surface_detail(SurfaceDetailMode::OrganicFoliage),
     ];
     let lod0: Mesh3D = finalize_eco_mesh(
@@ -3998,11 +3998,11 @@ fn build_tree_willow_lod() -> MeshLodChain {
             tri_mats.push(mat_slot);
         }
     }
-    let willow_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x659E54), 0.76)
+    let willow_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x607244), 0.78)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0x5E4939), 0.88),
-        PbrMaterial::dielectric(Color::hex(0x88BC66), 0.72)
+        PbrMaterial::dielectric(Color::hex(0x54473B), 0.90),
+        PbrMaterial::dielectric(Color::hex(0x738450), 0.74)
             .with_surface_detail(SurfaceDetailMode::OrganicFoliage),
     ];
     let lod0: Mesh3D = finalize_eco_mesh(
@@ -4159,13 +4159,13 @@ fn build_tree_cherry_lod() -> MeshLodChain {
             slot,
         );
     }
-    let pink_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xF472B6), 0.72)
+    let pink_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xC999A2), 0.74)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0x4A2E2B), 0.86),
-        PbrMaterial::dielectric(Color::hex(0xFBCFE8), 0.68)
+        PbrMaterial::dielectric(Color::hex(0x463532), 0.88),
+        PbrMaterial::dielectric(Color::hex(0xD9B5BC), 0.72)
             .with_surface_detail(SurfaceDetailMode::OrganicFoliage),
-        PbrMaterial::dielectric(Color::hex(0xFFF1F7), 0.66)
+        PbrMaterial::dielectric(Color::hex(0xE4CFD4), 0.70)
             .with_surface_detail(SurfaceDetailMode::OrganicFoliage),
     ];
     let lod0: Mesh3D = finalize_eco_mesh(
@@ -4284,11 +4284,11 @@ fn build_tree_pine_lod() -> MeshLodChain {
         (23.1, 0.30),
         2,
     );
-    let pine_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x225E41), 0.80)
+    let pine_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x2F472F), 0.82)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0x5C3F2D), 0.88),
-        PbrMaterial::dielectric(Color::hex(0x317D54), 0.75)
+        PbrMaterial::dielectric(Color::hex(0x4E3D31), 0.90),
+        PbrMaterial::dielectric(Color::hex(0x3F5A3C), 0.78)
             .with_surface_detail(SurfaceDetailMode::OrganicFoliage),
     ];
     let lod0: Mesh3D = finalize_eco_mesh(
@@ -4432,12 +4432,12 @@ fn build_shrub_mesh() -> Mesh3D {
             slot,
         );
     }
-    let shrub_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x2D7339), 0.78)
+    let shrub_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x3F572C), 0.80)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0x4A964C), 0.74)
+        PbrMaterial::dielectric(Color::hex(0x506A38), 0.76)
             .with_surface_detail(SurfaceDetailMode::OrganicFoliage),
-        PbrMaterial::dielectric(Color::hex(0x5A402E), 0.88),
+        PbrMaterial::dielectric(Color::hex(0x4D3D31), 0.90),
     ];
     finalize_eco_mesh(
         ECO_MESH_SHRUB,
@@ -4498,12 +4498,12 @@ fn build_boxwood_hedge_mesh() -> Mesh3D {
             slot,
         );
     }
-    let hedge_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x266B37), 0.78)
+    let hedge_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x364F29), 0.80)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0xCBD5E1), 0.66)
+        PbrMaterial::dielectric(Color::hex(0x9E9990), 0.72)
             .with_surface_detail(SurfaceDetailMode::StoneCobble),
-        PbrMaterial::dielectric(Color::hex(0x378346), 0.75)
+        PbrMaterial::dielectric(Color::hex(0x476335), 0.76)
             .with_surface_detail(SurfaceDetailMode::OrganicFoliage),
     ];
     finalize_eco_mesh(
@@ -4623,16 +4623,16 @@ fn build_flowerbed_mesh() -> Mesh3D {
             tri_mats.push(slot);
         }
     }
-    let leaf_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x2F7D3B), 0.76)
+    let leaf_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x3E562C), 0.78)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0x94A3B8), 0.72)
+        PbrMaterial::dielectric(Color::hex(0x8A867E), 0.76)
             .with_surface_detail(SurfaceDetailMode::StoneCobble),
-        PbrMaterial::dielectric(Color::hex(0xE11D48), 0.60),
-        PbrMaterial::dielectric(Color::hex(0xF59E0B), 0.60),
-        PbrMaterial::dielectric(Color::hex(0xA855F7), 0.60),
-        PbrMaterial::dielectric(Color::hex(0xFEF9C3), 0.58),
-        PbrMaterial::dielectric(Color::hex(0x3B2A1E), 0.92),
+        PbrMaterial::dielectric(Color::hex(0x942B30), 0.66),
+        PbrMaterial::dielectric(Color::hex(0xBA832B), 0.66),
+        PbrMaterial::dielectric(Color::hex(0x725F88), 0.66),
+        PbrMaterial::dielectric(Color::hex(0xCFC7B4), 0.64),
+        PbrMaterial::dielectric(Color::hex(0x382B21), 0.92),
     ];
     finalize_eco_mesh(
         ECO_MESH_FLOWERBED,
@@ -4750,9 +4750,9 @@ fn build_river_reeds_mesh() -> Mesh3D {
             0,
         );
     }
-    let reed_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x4D8B48), 0.78)
+    let reed_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x54683B), 0.80)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
-    let sub_mats: Vec<PbrMaterial> = vec![PbrMaterial::dielectric(Color::hex(0x6B3A14), 0.88)];
+    let sub_mats: Vec<PbrMaterial> = vec![PbrMaterial::dielectric(Color::hex(0x5C3B22), 0.90)];
     finalize_eco_mesh(
         ECO_MESH_RIVER_REEDS,
         verts,
@@ -4801,8 +4801,8 @@ fn build_river_boulder_mesh() -> Mesh3D {
         7.9,
         1,
     );
-    let rock_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x64748B), 0.88);
-    let sub_mats: Vec<PbrMaterial> = vec![PbrMaterial::dielectric(Color::hex(0x4E6852), 0.90)];
+    let rock_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x6B6A66), 0.88);
+    let sub_mats: Vec<PbrMaterial> = vec![PbrMaterial::dielectric(Color::hex(0x48543E), 0.90)];
     finalize_eco_mesh(
         ECO_MESH_RIVER_BOULDER,
         verts,
@@ -4839,10 +4839,10 @@ fn build_grass_clump_mesh() -> Mesh3D {
             if idx % 3 == 0 { 1 } else { 0 },
         );
     }
-    let grass_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x469244), 0.78)
+    let grass_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x4B6131), 0.80)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0x63AC53), 0.75)
+        PbrMaterial::dielectric(Color::hex(0x5E743D), 0.78)
             .with_surface_detail(SurfaceDetailMode::OrganicFoliage),
     ];
     finalize_eco_mesh(
@@ -5069,7 +5069,7 @@ fn build_cumulus_cloud_mesh(large_cluster: bool) -> Mesh3D {
             0,
         );
     }
-    let cloud_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xF8FAFC), 0.96)
+    let cloud_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xDDDAD4), 0.96)
         .with_surface_detail(SurfaceDetailMode::VolumetricCloud);
     finalize_eco_mesh(name, verts, tris, tri_mats, cloud_mat, Vec::new(), true)
 }
@@ -5123,10 +5123,10 @@ fn build_bird_body_mesh() -> Mesh3D {
             2,
         );
     }
-    let plumage_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xF8FAFC), 0.58);
+    let plumage_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xD2CEC6), 0.62);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::dielectric(Color::hex(0xF59E0B), 0.44),
-        PbrMaterial::dielectric(Color::hex(0x475569), 0.56),
+        PbrMaterial::dielectric(Color::hex(0xBA852C), 0.48),
+        PbrMaterial::dielectric(Color::hex(0x4A4E54), 0.60),
     ];
     finalize_eco_mesh(
         ECO_MESH_BIRD_BODY,
@@ -5187,8 +5187,8 @@ fn build_bird_wing_mesh(left_wing: bool) -> Mesh3D {
             if feather_idx >= 2 { 1 } else { 0 },
         );
     }
-    let wing_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xE2E8F0), 0.58);
-    let sub_mats: Vec<PbrMaterial> = vec![PbrMaterial::dielectric(Color::hex(0x334155), 0.54)];
+    let wing_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xBFC2C6), 0.62);
+    let sub_mats: Vec<PbrMaterial> = vec![PbrMaterial::dielectric(Color::hex(0x3A3E44), 0.58)];
     let name: &str = if left_wing {
         ECO_MESH_BIRD_WING_LEFT
     } else {
@@ -5509,17 +5509,17 @@ fn spawn_animated_eco_prop(
 #[must_use]
 fn traffic_lens_material(lens_kind: TrafficLightPhase3D, active: bool) -> PbrMaterial {
     match (lens_kind, active) {
-        (TrafficLightPhase3D::Red, true) => PbrMaterial::neon(Color::hex(0xEF4444), 3.6),
-        (TrafficLightPhase3D::Amber, true) => PbrMaterial::neon(Color::hex(0xF59E0B), 3.4),
-        (TrafficLightPhase3D::Green, true) => PbrMaterial::neon(Color::hex(0x10B981), 3.6),
+        (TrafficLightPhase3D::Red, true) => PbrMaterial::neon(Color::hex(0xD62822), 3.4),
+        (TrafficLightPhase3D::Amber, true) => PbrMaterial::neon(Color::hex(0xD98A18), 3.2),
+        (TrafficLightPhase3D::Green, true) => PbrMaterial::neon(Color::hex(0x1D9458), 3.4),
         (TrafficLightPhase3D::Red, false) => {
-            PbrMaterial::pbr(Color::hex(0x450A0A), 0.12, 0.28, 0.25)
+            PbrMaterial::pbr(Color::hex(0x3B1414), 0.10, 0.28, 0.22)
         }
         (TrafficLightPhase3D::Amber, false) => {
-            PbrMaterial::pbr(Color::hex(0x451A03), 0.12, 0.28, 0.25)
+            PbrMaterial::pbr(Color::hex(0x3B260E), 0.10, 0.28, 0.22)
         }
         (TrafficLightPhase3D::Green, false) => {
-            PbrMaterial::pbr(Color::hex(0x064E3B), 0.12, 0.28, 0.25)
+            PbrMaterial::pbr(Color::hex(0x123322), 0.10, 0.28, 0.22)
         }
     }
 }
@@ -5579,21 +5579,21 @@ fn try_place_perimeter_building(
     style: (bool, usize),
 ) {
     let brick_palettes: [PbrMaterial; 3] = [
-        PbrMaterial::pbr(Color::hex(0x9A4B3A), 0.10, 0.56, 0.22)
+        PbrMaterial::pbr(Color::hex(0x864838), 0.04, 0.78, 0.12)
             .with_surface_detail(SurfaceDetailMode::MasonryBrick),
-        PbrMaterial::pbr(Color::hex(0x884232), 0.12, 0.58, 0.20)
+        PbrMaterial::pbr(Color::hex(0x784032), 0.04, 0.80, 0.10)
             .with_surface_detail(SurfaceDetailMode::MasonryBrick),
-        PbrMaterial::pbr(Color::hex(0xA86A4D), 0.12, 0.54, 0.24)
+        PbrMaterial::pbr(Color::hex(0x966248), 0.04, 0.76, 0.14)
             .with_surface_detail(SurfaceDetailMode::MasonryBrick),
     ];
     let facade_palettes: [PbrMaterial; 4] = [
-        PbrMaterial::pbr(Color::hex(0xB5A38C), 0.24, 0.36, 0.38)
+        PbrMaterial::pbr(Color::hex(0xAE9F8A), 0.08, 0.62, 0.18)
             .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-        PbrMaterial::pbr(Color::hex(0x1E4B7A), 0.78, 0.12, 0.76)
+        PbrMaterial::pbr(Color::hex(0x354C60), 0.68, 0.14, 0.76)
             .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-        PbrMaterial::pbr(Color::hex(0x1E293B), 0.84, 0.12, 0.80)
+        PbrMaterial::pbr(Color::hex(0x2D3640), 0.74, 0.12, 0.80)
             .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-        PbrMaterial::pbr(Color::hex(0x145350), 0.72, 0.14, 0.72)
+        PbrMaterial::pbr(Color::hex(0x2B4745), 0.66, 0.15, 0.72)
             .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
     ];
     let (use_brick, pal_idx): (bool, usize) = style;
@@ -5756,7 +5756,7 @@ fn populate_perimeter_skyline_and_hills(
         (-92.0, 408.0, 26.0, 15.0, 20.0),
         (-202.0, 392.0, 24.0, 14.0, 19.0),
     ];
-    let crag_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x6C737B), 0.90);
+    let crag_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x6E6D6A), 0.90);
     let mut hill_count: usize = 0;
     for (idx, &(hx, hz, sx, sy, sz)) in crag_specs.iter().enumerate() {
         let name: String = format!("{ECO_PREFIX_COASTAL_HILL}_{idx}");
@@ -5795,7 +5795,7 @@ fn populate_traffic_signals_and_furniture(
     kit: &CityEcoMeshKit3D,
     eco_state: &mut CityEcosystemState3D,
 ) {
-    let pole_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x334155), 0.34);
+    let pole_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x3A3D42), 0.36);
     let signal_specs: [(f32, f32, f32, f32); 10] = [
         (11.2, -8.0, PI, 0.0),
         (-11.2, 24.0, 0.0, 0.0),
@@ -5886,7 +5886,7 @@ fn populate_traffic_signals_and_furniture(
     eco_state
         .get_mut_summary()
         .set_traffic_light_count(signal_count);
-    let steel_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x94A3B8), 0.32);
+    let steel_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x8A8D90), 0.38);
     let gantry_specs: [(f32, f32); 3] = [(0.0, -54.0), (0.0, 84.0), (128.0, -28.0)];
     let mut gantry_count: usize = 0;
     for (idx, &(gx, gz)) in gantry_specs.iter().enumerate() {
@@ -5997,7 +5997,7 @@ fn populate_traffic_signals_and_furniture(
         .get_mut_summary()
         .set_roadside_sign_count(sign_count);
     let mut furniture_count: usize = 0;
-    let bin_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x475569), 0.38);
+    let bin_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x5A5D61), 0.38);
     let bin_coords: [(f32, f32); 18] = [
         (11.8, -5.0),
         (11.8, -33.2),
@@ -6032,7 +6032,7 @@ fn populate_traffic_signals_and_furniture(
             furniture_count += 1;
         }
     }
-    let bench_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x9A5B32), 0.72);
+    let bench_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x754D30), 0.74);
     let bench_specs: [(f32, f32, f32); 16] = [
         (-12.8, 0.0, FRAC_PI_2),
         (12.8, -2.0, -FRAC_PI_2),
@@ -6065,7 +6065,7 @@ fn populate_traffic_signals_and_furniture(
             furniture_count += 1;
         }
     }
-    let bollard_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x64748B), 0.30);
+    let bollard_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x6E7175), 0.34);
     let bollard_coords: [(f32, f32); 18] = [
         (10.9, -11.0),
         (10.9, -9.5),
@@ -6100,7 +6100,7 @@ fn populate_traffic_signals_and_furniture(
             furniture_count += 1;
         }
     }
-    let hydrant_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0xDC2626), 0.22, 0.34, 0.32);
+    let hydrant_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x9B2522), 0.14, 0.38, 0.24);
     let hydrant_coords: [(f32, f32); 12] = [
         (-11.3, 4.0),
         (11.3, 2.0),
@@ -6129,7 +6129,7 @@ fn populate_traffic_signals_and_furniture(
             furniture_count += 1;
         }
     }
-    let shelter_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x334155), 0.30);
+    let shelter_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x34373C), 0.34);
     let shelter_specs: [(f32, f32, f32); 6] = [
         (13.0, -30.0, -FRAC_PI_2),
         (13.0, -60.0, -FRAC_PI_2),
@@ -6152,7 +6152,7 @@ fn populate_traffic_signals_and_furniture(
             furniture_count += 1;
         }
     }
-    let lamp_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x1E293B), 0.36);
+    let lamp_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x25272B), 0.38);
     let river_lamp_zs: [f32; 10] = [
         -196.0, -148.0, -88.0, -32.0, 22.0, 62.0, 96.0, 148.0, 192.0, 232.0,
     ];
@@ -6191,12 +6191,12 @@ fn populate_river_and_bridges(
     kit: &CityEcoMeshKit3D,
     eco_state: &mut CityEcosystemState3D,
 ) {
-    let bridge_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x94A3B8), 0.72)
+    let bridge_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x8C8880), 0.78)
         .with_surface_detail(SurfaceDetailMode::StoneCobble);
     let mut struct_count: usize = 0;
     for (b_idx, &bz) in RIVER_ROAD_BRIDGE_Z.iter().enumerate() {
         let rcx: f32 = river_center_x(bz);
-        let deck_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0E131C), 0.08, 0.24, 0.62)
+        let deck_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x323437), 0.04, 0.80, 0.14)
             .with_surface_detail(SurfaceDetailMode::RoadSurface);
         let _: usize = world.spawn_object(
             &format!("{ECO_PREFIX_BRIDGE_DECK}_{b_idx}"),
@@ -6238,7 +6238,7 @@ fn populate_river_and_bridges(
     if foot_placed.is_some() {
         struct_count += 1;
     }
-    let emb_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x78716C), 0.78)
+    let emb_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x726E66), 0.80)
         .with_surface_detail(SurfaceDetailMode::StoneCobble);
     let emb_zs: [f32; 16] = [
         -240.0, -222.0, -194.0, -162.0, -140.0, -94.0, -76.0, -34.0, -16.0, 22.0, 52.0, 82.0,
@@ -6272,7 +6272,7 @@ fn populate_river_and_bridges(
     eco_state
         .get_mut_summary()
         .set_river_structure_count(struct_count);
-    let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0E7490), 0.08, 0.08, 0.84)
+    let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x1E5A68), 0.08, 0.08, 0.84)
         .with_surface_detail(SurfaceDetailMode::RiverWater);
     let strip_count: usize = 22;
     let strip_north_min: f32 = -250.0;
@@ -6387,15 +6387,15 @@ fn populate_botanical_ecosystem(
     kit: &CityEcoMeshKit3D,
     eco_state: &mut CityEcosystemState3D,
 ) {
-    let oak_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x2F7A3E), 0.78)
+    let oak_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x485E30), 0.80)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
-    let cypress_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x1B5439), 0.78)
+    let cypress_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x2C422B), 0.80)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
-    let willow_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x659E54), 0.76)
+    let willow_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x607244), 0.78)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
-    let cherry_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xF472B6), 0.72)
+    let cherry_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xC999A2), 0.74)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
-    let pine_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x225E41), 0.80)
+    let pine_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x2F472F), 0.82)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
     let mut tree_count: usize = 0;
     let oak_coords: [(f32, f32, f32); 18] = [
@@ -6588,11 +6588,11 @@ fn populate_botanical_ecosystem(
     eco_state
         .get_mut_summary()
         .set_distinct_tree_species_count(6);
-    let shrub_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x2D7339), 0.78)
+    let shrub_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x3F572C), 0.80)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
-    let hedge_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x266B37), 0.78)
+    let hedge_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x364F29), 0.80)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
-    let flower_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x2F7D3B), 0.76)
+    let flower_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x3E562C), 0.78)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
     let mut shrub_hedge_count: usize = 0;
     let shrub_coords: [(f32, f32); 22] = [
@@ -6703,7 +6703,7 @@ fn populate_botanical_ecosystem(
         .get_mut_summary()
         .set_flowerbed_count(flower_count);
     let mut ground_flora_count: usize = 0;
-    let reed_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x4D8B48), 0.78)
+    let reed_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x54683B), 0.80)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
     let reed_zs: [f32; 14] = [
         -238.0, -206.0, -172.0, -138.0, -96.0, -70.0, -30.0, 26.0, 56.0, 88.0, 148.0, 184.0, 218.0,
@@ -6748,7 +6748,7 @@ fn populate_botanical_ecosystem(
             ));
         ground_flora_count += 1;
     }
-    let boulder_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x64748B), 0.88);
+    let boulder_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x6B6A66), 0.88);
     let boulder_zs: [f32; 12] = [
         -234.0, -188.0, -144.0, -86.0, -40.0, 18.0, 48.0, 78.0, 142.0, 174.0, 208.0, 236.0,
     ];
@@ -6777,7 +6777,7 @@ fn populate_botanical_ecosystem(
             }
         }
     }
-    let grass_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x469244), 0.78)
+    let grass_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x4B6131), 0.80)
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
     let grass_coords: [(f32, f32); 30] = [
         (river_center_x(-154.0) + 14.4, -154.0),
@@ -6846,7 +6846,7 @@ fn populate_sky_clouds_and_birds(
     kit: &CityEcoMeshKit3D,
     eco_state: &mut CityEcosystemState3D,
 ) {
-    let cloud_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xF8FAFC), 0.96)
+    let cloud_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xDDDAD4), 0.96)
         .with_surface_detail(SurfaceDetailMode::VolumetricCloud);
     let cloud_specs: [(f32, f32, f32, f32, bool); 20] = [
         (-280.0, 152.0, -310.0, 3.6, true),
@@ -6916,8 +6916,8 @@ fn populate_sky_clouds_and_birds(
     eco_state
         .get_mut_bird_flock()
         .set_goal(Some(Vec3::new(-18.0, 32.0, -48.0)));
-    let body_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xF8FAFC), 0.60);
-    let wing_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xE2E8F0), 0.58);
+    let body_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xD2CEC6), 0.62);
+    let wing_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xBFC2C6), 0.62);
     let bird_total: usize = 16;
     for idx in 0..bird_total {
         let flock_id: usize = idx / 8;
@@ -7189,8 +7189,8 @@ fn emit_interactive_prop_particles(
             emitter.set_origin(origin.add(Vec3::new(0.0, 0.35, 0.0)));
             emitter.set_base_velocity(impact_dir.scale(3.4).add(Vec3::new(0.0, 3.2, 0.0)));
             emitter.set_velocity_spread(2.4);
-            emitter.set_start_color(Color::rgba(255, 130, 178, 235));
-            emitter.set_end_color(Color::rgba(255, 224, 118, 0));
+            emitter.set_start_color(Color::rgba(202, 152, 162, 225));
+            emitter.set_end_color(Color::rgba(210, 186, 138, 0));
             emitter.set_start_size_m(0.14);
             emitter.set_end_size_m(0.26);
             emitter.set_min_lifetime(0.55);
@@ -7204,8 +7204,8 @@ fn emit_interactive_prop_particles(
             emitter.set_origin(origin.add(Vec3::new(0.0, 0.32, 0.0)));
             emitter.set_base_velocity(impact_dir.scale(3.0).add(Vec3::new(0.0, 2.7, 0.0)));
             emitter.set_velocity_spread(2.1);
-            emitter.set_start_color(Color::rgba(98, 198, 92, 230));
-            emitter.set_end_color(Color::rgba(58, 138, 56, 0));
+            emitter.set_start_color(Color::rgba(86, 112, 56, 225));
+            emitter.set_end_color(Color::rgba(58, 78, 40, 0));
             emitter.set_start_size_m(0.14);
             emitter.set_end_size_m(0.28);
             emitter.set_min_lifetime(0.45);
@@ -8063,11 +8063,11 @@ fn step_interactive_props(
                 ));
                 leaf_cfg.set_velocity_spread(2.4);
                 if is_cherry {
-                    leaf_cfg.set_start_color(Color::rgba(255, 178, 208, 235));
-                    leaf_cfg.set_end_color(Color::rgba(255, 212, 228, 0));
+                    leaf_cfg.set_start_color(Color::rgba(216, 176, 184, 225));
+                    leaf_cfg.set_end_color(Color::rgba(228, 206, 212, 0));
                 } else {
-                    leaf_cfg.set_start_color(Color::rgba(92, 188, 86, 230));
-                    leaf_cfg.set_end_color(Color::rgba(52, 124, 48, 0));
+                    leaf_cfg.set_start_color(Color::rgba(86, 112, 56, 225));
+                    leaf_cfg.set_end_color(Color::rgba(54, 76, 38, 0));
                 }
                 leaf_cfg.set_start_size_m(0.16);
                 leaf_cfg.set_end_size_m(0.24);

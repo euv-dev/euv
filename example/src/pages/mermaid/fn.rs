@@ -55,7 +55,9 @@ fn build_mermaid_family_row(
     let indices: &'static [usize] = mermaid_category_indices(cat_idx);
     let mut row: EuvActionRow = EuvActionRow::default();
     for &idx in indices.iter() {
-        let label: &'static str = MERMAID_FAMILY_LABELS[idx];
+        let Some(&label) = MERMAID_FAMILY_LABELS.get(idx) else {
+            continue;
+        };
         let on_pick = move |_: &UiEvent| {
             let _: bool = family_sig.set_if_changed(idx);
         };
@@ -102,24 +104,34 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let on_prev = move |_: &UiEvent| {
         let cur_cat: usize = cat_sig.get_untracked();
         let list: &'static [usize] = mermaid_category_indices(cur_cat);
+        if list.is_empty() {
+            return;
+        }
         let cur_fam: usize = family_sig.get_untracked();
         let pos: usize = list
             .iter()
             .position(|&item_index: &usize| item_index == cur_fam)
             .unwrap_or(0);
         let prev_pos: usize = if pos == 0 { list.len() - 1 } else { pos - 1 };
-        let _: bool = family_sig.set_if_changed(list[prev_pos]);
+        if let Some(&target_fam) = list.get(prev_pos) {
+            let _: bool = family_sig.set_if_changed(target_fam);
+        }
     };
     let on_next = move |_: &UiEvent| {
         let cur_cat: usize = cat_sig.get_untracked();
         let list: &'static [usize] = mermaid_category_indices(cur_cat);
+        if list.is_empty() {
+            return;
+        }
         let cur_fam: usize = family_sig.get_untracked();
         let pos: usize = list
             .iter()
             .position(|&outer_index: &usize| outer_index == cur_fam)
             .unwrap_or(0);
         let next_pos: usize = (pos + 1) % list.len();
-        let _: bool = family_sig.set_if_changed(list[next_pos]);
+        if let Some(&target_fam) = list.get(next_pos) {
+            let _: bool = family_sig.set_if_changed(target_fam);
+        }
     };
     let active_summary_text = move || -> String {
         let idx: usize = family_sig.get().min(MERMAID_FAMILY_COUNT - 1);
