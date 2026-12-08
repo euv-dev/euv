@@ -130,17 +130,25 @@ All crates share a unified version in root [`Cargo.toml`](./Cargo.toml) (Rust ed
 
 ## Benchmarks
 
-Reproducible release benchmarks run via [`euv-performance`](./performance/README.md) (`./scripts/bench/stress-bench.sh --runs 5 --write-report`), with the canonical verified snapshot at [`performance/BENCHMARK_REPORT.md`](./performance/BENCHMARK_REPORT.md):
+Reproducible `v0.61.0` release benchmarks (`Darwin arm64`, `c46e46fc`) run via [`euv-performance`](./performance/README.md) (`./scripts/bench/stress-bench.sh --runs 5 --write-report` and `cargo run --manifest-path performance/Cargo.toml --release -- --hotspot-stress`), with the full canonical report at [`performance/BENCHMARK_REPORT.md`](./performance/BENCHMARK_REPORT.md):
 
-| Benchmark                                       |       Measured Result       | Notes                                                                     |
-| :---------------------------------------------- | :-------------------------: | :------------------------------------------------------------------------ |
-| Reactive diamond signal propagation             |         **52.9 ns**         | Glitch-free topological push-pull (`18.91M ops/s`)                        |
-| `Selector` O(1) active row switch               |         **26.3 ns**         | Only previous & next keys notified (`38.03M ops/s`)                       |
-| Retained layout clean-subtree cache             |         **5.0 ns**          | Skips unchanged subtrees in O(1) (`198.33M ops/s`)                        |
-| 100,000-row virtualized scroll frame            |  **80.5 us (p99 90.2us)**   | Mounts only visible viewport + overscan (`0` frames > 6.94ms)             |
-| Single-row partial-layout damage (1280×720)     | **158.2 us (-99.2% dirty)** | Interleaved A/B `+49.6%` p50 / `+47.3%` p99, bit-exact RGBA parity        |
-| 3D Cinematic Max RT (`125%`, `FullPathTraced`)  |    **3.93 ms (254 FPS)**    | Split static/dynamic BVH, 16-thread lock-free pool, parallel bloom & TAA  |
-| Terminal TUI 1-cell incremental diff (`120×40`) |  **11.4 us (32 B / diff)**  | O(1) `0.0us` / `0`-byte idle short-circuit verified across 200/200 frames |
+| Benchmark                                       |      Measured Result       | Notes                                                                             |
+| :---------------------------------------------- | :------------------------: | :-------------------------------------------------------------------------------- |
+| Reactive diamond signal propagation             |        **87.4 ns**         | Glitch-free topological push-pull (`11.44M ops/s`, `0.0 allocs/op`)               |
+| `Selector` O(1) active row switch               |        **31.4 ns**         | Only previous & next keys notified (`31.89M ops/s`, `0.0 allocs/op`)              |
+| Retained layout clean-subtree cache             |        **12.2 ns**         | Skips unchanged subtrees in O(1) (`82.19M ops/s`, `0.0 allocs/op`)                |
+| Dirty-subtree relayout (10,000 nodes)           |         **0.6 us**         | Skips `4,999` clean subtrees, computes `2` dirty nodes (`796.0k ops/s`)           |
+| 10,000-row scroll hit-test / 5,000-row hover    |    **0.2 us / 0.1 us**     | Spatial index visits `4` nodes (`5.11M ops/s` / `1.63M ops/s`, `0.0 allocs/op`)   |
+| 10,000-row viewport display-list build          |         **1.4 us**         | Viewport culling emits `49` visible commands (`p99 2.4 us`, `0.0 allocs/op`)      |
+| GPU batching & frustum culling (5,000 cmds)     |        **<0.1 us**         | Culls `4,500` off-screen cmds, uploads `500` in 1 batch (`p99 0.2 us`, `0 alloc`) |
+| 100,000-row virtualized scroll frame            | **51.5 us (p99 59.4 us)**  | Mounts only visible viewport + overscan (`19,162 FPS`, `0.0 allocs/f`)            |
+| Single-row partial-layout damage (`1280×720`)   | **14.5 us (-99.3% dirty)** | Interleaved A/B `+92.1%` p50 / `+84.1%` p99, bit-exact RGBA parity                |
+| Sustained 480Hz scroll stability (`1280×720`)   | **86.5 us (p99 125.2 us)** | Composite-only (`0` layout nodes, `0.00%` miss at 240/360/480Hz, `0.0 allocs/f`)  |
+| 3D Dense City Hi-Z + TSR (`960×540`, 749 objs)  |   **3.09 ms (324 FPS)**    | Hi-Z culling, temporal reprojection, 33 dynamic lights (`0.0 allocs/f`)           |
+| 3D Cinematic Max RT (`125%`, `1200×600`)        |   **4.09 ms (244 FPS)**    | Split static/dynamic BVH, lock-free thread pool, `0.0 allocs/f`                   |
+| 3D Water Horizon Quality & Perf (`960×540`)     |   **6.59 ms (150 FPS)**    | Horizon AA & temporal stability (`gpu_prep 41.3 us`, `0.0 allocs/f`)              |
+| Cold-start TTFF (`1280×720`, 101 nodes)         | **0.88 ms (p95 1.30 ms)**  | Init `0.04ms` · font `0.02ms` · layout `0.01ms` · present `0.79ms`                |
+| Terminal TUI 1-cell incremental diff (`120×40`) | **12.3 us (48 B / diff)**  | O(1) `0.0 us` / `0 B` idle short-circuit verified across `200/200` frames         |
 
 ---
 

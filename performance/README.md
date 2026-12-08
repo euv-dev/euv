@@ -20,7 +20,7 @@
 
 ## Overview
 
-`euv-performance` is the reproducible release benchmarking, allocation profiling, cold-start TTFF, and cross-platform observability harness for [`euv`](../README.md). It validates 240Hz/360Hz/480Hz tail-latency budgets, steady-state zero-allocation invariants, and schema-validated JSON observability reports.
+`euv-performance` is the reproducible release benchmarking, allocation profiling, cold-start TTFF, 5-subsystem hotspot stress, and cross-platform observability harness for [`euv`](../README.md). It validates 240Hz/360Hz/480Hz tail-latency budgets, steady-state zero-allocation invariants, visual HiDPI/3D quality metrics, and schema-validated JSON observability reports.
 
 ## Installation
 
@@ -34,7 +34,8 @@ cargo add euv-performance
 cargo run --manifest-path performance/Cargo.toml --release
 cargo run --manifest-path performance/Cargo.toml --release -- --ttff
 cargo run --manifest-path performance/Cargo.toml --release -- --stress-matrix
-./scripts/bench/stress-bench.sh --runs 3 --write-report
+cargo run --manifest-path performance/Cargo.toml --release -- --hotspot-stress
+./scripts/bench/stress-bench.sh --runs 5 --write-report
 ```
 
 ## Verification
