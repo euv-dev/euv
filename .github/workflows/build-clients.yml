@@ -1,4 +1,4 @@
-name: Build Clients
+name: build clients
 
 on:
   push:
@@ -34,13 +34,13 @@ jobs:
             os: windows-latest
             ext: '.exe'
     steps:
-      - name: Checkout
+      - name: checkout
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
+      - name: install rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build release native showcase and CLI
+      - name: build release native showcase and cli
         shell: bash
         run: |
           set -euo pipefail
@@ -53,7 +53,7 @@ jobs:
             --out-dir "dist/client-${{ matrix.platform }}"
           ls -lh "dist/client-${{ matrix.platform }}"
 
-      - name: Upload ${{ matrix.platform }} client artifact
+      - name: upload ${{ matrix.platform }} client artifact
         uses: actions/upload-artifact@v4
         with:
           name: euv-client-${{ matrix.platform }}
@@ -64,16 +64,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout
+      - name: checkout
         uses: actions/checkout@v4
 
-      - name: Install Rust WebAssembly target
+      - name: install rust webassembly target
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           targets: wasm32-unknown-unknown
 
-      - name: Build release Web WASM module
+      - name: build release web wasm module
         run: |
           set -euo pipefail
           cargo build --profile cli-fast -p euv-cli
@@ -84,7 +84,7 @@ jobs:
             --out-dir dist/web
           ls -lh dist/web
 
-      - name: Upload Web WASM client artifact
+      - name: upload web wasm client artifact
         uses: actions/upload-artifact@v4
         with:
           name: euv-client-web-wasm
@@ -95,16 +95,16 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
-      - name: Checkout
+      - name: checkout
         uses: actions/checkout@v4
 
-      - name: Install Rust iOS Simulator target
+      - name: install rust ios simulator target
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           targets: aarch64-apple-ios-sim
 
-      - name: Build signed Release EuvShowcase.app bundle
+      - name: build signed release euvshowcase.app bundle
         run: |
           set -euo pipefail
           cargo build --profile cli-fast -p euv-cli
@@ -116,7 +116,7 @@ jobs:
             --archive dist/ios/EuvShowcase-ios-sim.tar.gz
           ls -lh dist/ios/EuvShowcase-ios-sim.tar.gz
 
-      - name: Upload iOS Simulator client artifact
+      - name: upload ios simulator client artifact
         uses: actions/upload-artifact@v4
         with:
           name: euv-client-ios-sim

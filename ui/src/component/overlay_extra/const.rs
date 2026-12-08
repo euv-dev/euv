@@ -46,3 +46,21 @@ pub(crate) const WEBVIEW_HTTP_BADGE: &str = "WEB";
 /// Caption rendered inside the `EuvWebViewSheet` embedded surface describing live container isolation.
 pub(crate) const WEBVIEW_CONTAINER_CAPTION: &str =
     "Embedded half-sheet WebView container synchronized with native platform host bridge.";
+
+/// Minimum logical inset kept between floating portal menus and viewport edges.
+pub(crate) const FLOATING_PORTAL_EDGE_MARGIN: f32 = 8.0;
+
+/// Vertical logical gap separating an anchor trigger from its floating portal panel.
+pub(crate) const FLOATING_PORTAL_GAP: f32 = 4.0;
+
+/// Minimum logical height reserved when viewport clamping a floating portal panel.
+pub(crate) const FLOATING_PORTAL_MIN_HEIGHT: f32 = 96.0;
+
+/// Default maximum logical height cap applied to scrollable floating portal menus.
+pub(crate) const FLOATING_PORTAL_MAX_HEIGHT: f32 = 340.0;
+
+/// Minimum logical width hint used when viewport-clamping auto-width floating panels.
+pub(crate) const FLOATING_PORTAL_MIN_AUTO_WIDTH: f32 = 220.0;
+
+/// Maximum logical width cap applied to auto-width floating panels such as popovers and hover cards.
+pub(crate) const FLOATING_PORTAL_MAX_AUTO_WIDTH: f32 = 320.0;

@@ -209,12 +209,48 @@ impl Default for AndroidPlatform {
                 FALLBACK_REFRESH_RATE_HZ,
             ),
             failover: MobileFailoverController::default(),
+            theme: ThemeMode::Light,
+            storage: if resolve_default_prefs_path().is_some() {
+                PlatformStorageHandle::disk_json()
+            } else {
+                PlatformStorageHandle::in_memory()
+            },
         }
     }
 }
 
 /// Android NDK lifecycle binding methods for `AndroidPlatform`.
 impl AndroidPlatform {
+    /// Updates the host-reported Android night mode (`UI_MODE_NIGHT_YES`) and enqueues `ThemeChanged` events when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Android platform.
+    /// - `bool` - `true` when Android `UI_MODE_NIGHT_YES` is active.
+    pub fn set_system_dark_mode(&mut self, is_dark: bool) {
+        let next_mode: ThemeMode = if is_dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        if next_mode == self.get_theme() {
+            return;
+        }
+        self.set_theme(next_mode);
+        let window_ids: Vec<WindowId> = self.get_windows().keys().copied().collect();
+        for wid in &window_ids {
+            if let Some(rec) = self.get_mut_windows().get_mut(wid) {
+                rec.get_mut_state().set_system_theme(next_mode);
+            }
+            self.get_mut_pending_events()
+                .push(WindowEvent::ThemeChanged(*wid, next_mode));
+        }
+        if window_ids.is_empty() {
+            self.get_mut_pending_events()
+                .push(WindowEvent::System(SystemEvent::ThemeChanged(next_mode)));
+        }
+    }
+
     /// Records a real Android Choreographer VSync frame callback timestamp.
     ///
     /// # Arguments
@@ -757,7 +793,20 @@ impl PlatformBackend for AndroidPlatform {
     ///
     /// - `ThemeMode` - Active appearance mode.
     fn system_theme(&self) -> ThemeMode {
-        ThemeMode::Light
+        self.get_theme()
+    }
+
+    /// Returns the persistent Android preference storage handle.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformStorageHandle` - Cloneable Android storage handle.
+    fn persistent_storage(&self) -> PlatformStorageHandle {
+        self.get_storage().clone()
     }
 
     /// Returns the detected Android hardware display refresh rate in Hertz (`90.0`/`120.0`/`144.0`+).
@@ -771,5 +820,64 @@ impl PlatformBackend for AndroidPlatform {
     /// - `f32` - Active refresh rate in Hertz.
     fn display_refresh_rate_hz(&self) -> f32 {
         self.get_refresh_rate_hz()
+    }
+}
+
+/// `PlatformStorage` implementation backed by Android app storage.
+impl PlatformStorage for AndroidPlatform {
+    /// Reads a key from Android preference storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Android platform reference.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Stored value when present.
+    fn storage_get(&self, key: &str) -> Option<String> {
+        self.get_storage().get(key)
+    }
+
+    /// Persists a key-value pair into Android preference storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Android platform.
+    /// - `&str` - Storage key.
+    /// - `&str` - UTF-8 value.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Persistence status.
+    fn storage_set(&mut self, key: &str, value: &str) -> Result<(), PlatformError> {
+        self.get_storage().set(key, value)
+    }
+
+    /// Removes `key` from Android preference storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Android platform.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Removal status.
+    fn storage_remove(&mut self, key: &str) -> Result<(), PlatformError> {
+        self.get_storage().remove(key)
+    }
+
+    /// Clears Android preference storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Android platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Clear status.
+    fn storage_clear(&mut self) -> Result<(), PlatformError> {
+        self.get_storage().clear()
     }
 }

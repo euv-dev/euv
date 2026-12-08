@@ -106,18 +106,35 @@ impl DocsViewerState {
         let _: bool = self.get_theme().get_scheme().set_if_changed(next);
     }
 
-    /// Toggles the active theme between Light and Dark modes.
+    /// Toggles the active theme between explicit Light and Dark modes, updating persisted preference state.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Documentation viewer state reference.
     pub fn toggle_theme_mode(&self) {
-        let cur: ThemeMode = self.get_theme().get_mode().get_untracked();
-        let next: ThemeMode = match cur {
-            ThemeMode::Light => ThemeMode::Dark,
-            ThemeMode::Dark => ThemeMode::Light,
-        };
-        let _: bool = self.get_theme().get_mode().set_if_changed(next);
+        self.get_theme().toggle_mode();
+    }
+
+    /// Sets the documentation viewer appearance preference (`System`, `Light`, or `Dark`) and resolves effective mode immediately.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    /// - `ThemeModePreference` - Desired appearance mode preference.
+    /// - `bool` - Current host OS dark-mode preference flag.
+    pub fn set_theme_mode_preference(&self, pref: ThemeModePreference, system_prefers_dark: bool) {
+        self.get_theme()
+            .set_mode_preference(pref, system_prefers_dark);
+    }
+
+    /// Cycles the documentation viewer appearance preference across `System -> Light -> Dark -> System`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    /// - `bool` - Current host OS dark-mode preference flag.
+    pub fn cycle_theme_mode_preference(&self, system_prefers_dark: bool) {
+        self.get_theme().cycle_mode_preference(system_prefers_dark);
     }
 
     /// Looks up a page by canonical route in O(1) via `route_index`, falling back to normalized lookup on `site`.

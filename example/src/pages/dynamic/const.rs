@@ -174,3 +174,414 @@ pub(crate) const WEB_OTA_SSE_CONNECTED_PREFIX: &str = "Browser SSE connected ->"
 /// Diagnostic prefix when browser `EventSource` fails to initialize.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_OTA_SSE_ERR_PREFIX: &str = "Browser EventSource error:";
+/// Card heading for the AI Dynamic UI Renderer Studio showcase on `/dynamic`.
+pub(crate) const AI_STUDIO_CARD_TITLE: &str = "AI Dynamic UI Renderer Studio (EuvAiDynamicUi)";
+/// Card subtitle for the AI Dynamic UI Renderer Studio showcase.
+pub(crate) const AI_STUDIO_CARD_SUB: &str = "Render LLM-generated JSON specifications natively into 34 euv-ui widgets with sandboxed reactive state, Conditional/Repeat control flow, 16 safe ops, and live partial-JSON streaming.";
+/// Preset selector label for the interactive Todo & Task application.
+pub(crate) const AI_STUDIO_PRESET_TODO_LABEL: &str = "Live Todo App";
+/// Preset selector label for the reactive KPI & Chart dashboard.
+pub(crate) const AI_STUDIO_PRESET_DASHBOARD_LABEL: &str = "KPI Dashboard";
+/// Preset selector label for the Workspace Explorer & Web Preview showcase.
+pub(crate) const AI_STUDIO_PRESET_WORKSPACE_LABEL: &str = "Workspace + Web";
+/// Preset selector label for the progressive Streaming JSON simulator.
+pub(crate) const AI_STUDIO_PRESET_STREAM_LABEL: &str = "Streaming JSON";
+/// Button label starting a progressive partial-JSON stream simulation.
+pub(crate) const AI_STUDIO_BTN_SIMULATE_STREAM: &str = "Simulate AI Stream";
+/// Button label advancing the simulated stream to the next token chunk.
+pub(crate) const AI_STUDIO_BTN_NEXT_CHUNK: &str = "Next Stream Chunk";
+/// Button label completing the active simulated JSON stream immediately.
+pub(crate) const AI_STUDIO_BTN_COMPLETE_STREAM: &str = "Complete Stream";
+/// Editor textarea placeholder for custom `AiDynamicSpec` JSON specs.
+pub(crate) const AI_STUDIO_JSON_PLACEHOLDER: &str =
+    "Paste or edit an AiDynamicSpec JSON payload...";
+/// Validator badge text when the JSON spec parses cleanly with zero errors.
+pub(crate) const AI_STUDIO_STATUS_VALID: &str = "Schema Valid";
+/// Validator badge text while progressive partial JSON is actively streaming.
+pub(crate) const AI_STUDIO_STATUS_STREAMING: &str = "Streaming Partial";
+/// Validator badge text when the JSON spec contains a syntax or budget error.
+pub(crate) const AI_STUDIO_STATUS_ERROR: &str = "Schema Error";
+/// Default host event readout before any dynamic bridge action fires.
+pub(crate) const AI_STUDIO_HOST_IDLE: &str =
+    "Host Bridge: awaiting EmitAction, OpenWebView, or CopyText event.";
+/// Host event readout when `CloseWebView` fires.
+pub(crate) const AI_STUDIO_HOST_CLOSED: &str = "Host Bridge: CloseWebView";
+/// Label caption above the editable streaming JSON specification textarea.
+pub(crate) const AI_STUDIO_EDITOR_LABEL: &str =
+    "Live JSON Spec Editor (auto-closes truncated JSON while streaming)";
+/// Preset 1 JSON specification: interactive Live Todo & Task App.
+pub(crate) const AI_STUDIO_PRESET_TODO_JSON: &str = r#"{
+  "version": 1,
+  "title": "Live Todo & Task Manager",
+  "subtitle": "Two-way Input + AppendItem + Repeat + ToggleItemField + FilterItems + live Progress.",
+  "initial_state": {
+    "draft": "",
+    "priority": "High",
+    "tasks": [
+      { "title": "Ship native AI Dynamic UI engine", "done": true, "priority": "High" },
+      { "title": "Verify 320px-1920px Light/Dark parity", "done": false, "priority": "Medium" },
+      { "title": "Benchmark zero-flicker streaming renderer", "done": false, "priority": "High" }
+    ]
+  },
+  "root": {
+    "type": "column",
+    "gap": 10,
+    "children": [
+      {
+        "type": "progress",
+        "label": "Sprint Completion ({{count_where(tasks, 'done', true)}} / {{len(tasks)}})",
+        "value_expr": "len(tasks) > 0 ? count_where(tasks, 'done', true) / len(tasks) : 0",
+        "show_percent": true
+      },
+      {
+        "type": "row",
+        "gap": 8,
+        "children": [
+          {
+            "type": "input",
+            "state_key": "draft",
+            "placeholder": "Add a new task...",
+            "on_submit": [
+              {
+                "op": "if",
+                "condition_expr": "len(trim(draft)) > 0",
+                "then_ops": [
+                  { "op": "append_item", "key": "tasks", "value_expr": "{ \"title\": trim(draft), \"done\": false, \"priority\": priority }" },
+                  { "op": "set_state", "key": "draft", "value": "" },
+                  { "op": "toast", "message_expr": "Added task ({{len(tasks)}} total)", "tone": "success" }
+                ],
+                "else_ops": [
+                  { "op": "toast", "message_expr": "Enter a task title first.", "tone": "warning" }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "segmented",
+            "state_key": "priority",
+            "options": ["Low", "Medium", "High"]
+          },
+          {
+            "type": "button",
+            "label": "Add Task",
+            "variant": "primary",
+            "on_click": [
+              {
+                "op": "if",
+                "condition_expr": "len(trim(draft)) > 0",
+                "then_ops": [
+                  { "op": "append_item", "key": "tasks", "value_expr": "{ \"title\": trim(draft), \"done\": false, \"priority\": priority }" },
+                  { "op": "set_state", "key": "draft", "value": "" },
+                  { "op": "emit_action", "action": "todo_added", "payload_expr": "{ \"count\": len(tasks) }" },
+                  { "op": "toast", "message_expr": "Task appended ({{len(tasks)}} total)", "tone": "success" }
+                ],
+                "else_ops": [
+                  { "op": "toast", "message_expr": "Enter a task title before adding.", "tone": "warning" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "row",
+        "gap": 8,
+        "children": [
+          {
+            "type": "button",
+            "label": "Clear Completed",
+            "variant": "outline",
+            "on_click": [
+              { "op": "filter_items", "key": "tasks", "predicate_expr": "!item.done" },
+              { "op": "toast", "message_expr": "Cleared completed tasks", "tone": "neutral" }
+            ]
+          },
+          {
+            "type": "button",
+            "label": "Reset Tasks",
+            "variant": "ghost",
+            "on_click": [
+              { "op": "reset_state" },
+              { "op": "toast", "message_expr": "Restored initial sprint backlog", "tone": "primary" }
+            ]
+          }
+        ]
+      },
+      { "type": "divider" },
+      {
+        "type": "conditional",
+        "when_expr": "len(tasks) == 0",
+        "then_nodes": [
+          {
+            "type": "empty",
+            "title": "All Tasks Complete",
+            "description": "Add a new task above or click Reset Tasks to reload the sample backlog."
+          }
+        ],
+        "else_nodes": [
+          {
+            "type": "repeat",
+            "items_key": "tasks",
+            "template": [
+              {
+                "type": "row",
+                "gap": 8,
+                "children": [
+                  {
+                    "type": "checkbox",
+                    "checked_expr": "item.done",
+                    "label": "{{index + 1}}. {{item.title}}",
+                    "on_change": [
+                      { "op": "toggle_item_field", "key": "tasks", "index_expr": "index", "field": "done" }
+                    ]
+                  },
+                  {
+                    "type": "badge",
+                    "label": "{{item.priority}}",
+                    "tone": "primary"
+                  },
+                  {
+                    "type": "button",
+                    "label": "Remove",
+                    "variant": "outline",
+                    "on_click": [
+                      { "op": "remove_item", "key": "tasks", "index_expr": "index" }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}"#;
+/// Preset 2 JSON specification: reactive KPI & Chart Dashboard.
+pub(crate) const AI_STUDIO_PRESET_DASHBOARD_JSON: &str = r#"{
+  "version": 1,
+  "title": "Reactive KPI & Chart Dashboard",
+  "subtitle": "Drag the growth multiplier slider to recalculate KPI tiles, EuvEChart series, and status steps live.",
+  "initial_state": {
+    "growth": 120,
+    "tab_idx": 0,
+    "alert_enabled": true
+  },
+  "root": {
+    "type": "column",
+    "gap": 12,
+    "children": [
+      {
+        "type": "grid",
+        "columns": 3,
+        "gap": 10,
+        "children": [
+          {
+            "type": "stat",
+            "label": "Projected ARR",
+            "value": "${{round(420 * growth / 100)}}k",
+            "delta": "{{growth >= 100 ? '+' : ''}}{{growth - 100}}% vs baseline",
+            "tone": "success"
+          },
+          {
+            "type": "stat",
+            "label": "Render Throughput",
+            "value": "{{round(144 * growth / 100)}} FPS",
+            "delta": "Zero steady-state allocs",
+            "tone": "primary"
+          },
+          {
+            "type": "stat",
+            "label": "Latency Budget",
+            "value": "{{round(1600 / max(growth, 50), 1)}} ms",
+            "delta": "Deterministic frame time",
+            "tone": "neutral"
+          }
+        ]
+      },
+      {
+        "type": "slider",
+        "state_key": "growth",
+        "label": "Scale Factor (%)",
+        "min": 50,
+        "max": 200,
+        "step": 5
+      },
+      {
+        "type": "steps",
+        "labels": ["Baseline", "Growth", "Hyper-Scale"],
+        "active_expr": "growth >= 150 ? 2 : (growth >= 100 ? 1 : 0)"
+      },
+      {
+        "type": "tabs",
+        "state_key": "tab_idx",
+        "tabs": [
+          {
+            "label": "Revenue Chart",
+            "children": [
+              {
+                "type": "chart",
+                "title": "Quarterly Projection ({{growth}}%)",
+                "kind": "area",
+                "height": 240,
+                "data": [
+                  { "label": "Q1", "value_expr": "round(85 * growth / 100)" },
+                  { "label": "Q2", "value_expr": "round(104 * growth / 100)" },
+                  { "label": "Q3", "value_expr": "round(118 * growth / 100)" },
+                  { "label": "Q4", "value_expr": "round(142 * growth / 100)" }
+                ]
+              }
+            ]
+          },
+          {
+            "label": "Metrics Table",
+            "children": [
+              {
+                "type": "table",
+                "columns": ["Subsystem", "Backend", "Target Budget", "Status"],
+                "rows": [
+                  ["Scene Graph", "Retained SoA", "< 0.4ms", "Verified"],
+                  ["AI Dynamic Engine", "euv-ui Native", "< 0.8ms", "Active"],
+                  ["Chart Vector Pass", "EuvEChart", "< 1.2ms", "60Hz+"],
+                  ["Icon Raster Cache", "1,664 SVGs", "O(1) Blit", "Ready"]
+                ],
+                "page_size": 5
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}"#;
+/// Preset 3 JSON specification: Workspace FileExplorer, CodeBlock, Mermaid, and WebView preview.
+pub(crate) const AI_STUDIO_PRESET_WORKSPACE_JSON: &str = r#"{
+  "version": 1,
+  "title": "Workspace Explorer & Web Preview",
+  "subtitle": "Combines EuvFileExplorer (1,664 embedded icons), Eva-themed EuvCodeBlock, native EuvMermaid, and WebView host bridge.",
+  "initial_state": {
+    "selected_file": "ui/src/component/ai_dynamic/fn.rs"
+  },
+  "root": {
+    "type": "column",
+    "gap": 12,
+    "children": [
+      {
+        "type": "key_value",
+        "items": [
+          { "key": "Selected Workspace Path", "value": "{{state.selected_file}}" },
+          { "key": "Embedded Icon Pack", "value": "1,664 VS Code SVGs (Offline)" }
+        ]
+      },
+      {
+        "type": "grid",
+        "columns": 2,
+        "gap": 10,
+        "children": [
+          {
+            "type": "file_explorer",
+            "title": "AI DYNAMIC WORKSPACE",
+            "height": 220,
+            "state_key": "selected_file",
+            "on_select": [
+              { "op": "toast", "message_expr": "Selected {{item}}", "tone": "primary" },
+              { "op": "emit_action", "action": "open_file", "payload_expr": "item" }
+            ],
+            "nodes": [
+              {
+                "path": "ui",
+                "name": "ui",
+                "is_dir": true,
+                "git_status": "modified",
+                "children": [
+                  { "path": "ui/Cargo.toml", "name": "Cargo.toml", "is_dir": false, "git_status": "modified" },
+                  {
+                    "path": "ui/src/component/ai_dynamic",
+                    "name": "ai_dynamic",
+                    "is_dir": true,
+                    "git_status": "added",
+                    "children": [
+                      { "path": "ui/src/component/ai_dynamic/enum.rs", "name": "enum.rs", "is_dir": false, "git_status": "added" },
+                      { "path": "ui/src/component/ai_dynamic/fn.rs", "name": "fn.rs", "is_dir": false, "git_status": "added" },
+                      { "path": "ui/src/component/ai_dynamic/impl.rs", "name": "impl.rs", "is_dir": false, "git_status": "added" }
+                    ]
+                  }
+                ]
+              },
+              { "path": "README.md", "name": "README.md", "is_dir": false, "git_status": "clean" }
+            ]
+          },
+          {
+            "type": "code_block",
+            "language": "rust",
+            "filename": "mount_ai_ui.rs",
+            "code": "let ui = EuvAiDynamicUi::from_json_signal(stream_sig, tokens)\n    .streaming_mode(true)\n    .on_host_event(|ev| dispatch_host(ev));\nui.mount();"
+          }
+        ]
+      },
+      {
+        "type": "mermaid",
+        "source": "flowchart LR\n  LLM[\"LLM JSON Stream\"] --> Repair[\"Auto-Close & Alias Repair\"]\n  Repair --> Engine[\"EuvAiDynamicUi Engine\"]\n  Engine --> Widgets[\"34 Native euv-ui Widgets\"]\n  Engine --> Ops[\"16 Sandboxed Reactive Ops\"]"
+      },
+      {
+        "type": "web_view",
+        "title": "EUV Documentation Portal",
+        "url": "https://euv-dev.github.io/euv/",
+        "description": "Click Open WebView to dispatch AiDynamicHostEvent::OpenWebView safely."
+      }
+    ]
+  }
+}"#;
+/// Preset 4 JSON specification: live progressive token-by-token Streaming JSON simulator payload.
+pub(crate) const AI_STUDIO_PRESET_STREAM_JSON: &str = r#"{
+  "version": 1,
+  "title": "Streaming AI Response Preview",
+  "subtitle": "Progressively auto-closed and rendered live while LLM JSON tokens are still arriving.",
+  "initial_state": {
+    "approved": false,
+    "clicks": 0
+  },
+  "root": {
+    "type": "column",
+    "gap": 10,
+    "children": [
+      {
+        "type": "alert",
+        "title": "Progressive Native Streaming",
+        "description": "Even truncated JSON prefixes render completed widgets immediately without waiting for stream EOF.",
+        "tone": "primary"
+      },
+      {
+        "type": "grid",
+        "columns": 2,
+        "gap": 10,
+        "children": [
+          { "type": "stat", "label": "Schema Nodes", "value": "34", "delta": "Native euv-ui", "tone": "success" },
+          { "type": "stat", "label": "Safe Logic Ops", "value": "16", "delta": "Clicks: {{state.clicks}}", "tone": "primary" }
+        ]
+      },
+      {
+        "type": "row",
+        "gap": 8,
+        "children": [
+          {
+            "type": "button",
+            "label": "Approve & Increment ({{state.clicks}})",
+            "variant": "primary",
+            "on_click": [
+              { "op": "increment", "key": "clicks", "delta": 1 },
+              { "op": "set_state", "key": "approved", "value": true },
+              { "op": "emit_action", "action": "stream_approved", "payload_expr": "{ \"clicks\": clicks }" },
+              { "op": "toast", "message_expr": "Approved live stream (#{{state.clicks}})", "tone": "success" }
+            ]
+          },
+          {
+            "type": "badge",
+            "label": "{{approved ? 'Approved' : 'Pending Review'}}",
+            "tone": "success"
+          }
+        ]
+      }
+    ]
+  }
+}"#;

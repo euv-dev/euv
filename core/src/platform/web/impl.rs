@@ -9,6 +9,7 @@ impl Default for WebPlatform {
     /// - `Self` - Initialized web platform.
     fn default() -> Self {
         let initial_hidden: bool = web_document_hidden();
+        web_attach_dark_mode_listener();
         Self {
             next_id: 1,
             windows: HashMap::new(),
@@ -24,6 +25,7 @@ impl Default for WebPlatform {
             needs_frame: true,
             raf_scheduled: false,
             raf_handle: 0,
+            storage: PlatformStorageHandle::web_local_storage(),
         }
     }
 }
@@ -1408,6 +1410,19 @@ impl PlatformBackend for WebPlatform {
         web_system_theme()
     }
 
+    /// Returns the persistent browser `window.localStorage` handle (with in-memory fallback when restricted).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformStorageHandle` - Cloneable browser storage handle.
+    fn persistent_storage(&self) -> PlatformStorageHandle {
+        self.get_storage().clone()
+    }
+
     /// Returns the measured browser display refresh rate in Hertz.
     ///
     /// # Arguments
@@ -1419,5 +1434,64 @@ impl PlatformBackend for WebPlatform {
     /// - `f32` - Active browser presentation cadence in Hertz.
     fn display_refresh_rate_hz(&self) -> f32 {
         self.get_refresh_rate_hz()
+    }
+}
+
+/// `PlatformStorage` implementation backed by browser `window.localStorage`.
+impl PlatformStorage for WebPlatform {
+    /// Reads a key from browser `window.localStorage`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Web platform reference.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Stored value when present.
+    fn storage_get(&self, key: &str) -> Option<String> {
+        self.get_storage().get(key)
+    }
+
+    /// Persists a key-value pair into browser `window.localStorage`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable web platform.
+    /// - `&str` - Storage key.
+    /// - `&str` - UTF-8 value.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Persistence status.
+    fn storage_set(&mut self, key: &str, value: &str) -> Result<(), PlatformError> {
+        self.get_storage().set(key, value)
+    }
+
+    /// Removes `key` from browser `window.localStorage`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable web platform.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Removal status.
+    fn storage_remove(&mut self, key: &str) -> Result<(), PlatformError> {
+        self.get_storage().remove(key)
+    }
+
+    /// Clears browser `window.localStorage`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable web platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Clear status.
+    fn storage_clear(&mut self) -> Result<(), PlatformError> {
+        self.get_storage().clear()
     }
 }

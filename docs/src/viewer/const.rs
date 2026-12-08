@@ -38,6 +38,8 @@ pub const DOCS_BNAV_CATALOG_KO: &str = "목차";
 pub const DOCS_UNLOCKED_STORAGE_KEY: &str = "euv_docs_unlocked_v1";
 /// Browser `sessionStorage` key persisting the active documentation page scroll offset and TOC heading slug across refreshes.
 pub const DOCS_SCROLL_STORAGE_KEY: &str = "euv_docs_scroll_v1";
+/// Cross-platform persistent KV storage key saving the documentation viewer's design scheme and System/Light/Dark appearance preference across launches.
+pub const DOCS_THEME_PREFS_STORAGE_KEY: &str = "euv.docs.prefs.v1";
 
 pub(crate) const CMD_MODAL_TITLE: &str = "Quick Search";
 pub(crate) const CMD_PLACEHOLDER: &str = "Jump to a documentation page...";

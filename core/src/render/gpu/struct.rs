@@ -99,15 +99,26 @@ pub struct NativeGpuDriver {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     #[get(skip)]
     pub(crate) scene_texture_dims_slots: [(u32, u32); GPU_DRIVER_RING_SLOTS],
-    /// Resident GPU Ocean sky-cloud hemisphere LUT `MTLTexture` (`256x128`, `BGRA8Unorm`, re-baked at ~20 Hz).
+    /// Resident GPU Ocean sky-cloud hemisphere LUT `MTLTexture` mirror for the active ring slot (`512x192`, `BGRA8Unorm`).
     #[get(type(copy))]
     pub(crate) scene_ocean_sky_texture_handle: usize,
-    /// Last simulation timestamp in seconds at which `scene_ocean_sky_texture_handle` was baked.
+    /// Last simulation timestamp mirror in seconds at which the active slot's ocean sky LUT was baked.
     #[get(type(copy))]
     pub(crate) scene_ocean_sky_last_time: f32,
-    /// Last sun direction vector at which `scene_ocean_sky_texture_handle` was baked.
+    /// Last sun direction mirror at which the active slot's ocean sky LUT was baked.
     #[get(type(copy))]
     pub(crate) scene_ocean_sky_last_sun: [f32; 3],
+    /// Triple-buffered GPU Ocean sky-cloud hemisphere LUT `MTLTexture` handles eliminating cross-frame write-after-read hazards and 10Hz sky pops.
+    #[get(skip)]
+    pub(crate) scene_ocean_sky_texture_handles: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Triple-buffered bake timestamps paired with `scene_ocean_sky_texture_handles`.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[get(skip)]
+    pub(crate) scene_ocean_sky_last_times: [f32; GPU_DRIVER_RING_SLOTS],
+    /// Triple-buffered baked sun direction vectors paired with `scene_ocean_sky_texture_handles`.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[get(skip)]
+    pub(crate) scene_ocean_sky_last_suns: [[f32; 3]; GPU_DRIVER_RING_SLOTS],
     /// Resident GPU PBF interactive wake `MTLTexture` mirror for the active ring slot (`RGBA8Unorm`, `96x72`).
     #[get(type(copy))]
     pub(crate) scene_wake_texture_handle: usize,

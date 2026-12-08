@@ -58,6 +58,7 @@ fn run_interactive_showcase(app: &mut App, state: &ShowcaseState) -> FrameStats 
     let mut rendered_initial_frame: bool = false;
     while app.get_running() {
         let async_loaded: bool = state.poll_async_loads();
+        let async_busy: bool = state.has_pending_async_work();
         let has_game: bool = showcase_has_active_game_viewport(app, state, &mut active_game_bounds);
         let bridge_requires_poll: bool = DevAutomationBridge::is_enabled() && explicit_bridge_env;
         if !app.should_pump_frames() {
@@ -85,6 +86,7 @@ fn run_interactive_showcase(app: &mut App, state: &ShowcaseState) -> FrameStats 
         if idle_sleep {
             let settle_delay: Option<u64> = app.idle_settle_delay_ms();
             if settle_delay.is_some()
+                && !async_busy
                 && app.has_idle_settle_elapsed()
                 && app.transition_to_idle_if_settled()
             {
@@ -93,11 +95,15 @@ fn run_interactive_showcase(app: &mut App, state: &ShowcaseState) -> FrameStats 
                 next_deadline = resume_now;
                 continue;
             }
-            let wait_result: Result<bool, PlatformError> = match settle_delay {
-                Some(delay_ms) => {
-                    app.wait_idle_events_timeout(delay_ms.min(u32::MAX as u64) as u32)
+            let wait_result: Result<bool, PlatformError> = if async_busy {
+                app.wait_idle_events_timeout(16)
+            } else {
+                match settle_delay {
+                    Some(delay_ms) => {
+                        app.wait_idle_events_timeout(delay_ms.min(u32::MAX as u64) as u32)
+                    }
+                    None => app.wait_idle_events(),
                 }
-                None => app.wait_idle_events(),
             };
             match wait_result {
                 Ok(received) => {

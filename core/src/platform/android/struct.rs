@@ -147,4 +147,9 @@ pub struct AndroidPlatform {
     /// Immediate zero-blank-frame context-loss failover controller (`GpuDirect` -> `GpuUpload` -> `Software`).
     #[get(type(copy))]
     pub(crate) failover: MobileFailoverController,
+    /// Host-synchronized Android dark/light appearance mode (`Configuration.UI_MODE_NIGHT_MASK`).
+    #[get(type(copy))]
+    pub(crate) theme: ThemeMode,
+    /// Persistent preference storage handle backed by app storage or in-memory mirror.
+    pub(crate) storage: PlatformStorageHandle,
 }

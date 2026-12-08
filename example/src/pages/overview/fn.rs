@@ -141,7 +141,7 @@ pub(crate) fn mount_overview_route_tile(
         Gap(SPACE_XS)
         Overflow::Hidden
     };
-    view! {
+    let tile_node: NodeId = view! {
         row {
             bind_style: tile_style
             role: A11yRole::Link
@@ -177,7 +177,13 @@ pub(crate) fn mount_overview_route_tile(
                 { HOME_DIR_ARROW }
             }
         }
-    }
+    };
+    let mut ctx: Context = current_context();
+    ctx.on_pointer_cancel(tile_node, move |_: &UiEvent| {
+        let _: bool = hovered_sig.set_if_changed(false);
+        let _: bool = pressed_sig.set_if_changed(false);
+    });
+    tile_node
 }
 
 /// Mounts a single categorized section block inside the overview quick-launch directory.

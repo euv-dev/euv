@@ -8414,3 +8414,526 @@ fn app_runner_pointer_leave_ime_preedit_input_shortcuts_and_clipped_hscroll() {
         false,
     ));
 }
+
+#[test]
+fn input_emoji_grapheme_editing_color_render_and_caret_alignment_parity() {
+    let mut state: InputNodeState = InputNodeState::text("Hi 👨‍👩‍👧‍👦🇨🇳👍🏽❤️e\u{0301}");
+    state.backspace();
+    assert_eq!(state.get_value(), "Hi 👨‍👩‍👧‍👦🇨🇳👍🏽❤️");
+    state.backspace();
+    assert_eq!(state.get_value(), "Hi 👨‍👩‍👧‍👦🇨🇳👍🏽");
+    state.backspace();
+    assert_eq!(state.get_value(), "Hi 👨‍👩‍👧‍👦🇨🇳");
+    state.backspace();
+    assert_eq!(state.get_value(), "Hi 👨‍👩‍👧‍👦");
+    state.backspace();
+    assert_eq!(state.get_value(), "Hi ");
+    let mut nav: InputNodeState = InputNodeState::text("A👨‍👩‍👧‍👦🇨🇳B");
+    nav.move_left(false, false, false);
+    assert_eq!(nav.get_caret(), "A👨‍👩‍👧‍👦🇨🇳".len());
+    nav.move_left(false, false, false);
+    assert_eq!(nav.get_caret(), "A👨‍👩‍👧‍👦".len());
+    nav.move_left(false, false, false);
+    assert_eq!(nav.get_caret(), "A".len());
+    nav.delete_forward();
+    assert_eq!(nav.get_value(), "A🇨🇳B");
+    nav.delete_forward();
+    assert_eq!(nav.get_value(), "AB");
+    let sample: &str = "Hi中文😀🚀❤️👍🏽👨‍👩‍👧‍👦🇨🇳";
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let input_state: InputNodeState = InputNodeState::text(sample);
+    let input_style: Style = Style::default()
+        .width(Length::Px(360.0))
+        .height(Length::Px(36.0))
+        .padding(Edges::symmetric(8.0, 12.0))
+        .background(COLOR_WHITE)
+        .color(Color::rgb(15, 23, 42))
+        .font_size(14.0);
+    let input_id: NodeId = tree.create_node(NodeKind::Input(input_state), input_style);
+    tree.append_child(root, input_id);
+    let mut layout: LayoutEngine = LayoutEngine::default();
+    let viewport: Size = Size::new(400.0, 80.0);
+    let _: LayoutStats = layout.compute(&mut tree, viewport);
+    tree.set_caret_visible(true);
+    let _: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(Some(input_id));
+    let content_b: Rect = tree
+        .get_node(input_id)
+        .unwrap()
+        .get_layout_box()
+        .get_content_bounds();
+    let mut dl: DisplayList = DisplayList::default();
+    PaintPass::build(&tree, viewport, 2.0, COLOR_WHITE, &mut dl);
+    let mut text_run_rect_opt: Option<Rect> = None;
+    let mut caret_cmd_opt: Option<(Rect, Rect, String, TextStyle, f32)> = None;
+    for cmd in dl.get_commands().iter() {
+        match cmd {
+            DrawCommand::TextRun { rect, text, .. } if text == sample => {
+                text_run_rect_opt = Some(*rect);
+            }
+            DrawCommand::TextCaret {
+                text_rect,
+                content_rect,
+                text,
+                style,
+                caret_height,
+                ..
+            } => {
+                caret_cmd_opt = Some((
+                    *text_rect,
+                    *content_rect,
+                    text.clone(),
+                    *style,
+                    *caret_height,
+                ));
+            }
+            _ => {}
+        }
+    }
+    let text_run_rect: Rect = text_run_rect_opt.expect("input must emit TextRun");
+    let (caret_text_rect, caret_content_rect, caret_prefix, caret_style, caret_h): (
+        Rect,
+        Rect,
+        String,
+        TextStyle,
+        f32,
+    ) = caret_cmd_opt.expect("focused input must emit TextCaret");
+    let content_center_y: f32 = content_b.get_y() + content_b.get_height() * 0.5;
+    let text_center_y: f32 = text_run_rect.get_y() + text_run_rect.get_height() * 0.5;
+    assert!(
+        (text_center_y - content_center_y).abs() <= 0.5,
+        "input text must vertically center inside content box: text_cy={text_center_y} content_cy={content_center_y}"
+    );
+    let mut sw: SoftwareRenderer =
+        SoftwareRenderer::with_config(800, 160, RenderConfig::software());
+    sw.set_font_provider(NativeSystemFont::system());
+    let _: (usize, usize) = sw.render(&dl, DamageRegion::full());
+    let fb: &Framebuffer = sw.get_framebuffer();
+    let mut colorful_pixels: usize = 0;
+    let x0: u32 = (content_b.get_x() * 2.0).floor().max(0.0) as u32;
+    let x1: u32 = (content_b.right() * 2.0).ceil().min(800.0) as u32;
+    let y0: u32 = (content_b.get_y() * 2.0).floor().max(0.0) as u32;
+    let y1: u32 = (content_b.bottom() * 2.0).ceil().min(160.0) as u32;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let color: Color = fb.get_pixel(px, py).unwrap_or(COLOR_WHITE);
+            let max_c: u8 = color.get_red().max(color.get_green()).max(color.get_blue());
+            let min_c: u8 = color.get_red().min(color.get_green()).min(color.get_blue());
+            if max_c.saturating_sub(min_c) >= 24 {
+                colorful_pixels += 1;
+            }
+        }
+    }
+    assert!(
+        colorful_pixels >= 20,
+        "SoftwareRenderer must render colorful emoji pixels inside input: colorful_pixels={colorful_pixels}"
+    );
+    let mut hw: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Metal,
+        800,
+        160,
+        RenderConfig::hardware(),
+        false,
+    );
+    let _: &mut HardwareRenderer = hw.set_font_provider(NativeSystemFont::system());
+    let _: &mut HardwareRenderer = hw.set_per_glyph_atlas(true);
+    let _: (usize, usize) = hw.render(&dl, DamageRegion::full()).unwrap();
+    let mut color_emoji_prims: usize = 0;
+    let mut alpha_glyph_prims: usize = 0;
+    for batch in hw.get_batches().iter().take(hw.get_active_batches()) {
+        for prim in batch.get_primitives().iter() {
+            match prim.prim_kind() {
+                PrimKind::ImageTexture => color_emoji_prims += 1,
+                PrimKind::GlyphAlpha8 => alpha_glyph_prims += 1,
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        alpha_glyph_prims >= 4,
+        "Latin/CJK glyphs must emit GlyphAlpha8"
+    );
+    assert!(
+        color_emoji_prims >= 6,
+        "color emoji clusters must emit ImageTexture quads on HardwareRenderer: got {color_emoji_prims}"
+    );
+    let hw_caret_quad: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+        caret_prefix.as_str(),
+        Some((
+            caret_prefix.as_str(),
+            1,
+            caret_style.get_font_size() * caret_style.get_line_height(),
+        )),
+        (caret_text_rect, caret_content_rect),
+        caret_style,
+        (caret_h, 2.0, false),
+        Some(sw.get_mut_glyph_atlas()),
+        Some(&NativeSystemFont::system()),
+    );
+    let hw_caret_cy: f32 = (hw_caret_quad[1] + hw_caret_quad[3] * 0.5) * 0.5;
+    assert!(
+        (hw_caret_cy - content_center_y).abs() <= 0.5,
+        "caret vertical center must match content box center: caret_cy={hw_caret_cy} content_cy={content_center_y}"
+    );
+    assert!(
+        hw_caret_quad[1] > content_b.get_y() * 2.0
+            && hw_caret_quad[1] + hw_caret_quad[3] < content_b.bottom() * 2.0,
+        "caret must not touch top/bottom borders: quad={hw_caret_quad:?} content={content_b:?}"
+    );
+    let caret_color_probe: Color = Color::rgb(255, 0, 0);
+    for scale in [1.0_f32, 2.0_f32] {
+        let mut prefix_tree: SceneTree = SceneTree::default();
+        let p_root: NodeId = prefix_tree.get_root();
+        let full_val: &str = "Hello中文😀👨‍👩‍👧‍👦";
+        let p_state: InputNodeState = InputNodeState::text(full_val);
+        let p_style: Style = Style::default()
+            .width(Length::Px(340.0))
+            .height(Length::Px(24.0))
+            .padding(Edges::symmetric(4.0, 10.0))
+            .background(COLOR_WHITE)
+            .color(Color::rgb(15, 23, 42))
+            .font_size(14.0);
+        let p_id: NodeId = prefix_tree.create_node(NodeKind::Input(p_state), p_style);
+        prefix_tree.append_child(p_root, p_id);
+        let mut p_layout: LayoutEngine = LayoutEngine::default();
+        let p_vp: Size = Size::new(380.0, 60.0);
+        let _: LayoutStats = p_layout.compute(&mut prefix_tree, p_vp);
+        prefix_tree.set_caret_visible(true);
+        let _: Vec<(UiEventHandler, UiEvent)> = prefix_tree.update_focus(Some(p_id));
+        let p_content: Rect = prefix_tree
+            .get_node(p_id)
+            .unwrap()
+            .get_layout_box()
+            .get_content_bounds();
+        let p_center_y: f32 = p_content.get_y() + p_content.get_height() * 0.5;
+        for caret_byte in [
+            "Hello".len(),
+            "Hello中文".len(),
+            "Hello中文😀".len(),
+            full_val.len(),
+        ] {
+            if let Some(node) = prefix_tree.get_node_mut(p_id)
+                && let NodeKind::Input(st) = node.get_mut_kind()
+            {
+                let _: &mut InputNodeState = st.set_caret(caret_byte);
+            }
+            let mut p_dl: DisplayList = DisplayList::default();
+            PaintPass::build(&prefix_tree, p_vp, scale, COLOR_WHITE, &mut p_dl);
+            let mut color_dl: DisplayList = DisplayList::default();
+            color_dl.set_viewport(p_vp);
+            color_dl.set_scale_factor(scale);
+            color_dl.push(DrawCommand::Clear(COLOR_WHITE));
+            let mut captured_caret: Option<(Rect, Rect, String, TextStyle, f32)> = None;
+            let mut captured_text_y: Option<Rect> = None;
+            for cmd in p_dl.get_commands().iter() {
+                match cmd {
+                    DrawCommand::TextRun { rect, text, .. } if text == full_val => {
+                        captured_text_y = Some(*rect);
+                        color_dl.push(cmd.clone());
+                    }
+                    DrawCommand::TextCaret {
+                        text_rect,
+                        content_rect,
+                        text,
+                        style,
+                        caret_height,
+                        multiline,
+                        ..
+                    } => {
+                        captured_caret = Some((
+                            *text_rect,
+                            *content_rect,
+                            text.clone(),
+                            *style,
+                            *caret_height,
+                        ));
+                        color_dl.push(DrawCommand::TextCaret {
+                            text_rect: *text_rect,
+                            content_rect: *content_rect,
+                            text: text.clone(),
+                            style: *style,
+                            caret_height: *caret_height,
+                            color: caret_color_probe,
+                            multiline: *multiline,
+                        });
+                    }
+                    other => color_dl.push(other.clone()),
+                }
+            }
+            let tr_rect: Rect = captured_text_y.expect("compact input text run");
+            let tr_cy: f32 = tr_rect.get_y() + tr_rect.get_height() * 0.5;
+            assert!(
+                (tr_cy - p_center_y).abs() <= 0.5,
+                "compact input text center mismatch at scale={scale}: tr_cy={tr_cy} p_center_y={p_center_y}"
+            );
+            let (ct_rect, cc_rect, c_text, c_style, c_h): (Rect, Rect, String, TextStyle, f32) =
+                captured_caret.expect("compact input caret");
+            let pw: u32 = (p_vp.get_width() * scale).round() as u32;
+            let ph: u32 = (p_vp.get_height() * scale).round() as u32;
+            let mut sw_p: SoftwareRenderer =
+                SoftwareRenderer::with_config(pw, ph, RenderConfig::software());
+            sw_p.set_font_provider(NativeSystemFont::system());
+            let _: (usize, usize) = sw_p.render(&color_dl, DamageRegion::full());
+            let fb_p: &Framebuffer = sw_p.get_framebuffer();
+            let mut sw_caret_min_x: u32 = u32::MAX;
+            for py in 0..ph {
+                for px in 0..pw {
+                    let px_col: Color = fb_p.get_pixel(px, py).unwrap_or(COLOR_WHITE);
+                    if px_col.get_red() > 210 && px_col.get_green() < 80 && px_col.get_blue() < 80 {
+                        sw_caret_min_x = sw_caret_min_x.min(px);
+                    }
+                }
+            }
+            assert!(sw_caret_min_x < u32::MAX, "software caret must render");
+            let hw_q: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+                c_text.as_str(),
+                Some((
+                    c_text.as_str(),
+                    1,
+                    c_style.get_font_size() * c_style.get_line_height(),
+                )),
+                (ct_rect, cc_rect),
+                c_style,
+                (c_h, scale, false),
+                Some(sw_p.get_mut_glyph_atlas()),
+                Some(&NativeSystemFont::system()),
+            );
+            let sw_x_logical: f32 = (sw_caret_min_x as f32) / scale;
+            let hw_x_logical: f32 = hw_q[0] / scale;
+            assert!(
+                (sw_x_logical - hw_x_logical).abs() <= 0.5,
+                "software vs hardware caret X drift at scale={scale} caret_byte={caret_byte}: sw={sw_x_logical} hw={hw_x_logical}"
+            );
+            let mut expected_w_phys: f32 = 0.0;
+            let mut b_pos: usize = 0;
+            let sys_p: NativeSystemFont = NativeSystemFont::system();
+            let phys_sz: f32 = c_style.get_font_size() * scale;
+            let atlas_ref: &mut GlyphAtlas = sw_p.get_mut_glyph_atlas();
+            while b_pos < c_text.len() {
+                let nxt: usize = next_grapheme_boundary(c_text.as_str(), b_pos);
+                let cl: &str = &c_text[b_pos..nxt];
+                b_pos = nxt;
+                let first: char = cl.chars().next().unwrap();
+                let glyph_ref: &RasterizedGlyph = if cl.len() == first.len_utf8() {
+                    atlas_ref.get_or_rasterize_with(
+                        GlyphKey::from_text_style(first, phys_sz, c_style),
+                        &sys_p,
+                    )
+                } else {
+                    atlas_ref.get_or_rasterize_cluster_with(cl, phys_sz, c_style, &sys_p)
+                };
+                expected_w_phys += (glyph_ref.get_advance() as f32).max(1.0);
+            }
+            let expected_x_logical: f32 =
+                ((ct_rect.get_x() * scale).round() + expected_w_phys) / scale;
+            assert!(
+                (hw_x_logical - expected_x_logical).abs() <= 0.5,
+                "caret X drifted from shaped prefix width at scale={scale} caret_byte={caret_byte}: hw={hw_x_logical} expected={expected_x_logical}"
+            );
+        }
+    }
+}
+
+#[test]
+fn input_scene_software_and_hardware_emoji_complex_paths_coverage() {
+    let mut empty_st: InputNodeState = InputNodeState::text("");
+    empty_st.select_word_at_char(0);
+    assert_eq!(empty_st.get_caret(), 0);
+    assert_eq!(empty_st.selected_text(), None);
+    let mut word_st: InputNodeState = InputNodeState::text("hello 👨‍👩‍👧‍👦   world!!");
+    word_st.select_word_at_char(1);
+    assert_eq!(word_st.selected_text(), Some("hello"));
+    word_st.select_word_at_char(6);
+    assert_eq!(word_st.selected_text(), Some("👨‍👩‍👧‍👦"));
+    word_st.select_word_at_char(14);
+    assert_eq!(word_st.selected_text(), Some("   "));
+    word_st.select_word_at_char(999);
+    assert_eq!(word_st.selected_text(), Some("!!"));
+    let _: &mut InputNodeState = word_st.set_caret(0);
+    let _: bool = word_st.clear_selection();
+    word_st.move_right(true, false, false);
+    assert_eq!(word_st.get_caret(), "hello".len());
+    word_st.move_right(true, false, false);
+    assert_eq!(word_st.get_caret(), "hello 👨‍👩‍👧‍👦".len());
+    word_st.move_right(true, false, false);
+    assert_eq!(word_st.get_caret(), "hello 👨‍👩‍👧‍👦   world".len());
+    word_st.move_right(true, false, false);
+    assert_eq!(word_st.get_caret(), word_st.get_value().len());
+    word_st.move_left(true, false, false);
+    assert_eq!(word_st.get_caret(), "hello 👨‍👩‍👧‍👦   world".len());
+    word_st.move_left(true, false, false);
+    assert_eq!(word_st.get_caret(), "hello 👨‍👩‍👧‍👦   ".len());
+    word_st.move_left(true, false, false);
+    assert_eq!(word_st.get_caret(), "hello ".len());
+    word_st.move_left(true, false, false);
+    assert_eq!(word_st.get_caret(), 0);
+    let mut multi_st: InputNodeState = InputNodeState::text("a👨‍👩‍👧‍👦b\nc🇨🇳d");
+    let _: &mut InputNodeState = multi_st.set_multiline(true);
+    let _: &mut InputNodeState = multi_st.set_caret("a👨‍👩‍👧‍👦".len());
+    multi_st.move_down(false);
+    assert_eq!(multi_st.get_caret(), "a👨‍👩‍👧‍👦b\nc🇨🇳".len());
+    multi_st.move_up(false);
+    assert_eq!(multi_st.get_caret(), "a👨‍👩‍👧‍👦".len());
+    let mut pwd_st: InputNodeState = InputNodeState::text("🔒👨‍👩‍👧‍👦a");
+    let _: &mut InputNodeState = pwd_st.set_password(true);
+    let _: &mut InputNodeState = pwd_st.set_caret("🔒👨‍👩‍👧‍👦".len());
+    assert_eq!(pwd_st.caret_prefix_for_display("•••"), "••");
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let container: NodeId = tree.create_view(
+        Style::default()
+            .column()
+            .width(Length::Px(420.0))
+            .height(Length::Px(280.0))
+            .gap(4.0)
+            .background(COLOR_WHITE),
+    );
+    let pwd_id: NodeId = tree.create_node(
+        NodeKind::Input(pwd_st),
+        Style::default()
+            .width(Length::Px(220.0))
+            .height(Length::Px(28.0))
+            .padding(Edges::symmetric(4.0, 8.0))
+            .font_size(14.0)
+            .color(COLOR_BLACK),
+    );
+    let mut ime_st: InputNodeState = InputNodeState::text("hi👨‍👩‍👧‍👦");
+    let _: &mut InputNodeState = ime_st.set_preedit("ni".to_string());
+    let ime_id: NodeId = tree.create_node(
+        NodeKind::Input(ime_st),
+        Style::default()
+            .width(Length::Px(220.0))
+            .height(Length::Px(28.0))
+            .padding(Edges::symmetric(4.0, 8.0))
+            .font_size(14.0)
+            .color(COLOR_BLACK),
+    );
+    let tight_id: NodeId = tree.create_node(
+        NodeKind::Input(InputNodeState::text("x😀")),
+        Style::default()
+            .width(Length::Px(140.0))
+            .height(Length::Px(14.0))
+            .padding(Edges::all(2.0))
+            .font_size(14.0)
+            .color(COLOR_BLACK),
+    );
+    let half_alpha_emoji: NodeId = tree.create_text(
+        "😀 🚀 👨‍👩‍👧‍👦".to_string(),
+        Style::default()
+            .font_size(16.0)
+            .color(COLOR_BLACK)
+            .opacity(0.5),
+    );
+    let zero_alpha_emoji: NodeId = tree.create_text(
+        "😀 🚀".to_string(),
+        Style::default()
+            .font_size(16.0)
+            .color(COLOR_BLACK)
+            .opacity(0.0),
+    );
+    let mono_non_ascii: NodeId = tree.create_text(
+        "code 😀 中文 e\u{0301}".to_string(),
+        Style::default()
+            .width(Length::Px(320.0))
+            .font_family(FontFamily::Monospace)
+            .text_align(TextAlign::Center)
+            .font_size(14.0)
+            .color(COLOR_BLACK),
+    );
+    let multi_non_ascii: NodeId = tree.create_text(
+        "第一行 😀 e\u{0301}\n第二行 🚀 🇨🇳".to_string(),
+        Style::default()
+            .width(Length::Px(320.0))
+            .text_align(TextAlign::Right)
+            .font_size(14.0)
+            .color(COLOR_BLACK),
+    );
+    for child in [
+        pwd_id,
+        ime_id,
+        tight_id,
+        half_alpha_emoji,
+        zero_alpha_emoji,
+        mono_non_ascii,
+        multi_non_ascii,
+    ] {
+        tree.append_child(container, child);
+    }
+    tree.append_child(root, container);
+    let mut layout: LayoutEngine = LayoutEngine::default();
+    let vp: Size = Size::new(420.0, 280.0);
+    let _: LayoutStats = layout.compute(&mut tree, vp);
+    tree.set_caret_visible(true);
+    let mut sw: SoftwareRenderer =
+        SoftwareRenderer::with_config(420, 280, RenderConfig::software());
+    sw.set_font_provider(NativeSystemFont::system());
+    for focus_id in [pwd_id, ime_id, tight_id] {
+        let _: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(Some(focus_id));
+        let mut dl: DisplayList = DisplayList::default();
+        PaintPass::build(&tree, vp, 1.0, COLOR_WHITE, &mut dl);
+        let _: (usize, usize) = sw.render(&dl, DamageRegion::full());
+    }
+    let mut hw_dl: DisplayList = DisplayList::default();
+    hw_dl.set_viewport(Size::new(420.0, 260.0));
+    hw_dl.set_scale_factor(2.0);
+    hw_dl.push(DrawCommand::Clear(COLOR_WHITE));
+    let mut style_mixed: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = style_mixed
+        .set_font_size(18.0)
+        .set_color(COLOR_BLACK)
+        .set_overflow(TextOverflow::Clip);
+    hw_dl.push(DrawCommand::TextRun {
+        rect: Rect::new(8.0, 8.0, 400.0, 32.0),
+        text: "e\u{0301} a\u{0308} o\u{0302} n\u{0303}\t\u{200B}😀 Hi".to_string(),
+        style: style_mixed,
+    });
+    let mut style_big: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = style_big
+        .set_font_size(48.0)
+        .set_color(Color::rgba(15, 23, 42, 220))
+        .set_overflow(TextOverflow::Clip);
+    let big_emoji_line: &str =
+        "e\u{0301} 😀😃😄😁😆😅😂🤣😊😇🙂🙃😉😌😍🥰😘😗😙😚😋😛😝😜🤪🤨🧐🤓😎🤩🥳😏😒";
+    hw_dl.push(DrawCommand::TextRun {
+        rect: Rect::new(8.0, 56.0, 2400.0, 64.0),
+        text: big_emoji_line.to_string(),
+        style: style_big,
+    });
+    let mut hw: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Metal,
+        840,
+        520,
+        RenderConfig::hardware(),
+        false,
+    );
+    let _: &mut HardwareRenderer = hw.set_font_provider(NativeSystemFont::system());
+    let _: &mut HardwareRenderer = hw.set_per_glyph_atlas(true);
+    let (batch_count, instance_count): (usize, usize) =
+        hw.render(&hw_dl, DamageRegion::full()).unwrap();
+    assert!(batch_count > 0 && instance_count > 0);
+    let mut hw_image_instances: usize = 0;
+    for batch in hw.get_batches().iter().take(hw.get_active_batches()) {
+        for prim in batch.get_primitives().iter() {
+            if prim.prim_kind() == PrimKind::ImageTexture {
+                hw_image_instances += 1;
+            }
+        }
+    }
+    assert!(
+        hw_image_instances >= 5,
+        "hardware text run must emit both tinted combining clusters and color emoji ImageTexture quads: got {hw_image_instances}"
+    );
+    let caret_q: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+        "e\u{0301}\u{200B} 😀",
+        Some(("e\u{0301}\u{200B} 😀", 1, 24.0)),
+        (
+            Rect::new(8.0, 8.0, 200.0, 24.0),
+            Rect::new(8.0, 8.0, 200.0, 24.0),
+        ),
+        style_mixed,
+        (20.0, 2.0, false),
+        Some(sw.get_mut_glyph_atlas()),
+        Some(&NativeSystemFont::system()),
+    );
+    assert!(caret_q[0] > 16.0 && caret_q[2] >= 2.0);
+}

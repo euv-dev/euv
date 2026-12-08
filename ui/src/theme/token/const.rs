@@ -121,5 +121,53 @@ pub const CONTRAST_MIN_TEXT: f32 = 4.5;
 /// Minimum WCAG 2.1 contrast ratio for muted, large, or non-text UI elements.
 pub const CONTRAST_MIN_MUTED: f32 = 3.0;
 
+/// Default cross-platform KV storage key persisting `UiPersistedPrefs` across launches.
+pub const UI_PREFS_DEFAULT_STORAGE_KEY: &str = "euv.ui.prefs.v1";
+
 /// Compile-time lookup table of all 17 schemes x 2 modes (`(scheme_idx << 1) | dark_idx`) semantic palettes.
 pub(crate) const THEME_PALETTE_LUT: [ThemePalette; 34] = ThemeTokens::build_palette_lut();
+
+/// Schema format version written into serialized `UiPersistedPrefs` payloads.
+pub(crate) const UI_PREFS_FORMAT_VERSION: u32 = 1;
+
+/// Serialized identifier for `ThemeModePreference::System`.
+pub(crate) const THEME_MODE_PREF_SYSTEM: &str = "system";
+
+/// Serialized identifier for `ThemeModePreference::Light`.
+pub(crate) const THEME_MODE_PREF_LIGHT: &str = "light";
+
+/// Serialized identifier for `ThemeModePreference::Dark`.
+pub(crate) const THEME_MODE_PREF_DARK: &str = "dark";
+
+/// Human-readable label for `ThemeModePreference::System`.
+pub(crate) const THEME_MODE_LABEL_SYSTEM: &str = "System";
+
+/// Human-readable label for `ThemeModePreference::Light`.
+pub(crate) const THEME_MODE_LABEL_LIGHT: &str = "Light";
+
+/// Human-readable label for `ThemeModePreference::Dark`.
+pub(crate) const THEME_MODE_LABEL_DARK: &str = "Dark";
+
+/// Serialization field key for `UiPersistedPrefs::version`.
+pub(crate) const UI_PREFS_KEY_VERSION: &str = "v";
+
+/// Serialization field key for `UiPersistedPrefs::scheme`.
+pub(crate) const UI_PREFS_KEY_SCHEME: &str = "scheme";
+
+/// Serialization field key for `UiPersistedPrefs::mode_preference`.
+pub(crate) const UI_PREFS_KEY_MODE: &str = "mode";
+
+/// Serialization field key for `UiPersistedPrefs::locale`.
+pub(crate) const UI_PREFS_KEY_LOCALE: &str = "locale";
+
+/// Serialization field key for `UiPersistedPrefs::sidebar_collapsed`.
+pub(crate) const UI_PREFS_KEY_SIDEBAR_COLLAPSED: &str = "sidebar_collapsed";
+
+/// Serialization field key for `UiPersistedPrefs::compact_density`.
+pub(crate) const UI_PREFS_KEY_COMPACT_DENSITY: &str = "compact_density";
+
+/// Serialized numeric boolean true marker for `UiPersistedPrefs`.
+pub(crate) const UI_PREFS_BOOL_ONE: &str = "1";
+
+/// Serialized textual boolean true marker accepted by `UiPersistedPrefs::decode`.
+pub(crate) const UI_PREFS_BOOL_TRUE: &str = "true";

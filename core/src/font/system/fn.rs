@@ -53,8 +53,19 @@ pub fn is_wide_unicode(ch: char) -> bool {
 #[must_use]
 pub fn is_emoji_unicode(ch: char) -> bool {
     let cp: u32 = ch as u32;
-    (0x2300..=0x27BF).contains(&cp)
+    cp == 0x203C
+        || cp == 0x2049
+        || cp == 0x2122
+        || cp == 0x2139
+        || (0x2194..=0x2199).contains(&cp)
+        || cp == 0x21A9
+        || cp == 0x21AA
+        || (0x2300..=0x27BF).contains(&cp)
         || (0x2900..=0x2BFF).contains(&cp)
+        || cp == 0x3030
+        || cp == 0x303D
+        || cp == 0x3297
+        || cp == 0x3299
         || (0x1F000..=0x1FAFF).contains(&cp)
 }
 
@@ -138,6 +149,166 @@ pub fn pack_glyph_strip_placements(
     WebGlyphStripBatch::new(used_w, strip_h, placements, readbacks_performed)
 }
 
+/// Deterministically rasterizes a color emoji grapheme cluster into a smooth anti-aliased straight RGBA8 emblem bitmap.
+///
+/// # Arguments
+///
+/// - `&str` - Extended grapheme cluster UTF-8 slice.
+/// - `f32` - Effective physical font size in pixels.
+///
+/// # Returns
+///
+/// - `RasterizedGlyph` - Straight RGBA8 color bitmap (`width * height * 4` bytes) with proportional emoji advance.
+#[must_use]
+pub fn rasterize_emoji_deterministic(cluster: &str, physical_size: f32) -> RasterizedGlyph {
+    let clamped_px: f32 = physical_size.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+    let advance: u32 = (clamped_px * WIDE_EMOJI_ADVANCE_RATIO).round().max(8.0) as u32;
+    let out_h: u32 = (clamped_px * 1.04).round().max(10.0) as u32;
+    let out_w: u32 = advance.max(out_h);
+    let out_w_u: usize = out_w as usize;
+    let out_h_u: usize = out_h as usize;
+    let mut rgba: Vec<u8> = vec![0; out_w_u.saturating_mul(out_h_u).saturating_mul(4)];
+    let mut hash: u32 = 0x811C_9DC5;
+    let mut first_cp: u32 = 0;
+    let mut is_flag: bool = false;
+    let mut has_heart: bool = false;
+    let mut has_skin: u32 = 0;
+    for (idx, ch) in cluster.chars().enumerate() {
+        let cp: u32 = ch as u32;
+        if idx == 0 {
+            first_cp = cp;
+        }
+        if is_regional_indicator(ch) {
+            is_flag = true;
+        }
+        if cp == 0x2764 || cp == 0x1F496 || cp == 0x1F497 || cp == 0x1F499 || cp == 0x1F49A {
+            has_heart = true;
+        }
+        if is_emoji_modifier(ch) {
+            has_skin = cp - 0x1F3FB + 1;
+        }
+        hash = (hash ^ cp).wrapping_mul(0x0100_0193);
+    }
+    let base_rgb: [u8; 3] = if has_heart {
+        [239, 68, 68]
+    } else if is_flag {
+        [220, 38, 38]
+    } else if has_skin > 0 {
+        match has_skin {
+            1 => [248, 219, 195],
+            2 => [232, 189, 152],
+            3 => [198, 146, 104],
+            4 => [156, 102, 68],
+            _ => [102, 66, 44],
+        }
+    } else if (0x1F600..=0x1F64F).contains(&first_cp) {
+        [250, 204, 21]
+    } else if first_cp == 0x1F680 {
+        [59, 130, 246]
+    } else {
+        let palette: [[u8; 3]; 6] = [
+            [250, 204, 21],
+            [59, 130, 246],
+            [16, 185, 129],
+            [249, 115, 22],
+            [168, 85, 247],
+            [236, 72, 153],
+        ];
+        palette[(hash as usize) % palette.len()]
+    };
+    let accent_rgb: [u8; 3] = if is_flag {
+        [250, 204, 21]
+    } else if has_heart {
+        [254, 202, 202]
+    } else {
+        [45, 36, 30]
+    };
+    let cx: f32 = (out_w as f32) * 0.5;
+    let cy: f32 = (out_h as f32) * 0.5;
+    let rad: f32 = ((out_w.min(out_h) as f32) * 0.42).max(3.0);
+    for py in 0..out_h_u {
+        let ny: f32 = ((py as f32) + 0.5 - cy) / rad;
+        for px in 0..out_w_u {
+            let nx: f32 = ((px as f32) + 0.5 - cx) / rad;
+            let dist_px: f32 = if is_flag {
+                let bx: f32 = (nx.abs() - 0.96).max(0.0);
+                let by: f32 = (ny.abs() - 0.68).max(0.0);
+                let inner: f32 = (nx.abs() - 0.96).max(ny.abs() - 0.68).min(0.0);
+                ((bx * bx + by * by).sqrt() + inner) * rad
+            } else if has_heart {
+                let hx: f32 = nx.abs();
+                let hy: f32 = -ny * 1.05 + 0.12;
+                let a: f32 = hx * hx + hy * hy - 0.72;
+                (a * a * a - hx * hx * hy * hy * hy) * rad * 1.4
+            } else {
+                ((nx * nx + ny * ny).sqrt() - 1.0) * rad
+            };
+            let cov: f32 = (0.5 - dist_px).clamp(0.0, 1.0);
+            if cov <= 0.001 {
+                continue;
+            }
+            let is_feature: bool = if is_flag {
+                nx < -0.15
+                    && ny < 0.05
+                    && ((nx + 0.55) * (nx + 0.55) + (ny + 0.25) * (ny + 0.25)) < 0.09
+            } else if has_heart {
+                nx < -0.15
+                    && ny < -0.15
+                    && ((nx + 0.35) * (nx + 0.35) + (ny + 0.32) * (ny + 0.32)) < 0.05
+            } else {
+                let left_eye: bool =
+                    ((nx + 0.34) * (nx + 0.34) + (ny + 0.20) * (ny + 0.20)) < 0.028;
+                let right_eye: bool =
+                    ((nx - 0.34) * (nx - 0.34) + (ny + 0.20) * (ny + 0.20)) < 0.028;
+                let smile_r: f32 = (nx * nx + (ny - 0.06) * (ny - 0.06)).sqrt();
+                let smile: bool = ny > 0.16 && (smile_r - 0.46).abs() < 0.09 && nx.abs() < 0.45;
+                let has_eye: bool = left_eye || right_eye;
+                has_eye || smile
+            };
+            let rgb: [u8; 3] = if is_feature { accent_rgb } else { base_rgb };
+            let alpha_u8: u8 = (cov * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+            let off: usize = (py * out_w_u + px) * 4;
+            rgba[off] = rgb[0];
+            rgba[off + 1] = rgb[1];
+            rgba[off + 2] = rgb[2];
+            rgba[off + 3] = alpha_u8;
+        }
+    }
+    RasterizedGlyph::new(out_w, out_h, advance, rgba)
+}
+
+/// Deterministically rasterizes a multi-codepoint extended grapheme cluster (color emoji or base scalar with combining marks).
+///
+/// # Arguments
+///
+/// - `&str` - Extended grapheme cluster UTF-8 slice.
+/// - `f32` - Effective physical font size in pixels.
+/// - `TextStyle` - Active typography style.
+///
+/// # Returns
+///
+/// - `RasterizedGlyph` - Straight RGBA8 bitmap for emoji clusters or alpha8 bitmap for text clusters.
+#[must_use]
+pub fn rasterize_cluster_deterministic(
+    cluster: &str,
+    physical_size: f32,
+    style: TextStyle,
+) -> RasterizedGlyph {
+    if cluster.is_empty() {
+        return RasterizedGlyph::new(0, 0, 0, Vec::new());
+    }
+    if is_emoji_presentation_cluster(cluster) {
+        return rasterize_emoji_deterministic(cluster, physical_size);
+    }
+    for ch in cluster.chars() {
+        if !is_zero_width_or_combining(ch) {
+            let key: GlyphKey = GlyphKey::from_text_style(ch, physical_size, style);
+            return rasterize_glyph(key);
+        }
+    }
+    RasterizedGlyph::new(0, 0, 0, Vec::new())
+}
+
 /// Deterministically rasterizes non-ASCII / CJK glyphs into distinct, crisp stroke patterns.
 ///
 /// # Arguments
@@ -149,7 +320,15 @@ pub fn pack_glyph_strip_placements(
 /// - `RasterizedGlyph` - Bit-identical cross-platform coverage bitmap for `key`.
 #[must_use]
 pub fn rasterize_unicode_deterministic(key: GlyphKey) -> RasterizedGlyph {
+    if is_zero_width_or_combining(key.get_codepoint()) {
+        return RasterizedGlyph::new(0, 0, 0, Vec::new());
+    }
     let size_px: f32 = (key.get_size_tenths() as f32) * 0.1;
+    if is_emoji_unicode(key.get_codepoint()) {
+        let mut utf8_buf: [u8; 4] = [0; 4];
+        let text_slice: &str = key.get_codepoint().encode_utf8(&mut utf8_buf);
+        return rasterize_emoji_deterministic(text_slice, size_px);
+    }
     let out_h: u32 = (size_px * 0.88).round().max(8.0) as u32;
     let wide: bool = is_wide_unicode(key.get_codepoint());
     let target_adv: f32 = if wide {
@@ -342,6 +521,54 @@ pub(crate) fn record_fallback_font_load() {
     THREAD_FALLBACK_FONT_LOADS.with(|counter: &Cell<usize>| {
         counter.set(counter.get().saturating_add(1));
     });
+}
+
+/// Rasterizes a multi-codepoint extended grapheme cluster through the active OS native shaping engine, returning `None` when unavailable.
+///
+/// # Arguments
+///
+/// - `&str` - Extended grapheme cluster UTF-8 slice.
+/// - `f32` - Effective physical font size in pixels.
+/// - `TextStyle` - Active typography style.
+///
+/// # Returns
+///
+/// - `Option<RasterizedGlyph>` - Native alpha8 or straight RGBA8 bitmap when supported by the host OS.
+#[must_use]
+pub fn rasterize_native_cluster(
+    cluster: &str,
+    physical_size: f32,
+    style: TextStyle,
+) -> Option<RasterizedGlyph> {
+    if cluster.is_empty() {
+        return Some(RasterizedGlyph::new(0, 0, 0, Vec::new()));
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+    {
+        rasterize_coretext_cluster(cluster, physical_size, style)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        rasterize_web_canvas_cluster(cluster, physical_size, style)
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "watchos",
+        target_arch = "wasm32"
+    )))]
+    {
+        if is_emoji_presentation_cluster(cluster) {
+            return Some(rasterize_emoji_deterministic(cluster, physical_size));
+        }
+        for ch in cluster.chars() {
+            if !is_zero_width_or_combining(ch) {
+                let key: GlyphKey = GlyphKey::from_text_style(ch, physical_size, style);
+                return rasterize_native_glyph(key);
+            }
+        }
+        Some(RasterizedGlyph::new(0, 0, 0, Vec::new()))
+    }
 }
 
 /// Rasterizes a glyph through the active OS native font API, falling back to `None` if unavailable.
@@ -660,6 +887,53 @@ unsafe extern "C" {
     ///
     /// - `f64` - Descent distance below the baseline in points.
     fn CTFontGetDescent(font: *const c_void) -> f64;
+    /// Returns the symbolic traits bitmask of a CoreText font (including `kCTFontTraitColorGlyphs`).
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - A CoreText `CTFontRef` handle.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - CoreText symbolic traits bitmask.
+    fn CTFontGetSymbolicTraits(font: *const c_void) -> u32;
+    /// Creates an immutable shaped `CTLineRef` from a `CFAttributedStringRef` supporting ZWJ emoji, flags, skin tones, and combining marks.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Retained `CFAttributedStringRef`.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Retained `CTLineRef` handle.
+    fn CTLineCreateWithAttributedString(attr_string: *const c_void) -> *mut c_void;
+    /// Queries typographic advance width, ascent, descent, and leading of a shaped `CTLineRef`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Target `CTLineRef`.
+    /// - `*mut f64` - Optional output ascent in points.
+    /// - `*mut f64` - Optional output descent in points.
+    /// - `*mut f64` - Optional output leading in points.
+    ///
+    /// # Returns
+    ///
+    /// - `f64` - Total typographic advance width of the line.
+    fn CTLineGetTypographicBounds(
+        line: *const c_void,
+        ascent: *mut f64,
+        descent: *mut f64,
+        leading: *mut f64,
+    ) -> f64;
+    /// Draws a shaped `CTLineRef` (including full-color `sbix` emoji runs) into a CoreGraphics context at its current text position.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Source `CTLineRef`.
+    /// - `*mut c_void` - Target `CGContextRef`.
+    fn CTLineDraw(line: *const c_void, context: *mut c_void);
+    /// Attribute key binding a `CTFontRef` inside a `CFAttributedString` attribute dictionary.
+    static kCTFontAttributeName: *const c_void;
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
@@ -681,12 +955,54 @@ unsafe extern "C" {
         chars: *const u16,
         num_chars: isize,
     ) -> *mut c_void;
+    /// Creates an immutable `CFDictionaryRef` from parallel key and value arrays.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Allocator pointer (null for default).
+    /// - `*const *const c_void` - Pointer to key handles.
+    /// - `*const *const c_void` - Pointer to value handles.
+    /// - `isize` - Entry count.
+    /// - `*const c_void` - Key callbacks pointer.
+    /// - `*const c_void` - Value callbacks pointer.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Retained `CFDictionaryRef`.
+    fn CFDictionaryCreate(
+        allocator: *const c_void,
+        keys: *const *const c_void,
+        values: *const *const c_void,
+        num_values: isize,
+        key_callbacks: *const c_void,
+        value_callbacks: *const c_void,
+    ) -> *mut c_void;
+    /// Creates an immutable `CFAttributedStringRef` pairing `string` with `attributes`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Allocator pointer (null for default).
+    /// - `*const c_void` - Source `CFStringRef`.
+    /// - `*const c_void` - Attribute `CFDictionaryRef`.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Retained `CFAttributedStringRef`.
+    fn CFAttributedStringCreate(
+        alloc: *const c_void,
+        string: *const c_void,
+        attributes: *const c_void,
+    ) -> *mut c_void;
     /// Decrements the reference count of a CoreFoundation object.
     ///
     /// # Arguments
     ///
     /// - `*const c_void` - CoreFoundation handle to release.
     fn CFRelease(cf: *const c_void);
+    /// Standard CoreFoundation dictionary key callbacks for CFType keys.
+    static kCFTypeDictionaryKeyCallBacks: c_void;
+    /// Standard CoreFoundation dictionary value callbacks for CFType values.
+    static kCFTypeDictionaryValueCallBacks: c_void;
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
@@ -698,6 +1014,12 @@ unsafe extern "C" {
     ///
     /// - `*mut c_void` - Retained `CGColorSpaceRef`.
     fn CGColorSpaceCreateDeviceGray() -> *mut c_void;
+    /// Creates a device-dependent RGB `CGColorSpaceRef` for color emoji rasterization.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Retained RGB `CGColorSpaceRef`.
+    fn CGColorSpaceCreateDeviceRGB() -> *mut c_void;
     /// Releases a `CGColorSpaceRef`.
     ///
     /// # Arguments
@@ -755,6 +1077,31 @@ unsafe extern "C" {
     /// - `f64` - Grayscale luminance `[0.0, 1.0]`.
     /// - `f64` - Alpha opacity `[0.0, 1.0]`.
     fn CGContextSetGrayFillColor(ctx: *mut c_void, gray: f64, alpha: f64);
+    /// Sets the RGBA fill color for an RGB CoreGraphics context.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Target `CGContextRef`.
+    /// - `f64` - Red channel `[0.0, 1.0]`.
+    /// - `f64` - Green channel `[0.0, 1.0]`.
+    /// - `f64` - Blue channel `[0.0, 1.0]`.
+    /// - `f64` - Alpha channel `[0.0, 1.0]`.
+    fn CGContextSetRGBFillColor(ctx: *mut c_void, red: f64, green: f64, blue: f64, alpha: f64);
+    /// Sets the text drawing origin inside a CoreGraphics context before `CTLineDraw`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Target `CGContextRef`.
+    /// - `f64` - Baseline X coordinate.
+    /// - `f64` - Baseline Y coordinate.
+    fn CGContextSetTextPosition(ctx: *mut c_void, x: f64, y: f64);
+    /// Sets the CoreGraphics text transformation matrix.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Target `CGContextRef`.
+    /// - `CtAffineTransform` - Affine text transform matrix.
+    fn CGContextSetTextMatrix(ctx: *mut c_void, transform: CtAffineTransform);
     /// Enables or disables anti-aliasing on a CoreGraphics context.
     ///
     /// # Arguments
@@ -848,23 +1195,28 @@ fn release_coretext_entry(entry: &mut CoreTextFontCacheEntry) {
     }
 }
 
-/// Releases the scratch CoreGraphics bitmap context, cached CoreText `CTFontRef` handles, and singleton grayscale `CGColorSpaceRef`.
+/// Releases the scratch CoreGraphics bitmap contexts, cached CoreText `CTFontRef` handles, and singleton `CGColorSpaceRef` handles.
 ///
 /// # Arguments
 ///
-/// - `*mut c_void` - Cached grayscale `CGColorSpaceRef` (may be null).
-/// - `*mut c_void` - Cached scratch `CGBitmapContextRef` (may be null).
+/// - `(*mut c_void, *mut c_void)` - Cached `(gray_space, rgb_space)` `CGColorSpaceRef` handles (may be null).
+/// - `(*mut c_void, *mut c_void)` - Cached `(scratch_ctx, rgba_scratch_ctx)` `CGBitmapContextRef` handles (may be null).
 /// - `&mut [CoreTextFontCacheEntry]` - Active cached CoreText font entries to release.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) fn release_coretext_cache(
-    gray_space: *mut c_void,
-    scratch_ctx: *mut c_void,
+    spaces: (*mut c_void, *mut c_void),
+    contexts: (*mut c_void, *mut c_void),
     slots: &mut [CoreTextFontCacheEntry],
 ) {
+    let (gray_space, rgb_space): (*mut c_void, *mut c_void) = spaces;
+    let (scratch_ctx, rgba_scratch_ctx): (*mut c_void, *mut c_void) = contexts;
     // SAFETY: Every cached handle was created by CoreText/CoreGraphics and retained exclusively by this thread-local cache.
     unsafe {
         if !scratch_ctx.is_null() {
             CGContextRelease(scratch_ctx);
+        }
+        if !rgba_scratch_ctx.is_null() {
+            CGContextRelease(rgba_scratch_ctx);
         }
         for entry in slots.iter_mut() {
             release_coretext_entry(entry);
@@ -872,6 +1224,100 @@ pub(crate) fn release_coretext_cache(
         if !gray_space.is_null() {
             CGColorSpaceRelease(gray_space);
         }
+        if !rgb_space.is_null() {
+            CGColorSpaceRelease(rgb_space);
+        }
+    }
+}
+
+/// Ensures the thread-local premultiplied RGBA8 CoreGraphics scratch `CGBitmapContextRef` can accommodate `(need_w, need_h)` pixels.
+///
+/// # Arguments
+///
+/// - `&mut CoreTextFontCache` - Thread-local CoreText cache owning the RGBA scratch bitmap and context.
+/// - `usize` - Minimum required pixel width.
+/// - `usize` - Minimum required pixel height.
+///
+/// # Returns
+///
+/// - `Option<*mut c_void>` - Ready RGBA8 scratch `CGBitmapContextRef`, or `None` on CoreGraphics allocation failure.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+fn ensure_coretext_rgba_scratch_context(
+    cache: &mut CoreTextFontCache,
+    need_w: usize,
+    need_h: usize,
+) -> Option<*mut c_void> {
+    if !cache.rgba_scratch_ctx.is_null()
+        && cache.rgba_scratch_w >= need_w
+        && cache.rgba_scratch_h >= need_h
+    {
+        return Some(cache.rgba_scratch_ctx);
+    }
+    // SAFETY: Releases any prior RGBA `CGBitmapContextRef` before reallocating `rgba_scratch_buf`, then creates and configures a new context.
+    unsafe {
+        if cache.rgb_space.is_null() {
+            cache.rgb_space = CGColorSpaceCreateDeviceRGB();
+            if cache.rgb_space.is_null() {
+                return None;
+            }
+        }
+        if !cache.rgba_scratch_ctx.is_null() {
+            CGContextRelease(cache.rgba_scratch_ctx);
+            cache.rgba_scratch_ctx = null_mut();
+        }
+        let next_w: usize = need_w.max(CORETEXT_SCRATCH_INIT_DIM).next_power_of_two();
+        let next_h: usize = need_h.max(CORETEXT_SCRATCH_INIT_DIM).next_power_of_two();
+        cache.rgba_scratch_buf.clear();
+        cache.rgba_scratch_buf.resize(next_w * next_h * 4, 0);
+        let ctx: *mut c_void = CGBitmapContextCreate(
+            cache.rgba_scratch_buf.as_mut_ptr().cast::<c_void>(),
+            next_w,
+            next_h,
+            8,
+            next_w * 4,
+            cache.rgb_space,
+            CG_IMAGE_ALPHA_PREMULTIPLIED_LAST,
+        );
+        if ctx.is_null() {
+            cache.rgba_scratch_w = 0;
+            cache.rgba_scratch_h = 0;
+            return None;
+        }
+        CGContextSetAllowsAntialiasing(ctx, true);
+        CGContextSetShouldAntialias(ctx, true);
+        CGContextSetAllowsFontSmoothing(ctx, true);
+        CGContextSetShouldSmoothFonts(ctx, true);
+        CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
+        cache.rgba_scratch_ctx = ctx;
+        cache.rgba_scratch_w = next_w;
+        cache.rgba_scratch_h = next_h;
+        Some(ctx)
+    }
+}
+
+/// Un-premultiplies one row of premultiplied RGBA8 pixels into straight RGBA8 bytes appended to `dst` while clearing `src_row` to zero.
+///
+/// # Arguments
+///
+/// - `&mut [u8]` - Source premultiplied RGBA8 row slice cleared in place after copy.
+/// - `&mut Vec<u8>` - Destination straight RGBA8 buffer.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+fn unpremultiply_coretext_rgba_row(src_row: &mut [u8], dst: &mut Vec<u8>) {
+    for px in src_row.as_chunks_mut::<4>().0.iter_mut() {
+        let alpha: u8 = px[3];
+        if alpha == 0 {
+            dst.extend_from_slice(&[0, 0, 0, 0]);
+        } else if alpha == 255 {
+            dst.extend_from_slice(px);
+        } else {
+            let a_u32: u32 = alpha as u32;
+            let half: u32 = a_u32 >> 1;
+            let red: u8 = (((px[0] as u32) * 255 + half) / a_u32).min(255) as u8;
+            let green: u8 = (((px[1] as u32) * 255 + half) / a_u32).min(255) as u8;
+            let blue: u8 = (((px[2] as u32) * 255 + half) / a_u32).min(255) as u8;
+            dst.extend_from_slice(&[red, green, blue, alpha]);
+        }
+        *px = [0, 0, 0, 0];
     }
 }
 
@@ -1109,6 +1555,10 @@ fn rasterize_coretext_entry_into(
     key: GlyphKey,
     dst: &mut Vec<u8>,
 ) -> Option<(u32, u32, u32)> {
+    if is_zero_width_or_combining(key.get_codepoint()) {
+        dst.clear();
+        return Some((0, 0, 0));
+    }
     let mut utf16_buf: [u16; 2] = [0; 2];
     let encoded: &[u16] = key.get_codepoint().encode_utf16(&mut utf16_buf);
     let count: isize = encoded.len() as isize;
@@ -1210,6 +1660,48 @@ fn rasterize_coretext_entry_into(
             dst.resize(pixel_count, 0);
             return Some((out_w, out_h, advance));
         }
+        let is_color_font: bool =
+            (CTFontGetSymbolicTraits(active_font) & CT_FONT_TRAIT_COLOR_GLYPHS) != 0;
+        if is_color_font {
+            let active_ascent: f64 = CTFontGetAscent(active_font).max(base_ascent);
+            let active_descent: f64 = CTFontGetDescent(active_font).max(base_descent);
+            let color_h: u32 = (active_ascent + active_descent).ceil().max(8.0) as u32 + 2;
+            let color_w: u32 = (adv_f64.ceil() + 4.0).max(color_h as f64) as u32;
+            let color_w_usize: usize = color_w as usize;
+            let color_h_usize: usize = color_h as usize;
+            let rgba_ctx: *mut c_void =
+                ensure_coretext_rgba_scratch_context(cache, color_w_usize, color_h_usize)?;
+            let rgba_w: usize = cache.rgba_scratch_w;
+            let rgba_h: usize = cache.rgba_scratch_h;
+            let clip_rect: CtRect = CtRect {
+                origin: CtPoint {
+                    x: 0.0,
+                    y: (rgba_h - color_h_usize) as f64,
+                },
+                size: CtSize {
+                    width: color_w_usize as f64,
+                    height: color_h_usize as f64,
+                },
+            };
+            let pos: CtPoint = CtPoint {
+                x: 1.0,
+                y: ((rgba_h - color_h_usize) as f64) + active_descent.ceil() + 1.0,
+            };
+            CGContextSaveGState(rgba_ctx);
+            CGContextClipToRect(rgba_ctx, clip_rect);
+            CTFontDrawGlyphs(active_font, glyphs.as_ptr(), &pos, 1, rgba_ctx);
+            CGContextRestoreGState(rgba_ctx);
+            dst.clear();
+            dst.reserve(color_w_usize * color_h_usize * 4);
+            let row_bytes: usize = color_w_usize * 4;
+            for row in 0..color_h_usize {
+                let src_off: usize = row * rgba_w * 4;
+                let row_slice: &mut [u8] =
+                    &mut cache.rgba_scratch_buf[src_off..src_off + row_bytes];
+                unpremultiply_coretext_rgba_row(row_slice, dst);
+            }
+            return Some((color_w, color_h, advance));
+        }
         let cg_ctx: *mut c_void = ensure_coretext_scratch_context(cache, out_w_usize, out_h_usize)?;
         let scratch_w: usize = cache.scratch_w;
         let scratch_h: usize = cache.scratch_h;
@@ -1276,6 +1768,164 @@ fn rasterize_coretext_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
     let (out_w, out_h, advance): (u32, u32, u32) =
         rasterize_coretext_glyph_into(key, &mut coverage)?;
     Some(RasterizedGlyph::new(out_w, out_h, advance, coverage))
+}
+
+/// Rasterizes a multi-codepoint extended grapheme cluster (ZWJ emoji, flags, skin-tone sequences, VS16 emoji, or combining marks) using Apple CoreText `CTLine`.
+///
+/// # Arguments
+///
+/// - `&str` - Extended grapheme cluster UTF-8 slice.
+/// - `f32` - Effective physical font size in pixels.
+/// - `TextStyle` - Active typography style.
+///
+/// # Returns
+///
+/// - `Option<RasterizedGlyph>` - Straight RGBA8 bitmap for color emoji or alpha8 bitmap for monochrome combining clusters.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+fn rasterize_coretext_cluster(
+    cluster: &str,
+    physical_size: f32,
+    style: TextStyle,
+) -> Option<RasterizedGlyph> {
+    let utf16: Vec<u16> = cluster.encode_utf16().collect();
+    if utf16.is_empty() {
+        return Some(RasterizedGlyph::new(0, 0, 0, Vec::new()));
+    }
+    let style_key: GlyphKey = GlyphKey::from_text_style('A', physical_size, style);
+    let expect_color: bool = is_emoji_presentation_cluster(cluster);
+    CORETEXT_FONT_CACHE.with(|cell: &RefCell<CoreTextFontCache>| {
+        let mut cache: RefMut<'_, CoreTextFontCache> = cell.try_borrow_mut().ok()?;
+        let entry_idx: usize = lookup_or_create_coretext_entry(&mut cache, style_key)?;
+        let (base_font, base_ascent, base_descent): (*mut c_void, f64, f64) = {
+            let entry: &CoreTextFontCacheEntry = &cache.slots[entry_idx];
+            (entry.font, entry.ascent, entry.descent)
+        };
+        // SAFETY: All created CoreFoundation and CoreText objects are explicitly released before returning.
+        unsafe {
+            let cf_str: *mut c_void =
+                CFStringCreateWithCharacters(null(), utf16.as_ptr(), utf16.len() as isize);
+            if cf_str.is_null() {
+                return None;
+            }
+            let keys: [*const c_void; 1] = [kCTFontAttributeName];
+            let values: [*const c_void; 1] = [base_font as *const c_void];
+            let attrs: *mut c_void = CFDictionaryCreate(
+                null(),
+                keys.as_ptr(),
+                values.as_ptr(),
+                1,
+                &raw const kCFTypeDictionaryKeyCallBacks,
+                &raw const kCFTypeDictionaryValueCallBacks,
+            );
+            if attrs.is_null() {
+                CFRelease(cf_str);
+                return None;
+            }
+            let attr_str: *mut c_void = CFAttributedStringCreate(null(), cf_str, attrs);
+            CFRelease(attrs);
+            CFRelease(cf_str);
+            if attr_str.is_null() {
+                return None;
+            }
+            let line: *mut c_void = CTLineCreateWithAttributedString(attr_str);
+            CFRelease(attr_str);
+            if line.is_null() {
+                return None;
+            }
+            let mut line_ascent: f64 = 0.0;
+            let mut line_descent: f64 = 0.0;
+            let mut line_leading: f64 = 0.0;
+            let adv_f64: f64 = CTLineGetTypographicBounds(
+                line,
+                &mut line_ascent,
+                &mut line_descent,
+                &mut line_leading,
+            );
+            let eff_ascent: f64 = base_ascent.max(line_ascent);
+            let eff_descent: f64 = base_descent.max(line_descent);
+            let advance: u32 = adv_f64.round().max(1.0) as u32;
+            let out_h: u32 = (eff_ascent + eff_descent).ceil().max(8.0) as u32 + 2;
+            let out_w: u32 = (adv_f64.ceil() + 4.0).max(4.0) as u32;
+            let out_w_usize: usize = out_w as usize;
+            let out_h_usize: usize = out_h as usize;
+            let Some(rgba_ctx) =
+                ensure_coretext_rgba_scratch_context(&mut cache, out_w_usize, out_h_usize)
+            else {
+                CFRelease(line);
+                return None;
+            };
+            let rgba_w: usize = cache.rgba_scratch_w;
+            let rgba_h: usize = cache.rgba_scratch_h;
+            let clip_rect: CtRect = CtRect {
+                origin: CtPoint {
+                    x: 0.0,
+                    y: (rgba_h - out_h_usize) as f64,
+                },
+                size: CtSize {
+                    width: out_w_usize as f64,
+                    height: out_h_usize as f64,
+                },
+            };
+            let identity: CtAffineTransform = CtAffineTransform {
+                a: 1.0,
+                b: 0.0,
+                c: 0.0,
+                d: 1.0,
+                tx: 0.0,
+                ty: 0.0,
+            };
+            CGContextSaveGState(rgba_ctx);
+            CGContextClipToRect(rgba_ctx, clip_rect);
+            CGContextSetTextMatrix(rgba_ctx, identity);
+            CGContextSetRGBFillColor(rgba_ctx, 1.0, 1.0, 1.0, 1.0);
+            CGContextSetTextPosition(
+                rgba_ctx,
+                1.0,
+                ((rgba_h - out_h_usize) as f64) + eff_descent.ceil() + 1.0,
+            );
+            CTLineDraw(line, rgba_ctx);
+            CGContextRestoreGState(rgba_ctx);
+            CFRelease(line);
+            let row_bytes: usize = out_w_usize * 4;
+            let mut is_chromatic: bool = expect_color;
+            if !is_chromatic {
+                for row in 0..out_h_usize {
+                    let src_off: usize = row * rgba_w * 4;
+                    let row_slice: &[u8] = &cache.rgba_scratch_buf[src_off..src_off + row_bytes];
+                    for px in row_slice.as_chunks::<4>().0.iter() {
+                        if px[3] > 8 && (px[0] != px[1] || px[1] != px[2]) {
+                            is_chromatic = true;
+                            break;
+                        }
+                    }
+                    if is_chromatic {
+                        break;
+                    }
+                }
+            }
+            if is_chromatic {
+                let mut rgba_out: Vec<u8> = Vec::with_capacity(out_w_usize * out_h_usize * 4);
+                for row in 0..out_h_usize {
+                    let src_off: usize = row * rgba_w * 4;
+                    let row_slice: &mut [u8] =
+                        &mut cache.rgba_scratch_buf[src_off..src_off + row_bytes];
+                    unpremultiply_coretext_rgba_row(row_slice, &mut rgba_out);
+                }
+                return Some(RasterizedGlyph::new(out_w, out_h, advance, rgba_out));
+            }
+            let mut alpha_out: Vec<u8> = Vec::with_capacity(out_w_usize * out_h_usize);
+            for row in 0..out_h_usize {
+                let src_off: usize = row * rgba_w * 4;
+                let row_slice: &mut [u8] =
+                    &mut cache.rgba_scratch_buf[src_off..src_off + row_bytes];
+                for px in row_slice.as_chunks_mut::<4>().0.iter_mut() {
+                    alpha_out.push(px[3]);
+                    *px = [0, 0, 0, 0];
+                }
+            }
+            Some(RasterizedGlyph::new(out_w, out_h, advance, alpha_out))
+        }
+    })
 }
 
 /// Batch-rasterizes missing CoreText glyphs under a single thread-local cache borrow.
@@ -2713,7 +3363,9 @@ fn rasterize_freetype_entry_into(
             return None;
         }
         let active_face: *mut FtFaceRec = slot_ref.face;
-        if load_glyph(active_face, glyph_idx, FT_LOAD_RENDER) != 0 {
+        if load_glyph(active_face, glyph_idx, FT_LOAD_RENDER | FT_LOAD_COLOR) != 0
+            && load_glyph(active_face, glyph_idx, FT_LOAD_RENDER) != 0
+        {
             return None;
         }
         let face_ref: &FtFaceRec = &*active_face;
@@ -2736,6 +3388,57 @@ fn rasterize_freetype_entry_into(
         let advance: u32 = adv_px as u32;
         let out_w_usize: usize = out_w as usize;
         let out_h_usize: usize = out_h as usize;
+        if slot.bitmap.pixel_mode == FT_PIXEL_MODE_BGRA {
+            dst.clear();
+            dst.resize(out_w_usize * out_h_usize * 4, 0);
+            if bmp_w > 0 && bmp_h > 0 && !slot.bitmap.buffer.is_null() {
+                let pitch: i32 = slot.bitmap.pitch;
+                let abs_pitch: usize = pitch.unsigned_abs() as usize;
+                let x_clip_start: usize = (-dst_x0).max(0) as usize;
+                let x_clip_end: usize =
+                    (bmp_w as usize).min((out_w as i32 - dst_x0).max(0) as usize);
+                for py in 0..(bmp_h as usize) {
+                    let ty: i32 = dst_y0 + (py as i32);
+                    if ty < 0 || ty >= (out_h as i32) {
+                        continue;
+                    }
+                    let src_row: usize = if pitch >= 0 {
+                        py
+                    } else {
+                        (bmp_h as usize) - 1 - py
+                    };
+                    let row_ptr: *const u8 = slot.bitmap.buffer.add(src_row * abs_pitch);
+                    let dst_row: usize = (ty as usize) * out_w_usize;
+                    for px in x_clip_start..x_clip_end {
+                        let b_val: u8 = *row_ptr.add(px * 4);
+                        let g_val: u8 = *row_ptr.add(px * 4 + 1);
+                        let r_val: u8 = *row_ptr.add(px * 4 + 2);
+                        let a_val: u8 = *row_ptr.add(px * 4 + 3);
+                        let tx: usize = (dst_x0 + (px as i32)) as usize;
+                        let dst_off: usize = (dst_row + tx) * 4;
+                        if a_val == 0 {
+                            continue;
+                        }
+                        if a_val == 255 {
+                            dst[dst_off] = r_val;
+                            dst[dst_off + 1] = g_val;
+                            dst[dst_off + 2] = b_val;
+                            dst[dst_off + 3] = 255;
+                        } else {
+                            let a_u32: u32 = a_val as u32;
+                            let half: u32 = a_u32 >> 1;
+                            dst[dst_off] = (((r_val as u32) * 255 + half) / a_u32).min(255) as u8;
+                            dst[dst_off + 1] =
+                                (((g_val as u32) * 255 + half) / a_u32).min(255) as u8;
+                            dst[dst_off + 2] =
+                                (((b_val as u32) * 255 + half) / a_u32).min(255) as u8;
+                            dst[dst_off + 3] = a_val;
+                        }
+                    }
+                }
+            }
+            return Some((out_w, out_h, advance));
+        }
         dst.clear();
         dst.resize(out_w_usize * out_h_usize, 0);
         if bmp_w > 0 && bmp_h > 0 && !slot.bitmap.buffer.is_null() {
@@ -3258,16 +3961,45 @@ fn rasterize_web_canvas_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>>
                     )));
                     continue;
                 }
-                let mut coverage: Vec<u8> = Vec::with_capacity(gw * gh);
                 let px_x: usize = placement.get_x() as usize;
                 let px_y: usize = placement.get_y() as usize;
+                let expect_color: bool = is_emoji_unicode(placement.get_key().get_codepoint());
+                let mut has_color_px: bool = expect_color;
+                if !has_color_px {
+                    for row in 0..gh {
+                        let row_start: usize = ((px_y + row) * strip_w_usize + px_x) * 4;
+                        let row_end: usize = row_start + gw * 4;
+                        if row_end <= rgba.0.len() {
+                            for px in rgba.0[row_start..row_end].as_chunks::<4>().0.iter() {
+                                if px[3] > 8 && (px[0] != px[1] || px[1] != px[2]) {
+                                    has_color_px = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if has_color_px {
+                            break;
+                        }
+                    }
+                }
+                let mut coverage: Vec<u8> = if has_color_px {
+                    Vec::with_capacity(gw * gh * 4)
+                } else {
+                    Vec::with_capacity(gw * gh)
+                };
                 for row in 0..gh {
                     let row_start: usize = ((px_y + row) * strip_w_usize + px_x) * 4;
                     let row_end: usize = row_start + gw * 4;
                     if row_end <= rgba.0.len() {
-                        for px in rgba.0[row_start..row_end].as_chunks::<4>().0.iter() {
-                            coverage.push(px[3]);
+                        if has_color_px {
+                            coverage.extend_from_slice(&rgba.0[row_start..row_end]);
+                        } else {
+                            for px in rgba.0[row_start..row_end].as_chunks::<4>().0.iter() {
+                                coverage.push(px[3]);
+                            }
                         }
+                    } else if has_color_px {
+                        coverage.resize(coverage.len() + gw * 4, 0);
                     } else {
                         coverage.resize(coverage.len() + gw, 0);
                     }
@@ -3282,6 +4014,89 @@ fn rasterize_web_canvas_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>>
             results
         })
         .unwrap_or_else(|_| vec![None; keys.len()])
+}
+
+/// Rasterizes a multi-codepoint extended grapheme cluster on Web Canvas 2D preserving full color RGBA8 for emoji sequences and alpha8 for monochrome combining clusters.
+///
+/// # Arguments
+///
+/// - `&str` - Extended grapheme cluster UTF-8 slice.
+/// - `f32` - Effective physical font size in pixels.
+/// - `TextStyle` - Active typography style.
+///
+/// # Returns
+///
+/// - `Option<RasterizedGlyph>` - Native browser Canvas 2D rasterized cluster bitmap.
+#[cfg(target_arch = "wasm32")]
+fn rasterize_web_canvas_cluster(
+    cluster: &str,
+    physical_size: f32,
+    style: TextStyle,
+) -> Option<RasterizedGlyph> {
+    let style_key: GlyphKey = GlyphKey::from_text_style('A', physical_size, style);
+    let size_px: f32 = ((style_key.get_size_tenths() as f32) * 0.1).max(8.0);
+    let expect_color: bool = is_emoji_presentation_cluster(cluster);
+    WEB_FONT_SCRATCH
+        .try_with(|cell: &RefCell<WebFontScratch>| {
+            let mut scratch: RefMut<'_, WebFontScratch> = cell.try_borrow_mut().ok()?;
+            let init_dim: u32 = ((size_px * 2.0).ceil() as u32).max(WEB_FONT_SCRATCH_INIT_DIM);
+            ensure_web_surface(&mut scratch, (init_dim, init_dim), false)?;
+            let (out_w, out_h, advance): (u32, u32, u32) = {
+                let WebFontScratch {
+                    readback_ctx2d,
+                    readback_last_sig,
+                    css_cache,
+                    ..
+                } = &mut *scratch;
+                let ctx2d_ref: &CanvasRenderingContext2d = readback_ctx2d.as_ref()?;
+                apply_web_css_font(ctx2d_ref, readback_last_sig, css_cache, style_key);
+                let measured_w: f64 = ctx2d_ref
+                    .measure_text(cluster)
+                    .map(|metrics: TextMetrics| metrics.width())
+                    .unwrap_or((size_px * WIDE_EMOJI_ADVANCE_RATIO) as f64);
+                let adv: u32 = measured_w.round().max(4.0) as u32;
+                let height_val: u32 = (size_px * 1.25).ceil().max(10.0) as u32;
+                let width_val: u32 = (measured_w.ceil() as u32 + 4).max(height_val);
+                (width_val, height_val, adv)
+            };
+            ensure_web_surface(&mut scratch, (out_w, out_h), false)?;
+            let WebFontScratch {
+                readback_ctx2d,
+                readback_last_sig,
+                css_cache,
+                total_readbacks,
+                ..
+            } = &mut *scratch;
+            let ctx2d_ref: &CanvasRenderingContext2d = readback_ctx2d.as_ref()?;
+            ctx2d_ref.clear_rect(0.0, 0.0, out_w as f64, out_h as f64);
+            apply_web_css_font(ctx2d_ref, readback_last_sig, css_cache, style_key);
+            let draw_y: f64 = (out_h as f64) * 0.5 + (size_px as f64) * 0.365;
+            let _: Result<(), JsValue> = ctx2d_ref.fill_text(cluster, 1.0, draw_y);
+            let img: ImageData = ctx2d_ref
+                .get_image_data(0.0, 0.0, out_w as f64, out_h as f64)
+                .ok()?;
+            *total_readbacks = total_readbacks.saturating_add(1);
+            let rgba: Clamped<Vec<u8>> = img.data();
+            let mut is_color: bool = expect_color;
+            if !is_color {
+                for px in rgba.0.as_chunks::<4>().0.iter() {
+                    if px[3] > 8 && (px[0] != px[1] || px[1] != px[2]) {
+                        is_color = true;
+                        break;
+                    }
+                }
+            }
+            if is_color {
+                return Some(RasterizedGlyph::new(out_w, out_h, advance, rgba.0));
+            }
+            let mut alpha: Vec<u8> = Vec::with_capacity((out_w as usize) * (out_h as usize));
+            for px in rgba.0.as_chunks::<4>().0.iter() {
+                alpha.push(px[3]);
+            }
+            Some(RasterizedGlyph::new(out_w, out_h, advance, alpha))
+        })
+        .ok()
+        .flatten()
 }
 
 /// Rasterizes a single glyph on Web delegating to the pre-cached CSS + CPU-backed strip rasterizer.

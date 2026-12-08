@@ -3999,3 +3999,114 @@ fn docs_portable_href_navigation_and_directory_quick_chips_clear_and_toggle_all(
     let _: bool = theme_state.get_mode().set_if_changed(ThemeMode::Dark);
     let _: FrameStats = app.step_frame().expect("dir dark theme frame");
 }
+
+#[test]
+fn docs_viewer_persists_theme_scheme_and_follows_system_color_scheme_across_restart() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let page_home: DocPage = DocPage::new(
+        "/".to_string(),
+        "Home".to_string(),
+        0,
+        "Home".to_string(),
+        "Home".to_string(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let site: DocSite = DocSite::new("Euv Docs".to_string(), "Docs".to_string(), vec![page_home]);
+    let shared_storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
+    let mut cfg1: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg1
+        .get_mut_window()
+        .set_size(1280, 800)
+        .set_render(RenderConfig::software());
+    let platform1: HeadlessPlatform = HeadlessPlatform::default()
+        .with_storage(shared_storage.clone())
+        .with_system_dark_mode(false);
+    let mut app1: App = App::with_platform(cfg1, Box::new(platform1)).expect("docs app1");
+    let tokens1: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state1: DocsViewerState = DocsViewerState::new(
+        site.clone(),
+        Signal::new("/".to_string()),
+        Signal::new(String::new()),
+        tokens1,
+    );
+    let st1_mount: DocsViewerState = state1.clone();
+    let _: NodeId = app1.mount(move || mount_docs_viewer_with_state(&st1_mount));
+    let _: FrameStats = app1.step_frame().expect("docs app1 initial");
+    state1.set_theme_mode_preference(ThemeModePreference::System, false);
+    let _: FrameStats = app1.step_frame().expect("docs app1 system mode");
+    assert_eq!(
+        state1.get_theme().get_mode().get_untracked(),
+        ThemeMode::Light
+    );
+    let wid1: WindowId = app1.get_window_state().get_id();
+    app1.dispatch_window_event(WindowEvent::ThemeChanged(wid1, ThemeMode::Dark));
+    let _: FrameStats = app1.step_frame().expect("docs app1 system dark");
+    assert_eq!(
+        state1.get_theme().get_mode().get_untracked(),
+        ThemeMode::Dark
+    );
+    state1.cycle_theme_mode_preference(true);
+    assert_eq!(
+        state1.get_theme().get_mode_preference().get_untracked(),
+        ThemeModePreference::Light
+    );
+    state1.toggle_theme_mode();
+    assert_eq!(
+        state1.get_theme().get_mode().get_untracked(),
+        ThemeMode::Dark
+    );
+    let _: bool = state1.get_scheme_menu_open().set_if_changed(true);
+    let _: FrameStats = app1.step_frame().expect("docs app1 open scheme menu");
+    if let Some(sys_pt) = find_visible_a11y_point(&app1, "System") {
+        click_point_headless(&mut app1, sys_pt);
+    }
+    if let Some(dark_pt) = find_visible_a11y_point(&app1, "Dark") {
+        click_point_headless(&mut app1, dark_pt);
+    }
+    let _: bool = state1
+        .get_theme()
+        .get_scheme()
+        .set_if_changed(DesignScheme::Linear);
+    state1.set_theme_mode_preference(ThemeModePreference::Dark, false);
+    let _: FrameStats = app1.step_frame().expect("docs app1 persist linear dark");
+    drop(app1);
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let mut cfg2: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg2
+        .get_mut_window()
+        .set_size(1280, 800)
+        .set_render(RenderConfig::software());
+    let platform2: HeadlessPlatform = HeadlessPlatform::default()
+        .with_storage(shared_storage)
+        .with_system_dark_mode(false);
+    let mut app2: App = App::with_platform(cfg2, Box::new(platform2)).expect("docs app2");
+    let tokens2: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state2: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/".to_string()),
+        Signal::new(String::new()),
+        tokens2,
+    );
+    let st2_mount: DocsViewerState = state2.clone();
+    let _: NodeId = app2.mount(move || mount_docs_viewer_with_state(&st2_mount));
+    let _: FrameStats = app2.step_frame().expect("docs app2 restored frame");
+    assert_eq!(
+        state2.get_theme().get_scheme().get_untracked(),
+        DesignScheme::Linear
+    );
+    assert_eq!(
+        state2.get_theme().get_mode().get_untracked(),
+        ThemeMode::Dark
+    );
+    assert_eq!(
+        state2.get_theme().get_mode_preference().get_untracked(),
+        ThemeModePreference::Dark
+    );
+}

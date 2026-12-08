@@ -158,6 +158,34 @@ unsafe extern "system" {
     fn timeBeginPeriod(period: u32) -> u32;
 }
 
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    /// Reads a typed registry value (`RegGetValueW`) from Windows Registry.
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Root registry key handle (`HKEY_CURRENT_USER`).
+    /// - `*const u16` - Null-terminated UTF-16 subkey path.
+    /// - `*const u16` - Null-terminated UTF-16 value name.
+    /// - `u32` - Allowed type bitmask (`RRF_RT_REG_DWORD`).
+    /// - `*mut u32` - Optional output registry value type.
+    /// - `*mut c_void` - Output data buffer pointer.
+    /// - `*mut u32` - Input/output buffer size in bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - `ERROR_SUCCESS` (`0`) on success.
+    fn RegGetValueW(
+        hkey: isize,
+        sub_key: *const u16,
+        value: *const u16,
+        flags: u32,
+        reg_type: *mut u32,
+        data: *mut c_void,
+        data_len: *mut u32,
+    ) -> i32;
+}
+
 #[link(name = "user32")]
 unsafe extern "system" {
     /// Registers a Win32 window class.
@@ -5335,7 +5363,11 @@ pub(crate) fn win32_drain_queued_events(
                 events.push(WindowEvent::System(SystemEvent::ClipboardChanged));
             }
             Win32EventPayload::ThemeUpdated => {
-                events.push(WindowEvent::ThemeChanged(wid, ThemeMode::Light));
+                let next_theme: ThemeMode = win32_system_theme();
+                if let Some(rec) = windows.get_mut(&wid) {
+                    rec.get_mut_state().set_system_theme(next_theme);
+                }
+                events.push(WindowEvent::ThemeChanged(wid, next_theme));
             }
             Win32EventPayload::PowerStatusChanged(low_power) => {
                 events.push(WindowEvent::System(SystemEvent::LowPowerModeChanged(
@@ -5511,4 +5543,41 @@ pub(crate) fn win32_destroy(hwnd: usize) {
     unsafe {
         let _: i32 = DestroyWindow(hwnd as isize);
     }
+}
+
+/// Queries the active Windows light/dark application appearance via `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`.
+///
+/// # Returns
+///
+/// - `ThemeMode` - Detected Windows appearance mode (`ThemeMode::Dark` when `AppsUseLightTheme == 0`).
+#[must_use]
+pub fn win32_system_theme() -> ThemeMode {
+    let subkey_utf16: Vec<u16> = WIN32_THEME_PERSONALIZE_SUBKEY
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let value_utf16: Vec<u16> = WIN32_THEME_APPS_USE_LIGHT_VALUE
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let mut dword_val: u32 = 1;
+    let mut byte_len: u32 = size_of::<u32>() as u32;
+    // SAFETY: Null-terminated UTF-16 registry strings and stack-allocated `u32` output buffer with matching byte length.
+    let status: i32 = unsafe {
+        RegGetValueW(
+            WIN32_THEME_HKEY_CURRENT_USER,
+            subkey_utf16.as_ptr(),
+            value_utf16.as_ptr(),
+            WIN32_THEME_RRF_RT_REG_DWORD,
+            null_mut(),
+            (&mut dword_val as *mut u32).cast::<c_void>(),
+            &mut byte_len,
+        )
+    };
+    let parsed_dword: Option<u32> = if status == 0 && byte_len == size_of::<u32>() as u32 {
+        Some(dword_val)
+    } else {
+        None
+    };
+    parse_windows_light_theme_registry(parsed_dword)
 }

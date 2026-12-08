@@ -222,6 +222,12 @@ pub struct SceneTree {
     #[get_mut(skip)]
     #[set(pub(crate))]
     pub(crate) paint_only_revision: u64,
+    /// Deferred `PointerLeave`, `PointerCancel`, and `Blur` callbacks queued when a hovered, pressed, or focused subtree is hidden, detached, or disposed.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) pending_interaction_events: Vec<(UiEventHandler, UiEvent)>,
 }
 
 /// Compact zero-allocation-on-query spatial child index for monotonic large containers (`child_count >= SPATIAL_INDEX_MIN_CHILDREN`).
@@ -295,6 +301,9 @@ pub struct Context {
     /// Current OS/app theme mode signal (`Light` / `Dark`).
     #[get(type(copy))]
     pub(crate) theme_mode: Signal<ThemeMode>,
+    /// Reactive flag tracking whether the host OS currently prefers Dark appearance (`true` = Dark, `false` = Light).
+    #[get(type(copy))]
+    pub(crate) system_prefers_dark: Signal<bool>,
     /// Active platform kind for capability-aware adaptation.
     #[get(type(copy))]
     pub(crate) platform: PlatformKind,
@@ -398,8 +407,11 @@ pub(crate) struct ContextShared {
     /// Pending one-shot context timeout entries drained cleanly on frame ticks or idle wakeups.
     #[debug(skip)]
     pub(crate) pending_timers: RefCell<Vec<ContextTimeoutEntry>>,
+    /// Cross-platform persistent key-value storage handle bound by `App::with_platform` (defaults to isolated in-memory storage).
+    #[debug(skip)]
+    pub(crate) storage: RefCell<PlatformStorageHandle>,
     /// Detached reactive signals created by `Context::new` and disposed on final drop to guarantee zero lifecycle leak.
-    pub(crate) owned_signals: [SignalId; 24],
+    pub(crate) owned_signals: [SignalId; 25],
     /// Reactive runtime epoch active when `owned_signals` were allocated.
     pub(crate) runtime_epoch: u64,
 }

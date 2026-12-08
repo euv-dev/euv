@@ -1,4 +1,4 @@
-name: Rust
+name: rust
 
 on:
   push:
@@ -24,11 +24,11 @@ jobs:
       package_name: ${{ steps.read.outputs.package_name }}
       branch_name: ${{ steps.read.outputs.branch_name }}
     steps:
-      - name: Checkout
+      - name: checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Read cargo metadata
+      - name: read cargo metadata
         id: read
         run: |
           VERSION=$(grep -E '^version = ' Cargo.toml | head -1 | sed -E 's/^version = "([^"]+)".*/\1/')
@@ -51,29 +51,26 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: checkout
         uses: actions/checkout@v4
-      - name: Setup rust
+      - name: setup rust
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           components: rustfmt, clippy
-      - name: Cache crate-cli
-        id: cache_crate_cli
-        uses: actions/cache@v3
-        with:
-          path: ~/.cargo/bin/crate
-          key: crate-cli-11.3.0-${{ runner.os }}
-      - name: Install crate-cli
-        if: steps.cache_crate_cli.outputs.cache-hit != 'true'
+      - name: install crate-cli
         run: |
+          set -euo pipefail
+          installed=false
           for i in 1 2 3 4 5 6 7 8; do
-            if cargo install crate-cli --version 11.3.0 --locked; then
+            if cargo install --force crate-cli; then
+              installed=true
               break
             fi
             echo "Retrying..."
           done
-      - name: Format check
+          [ "$installed" = "true" ]
+      - name: format check
         run: |
           crate fmt --check
           cargo run -p euv-cli -- fmt --check
@@ -82,13 +79,13 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: checkout
         uses: actions/checkout@v4
-      - name: Prepare environment
+      - name: prepare environment
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-      - name: Run tests
+      - name: run tests
         run: |
           python3 scripts/test/test-githooks.py
           cargo test --all-features --workspace -- --nocapture
@@ -97,37 +94,34 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Checkout
+      - name: checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Setup rust
+      - name: setup rust
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-      - name: Setup nightly Rust with llvm-tools-preview
+      - name: setup nightly rust with llvm-tools-preview
         uses: dtolnay/rust-toolchain@nightly
         with:
           toolchain: nightly
           components: llvm-tools-preview
-      - name: Install cargo-llvm-cov
+      - name: install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
-      - name: Cache crate-cli
-        id: cache_crate_cli
-        uses: actions/cache@v3
-        with:
-          path: ~/.cargo/bin/crate
-          key: crate-cli-11.3.0-${{ runner.os }}
-      - name: Install crate-cli
-        if: steps.cache_crate_cli.outputs.cache-hit != 'true'
+      - name: install crate-cli
         run: |
+          set -euo pipefail
+          installed=false
           for i in 1 2 3 4 5 6 7 8; do
-            if cargo install crate-cli --version 11.3.0 --locked; then
+            if cargo install --force crate-cli; then
+              installed=true
               break
             fi
             echo "Retrying..."
           done
-      - name: Enforce full and incremental line + branch coverage gate
+          [ "$installed" = "true" ]
+      - name: enforce full and incremental line and branch coverage gate
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -148,7 +142,7 @@ jobs:
             --base-ref "$BASE_REF" \
             --json-out dist/coverage/coverage-report.json \
             --show-missed
-      - name: Upload coverage report artifact
+      - name: upload coverage report artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -159,14 +153,14 @@ jobs:
   clippy:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: checkout
         uses: actions/checkout@v4
-      - name: Load clippy
+      - name: load clippy
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           components: clippy
-      - name: Run clippy
+      - name: run clippy
         run: |
           cargo clippy -p euv-ui --no-default-features --all-targets -- -D warnings
           cargo clippy --all-features --workspace --all-targets -- -D warnings
@@ -175,14 +169,14 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: checkout
         uses: actions/checkout@v4
-      - name: Setup 7-platform Rust targets
+      - name: setup 7-platform rust targets
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-linux-android,wasm32-unknown-unknown,x86_64-pc-windows-msvc,x86_64-unknown-linux-gnu
-      - name: Check all 7 targets with warnings denied
+      - name: check all 7 targets with warnings denied
         run: |
           set -euo pipefail
           cargo build --profile cli-fast -p euv-cli
@@ -190,7 +184,7 @@ jobs:
             --target macos,ios,ios-sim,android,web,windows,linux \
             -p euv-core -p euv -p euv-ui \
             --deny-warnings
-      - name: Run headless smoke, CLI verification, and stress benchmark suite
+      - name: run headless smoke, cli verification, and stress benchmark suite
         run: |
           set -euo pipefail
           cargo run -p euv-example -- --headless --software
@@ -200,7 +194,7 @@ jobs:
           bash scripts/bench/stress-bench.sh
           mkdir -p dist/bench
           cargo run --release -p euv-performance -- --json > dist/bench/stress-report.json
-      - name: Upload stress benchmark report artifact
+      - name: upload stress benchmark report artifact
         uses: actions/upload-artifact@v4
         with:
           name: euv-stress-benchmark-report
@@ -213,21 +207,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - name: Checkout
+      - name: checkout
         uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
-      - name: Setup Java 17
+      - name: setup java 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install Android Rust target
+      - name: install android rust target
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           targets: aarch64-linux-android
-      - name: Configure Android SDK and NDK toolchain
+      - name: configure android sdk and ndk toolchain
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -273,7 +267,7 @@ jobs:
           echo "${NDK_LLVM_BIN}" >> "$GITHUB_PATH"
           echo "${SDK_ROOT}/platform-tools" >> "$GITHUB_PATH"
           echo "${SDK_ROOT}/build-tools/${BUILD_TOOLS}" >> "$GITHUB_PATH"
-      - name: Build signed Release Android APK
+      - name: build signed release android apk
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
@@ -284,7 +278,7 @@ jobs:
             --version "${VERSION}" \
             --out-file "dist/release-assets/EuvShowcase-${VERSION}-android-arm64.apk"
           ls -lh dist/release-assets
-      - name: Upload Android release asset
+      - name: upload android release asset
         uses: actions/upload-artifact@v4
         with:
           name: release-asset-android
@@ -317,13 +311,13 @@ jobs:
             ext: '.exe'
             archive_ext: zip
     steps:
-      - name: Checkout
+      - name: checkout
         uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
-      - name: Install Rust toolchain
+      - name: install rust toolchain
         uses: dtolnay/rust-toolchain@stable
-      - name: Build and archive release binaries
+      - name: build and archive release binaries
         shell: bash
         run: |
           set -euo pipefail
@@ -338,7 +332,7 @@ jobs:
             --out-dir "dist/client-${{ matrix.platform }}" \
             --archive "dist/release-assets/${ASSET_NAME}"
           ls -lh "dist/release-assets/${ASSET_NAME}"
-      - name: Upload ${{ matrix.platform }} release asset
+      - name: upload ${{ matrix.platform }} release asset
         uses: actions/upload-artifact@v4
         with:
           name: release-asset-${{ matrix.platform }}
@@ -351,16 +345,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout
+      - name: checkout
         uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
-      - name: Install Rust WebAssembly target
+      - name: install rust webassembly target
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           targets: wasm32-unknown-unknown
-      - name: Build and archive release Web WASM package
+      - name: build and archive release web wasm package
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
@@ -373,7 +367,7 @@ jobs:
             --out-dir dist/web \
             --archive "dist/release-assets/euv-${VERSION}-web-wasm.tar.gz"
           ls -lh "dist/release-assets/euv-${VERSION}-web-wasm.tar.gz"
-      - name: Upload Web WASM release asset
+      - name: upload web wasm release asset
         uses: actions/upload-artifact@v4
         with:
           name: release-asset-web-wasm
@@ -386,16 +380,16 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
-      - name: Checkout
+      - name: checkout
         uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
-      - name: Install Rust iOS Simulator target
+      - name: install rust ios simulator target
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           targets: aarch64-apple-ios-sim
-      - name: Build and archive signed iOS Simulator bundle
+      - name: build and archive signed ios simulator bundle
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
@@ -408,7 +402,7 @@ jobs:
             --version "${VERSION}" \
             --archive "dist/release-assets/EuvShowcase-${VERSION}-ios-sim.tar.gz"
           ls -lh "dist/release-assets/EuvShowcase-${VERSION}-ios-sim.tar.gz"
-      - name: Upload iOS Simulator release asset
+      - name: upload ios simulator release asset
         uses: actions/upload-artifact@v4
         with:
           name: release-asset-ios-sim
@@ -424,24 +418,28 @@ jobs:
     outputs:
       published: ${{ steps.publish.outputs.published }}
     steps:
-      - name: Checkout
+      - name: checkout
         uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
-      - name: Setup rust
+      - name: setup rust
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           components: rustfmt, clippy
-      - name: Install crate-cli
+      - name: install crate-cli
         run: |
+          set -euo pipefail
+          installed=false
           for i in 1 2 3 4 5 6 7 8; do
-            if cargo install crate-cli --locked; then
+            if cargo install --force crate-cli; then
+              installed=true
               break
             fi
             echo "Retrying..."
           done
-      - name: Sync workspace and format
+          [ "$installed" = "true" ]
+      - name: sync workspace and format
         run: |
           set -euo pipefail
           crate sync
@@ -469,7 +467,7 @@ jobs:
           cargo run -p euv-cli -- fmt --check
           git diff --quiet
           git diff --cached --quiet
-      - name: Publish to crates.io
+      - name: publish to crates.io
         id: publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
@@ -500,18 +498,18 @@ jobs:
     if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.publish.result == 'success' && needs.package-android.result == 'success' && needs.package-native.result == 'success' && needs.package-web-wasm.result == 'success' && needs.package-ios-sim.result == 'success'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: checkout
         uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
           fetch-depth: 0
-      - name: Download all multi-platform installer assets
+      - name: download all multi-platform installer assets
         uses: actions/download-artifact@v4
         with:
           pattern: release-asset-*
           path: release-assets
           merge-multiple: true
-      - name: Build source archive
+      - name: build source archive
         id: build_archive
         run: |
           set -e
@@ -519,7 +517,7 @@ jobs:
           REPO_NAME="${{ github.event.repository.name }}"
           git archive --format=tar.gz --prefix="${REPO_NAME}-${VERSION}/" HEAD > "release-assets/${REPO_NAME}-${VERSION}.tar.gz"
           ls -lh release-assets/
-      - name: Create or update release with multi-platform installers
+      - name: create or update release with multi-platform installers
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

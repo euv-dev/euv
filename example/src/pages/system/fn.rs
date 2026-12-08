@@ -99,14 +99,20 @@ pub(crate) fn mount_stable_log_box(
             update_scene.with_write(
                 |tree: &mut SceneTree| {
                     if is_empty {
-                        tree.set_text_str(slot_ids[0], empty_label);
+                        if let Some(&first_slot) = slot_ids.first() {
+                            tree.set_text_str(first_slot, empty_label);
+                        }
                     } else {
                         for (idx, entry) in entries.iter().take(slot_cap).enumerate() {
-                            tree.set_text_str(slot_ids[idx], entry.as_str());
+                            if let Some(&slot_id) = slot_ids.get(idx) {
+                                tree.set_text_str(slot_id, entry.as_str());
+                            }
                         }
                     }
-                    if let Some(color) = slot0_color {
-                        let _: bool = tree.mutate_style(slot_ids[0], |st: &mut Style| {
+                    if let Some(color) = slot0_color
+                        && let Some(&first_slot) = slot_ids.first()
+                    {
+                        let _: bool = tree.mutate_style(first_slot, |st: &mut Style| {
                             st.get_mut_text().set_color(color);
                         });
                     }
@@ -546,7 +552,10 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
                             let is_active: bool = phase_txt == SYSTEM_PHASE_ACTIVE;
                             tree.set_text_str(path_id, entry.get_path().as_str());
                             tree.set_text_str(badge_text_id, phase_txt.as_str());
-                            let was_active: bool = prev_active_flags[idx].replace(is_active);
+                            let was_active: bool = prev_active_flags
+                                .get(idx)
+                                .map(|flag: &Cell<bool>| flag.replace(is_active))
+                                .unwrap_or(false);
                             if count_changed || was_active != is_active {
                                 let surface: SurfaceColors = if is_active {
                                     success_surface

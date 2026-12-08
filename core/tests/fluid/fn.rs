@@ -1050,3 +1050,167 @@ fn fluid_water3d_distant_horizon_and_tilted_waterline_eliminate_jaggies_and_seam
     assert!(MSL_GPU_SCENE_SHADER.contains("ocean_dither"));
     assert!(MSL_GPU_SCENE_SHADER.contains("far_edge_aa"));
 }
+
+#[test]
+fn fluid_water3d_eliminates_partial_sky_pop_and_regional_water_flicker() {
+    let metal_ocean_idx: usize = MSL_GPU_SCENE_SHADER
+        .find("euv_scene_ocean_frag")
+        .expect("metal ocean fragment shader must exist");
+    let metal_ocean_end: usize = MSL_GPU_SCENE_SHADER
+        .find("euv_scene_boat_vert")
+        .expect("metal boat vertex shader must exist");
+    let metal_ocean_body: &str = &MSL_GPU_SCENE_SHADER[metal_ocean_idx..metal_ocean_end];
+    assert!(
+        !metal_ocean_body.contains("horiz_blend_early"),
+        "metal ocean shader must reuse single atm_w pass without duplicate computation"
+    );
+    assert!(
+        metal_ocean_body.contains("smoothstep(d_ry * 0.5, d_ry * 3.2, neg_ry_true)"),
+        "metal ocean shader must use C1-continuous pixel_hor_aa"
+    );
+    assert!(
+        metal_ocean_body.contains("smoothstep(160.0, 240.0, dist)"),
+        "metal ocean shader must smoothly fade cloud_sun_vis before 240m cutoff"
+    );
+    assert!(
+        metal_ocean_body.contains("smoothstep(95.0, 140.0, dist)"),
+        "metal ocean shader must smoothly fade wake before 140m cutoff"
+    );
+    assert!(
+        metal_ocean_body.contains("smoothstep(48.0, 68.0, dist)"),
+        "metal ocean shader must smoothly fade shoal_w before 68m cutoff"
+    );
+    assert!(
+        metal_ocean_body.contains("cap1_curv"),
+        "metal ocean shader must inject capillary curvature variance into normal_var"
+    );
+    assert!(
+        metal_ocean_body.contains("grazing_mask > 0.001 && ndl > 0.001"),
+        "metal ocean shader must guard dual-lobe GGX behind grazing_mask and ndl"
+    );
+    let mut sim: LiquidFluidSolver = LiquidFluidSolver::with_config(GyroLiquidConfig::default());
+    for _ in 0..20usize {
+        sim.step(1.0 / 60.0);
+    }
+    let mut snap: FluidSimSnapshot = FluidSimSnapshot::default();
+    sim.capture_snapshot_into(&mut snap);
+    let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
+    let width: u32 = 480;
+    let height: u32 = 270;
+    let w_usize: usize = width as usize;
+    let h_usize: usize = height as usize;
+    let mut prev_fb: Vec<u8> = Vec::new();
+    let mut curr_fb: Vec<u8> = Vec::new();
+    let _: (u32, u32) = renderer.render_snapshot_into_vec(&snap, width, height, &mut prev_fb);
+    let hor_y: usize = ((height as f32) * 0.545).round() as usize;
+    let sky_y1: usize = hor_y.saturating_sub(4);
+    let tile_cols: usize = 8;
+    let tile_rows: usize = 6;
+    let tile_w: usize = (w_usize / tile_cols).max(1);
+    let tile_h: usize = (h_usize / tile_rows).max(1);
+    let mut tile_sums: [f64; 48] = [0.0; 48];
+    let mut tile_counts: [usize; 48] = [0; 48];
+    let mut sky_sum: f64 = 0.0;
+    let mut sky_count: usize = 0;
+    let mut peak_step_sky: f64 = 0.0;
+    let mut full_sum: f64 = 0.0;
+    let mut full_count: usize = 0;
+    let mut spike_count: usize = 0;
+    for _ in 0..18usize {
+        sim.step(1.0 / 60.0);
+        sim.capture_snapshot_into(&mut snap);
+        let _: (u32, u32) = renderer.render_snapshot_into_vec(&snap, width, height, &mut curr_fb);
+        let mut step_sky_sum: f64 = 0.0;
+        let mut step_sky_count: usize = 0;
+        for py in 2..h_usize.saturating_sub(2) {
+            let ty: usize = (py / tile_h).min(tile_rows - 1);
+            let row_off: usize = py * w_usize;
+            for px in 4..w_usize.saturating_sub(4) {
+                let off: usize = (row_off + px) * 4;
+                let prev_l: f64 = f64::from(prev_fb[off]) * 0.2126
+                    + f64::from(prev_fb[off + 1]) * 0.7152
+                    + f64::from(prev_fb[off + 2]) * 0.0722;
+                let curr_l: f64 = f64::from(curr_fb[off]) * 0.2126
+                    + f64::from(curr_fb[off + 1]) * 0.7152
+                    + f64::from(curr_fb[off + 2]) * 0.0722;
+                let diff: f64 = (curr_l - prev_l).abs();
+                full_sum += diff;
+                full_count += 1;
+                if diff > 24.0 {
+                    spike_count += 1;
+                }
+                let tx: usize = (px / tile_w).min(tile_cols - 1);
+                let tid: usize = ty * tile_cols + tx;
+                tile_sums[tid] += diff;
+                tile_counts[tid] += 1;
+                if py < sky_y1 {
+                    sky_sum += diff;
+                    sky_count += 1;
+                    step_sky_sum += diff;
+                    step_sky_count += 1;
+                }
+            }
+        }
+        let step_sky_mean: f64 = step_sky_sum / (step_sky_count.max(1) as f64);
+        peak_step_sky = peak_step_sky.max(step_sky_mean);
+        prev_fb.copy_from_slice(&curr_fb);
+    }
+    let sky_mean: f64 = sky_sum / (sky_count.max(1) as f64);
+    let full_mean: f64 = full_sum / (full_count.max(1) as f64);
+    let spike_ratio: f64 = (spike_count as f64) / (full_count.max(1) as f64);
+    let mut worst_tile: f64 = 0.0;
+    for tid in 0..48usize {
+        let tile_mean: f64 = tile_sums[tid] / (tile_counts[tid].max(1) as f64);
+        worst_tile = worst_tile.max(tile_mean);
+    }
+    assert!(
+        peak_step_sky < 0.08,
+        "sky LUT must drift continuously with zero 10Hz rebake pop: peak_step_sky={peak_step_sky:.3}, sky_mean={sky_mean:.3}"
+    );
+    assert!(
+        worst_tile < 3.2,
+        "worst spatial tile temporal flicker must stay bounded without localized wake/capillary shimmer: worst_tile={worst_tile:.3}, full_mean={full_mean:.3}"
+    );
+    assert!(
+        spike_ratio < 0.0018,
+        "high-contrast temporal flicker spike ratio (|dL|>24) must stay minimal: spike_ratio={:.4}%",
+        spike_ratio * 100.0
+    );
+}
+
+#[test]
+fn fluid_sky_lut_keyframe_rollover_odd_width_simd_tail_and_tilted_wake_coverage() {
+    let mut sim: LiquidFluidSolver = LiquidFluidSolver::with_config(GyroLiquidConfig::default());
+    sim.apply_shake_impulse(16.0, -8.0);
+    let mut snap: FluidSimSnapshot = FluidSimSnapshot::default();
+    let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
+    let mut fb: Vec<u8> = Vec::new();
+    let odd_w: u32 = 163;
+    let odd_h: u32 = 96;
+    sim.step(1.0 / 60.0);
+    sim.capture_snapshot_into(&mut snap);
+    snap.set_sim_time_secs(0.0);
+    let (rw0, rh0): (u32, u32) = renderer.render_snapshot_into_vec(&snap, odd_w, odd_h, &mut fb);
+    assert_eq!((rw0, rh0), (odd_w, odd_h));
+    let _: (u32, u32) = renderer.render_snapshot_into_vec(&snap, odd_w, odd_h, &mut fb);
+    snap.set_sim_time_secs(0.30);
+    let _: (u32, u32) = renderer.render_snapshot_into_vec(&snap, odd_w, odd_h, &mut fb);
+    snap.set_sim_time_secs(1.25);
+    let _: (u32, u32) = renderer.render_snapshot_into_vec(&snap, odd_w, odd_h, &mut fb);
+    assert_eq!(fb.len(), (odd_w as usize) * (odd_h as usize) * 4);
+    let mut t_cur: f32 = 1.25;
+    for _ in 0..66usize {
+        t_cur += 0.018;
+        snap.set_sim_time_secs(t_cur);
+        let _: (u32, u32) = renderer.render_snapshot_into_vec(&snap, 64, 48, &mut fb);
+    }
+    snap.set_sim_time_secs(2.60);
+    let _: (u32, u32) = renderer.render_snapshot_into_vec(&snap, 64, 48, &mut fb);
+    snap.set_sim_time_secs(0.10);
+    let _: (u32, u32) = renderer.render_snapshot_into_vec(&snap, odd_w, odd_h, &mut fb);
+    let mut tilted: FluidSimSnapshot = snap.clone();
+    tilted.set_gravity_x(2.8).set_gravity_y(9.4);
+    tilted.set_sim_time_secs(0.20);
+    let _: (u32, u32) = renderer.render_snapshot_into_vec(&tilted, odd_w, odd_h, &mut fb);
+    assert!(fb.iter().skip(3).step_by(4).all(|alpha: &u8| *alpha == 255));
+}

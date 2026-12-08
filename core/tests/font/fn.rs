@@ -591,3 +591,248 @@ fn deterministic_measurer_ascii_fast_paths_match_char_sum_exactly() {
         }
     }
 }
+
+#[test]
+fn emoji_and_complex_grapheme_clusters_measure_and_rasterize_without_tofu() {
+    let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
+    let style: TextStyle = *TextStyle::default().set_font_size(16.0);
+    let single_emoji_w: f32 = measurer.measure_size("😀", style, None).get_width();
+    let zwj_family_w: f32 = measurer.measure_size("👨‍👩‍👧‍👦", style, None).get_width();
+    let flag_cn_w: f32 = measurer.measure_size("🇨🇳", style, None).get_width();
+    let skin_thumb_w: f32 = measurer.measure_size("👍🏽", style, None).get_width();
+    let red_heart_w: f32 = measurer.measure_size("❤️", style, None).get_width();
+    assert!(
+        (zwj_family_w - single_emoji_w).abs() <= 1.0,
+        "ZWJ family emoji must measure as one emoji width: zwj={zwj_family_w} single={single_emoji_w}"
+    );
+    assert!(
+        (flag_cn_w - single_emoji_w).abs() <= 1.0,
+        "flag emoji must measure as one emoji width: flag={flag_cn_w} single={single_emoji_w}"
+    );
+    assert!(
+        (skin_thumb_w - single_emoji_w).abs() <= 1.0,
+        "skin-tone emoji must measure as one emoji width: skin={skin_thumb_w} single={single_emoji_w}"
+    );
+    assert!(
+        (red_heart_w - single_emoji_w).abs() <= 1.0,
+        "VS16 heart emoji must measure as one emoji width: heart={red_heart_w} single={single_emoji_w}"
+    );
+    let zwj_glyph: RasterizedGlyph =
+        rasterize_glyph(GlyphKey::from_text_style('\u{200D}', 16.0, style));
+    let vs16_glyph: RasterizedGlyph =
+        rasterize_glyph(GlyphKey::from_text_style('\u{FE0F}', 16.0, style));
+    assert_eq!(zwj_glyph.get_advance(), 0);
+    assert!(zwj_glyph.get_coverage().iter().all(|&px: &u8| px == 0));
+    assert_eq!(vs16_glyph.get_advance(), 0);
+    assert!(vs16_glyph.get_coverage().iter().all(|&px: &u8| px == 0));
+    let sys_font: NativeSystemFont = NativeSystemFont::system();
+    let det_font: NativeSystemFont = NativeSystemFont::deterministic();
+    for provider in [&sys_font, &det_font] {
+        for emoji_ch in ['😀', '🚀'] {
+            let key: GlyphKey = GlyphKey::from_text_style(emoji_ch, 24.0, style);
+            let glyph: RasterizedGlyph = provider.rasterize(key).unwrap();
+            let px_count: usize = (glyph.get_width() as usize) * (glyph.get_height() as usize);
+            assert!(px_count > 0);
+            assert_eq!(
+                glyph.get_coverage().len(),
+                px_count * 4,
+                "emoji glyph must rasterize as color RGBA8"
+            );
+            let has_visible: bool = glyph
+                .get_coverage()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px: &[u8; 4]| px[3] > 32);
+            assert!(has_visible, "emoji glyph must contain visible pixels");
+        }
+        let mut atlas: GlyphAtlas = GlyphAtlas::default();
+        for cluster in ["❤️", "👍🏽", "👨‍👩‍👧‍👦", "🇨🇳"] {
+            let glyph: RasterizedGlyph = atlas
+                .get_or_rasterize_cluster_with(cluster, 24.0, style, provider)
+                .clone();
+            assert!(
+                glyph.is_color_rgba(),
+                "cluster {cluster:?} must rasterize as color RGBA8"
+            );
+            assert!(glyph.get_advance() > 0);
+            let has_visible: bool = glyph
+                .get_coverage()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px: &[u8; 4]| px[3] > 32);
+            assert!(
+                has_visible,
+                "cluster {cluster:?} must produce visible pixels"
+            );
+        }
+    }
+    let flags: &str = "🇨🇳🇺🇸";
+    let first_flag_end: usize = next_grapheme_boundary(flags, 0);
+    assert_eq!(&flags[..first_flag_end], "🇨🇳");
+    assert_eq!(next_grapheme_boundary(flags, first_flag_end), flags.len());
+    assert_eq!(prev_grapheme_boundary(flags, flags.len()), first_flag_end);
+    assert_eq!(prev_grapheme_boundary(flags, first_flag_end), 0);
+    let family: &str = "👨‍👩‍👧‍👦";
+    assert_eq!(next_grapheme_boundary(family, 0), family.len());
+    assert_eq!(prev_grapheme_boundary(family, family.len()), 0);
+    assert_eq!(snap_grapheme_boundary(family, 4), 0);
+    let keycap: &str = "1\u{FE0F}\u{20E3}";
+    assert_eq!(next_grapheme_boundary(keycap, 0), keycap.len());
+    assert_eq!(prev_grapheme_boundary(keycap, keycap.len()), 0);
+}
+
+#[test]
+fn emoji_grapheme_combining_atlas_and_measurer_coverage_matrix() {
+    let combining_samples: [char; 34] = [
+        '\u{200B}',
+        '\u{200D}',
+        '\u{FE0F}',
+        '\u{20E3}',
+        '\u{1F3FB}',
+        '\u{E0020}',
+        '\u{0301}',
+        '\u{0483}',
+        '\u{0591}',
+        '\u{05BF}',
+        '\u{05C1}',
+        '\u{05C2}',
+        '\u{05C4}',
+        '\u{05C5}',
+        '\u{05C7}',
+        '\u{0610}',
+        '\u{064B}',
+        '\u{0670}',
+        '\u{06D6}',
+        '\u{06DF}',
+        '\u{06E7}',
+        '\u{06E8}',
+        '\u{06EA}',
+        '\u{0900}',
+        '\u{093A}',
+        '\u{0951}',
+        '\u{0962}',
+        '\u{0963}',
+        '\u{0E31}',
+        '\u{0E34}',
+        '\u{0E47}',
+        '\u{1AB0}',
+        '\u{1DC0}',
+        '\u{FE20}',
+    ];
+    for ch in combining_samples {
+        assert!(is_zero_width_or_combining(ch));
+    }
+    let extra_combining: [char; 4] = ['\u{20D0}', '\u{302A}', '\u{3099}', '\u{309A}'];
+    for ch in extra_combining {
+        assert!(is_zero_width_or_combining(ch));
+    }
+    assert!(!is_zero_width_or_combining('A'));
+    assert!(!is_zero_width_or_combining('中'));
+    let emoji_samples: [char; 14] = [
+        '\u{203C}',
+        '\u{2049}',
+        '\u{2122}',
+        '\u{2139}',
+        '\u{2194}',
+        '\u{21A9}',
+        '\u{21AA}',
+        '\u{231A}',
+        '\u{2934}',
+        '\u{3030}',
+        '\u{303D}',
+        '\u{3297}',
+        '\u{3299}',
+        '\u{1F600}',
+    ];
+    for ch in emoji_samples {
+        assert!(is_emoji_unicode(ch));
+    }
+    assert!(!is_emoji_unicode('A'));
+    assert!(!is_emoji_presentation_cluster(""));
+    assert!(!is_emoji_presentation_cluster("A"));
+    assert!(!is_emoji_presentation_cluster("e\u{0301}"));
+    assert!(!is_emoji_presentation_cluster("\u{2764}\u{FE0E}"));
+    assert!(is_emoji_presentation_cluster("❤️"));
+    assert!(is_emoji_presentation_cluster("1\u{FE0F}\u{20E3}"));
+    assert!(is_emoji_presentation_cluster("👍🏽"));
+    assert!(is_emoji_presentation_cluster("🇨🇳"));
+    assert!(is_emoji_presentation_cluster("👨‍👩‍👧‍👦"));
+    assert_eq!(next_grapheme_boundary("", 0), 0);
+    assert_eq!(next_grapheme_boundary("abc", 99), 3);
+    assert_eq!(next_grapheme_boundary("\r\nab", 0), 2);
+    assert_eq!(next_grapheme_boundary("😀a", 1), 4);
+    assert_eq!(next_grapheme_boundary("🇨", 0), "🇨".len());
+    let trailing_zwj: &str = "👨\u{200D}";
+    assert_eq!(next_grapheme_boundary(trailing_zwj, 0), trailing_zwj.len());
+    assert_eq!(prev_grapheme_boundary("abc", 0), 0);
+    assert_eq!(prev_grapheme_boundary("😀a", 2), 0);
+    assert_eq!(prev_grapheme_boundary("e\u{0301}x", 3), 0);
+    assert_eq!(snap_grapheme_boundary("😀a", 2), 0);
+    assert_eq!(snap_grapheme_boundary("e\u{0301}x", 1), 0);
+    let style: TextStyle = *TextStyle::default().set_font_size(16.0);
+    assert_eq!(measure_grapheme_advance("", style), 0.0);
+    assert!(measure_grapheme_advance("A", style) > 0.0);
+    assert!(measure_grapheme_advance("👨‍👩‍👧‍👦", style) > 0.0);
+    assert!(measure_grapheme_advance("e\u{0301}", style) > 0.0);
+    assert_eq!(measure_grapheme_advance("\u{0301}", style), 0.0);
+    for skin_cluster in ["👍🏻", "👍🏼", "👍🏽", "👍🏾", "👍🏿", "💖", "💗", "💙", "💚", "⭐"]
+    {
+        let g: RasterizedGlyph = rasterize_emoji_deterministic(skin_cluster, 24.0);
+        assert!(g.is_color_rgba());
+        assert!(g.get_advance() > 0);
+    }
+    let empty_cluster: RasterizedGlyph = rasterize_cluster_deterministic("", 20.0, style);
+    assert_eq!(empty_cluster.get_advance(), 0);
+    let accent_cluster: RasterizedGlyph = rasterize_cluster_deterministic("e\u{0301}", 20.0, style);
+    assert!(accent_cluster.get_advance() > 0);
+    let combining_only: RasterizedGlyph = rasterize_cluster_deterministic("\u{0301}", 20.0, style);
+    assert_eq!(combining_only.get_advance(), 0);
+    let zw_uni: RasterizedGlyph =
+        rasterize_unicode_deterministic(GlyphKey::from_text_style('\u{200B}', 20.0, style));
+    assert_eq!(zw_uni.get_advance(), 0);
+    let sys: NativeSystemFont = NativeSystemFont::system();
+    let empty_sys: RasterizedGlyph = sys.rasterize_cluster("", 20.0, style).unwrap();
+    assert_eq!(empty_sys.get_advance(), 0);
+    let zw_sys: RasterizedGlyph = sys
+        .rasterize(GlyphKey::from_text_style('\u{200B}', 20.0, style))
+        .unwrap();
+    assert_eq!(zw_sys.get_advance(), 0);
+    let accent_sys: RasterizedGlyph = sys.rasterize_cluster("e\u{0301}", 24.0, style).unwrap();
+    assert!(accent_sys.get_advance() > 0);
+    assert!(!accent_sys.is_color_rgba());
+    let batch_provider: BatchCountingProvider = BatchCountingProvider::new();
+    let default_trait_glyph: RasterizedGlyph =
+        batch_provider.rasterize_cluster("👨‍👩‍👧‍👦", 24.0, style).unwrap();
+    assert!(default_trait_glyph.is_color_rgba());
+    let mut atlas: GlyphAtlas = GlyphAtlas::default();
+    let slot_first: u32 = atlas.get_or_rasterize_cluster_slot_with("👍🏽", 24.0, style, &sys);
+    let hits_before: u64 = atlas.get_cache_hits();
+    let slot_second: u32 = atlas.get_or_rasterize_cluster_slot_with("👍🏽", 24.0, style, &sys);
+    assert_eq!(slot_first, slot_second);
+    assert_eq!(atlas.get_cache_hits(), hits_before + 1);
+    let emoji_key: GlyphKey = GlyphKey::from_text_style('😀', 24.0, style);
+    let _: &RasterizedGlyph = atlas.get_or_rasterize_with(emoji_key, &sys);
+    let packed_single: PackedGlyphAtlas = atlas.pack_rgba_atlas();
+    assert!(packed_single.get_width() > 0 && packed_single.get_height() > 0);
+    assert!(packed_single.get_regions().contains_key(&emoji_key));
+    let packed_multi: PackedMultiPageGlyphAtlas = atlas.pack_multipage_rgba_atlas(512, 4);
+    assert!(!packed_multi.get_pages().is_empty());
+    assert!(packed_multi.get_placements().contains_key(&emoji_key));
+    let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
+    let mixed: &str = "Hi 中文 😀 👨‍👩‍👧‍👦 e\u{0301} \u{200B} world café";
+    let wrapped_sz: Size = measurer.measure_size(mixed, style, Some(64.0));
+    assert!(wrapped_sz.get_width() > 0.0 && wrapped_sz.get_height() > 16.0);
+    let wrapped_layout: TextLayoutResult = measurer.measure(mixed, style, Some(64.0));
+    assert!(wrapped_layout.get_lines().len() >= 2);
+    let unwrapped_layout: TextLayoutResult = measurer.measure("e\u{0301} 😀 \u{200B}", style, None);
+    assert_eq!(unwrapped_layout.get_lines().len(), 1);
+    let mut ellip_style: TextStyle = style;
+    let _: &mut TextStyle = ellip_style.set_overflow(TextOverflow::Ellipsis);
+    let ellip_layout: TextLayoutResult = measurer.measure(mixed, ellip_style, Some(52.0));
+    assert_eq!(ellip_layout.get_lines().len(), 1);
+    let ellip_plain: TextLayoutResult =
+        measurer.measure("e\u{0301} 😀 👨‍👩‍👧‍👦 中文", ellip_style, Some(40.0));
+    assert_eq!(ellip_plain.get_lines().len(), 1);
+}

@@ -697,7 +697,7 @@ pub(crate) fn mount_dynamic_component_card(state: &ShowcaseState, tokens: ThemeT
         format!("Sibling State Preserved: count={count}")
     };
     let on_inc_sibling = move |_: &UiEvent| {
-        let _: bool = sibling_counter.set(sibling_counter.get_untracked() + 1);
+        let _: bool = sibling_counter.set(sibling_counter.get_untracked().saturating_add(1));
     };
     let on_push_banner_v1 = move |_: &UiEvent| {
         let next_v: u64 = hub_v1
@@ -1893,6 +1893,236 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
     }
 }
 
+/// Mounts the interactive AI Dynamic UI Renderer Studio card exercising `EuvAiDynamicUi` across four live presets.
+///
+/// # Arguments
+///
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted studio card node.
+pub(crate) fn mount_ai_dynamic_studio_card(tokens: ThemeTokens) -> NodeId {
+    let preset_sig: Signal<usize> = Signal::new(0);
+    let json_sig: Signal<String> = Signal::new(AI_STUDIO_PRESET_TODO_JSON.to_string());
+    let stream_stage_sig: Signal<usize> = Signal::new(4);
+    let host_log_sig: Signal<String> = Signal::new(AI_STUDIO_HOST_IDLE.to_string());
+    let preset_options: Vec<String> = vec![
+        AI_STUDIO_PRESET_TODO_LABEL.to_string(),
+        AI_STUDIO_PRESET_DASHBOARD_LABEL.to_string(),
+        AI_STUDIO_PRESET_WORKSPACE_LABEL.to_string(),
+        AI_STUDIO_PRESET_STREAM_LABEL.to_string(),
+    ];
+    let (preset_sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let idx: usize = preset_sig.get();
+            let target_json: &str = match idx {
+                0 => AI_STUDIO_PRESET_TODO_JSON,
+                1 => AI_STUDIO_PRESET_DASHBOARD_JSON,
+                2 => AI_STUDIO_PRESET_WORKSPACE_JSON,
+                _ => AI_STUDIO_PRESET_STREAM_JSON,
+            };
+            let _: bool = stream_stage_sig.set_if_changed(4);
+            let _: bool = json_sig.set_if_changed(target_json.to_string());
+        })
+    });
+    let apply_stream_stage = move |stage: usize| {
+        let full: &str = AI_STUDIO_PRESET_STREAM_JSON;
+        let clamped: usize = stage.clamp(1, 4);
+        let _: bool = stream_stage_sig.set(clamped);
+        if clamped >= 4 {
+            let _: bool = json_sig.set(full.to_string());
+            return;
+        }
+        let target_bytes: usize = (full.len() * (clamped + 1)) / 5;
+        let mut safe_cut: usize = target_bytes.min(full.len());
+        while safe_cut > 0 && !full.is_char_boundary(safe_cut) {
+            safe_cut -= 1;
+        }
+        let _: bool = json_sig.set(full[..safe_cut].to_string());
+    };
+    let on_simulate = move |_: &UiEvent| {
+        let _: bool = preset_sig.set_if_changed(3);
+        apply_stream_stage(1);
+    };
+    let on_next_chunk = move |_: &UiEvent| {
+        let next_stage: usize = (stream_stage_sig.get_untracked() + 1).min(4);
+        apply_stream_stage(next_stage);
+    };
+    let on_complete = move |_: &UiEvent| {
+        apply_stream_stage(4);
+    };
+    let validator_slot = move || -> Vec<NodeId> {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        let raw: String = json_sig.get();
+        let (label, tone): (&str, EuvTone) = if parse_ai_dynamic_spec(&raw).is_ok() {
+            (AI_STUDIO_STATUS_VALID, EuvTone::Success)
+        } else if parse_streaming_ai_dynamic_spec(&raw).is_some() {
+            (AI_STUDIO_STATUS_STREAMING, EuvTone::Primary)
+        } else {
+            (AI_STUDIO_STATUS_ERROR, EuvTone::Destructive)
+        };
+        vec![view! {
+            EuvBadge {
+                label: label.to_string()
+                tone: tone
+                tokens: live
+            }
+        }]
+    };
+    let editor_slot = move || -> Vec<NodeId> {
+        if preset_sig.get() != 3 {
+            return Vec::new();
+        }
+        let live: ThemeTokens = use_live_tokens(tokens);
+        let pal: ThemePalette = live.get_palette();
+        let lbl_st: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            FontWeight::SemiBold
+            TextColor(pal.get_muted_foreground())
+        };
+        let editor_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(132.0))
+            FontFamily::Monospace
+            FontSize(11.5)
+        };
+        let box_st: Style = style! {
+            Width(Length::Percent(100.0))
+            MinWidth(Length::Px(0.0))
+            Gap(SPACE_SM)
+        };
+        vec![view! {
+            column {
+                style: box_st
+                EuvActionRow {
+                    EuvButton {
+                        label: AI_STUDIO_BTN_SIMULATE_STREAM.to_string()
+                        tokens: live
+                        small()
+                        on_click: on_simulate
+                    }
+                    EuvButton {
+                        label: AI_STUDIO_BTN_NEXT_CHUNK.to_string()
+                        tokens: live
+                        outline()
+                        small()
+                        on_click: on_next_chunk
+                    }
+                    EuvButton {
+                        label: AI_STUDIO_BTN_COMPLETE_STREAM.to_string()
+                        tokens: live
+                        outline()
+                        small()
+                        on_click: on_complete
+                    }
+                }
+                text {
+                    style: lbl_st
+                    { AI_STUDIO_EDITOR_LABEL }
+                }
+                EuvTextarea {
+                    value: json_sig
+                    placeholder: AI_STUDIO_JSON_PLACEHOLDER.to_string()
+                    tokens: live
+                    style: editor_st
+                }
+            }
+        }]
+    };
+    let host_readout = move || -> String { host_log_sig.get() };
+    let dynamic_surface: NodeId = EuvAiDynamicUi::from_json_signal(json_sig, tokens)
+        .streaming_mode(true)
+        .on_host_event(move |ev: AiDynamicHostEvent| {
+            let msg: String = match ev {
+                AiDynamicHostEvent::EmitAction { action, payload } => {
+                    format!("Host Bridge: EmitAction({action}) payload={payload}")
+                }
+                AiDynamicHostEvent::OpenWebView { url, title } => {
+                    format!("Host Bridge: OpenWebView({title}) -> {url}")
+                }
+                AiDynamicHostEvent::CloseWebView => AI_STUDIO_HOST_CLOSED.to_string(),
+                AiDynamicHostEvent::CopyText { text } => {
+                    format!("Host Bridge: CopyText({text})")
+                }
+            };
+            let _: bool = host_log_sig.set(msg);
+        })
+        .mount();
+    let toolbar_row_st: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexWrap::Wrap
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_SM)
+    };
+    let badge_host_st: Style = style! {
+        Width(Length::FitContent)
+        AlignItems::Center
+    };
+    let editor_host_st: Style = style! {
+        Width(Length::Percent(100.0))
+        MinWidth(Length::Px(0.0))
+    };
+    let body_col_st: Style = style! {
+        Width(Length::Percent(100.0))
+        MinWidth(Length::Px(0.0))
+        Gap(SPACE_MD)
+    };
+    let host_log_st = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        let pal: ThemePalette = live.get_palette();
+        let geom: ThemeGeometry = live.get_geometry();
+        style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Background(pal.get_muted())
+            Border::new(geom.get_border_width(), pal.get_border())
+            Radius(geom.get_radius_sm())
+            FontSize(11.5)
+            FontFamily::Monospace
+            TextColor(pal.get_muted_foreground())
+        }
+    };
+    let card_node: NodeId = view! {
+        EuvCard {
+            title: AI_STUDIO_CARD_TITLE.to_string()
+            tokens: tokens
+            subtitle: AI_STUDIO_CARD_SUB
+            column {
+                style: body_col_st
+                row {
+                    style: toolbar_row_st
+                    EuvSegmented {
+                        options: preset_options
+                        selected: preset_sig
+                        tokens: tokens
+                    }
+                    row {
+                        style: badge_host_st
+                        bind_children: validator_slot
+                    }
+                }
+                column {
+                    style: editor_host_st
+                    bind_children: editor_slot
+                }
+                { dynamic_surface }
+                text {
+                    bind_style: host_log_st
+                    { host_readout }
+                }
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().mutate(move |tree: &mut SceneTree| {
+        tree.attach_scope(card_node, preset_sync_scope);
+    });
+    card_node
+}
+
 /// Mounts the interactive component-level and page-level dynamic OTA updates showcase page.
 ///
 /// # Arguments
@@ -1905,6 +2135,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
 /// - `NodeId` - Mounted dynamic updates page node.
 pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     state.ensure_wasm_registry_loaded();
+    let ai_studio_card: NodeId = mount_ai_dynamic_studio_card(tokens);
     let proxy_card: NodeId = mount_dynamic_proxy_hot_update_card(state, tokens);
     let partial_card: NodeId = mount_dynamic_partial_wasm_card(state, tokens);
     let global_card: NodeId = mount_dynamic_global_wasm_card(state, tokens);
@@ -1918,6 +2149,7 @@ pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId 
             title: DYNAMIC_TITLE.to_string()
             subtitle: DYNAMIC_SUBTITLE.to_string()
             tokens: tokens
+            { ai_studio_card }
             { proxy_card }
             { slots_grid }
             { wasm_grid }

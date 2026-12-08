@@ -6,9 +6,13 @@ pub struct UiThemeState {
     /// Reactive design scheme signal (supports live switching across all 17 schemes).
     #[get(type(copy))]
     pub(crate) scheme: Signal<DesignScheme>,
-    /// Reactive light/dark mode signal.
+    /// Reactive resolved light/dark mode signal.
     #[get(type(copy))]
     pub(crate) mode: Signal<ThemeMode>,
+    /// Reactive user appearance preference (`System`, `Light`, or `Dark`).
+    #[get(type(copy))]
+    #[set(skip)]
+    pub(crate) mode_preference: Signal<ThemeModePreference>,
     /// Derived memoized `ThemeTokens` recomputed only when scheme or mode changes.
     #[get(type(copy))]
     pub(crate) tokens: Memo<ThemeTokens>,

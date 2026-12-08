@@ -6,6 +6,7 @@ mod perf_charts;
 mod platform;
 mod platform_web;
 mod redesign;
+mod stress_stability;
 mod support;
 mod water;
 

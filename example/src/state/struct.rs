@@ -558,6 +558,26 @@ pub struct LazyWaterScene {
     pub(crate) stats_throttle_tick: Rc<Cell<u8>>,
 }
 
+/// Serializable snapshot of user-configurable showcase shell and runtime preferences persisted via `Context` storage.
+#[derive(Clone, Copy, Data, Debug, Eq, PartialEq)]
+pub struct ShowcasePersistedSettings {
+    /// Whether shell chrome auto-hides while scrolling.
+    #[get(type(copy))]
+    pub(crate) auto_hide_chrome: bool,
+    /// Whether the live FPS HUD pill is shown in the topbar.
+    #[get(type(copy))]
+    pub(crate) show_fps_hud: bool,
+    /// Whether horizontal swipe routing is enabled.
+    #[get(type(copy))]
+    pub(crate) swipe_routing: bool,
+    /// Whether reduced-motion accessibility mode is enabled.
+    #[get(type(copy))]
+    pub(crate) reduced_motion: bool,
+    /// Whether the adaptive render router auto-switches backends.
+    #[get(type(copy))]
+    pub(crate) adaptive_auto_switch: bool,
+}
+
 /// Reactive application state powering the cross-platform showcase with minimal boot signals and lazy route-scoped signal groups.
 #[derive(Clone, Getter)]
 pub struct ShowcaseState {
@@ -700,6 +720,8 @@ pub struct ShowcaseState {
     pub(crate) bg_workers_enabled: Rc<Cell<bool>>,
     /// Default host platform index applied lazily when `/window` signals initialize.
     pub(crate) default_host_plat_idx: Rc<Cell<usize>>,
+    /// Cached latest host OS dark-mode flag synchronized from `Context::get_system_prefers_dark`.
+    pub(crate) system_prefers_dark_cached: Rc<Cell<bool>>,
     /// Lazily materialized `/reactive` signals (`None` at boot).
     pub(crate) reactive_signals: Rc<Cell<Option<ReactiveSignals>>>,
     /// Lazily materialized `/render` and `/window` signals (`None` at boot).
@@ -722,6 +744,9 @@ pub struct ShowcaseState {
     pub(crate) markdown_signals: Rc<Cell<Option<MarkdownSignals>>>,
     /// Lazily materialized `/stress` signals (`None` at boot).
     pub(crate) stress_signals: Rc<Cell<Option<StressSignals>>>,
+    /// FIFO serial execution queue ensuring `/stress` benchmarks never run concurrently.
+    #[get(pub(crate))]
+    pub(crate) stress_queue: Rc<RefCell<StressSerialQueueState>>,
     /// Lazily materialized `/charts` signals (`None` at boot).
     pub(crate) charts_signals: Rc<Cell<Option<ChartsSignals>>>,
     /// Lazily materialized `/water` signals (`None` at boot).

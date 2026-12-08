@@ -231,9 +231,9 @@ impl Vec3 {
     #[must_use]
     pub fn from_color(color_value: Color) -> Self {
         Self {
-            x: (color_value.get_red() as f32) / 255.0,
-            y: (color_value.get_green() as f32) / 255.0,
-            z: (color_value.get_blue() as f32) / 255.0,
+            x: SRGB_TO_LINEAR_LUT[color_value.get_red() as usize],
+            y: SRGB_TO_LINEAR_LUT[color_value.get_green() as usize],
+            z: SRGB_TO_LINEAR_LUT[color_value.get_blue() as usize],
         }
     }
 

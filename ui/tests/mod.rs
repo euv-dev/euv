@@ -1,8 +1,10 @@
+mod ai_dynamic;
 mod brand;
 mod chart;
 mod chart_layout;
 mod chrome_policy;
 mod components;
+mod file_explorer;
 mod forms_kit;
 mod fullscreen_btn;
 mod hidpi_lossless;

@@ -658,6 +658,8 @@ pub struct WebPlatform {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) raf_handle: i32,
+    /// Persistent `window.localStorage` storage handle with graceful in-memory fallback.
+    pub(crate) storage: PlatformStorageHandle,
 }
 
 /// Thread-local sensor fusion state bridging browser `devicemotion` and `deviceorientation` events into `DeviceMotionSample`.

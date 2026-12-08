@@ -960,6 +960,75 @@ impl PlatformBackend for MiniAppPlatform {
         self.get_system_info().get_theme()
     }
 
+    /// Returns a persistent Mini-Program preference storage handle backed by mirrored sandbox storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mini-program platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformStorageHandle` - Cloneable storage handle.
+    fn persistent_storage(&self) -> PlatformStorageHandle {
+        PlatformStorageHandle::from_shared_map(Arc::new(Mutex::new(self.get_storage().clone())))
+    }
+
+    /// Reads a key from mirrored Mini-Program sandbox storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mini-program platform reference.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Stored value when present.
+    fn read_persisted_value(&self, key: &str) -> Option<String> {
+        self.storage_get(key)
+    }
+
+    /// Persists a key-value pair and emits `MiniAppHostCommand::SetStorageSync`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Mini-program platform.
+    /// - `&str` - Storage key.
+    /// - `&str` - UTF-8 value.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Persistence status.
+    fn write_persisted_value(&mut self, key: &str, value: &str) -> Result<(), PlatformError> {
+        self.storage_set(key, value)
+    }
+
+    /// Removes a key and emits `MiniAppHostCommand::RemoveStorageSync`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Mini-program platform.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Removal status.
+    fn remove_persisted_value(&mut self, key: &str) -> Result<(), PlatformError> {
+        self.storage_remove(key)
+    }
+
+    /// Clears mirrored storage and emits `MiniAppHostCommand::ClearStorageSync`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Mini-program platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Clear status.
+    fn clear_persisted_values(&mut self) -> Result<(), PlatformError> {
+        self.storage_clear()
+    }
+
     /// Returns the uncapped Mini-Program host display refresh rate in Hertz.
     ///
     /// # Arguments

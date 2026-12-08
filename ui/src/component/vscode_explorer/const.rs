@@ -181,6 +181,37 @@ pub const VSCODE_GIT_BADGE_R: &str = "R";
 /// Git badge letter for Conflicting files.
 pub const VSCODE_GIT_BADGE_CONFLICT: &str = "!";
 
+/// Compiled-in zlib-compressed complete official `vscode-icons` 13.0.0 bundle (`vsicons-icon-theme.json`, VS Code language mappings, and all 1,664 `.svg` icons).
+pub const VSCODE_ICONS_BUNDLE_BYTES: &[u8] =
+    include_bytes!("../../../assets/vscode_icons_bundle.bin");
+
+/// Expected 4-byte magic header prefix (`"EVIC"`) of the embedded `vscode-icons` binary bundle.
+pub const VSCODE_ICONS_BUNDLE_MAGIC: [u8; 4] = *b"EVIC";
+
+/// Binary format version of the embedded `vscode-icons` bundle.
+pub const VSCODE_ICONS_BUNDLE_VERSION: u32 = 1;
+
+/// Total number of official `.svg` icon files packed into `VSCODE_ICONS_BUNDLE_BYTES`.
+pub const VSCODE_ICONS_EXPECTED_SVG_COUNT: usize = 1664;
+
+/// Default uppercase header title for `EuvFileExplorer`.
+pub const VSCODE_EXPLORER_HEADER_TITLE: &str = "EXPLORER";
+
+/// Default placeholder text for the `EuvFileExplorer` live filter input.
+pub const VSCODE_EXPLORER_FILTER_PLACEHOLDER: &str = "Filter files...";
+
+/// Empty-state text displayed when a filter query matches zero tree entries.
+pub const VSCODE_EXPLORER_NO_MATCHES_LABEL: &str = "No matching files";
+
+/// Toolbar button label expanding every directory node in `EuvFileExplorer`.
+pub const VSCODE_EXPLORER_EXPAND_ALL_LABEL: &str = "Expand All";
+
+/// Toolbar button label collapsing every directory node in `EuvFileExplorer`.
+pub const VSCODE_EXPLORER_COLLAPSE_ALL_LABEL: &str = "Collapse All";
+
+/// Default scrollable viewport height of `EuvFileExplorer` in logical pixels (`360px`).
+pub const VSCODE_EXPLORER_DEFAULT_MAX_HEIGHT: f32 = 360.0;
+
 /// Word `"Light"` used to locate paired Light/Dark color themes in a VS Code theme extension.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VSCODE_WORD_LIGHT: &str = "Light";
@@ -437,3 +468,18 @@ pub(crate) const VSCODE_BUILTIN_FILE_LANG_PAIRS: [(&str, &str); 4] = [
     ("cmakelists.txt", "cmake"),
     ("cargo.toml", "toml"),
 ];
+
+/// Fixed header byte length of the embedded `vscode-icons` binary bundle (4-byte magic + 4-byte LE version).
+pub(crate) const VSCODE_ICONS_BUNDLE_HEADER_LEN: usize = 8;
+
+/// Virtual root directory anchoring relative paths inside the compiled-in `vscode-icons` manifest.
+pub(crate) const VSCODE_ICONS_VIRTUAL_ROOT_DIR: &str = "vscode-icons-embedded";
+
+/// Relative `dist` subdirectory used by `vsicons-icon-theme.json` manifest layout.
+pub(crate) const VSCODE_ICONS_MANIFEST_DIST_DIR: &str = "dist";
+
+/// Relative `src` subdirectory used by `vsicons-icon-theme.json` manifest layout.
+pub(crate) const VSCODE_ICONS_MANIFEST_SRC_DIR: &str = "src";
+
+/// Relative `icons` subdirectory referenced by `../../icons/<name>.svg` manifest links.
+pub(crate) const VSCODE_ICONS_SUBDIR_NAME: &str = "icons";

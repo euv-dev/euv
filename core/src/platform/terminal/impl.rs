@@ -701,6 +701,9 @@ impl TerminalPlatform {
             clipboard: None,
             storage: HashMap::new(),
             route_stack: vec![TERMINAL_DEFAULT_ROUTE.to_string()],
+            #[cfg(not(target_arch = "wasm32"))]
+            theme: detect_terminal_system_theme(ThemeMode::Dark),
+            #[cfg(target_arch = "wasm32")]
             theme: ThemeMode::Dark,
             pump_paused: false,
             #[cfg(not(target_arch = "wasm32"))]
@@ -747,6 +750,36 @@ impl TerminalPlatform {
             rec.get_mut_state()
                 .get_mut_display()
                 .set_refresh_rate_hz(rounded_hz);
+        }
+    }
+
+    /// Updates the active terminal appearance mode and enqueues `ThemeChanged` events when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable terminal platform.
+    /// - `bool` - `true` for dark terminal theme; `false` for light terminal theme.
+    pub fn set_system_dark_mode(&mut self, is_dark: bool) {
+        let next_mode: ThemeMode = if is_dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        if next_mode == self.get_theme() {
+            return;
+        }
+        self.set_theme(next_mode);
+        let window_ids: Vec<WindowId> = self.get_windows().keys().copied().collect();
+        for wid in &window_ids {
+            if let Some(rec) = self.get_mut_windows().get_mut(wid) {
+                rec.get_mut_state().set_system_theme(next_mode);
+            }
+            self.get_mut_pending_events()
+                .push(WindowEvent::ThemeChanged(*wid, next_mode));
+        }
+        if window_ids.is_empty() {
+            self.get_mut_pending_events()
+                .push(WindowEvent::System(SystemEvent::ThemeChanged(next_mode)));
         }
     }
 
@@ -1496,6 +1529,79 @@ impl PlatformBackend for TerminalPlatform {
     /// - `ThemeMode` - Active terminal theme mode.
     fn system_theme(&self) -> ThemeMode {
         self.get_theme()
+    }
+
+    /// Returns a persistent terminal preference storage handle (`disk_json` for live OS sessions, else in-memory sandbox mirror).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Terminal platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformStorageHandle` - Cloneable storage handle.
+    fn persistent_storage(&self) -> PlatformStorageHandle {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.get_emit_os_streams() || env::var(ENV_EUV_PREFS_PATH).is_ok() {
+            return PlatformStorageHandle::disk_json();
+        }
+        PlatformStorageHandle::from_shared_map(Arc::new(Mutex::new(self.get_storage().clone())))
+    }
+
+    /// Reads a key from terminal session storage via `PlatformStorage`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Terminal platform reference.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Stored value when present.
+    fn read_persisted_value(&self, key: &str) -> Option<String> {
+        self.storage_get(key)
+    }
+
+    /// Persists a key-value pair into terminal session storage via `PlatformStorage`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable terminal platform.
+    /// - `&str` - Storage key.
+    /// - `&str` - UTF-8 value.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Persistence status.
+    fn write_persisted_value(&mut self, key: &str, value: &str) -> Result<(), PlatformError> {
+        self.storage_set(key, value)
+    }
+
+    /// Removes a key from terminal session storage via `PlatformStorage`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable terminal platform.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Removal status.
+    fn remove_persisted_value(&mut self, key: &str) -> Result<(), PlatformError> {
+        self.storage_remove(key)
+    }
+
+    /// Clears terminal session storage via `PlatformStorage`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable terminal platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Clear status.
+    fn clear_persisted_values(&mut self) -> Result<(), PlatformError> {
+        self.storage_clear()
     }
 
     /// Returns the uncapped terminal host display refresh rate in Hertz while keeping `poll(-1)` zero-wakeup idle semantics.

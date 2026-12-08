@@ -1203,10 +1203,11 @@ fn shared_backend_pixel_scissor_damage_and_pbr_packers_are_exact_and_reusable() 
 
 #[test]
 fn gpu_ocean_shaders_enforce_slope_aware_horizon_aa_far_early_out_and_ign_dithering() {
-    let hlsl_ocean: &str = include_str!("../../src/platform/windows/const.rs");
+    let hlsl_src: &str = include_str!("../../src/platform/windows/const.rs");
+    let web_src: &str = include_str!("../../src/platform/web/fn.rs");
     for &(label, src, deriv_tok) in [
         ("glsl_es3", GLSL_ES3_SCENE_OCEAN_FRAG, "dFdx(ray.y)"),
-        ("windows_hlsl", hlsl_ocean, "ddx(ray.y)"),
+        ("windows_hlsl", hlsl_src, "ddx(ray.y)"),
     ]
     .iter()
     {
@@ -1219,22 +1220,53 @@ fn gpu_ocean_shaders_enforce_slope_aware_horizon_aa_far_early_out_and_ign_dither
             "{label} ocean shader must apply 2D slope-aware coastal AA and waterline fade on both far and near islands"
         );
         assert!(
-            src.contains("euv_horizon_sky_col") && src.contains("neg_ry_true <= d_ry * 1.10"),
-            "{label} ocean shader must share exact sky-matched horizon mist and early-out far-horizon pixels"
+            src.contains("euv_horizon_sky_col")
+                && src.contains("smoothstep(d_ry * 1.0, d_ry * 2.65, neg_ry_true)")
+                && src.contains("if (atm_w >= 0.995)")
+                && !src.contains("neg_ry_true <= d_ry * 1.10"),
+            "{label} ocean shader must use C1-continuous horizon AA and early-out only at atm_w >= 0.995 without luminance pop"
+        );
+        assert!(
+            src.contains("refl_cloud_w")
+                && src.contains("cs_fade")
+                && src.contains("cap_curv")
+                && src.contains("0.0018 + eff_nvar * 0.68")
+                && src.contains("neg_ry_true < 0.098"),
+            "{label} ocean shader must smoothly fade cloud reflections/shadows, damp capillary GGX fireflies, and cull far reflections"
         );
         assert!(
             src.contains("cap_span") && src.contains("52.9829189"),
             "{label} ocean shader must use directional capillary span and IGN dithering"
         );
         assert!(
-            src.contains("smoothstep(22.0, 44.0, dist)"),
-            "{label} ocean shader must smoothly ramp coastal island reflections without a dist pop"
+            src.contains("smoothstep(22.0, 44.0, dist)")
+                && src.contains("smoothstep(48.0, 68.0, dist)"),
+            "{label} ocean shader must smoothly ramp coastal reflections and shoal tint without distance pops"
         );
         assert!(
             !src.contains("sign(ky)") && !src.contains("sdot > 0.988"),
             "{label} ocean shader must never reintroduce discontinuous sign(ky) or hard sun cutoff"
         );
     }
+    for &(label, src) in [
+        ("glsl_mesh3d", GLSL_ES3_SCENE_3D_MESH_FRAG),
+        ("windows_hlsl", hlsl_src),
+    ]
+    .iter()
+    {
+        assert!(
+            src.contains("1.08, 0.76, 0.42")
+                && src.contains("0.028, 0.029, 0.030")
+                && src.contains("0.034, 0.068, 0.022")
+                && !src.contains("0.36, 0.88, 1.18")
+                && !src.contains("1.12, 0.32, 0.68"),
+            "{label} 3D racing shader must use photorealistic warm architectural lighting and natural PBR asphalt/foliage without neon cyan/pink"
+        );
+    }
+    assert!(
+        web_src.contains("ocean_res.boat_vbo_cap = byte_len.max(1024).next_power_of_two();\n                            gl.buffer_data_with_i32("),
+        "WebGL2 boat VBO must reallocate only inside the capacity growth guard"
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -2309,4 +2341,767 @@ fn macos_ime_hover_event_translation_and_lifecycle_full_coverage() {
         let _: *mut c_void = objc_send_ptr0(mock_app, objc_sel("release\0"));
         let _: *mut c_void = objc_send_ptr0(mock_ev, objc_sel("release\0"));
     });
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_resize_syncs_metal_layer_frame_and_resets_stuck_transaction_without_white_screen() {
+    unsafe extern "C" {
+        fn objc_msgSend();
+        fn class_getMethodImplementation(cls: *mut c_void, name: *mut c_void) -> *const c_void;
+    }
+    static MOCK_LIVE_RESIZE: AtomicBool = AtomicBool::new(false);
+    static MOCK_HOST_WIN: AtomicUsize = AtomicUsize::new(0);
+    static MOCK_HOST_LAYER: AtomicUsize = AtomicUsize::new(0);
+    static MOCK_LAYER_SCALE_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static MOCK_LAYER_SIZE_CALLS: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn mock_resize_win_in_live(_s: *mut c_void, _c: *mut c_void) -> i8 {
+        i8::from(MOCK_LIVE_RESIZE.load(Ordering::Acquire))
+    }
+    unsafe extern "C" fn mock_resize_win_scale(_s: *mut c_void, _c: *mut c_void) -> f64 {
+        2.0
+    }
+    unsafe extern "C" fn mock_resize_win_screen(_s: *mut c_void, _c: *mut c_void) -> *mut c_void {
+        null_mut()
+    }
+    unsafe extern "C" fn mock_resize_win_no(_s: *mut c_void, _c: *mut c_void) -> i8 {
+        0
+    }
+    unsafe extern "C" fn mock_resize_win_yes(_s: *mut c_void, _c: *mut c_void) -> i8 {
+        1
+    }
+    unsafe extern "C" fn mock_resize_win_num(_s: *mut c_void, _c: *mut c_void) -> isize {
+        0
+    }
+    unsafe extern "C" fn mock_resize_view_win(_s: *mut c_void, _c: *mut c_void) -> *mut c_void {
+        MOCK_HOST_WIN.load(Ordering::Acquire) as *mut c_void
+    }
+    unsafe extern "C" fn mock_resize_view_layer(_s: *mut c_void, _c: *mut c_void) -> *mut c_void {
+        MOCK_HOST_LAYER.load(Ordering::Acquire) as *mut c_void
+    }
+    unsafe extern "C" fn mock_layer_set_scale(_s: *mut c_void, _c: *mut c_void, _scale: f64) {
+        MOCK_LAYER_SCALE_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+    unsafe extern "C" fn mock_layer_set_size(_s: *mut c_void, _c: *mut c_void, _size: CgSize) {
+        MOCK_LAYER_SIZE_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+    fn record_live_resize(ctx_addr: usize, action: NativeLiveResizeAction) {
+        let slot: &mut Option<NativeLiveResizeAction> =
+            unsafe { &mut *(ctx_addr as *mut Option<NativeLiveResizeAction>) };
+        *slot = Some(action);
+    }
+    let mac_fn_src: &str = include_str!("../../src/platform/macos/fn.rs");
+    assert!(
+        mac_fn_src.contains("NS_VIEW_LAYER_CONTENTS_REDRAW_NEVER")
+            && !mac_fn_src.contains("NS_VIEW_LAYER_CONTENTS_REDRAW_DURING_VIEW_RESIZE"),
+        "macOS CAMetalLayer content view must use NSViewLayerContentsRedrawNever so AppKit never clears Metal backing during resize"
+    );
+    assert!(
+        mac_fn_src.contains("NS_VIEW_WIDTH_HEIGHT_SIZABLE"),
+        "macOS EuvImeView must set NSViewWidthSizable | NSViewHeightSizable autoresizing mask"
+    );
+    macos_with_autorelease_pool(|| {
+        let ime_cls: *mut c_void = macos_ime_view_class();
+        assert!(!ime_cls.is_null());
+        let set_frame_imp: *const c_void =
+            unsafe { class_getMethodImplementation(ime_cls, objc_sel("setFrameSize:\0")) };
+        assert!(!set_frame_imp.is_null());
+        unsafe {
+            let imp_fn: unsafe extern "C" fn(*mut c_void, *mut c_void, CgSize) =
+                transmute(set_frame_imp);
+            imp_fn(
+                null_mut(),
+                objc_sel("setFrameSize:\0"),
+                CgSize {
+                    width: 640.0,
+                    height: 480.0,
+                },
+            );
+        }
+        let super_obj: *mut c_void = objc_class("NSObject\0");
+        let win_cls: *mut c_void = if !objc_class("EuvResizeMockWin\0").is_null() {
+            objc_class("EuvResizeMockWin\0")
+        } else {
+            unsafe {
+                let c: *mut c_void =
+                    objc_allocateClassPair(super_obj, c"EuvResizeMockWin".as_ptr(), 0);
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("inLiveResize\0"),
+                    mock_resize_win_in_live as *const c_void,
+                    c"c@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("backingScaleFactor\0"),
+                    mock_resize_win_scale as *const c_void,
+                    c"d@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("screen\0"),
+                    mock_resize_win_screen as *const c_void,
+                    c"@@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("isMiniaturized\0"),
+                    mock_resize_win_no as *const c_void,
+                    c"c@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("isVisible\0"),
+                    mock_resize_win_yes as *const c_void,
+                    c"c@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("isKeyWindow\0"),
+                    mock_resize_win_yes as *const c_void,
+                    c"c@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("windowNumber\0"),
+                    mock_resize_win_num as *const c_void,
+                    c"q@:".as_ptr(),
+                );
+                objc_registerClassPair(c);
+                c
+            }
+        };
+        let layer_mock_cls: *mut c_void = if !objc_class("EuvResizeMockLayer\0").is_null() {
+            objc_class("EuvResizeMockLayer\0")
+        } else {
+            unsafe {
+                let c: *mut c_void =
+                    objc_allocateClassPair(super_obj, c"EuvResizeMockLayer".as_ptr(), 0);
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("setContentsScale:\0"),
+                    mock_layer_set_scale as *const c_void,
+                    c"v@:d".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("setDrawableSize:\0"),
+                    mock_layer_set_size as *const c_void,
+                    c"v@:{CGSize=dd}".as_ptr(),
+                );
+                objc_registerClassPair(c);
+                c
+            }
+        };
+        let mock_view_cls: *mut c_void = if !objc_class("EuvResizeMockHostView\0").is_null() {
+            objc_class("EuvResizeMockHostView\0")
+        } else {
+            unsafe {
+                let c: *mut c_void =
+                    objc_allocateClassPair(super_obj, c"EuvResizeMockHostView".as_ptr(), 0);
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("window\0"),
+                    mock_resize_view_win as *const c_void,
+                    c"@@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("layer\0"),
+                    mock_resize_view_layer as *const c_void,
+                    c"@@:".as_ptr(),
+                );
+                objc_registerClassPair(c);
+                c
+            }
+        };
+        let mock_win: *mut c_void = objc_send_ptr0(
+            objc_send_ptr0(win_cls, objc_sel("alloc\0")),
+            objc_sel("init\0"),
+        );
+        let mock_plain_win: *mut c_void = objc_send_ptr0(
+            objc_send_ptr0(super_obj, objc_sel("alloc\0")),
+            objc_sel("init\0"),
+        );
+        let mock_no_getter_layer: *mut c_void = objc_send_ptr0(
+            objc_send_ptr0(layer_mock_cls, objc_sel("alloc\0")),
+            objc_sel("init\0"),
+        );
+        let mock_host_view: *mut c_void = objc_send_ptr0(
+            objc_send_ptr0(mock_view_cls, objc_sel("alloc\0")),
+            objc_sel("init\0"),
+        );
+        let raw_view: *mut c_void = objc_send_ptr0(ime_cls, objc_sel("alloc\0"));
+        let view_ptr: *mut c_void = unsafe {
+            let init_fn: unsafe extern "C" fn(*mut c_void, *mut c_void, CgRect) -> *mut c_void =
+                transmute(objc_msgSend as *const ());
+            init_fn(
+                raw_view,
+                objc_sel("initWithFrame:\0"),
+                CgRect {
+                    origin: CgPoint { x: 0.0, y: 0.0 },
+                    size: CgSize {
+                        width: 640.0,
+                        height: 480.0,
+                    },
+                },
+            )
+        };
+        assert!(!view_ptr.is_null());
+        macos_ime_view_sync_after_frame_resize(
+            null_mut(),
+            CgSize {
+                width: 640.0,
+                height: 480.0,
+            },
+        );
+        MOCK_HOST_WIN.store(0, Ordering::Release);
+        MOCK_HOST_LAYER.store(0, Ordering::Release);
+        macos_ime_view_sync_after_frame_resize(
+            mock_host_view,
+            CgSize {
+                width: 0.0,
+                height: 480.0,
+            },
+        );
+        macos_ime_view_sync_after_frame_resize(
+            mock_host_view,
+            CgSize {
+                width: 640.0,
+                height: 0.0,
+            },
+        );
+        macos_ime_view_sync_after_frame_resize(
+            mock_host_view,
+            CgSize {
+                width: 640.0,
+                height: 480.0,
+            },
+        );
+        let prev_scale_calls: usize = MOCK_LAYER_SCALE_CALLS.load(Ordering::Relaxed);
+        let prev_size_calls: usize = MOCK_LAYER_SIZE_CALLS.load(Ordering::Relaxed);
+        macos_sync_metal_layer_metrics(mock_no_getter_layer as usize, 800, 600, 2.0);
+        assert!(MOCK_LAYER_SCALE_CALLS.load(Ordering::Relaxed) > prev_scale_calls);
+        assert!(MOCK_LAYER_SIZE_CALLS.load(Ordering::Relaxed) > prev_size_calls);
+        let layer_cls: *mut c_void = objc_class("CAMetalLayer\0");
+        let metal_layer: *mut c_void = objc_send_ptr0(layer_cls, objc_sel("layer\0"));
+        assert!(!metal_layer.is_null());
+        let _: *mut c_void = objc_send_ptr1(view_ptr, objc_sel("setLayer:\0"), metal_layer);
+        objc_send_void_bool(view_ptr, objc_sel("setWantsLayer:\0"), true);
+        macos_sync_metal_layer_metrics(metal_layer as usize, 1280, 960, 2.0);
+        macos_sync_metal_layer_metrics(metal_layer as usize, 1280, 960, 2.0);
+        macos_sync_metal_layer_metrics(metal_layer as usize, 1280, 720, 2.0);
+        MOCK_HOST_LAYER.store(metal_layer as usize, Ordering::Release);
+        MOCK_HOST_WIN.store(mock_plain_win as usize, Ordering::Release);
+        macos_ime_view_sync_after_frame_resize(
+            mock_host_view,
+            CgSize {
+                width: 800.0,
+                height: 600.0,
+            },
+        );
+        MOCK_HOST_WIN.store(mock_win as usize, Ordering::Release);
+        MOCK_LIVE_RESIZE.store(false, Ordering::Release);
+        macos_ime_view_sync_after_frame_resize(
+            mock_host_view,
+            CgSize {
+                width: 840.0,
+                height: 620.0,
+            },
+        );
+        MOCK_LIVE_RESIZE.store(true, Ordering::Release);
+        macos_ime_view_sync_after_frame_resize(
+            mock_host_view,
+            CgSize {
+                width: 900.0,
+                height: 680.0,
+            },
+        );
+        let mut captured_action: Option<NativeLiveResizeAction> = None;
+        {
+            let ctx_addr: usize =
+                (&mut captured_action as *mut Option<NativeLiveResizeAction>) as usize;
+            let _guard: LiveResizeTrampolineGuard =
+                install_live_resize_trampoline(record_live_resize, ctx_addr);
+            macos_ime_view_sync_after_frame_resize(
+                mock_host_view,
+                CgSize {
+                    width: 960.0,
+                    height: 720.0,
+                },
+            );
+        }
+        assert_eq!(
+            captured_action,
+            Some(NativeLiveResizeAction::Resize {
+                native_window: mock_win as usize,
+                logical_width: 960,
+                logical_height: 720,
+                physical_width: 1920,
+                physical_height: 1440,
+                scale_factor: 2.0,
+            })
+        );
+        objc_send_void_size(
+            view_ptr,
+            objc_sel("setFrameSize:\0"),
+            CgSize {
+                width: 960.0,
+                height: 720.0,
+            },
+        );
+        let layer_frame: Option<CgRect> = macos_objc_rect(metal_layer, objc_sel("frame\0"));
+        let lf: CgRect = layer_frame.expect("CAMetalLayer must expose frame after setFrameSize:");
+        assert!((lf.size.width - 960.0).abs() < 0.5);
+        assert!((lf.size.height - 720.0).abs() < 0.5);
+        objc_send_void_bool(metal_layer, objc_sel("setPresentsWithTransaction:\0"), true);
+        assert!(objc_send_bool0(
+            metal_layer,
+            objc_sel("presentsWithTransaction\0")
+        ));
+        let mut mac_plat: MacOsPlatform = MacOsPlatform::default();
+        let wid: WindowId = WindowId::new(77);
+        let mut cfg: WindowConfig = WindowConfig::default();
+        cfg.set_title("resize-test".to_string());
+        cfg.set_width(640);
+        cfg.set_height(480);
+        cfg.set_visible(false);
+        let state: WindowState = WindowState::from_config(wid, &cfg, 2.0);
+        mac_plat.get_mut_windows().insert(
+            wid,
+            MacOsWindowRecord {
+                config: cfg,
+                state,
+                ns_window: mock_win as usize,
+                ns_view: view_ptr as usize,
+                metal_layer: metal_layer as usize,
+                ns_delegate: 0,
+                revealed: false,
+                pointer_inside: false,
+                last_screen_ptr: 0,
+                saved_windowed_frame: None,
+                saved_style_mask: 0,
+                presentation_path: MacOsPresentationPath::GpuDirect,
+                cpu_mirror_active: false,
+                last_telemetry: MacOsPresentTelemetry::default(),
+                metal_driver: None,
+                cached_glyph_atlas: (0, 0, 0),
+                cached_image_atlas: (0, 0, 0),
+            },
+        );
+        let attached: bool = mac_plat.attach_metal_direct_driver(wid);
+        let mut ext_tex_handle: usize = 0;
+        if attached {
+            let drv_tx: bool = mac_plat
+                .get_windows()
+                .get(&wid)
+                .and_then(|rec: &MacOsWindowRecord| rec.metal_driver.as_ref())
+                .and_then(|arc: &Arc<Mutex<NativeGpuDriver>>| arc.lock().ok())
+                .map(|drv: MutexGuard<'_, NativeGpuDriver>| {
+                    ext_tex_handle = drv.get_glyph_rgba8_texture_handle();
+                    drv.get_present_with_transaction()
+                })
+                .unwrap_or(false);
+            assert!(drv_tx);
+        }
+        MOCK_LIVE_RESIZE.store(true, Ordering::Release);
+        let events_live: Vec<WindowEvent> = mac_plat.finish_native_events(Vec::new());
+        assert!(events_live.iter().any(
+            |ev: &WindowEvent| matches!(ev, WindowEvent::Resized(id, 960, 720, _) if *id == wid)
+        ));
+        assert!(objc_send_bool0(
+            metal_layer,
+            objc_sel("presentsWithTransaction\0")
+        ));
+        MOCK_LIVE_RESIZE.store(false, Ordering::Release);
+        let events_settled: Vec<WindowEvent> = mac_plat.finish_native_events(Vec::new());
+        assert!(
+            !events_settled.iter().any(
+                |ev: &WindowEvent| matches!(ev, WindowEvent::Resized(id, _, _, _) if *id == wid)
+            )
+        );
+        assert!(
+            !objc_send_bool0(metal_layer, objc_sel("presentsWithTransaction\0")),
+            "finish_native_events must reset stuck presentsWithTransaction when window is not in live resize"
+        );
+        if attached {
+            let drv_tx_after: bool = mac_plat
+                .get_windows()
+                .get(&wid)
+                .and_then(|rec: &MacOsWindowRecord| rec.metal_driver.as_ref())
+                .and_then(|arc: &Arc<Mutex<NativeGpuDriver>>| arc.lock().ok())
+                .map(|drv: MutexGuard<'_, NativeGpuDriver>| drv.get_present_with_transaction())
+                .unwrap_or(true);
+            assert!(!drv_tx_after);
+        }
+        if let Some(rec) = mac_plat.get_mut_windows().get_mut(&wid) {
+            rec.get_mut_state().set_physical_width(1918);
+        }
+        let events_pw: Vec<WindowEvent> = mac_plat.finish_native_events(Vec::new());
+        assert!(events_pw.iter().any(
+            |ev: &WindowEvent| matches!(ev, WindowEvent::Resized(id, 960, 720, _) if *id == wid)
+        ));
+        if let Some(rec) = mac_plat.get_mut_windows().get_mut(&wid) {
+            rec.get_mut_state().set_physical_height(1438);
+        }
+        let events_ph: Vec<WindowEvent> = mac_plat.finish_native_events(Vec::new());
+        assert!(events_ph.iter().any(
+            |ev: &WindowEvent| matches!(ev, WindowEvent::Resized(id, 960, 720, _) if *id == wid)
+        ));
+        if attached {
+            if let Some(rec) = mac_plat.get_mut_windows().get_mut(&wid) {
+                rec.set_ns_window(0);
+                rec.set_presentation_path(MacOsPresentationPath::SoftwareCgImage);
+            }
+            let mut sub: GpuFrameSubmission = GpuFrameSubmission::default();
+            sub.set_width(64);
+            sub.set_height(64);
+            sub.set_external_texture_handle(ext_tex_handle);
+            let _: Result<GpuPresentReceipt, PlatformError> = mac_plat.present_gpu_frame(wid, &sub);
+            let poisoned_arc: Arc<Mutex<NativeGpuDriver>> =
+                Arc::new(Mutex::new(NativeGpuDriver::probe(GraphicsBackend::Metal)));
+            let poison_clone: Arc<Mutex<NativeGpuDriver>> = Arc::clone(&poisoned_arc);
+            let _: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(move || {
+                let _lock: MutexGuard<'_, NativeGpuDriver> = poison_clone.lock().unwrap();
+                panic!("poison metal driver mutex");
+            }));
+            if let Some(rec) = mac_plat.get_mut_windows().get_mut(&wid) {
+                rec.metal_driver = Some(poisoned_arc);
+            }
+            let err_res: Result<GpuPresentReceipt, PlatformError> =
+                mac_plat.present_gpu_frame(wid, &sub);
+            assert!(err_res.is_err());
+        }
+        MOCK_HOST_LAYER.store(0, Ordering::Release);
+        MOCK_HOST_WIN.store(0, Ordering::Release);
+        MOCK_LIVE_RESIZE.store(false, Ordering::Release);
+        let _: *mut c_void = objc_send_ptr0(view_ptr, objc_sel("release\0"));
+        let _: *mut c_void = objc_send_ptr0(mock_host_view, objc_sel("release\0"));
+        let _: *mut c_void = objc_send_ptr0(mock_no_getter_layer, objc_sel("release\0"));
+        let _: *mut c_void = objc_send_ptr0(mock_plain_win, objc_sel("release\0"));
+        let _: *mut c_void = objc_send_ptr0(mock_win, objc_sel("release\0"));
+    });
+}
+
+#[test]
+fn cross_platform_prefs_storage_and_os_dark_mode_parsers_cover_all_platforms() {
+    assert_eq!(
+        resolve_default_prefs_path_for(
+            Some("  /custom/euv.json  "),
+            Some("/Users/dev"),
+            None,
+            None,
+            true,
+            false
+        ),
+        Some(PathBuf::from("/custom/euv.json"))
+    );
+    assert_eq!(
+        resolve_default_prefs_path_for(Some("   "), Some("/Users/dev"), None, None, true, false),
+        Some(PathBuf::from(
+            "/Users/dev/Library/Application Support/euv/prefs.json"
+        ))
+    );
+    assert_eq!(
+        resolve_default_prefs_path_for(None, None, None, None, true, false),
+        None
+    );
+    assert_eq!(
+        resolve_default_prefs_path_for(
+            None,
+            Some("C:\\Users\\dev"),
+            None,
+            Some("C:\\Users\\dev\\AppData\\Roaming"),
+            false,
+            true
+        ),
+        Some(
+            PathBuf::from("C:\\Users\\dev\\AppData\\Roaming")
+                .join("euv")
+                .join("prefs.json")
+        )
+    );
+    assert_eq!(
+        resolve_default_prefs_path_for(None, Some("C:\\Users\\dev"), None, Some(""), false, true),
+        Some(
+            PathBuf::from("C:\\Users\\dev")
+                .join("euv")
+                .join("prefs.json")
+        )
+    );
+    assert_eq!(
+        resolve_default_prefs_path_for(None, None, None, None, false, true),
+        None
+    );
+    assert_eq!(
+        resolve_default_prefs_path_for(
+            None,
+            Some("/home/dev"),
+            Some("/xdg/cfg"),
+            None,
+            false,
+            false
+        ),
+        Some(PathBuf::from("/xdg/cfg/euv/prefs.json"))
+    );
+    assert_eq!(
+        resolve_default_prefs_path_for(None, Some("/home/dev"), Some(" "), None, false, false),
+        Some(PathBuf::from("/home/dev/.config/euv/prefs.json"))
+    );
+    assert_eq!(
+        resolve_default_prefs_path_for(None, None, None, None, false, false),
+        None
+    );
+    let _: Option<PathBuf> = resolve_default_prefs_path();
+    let mem_handle: PlatformStorageHandle = PlatformStorageHandle::default();
+    assert_eq!(mem_handle.get("missing"), None);
+    assert!(mem_handle.set("theme", "dark").is_ok());
+    assert_eq!(mem_handle.get("theme"), Some("dark".to_string()));
+    assert!(mem_handle.remove("theme").is_ok());
+    assert_eq!(mem_handle.get("theme"), None);
+    assert!(mem_handle.set("a", "1").is_ok());
+    assert!(mem_handle.clear().is_ok());
+    assert_eq!(mem_handle.get("a"), None);
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |dur: Duration| dur.as_nanos());
+    let base_dir: PathBuf = env::temp_dir().join(format!("euv-platform-prefs-test-{stamp}"));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base_dir);
+    let prefs_file: PathBuf = base_dir.join("nested").join("prefs.json");
+    assert!(load_prefs_json_map(&prefs_file).is_empty());
+    let disk_handle: PlatformStorageHandle =
+        PlatformStorageHandle::disk_json_at(prefs_file.clone());
+    assert_eq!(disk_handle.get("ui.theme"), None);
+    assert!(disk_handle.remove("nonexistent").is_ok());
+    assert!(disk_handle.set("ui.theme", "solarized-dark").is_ok());
+    assert!(disk_handle.set("ui.mode", "system").is_ok());
+    let restarted_handle: PlatformStorageHandle =
+        PlatformStorageHandle::disk_json_at(prefs_file.clone());
+    assert_eq!(
+        restarted_handle.get("ui.theme"),
+        Some("solarized-dark".to_string())
+    );
+    assert_eq!(restarted_handle.get("ui.mode"), Some("system".to_string()));
+    assert!(restarted_handle.remove("ui.mode").is_ok());
+    assert_eq!(restarted_handle.get("ui.mode"), None);
+    assert_eq!(
+        restarted_handle.get("ui.theme"),
+        Some("solarized-dark".to_string())
+    );
+    assert!(restarted_handle.clear().is_ok());
+    assert_eq!(restarted_handle.get("ui.theme"), None);
+    assert!(fs::write(&prefs_file, "{corrupted json").is_ok());
+    assert!(load_prefs_json_map(&prefs_file).is_empty());
+    assert!(fs::write(&prefs_file, "[1, 2, 3]").is_ok());
+    assert!(load_prefs_json_map(&prefs_file).is_empty());
+    assert!(fs::write(&prefs_file, r#"{"valid":"yes","num":7,"flag":true}"#).is_ok());
+    let filtered: BTreeMap<String, String> = load_prefs_json_map(&prefs_file);
+    assert_eq!(filtered.get("valid").map(String::as_str), Some("yes"));
+    assert_eq!(filtered.len(), 1);
+    let blocker_file: PathBuf = base_dir.join("not-a-dir");
+    assert!(fs::write(&blocker_file, "x").is_ok());
+    let impossible_path: PathBuf = blocker_file.join("prefs.json");
+    let bad_handle: PlatformStorageHandle = PlatformStorageHandle::disk_json_at(impossible_path);
+    assert!(bad_handle.set("k", "v").is_err());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base_dir);
+    assert_eq!(parse_theme_mode_token("DARK"), Some(ThemeMode::Dark));
+    assert_eq!(parse_theme_mode_token("prefer-dark"), Some(ThemeMode::Dark));
+    assert_eq!(parse_theme_mode_token("true"), Some(ThemeMode::Dark));
+    assert_eq!(parse_theme_mode_token("Light"), Some(ThemeMode::Light));
+    assert_eq!(
+        parse_theme_mode_token("prefer-light"),
+        Some(ThemeMode::Light)
+    );
+    assert_eq!(parse_theme_mode_token("0"), Some(ThemeMode::Light));
+    assert_eq!(parse_theme_mode_token("auto"), None);
+    assert_eq!(parse_colorfgbg_theme("15;0"), Some(ThemeMode::Dark));
+    assert_eq!(parse_colorfgbg_theme("15;default;8"), Some(ThemeMode::Dark));
+    assert_eq!(parse_colorfgbg_theme("0;15"), Some(ThemeMode::Light));
+    assert_eq!(parse_colorfgbg_theme("0;7"), Some(ThemeMode::Light));
+    assert_eq!(parse_colorfgbg_theme("15;232"), Some(ThemeMode::Dark));
+    assert_eq!(parse_colorfgbg_theme("0;255"), Some(ThemeMode::Light));
+    assert_eq!(parse_colorfgbg_theme("15;16"), Some(ThemeMode::Dark));
+    assert_eq!(parse_colorfgbg_theme("0;231"), Some(ThemeMode::Light));
+    assert_eq!(parse_colorfgbg_theme("15;999"), None);
+    assert_eq!(parse_colorfgbg_theme("bad"), None);
+    assert_eq!(
+        parse_gtk_settings_ini_theme(
+            "[Settings]\n# comment\n; alt\ninvalid_line\ngtk-application-prefer-dark-theme = 1\n"
+        ),
+        Some(ThemeMode::Dark)
+    );
+    assert_eq!(
+        parse_gtk_settings_ini_theme("gtk-application-prefer-dark-theme=false\n"),
+        Some(ThemeMode::Light)
+    );
+    assert_eq!(
+        parse_gtk_settings_ini_theme("gtk-application-prefer-dark-theme=maybe\n"),
+        None
+    );
+    assert_eq!(parse_gtk_settings_ini_theme("[Settings]\n"), None);
+    assert_eq!(
+        parse_linux_theme_hints(Some("dark"), Some("Adwaita:light"), None, None, None),
+        ThemeMode::Dark
+    );
+    assert_eq!(
+        parse_linux_theme_hints(None, Some("Adwaita:dark"), None, None, None),
+        ThemeMode::Dark
+    );
+    assert_eq!(
+        parse_linux_theme_hints(None, Some("Yaru-light"), None, None, None),
+        ThemeMode::Light
+    );
+    assert_eq!(
+        parse_linux_theme_hints(None, Some("Adwaita"), Some("prefer-dark"), None, None),
+        ThemeMode::Dark
+    );
+    assert_eq!(
+        parse_linux_theme_hints(None, None, Some("breeze-light"), None, None),
+        ThemeMode::Light
+    );
+    assert_eq!(
+        parse_linux_theme_hints(
+            None,
+            None,
+            None,
+            Some("gtk-application-prefer-dark-theme=true"),
+            None
+        ),
+        ThemeMode::Dark
+    );
+    assert_eq!(
+        parse_linux_theme_hints(None, None, None, None, Some("15;0")),
+        ThemeMode::Dark
+    );
+    assert_eq!(
+        parse_linux_theme_hints(None, None, None, None, None),
+        ThemeMode::Light
+    );
+    assert_eq!(parse_windows_light_theme_registry(Some(0)), ThemeMode::Dark);
+    assert_eq!(
+        parse_windows_light_theme_registry(Some(1)),
+        ThemeMode::Light
+    );
+    assert_eq!(parse_windows_light_theme_registry(None), ThemeMode::Light);
+    assert_eq!(
+        parse_macos_appearance_name(Some("NSAppearanceNameDarkAqua"), None),
+        ThemeMode::Dark
+    );
+    assert_eq!(
+        parse_macos_appearance_name(Some("NSAppearanceNameAqua"), Some("Dark")),
+        ThemeMode::Light
+    );
+    assert_eq!(
+        parse_macos_appearance_name(None, Some("Dark")),
+        ThemeMode::Dark
+    );
+    assert_eq!(
+        parse_macos_appearance_name(Some("  "), Some("Light")),
+        ThemeMode::Light
+    );
+    assert_eq!(parse_macos_appearance_name(None, None), ThemeMode::Light);
+    let _: ThemeMode = detect_linux_system_theme();
+    let _: ThemeMode = detect_terminal_system_theme(ThemeMode::Dark);
+}
+
+#[test]
+fn platform_backends_persist_preferences_and_emit_system_dark_mode_changes() {
+    let shared_storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
+    let mut headless_a: HeadlessPlatform = HeadlessPlatform::default()
+        .with_storage(shared_storage.clone())
+        .with_system_dark_mode(true);
+    assert!(headless_a.system_prefers_dark());
+    headless_a.set_system_dark_mode(true);
+    assert!(headless_a.poll_events().is_empty());
+    headless_a.set_system_dark_mode(false);
+    assert!(!headless_a.system_prefers_dark());
+    let no_win_events: Vec<WindowEvent> = headless_a.poll_events();
+    assert!(
+        no_win_events.contains(&WindowEvent::System(SystemEvent::ThemeChanged(
+            ThemeMode::Light
+        )))
+    );
+    let ws: WindowState = headless_a
+        .create_window(&WindowConfig::default())
+        .expect("headless window");
+    let wid: WindowId = ws.get_id();
+    headless_a.set_system_dark_mode(true);
+    let with_win_events: Vec<WindowEvent> = headless_a.poll_events();
+    assert!(with_win_events.contains(&WindowEvent::ThemeChanged(wid, ThemeMode::Dark)));
+    assert!(headless_a.storage_set("pref.scheme", "obsidian").is_ok());
+    assert_eq!(
+        headless_a.read_persisted_value("pref.scheme"),
+        Some("obsidian".to_string())
+    );
+    assert!(
+        headless_a
+            .write_persisted_value("pref.mode", "system")
+            .is_ok()
+    );
+    let mut headless_b: HeadlessPlatform = HeadlessPlatform::default().with_storage(shared_storage);
+    assert_eq!(
+        headless_b.storage_get("pref.scheme"),
+        Some("obsidian".to_string())
+    );
+    assert_eq!(
+        headless_b.read_persisted_value("pref.mode"),
+        Some("system".to_string())
+    );
+    assert!(headless_b.storage_remove("pref.mode").is_ok());
+    assert_eq!(headless_b.read_persisted_value("pref.mode"), None);
+    assert!(headless_b.storage_clear().is_ok());
+    assert_eq!(headless_b.storage_get("pref.scheme"), None);
+    let mut term: TerminalPlatform = TerminalPlatform::with_mode(TerminalHostMode::StaticCli);
+    assert!(term.write_persisted_value("tk", "tv").is_ok());
+    assert_eq!(term.read_persisted_value("tk"), Some("tv".to_string()));
+    assert_eq!(term.persistent_storage().get("tk"), Some("tv".to_string()));
+    assert!(term.remove_persisted_value("tk").is_ok());
+    assert!(term.clear_persisted_values().is_ok());
+    let initial_term_dark: bool = term.system_prefers_dark();
+    term.set_system_dark_mode(initial_term_dark);
+    term.set_system_dark_mode(!initial_term_dark);
+    let term_ev_1: Vec<WindowEvent> = term.poll_events();
+    assert!(!term_ev_1.is_empty());
+    let term_ws: WindowState = term
+        .create_window(&WindowConfig::default())
+        .expect("term window");
+    term.set_system_dark_mode(initial_term_dark);
+    let term_ev_2: Vec<WindowEvent> = term.poll_events();
+    assert!(term_ev_2.iter().any(
+        |ev: &WindowEvent| matches!(ev, WindowEvent::ThemeChanged(id, _) if *id == term_ws.get_id())
+    ));
+    let mut harmony: HarmonyPlatform = HarmonyPlatform::default();
+    assert!(harmony.write_persisted_value("hk", "hv").is_ok());
+    assert_eq!(harmony.read_persisted_value("hk"), Some("hv".to_string()));
+    assert_eq!(
+        harmony.persistent_storage().get("hk"),
+        Some("hv".to_string())
+    );
+    assert!(harmony.remove_persisted_value("hk").is_ok());
+    assert!(harmony.clear_persisted_values().is_ok());
+    let mut mini: MiniAppPlatform = MiniAppPlatform::default();
+    assert!(mini.write_persisted_value("mk", "mv").is_ok());
+    assert_eq!(mini.read_persisted_value("mk"), Some("mv".to_string()));
+    assert_eq!(mini.persistent_storage().get("mk"), Some("mv".to_string()));
+    assert!(mini.remove_persisted_value("mk").is_ok());
+    assert!(mini.clear_persisted_values().is_ok());
+    let mut quick: QuickAppPlatform = QuickAppPlatform::default();
+    assert!(quick.write_persisted_value("qk", "qv").is_ok());
+    assert_eq!(quick.read_persisted_value("qk"), Some("qv".to_string()));
+    assert_eq!(quick.persistent_storage().get("qk"), Some("qv".to_string()));
+    assert!(quick.remove_persisted_value("qk").is_ok());
+    assert!(quick.clear_persisted_values().is_ok());
+    let mut watch: WearablePlatform = WearablePlatform::default();
+    assert!(watch.system_prefers_dark());
+    assert!(watch.write_persisted_value("wk", "wv").is_ok());
+    assert_eq!(watch.read_persisted_value("wk"), Some("wv".to_string()));
+    assert_eq!(watch.persistent_storage().get("wk"), Some("wv".to_string()));
+    assert!(watch.remove_persisted_value("wk").is_ok());
+    assert!(watch.clear_persisted_values().is_ok());
+    #[cfg(target_os = "macos")]
+    {
+        let mac: MacOsPlatform = MacOsPlatform::default();
+        let _: bool = mac.system_prefers_dark();
+        let _: PlatformStorageHandle = mac.persistent_storage();
+    }
 }

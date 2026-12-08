@@ -531,7 +531,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 copy_log_doc.set(format!("Copied {} bytes from Markdown block", code.len()));
         })
         .on_toggle_task(move |_idx: usize, _checked: bool| {
-            let _: bool = tasks_doc.set(tasks_doc.get_untracked() + 1);
+            let _: bool = tasks_doc.set(tasks_doc.get_untracked().saturating_add(1));
         })
         .mount();
     let mut code_host_id: NodeId = NodeId::default();

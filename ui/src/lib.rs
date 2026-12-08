@@ -24,9 +24,13 @@ pub use {
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     cmp::{Ordering, Reverse},
-    collections::{BTreeMap, BinaryHeap, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, VecDeque},
+    error,
     f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI, TAU},
+    ffi::OsStr,
+    fmt,
     hash::Hash,
+    io::Read,
     mem::{replace, take},
     path::{Path, PathBuf},
     rc::Rc,
@@ -37,17 +41,17 @@ use std::{
 use std::{
     env,
     fs::{self, DirEntry},
-    sync::Mutex,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
-use resvg::{
-    render,
-    tiny_skia::{Pixmap, Transform},
-    usvg::{Options, Resolvers, Tree},
-};
 use {
     euv::*,
+    flate2::read::ZlibDecoder,
     lombok_macros::{CustomDebug, Data, Getter, New},
-    serde_json::{Map, Value, from_str},
+    resvg::{
+        render,
+        tiny_skia::{Pixmap, Transform},
+        usvg::{Options, Resolvers, Tree},
+    },
+    serde::{Deserialize, Serialize},
+    serde_json::{Error, Map, Number, Value, from_str, from_value, json},
 };

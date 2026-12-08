@@ -167,6 +167,8 @@ pub(crate) struct CoreTextFontCacheEntry {
 pub(crate) struct CoreTextFontCache {
     /// Singleton device-gray `CGColorSpaceRef` reused across all glyph rasterizations on this thread.
     pub(crate) gray_space: *mut c_void,
+    /// Singleton device-RGB `CGColorSpaceRef` lazily created for color emoji and shaped grapheme cluster rasterization.
+    pub(crate) rgb_space: *mut c_void,
     /// Persistent scratch `CGBitmapContextRef` backed by `scratch_buf`, eliminating per-glyph context creation FFI calls.
     pub(crate) scratch_ctx: *mut c_void,
     /// Backing alpha8 pixel storage for `scratch_ctx`.
@@ -175,6 +177,14 @@ pub(crate) struct CoreTextFontCache {
     pub(crate) scratch_w: usize,
     /// Current pixel height of `scratch_ctx`.
     pub(crate) scratch_h: usize,
+    /// Persistent RGBA8 scratch `CGBitmapContextRef` backed by `rgba_scratch_buf` for color emoji and `CTLine` clusters.
+    pub(crate) rgba_scratch_ctx: *mut c_void,
+    /// Backing premultiplied RGBA8 pixel storage for `rgba_scratch_ctx`.
+    pub(crate) rgba_scratch_buf: Vec<u8>,
+    /// Current pixel width of `rgba_scratch_ctx`.
+    pub(crate) rgba_scratch_w: usize,
+    /// Current pixel height of `rgba_scratch_ctx`.
+    pub(crate) rgba_scratch_h: usize,
     /// Number of occupied slots in `slots` (`0..=CORETEXT_FONT_CACHE_SLOTS`).
     pub(crate) count: usize,
     /// Clock-LRU hand sweeping `slots` for O(1) amortized eviction without `Vec::remove(0)` shifts.

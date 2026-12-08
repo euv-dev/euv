@@ -1003,6 +1003,75 @@ impl PlatformBackend for WearablePlatform {
         self.get_theme()
     }
 
+    /// Returns a persistent wearable preference storage handle backed by sandbox storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformStorageHandle` - Cloneable storage handle.
+    fn persistent_storage(&self) -> PlatformStorageHandle {
+        PlatformStorageHandle::from_shared_map(Arc::new(Mutex::new(self.get_storage().clone())))
+    }
+
+    /// Reads a key from wearable local sandbox storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable platform reference.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Stored value when present.
+    fn read_persisted_value(&self, key: &str) -> Option<String> {
+        self.storage_get(key)
+    }
+
+    /// Stores a key-value pair in wearable local sandbox storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    /// - `&str` - Storage key.
+    /// - `&str` - UTF-8 value.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Persistence status.
+    fn write_persisted_value(&mut self, key: &str, value: &str) -> Result<(), PlatformError> {
+        self.storage_set(key, value)
+    }
+
+    /// Removes a key from wearable local sandbox storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Removal status.
+    fn remove_persisted_value(&mut self, key: &str) -> Result<(), PlatformError> {
+        self.storage_remove(key)
+    }
+
+    /// Clears all keys from wearable local sandbox storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Clear status.
+    fn clear_persisted_values(&mut self) -> Result<(), PlatformError> {
+        self.storage_clear()
+    }
+
     /// Returns `1.0` Hz during AOD ambient mode or the watch profile's interactive refresh rate otherwise.
     ///
     /// # Arguments

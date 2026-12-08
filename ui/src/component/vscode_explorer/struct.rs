@@ -142,3 +142,97 @@ pub struct EuvVscodeExplorerRow {
     #[get(type(copy))]
     pub(crate) git_status: VscodeGitStatus,
 }
+
+/// Decoded embedded official `vscode-icons` bundle holding the parsed theme, raw manifest JSON, and all 1,664 SVG payloads in memory.
+#[derive(Clone, Data, Debug)]
+pub struct EmbeddedVscodeIconsBundle {
+    /// Parsed `VscodeIconTheme` containing all `iconDefinitions`, `light` overrides, and VS Code language mappings.
+    pub(crate) theme: Arc<VscodeIconTheme>,
+    /// Raw UTF-8 `vsicons-icon-theme.json` manifest extracted from the compiled-in bundle.
+    pub(crate) manifest_json: String,
+    /// Map from SVG basename (e.g. `"file_type_rust.svg"`) to raw UTF-8 SVG payload bytes.
+    pub(crate) svg_by_name: HashMap<String, Vec<u8>>,
+    /// Virtual icons directory root anchoring manifest relative paths (`<root>/icons`).
+    pub(crate) icons_dir: PathBuf,
+}
+
+/// Hierarchical file or directory tree node consumed by `EuvFileExplorer`.
+#[derive(Clone, Data, Debug, Default, New, PartialEq)]
+pub struct EuvFileTreeNode {
+    /// Workspace-relative POSIX path uniquely identifying this file or folder.
+    pub(crate) path: String,
+    /// Display file or folder basename shown on the tree row.
+    pub(crate) name: String,
+    /// Whether this node represents a directory containing child entries.
+    #[get(type(copy))]
+    pub(crate) is_dir: bool,
+    /// Git decoration status attached to this node (`Clean`, `Modified`, `Untracked`, `Added`, `Deleted`, `Renamed`, `Ignored`, etc.).
+    #[get(type(copy))]
+    pub(crate) git_status: VscodeGitStatus,
+    /// Nested child file and directory nodes (empty for regular files).
+    pub(crate) children: Vec<Self>,
+}
+
+/// Interactive VS Code-style File Explorer component with embedded 1,664-icon SVG rasterization, reactive expand/collapse, live filtering, Git badges, indent guides, and full Light/Dark theme token reactivity.
+#[derive(Clone, CustomDebug, Data, New, Props)]
+pub struct EuvFileExplorer {
+    /// Root hierarchical file and folder nodes displayed in the Explorer tree.
+    pub(crate) nodes: Vec<EuvFileTreeNode>,
+    /// Active theme tokens driving 100% of container, toolbar, border, hover, selection, and Git badge colors.
+    #[get(type(copy))]
+    pub(crate) tokens: ThemeTokens,
+    /// Optional uppercase section header title displayed above the tree (defaults to `"EXPLORER"` when toolbar is shown).
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) title: String,
+    /// Optional controlled set of expanded directory paths (defaults to expanding top-level directories).
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) expanded_dirs: Option<Signal<BTreeSet<String>>>,
+    /// Optional controlled active selected file or folder path signal.
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) selected_path: Option<Signal<String>>,
+    /// Optional controlled live filename filter query signal.
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) filter_query: Option<Signal<String>>,
+    /// Optional placeholder string shown inside the live filter input.
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) filter_placeholder: String,
+    /// Whether to display the integrated live search/filter input bar.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) show_filter: bool,
+    /// Whether to display the header toolbar with Expand All and Collapse All controls.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) show_toolbar: bool,
+    /// Maximum scrollable tree viewport height in logical pixels (defaults to `360px` when `<= 0.0`).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) max_height: f32,
+    /// Optional outer container style overrides (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional callback invoked with the clicked node's relative path when selection changes.
+    #[new(skip)]
+    #[debug(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) on_select: Option<EuvFileExplorerCallback>,
+    /// Optional callback invoked with `(rel_path, now_expanded)` when a directory is toggled.
+    #[new(skip)]
+    #[debug(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) on_toggle_dir: Option<EuvFileExplorerToggleCallback>,
+}

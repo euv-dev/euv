@@ -89,12 +89,51 @@ pub struct Water3dHorizonMetrics {
     /// Count of sharp un-antialiased stair-step pixels (`|dL/dy| > 14` with no intermediate AA step) along the tilted horizon.
     #[get(type(copy))]
     pub(crate) tilted_step_spikes: usize,
-    /// Mean per-pixel frame-to-frame luminance delta in the far-water band across 8 consecutive 60Hz ticks.
+    /// Mean per-pixel frame-to-frame luminance delta in the far-water band across consecutive 60Hz ticks.
     #[get(type(copy))]
     pub(crate) far_water_temporal_flicker: f64,
-    /// Maximum per-pixel frame-to-frame luminance spike in the far-water band across 8 ticks.
+    /// Maximum per-pixel frame-to-frame luminance spike in the far-water band across ticks.
     #[get(type(copy))]
     pub(crate) far_water_max_flicker: f64,
+    /// Mean per-pixel frame-to-frame luminance delta across the full frame.
+    #[get(type(copy))]
+    pub(crate) full_frame_temporal_flicker: f64,
+    /// Maximum per-pixel frame-to-frame luminance delta across the full frame.
+    #[get(type(copy))]
+    pub(crate) full_frame_max_flicker: f64,
+    /// Fraction of full-frame pixel transitions exceeding a 24-luma flicker spike threshold.
+    #[get(type(copy))]
+    pub(crate) full_frame_spike_ratio: f64,
+    /// Mean per-pixel frame-to-frame luminance delta in the sky band above the horizon.
+    #[get(type(copy))]
+    pub(crate) sky_temporal_flicker: f64,
+    /// Maximum per-pixel frame-to-frame luminance delta in the sky band.
+    #[get(type(copy))]
+    pub(crate) sky_max_flicker: f64,
+    /// Peak single-tick mean sky-band luminance jump (catches periodic sky-LUT rebake pops).
+    #[get(type(copy))]
+    pub(crate) peak_step_sky_flicker: f64,
+    /// Mean per-pixel frame-to-frame luminance delta in the mid-water band (boat, buoys, wake).
+    #[get(type(copy))]
+    pub(crate) mid_water_temporal_flicker: f64,
+    /// Maximum per-pixel frame-to-frame luminance delta in the mid-water band.
+    #[get(type(copy))]
+    pub(crate) mid_water_max_flicker: f64,
+    /// Mean per-pixel frame-to-frame luminance delta in the near-water foreground band.
+    #[get(type(copy))]
+    pub(crate) near_water_temporal_flicker: f64,
+    /// Maximum per-pixel frame-to-frame luminance delta in the near-water foreground band.
+    #[get(type(copy))]
+    pub(crate) near_water_max_flicker: f64,
+    /// Highest mean per-pixel temporal luminance delta among an 8x6 spatial tile grid.
+    #[get(type(copy))]
+    pub(crate) worst_tile_flicker: f64,
+    /// Column index (`0..8`) of the highest-flicker spatial tile.
+    #[get(type(copy))]
+    pub(crate) worst_tile_x: usize,
+    /// Row index (`0..6`) of the highest-flicker spatial tile.
+    #[get(type(copy))]
+    pub(crate) worst_tile_y: usize,
     /// Sobel edge sharpness in the near-field water and boat region (`y > horizon + 40px`).
     #[get(type(copy))]
     pub(crate) near_water_sharpness: f64,

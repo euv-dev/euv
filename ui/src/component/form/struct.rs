@@ -23,6 +23,16 @@ pub struct EuvInput {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) borderless: bool,
+    /// Control height, padding, and typography scale preset (`Sm`, `Md`, `Lg`).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) size: EuvInputSize,
+    /// Optional style overrides merged onto the resolved input style.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) style: Option<Style>,
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,

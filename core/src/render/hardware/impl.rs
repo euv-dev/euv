@@ -345,17 +345,48 @@ impl GpuPrimitiveInstance {
             if let Some((line_text, line_count, line_h)) = layout_tail {
                 let width_px: f32 = if let Some(atlas) = atlas_opt {
                     let mut acc: f32 = 0.0;
-                    for ch in line_text.chars() {
-                        if ch == ' ' || ch == '\t' {
-                            acc += measure_char_advance(ch, style) * scale + letter_sp;
-                        } else {
-                            let key: GlyphKey = GlyphKey::from_text_style(ch, phys_font_px, style);
-                            let glyph: &RasterizedGlyph = match font_provider {
+                    let mut byte_idx: usize = 0;
+                    let total_len: usize = line_text.len();
+                    let det_fallback: NativeSystemFont = NativeSystemFont::deterministic();
+                    let active_provider: &dyn SystemFontProvider = match font_provider {
+                        Some(fp) => fp,
+                        None => &det_fallback,
+                    };
+                    while byte_idx < total_len {
+                        let next_idx: usize = next_grapheme_boundary(line_text, byte_idx);
+                        let cluster: &str = &line_text[byte_idx..next_idx];
+                        byte_idx = next_idx;
+                        if cluster == " " || cluster == "\t" {
+                            let ws_ch: char = cluster.as_bytes()[0] as char;
+                            acc += measure_char_advance(ws_ch, style) * scale;
+                            continue;
+                        }
+                        let Some(first_ch) = cluster.chars().next() else {
+                            continue;
+                        };
+                        let is_single_scalar: bool = cluster.len() == first_ch.len_utf8();
+                        if is_single_scalar && is_zero_width_or_combining(first_ch) {
+                            continue;
+                        }
+                        let glyph: &RasterizedGlyph = if is_single_scalar {
+                            let key: GlyphKey =
+                                GlyphKey::from_text_style(first_ch, phys_font_px, style);
+                            match font_provider {
                                 Some(fp) => atlas.get_or_rasterize_with(key, fp),
                                 None => atlas.get_or_rasterize(key),
-                            };
-                            acc += (glyph.get_advance() as f32).max(1.0) + letter_sp;
+                            }
+                        } else {
+                            atlas.get_or_rasterize_cluster_with(
+                                cluster,
+                                phys_font_px,
+                                style,
+                                active_provider,
+                            )
+                        };
+                        if glyph.get_advance() == 0 && glyph.get_width() == 0 {
+                            continue;
                         }
+                        acc += (glyph.get_advance() as f32).max(1.0) + letter_sp;
                     }
                     let raw_tail: &str = raw_text.rsplit('\n').next().unwrap_or(raw_text);
                     let raw_spaces: usize = raw_tail
@@ -370,7 +401,7 @@ impl GpuPrimitiveInstance {
                         .count();
                     let missing_spaces: usize = raw_spaces.saturating_sub(line_spaces);
                     if missing_spaces > 0 {
-                        let sp_adv: f32 = measure_char_advance(' ', style) * scale + letter_sp;
+                        let sp_adv: f32 = measure_char_advance(' ', style) * scale;
                         acc += (missing_spaces as f32) * sp_adv;
                     }
                     acc
@@ -388,12 +419,11 @@ impl GpuPrimitiveInstance {
                     (style.get_font_size() * style.get_line_height()).max(1.0),
                 )
             };
-        let trailing_gap_phys: f32 = if last_w_phys > 0.0 { 1.0 * scale } else { 0.0 };
-        let min_x_phys: f32 = content_rect.get_x() * scale;
-        let max_x_phys: f32 = ((content_rect.right() - 2.0) * scale).max(min_x_phys);
-        let caret_x_phys: f32 = (text_rect.get_x() * scale + last_w_phys + trailing_gap_phys)
-            .min(max_x_phys)
-            .max(min_x_phys);
+        let caret_w_phys: f32 = (1.5 * scale).round().max(1.0);
+        let min_x_phys: f32 = (content_rect.get_x() * scale).round();
+        let max_x_phys: f32 = (content_rect.right() * scale - caret_w_phys - 1.0).max(min_x_phys);
+        let base_x_phys: f32 = (text_rect.get_x() * scale).round();
+        let caret_x_phys: f32 = (base_x_phys + last_w_phys).min(max_x_phys).max(min_x_phys);
         let caret_y: f32 = if multiline {
             (content_rect.get_y()
                 + (line_idx as f32) * line_height_px
@@ -406,8 +436,8 @@ impl GpuPrimitiveInstance {
         [
             caret_x_phys.round(),
             (caret_y * scale).round(),
-            (1.5 * scale).max(1.0),
-            (caret_height * scale).max(2.0),
+            caret_w_phys,
+            (caret_height * scale).round().max(2.0),
         ]
     }
     /// Packs normalized `[r, g, b, a]` floating-point channels into little-endian RGBA8 `u32`.
@@ -2034,34 +2064,143 @@ impl HardwareRenderer {
                                     .round();
                                 line_glyphs_scratch.clear();
                                 let mut actual_line_w: f32 = 0.0;
-                                for ch in line_str.chars() {
-                                    if ch == ' ' || ch == '\t' {
+                                let mut byte_idx: usize = 0;
+                                let line_total_len: usize = line_str.len();
+                                let color_emoji_tint_u32: u32 =
+                                    GpuPrimitiveInstance::pack_color_rgba8(Color::rgba(
+                                        255,
+                                        255,
+                                        255,
+                                        style.get_color().get_alpha(),
+                                    ));
+                                let mut repack_line_aborted: bool = false;
+                                while byte_idx < line_total_len {
+                                    let next_idx: usize =
+                                        next_grapheme_boundary(line_str, byte_idx);
+                                    let cluster: &str = &line_str[byte_idx..next_idx];
+                                    byte_idx = next_idx;
+                                    if cluster == " " || cluster == "\t" {
+                                        let ws_ch: char = cluster.as_bytes()[0] as char;
                                         let space_adv: f32 =
-                                            measure_char_advance(ch, *style) * scale + letter_sp;
+                                            measure_char_advance(ws_ch, *style) * scale;
                                         actual_line_w += space_adv;
-                                        line_glyphs_scratch.push((None, space_adv));
-                                    } else {
-                                        let key: GlyphKey = GlyphKey {
-                                            codepoint: ch,
-                                            size_tenths,
-                                            bold,
-                                            monospace,
-                                            italic,
+                                        line_glyphs_scratch.push((LineGlyphSlot::Space, space_adv));
+                                        continue;
+                                    }
+                                    let Some(first_ch) = cluster.chars().next() else {
+                                        continue;
+                                    };
+                                    let is_single_scalar: bool =
+                                        cluster.len() == first_ch.len_utf8();
+                                    if is_single_scalar && is_zero_width_or_combining(first_ch) {
+                                        continue;
+                                    }
+                                    let (slot, single_key_opt): (u32, Option<GlyphKey>) =
+                                        if is_single_scalar {
+                                            let key: GlyphKey = GlyphKey {
+                                                codepoint: first_ch,
+                                                size_tenths,
+                                                bold,
+                                                monospace,
+                                                italic,
+                                            };
+                                            let scalar_slot: u32 = if first_ch.is_ascii() {
+                                                cpu_atlas.get_or_rasterize_ascii_slot_with(
+                                                    ascii_table_idx,
+                                                    first_ch as u8,
+                                                    key_meta,
+                                                    font_provider,
+                                                )
+                                            } else {
+                                                cpu_atlas
+                                                    .get_or_rasterize_slot_with(key, font_provider)
+                                            };
+                                            (scalar_slot, Some(key))
+                                        } else {
+                                            let cluster_slot: u32 = cpu_atlas
+                                                .get_or_rasterize_cluster_slot_with(
+                                                    cluster,
+                                                    phys_font_px,
+                                                    *style,
+                                                    font_provider,
+                                                );
+                                            (cluster_slot, None)
                                         };
-                                        let slot: u32 = if ch.is_ascii() {
-                                            cpu_atlas.get_or_rasterize_ascii_slot_with(
-                                                ascii_table_idx,
-                                                ch as u8,
-                                                key_meta,
-                                                font_provider,
+                                    let raster: &RasterizedGlyph = cpu_atlas.glyph_by_slot(slot);
+                                    if raster.get_advance() == 0 && raster.get_width() == 0 {
+                                        continue;
+                                    }
+                                    let adv_phys: f32 =
+                                        (raster.get_advance() as f32).max(1.0) + letter_sp;
+                                    if raster.is_color_rgba() || single_key_opt.is_none() {
+                                        let img_placement_opt: Option<GpuImagePlacement> = if raster
+                                            .is_color_rgba()
+                                        {
+                                            gpu_image_atlas.insert_or_get_with_max_dim(
+                                                raster.get_width(),
+                                                raster.get_height(),
+                                                raster.get_coverage().as_slice(),
+                                                img_slot_cap,
                                             )
                                         } else {
-                                            cpu_atlas.get_or_rasterize_slot_with(key, font_provider)
+                                            let cov: &[u8] = raster.get_coverage().as_slice();
+                                            let mut rgba_tmp: Vec<u8> =
+                                                Vec::with_capacity(cov.len().saturating_mul(4));
+                                            for &alpha_b in cov.iter() {
+                                                rgba_tmp
+                                                    .extend_from_slice(&[255, 255, 255, alpha_b]);
+                                            }
+                                            gpu_image_atlas.insert_or_get_with_max_dim(
+                                                raster.get_width(),
+                                                raster.get_height(),
+                                                rgba_tmp.as_slice(),
+                                                img_slot_cap,
+                                            )
                                         };
-                                        let raster: &RasterizedGlyph =
-                                            cpu_atlas.glyph_by_slot(slot);
-                                        let adv_phys: f32 =
-                                            (raster.get_advance() as f32).max(1.0) + letter_sp;
+                                        if emitted_image_in_attempt
+                                            && gpu_image_atlas.get_shelf_reset_epoch()
+                                                != attempt_img_reset_epoch
+                                        {
+                                            needs_image_repack = true;
+                                            repack_line_aborted = true;
+                                            break;
+                                        }
+                                        emitted_image_in_attempt = true;
+                                        let next_img_w: u32 = gpu_image_atlas.get_width();
+                                        let next_img_h: u32 = gpu_image_atlas.get_height();
+                                        if (next_img_w != current_img_w
+                                            || next_img_h != current_img_h)
+                                            && next_img_w > 0
+                                            && next_img_h > 0
+                                        {
+                                            Self::rescale_emitted_image_uvs(
+                                                batches.as_mut_slice(),
+                                                *active_batches,
+                                                (current_img_w, current_img_h),
+                                                (next_img_w, next_img_h),
+                                            );
+                                            Self::rescale_line_image_uvs(
+                                                line_glyphs_scratch.as_mut_slice(),
+                                                (current_img_w, current_img_h),
+                                                (next_img_w, next_img_h),
+                                            );
+                                            current_img_w = next_img_w;
+                                            current_img_h = next_img_h;
+                                        }
+                                        actual_line_w += adv_phys;
+                                        if let Some(img_slot) = img_placement_opt {
+                                            let entry_kind: LineGlyphSlot =
+                                                if raster.is_color_rgba() {
+                                                    LineGlyphSlot::ColorImage(img_slot)
+                                                } else {
+                                                    LineGlyphSlot::TintedImage(img_slot)
+                                                };
+                                            line_glyphs_scratch.push((entry_kind, adv_phys));
+                                        } else {
+                                            line_glyphs_scratch
+                                                .push((LineGlyphSlot::Space, adv_phys));
+                                        }
+                                    } else if let Some(key) = single_key_opt {
                                         let placement: GpuGlyphPlacement =
                                             gpu_glyph_atlas.insert_or_get(key, raster);
                                         let next_glyph_h: u32 = gpu_glyph_atlas.get_height();
@@ -2076,8 +2215,12 @@ impl HardwareRenderer {
                                             current_glyph_h = next_glyph_h;
                                         }
                                         actual_line_w += adv_phys;
-                                        line_glyphs_scratch.push((Some(placement), adv_phys));
+                                        line_glyphs_scratch
+                                            .push((LineGlyphSlot::Alpha(placement), adv_phys));
                                     }
+                                }
+                                if repack_line_aborted {
+                                    break;
                                 }
                                 let fit_scale: f32 = if style.get_overflow() != TextOverflow::Clip
                                     && box_w_phys > 1.0
@@ -2094,51 +2237,109 @@ impl HardwareRenderer {
                                     TextAlign::Right => (box_w_phys - fitted_w).max(0.0),
                                 };
                                 let mut pen_x: f32 = base_x_phys + align_x.round();
-                                for &(placement_opt, adv_phys) in line_glyphs_scratch.iter() {
-                                    if let Some(placement) = placement_opt
-                                        && placement.get_width() > 0
-                                        && placement.get_height() > 0
-                                    {
-                                        let gw: f32 = placement.get_width() as f32;
-                                        let gh: f32 = placement.get_height() as f32;
-                                        let glyph_y: f32 =
-                                            line_y + ((line_h_phys - gh) * 0.5).round();
-                                        let glyph_quad: [f32; 4] = [pen_x.round(), glyph_y, gw, gh];
-                                        if Self::quad_intersects_clip(glyph_quad, active_clip) {
-                                            let kind_flags: u32 =
-                                                GpuPrimitiveInstance::pack_kind_flags(
-                                                    PrimKind::GlyphAlpha8,
-                                                    0,
-                                                    0,
-                                                    tail_state.layer_id,
+                                for &(slot_kind, adv_phys) in line_glyphs_scratch.iter() {
+                                    match slot_kind {
+                                        LineGlyphSlot::Space => {}
+                                        LineGlyphSlot::Alpha(placement)
+                                            if placement.get_width() > 0
+                                                && placement.get_height() > 0 =>
+                                        {
+                                            let gw: f32 = placement.get_width() as f32;
+                                            let gh: f32 = placement.get_height() as f32;
+                                            let glyph_y: f32 =
+                                                line_y + ((line_h_phys - gh) * 0.5).round();
+                                            let glyph_quad: [f32; 4] =
+                                                [pen_x.round(), glyph_y, gw, gh];
+                                            if Self::quad_intersects_clip(glyph_quad, active_clip) {
+                                                let kind_flags: u32 =
+                                                    GpuPrimitiveInstance::pack_kind_flags(
+                                                        PrimKind::GlyphAlpha8,
+                                                        0,
+                                                        0,
+                                                        tail_state.layer_id,
+                                                    );
+                                                let glyph_prim: GpuPrimitiveInstance =
+                                                    GpuPrimitiveInstance {
+                                                        rect: glyph_quad,
+                                                        clip_rect: clip_arr,
+                                                        color_rgba: text_color_u32,
+                                                        aux_color_rgba: 0,
+                                                        uv_rect: placement.get_uv_rect(),
+                                                        radii_border: [0; 4],
+                                                        kind_flags,
+                                                        extra_param: 0,
+                                                    };
+                                                Self::push_primitive_coalesced(
+                                                    batches,
+                                                    active_batches,
+                                                    &mut tail_state,
+                                                    clip_entry,
+                                                    glyph_prim,
+                                                    false,
+                                                    &mut coalesced_merges,
                                                 );
-                                            let glyph_prim: GpuPrimitiveInstance =
-                                                GpuPrimitiveInstance {
-                                                    rect: glyph_quad,
-                                                    clip_rect: clip_arr,
-                                                    color_rgba: text_color_u32,
-                                                    aux_color_rgba: 0,
-                                                    uv_rect: placement.get_uv_rect(),
-                                                    radii_border: [0; 4],
-                                                    kind_flags,
-                                                    extra_param: 0,
-                                                };
-                                            Self::push_primitive_coalesced(
-                                                batches,
-                                                active_batches,
-                                                &mut tail_state,
-                                                clip_entry,
-                                                glyph_prim,
-                                                false,
-                                                &mut coalesced_merges,
-                                            );
-                                            uploaded_instances += 1;
-                                        } else {
-                                            culled_instances += 1;
+                                                uploaded_instances += 1;
+                                            } else {
+                                                culled_instances += 1;
+                                            }
                                         }
+                                        LineGlyphSlot::ColorImage(img_slot)
+                                        | LineGlyphSlot::TintedImage(img_slot)
+                                            if img_slot.get_width() > 0
+                                                && img_slot.get_height() > 0 =>
+                                        {
+                                            let gw: f32 = img_slot.get_width() as f32;
+                                            let gh: f32 = img_slot.get_height() as f32;
+                                            let glyph_y: f32 =
+                                                line_y + ((line_h_phys - gh) * 0.5).round();
+                                            let glyph_quad: [f32; 4] =
+                                                [pen_x.round(), glyph_y, gw, gh];
+                                            if Self::quad_intersects_clip(glyph_quad, active_clip) {
+                                                let prim_color: u32 = match slot_kind {
+                                                    LineGlyphSlot::ColorImage(_) => {
+                                                        color_emoji_tint_u32
+                                                    }
+                                                    _ => text_color_u32,
+                                                };
+                                                let kind_flags: u32 =
+                                                    GpuPrimitiveInstance::pack_kind_flags(
+                                                        PrimKind::ImageTexture,
+                                                        0,
+                                                        0,
+                                                        tail_state.layer_id,
+                                                    );
+                                                let img_prim: GpuPrimitiveInstance =
+                                                    GpuPrimitiveInstance {
+                                                        rect: glyph_quad,
+                                                        clip_rect: clip_arr,
+                                                        color_rgba: prim_color,
+                                                        aux_color_rgba: 0,
+                                                        uv_rect: img_slot.get_uv_rect(),
+                                                        radii_border: [0; 4],
+                                                        kind_flags,
+                                                        extra_param: 0,
+                                                    };
+                                                Self::push_primitive_coalesced(
+                                                    batches,
+                                                    active_batches,
+                                                    &mut tail_state,
+                                                    clip_entry,
+                                                    img_prim,
+                                                    false,
+                                                    &mut coalesced_merges,
+                                                );
+                                                uploaded_instances += 1;
+                                            } else {
+                                                culled_instances += 1;
+                                            }
+                                        }
+                                        _ => {}
                                     }
                                     pen_x += adv_phys * fit_scale;
                                 }
+                            }
+                            if needs_image_repack {
+                                break;
                             }
                         } else {
                             let glyph_count: usize = if text.is_ascii() {
@@ -2853,13 +3054,13 @@ impl HardwareRenderer {
     ///
     /// - `&mut [GpuBatch]` - Active batch slice containing primitives already emitted in this frame.
     /// - `usize` - Number of active batches populated so far.
-    /// - `&mut [(Option<GpuGlyphPlacement>, f32)]` - Pending placements collected for the current text line before growth.
+    /// - `&mut [(LineGlyphSlot, f32)]` - Pending placements collected for the current text line before growth.
     /// - `u32` - Atlas height before growth in texels.
     /// - `u32` - Atlas height after growth in texels.
     fn rescale_emitted_glyph_uvs(
         batches: &mut [GpuBatch],
         active_batches: usize,
-        line_glyphs: &mut [(Option<GpuGlyphPlacement>, f32)],
+        line_glyphs: &mut [(LineGlyphSlot, f32)],
         old_height: u32,
         new_height: u32,
     ) {
@@ -2877,12 +3078,51 @@ impl HardwareRenderer {
                 }
             }
         }
-        for (placement_opt, _) in line_glyphs.iter_mut() {
-            if let Some(placement) = placement_opt.as_mut() {
+        for (slot_kind, _) in line_glyphs.iter_mut() {
+            if let LineGlyphSlot::Alpha(placement) = slot_kind {
                 let mut uv: [u16; 4] = placement.get_uv_rect();
                 uv[1] = (f32::from(uv[1]) * v_scale).round().clamp(0.0, 65535.0) as u16;
                 uv[3] = (f32::from(uv[3]) * v_scale).round().clamp(0.0, 65535.0) as u16;
                 placement.set_uv_rect(uv);
+            }
+        }
+    }
+
+    /// Rescales normalized UV coordinates of pending per-line image-atlas glyph placements after mid-line image atlas growth.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [(LineGlyphSlot, f32)]` - Pending line glyph placements before emission.
+    /// - `(u32, u32)` - Image atlas `(width, height)` before growth in texels.
+    /// - `(u32, u32)` - Image atlas `(width, height)` after growth in texels.
+    fn rescale_line_image_uvs(
+        line_glyphs: &mut [(LineGlyphSlot, f32)],
+        old_dims: (u32, u32),
+        new_dims: (u32, u32),
+    ) {
+        let (old_w, old_h): (u32, u32) = old_dims;
+        let (new_w, new_h): (u32, u32) = new_dims;
+        if old_w == 0
+            || old_h == 0
+            || new_w == 0
+            || new_h == 0
+            || (old_w == new_w && old_h == new_h)
+        {
+            return;
+        }
+        let u_scale: f32 = (old_w as f32) / (new_w as f32);
+        let v_scale: f32 = (old_h as f32) / (new_h as f32);
+        for (slot_kind, _) in line_glyphs.iter_mut() {
+            match slot_kind {
+                LineGlyphSlot::ColorImage(placement) | LineGlyphSlot::TintedImage(placement) => {
+                    let mut uv: [u16; 4] = placement.get_uv_rect();
+                    uv[0] = (f32::from(uv[0]) * u_scale).round().clamp(0.0, 65535.0) as u16;
+                    uv[1] = (f32::from(uv[1]) * v_scale).round().clamp(0.0, 65535.0) as u16;
+                    uv[2] = (f32::from(uv[2]) * u_scale).round().clamp(0.0, 65535.0) as u16;
+                    uv[3] = (f32::from(uv[3]) * v_scale).round().clamp(0.0, 65535.0) as u16;
+                    placement.set_uv_rect(uv);
+                }
+                LineGlyphSlot::Space | LineGlyphSlot::Alpha(_) => {}
             }
         }
     }

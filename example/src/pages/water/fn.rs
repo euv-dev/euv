@@ -18,7 +18,13 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let fs_open_sig: Signal<bool> = state.get_water_fullscreen_open();
     let motion_sig: Signal<DeviceMotionSample> = use_device_motion();
     state.get_water_motion_sig().set(Some(motion_sig));
-    if let Some(existing_scene) = scene_cell.borrow().as_ref() {
+    let existing_water_scene: Option<GyroLiquidGameScene> =
+        if let Ok(guard) = scene_cell.try_borrow() {
+            guard.as_ref().cloned()
+        } else {
+            None
+        };
+    if let Some(existing_scene) = existing_water_scene {
         existing_scene.bind_device_motion(motion_sig);
         let _: bool = stats_sig.set_if_changed(existing_scene.stats());
     }
@@ -36,7 +42,13 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             if requested_once.replace(true) {
                 return;
             }
-            if let Some(scene_perm) = cell_perm.borrow().as_ref() {
+            let perm_scene: Option<GyroLiquidGameScene> = if let Ok(guard) = cell_perm.try_borrow()
+            {
+                guard.as_ref().cloned()
+            } else {
+                None
+            };
+            if let Some(scene_perm) = perm_scene {
                 scene_perm.set_sensor_mode(FluidSensorMode::Auto);
             }
             let granted: bool = request_web_motion_permission();
@@ -123,15 +135,21 @@ fn create_water_sync_scope(
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let sample: DeviceMotionSample = motion_sig.get();
-            if sample.get_sensor_active()
-                && let Some(scene_motion) = cell_motion.borrow().as_ref()
-            {
-                scene_motion.set_sensor_mode(FluidSensorMode::Auto);
-                scene_motion.set_device_motion(None);
-                if host_motion.is_paused() {
-                    let _: u32 = host_motion.step(WATER_STEP_DT);
+            if sample.get_sensor_active() {
+                let scene_opt: Option<GyroLiquidGameScene> =
+                    if let Ok(guard) = cell_motion.try_borrow() {
+                        guard.as_ref().cloned()
+                    } else {
+                        None
+                    };
+                if let Some(scene_motion) = scene_opt {
+                    scene_motion.set_sensor_mode(FluidSensorMode::Auto);
+                    scene_motion.set_device_motion(None);
+                    if host_motion.is_paused() {
+                        let _: u32 = host_motion.step(WATER_STEP_DT);
+                    }
+                    let _: bool = stats_sig.set_if_changed(scene_motion.stats());
                 }
-                let _: bool = stats_sig.set_if_changed(scene_motion.stats());
             }
         });
         let _: Effect = Effect::new(move || {
@@ -139,7 +157,12 @@ fn create_water_sync_scope(
                 .get()
                 .clamp(WATER_FILL_MIN_PCT, WATER_FILL_MAX_PCT);
             let target_ratio: f32 = (pct / 100.0).clamp(FLUID_MIN_FILL_RATIO, FLUID_MAX_FILL_RATIO);
-            if let Some(scene_fill) = cell_fill.borrow().as_ref()
+            let scene_opt: Option<GyroLiquidGameScene> = if let Ok(guard) = cell_fill.try_borrow() {
+                guard.as_ref().cloned()
+            } else {
+                None
+            };
+            if let Some(scene_fill) = scene_opt
                 && (scene_fill.stats().get_fill_ratio() - target_ratio).abs() > 0.005
             {
                 scene_fill.set_fill_ratio(target_ratio);
@@ -155,7 +178,12 @@ fn create_water_sync_scope(
                 2 => (WATER_VISC_SCALE_HONEY, WATER_TENSION_HONEY),
                 _ => (WATER_VISC_SCALE_WATER, WATER_TENSION_WATER),
             };
-            if let Some(scene_visc) = cell_visc.borrow().as_ref() {
+            let scene_opt: Option<GyroLiquidGameScene> = if let Ok(guard) = cell_visc.try_borrow() {
+                guard.as_ref().cloned()
+            } else {
+                None
+            };
+            if let Some(scene_visc) = scene_opt {
                 scene_visc.set_viscosity(visc);
                 scene_visc.set_surface_tension(tension);
                 if prev_visc_idx.replace(idx) != idx {
@@ -166,7 +194,12 @@ fn create_water_sync_scope(
         });
         Effect::new(move || {
             let enabled: bool = buoyant_sig.get();
-            if let Some(scene_buoy) = cell_buoy.borrow().as_ref() {
+            let scene_opt: Option<GyroLiquidGameScene> = if let Ok(guard) = cell_buoy.try_borrow() {
+                guard.as_ref().cloned()
+            } else {
+                None
+            };
+            if let Some(scene_buoy) = scene_opt {
                 let cur_enabled: bool = scene_buoy.stats().get_buoyant_body_count() > 0;
                 if cur_enabled != enabled {
                     scene_buoy.set_buoyant_bodies_enabled(enabled);

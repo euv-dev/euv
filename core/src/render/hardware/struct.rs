@@ -321,5 +321,5 @@ pub struct HardwareRenderer {
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) line_glyphs_scratch: Vec<(Option<GpuGlyphPlacement>, f32)>,
+    pub(crate) line_glyphs_scratch: Vec<(LineGlyphSlot, f32)>,
 }

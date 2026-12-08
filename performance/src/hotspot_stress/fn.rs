@@ -1636,36 +1636,101 @@ pub fn hotspot_visual_water3d_horizon(
         tilted_renderer.render_snapshot_into_vec(&tilted_snap, width, height, &mut tilted_buf);
     let (tilted_jaggedness, tilted_step_spikes): (f64, usize) =
         analyze_tilted_water_horizon(&tilted_buf, width_u, height_u, horizon_y);
-    let mut prev_far_buf: Vec<u8> = frame_buf.clone();
+    let mut prev_buf: Vec<u8> = frame_buf.clone();
+    let sky_y1: usize = horizon_y.saturating_sub(4);
     let far_y0: usize = horizon_y;
     let far_y1: usize = (horizon_y + 24).min(height_u.saturating_sub(1));
-    let mut flicker_sum: f64 = 0.0;
-    let mut flicker_count: usize = 0;
+    let mid_y1: usize = (horizon_y + 120).min(height_u.saturating_sub(1));
+    let tile_w: usize = (width_u / WATER3D_TILE_COLS).max(1);
+    let tile_h: usize = (height_u / WATER3D_TILE_ROWS).max(1);
+    let tile_total: usize = WATER3D_TILE_COLS * WATER3D_TILE_ROWS;
+    let mut tile_sums: Vec<f64> = vec![0.0; tile_total];
+    let mut tile_counts: Vec<usize> = vec![0; tile_total];
+    let mut full_sum: f64 = 0.0;
+    let mut full_count: usize = 0;
+    let mut full_frame_max_flicker: f64 = 0.0;
+    let mut spike_count: usize = 0;
+    let mut sky_sum: f64 = 0.0;
+    let mut sky_count: usize = 0;
+    let mut sky_max_flicker: f64 = 0.0;
+    let mut peak_step_sky_flicker: f64 = 0.0;
+    let mut far_sum: f64 = 0.0;
+    let mut far_count: usize = 0;
     let mut far_water_max_flicker: f64 = 0.0;
-    for _ in 0..8usize {
+    let mut mid_sum: f64 = 0.0;
+    let mut mid_count: usize = 0;
+    let mut mid_water_max_flicker: f64 = 0.0;
+    let mut near_sum: f64 = 0.0;
+    let mut near_count: usize = 0;
+    let mut near_water_max_flicker: f64 = 0.0;
+    let flicker_ticks: usize = count.clamp(2, 18);
+    for _ in 0..flicker_ticks {
         sim.step(1.0 / 60.0);
         sim.capture_snapshot_into(&mut snap);
         let (_, _): (u32, u32) =
             renderer.render_snapshot_into_vec(&snap, width, height, &mut frame_buf);
-        for row_y in far_y0..far_y1 {
+        let mut step_sky_sum: f64 = 0.0;
+        let mut step_sky_count: usize = 0;
+        for row_y in 2..height_u.saturating_sub(2) {
+            let ty: usize = (row_y / tile_h).min(WATER3D_TILE_ROWS - 1);
+            let row_off: usize = row_y * width_u;
             for col_x in 4..width_u.saturating_sub(4) {
-                let idx: usize = row_y * width_u + col_x;
-                let diff: f64 =
-                    (pixel_luma(&frame_buf, idx) - pixel_luma(&prev_far_buf, idx)).abs();
-                flicker_sum += diff;
-                flicker_count += 1;
-                if diff > far_water_max_flicker {
-                    far_water_max_flicker = diff;
+                let idx: usize = row_off + col_x;
+                let diff: f64 = (pixel_luma(&frame_buf, idx) - pixel_luma(&prev_buf, idx)).abs();
+                full_sum += diff;
+                full_count += 1;
+                full_frame_max_flicker = full_frame_max_flicker.max(diff);
+                spike_count += usize::from(diff > WATER3D_FLICKER_SPIKE_LUMA);
+                let tx: usize = (col_x / tile_w).min(WATER3D_TILE_COLS - 1);
+                let tile_idx: usize = ty * WATER3D_TILE_COLS + tx;
+                tile_sums[tile_idx] += diff;
+                tile_counts[tile_idx] += 1;
+                if row_y < sky_y1 {
+                    sky_sum += diff;
+                    sky_count += 1;
+                    step_sky_sum += diff;
+                    step_sky_count += 1;
+                    sky_max_flicker = sky_max_flicker.max(diff);
+                } else if row_y >= far_y0 && row_y < far_y1 {
+                    far_sum += diff;
+                    far_count += 1;
+                    far_water_max_flicker = far_water_max_flicker.max(diff);
+                } else if row_y >= far_y1 && row_y < mid_y1 {
+                    mid_sum += diff;
+                    mid_count += 1;
+                    mid_water_max_flicker = mid_water_max_flicker.max(diff);
+                } else if row_y >= mid_y1 {
+                    near_sum += diff;
+                    near_count += 1;
+                    near_water_max_flicker = near_water_max_flicker.max(diff);
                 }
             }
         }
-        prev_far_buf.copy_from_slice(&frame_buf);
+        let step_sky_mean: f64 = step_sky_sum / (step_sky_count.max(1) as f64);
+        peak_step_sky_flicker = peak_step_sky_flicker.max(step_sky_mean);
+        prev_buf.copy_from_slice(&frame_buf);
     }
-    let far_water_temporal_flicker: f64 = if flicker_count > 0 {
-        flicker_sum / (flicker_count as f64)
-    } else {
-        0.0
-    };
+    let full_denom: f64 = full_count.max(1) as f64;
+    let full_frame_temporal_flicker: f64 = full_sum / full_denom;
+    let full_frame_spike_ratio: f64 = (spike_count as f64) / full_denom;
+    let sky_temporal_flicker: f64 = sky_sum / (sky_count.max(1) as f64);
+    let far_water_temporal_flicker: f64 = far_sum / (far_count.max(1) as f64);
+    let mid_water_temporal_flicker: f64 = mid_sum / (mid_count.max(1) as f64);
+    let near_water_temporal_flicker: f64 = near_sum / (near_count.max(1) as f64);
+    let mut worst_tile_flicker: f64 = 0.0;
+    let mut worst_tile_x: usize = 0;
+    let mut worst_tile_y: usize = 0;
+    for ty in 0..WATER3D_TILE_ROWS {
+        for tx in 0..WATER3D_TILE_COLS {
+            let tile_idx: usize = ty * WATER3D_TILE_COLS + tx;
+            let mean_tile: f64 = tile_sums[tile_idx] / (tile_counts[tile_idx].max(1) as f64);
+            if mean_tile > worst_tile_flicker {
+                worst_tile_flicker = mean_tile;
+                worst_tile_x = tx;
+                worst_tile_y = ty;
+            }
+        }
+    }
     let mut samples_us: Vec<f64> = Vec::with_capacity(count);
     let mut gpu_prep_sum_us: f64 = 0.0;
     let mut gpu_boat_verts: usize = 0;
@@ -1692,6 +1757,19 @@ pub fn hotspot_visual_water3d_horizon(
         tilted_step_spikes,
         far_water_temporal_flicker,
         far_water_max_flicker,
+        full_frame_temporal_flicker,
+        full_frame_max_flicker,
+        full_frame_spike_ratio,
+        sky_temporal_flicker,
+        sky_max_flicker,
+        peak_step_sky_flicker,
+        mid_water_temporal_flicker,
+        mid_water_max_flicker,
+        near_water_temporal_flicker,
+        near_water_max_flicker,
+        worst_tile_flicker,
+        worst_tile_x,
+        worst_tile_y,
         near_water_sharpness,
         gpu_pass_prep_us,
         gpu_boat_verts,
@@ -1702,7 +1780,8 @@ pub fn hotspot_visual_water3d_horizon(
         &samples_us,
         alloc_snap,
         format!(
-            "960x540 gpu_prep={gpu_pass_prep_us:.1}us seam_max={level_seam_max_jump:.2} seam_mean={level_seam_mean_jump:.2} tilt_jagg={tilted_jaggedness:.2} tilt_spikes={tilted_step_spikes} far_flicker={far_water_temporal_flicker:.3}(max={far_water_max_flicker:.2}) near_sharp={near_water_sharpness:.2} boat_verts={gpu_boat_verts}"
+            "960x540 gpu_prep={gpu_pass_prep_us:.1}us seam_max={level_seam_max_jump:.2} tilt_jagg={tilted_jaggedness:.2} tilt_spikes={tilted_step_spikes} full_flk={full_frame_temporal_flicker:.3}(max={full_frame_max_flicker:.1},spk={:.2}%) sky_flk={sky_temporal_flicker:.3}(peak_step={peak_step_sky_flicker:.3},max={sky_max_flicker:.1}) far_flk={far_water_temporal_flicker:.3}(max={far_water_max_flicker:.1}) mid_flk={mid_water_temporal_flicker:.3}(max={mid_water_max_flicker:.1}) near_flk={near_water_temporal_flicker:.3}(max={near_water_max_flicker:.1}) worst_tile={worst_tile_flicker:.3}@({worst_tile_x},{worst_tile_y}) near_sharp={near_water_sharpness:.2} boat_verts={gpu_boat_verts}",
+            full_frame_spike_ratio * 100.0
         ),
     );
     (entry, metrics)

@@ -49,6 +49,38 @@ impl EuvInput {
         self.set_borderless(borderless);
         self
     }
+
+    /// Configures the control height, typography, and horizontal padding preset fluently.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source input.
+    /// - `EuvInputSize` - Desired input scale preset (`Sm`, `Md`, or `Lg`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated input.
+    #[must_use]
+    pub fn size(mut self, size: EuvInputSize) -> Self {
+        self.set_size(size);
+        self
+    }
+
+    /// Applies optional custom style overrides merged onto the resolved input style.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source input.
+    /// - `Style` - Custom style override layer.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated input.
+    #[must_use]
+    pub fn style(mut self, style: Style) -> Self {
+        self.set_style(Some(style));
+        self
+    }
 }
 
 /// Declarative `#[component]` implementation for `EuvInput`.
@@ -76,21 +108,48 @@ impl EuvInput {
         let password: bool = self.get_password();
         let disabled: bool = self.get_disabled();
         let borderless: bool = self.get_borderless();
+        let input_size: EuvInputSize = self.get_size();
         let Self { placeholder, .. } = self;
         let placeholder_owned: String = placeholder.clone();
         let a11y_label: String = placeholder_owned.clone();
-        let card_surface: SurfaceColors = theme_palette.surface(SurfaceRole::Card);
+        let surface_role: SurfaceRole = if disabled {
+            SurfaceRole::Muted
+        } else {
+            SurfaceRole::Card
+        };
+        let input_surface: SurfaceColors = theme_palette.surface(surface_role);
+        let (ctrl_h, pad_x, font_sz): (f32, f32, f32) = match input_size {
+            EuvInputSize::Sm => (
+                theme_geometry.get_control_sm(),
+                SPACE_SM,
+                (theme_geometry.get_font_body() - 1.5).max(12.0),
+            ),
+            EuvInputSize::Md => (
+                theme_geometry.get_control_md(),
+                SPACE_MD,
+                theme_geometry.get_font_body(),
+            ),
+            EuvInputSize::Lg => (
+                theme_geometry.get_control_lg(),
+                SPACE_LG,
+                (theme_geometry.get_font_body() + 1.0).max(15.0),
+            ),
+        };
         let mut style: Style = Style::default();
         style
             .get_mut_layout()
             .set_width(Length::Percent(100.0))
-            .set_height(Length::Px(theme_geometry.get_control_md()))
-            .set_padding(Edges::symmetric(0.0, SPACE_MD))
+            .set_height(Length::Px(ctrl_h))
+            .set_padding(Edges::symmetric(0.0, pad_x))
             .set_overflow(Overflow::Hidden);
         style
             .get_mut_text()
-            .set_color(card_surface.get_fg())
-            .set_font_size(13.0);
+            .set_color(input_surface.get_fg())
+            .set_font_size(font_sz)
+            .set_line_height(1.4);
+        if disabled {
+            style.get_mut_paint().set_opacity(0.6);
+        }
         if borderless {
             style
                 .get_mut_paint()
@@ -98,14 +157,15 @@ impl EuvInput {
         } else {
             style
                 .get_mut_paint()
-                .set_background(Some(card_surface.get_bg()))
+                .set_background(Some(input_surface.get_bg()))
                 .set_border(Border::new(
                     theme_geometry.get_border_width(),
-                    card_surface.get_border(),
+                    input_surface.get_border(),
                 ))
                 .set_radius(CornerRadius::all(theme_geometry.get_radius_md().max(0.0)))
                 .set_focus_ring(None);
         }
+        let style: Style = style.with_overrides(self.get_style());
         let on_input_change = move |ui_event: &UiEvent| {
             if let UiEventKind::Change(val) = ui_event.get_kind() {
                 let _: bool = sig.set_if_changed(val.clone());
@@ -150,7 +210,7 @@ impl EuvInput {
                         if theme_changed {
                             let live_p: ThemePalette = live_tok.get_palette();
                             let live_g: ThemeGeometry = live_tok.get_geometry();
-                            let surf: SurfaceColors = live_p.surface(SurfaceRole::Card);
+                            let surf: SurfaceColors = live_p.surface(surface_role);
                             let computed_style: &mut Style = item_count.get_mut_style();
                             computed_style.get_mut_text().set_color(surf.get_fg());
                             if !borderless {

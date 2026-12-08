@@ -94,6 +94,23 @@ impl DesignScheme {
         }
     }
 
+    /// Resolves a `DesignScheme` from its canonical lowercase identifier (case-insensitive, whitespace-trimmed).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Serialized scheme identifier such as `"shadcn"` or `"cupertino"`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Matching design scheme when recognized; `None` otherwise.
+    #[must_use]
+    pub fn from_str_id(raw: &str) -> Option<Self> {
+        let normalized: String = raw.trim().to_ascii_lowercase();
+        Self::all()
+            .into_iter()
+            .find(|scheme: &Self| scheme.as_str() == normalized.as_str())
+    }
+
     /// Constructs the compact `ThemeKey` pairing this design scheme with `mode`.
     ///
     /// # Arguments

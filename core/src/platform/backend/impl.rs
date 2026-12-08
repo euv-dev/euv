@@ -236,3 +236,268 @@ impl GpuPbrScenePass {
         self.set_stats(GpuPbrCullStats::default());
     }
 }
+
+/// Default isolated in-memory storage handle for `PlatformStorageHandle`.
+impl Default for PlatformStorageHandle {
+    /// Creates an isolated empty in-memory `PlatformStorageHandle`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Isolated in-memory storage handle.
+    fn default() -> Self {
+        Self::in_memory()
+    }
+}
+
+/// Cross-platform persistent key-value storage constructors and operations for `PlatformStorageHandle`.
+impl PlatformStorageHandle {
+    /// Creates an isolated thread-safe in-memory key-value storage handle (ideal for `HeadlessPlatform` and unit tests).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - New in-memory storage handle.
+    #[must_use]
+    pub fn in_memory() -> Self {
+        Self {
+            backend: PlatformStorageBackend::InMemory(Arc::new(Mutex::new(HashMap::new()))),
+        }
+    }
+
+    /// Creates a storage handle sharing an existing `Arc<Mutex<HashMap<String, String>>>` mirror map.
+    ///
+    /// # Arguments
+    ///
+    /// - `Arc<Mutex<HashMap<String, String>>>` - Shared backing key-value map.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Shared in-memory storage handle.
+    #[must_use]
+    pub fn from_shared_map(map: Arc<Mutex<HashMap<String, String>>>) -> Self {
+        Self {
+            backend: PlatformStorageBackend::InMemory(map),
+        }
+    }
+
+    /// Creates a persistent disk-backed atomic JSON storage handle using the OS standard preferences location (or `EUV_PREFS_PATH`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Disk-backed JSON storage handle.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn disk_json() -> Self {
+        Self {
+            backend: PlatformStorageBackend::DiskJson(None),
+        }
+    }
+
+    /// Creates a persistent disk-backed atomic JSON storage handle targeting an explicit file `path`.
+    ///
+    /// # Arguments
+    ///
+    /// - `PathBuf` - Explicit JSON file path to read and atomically write.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Disk-backed JSON storage handle targeting `path`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn disk_json_at(path: PathBuf) -> Self {
+        Self {
+            backend: PlatformStorageBackend::DiskJson(Some(path)),
+        }
+    }
+
+    /// Creates a browser `window.localStorage` storage handle with automatic in-memory fallback when restricted.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Web `localStorage` storage handle.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn web_local_storage() -> Self {
+        Self {
+            backend: PlatformStorageBackend::WebLocalStorage(Arc::new(Mutex::new(HashMap::new()))),
+        }
+    }
+
+    /// Creates an iOS `NSUserDefaults.standardUserDefaults` storage handle with automatic in-memory fallback.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Apple `NSUserDefaults` storage handle.
+    #[cfg(target_os = "ios")]
+    #[must_use]
+    pub fn apple_user_defaults() -> Self {
+        Self {
+            backend: PlatformStorageBackend::AppleUserDefaults(Arc::new(
+                Mutex::new(HashMap::new()),
+            )),
+        }
+    }
+
+    /// Reads a UTF-8 value associated with `key` from persistent storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Storage handle reference.
+    /// - `&str` - Preference key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Stored value when present.
+    #[must_use]
+    pub fn get(&self, key: &str) -> Option<String> {
+        let Self { backend } = self;
+        match backend {
+            PlatformStorageBackend::InMemory(map) => map
+                .lock()
+                .ok()
+                .and_then(|guard: MutexGuard<'_, HashMap<String, String>>| guard.get(key).cloned()),
+            #[cfg(not(target_arch = "wasm32"))]
+            PlatformStorageBackend::DiskJson(custom_path) => {
+                disk_prefs_get(custom_path.as_deref(), key)
+            }
+            #[cfg(target_arch = "wasm32")]
+            PlatformStorageBackend::WebLocalStorage(fallback) => web_local_storage_get(key)
+                .or_else(|| {
+                    fallback.lock().ok().and_then(
+                        |guard: MutexGuard<'_, HashMap<String, String>>| guard.get(key).cloned(),
+                    )
+                }),
+            #[cfg(target_os = "ios")]
+            PlatformStorageBackend::AppleUserDefaults(fallback) => ios_user_defaults_get(key)
+                .or_else(|| {
+                    fallback.lock().ok().and_then(
+                        |guard: MutexGuard<'_, HashMap<String, String>>| guard.get(key).cloned(),
+                    )
+                }),
+        }
+    }
+
+    /// Persists a UTF-8 `value` under `key`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Storage handle reference.
+    /// - `&str` - Preference key.
+    /// - `&str` - Preference value.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Persistence status.
+    pub fn set(&self, key: &str, value: &str) -> Result<(), PlatformError> {
+        let Self { backend } = self;
+        match backend {
+            PlatformStorageBackend::InMemory(map) => {
+                if let Ok(mut guard) = map.lock() {
+                    let _: Option<String> = guard.insert(key.to_string(), value.to_string());
+                }
+                Ok(())
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            PlatformStorageBackend::DiskJson(custom_path) => {
+                disk_prefs_set(custom_path.as_deref(), key, value)
+            }
+            #[cfg(target_arch = "wasm32")]
+            PlatformStorageBackend::WebLocalStorage(fallback) => {
+                if let Ok(mut guard) = fallback.lock() {
+                    let _: Option<String> = guard.insert(key.to_string(), value.to_string());
+                }
+                let _: bool = web_local_storage_set(key, value);
+                Ok(())
+            }
+            #[cfg(target_os = "ios")]
+            PlatformStorageBackend::AppleUserDefaults(fallback) => {
+                if let Ok(mut guard) = fallback.lock() {
+                    let _: Option<String> = guard.insert(key.to_string(), value.to_string());
+                }
+                let _: bool = ios_user_defaults_set(key, value);
+                Ok(())
+            }
+        }
+    }
+
+    /// Removes `key` from persistent storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Storage handle reference.
+    /// - `&str` - Preference key to remove.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Removal status.
+    pub fn remove(&self, key: &str) -> Result<(), PlatformError> {
+        let Self { backend } = self;
+        match backend {
+            PlatformStorageBackend::InMemory(map) => {
+                if let Ok(mut guard) = map.lock() {
+                    let _: Option<String> = guard.remove(key);
+                }
+                Ok(())
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            PlatformStorageBackend::DiskJson(custom_path) => {
+                disk_prefs_remove(custom_path.as_deref(), key)
+            }
+            #[cfg(target_arch = "wasm32")]
+            PlatformStorageBackend::WebLocalStorage(fallback) => {
+                if let Ok(mut guard) = fallback.lock() {
+                    let _: Option<String> = guard.remove(key);
+                }
+                let _: bool = web_local_storage_remove(key);
+                Ok(())
+            }
+            #[cfg(target_os = "ios")]
+            PlatformStorageBackend::AppleUserDefaults(fallback) => {
+                if let Ok(mut guard) = fallback.lock() {
+                    let _: Option<String> = guard.remove(key);
+                }
+                let _: bool = ios_user_defaults_remove(key);
+                Ok(())
+            }
+        }
+    }
+
+    /// Removes all keys from persistent storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Storage handle reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Clear status.
+    pub fn clear(&self) -> Result<(), PlatformError> {
+        let Self { backend } = self;
+        match backend {
+            PlatformStorageBackend::InMemory(map) => {
+                if let Ok(mut guard) = map.lock() {
+                    guard.clear();
+                }
+                Ok(())
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            PlatformStorageBackend::DiskJson(custom_path) => {
+                disk_prefs_clear(custom_path.as_deref())
+            }
+            #[cfg(target_arch = "wasm32")]
+            PlatformStorageBackend::WebLocalStorage(fallback) => {
+                if let Ok(mut guard) = fallback.lock() {
+                    guard.clear();
+                }
+                let _: bool = web_local_storage_clear();
+                Ok(())
+            }
+            #[cfg(target_os = "ios")]
+            PlatformStorageBackend::AppleUserDefaults(fallback) => {
+                if let Ok(mut guard) = fallback.lock() {
+                    guard.clear();
+                }
+                Ok(())
+            }
+        }
+    }
+}

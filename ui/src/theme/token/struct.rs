@@ -171,3 +171,25 @@ pub struct SurfaceColors {
     #[get(type(copy))]
     pub(crate) border: Color,
 }
+
+/// Versioned cross-platform persistent UI theme and workspace preference payload stored via `Context` KV storage.
+#[derive(Clone, Data, Debug, Eq, PartialEq)]
+pub struct UiPersistedPrefs {
+    /// Serialization schema version (`1`).
+    #[get(type(copy))]
+    pub(crate) version: u32,
+    /// Persisted design language scheme.
+    #[get(type(copy))]
+    pub(crate) scheme: DesignScheme,
+    /// Persisted Light, Dark, or Follow-System appearance preference.
+    #[get(type(copy))]
+    pub(crate) mode_preference: ThemeModePreference,
+    /// Optional persisted locale code (empty when using app default).
+    pub(crate) locale: String,
+    /// Persisted sidebar collapsed state.
+    #[get(type(copy))]
+    pub(crate) sidebar_collapsed: bool,
+    /// Persisted compact UI density flag.
+    #[get(type(copy))]
+    pub(crate) compact_density: bool,
+}

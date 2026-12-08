@@ -184,7 +184,7 @@ impl InputNodeState {
         self
     }
 
-    /// Snaps an arbitrary byte index `idx` downward to the nearest valid UTF-8 char boundary in `s`.
+    /// Snaps an arbitrary byte index `idx` downward to the nearest valid extended grapheme cluster boundary in `text_value`.
     ///
     /// # Arguments
     ///
@@ -193,14 +193,10 @@ impl InputNodeState {
     ///
     /// # Returns
     ///
-    /// - `usize` - Valid UTF-8 char boundary `<= s.len()`.
+    /// - `usize` - Valid extended grapheme cluster boundary `<= text_value.len()`.
     #[must_use]
     fn snap_utf8_boundary(text_value: &str, idx: usize) -> usize {
-        let mut pos: usize = idx.min(text_value.len());
-        while pos > 0 && !text_value.is_char_boundary(pos) {
-            pos -= 1;
-        }
-        pos
+        snap_grapheme_boundary(text_value, idx)
     }
 
     /// Returns `true` when `ch` is treated as part of a word for word-wise navigation and deletion.
@@ -217,50 +213,110 @@ impl InputNodeState {
         ch.is_alphanumeric() || ch == '_'
     }
 
-    /// Returns the previous UTF-8 char boundary strictly before `pos` (or `0` when at start).
+    /// Classifies one extended grapheme cluster into word (`1`), whitespace (`2`), emoji (`3`), or punctuation (`4`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Extended grapheme cluster slice.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Cluster class discriminant (`1` = word, `2` = whitespace, `3` = emoji, `4` = punctuation/symbol).
+    #[must_use]
+    fn grapheme_word_kind(cluster: &str) -> u8 {
+        if cluster.chars().all(char::is_whitespace) {
+            return 2;
+        }
+        if is_emoji_presentation_cluster(cluster) {
+            return 3;
+        }
+        if cluster.chars().next().is_some_and(Self::is_word_char) {
+            1
+        } else {
+            4
+        }
+    }
+
+    /// Counts extended grapheme clusters in `slice`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 slice.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Total extended grapheme cluster count.
+    #[must_use]
+    fn grapheme_count(slice: &str) -> usize {
+        let mut count: usize = 0;
+        let mut pos: usize = 0;
+        while pos < slice.len() {
+            let next: usize = next_grapheme_boundary(slice, pos);
+            if next <= pos {
+                break;
+            }
+            count += 1;
+            pos = next;
+        }
+        count
+    }
+
+    /// Converts a 0-based extended grapheme cluster index inside `slice` into its UTF-8 byte offset.
     ///
     /// # Arguments
     ///
     /// - `&str` - Source UTF-8 string.
-    /// - `usize` - Valid char boundary byte offset.
+    /// - `usize` - 0-based extended grapheme cluster index.
     ///
     /// # Returns
     ///
-    /// - `usize` - Preceding UTF-8 char boundary byte offset.
+    /// - `usize` - Corresponding UTF-8 byte offset in `0..=slice.len()`.
+    #[must_use]
+    fn byte_offset_for_grapheme_index(slice: &str, grapheme_idx: usize) -> usize {
+        let mut pos: usize = 0;
+        let mut idx: usize = 0;
+        while pos < slice.len() && idx < grapheme_idx {
+            let next: usize = next_grapheme_boundary(slice, pos);
+            if next <= pos {
+                break;
+            }
+            pos = next;
+            idx += 1;
+        }
+        pos
+    }
+
+    /// Returns the previous extended grapheme cluster boundary strictly before `pos` (or `0` when at start).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 string.
+    /// - `usize` - Current byte offset.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Preceding extended grapheme cluster byte offset.
     #[must_use]
     fn prev_char_boundary(text_value: &str, pos: usize) -> usize {
-        let safe_pos: usize = Self::snap_utf8_boundary(text_value, pos);
-        text_value[..safe_pos]
-            .char_indices()
-            .next_back()
-            .map(|(idx, _): (usize, char)| idx)
-            .unwrap_or(0)
+        prev_grapheme_boundary(text_value, pos)
     }
 
-    /// Returns the next UTF-8 char boundary strictly after `pos` (or `s.len()` when at end).
+    /// Returns the next extended grapheme cluster boundary strictly after `pos` (or `text_value.len()` when at end).
     ///
     /// # Arguments
     ///
     /// - `&str` - Source UTF-8 string.
-    /// - `usize` - Valid char boundary byte offset.
+    /// - `usize` - Current byte offset.
     ///
     /// # Returns
     ///
-    /// - `usize` - Following UTF-8 char boundary byte offset.
+    /// - `usize` - Following extended grapheme cluster byte offset.
     #[must_use]
     fn next_char_boundary(text_value: &str, pos: usize) -> usize {
-        let safe_pos: usize = Self::snap_utf8_boundary(text_value, pos);
-        if safe_pos >= text_value.len() {
-            return text_value.len();
-        }
-        text_value[safe_pos..]
-            .chars()
-            .next()
-            .map(|ch: char| safe_pos + ch.len_utf8())
-            .unwrap_or(text_value.len())
+        next_grapheme_boundary(text_value, pos)
     }
 
-    /// Returns the byte offset of the previous word boundary before `pos`.
+    /// Returns the byte offset of the previous word boundary before `pos`, respecting extended grapheme clusters.
     ///
     /// # Arguments
     ///
@@ -269,32 +325,41 @@ impl InputNodeState {
     ///
     /// # Returns
     ///
-    /// - `usize` - Target UTF-8 char boundary byte offset.
+    /// - `usize` - Target extended grapheme boundary byte offset.
     #[must_use]
     fn prev_word_boundary(text_value: &str, pos: usize) -> usize {
-        let safe_pos: usize = Self::snap_utf8_boundary(text_value, pos);
+        let mut cursor: usize = Self::snap_utf8_boundary(text_value, pos);
         let mut seen_non_ws: bool = false;
-        let mut target_is_word: bool = false;
+        let mut target_kind: u8 = 0;
         let mut out: usize = 0;
-        for (idx, ch) in text_value[..safe_pos].char_indices().rev() {
+        while cursor > 0 {
+            let prev: usize = prev_grapheme_boundary(text_value, cursor);
+            let cluster: &str = &text_value[prev..cursor];
+            let kind: u8 = Self::grapheme_word_kind(cluster);
             if !seen_non_ws {
-                if ch.is_whitespace() {
+                if kind == 2 {
+                    cursor = prev;
                     continue;
                 }
                 seen_non_ws = true;
-                target_is_word = Self::is_word_char(ch);
-                out = idx;
+                target_kind = kind;
+                out = prev;
+                if kind == 3 {
+                    break;
+                }
+                cursor = prev;
                 continue;
             }
-            if ch.is_whitespace() || Self::is_word_char(ch) != target_is_word {
+            if kind == 2 || kind != target_kind {
                 break;
             }
-            out = idx;
+            out = prev;
+            cursor = prev;
         }
         out
     }
 
-    /// Returns the byte offset of the next word boundary after `pos`.
+    /// Returns the byte offset of the next word boundary after `pos`, respecting extended grapheme clusters.
     ///
     /// # Arguments
     ///
@@ -303,27 +368,36 @@ impl InputNodeState {
     ///
     /// # Returns
     ///
-    /// - `usize` - Target UTF-8 char boundary byte offset.
+    /// - `usize` - Target extended grapheme boundary byte offset.
     #[must_use]
     fn next_word_boundary(text_value: &str, pos: usize) -> usize {
-        let safe_pos: usize = Self::snap_utf8_boundary(text_value, pos);
-        let tail: &str = &text_value[safe_pos..];
+        let mut cursor: usize = Self::snap_utf8_boundary(text_value, pos);
+        let total: usize = text_value.len();
         let mut seen_non_ws: bool = false;
-        let mut target_is_word: bool = false;
-        for (rel_idx, ch) in tail.char_indices() {
+        let mut target_kind: u8 = 0;
+        while cursor < total {
+            let next: usize = next_grapheme_boundary(text_value, cursor);
+            let cluster: &str = &text_value[cursor..next];
+            let kind: u8 = Self::grapheme_word_kind(cluster);
             if !seen_non_ws {
-                if ch.is_whitespace() {
+                if kind == 2 {
+                    cursor = next;
                     continue;
                 }
                 seen_non_ws = true;
-                target_is_word = Self::is_word_char(ch);
+                target_kind = kind;
+                cursor = next;
+                if kind == 3 {
+                    return cursor;
+                }
                 continue;
             }
-            if ch.is_whitespace() || Self::is_word_char(ch) != target_is_word {
-                return safe_pos + rel_idx;
+            if kind == 2 || kind != target_kind {
+                return cursor;
             }
+            cursor = next;
         }
-        text_value.len()
+        total
     }
 
     /// Returns the byte offset of the start of the line containing `pos`.
@@ -593,8 +667,9 @@ impl InputNodeState {
     #[must_use]
     pub fn caret_prefix_for_display<'a>(&self, rendered_text: &'a str) -> &'a str {
         if self.get_password() {
-            let chars_before: usize = self.caret_char_index();
-            let byte_end: usize = Self::byte_offset_for_char_index(rendered_text, chars_before);
+            let pos: usize = self.clamped_caret_byte();
+            let clusters_before: usize = Self::grapheme_count(&self.get_value()[..pos]);
+            let byte_end: usize = Self::byte_offset_for_char_index(rendered_text, clusters_before);
             return &rendered_text[..byte_end];
         }
         let pos: usize = Self::snap_utf8_boundary(rendered_text, self.get_caret());
@@ -773,52 +848,49 @@ impl InputNodeState {
             let _: &mut Self = self.set_selection_anchor(None);
             return;
         }
-        let chars: Vec<(usize, char)> = text.char_indices().collect();
-        let clamped_idx: usize = char_idx.min(chars.len().saturating_sub(1));
-        let target_ch: char = chars[clamped_idx].1;
-        let kind: u8 = if Self::is_word_char(target_ch) {
-            1
-        } else if target_ch.is_whitespace() {
-            2
-        } else {
-            3
-        };
-        let mut start_i: usize = clamped_idx;
-        while start_i > 0 {
-            let ch: char = chars[start_i - 1].1;
-            let cur_kind: u8 = if Self::is_word_char(ch) {
-                1
-            } else if ch.is_whitespace() {
-                2
-            } else {
-                3
-            };
-            if cur_kind != kind {
+        let mut clusters: Vec<(usize, usize, u8)> = Vec::new();
+        let mut pos: usize = 0;
+        while pos < text.len() {
+            let next: usize = next_grapheme_boundary(text, pos);
+            if next <= pos {
                 break;
             }
+            let kind: u8 = Self::grapheme_word_kind(&text[pos..next]);
+            clusters.push((pos, next, kind));
+            pos = next;
+        }
+        if clusters.is_empty() {
+            let _: &mut Self = self.set_caret(0);
+            let _: &mut Self = self.set_selection_anchor(None);
+            return;
+        }
+        let raw_byte: usize = Self::byte_offset_for_char_index(text, char_idx);
+        let target_byte: usize = if raw_byte >= text.len() {
+            clusters[clusters.len() - 1].0
+        } else {
+            Self::snap_utf8_boundary(text, raw_byte)
+        };
+        let clamped_idx: usize = clusters
+            .iter()
+            .position(|&(s, e, _): &(usize, usize, u8)| target_byte >= s && target_byte < e)
+            .unwrap_or(clusters.len() - 1);
+        let target_kind: u8 = clusters[clamped_idx].2;
+        if target_kind == 3 {
+            let (start_b, end_b, _): (usize, usize, u8) = clusters[clamped_idx];
+            let _: &mut Self = self.set_selection_anchor(Some(start_b));
+            let _: &mut Self = self.set_caret(end_b);
+            return;
+        }
+        let mut start_i: usize = clamped_idx;
+        while start_i > 0 && clusters[start_i - 1].2 == target_kind {
             start_i -= 1;
         }
         let mut end_i: usize = clamped_idx + 1;
-        while end_i < chars.len() {
-            let ch: char = chars[end_i].1;
-            let cur_kind: u8 = if Self::is_word_char(ch) {
-                1
-            } else if ch.is_whitespace() {
-                2
-            } else {
-                3
-            };
-            if cur_kind != kind {
-                break;
-            }
+        while end_i < clusters.len() && clusters[end_i].2 == target_kind {
             end_i += 1;
         }
-        let start_b: usize = chars[start_i].0;
-        let end_b: usize = if end_i < chars.len() {
-            chars[end_i].0
-        } else {
-            text.len()
-        };
+        let start_b: usize = clusters[start_i].0;
+        let end_b: usize = clusters[end_i - 1].1;
         let _: &mut Self = self.set_selection_anchor(Some(start_b));
         let _: &mut Self = self.set_caret(end_b);
     }
@@ -1013,11 +1085,11 @@ impl InputNodeState {
             self.move_caret_to(0, extend_selection);
             return;
         }
-        let col_chars: usize = text_value[line_start..cur].chars().count();
+        let col_graphemes: usize = Self::grapheme_count(&text_value[line_start..cur]);
         let prev_line_end: usize = line_start - 1;
         let prev_line_start: usize = Self::line_start_offset(text_value, prev_line_end);
         let prev_line: &str = &text_value[prev_line_start..prev_line_end];
-        let rel: usize = Self::byte_offset_for_char_index(prev_line, col_chars);
+        let rel: usize = Self::byte_offset_for_grapheme_index(prev_line, col_graphemes);
         self.move_caret_to(prev_line_start + rel, extend_selection);
     }
 
@@ -1041,11 +1113,11 @@ impl InputNodeState {
             self.move_caret_to(text_value.len(), extend_selection);
             return;
         }
-        let col_chars: usize = text_value[line_start..cur].chars().count();
+        let col_graphemes: usize = Self::grapheme_count(&text_value[line_start..cur]);
         let next_line_start: usize = line_end + 1;
         let next_line_end: usize = Self::line_end_offset(text_value, next_line_start);
         let next_line: &str = &text_value[next_line_start..next_line_end];
-        let rel: usize = Self::byte_offset_for_char_index(next_line, col_chars);
+        let rel: usize = Self::byte_offset_for_grapheme_index(next_line, col_graphemes);
         self.move_caret_to(next_line_start + rel, extend_selection);
     }
 

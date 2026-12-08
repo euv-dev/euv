@@ -68,4 +68,6 @@ pub struct HeadlessPlatform {
     /// Active swapchain presentation synchronization mode (`PresentMode::Immediate` uncapped default).
     #[get(type(copy))]
     pub(crate) active_present_mode: PresentMode,
+    /// Isolated in-memory (or explicitly injected) persistent key-value storage handle.
+    pub(crate) storage: PlatformStorageHandle,
 }

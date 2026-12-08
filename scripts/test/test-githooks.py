@@ -63,7 +63,7 @@ class EuvGitHooksTests(unittest.TestCase):
         self.write("core/Cargo.toml", '[package]\nname = "euv-core"\nversion = "0.58.0"\n')
         self.write("core/src/lib.rs", "//! core\n")
         self.write("README.md", "# Euv Fixture\n")
-        self.write(".github/workflows/rust.yml", "name: Rust\n")
+        self.write(".github/workflows/rust.yml", "name: rust\n")
         make_executable(
             self.repo / "scripts/bench/stress-bench.sh",
             "#!/usr/bin/env bash\n"
@@ -233,10 +233,10 @@ class EuvGitHooksTests(unittest.TestCase):
             "cargo clippy --manifest-path performance/Cargo.toml --all-targets --no-default-features -- -D warnings",
             "cargo test --all-features --workspace",
             "crate coverage",
-            "--line-threshold",
-            "--branch-threshold",
-            "--inc-line-threshold",
-            "--inc-branch-threshold",
+            "--line-threshold 78",
+            "--branch-threshold 58",
+            "--inc-line-threshold 90",
+            "--inc-branch-threshold 70",
             "--show-missed",
             "cargo build --profile cli-fast -p euv-cli",
             "euv-cli-fast check --target macos,ios,ios-sim,android,web,windows,linux -p euv-core -p euv -p euv-ui --deny-warnings",
@@ -307,7 +307,7 @@ class EuvGitHooksTests(unittest.TestCase):
             "README-only change should not trigger full Rust CI build",
         )
 
-        self.write(".github/workflows/rust.yml", "name: Rust\n# updated\n")
+        self.write(".github/workflows/rust.yml", "name: rust\n# updated\n")
         self.git("add", ".github/workflows/rust.yml")
         res_wf = self.run_pre_commit()
         self.assertEqual(res_wf.returncode, 0, res_wf.stdout + res_wf.stderr)
@@ -335,6 +335,42 @@ class EuvGitHooksTests(unittest.TestCase):
             workflow_text,
             ".github/workflows/rust.yml coverage job must invoke crate coverage CLI",
         )
+        self.assertIn(
+            "cargo install --force crate-cli",
+            workflow_text,
+            ".github/workflows/rust.yml must install latest crate-cli via cargo install --force crate-cli",
+        )
+        self.assertNotIn(
+            "cache crate-cli",
+            workflow_text.lower(),
+            ".github/workflows/rust.yml must not cache crate-cli binaries",
+        )
+        for threshold in (
+            "--line-threshold 78",
+            "--branch-threshold 58",
+            "--inc-line-threshold 90",
+            "--inc-branch-threshold 70",
+        ):
+            self.assertIn(
+                threshold,
+                workflow_text,
+                f".github/workflows/rust.yml missing coverage threshold `{threshold}`",
+            )
+            self.assertIn(
+                threshold,
+                hook_text,
+                f".githooks/pre-commit missing coverage threshold `{threshold}`",
+            )
+        for wf in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+            for idx, line in enumerate(wf.read_text(encoding="utf-8").splitlines(), 1):
+                name_match = re.match(r"^\s*(?:-\s+)?name:\s*(.+)$", line)
+                if name_match:
+                    val = name_match.group(1).strip()
+                    self.assertEqual(
+                        val,
+                        val.lower(),
+                        f"uppercase workflow/job/step name in {wf.name}:{idx}: {val!r}",
+                    )
         self.assertNotIn(
             "coverage-gate.sh",
             workflow_text,

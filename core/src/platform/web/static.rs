@@ -21,4 +21,6 @@ thread_local! {
     /// Cached frame geometry, opacity, and visibility snapshot deduplicating DOM style writes for the pooled WebView `<iframe>`.
     pub(crate) static WEB_WEBVIEW_FRAME_CACHE: Cell<Option<WebWebViewFrameCache>> =
         const { Cell::new(None) };
+    /// Guard ensuring the live `matchMedia("(prefers-color-scheme: dark)")` `change` listener is registered once per page.
+    pub(crate) static WEB_DARK_MEDIA_LISTENER_ATTACHED: Cell<bool> = const { Cell::new(false) };
 }

@@ -3481,23 +3481,31 @@ impl PaintPass {
                     let mut preedit_char_range: Option<(usize, usize)> = None;
                     let mut preedit_caret_prefix: Option<String> = None;
                     let rendered_text: String = if is_empty_value {
-                        text_style.set_color(text_style.get_color().multiply_alpha(opacity * 0.55));
+                        text_style.set_color(text_style.get_color().multiply_alpha(opacity * 0.58));
                         display_list.alloc_text(input_state.get_placeholder().as_str())
                     } else if input_state.get_password() {
                         text_style.set_color(text_style.get_color().multiply_alpha(opacity));
-                        let star_count: usize = input_state.get_value().chars().count();
+                        let raw_val: &str = input_state.get_value().as_str();
+                        let mut cluster_count: usize = 0;
+                        let mut b_idx: usize = 0;
+                        while b_idx < raw_val.len() {
+                            let next_b: usize = next_grapheme_boundary(raw_val, b_idx);
+                            if next_b <= b_idx {
+                                break;
+                            }
+                            cluster_count += 1;
+                            b_idx = next_b;
+                        }
                         let mut masked: String = display_list.alloc_text("");
-                        for _ in 0..star_count {
+                        for _ in 0..cluster_count {
                             masked.push('*');
                         }
                         masked
                     } else if has_preedit {
                         text_style.set_color(text_style.get_color().multiply_alpha(opacity));
                         let raw_val: &str = input_state.get_value().as_str();
-                        let mut split_at: usize = input_state.get_caret().min(raw_val.len());
-                        while split_at > 0 && !raw_val.is_char_boundary(split_at) {
-                            split_at -= 1;
-                        }
+                        let split_at: usize =
+                            snap_grapheme_boundary(raw_val, input_state.get_caret());
                         let (before, after): (&str, &str) = raw_val.split_at(split_at);
                         let char_start: usize = before.chars().count();
                         let char_end: usize = char_start + preedit_str.chars().count();
@@ -3574,8 +3582,7 @@ impl PaintPass {
                     } else {
                         text_style.set_overflow(TextOverflow::Clip);
                         let v_off_phys: f32 =
-                            (((shifted_content.get_height() - line_h) * 0.5).max(0.0) * scale)
-                                .round();
+                            (((shifted_content.get_height() - line_h) * 0.5) * scale).round();
                         let text_y: f32 = (cy0 + total_off_y + v_off_phys) * inv_scale;
                         Rect::new(
                             text_origin_x - single_line_pan_offset,
@@ -3655,8 +3662,19 @@ impl PaintPass {
                         }
                     }
                     if show_caret {
-                        let caret_h: f32 = (text_style.get_font_size() * 1.15)
-                            .min(shifted_content.get_height().max(12.0));
+                        let content_h: f32 = shifted_content.get_height();
+                        let max_caret_h: f32 = if content_h > 4.0 {
+                            content_h - 2.0
+                        } else {
+                            content_h.max(12.0)
+                        };
+                        let min_caret_h: f32 = text_style
+                            .get_font_size()
+                            .min(max_caret_h)
+                            .max(8.0_f32.min(max_caret_h));
+                        let caret_h: f32 = (text_style.get_font_size() * 1.18)
+                            .min(max_caret_h)
+                            .max(min_caret_h);
                         display_list.push(DrawCommand::TextCaret {
                             text_rect: caret_text_rect,
                             content_rect: shifted_content,

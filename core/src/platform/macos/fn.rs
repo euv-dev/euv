@@ -1221,7 +1221,70 @@ unsafe extern "C" fn macos_ime_do_command(
 ) {
 }
 
-/// `NSView` override forwarding `setFrameSize:` to `NSView` and synchronously pumping a live-resize frame when AppKit is inside a modal resize tracking loop.
+/// Synchronizes the hosted `CAMetalLayer` frame without CoreAnimation lag and pumps live-resize callbacks after `NSView` frame updates.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver (or mock view responding to `layer` and `window`).
+/// - `CgSize` - Updated view frame size in logical points.
+pub(crate) fn macos_ime_view_sync_after_frame_resize(self_view: *mut c_void, new_size: CgSize) {
+    if self_view.is_null() {
+        return;
+    }
+    if new_size.width < 1.0 || new_size.height < 1.0 {
+        return;
+    }
+    let layer_ptr: *mut c_void = objc_send_ptr0(self_view, objc_sel(OBJC_SEL_LAYER));
+    if !layer_ptr.is_null() {
+        let tx_cls: *mut c_void = objc_class(OBJC_CLS_CA_TRANSACTION);
+        if !tx_cls.is_null() {
+            let _: *mut c_void = objc_send_ptr0(tx_cls, objc_sel(OBJC_SEL_BEGIN));
+            objc_send_void_bool(tx_cls, objc_sel(OBJC_SEL_SET_DISABLE_ACTIONS), true);
+        }
+        let target_frame: CgRect = CgRect {
+            origin: CgPoint { x: 0.0, y: 0.0 },
+            size: new_size,
+        };
+        // SAFETY: Invokes `-[CALayer setFrame:]` with exact `CGRect` ABI.
+        unsafe {
+            let set_frame: unsafe extern "C" fn(*mut c_void, *mut c_void, CgRect) =
+                transmute(objc_msgSend as *const ());
+            set_frame(layer_ptr, objc_sel(OBJC_SEL_SET_FRAME), target_frame);
+        }
+        if !tx_cls.is_null() {
+            let _: *mut c_void = objc_send_ptr0(tx_cls, objc_sel(OBJC_SEL_COMMIT));
+        }
+    }
+    let ns_window: *mut c_void = objc_send_ptr0(self_view, objc_sel(OBJC_SEL_WINDOW));
+    let in_live_sel: *mut c_void = objc_sel(OBJC_SEL_IN_LIVE_RESIZE);
+    if !ns_window.is_null()
+        && objc_send_bool1(
+            ns_window,
+            objc_sel(OBJC_SEL_RESPONDS_TO_SELECTOR),
+            in_live_sel,
+        )
+        && objc_send_bool0(ns_window, in_live_sel)
+    {
+        let scale: f32 = clamp_viewport_scale(macos_window_backing_scale(ns_window));
+        let phys_w: u32 = compute_lossless_physical_dim(new_size.width, scale);
+        let phys_h: u32 = compute_lossless_physical_dim(new_size.height, scale);
+        let log_w: u32 = new_size.width.round().max(1.0) as u32;
+        let log_h: u32 = new_size.height.round().max(1.0) as u32;
+        let handled: bool = notify_native_live_resize(NativeLiveResizeAction::Resize {
+            native_window: ns_window as usize,
+            logical_width: log_w,
+            logical_height: log_h,
+            physical_width: phys_w,
+            physical_height: phys_h,
+            scale_factor: scale,
+        });
+        if !handled {
+            macos_post_wakeup_event();
+        }
+    }
+}
+
+/// `NSView` override forwarding `setFrameSize:` to `NSView`, keeping the hosted `CAMetalLayer` frame synchronized without CoreAnimation lag, and pumping live-resize frames inside AppKit's modal resize tracking loop.
 ///
 /// # Arguments
 ///
@@ -1233,6 +1296,9 @@ unsafe extern "C" fn macos_ime_view_set_frame_size(
     cmd: *mut c_void,
     new_size: CgSize,
 ) {
+    if self_view.is_null() {
+        return;
+    }
     let super_cls: *mut c_void = objc_class(OBJC_CLS_NS_VIEW);
     if !super_cls.is_null() {
         let mut sup: ObjcSuper = ObjcSuper {
@@ -1246,6 +1312,7 @@ unsafe extern "C" fn macos_ime_view_set_frame_size(
             func(&mut sup, cmd, new_size);
         }
     }
+    macos_ime_view_sync_after_frame_resize(self_view, new_size);
 }
 
 /// Registers (once per process) and returns the custom `EuvImeView` Objective-C `Class` implementing `NSView` + `NSTextInputClient`.
@@ -2532,9 +2599,9 @@ pub(crate) unsafe extern "C" fn macos_delegate_did_resize(
     let Some((lw_f64, lh_f64)) = macos_view_logical_size_f64(ns_view) else {
         return;
     };
-    let scale: f32 = macos_window_backing_scale(ns_window);
-    let phys_w: u32 = (lw_f64 * f64::from(scale)).round().max(1.0) as u32;
-    let phys_h: u32 = (lh_f64 * f64::from(scale)).round().max(1.0) as u32;
+    let scale: f32 = clamp_viewport_scale(macos_window_backing_scale(ns_window));
+    let phys_w: u32 = compute_lossless_physical_dim(lw_f64, scale);
+    let phys_h: u32 = compute_lossless_physical_dim(lh_f64, scale);
     let log_w: u32 = lw_f64.round().max(1.0) as u32;
     let log_h: u32 = lh_f64.round().max(1.0) as u32;
     let handled: bool = notify_native_live_resize(NativeLiveResizeAction::Resize {
@@ -2915,7 +2982,7 @@ pub fn macos_backing_scale_factor() -> f32 {
     if scale > 0.0 { scale as f32 } else { 1.0 }
 }
 
-/// Detects the current macOS system appearance (`Light` or `Dark`) via `NSApplication.effectiveAppearance`.
+/// Detects the current macOS system appearance (`Light` or `Dark`) via `NSApplication.effectiveAppearance` with `NSUserDefaults AppleInterfaceStyle` fallback.
 ///
 /// # Returns
 ///
@@ -2928,16 +2995,31 @@ pub fn macos_system_theme() -> ThemeMode {
     let name_ns: *mut c_void = objc_send_ptr0(appearance, objc_sel(OBJC_SEL_NAME));
     let utf8_ptr: *const c_char =
         objc_send_ptr0(name_ns, objc_sel(OBJC_SEL_UTF8_STRING)).cast::<c_char>();
-    if utf8_ptr.is_null() {
-        return ThemeMode::Light;
-    }
-    // SAFETY: `UTF8String` returns a valid null-terminated C string when non-null.
-    let name: &str = unsafe { CStr::from_ptr(utf8_ptr).to_str().unwrap_or("") };
-    if name.contains(MACOS_DARK_APPEARANCE_MARKER) {
-        ThemeMode::Dark
+    let appearance_name: Option<String> = if utf8_ptr.is_null() {
+        None
     } else {
-        ThemeMode::Light
-    }
+        // SAFETY: `UTF8String` returns a valid null-terminated C string when non-null.
+        unsafe { CStr::from_ptr(utf8_ptr).to_str().ok().map(str::to_string) }
+    };
+    let apple_style: Option<String> = if appearance_name.is_some() {
+        None
+    } else {
+        let defaults_cls: *mut c_void = objc_class(OBJC_CLS_NS_USER_DEFAULTS);
+        let defaults: *mut c_void =
+            objc_send_ptr0(defaults_cls, objc_sel(OBJC_SEL_STANDARD_USER_DEFAULTS));
+        let key_ns: *mut c_void = macos_ns_string(MACOS_APPLE_INTERFACE_STYLE_KEY);
+        let style_ns: *mut c_void =
+            objc_send_ptr1(defaults, objc_sel(OBJC_SEL_STRING_FOR_KEY), key_ns);
+        let style_utf8: *const c_char =
+            objc_send_ptr0(style_ns, objc_sel(OBJC_SEL_UTF8_STRING)).cast::<c_char>();
+        if style_utf8.is_null() {
+            None
+        } else {
+            // SAFETY: `UTF8String` returns a valid null-terminated C string when non-null.
+            unsafe { CStr::from_ptr(style_utf8).to_str().ok().map(str::to_string) }
+        }
+    };
+    parse_macos_appearance_name(appearance_name.as_deref(), apple_style.as_deref())
 }
 
 /// Applies anti-stretch top-left gravity, display sync mode, and initial transaction state onto a `CAMetalLayer*`.
@@ -3102,6 +3184,11 @@ pub(crate) fn macos_create_native_window(
             func(raw_view, objc_sel(OBJC_SEL_INIT_WITH_FRAME), init_frame)
         };
         if !initialized.is_null() {
+            objc_send_void_usize(
+                initialized,
+                objc_sel(OBJC_SEL_SET_AUTORESIZING_MASK),
+                NS_VIEW_WIDTH_HEIGHT_SIZABLE,
+            );
             let _: *mut c_void =
                 objc_send_ptr1(ns_window, objc_sel(OBJC_SEL_SET_CONTENT_VIEW), initialized);
             let _: bool = objc_send_bool1(
@@ -3148,7 +3235,7 @@ pub(crate) fn macos_create_native_window(
         objc_send_void_isize(
             ns_view,
             objc_sel(OBJC_SEL_SET_LAYER_CONTENTS_REDRAW_POLICY),
-            NS_VIEW_LAYER_CONTENTS_REDRAW_DURING_VIEW_RESIZE,
+            NS_VIEW_LAYER_CONTENTS_REDRAW_NEVER,
         );
     }
     let ns_delegate: *mut c_void = macos_create_window_delegate();
@@ -3179,7 +3266,7 @@ pub(crate) fn macos_create_native_window(
     ))
 }
 
-/// Synchronizes a `CAMetalLayer`'s `contentsScale` and `drawableSize` to exact HiDPI physical pixel dimensions.
+/// Synchronizes a `CAMetalLayer`'s `contentsScale` and `drawableSize` to exact HiDPI physical pixel dimensions only when scale or dimensions changed, avoiding spurious drawable-pool invalidations.
 ///
 /// # Arguments
 ///
@@ -3198,19 +3285,41 @@ pub(crate) fn macos_sync_metal_layer_metrics(
     }
     let layer: *mut c_void = layer_ptr as *mut c_void;
     let clamped_scale: f32 = clamp_viewport_scale(scale);
-    objc_send_void_f64(
-        layer,
-        objc_sel(OBJC_SEL_SET_CONTENTS_SCALE),
-        f64::from(clamped_scale),
-    );
-    objc_send_void_size(
-        layer,
-        objc_sel(OBJC_SEL_SET_DRAWABLE_SIZE),
-        CgSize {
-            width: f64::from(phys_w.max(1)),
-            height: f64::from(phys_h.max(1)),
-        },
-    );
+    let target_scale: f64 = f64::from(clamped_scale);
+    let target_w: f64 = f64::from(phys_w.max(1));
+    let target_h: f64 = f64::from(phys_h.max(1));
+    let responds_sel: *mut c_void = objc_sel(OBJC_SEL_RESPONDS_TO_SELECTOR);
+    let scale_sel: *mut c_void = objc_sel(OBJC_SEL_CONTENTS_SCALE);
+    let needs_scale: bool = if objc_send_bool1(layer, responds_sel, scale_sel) {
+        (objc_send_f64_0(layer, scale_sel) - target_scale).abs() > 0.001
+    } else {
+        true
+    };
+    if needs_scale {
+        objc_send_void_f64(layer, objc_sel(OBJC_SEL_SET_CONTENTS_SCALE), target_scale);
+    }
+    let draw_sel: *mut c_void = objc_sel(OBJC_SEL_DRAWABLE_SIZE);
+    let needs_size: bool = if objc_send_bool1(layer, responds_sel, draw_sel) {
+        // SAFETY: `-[CAMetalLayer drawableSize]` returns a 16-byte `CGSize` directly in FP registers on 64-bit Apple targets.
+        let cur: CgSize = unsafe {
+            let func: unsafe extern "C" fn(*mut c_void, *mut c_void) -> CgSize =
+                transmute(objc_msgSend as *const ());
+            func(layer, draw_sel)
+        };
+        (cur.width - target_w).abs() > 0.5 || (cur.height - target_h).abs() > 0.5
+    } else {
+        true
+    };
+    if needs_size {
+        objc_send_void_size(
+            layer,
+            objc_sel(OBJC_SEL_SET_DRAWABLE_SIZE),
+            CgSize {
+                width: target_w,
+                height: target_h,
+            },
+        );
+    }
 }
 
 /// Allocates a retained `NSString*` once and caches it in `cache` for zero-allocation hot-path reuse.

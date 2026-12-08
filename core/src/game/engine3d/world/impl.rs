@@ -3291,17 +3291,17 @@ impl World3D {
     #[must_use]
     fn curated_skyline_palettes() -> [PbrMaterial; 6] {
         [
-            PbrMaterial::pbr(Color::hex(0x9E8C73), 0.24, 0.36, 0.38)
+            PbrMaterial::pbr(Color::hex(0xAFA28E), 0.08, 0.62, 0.18)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x163C6B), 0.78, 0.12, 0.76)
+            PbrMaterial::pbr(Color::hex(0x3B5368), 0.68, 0.14, 0.76)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x141D2D), 0.86, 0.10, 0.82)
+            PbrMaterial::pbr(Color::hex(0x2F3740), 0.74, 0.12, 0.80)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x7B4232), 0.20, 0.42, 0.32)
+            PbrMaterial::pbr(Color::hex(0x884A38), 0.04, 0.78, 0.12)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x0E4B47), 0.74, 0.14, 0.72)
+            PbrMaterial::pbr(Color::hex(0x2E4D4A), 0.66, 0.15, 0.72)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x64748B), 0.82, 0.18, 0.70)
+            PbrMaterial::pbr(Color::hex(0x8D8B86), 0.08, 0.72, 0.16)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
         ]
     }
@@ -3362,10 +3362,10 @@ impl World3D {
     pub fn hero_vehicle_material(style: HeroVehicleStyle) -> PbrMaterial {
         match style {
             HeroVehicleStyle::AventadorV12 => {
-                PbrMaterial::pbr(Color::hex(0xFF4500), 0.30, 0.12, 0.42)
+                PbrMaterial::pbr(Color::hex(0xB82518), 0.38, 0.14, 0.52)
             }
             HeroVehicleStyle::ShelbyCobra => {
-                PbrMaterial::pbr(Color::hex(0x0A3EC2), 0.30, 0.12, 0.40)
+                PbrMaterial::pbr(Color::hex(0x1B3E7A), 0.42, 0.14, 0.52)
             }
         }
     }
@@ -3677,7 +3677,7 @@ impl World3D {
         let ground_d: f32 = CITY_GROUND_Z_MAX - CITY_GROUND_Z_MIN;
         let ground_cx: f32 = (CITY_GROUND_X_MIN + CITY_GROUND_X_MAX) * 0.5;
         let ground_cz: f32 = (CITY_GROUND_Z_MIN + CITY_GROUND_Z_MAX) * 0.5;
-        let asphalt_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0E131C), 0.08, 0.24, 0.62)
+        let asphalt_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x323437), 0.04, 0.80, 0.14)
             .with_surface_detail(SurfaceDetailMode::RoadSurface);
         let road_mesh: usize =
             world.register_mesh(MeshLodChain::from_mesh(build_carved_city_ground_mesh(
@@ -3701,7 +3701,7 @@ impl World3D {
             } = &mut world;
             *road_ground_object_index = Some(road_ground_idx);
         }
-        let ocean_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x063846), 0.05, 0.06, 0.86)
+        let ocean_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x164654), 0.05, 0.06, 0.86)
             .with_surface_detail(SurfaceDetailMode::OceanWater);
         let ocean_mesh: usize =
             world.register_mesh(MeshLodChain::from_mesh(Mesh3D::coastal_ocean_ring(
@@ -3723,7 +3723,7 @@ impl World3D {
             ocean_mat,
             false,
         );
-        let stud_mat: PbrMaterial = PbrMaterial::neon(Color::hex(0xFBBF24), 0.90);
+        let stud_mat: PbrMaterial = PbrMaterial::neon(Color::hex(0xD99B26), 0.85);
         let stud_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
             CITY_LANE_STUD_MESH_NAME,
             0.10,
@@ -3759,15 +3759,15 @@ impl World3D {
             1.0,
             1.0,
             true,
-            PbrMaterial::neon(Color::hex(0x38BDF8), 1.8),
+            PbrMaterial::neon(Color::hex(0xFFD8A8), 1.6),
         )));
         let archetypes: [usize; 6] = world.register_building_archetypes();
         let palettes: [PbrMaterial; 6] = Self::curated_skyline_palettes();
         let neon_colors: [Color; 4] = [
-            Color::hex(0x38BDF8),
-            Color::hex(0xF43F5E),
-            Color::hex(0xA855F7),
-            Color::hex(0x34D399),
+            Color::hex(0xFFD8A8),
+            Color::hex(0xFFE8C8),
+            Color::hex(0xFFCA82),
+            Color::hex(0xFFF0D8),
         ];
         let west_pattern: [(usize, f32, f32, f32); 9] = [
             (0, 46.0, 11.2, 12.0),
@@ -3889,7 +3889,7 @@ impl World3D {
                 rim_serial += 1;
             }
         }
-        let seawall_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x475569), 0.14, 0.56, 0.22);
+        let seawall_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x75736E), 0.04, 0.84, 0.08);
         let mut wall_serial: usize = 0;
         let _: usize = world.spawn_object(
             &format!("{CITY_SEAWALL_MESH_NAME}_{wall_serial}"),
@@ -3930,7 +3930,7 @@ impl World3D {
             .get_mut_levels()
             .push(Mesh3D::palm_tree_lod1(CITY_PALM_MESH_NAME));
         let palm_mesh: usize = world.register_mesh(palm_chain);
-        let palm_frond_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x237B47), 0.05, 0.56, 0.08)
+        let palm_frond_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x435B2E), 0.02, 0.68, 0.05)
             .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
         let palm_z_positions: [f32; 6] = [-102.0, -74.0, -46.0, -18.0, 10.0, 38.0];
         for (palm_row, &palm_z) in palm_z_positions.iter().enumerate() {
@@ -3965,7 +3965,7 @@ impl World3D {
                 true,
             );
         }
-        let arch_frame_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0F172A), 0.82, 0.18, 0.60);
+        let arch_frame_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x2D3035), 0.78, 0.34, 0.45);
         for (arch_idx, &arch_z) in [-36.0_f32, -80.0_f32, 48.0_f32].iter().enumerate() {
             let arch_neon: PbrMaterial =
                 PbrMaterial::neon(neon_colors[arch_idx % neon_colors.len()], 2.1);
@@ -4022,7 +4022,7 @@ impl World3D {
         let shelby_cockpit_mesh: usize = world.register_mesh(MeshLodChain::single_level(
             build_mustang_s650_cockpit_mesh(&format!("{CITY_MESH_SHELBY}_cockpit"), shelby_mat),
         ));
-        let npc_default_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x38BDF8), 0.84, 0.13, 0.76);
+        let npc_default_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x3B4048), 0.48, 0.16, 0.54);
         let npc_sedan_mesh: usize =
             world.register_mesh(MeshLodChain::with_mid_lod(build_npc_chassis_mesh(
                 SculptedVehicleKind::NpcSedan,
@@ -4111,7 +4111,7 @@ impl World3D {
         );
         let _: usize = world.add_point_light(PointLight3D::new(
             Vec3::new(0.0, 0.95, 2.9),
-            Color::hex(0xFF1744),
+            Color::hex(0xCC1618),
             1.85,
             8.5,
         ));
@@ -4141,37 +4141,45 @@ impl World3D {
             *exhaust_flame_objects = flame_slots;
             *exhaust_flame_visible = [false; EXHAUST_TOTAL_FLAME_OBJECTS];
         }
-        let traffic_specs: [(f32, f32, f32, SculptedVehicleKind, Color); 4] = [
+        let traffic_specs: [(f32, f32, f32, SculptedVehicleKind, Color, f32, f32); 4] = [
             (
                 156.0,
                 5.6,
                 -11.5,
                 SculptedVehicleKind::NpcSedan,
-                Color::hex(0x38BDF8),
+                Color::hex(0xAEB4BC),
+                0.55,
+                0.18,
             ),
             (
                 620.0,
                 5.6,
                 -11.5,
                 SculptedVehicleKind::NpcCoupe,
-                Color::hex(0xA855F7),
+                Color::hex(0x3B4048),
+                0.48,
+                0.16,
             ),
             (
                 164.0,
                 -5.6,
                 13.0,
                 SculptedVehicleKind::NpcSuv,
-                Color::hex(0x22C55E),
+                Color::hex(0x1F3D2B),
+                0.36,
+                0.16,
             ),
             (
                 645.0,
                 -5.6,
                 13.0,
                 SculptedVehicleKind::MustangS650,
-                Color::hex(0xF59E0B),
+                Color::hex(0x7A1E24),
+                0.38,
+                0.15,
             ),
         ];
-        for (t_idx, &(start_s, lane_u, speed_mps, npc_kind, t_col)) in
+        for (t_idx, &(start_s, lane_u, speed_mps, npc_kind, t_col, t_met, t_rough)) in
             traffic_specs.iter().enumerate()
         {
             let (t_pos, base_yaw): (Vec3, f32) = Self::loop_pose_at(start_s, lane_u);
@@ -4195,7 +4203,7 @@ impl World3D {
                 }
                 SculptedVehicleKind::NpcSuv => (npc_suv_mesh, npc_suv_wheel_mesh, npc_wheel_mat),
             };
-            let tmat: PbrMaterial = PbrMaterial::pbr(t_col, 0.84, 0.13, 0.76);
+            let tmat: PbrMaterial = PbrMaterial::pbr(t_col, t_met, t_rough, 0.54);
             let obj_id: usize = world.spawn_object(
                 &format!("ai_traffic_{t_idx}"),
                 t_mesh,
@@ -4232,7 +4240,7 @@ impl World3D {
             } = &mut world;
             traffic_vehicles.push(npc_entry);
         }
-        let offroad_specs: [(Vec3, f32, u8, usize, f32, SculptedVehicleKind, Color); 4] = [
+        let offroad_specs: [(Vec3, f32, u8, usize, f32, SculptedVehicleKind); 4] = [
             (
                 Vec3::new(38.0, 0.0, -40.0),
                 0.0,
@@ -4240,7 +4248,6 @@ impl World3D {
                 0,
                 10.5,
                 SculptedVehicleKind::NpcCoupe,
-                Color::hex(0x14B8A6),
             ),
             (
                 Vec3::new(91.0, 0.0, 40.0),
@@ -4249,7 +4256,6 @@ impl World3D {
                 3,
                 10.0,
                 SculptedVehicleKind::NpcSedan,
-                Color::hex(0xFB7185),
             ),
             (
                 Vec3::new(-72.0, 0.0, -30.0),
@@ -4258,7 +4264,6 @@ impl World3D {
                 1,
                 11.0,
                 SculptedVehicleKind::NpcSuv,
-                Color::hex(0xEAB308),
             ),
             (
                 Vec3::new(38.0, 0.0, 78.0),
@@ -4267,12 +4272,18 @@ impl World3D {
                 1,
                 9.5,
                 SculptedVehicleKind::LamborghiniRevuelto,
-                Color::hex(0x6366F1),
             ),
         ];
-        for (o_idx, &(o_pos, o_yaw, route_id, wp_idx, o_speed, npc_kind, o_col)) in
+        let offroad_finishes: [(Color, f32, f32); 4] = [
+            (Color::hex(0x1E3454), 0.42, 0.16),
+            (Color::hex(0xCFCBC2), 0.18, 0.16),
+            (Color::hex(0x1E2024), 0.32, 0.15),
+            (Color::hex(0x8A7356), 0.46, 0.17),
+        ];
+        for (o_idx, &(o_pos, o_yaw, route_id, wp_idx, o_speed, npc_kind)) in
             offroad_specs.iter().enumerate()
         {
+            let (o_col, o_met, o_rough): (Color, f32, f32) = offroad_finishes[o_idx];
             let traffic_serial: usize = traffic_specs.len() + o_idx;
             let (o_mesh, npc_wheel_mesh, npc_w_mat): (usize, usize, PbrMaterial) = match npc_kind {
                 SculptedVehicleKind::LamborghiniRevuelto => {
@@ -4289,7 +4300,7 @@ impl World3D {
                 }
                 SculptedVehicleKind::NpcSuv => (npc_suv_mesh, npc_suv_wheel_mesh, npc_wheel_mat),
             };
-            let omat: PbrMaterial = PbrMaterial::pbr(o_col, 0.84, 0.13, 0.76);
+            let omat: PbrMaterial = PbrMaterial::pbr(o_col, o_met, o_rough, 0.54);
             let obj_id: usize = world.spawn_object(
                 &format!("ai_traffic_{traffic_serial}"),
                 o_mesh,
@@ -4327,10 +4338,10 @@ impl World3D {
             traffic_vehicles.push(npc_entry);
         }
         let lamp_palette: [Color; 4] = [
-            Color::hex(0x38BDF8),
-            Color::hex(0xF43F5E),
-            Color::hex(0xA855F7),
-            Color::hex(0x34D399),
+            Color::hex(0xFFD8A8),
+            Color::hex(0xFFE8C8),
+            Color::hex(0xFFCA82),
+            Color::hex(0xFFF0D8),
         ];
         let lamp_z_rows: [f32; 4] = [-62.0, -26.0, 18.0, 66.0];
         for lamp_idx in 0..8usize {
@@ -4369,7 +4380,7 @@ impl World3D {
         let _: usize = world.add_spot_light(SpotLight3D::new(
             Vec3::new(-0.85, 0.95, -2.2),
             Vec3::new(0.0, -0.14, -1.0),
-            Color::hex(0xFEF3C7),
+            Color::hex(0xFFF2D8),
             2.8,
             24.0,
             (14.0, 26.0),
@@ -4377,7 +4388,7 @@ impl World3D {
         let _: usize = world.add_spot_light(SpotLight3D::new(
             Vec3::new(0.85, 0.95, -2.2),
             Vec3::new(0.0, -0.14, -1.0),
-            Color::hex(0xFEF3C7),
+            Color::hex(0xFFF2D8),
             2.8,
             24.0,
             (14.0, 26.0),
@@ -5449,55 +5460,55 @@ impl World3D {
         ): (Vec3, Vec3, Vec3, Vec3, f32, f32, f32, f32, f32, f32, f32) = match tod {
             TimeOfDayPreset3D::MorningSunrise => (
                 Vec3::new(0.68, 0.24, -0.69).normalize(),
-                Vec3::new(2.48, 1.58, 0.96),
-                Vec3::new(0.085, 0.165, 0.46),
-                Vec3::new(0.80, 0.49, 0.36),
+                Vec3::new(2.35, 1.68, 1.12),
+                Vec3::new(0.075, 0.175, 0.42),
+                Vec3::new(0.76, 0.56, 0.38),
                 ATMOSPHERE_HOUR_SUNRISE,
                 0.36,
-                1.12,
+                1.10,
                 0.45,
                 0.65,
                 20.0,
-                0.55,
+                0.50,
             ),
             TimeOfDayPreset3D::BrightNoon => (
                 Vec3::new(-0.18, 0.88, -0.44).normalize(),
-                Vec3::new(2.60, 2.48, 2.28),
-                Vec3::new(0.075, 0.26, 0.72),
-                Vec3::new(0.50, 0.72, 0.94),
+                Vec3::new(2.55, 2.46, 2.32),
+                Vec3::new(0.082, 0.245, 0.62),
+                Vec3::new(0.48, 0.66, 0.84),
                 ATMOSPHERE_HOUR_NOON,
-                0.44,
+                0.42,
                 1.04,
-                0.12,
-                0.30,
+                0.10,
+                0.28,
                 14.0,
-                0.25,
+                0.20,
             ),
             TimeOfDayPreset3D::GoldenSunset => (
                 Vec3::new(-0.16, 0.17, -0.97).normalize(),
-                Vec3::new(2.85, 1.42, 0.66),
-                Vec3::new(0.028, 0.038, 0.155),
-                Vec3::new(0.62, 0.24, 0.22),
+                Vec3::new(2.55, 1.62, 0.92),
+                Vec3::new(0.048, 0.115, 0.285),
+                Vec3::new(0.68, 0.44, 0.26),
                 ATMOSPHERE_HOUR_SUNSET,
                 0.34,
-                1.15,
-                1.00,
+                1.12,
+                0.95,
                 1.00,
                 24.0,
-                1.00,
+                0.85,
             ),
             TimeOfDayPreset3D::NeonMidnight => (
                 Vec3::new(-0.40, 0.60, -0.69).normalize(),
-                Vec3::new(0.40, 0.44, 0.98),
-                Vec3::new(0.008, 0.008, 0.032),
-                Vec3::new(0.115, 0.048, 0.215),
+                Vec3::new(0.32, 0.40, 0.58),
+                Vec3::new(0.008, 0.014, 0.032),
+                Vec3::new(0.045, 0.052, 0.078),
                 ATMOSPHERE_HOUR_MIDNIGHT,
-                0.26,
-                1.24,
-                1.90,
+                0.24,
+                1.22,
+                1.85,
                 2.25,
                 38.0,
-                1.85,
+                1.60,
             ),
         };
         let sky_luma: f32 = (base_horizon.get_x() * 0.30
@@ -5601,14 +5612,14 @@ impl World3D {
         {
             let road_mat: PbrMaterial = match weather {
                 WeatherPreset3D::Rainstorm => {
-                    PbrMaterial::pbr(Color::hex(0x070B12), 0.24, 0.08, 0.88)
+                    PbrMaterial::pbr(Color::hex(0x16181B), 0.10, 0.16, 0.72)
                         .with_surface_detail(SurfaceDetailMode::RoadSurface)
                 }
                 WeatherPreset3D::MistyFog => {
-                    PbrMaterial::pbr(Color::hex(0x0B1018), 0.14, 0.16, 0.74)
+                    PbrMaterial::pbr(Color::hex(0x1E2023), 0.06, 0.44, 0.34)
                         .with_surface_detail(SurfaceDetailMode::RoadSurface)
                 }
-                _ => PbrMaterial::pbr(Color::hex(0x0E131C), 0.08, 0.24, 0.62)
+                _ => PbrMaterial::pbr(Color::hex(0x323437), 0.04, 0.80, 0.14)
                     .with_surface_detail(SurfaceDetailMode::RoadSurface),
             };
             road_obj.set_material(road_mat);
@@ -5631,62 +5642,55 @@ impl World3D {
         }
         let (base_cloud_rgb, base_cloud_em, base_river_rgb): (Vec3, Vec3, Vec3) = match tod {
             TimeOfDayPreset3D::MorningSunrise => (
-                Vec3::new(0.99, 0.89, 0.82),
-                Vec3::new(0.18, 0.11, 0.07),
-                Vec3::new(0.10, 0.42, 0.56),
+                Vec3::new(0.82, 0.68, 0.56),
+                Vec3::new(0.14, 0.09, 0.06),
+                Vec3::new(0.032, 0.155, 0.205),
             ),
             TimeOfDayPreset3D::BrightNoon => (
-                Vec3::new(0.97, 0.98, 0.99),
-                Vec3::new(0.14, 0.15, 0.17),
-                Vec3::new(0.06, 0.46, 0.57),
+                Vec3::new(0.78, 0.79, 0.80),
+                Vec3::new(0.11, 0.12, 0.13),
+                Vec3::new(0.025, 0.165, 0.210),
             ),
             TimeOfDayPreset3D::GoldenSunset => (
-                Vec3::new(0.97, 0.77, 0.63),
-                Vec3::new(0.22, 0.10, 0.06),
-                Vec3::new(0.16, 0.34, 0.45),
+                Vec3::new(0.80, 0.58, 0.42),
+                Vec3::new(0.16, 0.09, 0.05),
+                Vec3::new(0.048, 0.138, 0.175),
             ),
             TimeOfDayPreset3D::NeonMidnight => (
-                Vec3::new(0.20, 0.25, 0.36),
-                Vec3::new(0.03, 0.04, 0.09),
-                Vec3::new(0.04, 0.14, 0.26),
+                Vec3::new(0.06, 0.08, 0.12),
+                Vec3::new(0.015, 0.020, 0.035),
+                Vec3::new(0.010, 0.035, 0.068),
             ),
         };
         let (cloud_rgb, cloud_em, river_rgb, river_rough): (Vec3, Vec3, Vec3, f32) = match weather {
             WeatherPreset3D::ClearSunny => (base_cloud_rgb, base_cloud_em, base_river_rgb, 0.08),
             WeatherPreset3D::PartlyCloudy => (
-                base_cloud_rgb.lerp(Vec3::new(0.76, 0.81, 0.87), 0.28),
+                base_cloud_rgb.lerp(Vec3::new(0.54, 0.58, 0.62), 0.28),
                 base_cloud_em.scale(0.72),
-                base_river_rgb.lerp(Vec3::new(0.10, 0.36, 0.48), 0.22),
+                base_river_rgb.lerp(Vec3::new(0.028, 0.115, 0.155), 0.22),
                 0.10,
             ),
             WeatherPreset3D::MistyFog => (
-                base_cloud_rgb.lerp(Vec3::new(0.72, 0.78, 0.84), 0.48),
+                base_cloud_rgb.lerp(Vec3::new(0.48, 0.52, 0.56), 0.48),
                 base_cloud_em.scale(0.45),
-                base_river_rgb.lerp(Vec3::new(0.14, 0.32, 0.40), 0.38),
+                base_river_rgb.lerp(Vec3::new(0.042, 0.095, 0.120), 0.38),
                 0.07,
             ),
             WeatherPreset3D::Rainstorm => (
-                base_cloud_rgb.lerp(Vec3::new(0.16, 0.21, 0.29), 0.66),
+                base_cloud_rgb.lerp(Vec3::new(0.10, 0.12, 0.16), 0.72),
                 base_cloud_em.scale(0.22),
-                base_river_rgb.lerp(Vec3::new(0.04, 0.14, 0.22), 0.58),
+                base_river_rgb.lerp(Vec3::new(0.010, 0.036, 0.058), 0.65),
                 0.045,
             ),
         };
-        let cloud_color: Color = Color::rgb(
-            (cloud_rgb.get_x().clamp(0.0, 1.0) * 255.0) as u8,
-            (cloud_rgb.get_y().clamp(0.0, 1.0) * 255.0) as u8,
-            (cloud_rgb.get_z().clamp(0.0, 1.0) * 255.0) as u8,
-        );
-        let mut cloud_mat: PbrMaterial = PbrMaterial::dielectric(cloud_color, 0.92)
+        let mut cloud_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xDDDAD4), 0.92)
             .with_surface_detail(SurfaceDetailMode::VolumetricCloud);
+        cloud_mat.set_base_color(cloud_rgb);
         cloud_mat.set_emissive(cloud_em);
-        let river_color: Color = Color::rgb(
-            (river_rgb.get_x().clamp(0.0, 1.0) * 255.0) as u8,
-            (river_rgb.get_y().clamp(0.0, 1.0) * 255.0) as u8,
-            (river_rgb.get_z().clamp(0.0, 1.0) * 255.0) as u8,
-        );
-        let river_mat: PbrMaterial = PbrMaterial::pbr(river_color, 0.08, river_rough, 0.86)
-            .with_surface_detail(SurfaceDetailMode::RiverWater);
+        let mut river_mat: PbrMaterial =
+            PbrMaterial::pbr(Color::hex(0x1E5A68), 0.08, river_rough, 0.86)
+                .with_surface_detail(SurfaceDetailMode::RiverWater);
+        river_mat.set_base_color(river_rgb);
         {
             let Self {
                 city_ecosystem,
@@ -5897,10 +5901,10 @@ impl World3D {
         let archetypes: [usize; 6] = world.register_building_archetypes();
         let facades: [PbrMaterial; 6] = Self::curated_skyline_palettes();
         let neon_palette: [Color; 4] = [
-            Color::hex(0x38BDF8),
-            Color::hex(0xF43F5E),
-            Color::hex(0xA855F7),
-            Color::hex(0x34D399),
+            Color::hex(0xFFD8A8),
+            Color::hex(0xFFE8C8),
+            Color::hex(0xFFCA82),
+            Color::hex(0xFFF0D8),
         ];
         let mut occupied_footprints: Vec<(f32, f32, f32, f32)> = Vec::new();
         for existing in world.get_objects().iter() {

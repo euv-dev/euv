@@ -331,6 +331,24 @@ pub(crate) const WEB_CONTEXT_2D: &str = "2d";
 /// Media query string used to detect browser dark mode preference.
 pub(crate) const WEB_DARK_MEDIA_QUERY: &str = "(prefers-color-scheme: dark)";
 
+/// DOM `MediaQueryList` event name fired when OS/browser color scheme changes.
+pub(crate) const WEB_EVENT_CHANGE: &str = "change";
+
+/// Browser `window.localStorage` property name.
+pub(crate) const WEB_PROP_LOCAL_STORAGE: &str = "localStorage";
+
+/// Browser `Storage.getItem` method name.
+pub(crate) const WEB_METHOD_GET_ITEM: &str = "getItem";
+
+/// Browser `Storage.setItem` method name.
+pub(crate) const WEB_METHOD_SET_ITEM: &str = "setItem";
+
+/// Browser `Storage.removeItem` method name.
+pub(crate) const WEB_METHOD_REMOVE_ITEM: &str = "removeItem";
+
+/// Browser `Storage.clear` method name.
+pub(crate) const WEB_METHOD_CLEAR: &str = "clear";
+
 /// Error message when browser `window` or `document` is unavailable.
 pub(crate) const ERR_WEB_WINDOW_MISSING: &str = "browser window or document unavailable";
 

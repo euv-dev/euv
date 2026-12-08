@@ -3519,8 +3519,7 @@ impl SoftwareRenderer {
                                     );
                                     let line_h_phys: f32 = line_h * scale;
                                     let letter_sp: f32 = style.get_letter_spacing() * scale;
-                                    let space_step: f32 =
-                                        measure_char_advance(' ', *style) * scale + letter_sp;
+                                    let space_step: f32 = measure_char_advance(' ', *style) * scale;
                                     let clip_ok: bool =
                                         clip_x0_i < clip_x1_i && clip_y0_i < clip_y1_i;
                                     if positioned_glyph_run_cache.is_streaming() {
@@ -4514,40 +4513,29 @@ impl SoftwareRenderer {
                 }
             }
         } else {
-            for ch in line_str.chars() {
-                if ch == ' ' {
-                    line_w_phys += space_step;
-                    line_scratch.push((u32::MAX, space_step, 0, 0));
+            let phys_font_size: f32 = (size_tenths as f32) * 0.1;
+            let mut cluster_style: TextStyle = TextStyle::default();
+            cluster_style
+                .set_font_size(phys_font_size)
+                .set_weight(if bold {
+                    FontWeight::Bold
                 } else {
-                    let slot: u32 = if ch.is_ascii() {
-                        glyph_atlas.get_or_rasterize_ascii_slot_with(
-                            ascii_table_idx,
-                            ch as u8,
-                            key_meta,
-                            font_provider,
-                        )
-                    } else {
-                        let key: GlyphKey = GlyphKey {
-                            codepoint: ch,
-                            size_tenths,
-                            bold,
-                            monospace,
-                            italic,
-                        };
-                        glyph_atlas.get_or_rasterize_slot_with(key, font_provider)
-                    };
-                    *max_glyph_slot = (*max_glyph_slot).max(slot);
-                    let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
-                    let adv_phys: f32 = (glyph.get_advance() as f32).max(1.0) + letter_sp;
-                    line_w_phys += adv_phys;
-                    line_scratch.push((
-                        slot,
-                        adv_phys,
-                        glyph.get_width().min(u16::MAX as u32) as u16,
-                        glyph.get_height().min(u16::MAX as u32) as u16,
-                    ));
-                }
-            }
+                    FontWeight::Normal
+                })
+                .set_family(if monospace {
+                    FontFamily::Monospace
+                } else {
+                    FontFamily::Sans
+                })
+                .set_italic(italic);
+            line_w_phys = Self::collect_non_ascii_line_clusters(
+                line_str,
+                (phys_font_size, letter_sp, space_step),
+                (ascii_table_idx, key_meta, cluster_style),
+                (glyph_atlas, font_provider),
+                line_scratch,
+                Some(max_glyph_slot),
+            );
         }
         let fit_scale: f32 = if overflow_mode != TextOverflow::Clip
             && box_w_phys > 1.0
@@ -4622,7 +4610,7 @@ impl SoftwareRenderer {
         let line_h_phys: f32 = line_height_px * scale;
         let box_w_phys: f32 = rect.get_width() * scale;
         let letter_sp: f32 = style.get_letter_spacing() * scale;
-        let space_step: f32 = measure_char_advance(' ', style) * scale + letter_sp;
+        let space_step: f32 = measure_char_advance(' ', style) * scale;
         let mut has_fractional_x: bool = false;
         let mut max_glyph_slot: u32 = 0;
         Self::append_relative_line_glyphs(
@@ -4678,7 +4666,7 @@ impl SoftwareRenderer {
         let line_h_phys: f32 = layout.get_line_height_px() * scale;
         let box_w_phys: f32 = rect.get_width() * scale;
         let letter_sp: f32 = style.get_letter_spacing() * scale;
-        let space_step: f32 = measure_char_advance(' ', style) * scale + letter_sp;
+        let space_step: f32 = measure_char_advance(' ', style) * scale;
         let align: TextAlign = style.get_align();
         let overflow_mode: TextOverflow = style.get_overflow();
         let mut has_fractional_x: bool = false;
@@ -4797,45 +4785,46 @@ impl SoftwareRenderer {
             glyph_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
         let box_w_phys: f32 = rect.get_width() * scale;
         let letter_sp: f32 = style.get_letter_spacing() * scale;
-        let space_step: f32 = measure_char_advance(' ', style) * scale + letter_sp;
+        let space_step: f32 = measure_char_advance(' ', style) * scale;
         let align: TextAlign = style.get_align();
         let run_start: u32 = out_glyphs.len() as u32;
         let clip_x1_f: f32 = clip_x1 as f32;
         line_scratch.clear();
-        let mut line_w_phys: f32 = 0.0;
-        for ch in line_str.chars() {
-            if ch == ' ' {
-                line_w_phys += space_step;
-                line_scratch.push((u32::MAX, space_step, 0, 0));
-            } else {
-                let slot: u32 = if ch.is_ascii() {
-                    glyph_atlas.get_or_rasterize_ascii_slot_with(
+        let line_w_phys: f32 = if line_str.is_ascii() {
+            let mut acc_w: f32 = 0.0;
+            for &byte in line_str.as_bytes() {
+                if byte == b' ' {
+                    acc_w += space_step;
+                    line_scratch.push((u32::MAX, space_step, 0, 0));
+                } else {
+                    let slot: u32 = glyph_atlas.get_or_rasterize_ascii_slot_with(
                         ascii_table_idx,
-                        ch as u8,
+                        byte,
                         key_meta,
                         font_provider,
-                    )
-                } else {
-                    let key: GlyphKey = GlyphKey {
-                        codepoint: ch,
-                        size_tenths,
-                        bold,
-                        monospace,
-                        italic,
-                    };
-                    glyph_atlas.get_or_rasterize_slot_with(key, font_provider)
-                };
-                let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
-                let adv_phys: f32 = (glyph.get_advance() as f32).max(1.0) + letter_sp;
-                line_w_phys += adv_phys;
-                line_scratch.push((
-                    slot,
-                    adv_phys,
-                    glyph.get_width().min(u16::MAX as u32) as u16,
-                    glyph.get_height().min(u16::MAX as u32) as u16,
-                ));
+                    );
+                    let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
+                    let adv_phys: f32 = (glyph.get_advance() as f32).max(1.0) + letter_sp;
+                    acc_w += adv_phys;
+                    line_scratch.push((
+                        slot,
+                        adv_phys,
+                        glyph.get_width().min(u16::MAX as u32) as u16,
+                        glyph.get_height().min(u16::MAX as u32) as u16,
+                    ));
+                }
             }
-        }
+            acc_w
+        } else {
+            Self::collect_non_ascii_line_clusters(
+                line_str,
+                (phys_font_size, letter_sp, space_step),
+                (ascii_table_idx, key_meta, style),
+                (glyph_atlas, font_provider),
+                line_scratch,
+                None,
+            )
+        };
         let fit_scale: f32 = if style.get_overflow() != TextOverflow::Clip
             && box_w_phys > 1.0
             && line_w_phys > box_w_phys + 1.0
@@ -4918,7 +4907,7 @@ impl SoftwareRenderer {
         let line_h_phys: f32 = layout.get_line_height_px() * scale;
         let box_w_phys: f32 = rect.get_width() * scale;
         let letter_sp: f32 = style.get_letter_spacing() * scale;
-        let space_step: f32 = measure_char_advance(' ', style) * scale + letter_sp;
+        let space_step: f32 = measure_char_advance(' ', style) * scale;
         let base_x_phys: f32 = (rect.get_x() * scale).round();
         let base_y_phys: f32 = (rect.get_y() * scale).round();
         let clip_x1_f: f32 = clip_x1 as f32;
@@ -4959,39 +4948,14 @@ impl SoftwareRenderer {
                     }
                 }
             } else {
-                for ch in line_str.chars() {
-                    if ch == ' ' {
-                        line_w_phys += space_step;
-                        line_scratch.push((u32::MAX, space_step, 0, 0));
-                    } else {
-                        let slot: u32 = if ch.is_ascii() {
-                            glyph_atlas.get_or_rasterize_ascii_slot_with(
-                                ascii_table_idx,
-                                ch as u8,
-                                key_meta,
-                                font_provider,
-                            )
-                        } else {
-                            let key: GlyphKey = GlyphKey {
-                                codepoint: ch,
-                                size_tenths,
-                                bold,
-                                monospace,
-                                italic,
-                            };
-                            glyph_atlas.get_or_rasterize_slot_with(key, font_provider)
-                        };
-                        let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
-                        let adv_phys: f32 = (glyph.get_advance() as f32).max(1.0) + letter_sp;
-                        line_w_phys += adv_phys;
-                        line_scratch.push((
-                            slot,
-                            adv_phys,
-                            glyph.get_width().min(u16::MAX as u32) as u16,
-                            glyph.get_height().min(u16::MAX as u32) as u16,
-                        ));
-                    }
-                }
+                line_w_phys = Self::collect_non_ascii_line_clusters(
+                    line_str,
+                    (phys_font_size, letter_sp, space_step),
+                    (ascii_table_idx, key_meta, style),
+                    (glyph_atlas, font_provider),
+                    line_scratch,
+                    None,
+                );
             }
             let fit_scale: f32 = if style.get_overflow() != TextOverflow::Clip
                 && box_w_phys > 1.0
@@ -5033,7 +4997,113 @@ impl SoftwareRenderer {
         (run_start, run_len)
     }
 
-    /// Precomputes the exact physical pixel rectangle for `DrawCommand::TextCaret` using direct ASCII slot lookup.
+    /// Resolves every extended grapheme cluster on a non-ASCII line into `line_scratch` and returns total physical advance width, sharing exact shaping between `TextRun` and `TextCaret`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Non-ASCII line text slice.
+    /// - `(f32, f32, f32)` - Tuple `(phys_font_size, letter_sp, space_step)`.
+    /// - `(usize, (u16, bool, bool, bool), TextStyle)` - Tuple `(ascii_table_idx, key_meta, style)`.
+    /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
+    /// - `&mut Vec<(u32, f32, u16, u16)>` - Destination per-line scratch buffer.
+    /// - `Option<&mut u32>` - Optional running maximum non-cluster glyph slot tracker.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Total horizontal physical pixel advance width of `line_str`.
+    fn collect_non_ascii_line_clusters(
+        line_str: &str,
+        metrics: (f32, f32, f32),
+        style_meta: (usize, (u16, bool, bool, bool), TextStyle),
+        atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
+        line_scratch: &mut Vec<(u32, f32, u16, u16)>,
+        mut max_glyph_slot: Option<&mut u32>,
+    ) -> f32 {
+        let (phys_font_size, letter_sp, space_step): (f32, f32, f32) = metrics;
+        let (ascii_table_idx, key_meta, style): (usize, (u16, bool, bool, bool), TextStyle) =
+            style_meta;
+        let (size_tenths, bold, monospace, italic): (u16, bool, bool, bool) = key_meta;
+        let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
+        let mut line_w_phys: f32 = 0.0;
+        let mut byte_idx: usize = 0;
+        let total_len: usize = line_str.len();
+        while byte_idx < total_len {
+            let next_idx: usize = next_grapheme_boundary(line_str, byte_idx);
+            let cluster: &str = &line_str[byte_idx..next_idx];
+            byte_idx = next_idx;
+            if cluster == " " {
+                line_w_phys += space_step;
+                line_scratch.push((u32::MAX, space_step, 0, 0));
+                continue;
+            }
+            if cluster.len() == 1 {
+                let ascii_b: u8 = cluster.as_bytes()[0];
+                let slot: u32 = glyph_atlas.get_or_rasterize_ascii_slot_with(
+                    ascii_table_idx,
+                    ascii_b,
+                    key_meta,
+                    font_provider,
+                );
+                if let Some(max_slot_ref) = max_glyph_slot.as_deref_mut() {
+                    *max_slot_ref = (*max_slot_ref).max(slot);
+                }
+                let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
+                let adv_phys: f32 = (glyph.get_advance() as f32).max(1.0) + letter_sp;
+                line_w_phys += adv_phys;
+                line_scratch.push((
+                    slot,
+                    adv_phys,
+                    glyph.get_width().min(u16::MAX as u32) as u16,
+                    glyph.get_height().min(u16::MAX as u32) as u16,
+                ));
+                continue;
+            }
+            let first_ch: char = match cluster.chars().next() {
+                Some(ch) => ch,
+                None => continue,
+            };
+            let is_single_scalar: bool = cluster.len() == first_ch.len_utf8();
+            if is_single_scalar && is_zero_width_or_combining(first_ch) {
+                continue;
+            }
+            let slot: u32 = if is_single_scalar {
+                let key: GlyphKey = GlyphKey {
+                    codepoint: first_ch,
+                    size_tenths,
+                    bold,
+                    monospace,
+                    italic,
+                };
+                let scalar_slot: u32 = glyph_atlas.get_or_rasterize_slot_with(key, font_provider);
+                if let Some(max_slot_ref) = max_glyph_slot.as_deref_mut() {
+                    *max_slot_ref = (*max_slot_ref).max(scalar_slot);
+                }
+                scalar_slot
+            } else {
+                glyph_atlas.get_or_rasterize_cluster_slot_with(
+                    cluster,
+                    phys_font_size,
+                    style,
+                    font_provider,
+                )
+            };
+            let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
+            if glyph.get_advance() == 0 && glyph.get_width() == 0 {
+                continue;
+            }
+            let adv_phys: f32 = (glyph.get_advance() as f32).max(1.0) + letter_sp;
+            line_w_phys += adv_phys;
+            line_scratch.push((
+                slot,
+                adv_phys,
+                glyph.get_width().min(u16::MAX as u32) as u16,
+                glyph.get_height().min(u16::MAX as u32) as u16,
+            ));
+        }
+        line_w_phys
+    }
+
+    /// Precomputes the exact physical pixel rectangle for `DrawCommand::TextCaret` using direct ASCII slot lookup and extended grapheme cluster advances matching `TextRun`.
     ///
     /// # Arguments
     ///
@@ -5066,7 +5136,7 @@ impl SoftwareRenderer {
         let italic: bool = style.get_italic();
         let key_meta: (u16, bool, bool, bool) = (size_tenths, bold, monospace, italic);
         let letter_sp: f32 = style.get_letter_spacing() * scale;
-        let space_step: f32 = measure_char_advance(' ', style) * scale + letter_sp;
+        let space_step: f32 = measure_char_advance(' ', style) * scale;
         let (last_w_phys, line_idx, line_h_phys): (f32, usize, f32) =
             if let Some(layout) = layout_opt {
                 let lh: f32 = layout.get_line_height_px() * scale;
@@ -5074,41 +5144,43 @@ impl SoftwareRenderer {
                 let w_phys: f32 = if let Some(line) = layout.get_lines().last() {
                     let ascii_table_idx: usize =
                         glyph_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
-                    let mut acc: f32 = 0.0;
-                    for ch in line.get_text().chars() {
-                        if ch == ' ' {
-                            acc += space_step;
-                        } else {
-                            let slot: u32 = if ch.is_ascii() {
-                                glyph_atlas.get_or_rasterize_ascii_slot_with(
+                    let line_str: &str = line.get_text().as_str();
+                    let mut acc: f32 = if line_str.is_ascii() {
+                        let mut sum_w: f32 = 0.0;
+                        for &byte in line_str.as_bytes() {
+                            if byte == b' ' {
+                                sum_w += space_step;
+                            } else {
+                                let slot: u32 = glyph_atlas.get_or_rasterize_ascii_slot_with(
                                     ascii_table_idx,
-                                    ch as u8,
+                                    byte,
                                     key_meta,
                                     font_provider,
-                                )
-                            } else {
-                                let key: GlyphKey = GlyphKey {
-                                    codepoint: ch,
-                                    size_tenths,
-                                    bold,
-                                    monospace,
-                                    italic,
-                                };
-                                glyph_atlas.get_or_rasterize_slot_with(key, font_provider)
-                            };
-                            let adv: f32 =
-                                (glyph_atlas.glyph_by_slot(slot).get_advance() as f32).max(1.0);
-                            acc += adv + letter_sp;
+                                );
+                                let adv: f32 =
+                                    (glyph_atlas.glyph_by_slot(slot).get_advance() as f32).max(1.0);
+                                sum_w += adv + letter_sp;
+                            }
                         }
-                    }
+                        sum_w
+                    } else {
+                        let mut scratch: Vec<(u32, f32, u16, u16)> = Vec::new();
+                        Self::collect_non_ascii_line_clusters(
+                            line_str,
+                            (phys_font_size, letter_sp, space_step),
+                            (ascii_table_idx, key_meta, style),
+                            (glyph_atlas, font_provider),
+                            &mut scratch,
+                            None,
+                        )
+                    };
                     let raw_tail: &str = raw_text.rsplit('\n').next().unwrap_or(raw_text);
                     let raw_spaces: usize = raw_tail
                         .bytes()
                         .rev()
                         .take_while(|b: &u8| *b == b' ')
                         .count();
-                    let line_spaces: usize = line
-                        .get_text()
+                    let line_spaces: usize = line_str
                         .bytes()
                         .rev()
                         .take_while(|b: &u8| *b == b' ')
@@ -5130,13 +5202,11 @@ impl SoftwareRenderer {
                 )
             };
         let caret_h_phys: f32 = (caret_height * scale).max(2.0);
-        let caret_w_phys: f32 = (1.5 * scale).max(1.5);
-        let min_x: f32 = content_rect.get_x() * scale;
+        let caret_w_phys: f32 = (1.5 * scale).round().max(1.0);
+        let min_x: f32 = (content_rect.get_x() * scale).round();
         let max_x: f32 = (content_rect.right() * scale - caret_w_phys - 1.0).max(min_x);
-        let trailing_gap_phys: f32 = if last_w_phys > 0.0 { 1.0 * scale } else { 0.0 };
-        let caret_x_phys: f32 = (text_rect.get_x() * scale + last_w_phys + trailing_gap_phys)
-            .min(max_x)
-            .max(min_x);
+        let base_x_phys: f32 = (text_rect.get_x() * scale).round();
+        let caret_x_phys: f32 = (base_x_phys + last_w_phys).min(max_x).max(min_x);
         let caret_y_phys: f32 = if multiline {
             let raw_y: f32 = content_rect.get_y() * scale
                 + (line_idx as f32) * line_h_phys
@@ -5151,7 +5221,7 @@ impl SoftwareRenderer {
         Rect::new(
             caret_x_phys.round(),
             caret_y_phys.round(),
-            caret_w_phys.round().max(1.0),
+            caret_w_phys,
             caret_h_phys.round().max(2.0),
         )
     }
@@ -8364,11 +8434,28 @@ impl SoftwareRenderer {
                     let bx1: usize = ((gx0 + px_end) as usize) * 4;
                     let start_u: usize = px_start as usize;
                     let end_u: usize = px_end as usize;
-                    let mut cov_off: usize = (py_start as usize) * gw_usize;
-                    for row in rows_buf.chunks_exact_mut(row_stride) {
-                        let row_slice: &[u8] = &cov_bytes[cov_off + start_u..cov_off + end_u];
-                        shaded += blend_glyph_row_span(&mut row[bx0..bx1], row_slice, color);
-                        cov_off += gw_usize;
+                    if glyph.is_color_rgba() {
+                        let row_bytes: usize = gw_usize * 4;
+                        let s_bytes: usize = start_u * 4;
+                        let e_bytes: usize = end_u * 4;
+                        let mut cov_off: usize = (py_start as usize) * row_bytes;
+                        let text_alpha: u8 = color.get_alpha();
+                        for row in rows_buf.chunks_exact_mut(row_stride) {
+                            let row_slice: &[u8] = &cov_bytes[cov_off + s_bytes..cov_off + e_bytes];
+                            shaded += blend_color_glyph_row_span(
+                                &mut row[bx0..bx1],
+                                row_slice,
+                                text_alpha,
+                            );
+                            cov_off += row_bytes;
+                        }
+                    } else {
+                        let mut cov_off: usize = (py_start as usize) * gw_usize;
+                        for row in rows_buf.chunks_exact_mut(row_stride) {
+                            let row_slice: &[u8] = &cov_bytes[cov_off + start_u..cov_off + end_u];
+                            shaded += blend_glyph_row_span(&mut row[bx0..bx1], row_slice, color);
+                            cov_off += gw_usize;
+                        }
                     }
                 }
             }

@@ -153,3 +153,26 @@ pub struct EuvExternalLink {
     #[prop(custom)]
     pub(crate) on_open: Option<EuvExternalOpenCallback>,
 }
+
+/// Anchoring and viewport-clamping geometry descriptor for a floating top-layer portal popup.
+#[derive(Clone, Copy, Data, Debug)]
+pub(crate) struct FloatingPortalAnchor {
+    /// Scene node handle of the trigger control anchoring the popup.
+    #[get(type(copy))]
+    pub(crate) trigger: NodeId,
+    /// Scene node handle of the floating `NodeKind::Portal` popup panel.
+    #[get(type(copy))]
+    pub(crate) popup: NodeId,
+    /// Optional scene node handle of the transparent click-outside backdrop portal.
+    #[get(type(copy))]
+    pub(crate) backdrop: Option<NodeId>,
+    /// Whether the popup width aligns 1:1 to the trigger's screen width.
+    #[get(type(copy))]
+    pub(crate) match_trigger_width: bool,
+    /// Optional positive maximum height cap in logical pixels (`0.0` leaves height unconstrained).
+    #[get(type(copy))]
+    pub(crate) max_height_cap: f32,
+    /// Optional auxiliary node (such as a trigger disclosure chevron) repainted on open/close changes.
+    #[get(type(copy))]
+    pub(crate) extra_dirty: Option<NodeId>,
+}

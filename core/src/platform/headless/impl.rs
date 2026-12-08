@@ -22,6 +22,7 @@ impl Default for HeadlessPlatform {
             wait_calls: 0,
             capture_last_frame: false,
             active_present_mode: PresentMode::Immediate,
+            storage: PlatformStorageHandle::in_memory(),
         }
     }
 }
@@ -63,6 +64,72 @@ impl HeadlessPlatform {
         let pacing: FramePacingConfig = compute_frame_pacing(hz);
         self.set_refresh_rate_hz(pacing.get_preferred_hz());
         self
+    }
+
+    /// Attaches a custom `PlatformStorageHandle` (shared in-memory or disk-backed) for simulated app-restart persistence tests.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Headless platform builder.
+    /// - `PlatformStorageHandle` - Persistent storage handle to bind.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated headless backend.
+    #[must_use]
+    pub fn with_storage(mut self, storage: PlatformStorageHandle) -> Self {
+        self.set_storage(storage);
+        self
+    }
+
+    /// Configures initial simulated OS light/dark appearance mode on builder startup.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Headless platform builder.
+    /// - `bool` - `true` for `ThemeMode::Dark`; `false` for `ThemeMode::Light`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated headless backend.
+    #[must_use]
+    pub fn with_system_dark_mode(mut self, is_dark: bool) -> Self {
+        self.set_theme(if is_dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        });
+        self
+    }
+
+    /// Simulates a live OS light/dark appearance change, updating `system_theme()` and enqueueing `ThemeChanged` events.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable headless platform.
+    /// - `bool` - `true` for `ThemeMode::Dark`; `false` for `ThemeMode::Light`.
+    pub fn set_system_dark_mode(&mut self, is_dark: bool) {
+        let next_mode: ThemeMode = if is_dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        if next_mode == self.get_theme() {
+            return;
+        }
+        self.set_theme(next_mode);
+        let window_ids: Vec<WindowId> = self.get_windows().keys().copied().collect();
+        for wid in &window_ids {
+            if let Some(rec) = self.get_mut_windows().get_mut(wid) {
+                rec.get_mut_state().set_system_theme(next_mode);
+            }
+            self.get_mut_pending_events()
+                .push(WindowEvent::ThemeChanged(*wid, next_mode));
+        }
+        if window_ids.is_empty() {
+            self.get_mut_pending_events()
+                .push(WindowEvent::System(SystemEvent::ThemeChanged(next_mode)));
+        }
     }
 
     /// Enqueues a synthetic `WindowEvent` to be consumed on the next `poll_events()` call.
@@ -461,6 +528,19 @@ impl PlatformBackend for HeadlessPlatform {
         self.get_theme()
     }
 
+    /// Returns this headless backend's isolated (or injected) `PlatformStorageHandle`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformStorageHandle` - Cloneable storage handle.
+    fn persistent_storage(&self) -> PlatformStorageHandle {
+        self.get_storage().clone()
+    }
+
     /// Returns the simulated display refresh rate in Hertz.
     ///
     /// # Arguments
@@ -495,5 +575,64 @@ impl PlatformBackend for HeadlessPlatform {
     /// - `PresentMode` - Active simulated presentation synchronization mode.
     fn present_mode(&self) -> PresentMode {
         self.get_active_present_mode()
+    }
+}
+
+/// `PlatformStorage` implementation backed by `HeadlessPlatform`'s isolated storage handle.
+impl PlatformStorage for HeadlessPlatform {
+    /// Reads a key from headless sandbox storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Headless platform reference.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Stored value when present.
+    fn storage_get(&self, key: &str) -> Option<String> {
+        self.get_storage().get(key)
+    }
+
+    /// Writes a key-value pair into headless sandbox storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable headless platform.
+    /// - `&str` - Storage key.
+    /// - `&str` - UTF-8 value.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Persistence status.
+    fn storage_set(&mut self, key: &str, value: &str) -> Result<(), PlatformError> {
+        self.get_storage().set(key, value)
+    }
+
+    /// Removes `key` from headless sandbox storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable headless platform.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Removal status.
+    fn storage_remove(&mut self, key: &str) -> Result<(), PlatformError> {
+        self.get_storage().remove(key)
+    }
+
+    /// Clears all keys from headless sandbox storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable headless platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Clear status.
+    fn storage_clear(&mut self) -> Result<(), PlatformError> {
+        self.get_storage().clear()
     }
 }

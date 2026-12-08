@@ -215,6 +215,8 @@ impl Default for IosPlatform {
             failover: MobileFailoverController::default(),
             cached_glyph_atlas: (0, 0, 0),
             cached_image_atlas: (0, 0, 0),
+            last_theme: ios_system_theme(),
+            storage: PlatformStorageHandle::apple_user_defaults(),
         }
     }
 }
@@ -644,6 +646,21 @@ impl PlatformBackend for IosPlatform {
     ///
     /// - `Vec<WindowEvent>` - Pending events.
     fn poll_events(&mut self) -> Vec<WindowEvent> {
+        let cur_theme: ThemeMode = ios_system_theme();
+        if cur_theme != self.get_last_theme() {
+            self.set_last_theme(cur_theme);
+            let primary_wid: Option<WindowId> = self.get_windows().keys().next().copied();
+            for rec in self.get_mut_windows().values_mut() {
+                rec.get_mut_state().set_system_theme(cur_theme);
+            }
+            if let Some(wid) = primary_wid {
+                self.get_mut_pending_events()
+                    .push(WindowEvent::ThemeChanged(wid, cur_theme));
+            } else {
+                self.get_mut_pending_events()
+                    .push(WindowEvent::System(SystemEvent::ThemeChanged(cur_theme)));
+            }
+        }
         drain_events_preserving_capacity(self.get_mut_pending_events())
     }
 
@@ -838,6 +855,19 @@ impl PlatformBackend for IosPlatform {
         ios_system_theme()
     }
 
+    /// Returns the persistent iOS `NSUserDefaults` storage handle.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformStorageHandle` - Cloneable iOS storage handle.
+    fn persistent_storage(&self) -> PlatformStorageHandle {
+        self.get_storage().clone()
+    }
+
     /// Queries the native iOS / iPadOS ProMotion display maximum refresh rate in Hertz.
     ///
     /// # Arguments
@@ -849,5 +879,64 @@ impl PlatformBackend for IosPlatform {
     /// - `f32` - Active display maximum refresh rate in Hertz (`120.0` on ProMotion devices).
     fn display_refresh_rate_hz(&self) -> f32 {
         ios_display_refresh_rate_hz()
+    }
+}
+
+/// `PlatformStorage` implementation backed by iOS `NSUserDefaults.standardUserDefaults`.
+impl PlatformStorage for IosPlatform {
+    /// Reads a key from iOS `NSUserDefaults`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - iOS platform reference.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Stored value when present.
+    fn storage_get(&self, key: &str) -> Option<String> {
+        self.get_storage().get(key)
+    }
+
+    /// Persists a key-value pair into iOS `NSUserDefaults`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable iOS platform.
+    /// - `&str` - Storage key.
+    /// - `&str` - UTF-8 value.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Persistence status.
+    fn storage_set(&mut self, key: &str, value: &str) -> Result<(), PlatformError> {
+        self.get_storage().set(key, value)
+    }
+
+    /// Removes `key` from iOS `NSUserDefaults`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable iOS platform.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Removal status.
+    fn storage_remove(&mut self, key: &str) -> Result<(), PlatformError> {
+        self.get_storage().remove(key)
+    }
+
+    /// Clears mirrored iOS preferences.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable iOS platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Clear status.
+    fn storage_clear(&mut self) -> Result<(), PlatformError> {
+        self.get_storage().clear()
     }
 }

@@ -1,0 +1,504 @@
+use super::*;
+
+#[test]
+fn water_scene_cell_accessors_never_panic_under_active_borrow() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_route().set_if_changed(ROUTE_WATER.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    if let Ok(_borrow_guard) = state.get_water_scene_cell().try_borrow_mut() {
+        let initialized: bool = state.has_water_scene_initialized();
+        assert!(!initialized);
+        let _: bool = state.get_water_fill_pct().set_if_changed(62.0);
+        let _: bool = state.get_water_viscosity_idx().set_if_changed(1);
+        let _: bool = state.get_water_buoyant_enabled().set_if_changed(false);
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    let _: bool = state.get_water_fill_pct().set_if_changed(54.0);
+    let _: bool = state.get_water_viscosity_idx().set_if_changed(2);
+    let _: bool = state.get_water_buoyant_enabled().set_if_changed(true);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+}
+
+#[test]
+fn stress_lab_serial_queue_enforces_max_concurrent_one_under_concurrent_triggers() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    state.set_bg_workers_enabled(true);
+    state.ensure_stress_loaded();
+    let first_batch: [&str; 3] = [
+        STRESS_ID_LAYOUT_2000,
+        STRESS_ID_CJK_ATLAS,
+        STRESS_ID_MACRO_MOUNT,
+    ];
+    let added_first: usize = enqueue_stress_cases(&state, &first_batch);
+    assert_eq!(added_first, 3);
+    let duplicate_batch: [&str; 2] = [STRESS_ID_LAYOUT_2000, STRESS_ID_CJK_ATLAS];
+    let added_dups: usize = enqueue_stress_cases(&state, &duplicate_batch);
+    assert_eq!(added_dups, 0);
+    let added_extra: usize = enqueue_stress_cases(&state, &[STRESS_ID_TOUCH_HITTEST]);
+    assert_eq!(added_extra, 1);
+    assert!(is_stress_queue_busy(&state));
+    assert!(state.has_pending_async_work());
+    let mut spins: usize = 0;
+    while is_stress_queue_busy(&state) && spins < 500_000 {
+        let snap: StressQueueSnapshot = stress_queue_snapshot(&state);
+        assert!(snap.get_current_running() <= 1);
+        assert!(snap.get_max_concurrent_running() <= 1);
+        assert!(stress_active_runners() <= 1);
+        let _: bool = state.poll_async_loads();
+        yield_now();
+        spins += 1;
+    }
+    assert!(!is_stress_queue_busy(&state));
+    let final_snap: StressQueueSnapshot = stress_queue_snapshot(&state);
+    assert_eq!(final_snap.get_current_running(), 0);
+    assert_eq!(final_snap.get_pending_len(), 0);
+    assert_eq!(final_snap.get_max_concurrent_running(), 1);
+    assert_eq!(
+        final_snap.get_execution_order().as_slice(),
+        &[
+            STRESS_ID_LAYOUT_2000.to_string(),
+            STRESS_ID_CJK_ATLAS.to_string(),
+            STRESS_ID_MACRO_MOUNT.to_string(),
+            STRESS_ID_TOUCH_HITTEST.to_string(),
+        ]
+    );
+    assert_eq!(stress_peak_concurrent_runners(), 1);
+    let _: usize = enqueue_stress_cases(&state, &first_batch);
+    reset_stress_telemetry(&state);
+    assert!(!is_stress_queue_busy(&state));
+    let reset_rows: Vec<StressCaseResult> = state.get_stress_results().get_untracked();
+    assert!(
+        reset_rows
+            .iter()
+            .all(|row: &StressCaseResult| row.get_runs() == 0)
+    );
+    let worker_a: JoinHandle<()> = spawn(|| {
+        reset_reactive_runtime();
+        let state_a: ShowcaseState =
+            ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
+        execute_stress_batch(&state_a, &[STRESS_ID_CJK_ATLAS, STRESS_ID_LAYOUT_2000]);
+    });
+    let worker_b: JoinHandle<()> = spawn(|| {
+        reset_reactive_runtime();
+        let state_b: ShowcaseState =
+            ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
+        execute_stress_batch(&state_b, &[STRESS_ID_MACRO_MOUNT, STRESS_ID_CJK_ATLAS]);
+    });
+    assert!(worker_a.join().is_ok());
+    assert!(worker_b.join().is_ok());
+    assert_eq!(stress_peak_concurrent_runners(), 1);
+}
+
+#[test]
+fn stress_lab_run_all_and_individual_buttons_never_corrupt_live_showcase_or_crash() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_STRESS);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_STRESS);
+    let _: FrameStats = scroll_and_click_label(&mut app, STRESS_BTN_RUN_CORE);
+    let core_rows: Vec<StressCaseResult> = state.get_stress_results().get_untracked();
+    let core_ran: usize = core_rows
+        .iter()
+        .filter(|row: &&StressCaseResult| row.get_runs() > 0 && row.get_iterations() > 0)
+        .count();
+    assert_eq!(core_ran, 5);
+    assert_eq!(EuvOverlayStack::active_count(), 0);
+    let _: FrameStats = scroll_and_click_label(&mut app, STRESS_BTN_RUN_ALL);
+    let all_rows: Vec<StressCaseResult> = state.get_stress_results().get_untracked();
+    let all_ran: usize = all_rows
+        .iter()
+        .filter(|row: &&StressCaseResult| row.get_runs() > 0 && row.get_iterations() > 0)
+        .count();
+    assert_eq!(all_ran, 10);
+    assert_eq!(EuvOverlayStack::active_count(), 0);
+    let snap: StressQueueSnapshot = stress_queue_snapshot(&state);
+    assert_eq!(snap.get_max_concurrent_running(), 1);
+    assert_eq!(stress_peak_concurrent_runners(), 1);
+    let _: FrameStats = scroll_and_click_label(&mut app, STRESS_BTN_RESET);
+    let cleared: Vec<StressCaseResult> = state.get_stress_results().get_untracked();
+    assert!(
+        cleared
+            .iter()
+            .all(|row: &StressCaseResult| row.get_runs() == 0)
+    );
+    for route in [
+        ROUTE_FORMS,
+        ROUTE_OVERLAYS,
+        ROUTE_WATER,
+        ROUTE_LAB,
+        ROUTE_STRESS,
+    ]
+    .into_iter()
+    {
+        let _: bool = state.get_route().set_if_changed(route.to_string());
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    assert_eq!(state.get_route().get_untracked(), ROUTE_STRESS);
+}
+
+#[test]
+fn all_twenty_six_showcase_routes_survive_rapid_switching_theme_toggles_and_freeze_resume() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    for (idx, spec) in SHOWCASE_ROUTES.iter().enumerate() {
+        let _: bool = state
+            .get_route()
+            .set_if_changed(spec.get_path().to_string());
+        let _: FrameStats = app.step_frame().unwrap();
+        if idx % 4 == 0 {
+            state.toggle_theme_mode();
+            let _: FrameStats = app.step_frame().unwrap();
+        }
+        if idx % 6 == 0 {
+            state.next_scheme();
+            let _: FrameStats = app.step_frame().unwrap();
+        }
+    }
+    app.dispatch_window_event(WindowEvent::System(SystemEvent::Background));
+    app.dispatch_window_event(WindowEvent::System(SystemEvent::Foreground));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_route().set_if_changed(ROUTE_FORMS.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_select_open().set_if_changed(true);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let _: bool = state.get_select_open().set_if_changed(false);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let _: bool = state.get_route().set_if_changed(ROUTE_DISPLAY.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_collapsible_open().set_if_changed(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_collapsible_open().set_if_changed(false);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state
+        .get_route()
+        .set_if_changed(ROUTE_AUTOMATION.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = click_label(&mut app, AUTOMATION_BTN_RUN_ANOMALY);
+    let _: FrameStats = click_label(&mut app, AUTOMATION_BTN_REFRESH_SCHEMA);
+}
+
+#[test]
+fn dynamic_ai_studio_presets_streaming_chunks_and_host_events_render_cleanly() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_route().set_if_changed(ROUTE_DYNAMIC.to_string());
+    for _ in 0..30 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = scroll_and_click_label(&mut app, AI_STUDIO_PRESET_DASHBOARD_LABEL);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        find_text_center(&app, "Projected ARR").get_x() >= 0.0,
+        "dashboard preset should render Projected ARR"
+    );
+    let _: FrameStats = scroll_and_click_label(&mut app, AI_STUDIO_PRESET_WORKSPACE_LABEL);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        find_text_center(&app, "Workspace Explorer & Web Preview").get_x() >= 0.0,
+        "workspace preset should render Workspace Explorer & Web Preview"
+    );
+    let _: FrameStats = scroll_and_click_label(&mut app, "README.md");
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = scroll_and_click_label(&mut app, "Open WebView");
+    let _: FrameStats = app.step_frame().unwrap();
+    if find_text_center(&app, "Close").get_x() >= 0.0 {
+        let _: FrameStats = scroll_and_click_label(&mut app, "Close");
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    let _: FrameStats = scroll_and_click_label(&mut app, AI_STUDIO_PRESET_STREAM_LABEL);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = scroll_and_click_label(&mut app, AI_STUDIO_BTN_SIMULATE_STREAM);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = scroll_and_click_label(&mut app, AI_STUDIO_BTN_NEXT_CHUNK);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = scroll_and_click_label(&mut app, AI_STUDIO_BTN_NEXT_CHUNK);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = scroll_and_click_label(&mut app, AI_STUDIO_BTN_NEXT_CHUNK);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = scroll_and_click_label(&mut app, AI_STUDIO_BTN_COMPLETE_STREAM);
+    let _: FrameStats = app.step_frame().unwrap();
+    let editor_pt: Point = find_input_center_by_placeholder(&app, AI_STUDIO_JSON_PLACEHOLDER);
+    if editor_pt.get_x() >= 0.0 {
+        let _: FrameStats = click_at(&mut app, editor_pt);
+        app.dispatch_window_event(WindowEvent::TextInput(wid, "{{{invalid".to_string()));
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    let _: FrameStats = scroll_and_click_label(&mut app, AI_STUDIO_PRESET_TODO_LABEL);
+    let _: FrameStats = app.step_frame().unwrap();
+}
+
+#[test]
+fn mermaid_prev_next_navigation_wraps_across_all_and_filtered_categories() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_route().set_if_changed(ROUTE_MERMAID.to_string());
+    for _ in 0..30 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = scroll_and_click_label(&mut app, MERMAID_BTN_PREV);
+    let _: FrameStats = scroll_and_click_label(&mut app, MERMAID_BTN_PREV);
+    let _: FrameStats = scroll_and_click_label(&mut app, MERMAID_BTN_NEXT);
+    let _: FrameStats = scroll_and_click_label(&mut app, MERMAID_BTN_NEXT);
+    let _: FrameStats = scroll_and_click_label(&mut app, MERMAID_CAT_FLOW);
+    let _: FrameStats = scroll_and_click_label(&mut app, MERMAID_BTN_PREV);
+    let _: FrameStats = scroll_and_click_label(&mut app, MERMAID_BTN_NEXT);
+}
+
+#[test]
+fn stress_ui_queued_running_over_badges_stale_reset_and_water_state_fallbacks() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    state.set_bg_workers_enabled(true);
+    state.ensure_media_loaded();
+    state.ensure_wasm_registry_loaded();
+    let _: bool = state.has_pending_async_work();
+    let water_first: GyroLiquidGameScene = state.get_or_init_water_scene();
+    let water_second: GyroLiquidGameScene = state.get_or_init_water_scene();
+    assert_eq!(
+        water_first.stats().get_particle_count(),
+        water_second.stats().get_particle_count()
+    );
+    if let Ok(_water_guard) = state.get_water_scene_cell().try_borrow_mut() {
+        let _: GyroLiquidGameScene = state.get_or_init_water_scene();
+    }
+    let _: bool = state.get_route().set_if_changed(ROUTE_STRESS.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    execute_stress_case(&state, "unknown_stress_case_id");
+    let queued_count: usize = enqueue_stress_cases(
+        &state,
+        &[
+            STRESS_ID_VLIST_100K,
+            STRESS_ID_LAYOUT_2000,
+            STRESS_ID_CJK_ATLAS,
+        ],
+    );
+    assert_eq!(queued_count, 3);
+    let extra_queued: usize = enqueue_stress_cases(&state, &[STRESS_ID_MACRO_MOUNT]);
+    assert_eq!(extra_queued, 1);
+    let active_snap: StressQueueSnapshot = stress_queue_snapshot(&state);
+    assert!(active_snap.active_id().is_some());
+    let _: FrameStats = app.step_frame().unwrap();
+    if let Ok(_queue_guard) = state.get_stress_queue().try_borrow_mut() {
+        assert!(!is_stress_queue_busy(&state));
+        let fallback_snap: StressQueueSnapshot = stress_queue_snapshot(&state);
+        assert!(fallback_snap.active_id().is_none());
+    }
+    reset_stress_telemetry(&state);
+    let mut over_rows: Vec<StressCaseResult> = state.get_stress_results().get_untracked();
+    if let Some(first_row) = over_rows.first_mut() {
+        let _: &mut StressCaseResult = first_row.set_status(STRESS_STATUS_WARN.to_string());
+    }
+    let _: bool = state.get_stress_results().set(over_rows);
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..200usize {
+        let _: bool = state.poll_async_loads();
+        yield_now();
+    }
+}
+
+#[test]
+fn showcase_persisted_settings_encode_decode_handles_valid_partial_and_corrupt_payloads() {
+    let defaults: ShowcasePersistedSettings = ShowcasePersistedSettings::default();
+    assert!(defaults.get_auto_hide_chrome());
+    assert!(defaults.get_show_fps_hud());
+    assert!(defaults.get_swipe_routing());
+    assert!(!defaults.get_reduced_motion());
+    assert!(!defaults.get_adaptive_auto_switch());
+    let mut custom: ShowcasePersistedSettings = ShowcasePersistedSettings::default();
+    let _: &mut ShowcasePersistedSettings = custom
+        .set_auto_hide_chrome(false)
+        .set_show_fps_hud(false)
+        .set_swipe_routing(false)
+        .set_reduced_motion(true)
+        .set_adaptive_auto_switch(true);
+    let encoded: String = custom.encode();
+    let decoded: ShowcasePersistedSettings =
+        ShowcasePersistedSettings::decode(&encoded).expect("valid encoded settings should decode");
+    assert_eq!(decoded, custom);
+    let partial: ShowcasePersistedSettings =
+        ShowcasePersistedSettings::decode("unknown=foo;reduced_motion=1;show_fps_hud=0;badtoken")
+            .expect("partial settings should decode with defaults for omitted keys");
+    assert!(partial.get_auto_hide_chrome());
+    assert!(!partial.get_show_fps_hud());
+    assert!(partial.get_swipe_routing());
+    assert!(partial.get_reduced_motion());
+    assert!(!partial.get_adaptive_auto_switch());
+    assert!(ShowcasePersistedSettings::decode("").is_none());
+    assert!(ShowcasePersistedSettings::decode("corrupt_without_known_keys=1").is_none());
+    assert!(ShowcasePersistedSettings::decode("reduced_motion=notabool").is_none());
+}
+
+#[test]
+fn showcase_theme_and_settings_persist_across_simulated_restart_and_follow_system() {
+    reset_reactive_runtime();
+    let storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
+    {
+        let (mut app, state): (App, ShowcaseState) =
+            create_showcase_app_with_storage(storage.clone(), true, RenderMode::Software).unwrap();
+        let wid: WindowId = app.get_window_state().get_id();
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            state.get_theme().get_mode_preference().get_untracked(),
+            ThemeModePreference::System
+        );
+        assert_eq!(
+            state.get_theme().get_mode().get_untracked(),
+            ThemeMode::Dark
+        );
+        app.dispatch_window_event(WindowEvent::ThemeChanged(wid, ThemeMode::Light));
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            state.get_theme().get_mode_preference().get_untracked(),
+            ThemeModePreference::System
+        );
+        assert_eq!(
+            state.get_theme().get_mode().get_untracked(),
+            ThemeMode::Light
+        );
+        state.get_theme().select_scheme(DesignScheme::Material);
+        state.toggle_theme_mode();
+        let _: bool = state.get_auto_hide_chrome().set(false);
+        let _: bool = state.get_show_fps_hud().set(false);
+        let _: bool = state.get_swipe_routing().set(false);
+        let _: bool = state.get_reduced_motion().set(true);
+        let _: bool = state.get_adaptive_auto_switch().set(true);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            state.get_theme().get_mode_preference().get_untracked(),
+            ThemeModePreference::Dark
+        );
+        assert_eq!(
+            state.get_theme().get_mode().get_untracked(),
+            ThemeMode::Dark
+        );
+    }
+    reset_reactive_runtime();
+    {
+        let (mut app, state): (App, ShowcaseState) =
+            create_showcase_app_with_storage(storage.clone(), false, RenderMode::Software).unwrap();
+        let wid: WindowId = app.get_window_state().get_id();
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            state.get_theme().get_scheme().get_untracked(),
+            DesignScheme::Material
+        );
+        assert_eq!(
+            state.get_theme().get_mode_preference().get_untracked(),
+            ThemeModePreference::Dark
+        );
+        assert_eq!(
+            state.get_theme().get_mode().get_untracked(),
+            ThemeMode::Dark
+        );
+        assert!(!state.get_auto_hide_chrome().get_untracked());
+        assert!(!state.get_show_fps_hud().get_untracked());
+        assert!(!state.get_swipe_routing().get_untracked());
+        assert!(state.get_reduced_motion().get_untracked());
+        assert!(state.get_adaptive_auto_switch().get_untracked());
+        app.dispatch_window_event(WindowEvent::ThemeChanged(wid, ThemeMode::Light));
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            state.get_theme().get_mode().get_untracked(),
+            ThemeMode::Dark
+        );
+        let _: bool = state.get_route().set_if_changed(ROUTE_THEMES.to_string());
+        for _ in 0..30 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let sys_btn_pt: Point = find_a11y_center(&app, MODE_SYSTEM_STR);
+        assert!(sys_btn_pt.get_x() >= 0.0);
+        let _: FrameStats = click_at(&mut app, sys_btn_pt);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            state.get_theme().get_mode_preference().get_untracked(),
+            ThemeModePreference::System
+        );
+        assert_eq!(
+            state.get_theme().get_mode().get_untracked(),
+            ThemeMode::Light
+        );
+        app.dispatch_window_event(WindowEvent::ThemeChanged(wid, ThemeMode::Dark));
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            state.get_theme().get_mode().get_untracked(),
+            ThemeMode::Dark
+        );
+        let audit_cfg: UiAnomalyAuditConfig =
+            UiAnomalyAuditConfig::default().with_display_list_z_order(true);
+        let themes_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+        assert_eq!(
+            themes_report.get_error_count(),
+            0,
+            "/themes persistence mode segmented auditor errors: {:?}",
+            themes_report.get_findings()
+        );
+        state.reset_preferences_to_defaults();
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    reset_reactive_runtime();
+    {
+        let (mut app, state): (App, ShowcaseState) =
+            create_showcase_app_with_storage(storage.clone(), true, RenderMode::Software).unwrap();
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            state.get_theme().get_scheme().get_untracked(),
+            DesignScheme::default()
+        );
+        assert_eq!(
+            state.get_theme().get_mode_preference().get_untracked(),
+            ThemeModePreference::System
+        );
+        assert_eq!(
+            state.get_theme().get_mode().get_untracked(),
+            ThemeMode::Dark
+        );
+        assert!(state.get_auto_hide_chrome().get_untracked());
+        assert!(state.get_show_fps_hud().get_untracked());
+        assert!(state.get_swipe_routing().get_untracked());
+        assert!(!state.get_reduced_motion().get_untracked());
+        assert!(!state.get_adaptive_auto_switch().get_untracked());
+    }
+    reset_reactive_runtime();
+    {
+        let corrupt_storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
+        let _: Result<(), PlatformError> =
+            corrupt_storage.set(SHOWCASE_THEME_PREFS_KEY, "corrupt%%%payload");
+        let _: Result<(), PlatformError> =
+            corrupt_storage.set(SHOWCASE_SETTINGS_PREFS_KEY, "not_valid_settings");
+        let (mut app, state): (App, ShowcaseState) =
+            create_showcase_app_with_storage(corrupt_storage, false, RenderMode::Software).unwrap();
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            state.get_theme().get_scheme().get_untracked(),
+            DesignScheme::default()
+        );
+        assert_eq!(
+            state.get_theme().get_mode_preference().get_untracked(),
+            ThemeModePreference::System
+        );
+        assert_eq!(
+            state.get_theme().get_mode().get_untracked(),
+            ThemeMode::Light
+        );
+        assert!(state.get_auto_hide_chrome().get_untracked());
+    }
+    reset_reactive_runtime();
+}

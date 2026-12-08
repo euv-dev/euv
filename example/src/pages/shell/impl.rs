@@ -41,7 +41,7 @@ impl ShowcasePage {
             {
                 {
                     let char_item: &mut u32 = &mut updated_value;
-                    *char_item += 1;
+                    *char_item = char_item.saturating_add(1);
                 }
                 (node_style.get_lifecycle_mounts()).set(updated_value)
             } else {
@@ -101,7 +101,7 @@ impl ShowcasePage {
             {
                 {
                     let char_item: &mut u32 = &mut updated_value;
-                    *char_item += 1;
+                    *char_item = char_item.saturating_add(1);
                 }
                 (node_style.get_lifecycle_freezes()).set(updated_value)
             } else {
@@ -137,7 +137,7 @@ impl ShowcasePage {
             {
                 {
                     let char_item: &mut u32 = &mut updated_value;
-                    *char_item += 1;
+                    *char_item = char_item.saturating_add(1);
                 }
                 (node_style.get_lifecycle_resumes()).set(updated_value)
             } else {
@@ -174,7 +174,7 @@ impl ShowcasePage {
             {
                 {
                     let char_item: &mut u32 = &mut updated_value;
-                    *char_item += 1;
+                    *char_item = char_item.saturating_add(1);
                 }
                 (node_style.get_lifecycle_destroys()).set(updated_value)
             } else {
