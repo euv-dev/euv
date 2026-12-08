@@ -138,34 +138,37 @@ pub(crate) fn build_shadow_q4_lut_channel(src_ch: u8, alpha: f32) -> [u16; 256] 
     table
 }
 
-/// Composites one RGBA8 pixel over `px` with SWAR `(R, B)` packing and opaque-destination alpha fast path.
+/// Composites one RGBA8 pixel over `px` in gamma-correct linear light (`SRGB_TO_LIN_LUT` / `LIN_TO_SRGB_Q4_LUT`) eliminating sRGB haloing on light-on-dark and dark-on-light text.
 ///
 /// # Arguments
 ///
 /// - `&mut [u8; 4]` - Mutable destination RGBA8 pixel.
-/// - `u32` - Packed source red/blue channels `sr | (sb << 16)`.
-/// - `u32` - Source green channel `sg` in `0..=255`.
+/// - `[f32; 3]` - Hoisted linear-light foreground `[sr_lin, sg_lin, sb_lin]` channels in `[0.0, 1.0]`.
 /// - `u32` - Effective source alpha in `1..=254`.
 #[inline(always)]
-fn blend_glyph_pixel_swar(px: &mut [u8; 4], sr_sb: u32, sg: u32, sa_u32: u32) {
-    let inv_a: u32 = 255 - sa_u32;
-    let dst: u32 = u32::from_le_bytes(*px);
-    let dst_rb: u32 = dst & 0x00FF_00FF;
-    let dst_g: u32 = (dst >> 8) & 0xFF;
-    let rb_raw: u32 = sr_sb * sa_u32 + dst_rb * inv_a + 0x0080_0080;
-    let rb_out: u32 = ((rb_raw + ((rb_raw >> 8) & 0x00FF_00FF)) & 0xFF00_FF00) >> 8;
-    let vg: u32 = sg * sa_u32 + dst_g * inv_a + 128;
-    let g_out: u32 = (vg + (vg >> 8)) & 0xFF00;
-    let a_out: u32 = if dst >= 0xFF00_0000 {
-        0xFF00_0000
+fn blend_glyph_pixel_linear(px: &mut [u8; 4], src_lin: [f32; 3], sa_u32: u32) {
+    let alpha: f32 = (sa_u32 as f32) * (1.0 / 255.0);
+    let inv_a: f32 = 1.0 - alpha;
+    let dr: f32 = SRGB_TO_LIN_LUT[px[0] as usize];
+    let dg: f32 = SRGB_TO_LIN_LUT[px[1] as usize];
+    let db: f32 = SRGB_TO_LIN_LUT[px[2] as usize];
+    let ir: usize = ((src_lin[0] * alpha + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let ig: usize = ((src_lin[1] * alpha + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let ib: usize = ((src_lin[2] * alpha + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let out_a: u8 = if px[3] == 255 {
+        255
     } else {
-        let va: u32 = (dst >> 24) * inv_a + 128;
-        (sa_u32 + ((va + (va >> 8)) >> 8)).min(255) << 24
+        let inv_a_u32: u32 = 255 - sa_u32;
+        let va: u32 = (px[3] as u32) * inv_a_u32 + 128;
+        (sa_u32 + ((va + (va >> 8)) >> 8)).min(255) as u8
     };
-    *px = (rb_out | g_out | a_out).to_le_bytes();
+    px[0] = ((LIN_TO_SRGB_Q4_LUT[ir] + 8) >> 4).min(255) as u8;
+    px[1] = ((LIN_TO_SRGB_Q4_LUT[ig] + 8) >> 4).min(255) as u8;
+    px[2] = ((LIN_TO_SRGB_Q4_LUT[ib] + 8) >> 4).min(255) as u8;
+    px[3] = out_a;
 }
 
-/// Composites a clipped glyph coverage row onto a destination RGBA8 span with SWAR blending, opaque specialization, and 8/4-byte zero-alpha fast-skip.
+/// Composites a clipped glyph coverage row onto a destination RGBA8 span with gamma-correct linear-light blending, opaque specialization, and 8/4-byte zero-alpha fast-skip.
 ///
 /// # Arguments
 ///
@@ -182,8 +185,11 @@ pub(crate) fn blend_glyph_row_span(dst_span: &mut [u8], coverage: &[u8], color: 
     let sr_u8: u8 = color.get_red();
     let sg_u8: u8 = color.get_green();
     let sb_u8: u8 = color.get_blue();
-    let sr_sb: u32 = (sr_u8 as u32) | ((sb_u8 as u32) << 16);
-    let sg: u32 = sg_u8 as u32;
+    let src_lin: [f32; 3] = [
+        SRGB_TO_LIN_LUT[sr_u8 as usize],
+        SRGB_TO_LIN_LUT[sg_u8 as usize],
+        SRGB_TO_LIN_LUT[sb_u8 as usize],
+    ];
     let dst_px: &mut [[u8; 4]] = dst_span.as_chunks_mut::<4>().0;
     let len: usize = dst_px.len().min(coverage.len());
     let (dst_blocks, dst_tail): (&mut [[[u8; 4]; 8]], &mut [[u8; 4]]) =
@@ -211,7 +217,7 @@ pub(crate) fn blend_glyph_row_span(dst_span: &mut [u8], coverage: &[u8], color: 
                 if alpha_byte == 255 {
                     *px = opaque_px;
                 } else {
-                    blend_glyph_pixel_swar(px, sr_sb, sg, alpha_byte as u32);
+                    blend_glyph_pixel_linear(px, src_lin, alpha_byte as u32);
                 }
                 shaded += 1;
             }
@@ -236,7 +242,7 @@ pub(crate) fn blend_glyph_row_span(dst_span: &mut [u8], coverage: &[u8], color: 
                 if alpha_byte == 255 {
                     *px = opaque_px;
                 } else {
-                    blend_glyph_pixel_swar(px, sr_sb, sg, alpha_byte as u32);
+                    blend_glyph_pixel_linear(px, src_lin, alpha_byte as u32);
                 }
                 shaded += 1;
             }
@@ -248,7 +254,7 @@ pub(crate) fn blend_glyph_row_span(dst_span: &mut [u8], coverage: &[u8], color: 
             if alpha_byte == 255 {
                 *px = opaque_px;
             } else {
-                blend_glyph_pixel_swar(px, sr_sb, sg, alpha_byte as u32);
+                blend_glyph_pixel_linear(px, src_lin, alpha_byte as u32);
             }
             shaded += 1;
         }
@@ -265,7 +271,7 @@ pub(crate) fn blend_glyph_row_span(dst_span: &mut [u8], coverage: &[u8], color: 
             let prod: u32 = color_a * (alpha_byte as u32) + 128;
             let sa_u32: u32 = (prod + (prod >> 8)) >> 8;
             if sa_u32 > 0 {
-                blend_glyph_pixel_swar(px, sr_sb, sg, sa_u32);
+                blend_glyph_pixel_linear(px, src_lin, sa_u32);
             }
             shaded += 1;
         }
@@ -277,7 +283,7 @@ pub(crate) fn blend_glyph_row_span(dst_span: &mut [u8], coverage: &[u8], color: 
         let prod: u32 = color_a * (alpha_byte as u32) + 128;
         let sa_u32: u32 = (prod + (prod >> 8)) >> 8;
         if sa_u32 > 0 {
-            blend_glyph_pixel_swar(px, sr_sb, sg, sa_u32);
+            blend_glyph_pixel_linear(px, src_lin, sa_u32);
         }
         shaded += 1;
     }

@@ -312,6 +312,7 @@ impl App {
             dynamic_hub,
             last_rendered_revision: 0,
             last_cursor: CursorIcon::Default,
+            pointer_inside_window: false,
             game_hosts: Vec::new(),
             touch_drag_pointer_id: None,
             touch_drag_origin: None,
@@ -2927,6 +2928,7 @@ impl App {
                 WindowEvent::PointerMove(..)
                 | WindowEvent::PointerDown(..)
                 | WindowEvent::PointerUp(..)
+                | WindowEvent::PointerLeave(_)
                 | WindowEvent::PointerCancel(..)
                 | WindowEvent::Scroll(..)
                 | WindowEvent::KeyDown(..)
@@ -3013,6 +3015,7 @@ impl App {
                 WindowEvent::Focused(..)
                 | WindowEvent::CloseRequested(_)
                 | WindowEvent::PointerMove(..)
+                | WindowEvent::PointerLeave(_)
                 | WindowEvent::PointerCancel(..)
                 | WindowEvent::Lifecycle(_) => false,
             };
@@ -3182,6 +3185,20 @@ impl App {
             WindowEvent::PointerUp(_, ptr) => {
                 self.handle_pointer_up_event(ptr);
             }
+            WindowEvent::PointerLeave(_) => {
+                let rev_before: u64 = if self.get_idle_badge_paint_pending() {
+                    self.get_scene().with_read(SceneTree::get_revision, 0)
+                } else {
+                    0
+                };
+                self.handle_pointer_leave_event();
+                if self.get_idle_badge_paint_pending() {
+                    let rev_after: u64 = self.get_scene().with_read(SceneTree::get_revision, 0);
+                    if rev_after != rev_before {
+                        self.set_idle_badge_paint_pending(false);
+                    }
+                }
+            }
             WindowEvent::Scroll(_, delta) => {
                 self.handle_scroll(delta);
             }
@@ -3191,10 +3208,14 @@ impl App {
             WindowEvent::TextInput(_, text) => {
                 self.handle_text_input(text);
             }
+            WindowEvent::Ime(_, ImeEvent::Preedit(text, _)) => {
+                self.handle_ime_preedit(text);
+            }
             WindowEvent::Ime(_, ImeEvent::Commit(text)) => {
                 self.handle_text_input(text);
             }
             WindowEvent::Ime(_, ImeEvent::Disabled) => {
+                self.handle_ime_preedit(String::new());
                 self.set_last_ime_active(false);
                 self.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
                     visible: false,
@@ -3309,6 +3330,11 @@ impl App {
                     WindowEvent::Resized(w2, width, height, scale),
                 ) if w1 == w2 => {
                     pending = Some(WindowEvent::Resized(w2, width, height, scale));
+                }
+                (Some(WindowEvent::PointerLeave(w1)), WindowEvent::PointerLeave(w2))
+                    if w1 == w2 =>
+                {
+                    pending = Some(WindowEvent::PointerLeave(w2));
                 }
                 (Some(prev), next) => {
                     self.dispatch_window_event(prev);
@@ -4910,6 +4936,7 @@ impl App {
         self.get_mut_input_state().get_mut_buttons_down().clear();
         self.get_mut_input_state()
             .set_modifiers(Modifiers::default());
+        self.set_pointer_inside_window(false);
         self.cancel_pressed_node_with_event();
         self.clear_hover_chain();
     }
@@ -5002,11 +5029,7 @@ impl App {
         Self::invoke_callbacks(callbacks);
     }
 
-    /// Clears the hovered ancestor chain and invokes any `PointerLeave` callbacks outside the scene borrow.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable app.
+    /// Clears the hovered ancestor chain, resets the OS cursor icon when idle, and invokes any `PointerLeave` callbacks outside the scene borrow.
     fn clear_hover_chain(&mut self) {
         let show_desktop_scrollbar: bool = self.shows_desktop_scrollbars();
         let scene: SceneHandle = self.get_scene().clone();
@@ -5018,7 +5041,49 @@ impl App {
             },
             Vec::new(),
         );
+        if self.get_last_cursor() != CursorIcon::Default
+            && self.get_active_pointers().is_empty()
+            && !self.get_scrollbar_dragging()
+        {
+            self.set_last_cursor(CursorIcon::Default);
+            let wid: WindowId = self.get_window_state().get_id();
+            self.queue_window_command(WindowCommand::SetCursor(wid, CursorIcon::Default));
+        }
         Self::invoke_callbacks(callbacks);
+    }
+
+    /// Returns whether logical `point` lies strictly inside `[0, viewport.width) x [0, viewport.height)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Point` - Candidate logical pointer coordinates.
+    /// - `Size` - Active logical window viewport dimensions.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` only when `point` and `viewport` are finite, non-empty, and `point` is inside the viewport bounds.
+    #[must_use]
+    fn point_in_viewport(point: Point, viewport: Size) -> bool {
+        let pos_x: f32 = point.get_x();
+        let pos_y: f32 = point.get_y();
+        let width: f32 = viewport.get_width();
+        let height: f32 = viewport.get_height();
+        pos_x.is_finite()
+            && pos_y.is_finite()
+            && width.is_finite()
+            && height.is_finite()
+            && width > 0.0
+            && height > 0.0
+            && pos_x >= 0.0
+            && pos_y >= 0.0
+            && pos_x < width
+            && pos_y < height
+    }
+
+    /// Handles a platform pointer-leave notification by clearing active hover state and resetting cursor without aborting captured drags.
+    fn handle_pointer_leave_event(&mut self) {
+        self.set_pointer_inside_window(false);
+        self.clear_hover_chain();
     }
 
     /// Cancels a single active pointer identifier and cleanly hands off remaining contacts without freezing.
@@ -6623,6 +6688,9 @@ impl App {
             *text_selecting_node
         };
         let text_sel_anchor: usize = self.get_text_select_anchor_char();
+        let viewport_size: Size = self.get_window_state().logical_size();
+        let in_viewport: bool = Self::point_in_viewport(pos, viewport_size);
+        self.set_pointer_inside_window(in_viewport);
         let next_cursor: CursorIcon = {
             let Self {
                 scene, frame_arena, ..
@@ -6776,19 +6844,38 @@ impl App {
                         }
                     }
                     if let Some(sel_id) = text_sel_node {
-                        let (focus_node, focus_char): (NodeId, usize) = tree
-                            .hit_test_selectable_scope(sel_id, pos)
-                            .unwrap_or_else(|| {
-                                (sel_id, Self::hit_test_text_node_char(tree, sel_id, pos))
+                        let sel_is_input: bool =
+                            tree.get_node(sel_id).is_some_and(|sel_node: &SceneNode| {
+                                matches!(sel_node.get_kind(), NodeKind::Input(_))
                             });
-                        tree.set_text_selection(Some(SelectionState::new(
-                            sel_id,
-                            text_sel_anchor,
-                            focus_node,
-                            focus_char,
-                        )));
+                        if sel_is_input {
+                            let drag_char: usize =
+                                Self::hit_test_input_node_char(tree, sel_id, pos);
+                            if let Some(sel_node) = tree.get_node_mut(sel_id)
+                                && let NodeKind::Input(state) = sel_node.get_mut_kind()
+                            {
+                                state.set_caret_char_index(drag_char, true);
+                                tree.mark_dirty(sel_id, DIRTY_PAINT | DIRTY_TEXT);
+                            }
+                        } else {
+                            let (focus_node, focus_char): (NodeId, usize) = tree
+                                .hit_test_selectable_scope(sel_id, pos)
+                                .unwrap_or_else(|| {
+                                    (sel_id, Self::hit_test_text_node_char(tree, sel_id, pos))
+                                });
+                            tree.set_text_selection(Some(SelectionState::new(
+                                sel_id,
+                                text_sel_anchor,
+                                focus_node,
+                                focus_char,
+                            )));
+                        }
                     }
-                    let hit: Option<NodeId> = hit_test(tree, pos);
+                    let hit: Option<NodeId> = if in_viewport {
+                        hit_test(tree, pos)
+                    } else {
+                        None
+                    };
                     if !is_touch {
                         Self::sync_hover_chain(tree, hit, show_desktop_scrollbar, out);
                     }
@@ -7058,12 +7145,19 @@ impl App {
         let defer_focus_for_scroll_priority: bool = ptr.get_device() != PointerDevice::Mouse;
         let scene: SceneHandle = self.get_scene().clone();
         let is_headless: bool = self.platform_kind() == PlatformKind::Headless;
+        let viewport_size: Size = self.get_window_state().logical_size();
+        let in_viewport: bool = Self::point_in_viewport(pos, viewport_size);
+        self.set_pointer_inside_window(in_viewport);
         let mut scrollbar_grab_offset: f32 = 0.0;
         let mut scrollbar_hit_thumb: bool = false;
         let mut scrollbar_track_scroll: Option<(NodeId, Point)> = None;
         let plan: PointerDownPlan = scene.with_write(
             |tree: &mut SceneTree| {
-                let hit: Option<NodeId> = hit_test(tree, pos);
+                let hit: Option<NodeId> = if in_viewport {
+                    hit_test(tree, pos)
+                } else {
+                    None
+                };
                 let arrested_fling: bool = fling_active
                     && match fling_target {
                         Some(target_id) => Self::has_ancestor(tree, hit, target_id),
@@ -7188,9 +7282,32 @@ impl App {
                                 scrollbar_target = Some((aid, SCROLLBAR_AXIS_VERTICAL));
                                 break;
                             }
+                            let mut visible_h_bottom: f32 = inner_bottom;
+                            let mut clip_anc: Option<NodeId> = node.parent_id();
+                            while let Some(cid) = clip_anc {
+                                if let Some(anc_node) = tree.get_node(cid) {
+                                    if matches!(
+                                        anc_node.get_style().get_layout().get_overflow(),
+                                        Overflow::Hidden | Overflow::Scroll
+                                    ) && let Some(anc_rect) = tree.node_screen_bounds(cid)
+                                    {
+                                        let anc_bw: f32 = anc_node
+                                            .get_style()
+                                            .get_paint()
+                                            .get_border()
+                                            .get_width();
+                                        visible_h_bottom =
+                                            visible_h_bottom.min(anc_rect.bottom() - anc_bw);
+                                    }
+                                    clip_anc = anc_node.parent_id();
+                                } else {
+                                    break;
+                                }
+                            }
                             if has_h_bar
-                                && pos.get_y() >= inner_bottom - h_sb_hit_zone
-                                && pos.get_y() <= screen_outer.bottom()
+                                && visible_h_bottom > screen_outer.get_y() + 12.0
+                                && pos.get_y() >= visible_h_bottom - h_sb_hit_zone
+                                && pos.get_y() <= visible_h_bottom + border_w
                             {
                                 let track_margin: f32 = if !has_v_bar { 4.0 } else { 3.0 };
                                 let track_x: f32 = screen_outer.get_x() + border_w + track_margin;
@@ -7420,10 +7537,41 @@ impl App {
                     out.extend(tree.update_focus(focus_target));
                     if hit_enabled_input && let Some(fid) = focus_target {
                         let clicked_char: usize = Self::hit_test_input_node_char(tree, fid, pos);
+                        let same_spot: bool = prev_click_node == Some(fid)
+                            && prev_click_age <= TEXT_MULTI_CLICK_MAX_SECS
+                            && prev_click_pos
+                                .map(|point_coords: Point| {
+                                    (point_coords.get_x() - pos.get_x())
+                                        .hypot(point_coords.get_y() - pos.get_y())
+                                        <= TEXT_MULTI_CLICK_MAX_DIST_DP
+                                })
+                                .unwrap_or(false);
+                        let click_count: u8 = if same_spot {
+                            if prev_click_count >= 3 {
+                                1
+                            } else {
+                                prev_click_count + 1
+                            }
+                        } else {
+                            1
+                        };
+                        let is_mouse: bool = ptr.get_device() == PointerDevice::Mouse;
                         if let Some(node) = tree.get_node_mut(fid)
                             && let NodeKind::Input(state) = node.get_mut_kind()
                         {
-                            state.set_caret_char_index(clicked_char, false);
+                            if click_count == 1 {
+                                state.set_caret_char_index(
+                                    clicked_char,
+                                    ptr.get_modifiers().get_shift(),
+                                );
+                                started_sel = Some((fid, clicked_char, 1, is_mouse));
+                            } else if click_count == 2 {
+                                state.select_word_at_char(clicked_char);
+                                started_sel = Some((fid, clicked_char, 2, false));
+                            } else {
+                                state.select_line_at_char(clicked_char);
+                                started_sel = Some((fid, 0, 3, false));
+                            }
                             tree.mark_dirty(fid, DIRTY_PAINT | DIRTY_TEXT);
                         }
                     }
@@ -8067,26 +8215,7 @@ impl App {
                         },
                     );
                 if target.is_none() {
-                    for (idx, node) in tree.get_nodes().iter().enumerate() {
-                        if !node.get_alive() {
-                            continue;
-                        }
-                        let cand_id: NodeId = NodeId::new(idx as u32, node.get_generation());
-                        if !tree.is_node_visible(cand_id) {
-                            continue;
-                        }
-                        let metrics: ScrollAxisMetrics = node_scroll_metrics_in_tree(tree, cand_id);
-                        if metrics.get_is_scroll_box()
-                            && axis_can_scroll(
-                                metrics.get_cur_y(),
-                                metrics.get_max_y(),
-                                probe.get_y(),
-                            )
-                        {
-                            target = Some(cand_id);
-                            break;
-                        }
-                    }
+                    target = Self::find_fallback_vertical_scroll_node(tree, probe.get_y());
                 }
                 match target {
                     Some(tid) => {
@@ -8102,6 +8231,31 @@ impl App {
             },
             fallback,
         )
+    }
+
+    /// Finds the first visible registered scroll container that can scroll along `dy` in O(scroll_containers) instead of scanning the full scene arena.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Active scene tree.
+    /// - `f32` - Desired vertical scroll delta.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - First scrollable visible container handle, if any.
+    fn find_fallback_vertical_scroll_node(tree: &SceneTree, dy: f32) -> Option<NodeId> {
+        for &cand_id in tree.scroll_nodes().iter() {
+            if !tree.is_node_visible(cand_id) {
+                continue;
+            }
+            let metrics: ScrollAxisMetrics = node_scroll_metrics_in_tree(tree, cand_id);
+            if metrics.get_is_scroll_box()
+                && axis_can_scroll(metrics.get_cur_y(), metrics.get_max_y(), dy)
+            {
+                return Some(cand_id);
+            }
+        }
+        None
     }
 
     /// Dispatches keyboard-initiated scrolling (`ArrowUp`/`ArrowDown`/`PageUp`/`PageDown`/`Home`/`End`) through the smooth scroll engine on interactive platforms.
@@ -8205,27 +8359,7 @@ impl App {
                     let is_pure_horizontal: bool = delta.get_x().abs() > SCROLL_DELTA_EPS
                         && delta.get_y().abs() <= SCROLL_DELTA_EPS;
                     if cursor.is_none() && live_locked.is_none() && !is_pure_horizontal {
-                        for (idx, node) in tree.get_nodes().iter().enumerate() {
-                            if !node.get_alive() {
-                                continue;
-                            }
-                            let cand_id: NodeId = NodeId::new(idx as u32, node.get_generation());
-                            if !tree.is_node_visible(cand_id) {
-                                continue;
-                            }
-                            let metrics: ScrollAxisMetrics =
-                                node_scroll_metrics_in_tree(tree, cand_id);
-                            if metrics.get_is_scroll_box()
-                                && axis_can_scroll(
-                                    metrics.get_cur_y(),
-                                    metrics.get_max_y(),
-                                    delta.get_y(),
-                                )
-                            {
-                                cursor = Some(cand_id);
-                                break;
-                            }
-                        }
+                        cursor = Self::find_fallback_vertical_scroll_node(tree, delta.get_y());
                     }
                     let mut rem_dx: f32 = delta.get_x();
                     let mut rem_dy: f32 = delta.get_y();
@@ -8416,25 +8550,39 @@ impl App {
                     {
                         return ScrollDispatchOutcome::new(any_moved, last_moved);
                     }
-                    for (idx, node) in tree.get_nodes().iter().enumerate() {
-                        if !node.get_alive() {
-                            continue;
-                        }
-                        let id: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    let scroll_len: usize = tree.scroll_nodes().len();
+                    for s_idx in 0..scroll_len {
+                        let id: NodeId = tree.scroll_nodes()[s_idx];
                         if !tree.is_node_visible(id) {
                             continue;
                         }
-                        let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
-                        if !metrics.get_is_scroll_box() || metrics.get_is_virtual() {
+                        let Some((cur_x, next_y, consumed_y)) =
+                            tree.get_node(id).and_then(|node: &SceneNode| {
+                                let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
+                                if !metrics.get_is_scroll_box() || metrics.get_is_virtual() {
+                                    return None;
+                                }
+                                let (ny, cy, _): (f32, f32, f32) = consume_scroll_axis(
+                                    metrics.get_cur_y(),
+                                    metrics.get_max_y(),
+                                    rem_dy,
+                                );
+                                if cy.abs() > SCROLL_DELTA_EPS {
+                                    Some((
+                                        node.get_layout_box().get_scroll_offset().get_x(),
+                                        ny,
+                                        cy,
+                                    ))
+                                } else {
+                                    None
+                                }
+                            })
+                        else {
                             continue;
-                        }
-                        let (next_y, consumed_y, _): (f32, f32, f32) =
-                            consume_scroll_axis(metrics.get_cur_y(), metrics.get_max_y(), rem_dy);
-                        if consumed_y.abs() > SCROLL_DELTA_EPS {
-                            let cur_x: f32 = node.get_layout_box().get_scroll_offset().get_x();
-                            tree.set_scroll_offset(id, Point::new(cur_x, next_y));
-                            return ScrollDispatchOutcome::new(true, Some(id));
-                        }
+                        };
+                        let _: f32 = consumed_y;
+                        tree.set_scroll_offset(id, Point::new(cur_x, next_y));
+                        return ScrollDispatchOutcome::new(true, Some(id));
                     }
                     ScrollDispatchOutcome::new(false, None)
                 },
@@ -8443,7 +8591,10 @@ impl App {
         };
         self.invoke_reused_callbacks();
         if outcome.get_moved() && self.get_active_pointers().is_empty() {
-            let allow_hover_sync: bool = self.get_last_pointer_device() == PointerDevice::Mouse
+            let viewport_size: Size = self.get_window_state().logical_size();
+            let allow_hover_sync: bool = self.get_pointer_inside_window()
+                && Self::point_in_viewport(pointer_pos, viewport_size)
+                && self.get_last_pointer_device() == PointerDevice::Mouse
                 && (self.get_last_touch_event_ns() == 0
                     || self
                         .get_monotonic_clock_ns()
@@ -8636,6 +8787,51 @@ impl App {
             self.handle_text_input(pasted);
             return;
         }
+        if focused_is_input
+            && cmd_or_ctrl
+            && matches!(key.get_code(), KeyCode::Character('z' | 'Z' | 'y' | 'Y'))
+        {
+            let is_redo: bool = matches!(key.get_code(), KeyCode::Character('y' | 'Y'))
+                || key.get_modifiers().get_shift();
+            let (changed, hist_cbs): (bool, Vec<(UiEventHandler, UiEvent)>) = scene.with_write(
+                |tree: &mut SceneTree| {
+                    tree.set_caret_visible(true);
+                    let Some(focused_id) = tree.get_focus().focused_node() else {
+                        return (false, Vec::new());
+                    };
+                    let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
+                    let mut did_change: bool = false;
+                    if let Some(node) = tree.get_node_mut(focused_id)
+                        && let NodeKind::Input(state) = node.get_mut_kind()
+                    {
+                        did_change = if is_redo { state.redo() } else { state.undo() };
+                        if did_change {
+                            let updated: String = state.get_value().clone();
+                            if let Some(handler) = node
+                                .get_handlers()
+                                .handler_for(&UiEventKind::Change(String::new()))
+                            {
+                                out.push((
+                                    handler,
+                                    UiEvent::new(focused_id, UiEventKind::Change(updated)),
+                                ));
+                            }
+                        }
+                    }
+                    if did_change {
+                        let mask: u16 = DIRTY_LAYOUT | DIRTY_PAINT;
+                        tree.mark_dirty(focused_id, mask | DIRTY_TEXT);
+                    }
+                    (did_change, out)
+                },
+                (false, Vec::new()),
+            );
+            if changed {
+                self.sync_ime_focus();
+                Self::invoke_callbacks(hist_cbs);
+            }
+            return;
+        }
         if !focused_is_input
             && cmd_or_ctrl
             && matches!(key.get_code(), KeyCode::Character('a' | 'A'))
@@ -8742,7 +8938,7 @@ impl App {
                 let shift_mod: bool = mods.get_shift();
                 let meta_mod: bool = mods.get_meta();
                 if let Some(node) = tree.get_node_mut(focused_id) {
-                    if let Some(span_height) = node
+                    let has_key_handler: bool = if let Some(span_height) = node
                         .get_handlers()
                         .handler_for(&UiEventKind::KeyDown(key.get_code(), mods))
                     {
@@ -8750,13 +8946,18 @@ impl App {
                             span_height,
                             UiEvent::new(focused_id, UiEventKind::KeyDown(key.get_code(), mods)),
                         ));
-                    }
+                        true
+                    } else {
+                        false
+                    };
                     let is_input: bool = matches!(node.get_kind(), NodeKind::Input(_));
                     if let NodeKind::Input(state) = node.get_mut_kind() {
                         match key.get_code() {
                             KeyCode::Backspace => {
                                 let before: String = state.get_value().clone();
-                                if word_mod {
+                                if meta_mod {
+                                    state.backspace_to_line_start();
+                                } else if word_mod {
                                     state.backspace_word();
                                 } else {
                                     state.backspace();
@@ -8778,7 +8979,9 @@ impl App {
                             }
                             KeyCode::Delete => {
                                 let before: String = state.get_value().clone();
-                                if word_mod {
+                                if meta_mod {
+                                    state.delete_to_line_end();
+                                } else if word_mod {
                                     state.delete_word_forward();
                                 } else {
                                     state.delete_forward();
@@ -8807,11 +9010,19 @@ impl App {
                                 dirty_input_caret = true;
                             }
                             KeyCode::ArrowUp => {
-                                state.move_up(shift_mod);
+                                if meta_mod {
+                                    state.move_home(true, shift_mod);
+                                } else {
+                                    state.move_up(shift_mod);
+                                }
                                 dirty_input_caret = true;
                             }
                             KeyCode::ArrowDown => {
-                                state.move_down(shift_mod);
+                                if meta_mod {
+                                    state.move_end(true, shift_mod);
+                                } else {
+                                    state.move_down(shift_mod);
+                                }
                                 dirty_input_caret = true;
                             }
                             KeyCode::Home => {
@@ -8824,17 +9035,22 @@ impl App {
                             }
                             KeyCode::Enter => {
                                 if state.get_multiline() {
-                                    state.insert_str("\n");
-                                    let updated: String = state.get_value().clone();
-                                    dirty_input_layout = true;
-                                    if let Some(height_val_secondary) = node
-                                        .get_handlers()
-                                        .handler_for(&UiEventKind::Change(String::new()))
-                                    {
-                                        out.push((
-                                            height_val_secondary,
-                                            UiEvent::new(focused_id, UiEventKind::Change(updated)),
-                                        ));
+                                    if !has_key_handler {
+                                        state.insert_str("\n");
+                                        let updated: String = state.get_value().clone();
+                                        dirty_input_layout = true;
+                                        if let Some(height_val_secondary) = node
+                                            .get_handlers()
+                                            .handler_for(&UiEventKind::Change(String::new()))
+                                        {
+                                            out.push((
+                                                height_val_secondary,
+                                                UiEvent::new(
+                                                    focused_id,
+                                                    UiEventKind::Change(updated),
+                                                ),
+                                            ));
+                                        }
                                     }
                                 } else {
                                     blur_single_line = true;
@@ -8875,6 +9091,38 @@ impl App {
         Self::invoke_callbacks(callbacks);
     }
 
+    /// Updates active IME pre-edit (composition) text on the focused `NodeKind::Input`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    /// - `String` - Current pre-edit UTF-8 composition string (`""` clears pre-edit).
+    fn handle_ime_preedit(&mut self, preedit: String) {
+        self.set_caret_blink_secs(0.0);
+        let scene: SceneHandle = self.get_scene().clone();
+        let _: () = scene.with_write(
+            |tree: &mut SceneTree| {
+                tree.set_caret_visible(true);
+                let Some(focused_id) = tree.get_focus().focused_node() else {
+                    return;
+                };
+                let mut changed: bool = false;
+                if let Some(node) = tree.get_node_mut(focused_id)
+                    && let NodeKind::Input(state) = node.get_mut_kind()
+                    && *state.get_preedit() != preedit
+                {
+                    let _: &mut InputNodeState = state.set_preedit(preedit);
+                    changed = true;
+                }
+                if changed {
+                    let mask: u16 = DIRTY_LAYOUT | DIRTY_PAINT;
+                    tree.mark_dirty(focused_id, mask | DIRTY_TEXT);
+                }
+            },
+            (),
+        );
+    }
+
     /// Commits text into the focused `NodeKind::Input` and fires `UiEventKind::Change`.
     ///
     /// # Arguments
@@ -8898,17 +9146,37 @@ impl App {
                 if let Some(node) = tree.get_node_mut(focused_id)
                     && let NodeKind::Input(state) = node.get_mut_kind()
                 {
-                    state.insert_str(&text);
-                    let updated: String = state.get_value().clone();
-                    changed = true;
-                    if let Some(height_val) = node
-                        .get_handlers()
-                        .handler_for(&UiEventKind::Change(String::new()))
-                    {
-                        out.push((
-                            height_val,
-                            UiEvent::new(focused_id, UiEventKind::Change(updated)),
-                        ));
+                    let allow_newline: bool = state.get_multiline();
+                    let normalized: String = text.replace("\r\n", "\n").replace('\r', "\n");
+                    let mut sanitized: String = String::with_capacity(normalized.len());
+                    for ch in normalized.chars() {
+                        if ('\u{F700}'..='\u{F8FF}').contains(&ch) {
+                            continue;
+                        }
+                        if ch == '\n' {
+                            if allow_newline {
+                                sanitized.push('\n');
+                            } else {
+                                sanitized.push(' ');
+                            }
+                        } else if !ch.is_control() {
+                            sanitized.push(ch);
+                        }
+                    }
+                    let _: &mut InputNodeState = state.set_preedit(String::new());
+                    if !sanitized.is_empty() {
+                        state.insert_str(&sanitized);
+                        let updated: String = state.get_value().clone();
+                        changed = true;
+                        if let Some(height_val) = node
+                            .get_handlers()
+                            .handler_for(&UiEventKind::Change(String::new()))
+                        {
+                            out.push((
+                                height_val,
+                                UiEvent::new(focused_id, UiEventKind::Change(updated)),
+                            ));
+                        }
                     }
                 }
                 if changed {

@@ -735,14 +735,16 @@ fn fluid_origami_boat_watertight_geometry_and_per_pixel_depth_occlusion() {
 #[test]
 fn fluid_ocean_realism_and_coastal_horizon_parity_across_all_gpu_backends() {
     let glsl_shared: &str = include_str!("../../src/platform/backend/const.rs");
-    let web_shader: &str = include_str!("../../src/platform/web/const.rs");
-    let linux_shader: &str = include_str!("../../src/platform/linux/const.rs");
-    let android_shader: &str = include_str!("../../src/platform/android/const.rs");
+    let android_const: &str = include_str!("../../src/platform/android/const.rs");
     let windows_shader: &str = include_str!("../../src/platform/windows/const.rs");
+    let metal_fn: &str = include_str!("../../src/render/gpu/fn.rs");
+    let web_fn: &str = include_str!("../../src/platform/web/fn.rs");
+    let linux_fn: &str = include_str!("../../src/platform/linux/fn.rs");
+    let windows_fn: &str = include_str!("../../src/platform/windows/fn.rs");
     for &(name, alias_src) in [
-        ("webgl2", web_shader),
-        ("linux_gles3", linux_shader),
-        ("android_gles3", android_shader),
+        ("webgl2", web_fn),
+        ("linux_gles3", linux_fn),
+        ("android_gles3", android_const),
     ]
     .iter()
     {
@@ -752,10 +754,6 @@ fn fluid_ocean_realism_and_coastal_horizon_parity_across_all_gpu_backends() {
             "{name} must bind canonical GLSL ES 3.00 ocean and boat shaders"
         );
     }
-    let metal_fn: &str = include_str!("../../src/render/gpu/fn.rs");
-    let web_fn: &str = include_str!("../../src/platform/web/fn.rs");
-    let linux_fn: &str = include_str!("../../src/platform/linux/fn.rs");
-    let windows_fn: &str = include_str!("../../src/platform/windows/fn.rs");
     let required_ocean_tokens: [&str; 18] = [
         "euv_coastal_island_h",
         "euv_ocean_swell_h",
@@ -804,11 +802,11 @@ fn fluid_ocean_realism_and_coastal_horizon_parity_across_all_gpu_backends() {
     assert!(web_fn.contains("DEPTH_TEST"));
     assert!(linux_fn.contains("GL_DEPTH_TEST"));
     assert!(windows_fn.contains("depth_on_state"));
-    let (sun_far_h, sun_near_h): (f32, f32) = eval_coastal_island_profile(-0.18);
+    let (sun_far_h, sun_near_h): (f32, f32) = eval_coastal_island_profile_filtered(-0.18, 0.0);
     assert!(sun_far_h < 0.025 && sun_near_h < 0.012);
-    let (_, left_headland): (f32, f32) = eval_coastal_island_profile(-0.48);
-    let (_, right_headland): (f32, f32) = eval_coastal_island_profile(0.24);
-    let (_, lighthouse_bluff): (f32, f32) = eval_coastal_island_profile(0.165);
+    let (_, left_headland): (f32, f32) = eval_coastal_island_profile_filtered(-0.48, 0.0);
+    let (_, right_headland): (f32, f32) = eval_coastal_island_profile_filtered(0.24, 0.0);
+    let (_, lighthouse_bluff): (f32, f32) = eval_coastal_island_profile_filtered(0.165, 0.0);
     assert!(left_headland > 0.020);
     assert!(right_headland > 0.025);
     assert!(lighthouse_bluff > 0.020);
@@ -864,7 +862,6 @@ fn fluid_snapshot_interpolation_smoothly_blends_continuous_bubbles_and_guards_re
 
 #[test]
 fn fluid_water_eliminates_flashing_white_lines_and_enables_fast_gpu_and_wake_caching() {
-    let glsl_shared: &str = include_str!("../../src/platform/backend/const.rs");
     let windows_shader: &str = include_str!("../../src/platform/windows/const.rs");
     let metal_ocean_idx: usize = MSL_GPU_SCENE_SHADER
         .find("euv_scene_ocean_frag")
@@ -873,10 +870,7 @@ fn fluid_water_eliminates_flashing_white_lines_and_enables_fast_gpu_and_wake_cac
         .find("euv_scene_boat_vert")
         .expect("metal boat vertex shader must exist");
     let metal_ocean_body: &str = &MSL_GPU_SCENE_SHADER[metal_ocean_idx..metal_ocean_end];
-    let glsl_ocean_end: usize = glsl_shared
-        .find("GLSL_ES3_SCENE_BOAT_VERT")
-        .expect("glsl boat shader marker must exist");
-    let glsl_ocean_body: &str = &glsl_shared[..glsl_ocean_end];
+    let glsl_ocean_body: &str = GLSL_ES3_SCENE_OCEAN_FRAG;
     let hlsl_ocean_idx: usize = windows_shader
         .find("float4 OceanPS")
         .expect("hlsl ocean pixel shader must exist");
@@ -975,4 +969,84 @@ fn fluid_water_eliminates_flashing_white_lines_and_enables_fast_gpu_and_wake_cac
         max_row_jump < 18.0,
         "ocean scanlines must stay smooth with zero horizontal discontinuity jumps, got {max_row_jump:.2}"
     );
+}
+
+#[test]
+fn fluid_water3d_distant_horizon_and_tilted_waterline_eliminate_jaggies_and_seam_cliffs() {
+    let mut sim: LiquidFluidSolver = LiquidFluidSolver::with_config(GyroLiquidConfig::default());
+    for _ in 0..20usize {
+        sim.step(1.0 / 60.0);
+    }
+    let mut snap_level: FluidSimSnapshot = FluidSimSnapshot::default();
+    sim.capture_snapshot_into(&mut snap_level);
+    let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
+    let w: u32 = 640;
+    let h: u32 = 360;
+    let mut level_fb: Vec<u8> = Vec::new();
+    let _: (u32, u32) = renderer.render_snapshot_into_vec(&snap_level, w, h, &mut level_fb);
+    let w_usize: usize = w as usize;
+    let h_usize: usize = h as usize;
+    let luma_at = move |buf: &[u8], px: usize, py: usize| -> f32 {
+        let off: usize = (py * w_usize + px) * 4;
+        f32::from(buf[off]) * 0.2126
+            + f32::from(buf[off + 1]) * 0.7152
+            + f32::from(buf[off + 2]) * 0.0722
+    };
+    let hor_y: usize = ((h as f32) * 0.545).round() as usize;
+    let mut max_seam_jump: f32 = 0.0;
+    for px in 8..(w_usize - 8) {
+        let above: f32 = luma_at(&level_fb, px, hor_y.saturating_sub(1));
+        let on_line: f32 = luma_at(&level_fb, px, hor_y);
+        let below: f32 = luma_at(&level_fb, px, (hor_y + 1).min(h_usize - 1));
+        max_seam_jump = max_seam_jump
+            .max((above - on_line).abs())
+            .max((on_line - below).abs());
+    }
+    assert!(
+        max_seam_jump < 20.0,
+        "level horizon seam must dissolve smoothly without hard island/waterline cliff, got max_seam_jump={max_seam_jump:.2}"
+    );
+    let mut snap_tilted: FluidSimSnapshot = snap_level.clone();
+    snap_tilted.set_gravity_x(1.37).set_gravity_y(9.71);
+    let mut tilted_renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
+    let mut tilted_fb: Vec<u8> = Vec::new();
+    let _: (u32, u32) =
+        tilted_renderer.render_snapshot_into_vec(&snap_tilted, w, h, &mut tilted_fb);
+    let aspect: f32 = (w as f32) / (h as f32);
+    let roll_tan: f32 = snap_tilted
+        .get_gravity_x()
+        .atan2(snap_tilted.get_gravity_y())
+        .tan();
+    let mut stair_spikes: usize = 0;
+    let mut first_spike: (usize, usize, f32, f32, f32) = (0, 0, 0.0, 0.0, 0.0);
+    for px in 4..(w_usize - 4) {
+        let u: f32 = ((px as f32) + 0.5) / (w as f32);
+        let dx: f32 = (u - 0.5) * 2.0 * aspect;
+        let v_hor: f32 = 0.545 - 0.5 * dx * roll_tan;
+        let cy: usize =
+            ((v_hor * (h as f32)).round() as isize).clamp(3, (h_usize - 4) as isize) as usize;
+        for py in cy.saturating_sub(2)..=(cy + 2).min(h_usize - 3) {
+            let d_mid: f32 = (luma_at(&tilted_fb, px, py) - luma_at(&tilted_fb, px, py + 1)).abs();
+            if d_mid > 14.0 {
+                let d_up: f32 =
+                    (luma_at(&tilted_fb, px, py - 1) - luma_at(&tilted_fb, px, py)).abs();
+                let d_dn: f32 =
+                    (luma_at(&tilted_fb, px, py + 1) - luma_at(&tilted_fb, px, py + 2)).abs();
+                if d_up < d_mid * 0.20 && d_dn < d_mid * 0.20 {
+                    if stair_spikes == 0 {
+                        first_spike = (px, py, d_mid, d_up, d_dn);
+                    }
+                    stair_spikes += 1;
+                    break;
+                }
+            }
+        }
+    }
+    assert!(
+        stair_spikes <= 4,
+        "tilted 8-deg horizon must have <= 4 stair-step aliasing spikes, got {stair_spikes} (first={first_spike:?})"
+    );
+    assert!(MSL_GPU_SCENE_SHADER.contains("waterline_aa"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("ocean_dither"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("far_edge_aa"));
 }

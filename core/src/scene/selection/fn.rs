@@ -227,10 +227,9 @@ pub(crate) fn compute_text_selection_rects(
             }
             if ov_end == line_end {
                 let line_right: f32 = origin_x + line_w;
-                x1 = x1.max(line_right);
-                if is_single_line && is_left_aligned {
-                    x1 = x1.max(rect.right());
-                }
+                x1 = x1.max(line_right).min(rect.right());
+            } else {
+                x1 = x1.min(rect.right());
             }
             let width: f32 = (x1 - x0).max(2.0);
             out.push(Rect::new(x0, line_y0, width, rect_h));

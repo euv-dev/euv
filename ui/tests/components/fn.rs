@@ -9511,3 +9511,810 @@ fn app_shell_route_switch_reveals_hidden_chrome_with_managed_outlet_and_desktop(
     assert_eq!(td_dr, Display::Flex);
     assert_eq!(tp_dr, PointerEvents::Auto);
 }
+
+#[test]
+fn setting_row_with_switch_and_segmented_never_collapses_copy_column_or_inflates_height() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let dark_sig: Signal<bool> = Signal::new(false);
+    let check_sig: Signal<bool> = Signal::new(true);
+    let seg_sig: Signal<usize> = Signal::new(0);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1280, 820).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
+    let mut sw_row_id: NodeId = NodeId::default();
+    let mut cb_row_id: NodeId = NodeId::default();
+    let mut seg_row_id: NodeId = NodeId::default();
+    let _: NodeId = app.mount(|| {
+        let dark_sw: NodeId = view! {
+            EuvSwitch {
+                checked: dark_sig
+                label: String::new()
+                tokens: tokens
+            }
+        };
+        sw_row_id = EuvSettingRow::new("Dark Mode".to_string(), dark_sw, tokens)
+            .description("Synchronized live across all retained pages and overlays")
+            .mount();
+        let cb: NodeId = view! {
+            EuvCheckbox {
+                checked: check_sig
+                label: String::new()
+                tokens: tokens
+            }
+        };
+        cb_row_id = EuvSettingRow::new("Auto Save".to_string(), cb, tokens)
+            .description("Persist changes immediately to local preferences")
+            .mount();
+        let seg: NodeId = view! {
+            EuvSegmented {
+                options: vec![
+                    "inherit".to_string(),
+                    "share".to_string(),
+                    "branch".to_string(),
+                ]
+                selected: seg_sig
+                tokens: tokens
+            }
+        };
+        seg_row_id = EuvSettingRow::new("Workspace Isolation".to_string(), seg, tokens)
+            .description("inherit shares working copy; share/branch isolate writes")
+            .divider(false)
+            .mount();
+        let modal_col: NodeId = EuvSection::new("Theme Mode & Motion".to_string(), tokens)
+            .subtitle("Synchronized live across all 34 light/dark theme pairs")
+            .child(sw_row_id)
+            .child(cb_row_id)
+            .child(seg_row_id)
+            .mount();
+        let wrap_style: Style = style! {
+            Width(Length::Px(614.0))
+            FlexDirection::Column
+            Padding(Edges::all(SPACE_MD))
+        };
+        view! {
+            column {
+                style: wrap_style
+                { modal_col }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let check_row = move |tree: &SceneTree, row_root: NodeId, expected_title: &str| {
+        let row_h: f32 = tree
+            .get_node(row_root)
+            .unwrap()
+            .get_layout_box()
+            .get_bounds()
+            .get_height();
+        assert!(
+            row_h > 24.0 && row_h < 140.0,
+            "EuvSettingRow '{expected_title}' height must stay compact, got {row_h}"
+        );
+        let mut stack: Vec<NodeId> = vec![row_root];
+        let mut found_title: bool = false;
+        while let Some(nid) = stack.pop() {
+            if let Some(node) = tree.get_node(nid) {
+                if let NodeKind::Text(t) = node.get_kind()
+                    && t == expected_title
+                {
+                    let b: Rect = node.get_layout_box().get_bounds();
+                    assert!(
+                        b.get_width() >= 120.0 && b.get_height() < 60.0,
+                        "EuvSettingRow title '{expected_title}' must not collapse: {b:?}"
+                    );
+                    found_title = true;
+                }
+                stack.extend(tree.children_iter(nid));
+            }
+        }
+        assert!(found_title, "missing title '{expected_title}'");
+    };
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            check_row(tree, sw_row_id, "Dark Mode");
+            check_row(tree, cb_row_id, "Auto Save");
+            check_row(tree, seg_row_id, "Workspace Isolation");
+        },
+        (),
+    );
+}
+
+#[test]
+fn chat_message_thread_and_composer_cover_interactive_actions_auto_height_status_and_keys() {
+    reset_reactive_runtime();
+    let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let tokens: ThemeTokens = theme_state.current_tokens();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1024, 900).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("chat headless app");
+    let user_text_sig: Signal<String> = Signal::new("Initial prompt".to_string());
+    let user_stream_sig: Signal<bool> = Signal::new(false);
+    let asst_text_sig: Signal<String> = Signal::new(
+        "Check [docs](https://example.com) and [1].\n\n```rust\nfn demo() -> u32 { 7 }\n```"
+            .to_string(),
+    );
+    let asst_stream_sig: Signal<bool> = Signal::new(false);
+    let cite_sig: Signal<Vec<CitationSource>> = Signal::new(vec![CitationSource::new(
+        1,
+        "Ref".to_string(),
+        "https://example.com/ref".to_string(),
+        "Reference snippet".to_string(),
+    )]);
+    let copied_log: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let copied_user: Rc<RefCell<Vec<String>>> = Rc::clone(&copied_log);
+    let copied_asst: Rc<RefCell<Vec<String>>> = Rc::clone(&copied_log);
+    let regen_log: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let regen_cb: Rc<RefCell<Vec<String>>> = Rc::clone(&regen_log);
+    let fb_log: Rc<RefCell<Vec<(String, ChatFeedbackKind)>>> = Rc::new(RefCell::new(Vec::new()));
+    let fb_cb: Rc<RefCell<Vec<(String, ChatFeedbackKind)>>> = Rc::clone(&fb_log);
+    let link_log: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let link_cb: Rc<RefCell<Vec<String>>> = Rc::clone(&link_log);
+    let cite_log: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(Vec::new()));
+    let cite_cb: Rc<RefCell<Vec<usize>>> = Rc::clone(&cite_log);
+    let attach_clicks: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let attach_cb: Rc<Cell<usize>> = Rc::clone(&attach_clicks);
+    let sent_log: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let sent_cb: Rc<RefCell<Vec<String>>> = Rc::clone(&sent_log);
+    let stop_clicks: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let stop_cb: Rc<Cell<usize>> = Rc::clone(&stop_clicks);
+    let thread_msgs: Signal<Vec<ChatMessageData>> = Signal::new(vec![
+        ChatMessageData::new(
+            "t1".to_string(),
+            ChatRole::User,
+            "User".to_string(),
+            "09:00".to_string(),
+            "Thread user prompt".to_string(),
+        ),
+        ChatMessageData::new(
+            "t2".to_string(),
+            ChatRole::Assistant,
+            "Assistant".to_string(),
+            "09:01".to_string(),
+            "Thread reply\n\n```rust\nlet v: u32 = 1;\n```".to_string(),
+        ),
+    ]);
+    let draft_sig: Signal<String> = Signal::new("Draft message".to_string());
+    let composer_stream_sig: Signal<bool> = Signal::new(false);
+    let status_sig: Signal<String> = Signal::new("Ready".to_string());
+    let model_sig: Signal<usize> = Signal::new(0);
+    let theme_mount: UiThemeState = theme_state.clone();
+    let root_id: NodeId = app.mount(move || {
+        provide_theme(theme_mount);
+        let user_msg: NodeId =
+            EuvChatMessage::new(ChatRole::User, user_text_sig, user_stream_sig, tokens)
+                .message_id("u1")
+                .timestamp("09:00")
+                .token_usage("120 tok")
+                .attachments(vec![ChatAttachment::new(
+                    "notes.txt".to_string(),
+                    "text/plain".to_string(),
+                    String::new(),
+                )])
+                .on_copy(move |raw: &str| {
+                    copied_user.borrow_mut().push(raw.to_string());
+                })
+                .mount();
+        let asst_msg: NodeId =
+            EuvChatMessage::new(ChatRole::Assistant, asst_text_sig, asst_stream_sig, tokens)
+                .message_id("a1")
+                .timestamp("09:01")
+                .token_usage("340 tok")
+                .code_blocks_collapsed_by_default(true)
+                .citations(cite_sig)
+                .tool_calls(vec![
+                    ChatToolCall::new(
+                        "tc1".to_string(),
+                        "search".to_string(),
+                        "2 hits".to_string(),
+                        ChatToolStatus::Succeeded,
+                    ),
+                    ChatToolCall::new(
+                        "tc2".to_string(),
+                        "lint".to_string(),
+                        String::new(),
+                        ChatToolStatus::Running,
+                    ),
+                ])
+                .attachments(vec![ChatAttachment::new(
+                    "report.md".to_string(),
+                    "text/markdown".to_string(),
+                    "4 KB".to_string(),
+                )])
+                .on_link_click(move |url: &str| {
+                    link_cb.borrow_mut().push(url.to_string());
+                })
+                .on_citation_click(move |idx: usize, _: Option<&CitationSource>| {
+                    cite_cb.borrow_mut().push(idx);
+                })
+                .on_copy(move |raw: &str| {
+                    copied_asst.borrow_mut().push(raw.to_string());
+                })
+                .on_regenerate(move |mid: &str| {
+                    regen_cb.borrow_mut().push(mid.to_string());
+                })
+                .on_feedback(move |mid: &str, kind: ChatFeedbackKind| {
+                    fb_cb.borrow_mut().push((mid.to_string(), kind));
+                })
+                .mount();
+        let auto_thread: NodeId = EuvChatThread::new(thread_msgs, tokens)
+            .auto_height(true)
+            .code_blocks_collapsed_by_default(true)
+            .mount();
+        let scroll_thread: NodeId = EuvChatThread::new(thread_msgs, tokens)
+            .auto_height(false)
+            .max_height(120.0)
+            .code_blocks_collapsed_by_default(false)
+            .mount();
+        let composer: NodeId = EuvChatComposer::new(draft_sig, composer_stream_sig, tokens)
+            .models(vec!["Alpha".to_string(), "Beta".to_string()])
+            .selected_model(model_sig)
+            .status_text(status_sig)
+            .attachments(vec![
+                ChatAttachment::new(
+                    "clip.png".to_string(),
+                    "image/png".to_string(),
+                    "8 KB".to_string(),
+                ),
+                ChatAttachment::new(
+                    "raw.bin".to_string(),
+                    "application/octet-stream".to_string(),
+                    String::new(),
+                ),
+            ])
+            .on_attach(move || {
+                attach_cb.set(attach_cb.get() + 1);
+            })
+            .on_send(move |txt: &str| {
+                sent_cb.borrow_mut().push(txt.to_string());
+            })
+            .on_stop(move || {
+                stop_cb.set(stop_cb.get() + 1);
+            })
+            .mount();
+        let col_st: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Column
+            Gap(SPACE_SM)
+        };
+        view! {
+            column {
+                style: col_st
+                { user_msg }
+                { asst_msg }
+                { auto_thread }
+                { scroll_thread }
+                { composer }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("chat frame 1");
+    let _: bool = user_text_sig.set("Updated prompt".to_string());
+    let _: bool = status_sig.set("2.4k tokens".to_string());
+    let _: FrameStats = app.step_frame().expect("chat frame 2");
+    let find_all_buttons = move |app_ref: &App, target_label: &str| -> Vec<NodeId> {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut stack: Vec<NodeId> = vec![root_id];
+                let mut found: Vec<NodeId> = Vec::new();
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid)
+                        && node.get_alive()
+                        && node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                            a.get_role() == A11yRole::Button && a.get_label() == target_label
+                        })
+                    {
+                        found.push(nid);
+                    }
+                    for kid in tree.children_vec(nid).into_iter().rev() {
+                        stack.push(kid);
+                    }
+                }
+                found
+            },
+            Vec::new(),
+        )
+    };
+    let top_children: Vec<NodeId> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| tree.children_vec(root_id), Vec::new());
+    for &msg_root in top_children.iter().take(2) {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                if let Some(h) = tree.get_node(msg_root).and_then(|n: &SceneNode| {
+                    n.get_handlers().handler_for(&UiEventKind::PointerEnter)
+                }) && let Ok(mut f) = h.try_borrow_mut()
+                {
+                    f(&UiEvent::new(msg_root, UiEventKind::PointerEnter));
+                }
+            },
+            (),
+        );
+    }
+    let _: FrameStats = app.step_frame().expect("chat hover enter");
+    for label in [
+        CHAT_BTN_COPY,
+        CHAT_BTN_REGENERATE,
+        CHAT_BTN_GOOD,
+        CHAT_BTN_BAD,
+        CHAT_BTN_ATTACH,
+        "Alpha",
+    ] {
+        for btn_id in find_all_buttons(&app, label).into_iter() {
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    if let Some(h) = tree.get_node(btn_id).and_then(|n: &SceneNode| {
+                        n.get_handlers()
+                            .handler_for(&UiEventKind::Click(Point::default()))
+                    }) && let Ok(mut f) = h.try_borrow_mut()
+                    {
+                        f(&UiEvent::new(btn_id, UiEventKind::Click(Point::default())));
+                    }
+                },
+                (),
+            );
+        }
+        let _: FrameStats = app.step_frame().expect("chat btn click");
+    }
+    assert!(!copied_log.borrow().is_empty());
+    assert_eq!(regen_log.borrow().as_slice(), &["a1".to_string()]);
+    assert_eq!(fb_log.borrow().len(), 2);
+    assert_eq!(attach_clicks.get(), 1);
+    assert_eq!(model_sig.get_untracked(), 1);
+    for &msg_root in top_children.iter().take(2) {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                if let Some(h) = tree.get_node(msg_root).and_then(|n: &SceneNode| {
+                    n.get_handlers().handler_for(&UiEventKind::PointerLeave)
+                }) && let Ok(mut f) = h.try_borrow_mut()
+                {
+                    f(&UiEvent::new(msg_root, UiEventKind::PointerLeave));
+                }
+            },
+            (),
+        );
+    }
+    let scroll_node_opt: Option<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut stack: Vec<NodeId> = vec![top_children[3]];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid)
+                    && matches!(node.get_kind(), NodeKind::ScrollView)
+                {
+                    return Some(nid);
+                }
+                for kid in tree.children_vec(nid).into_iter() {
+                    stack.push(kid);
+                }
+            }
+            None
+        },
+        None,
+    );
+    let scroll_nid: NodeId = scroll_node_opt.expect("scrollable chat thread");
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            if let Some(h) = tree.get_node(scroll_nid).and_then(|n: &SceneNode| {
+                n.get_handlers()
+                    .handler_for(&UiEventKind::Scroll(Point::default()))
+            }) && let Ok(mut f) = h.try_borrow_mut()
+            {
+                f(&UiEvent::new(
+                    scroll_nid,
+                    UiEventKind::Scroll(Point::new(0.0, -40.0)),
+                ));
+            }
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().expect("thread unpin");
+    for btn_id in find_all_buttons(&app, CHAT_BTN_JUMP_LATEST).into_iter() {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                if let Some(h) = tree.get_node(btn_id).and_then(|n: &SceneNode| {
+                    n.get_handlers()
+                        .handler_for(&UiEventKind::Click(Point::default()))
+                }) && let Ok(mut f) = h.try_borrow_mut()
+                {
+                    f(&UiEvent::new(btn_id, UiEventKind::Click(Point::default())));
+                }
+            },
+            (),
+        );
+    }
+    let input_nid: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                let mut stack: Vec<NodeId> = vec![root_id];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid)
+                        && matches!(node.get_kind(), NodeKind::Input(_))
+                    {
+                        return Some(nid);
+                    }
+                    for kid in tree.children_vec(nid).into_iter() {
+                        stack.push(kid);
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("composer input");
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            if let Some(h) = tree.get_node(input_nid).and_then(|n: &SceneNode| {
+                n.get_handlers()
+                    .handler_for(&UiEventKind::KeyDown(KeyCode::Enter, Modifiers::default()))
+            }) && let Ok(mut f) = h.try_borrow_mut()
+            {
+                f(&UiEvent::new(
+                    input_nid,
+                    UiEventKind::KeyDown(KeyCode::Enter, Modifiers::new(true, false, false, false)),
+                ));
+                f(&UiEvent::new(
+                    input_nid,
+                    UiEventKind::KeyDown(KeyCode::Enter, Modifiers::default()),
+                ));
+            }
+        },
+        (),
+    );
+    assert_eq!(sent_log.borrow().as_slice(), &["Draft message".to_string()]);
+    let _: bool = composer_stream_sig.set(true);
+    let _: FrameStats = app.step_frame().expect("composer streaming");
+    for btn_id in find_all_buttons(&app, CHAT_BTN_STOP).into_iter() {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                if let Some(h) = tree.get_node(btn_id).and_then(|n: &SceneNode| {
+                    n.get_handlers()
+                        .handler_for(&UiEventKind::Click(Point::default()))
+                }) && let Ok(mut f) = h.try_borrow_mut()
+                {
+                    f(&UiEvent::new(btn_id, UiEventKind::Click(Point::default())));
+                }
+            },
+            (),
+        );
+    }
+    assert_eq!(stop_clicks.get(), 1);
+    let _: bool = theme_state.get_mode().set_if_changed(ThemeMode::Dark);
+    let _: FrameStats = app.step_frame().expect("chat dark theme switch");
+}
+
+#[test]
+fn vscode_explorer_full_palette_manifest_git_status_and_row_interactions() {
+    let cleaned: String = strip_jsonc(
+        "{\n  // line comment\n  \"label\": \"a\\\"b // keep 中文\",\n  /* block comment */ \"arr\": [1, 2, ],\n  \"utf8\": \"你好\",\n}\n",
+    );
+    assert!(cleaned.contains("\"a\\\"b // keep 中文\""));
+    assert!(cleaned.contains("[1, 2 ]"));
+    assert_eq!(
+        parse_vscode_hex_color("#abc"),
+        Some(Color::rgb(0xAA, 0xBB, 0xCC))
+    );
+    assert_eq!(
+        parse_vscode_hex_color("#abcd"),
+        Some(Color::rgba(0xAA, 0xBB, 0xCC, 0xDD))
+    );
+    assert_eq!(
+        parse_vscode_hex_color("#112233"),
+        Some(Color::rgb(0x11, 0x22, 0x33))
+    );
+    assert_eq!(
+        parse_vscode_hex_color("#11223388"),
+        Some(Color::rgba(0x11, 0x22, 0x33, 0x88))
+    );
+    assert_eq!(parse_vscode_hex_color("#12"), None);
+    assert_eq!(parse_vscode_hex_color("#zzzzzz"), None);
+    let norm: PathBuf = normalize_rel_path(Path::new("/a/b/c"), "./../icons\\file_rust.svg");
+    assert_eq!(norm, PathBuf::from("/a/b/icons/file_rust.svg"));
+    let porcelain: &str = concat!(
+        "?? untracked/u.rs\n",
+        "!! ignored/i.log\n",
+        "UU conflict/c.rs\n",
+        "M  staged/s.rs\n",
+        " M work/w.rs\n",
+        "A  added/a.rs\n",
+        "D  deleted/d.rs\n",
+        "R  old.rs -> renamed/r.rs\n",
+        "C  src.rs -> copied/cp.rs\n",
+        " M \"quoted/my file.rs\"\n",
+    );
+    let git_map: BTreeMap<String, VscodeGitStatus> = parse_vscode_git_porcelain(porcelain);
+    assert_eq!(
+        git_map.get("untracked/u.rs"),
+        Some(&VscodeGitStatus::Untracked)
+    );
+    assert_eq!(
+        git_map.get("ignored/i.log"),
+        Some(&VscodeGitStatus::Ignored)
+    );
+    assert_eq!(
+        git_map.get("conflict/c.rs"),
+        Some(&VscodeGitStatus::Conflicting)
+    );
+    assert_eq!(
+        git_map.get("staged/s.rs"),
+        Some(&VscodeGitStatus::StagedModified)
+    );
+    assert_eq!(git_map.get("work/w.rs"), Some(&VscodeGitStatus::Modified));
+    assert_eq!(git_map.get("added/a.rs"), Some(&VscodeGitStatus::Added));
+    assert_eq!(git_map.get("deleted/d.rs"), Some(&VscodeGitStatus::Deleted));
+    assert_eq!(git_map.get("renamed/r.rs"), Some(&VscodeGitStatus::Renamed));
+    assert_eq!(
+        git_map.get("quoted/my file.rs"),
+        Some(&VscodeGitStatus::Modified)
+    );
+    let full_theme_json: &str = r##"{
+        "colors": {
+            "sideBar.background": "#181a1f",
+            "sideBarSectionHeader.background": "#1e2228",
+            "sideBar.foreground": "#d0d7de",
+            "sideBarSectionHeader.foreground": "#e6edf3",
+            "icon.foreground": "#8b949e",
+            "list.hoverBackground": "#21262d88",
+            "list.activeSelectionBackground": "#264f78",
+            "list.activeSelectionForeground": "#ffffff",
+            "list.inactiveSelectionBackground": "#30363d",
+            "tree.indentGuidesStroke": "#30363d",
+            "gitDecoration.addedResourceForeground": "#3fb950",
+            "gitDecoration.untrackedResourceForeground": "#56d364",
+            "gitDecoration.modifiedResourceForeground": "#d29922",
+            "gitDecoration.stageModifiedResourceForeground": "#e3b341",
+            "gitDecoration.deletedResourceForeground": "#f85149",
+            "gitDecoration.renamedResourceForeground": "#58a6ff",
+            "gitDecoration.conflictingResourceForeground": "#bc8cff",
+            "gitDecoration.ignoredResourceForeground": "#6e7681"
+        }
+    }"##;
+    let _bad_pal: VscodeExplorerPalette =
+        VscodeExplorerPalette::from_vscode_theme_json("not json", ThemeMode::Light);
+    let _no_col_pal: VscodeExplorerPalette =
+        VscodeExplorerPalette::from_vscode_theme_json("{}", ThemeMode::Dark);
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        let pal: VscodeExplorerPalette =
+            VscodeExplorerPalette::from_vscode_theme_json(full_theme_json, mode)
+                .with_surface_bg(Color::rgb(24, 26, 31), mode);
+        for st in [
+            VscodeGitStatus::Clean,
+            VscodeGitStatus::Ignored,
+            VscodeGitStatus::Untracked,
+            VscodeGitStatus::Added,
+            VscodeGitStatus::Modified,
+            VscodeGitStatus::StagedModified,
+            VscodeGitStatus::Renamed,
+            VscodeGitStatus::Deleted,
+            VscodeGitStatus::Conflicting,
+        ] {
+            let _: Color = pal.color_for_git_status(st);
+        }
+    }
+    let tmp_dir: PathBuf = PathBuf::from(var("TMPDIR").unwrap_or("/tmp".to_string()))
+        .join("euv_vscode_explorer_cov_test");
+    let icons_dir: PathBuf = tmp_dir.join("icons");
+    let ext_dir: PathBuf = tmp_dir.join("ext_pkg");
+    let _: Result<(), _> = fs::create_dir_all(&icons_dir);
+    let _: Result<(), _> = fs::create_dir_all(&ext_dir);
+    let svg_path: PathBuf = icons_dir.join("sample.svg");
+    let _: Result<(), _> = write(
+        &svg_path,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\"><rect width=\"16\" height=\"16\" fill=\"#4f46e5\"/></svg>",
+    );
+    let _: Result<(), _> = write(
+        ext_dir.join("package.json"),
+        r#"{"contributes":{"languages":[{"id":"customlang","extensions":[".cust"],"filenames":["Custfile"]}]}}"#,
+    );
+    let manifest_json: &str = r#"{
+        "iconDefinitions": {
+            "_file": { "iconPath": "./icons/sample.svg" },
+            "_folder": { "iconPath": "./icons/sample.svg" },
+            "_folder_open": { "iconPath": "./icons/sample.svg" },
+            "_root": { "iconPath": "./icons/sample.svg" },
+            "_root_open": { "iconPath": "./icons/sample.svg" },
+            "_dts": { "iconPath": "./icons/sample.svg" },
+            "_cust": { "iconPath": "./icons/sample.svg" }
+        },
+        "file": "_file",
+        "folder": "_folder",
+        "folderExpanded": "_folder_open",
+        "rootFolder": "_root",
+        "rootFolderExpanded": "_root_open",
+        "folderNames": { "src": "_folder" },
+        "folderNamesExpanded": { "src": "_folder_open" },
+        "fileNames": { "Cargo.toml": "_file" },
+        "fileExtensions": { "d.ts": "_dts" },
+        "languageIds": { "customlang": "_cust" },
+        "light": {
+            "file": "_file",
+            "folder": "_folder",
+            "folderExpanded": "_folder_open",
+            "rootFolder": "_root",
+            "rootFolderExpanded": "_root_open",
+            "folderNames": { "src": "_folder" },
+            "folderNamesExpanded": { "src": "_folder_open" },
+            "fileNames": { "Cargo.toml": "_file" },
+            "fileExtensions": { "d.ts": "_dts" },
+            "languageIds": { "customlang": "_cust" }
+        }
+    }"#;
+    let mut custom_theme: VscodeIconTheme =
+        VscodeIconTheme::from_manifest_json("custom", &tmp_dir, manifest_json);
+    custom_theme.load_language_contributions_from_dir(&tmp_dir);
+    custom_theme.ingest_package_languages_json("invalid");
+    assert!(
+        custom_theme
+            .resolve_folder_icon_path("root", false, true, ThemeMode::Light)
+            .is_some()
+    );
+    assert!(
+        custom_theme
+            .resolve_folder_icon_path("root", true, true, ThemeMode::Dark)
+            .is_some()
+    );
+    assert!(
+        custom_theme
+            .resolve_folder_icon_path("src", false, false, ThemeMode::Light)
+            .is_some()
+    );
+    assert!(
+        custom_theme
+            .resolve_folder_icon_path("src", true, false, ThemeMode::Dark)
+            .is_some()
+    );
+    assert!(
+        custom_theme
+            .resolve_file_icon_path("types.d.ts", ThemeMode::Light)
+            .is_some()
+    );
+    assert!(
+        custom_theme
+            .resolve_file_icon_path("demo.cust", ThemeMode::Dark)
+            .is_some()
+    );
+    assert!(
+        custom_theme
+            .resolve_file_icon_path("Custfile", ThemeMode::Light)
+            .is_some()
+    );
+    assert!(
+        custom_theme
+            .resolve_file_icon_path("unknown.zzz", ThemeMode::Dark)
+            .is_some()
+    );
+    assert!(rasterize_vscode_svg_icon(&svg_path, 16, false).is_some());
+    assert!(rasterize_vscode_svg_icon(&svg_path, 16, true).is_some());
+    assert!(rasterize_vscode_svg_icon(&tmp_dir.join("missing.svg"), 16, false).is_none());
+    let mut dl: DisplayList = DisplayList::default();
+    let guide_gray: Color = Color::rgb(128, 128, 128);
+    draw_vscode_indent_guides(3, Rect::new(0.0, 0.0, 200.0, 22.0), &mut dl, guide_gray);
+    draw_vscode_fallback_icon(
+        true,
+        false,
+        Rect::new(0.0, 0.0, 16.0, 16.0),
+        &mut dl,
+        guide_gray,
+    );
+    draw_vscode_fallback_icon(
+        true,
+        true,
+        Rect::new(0.0, 0.0, 16.0, 16.0),
+        &mut dl,
+        guide_gray,
+    );
+    draw_vscode_fallback_icon(
+        false,
+        false,
+        Rect::new(0.0, 0.0, 16.0, 16.0),
+        &mut dl,
+        guide_gray,
+    );
+    assert!(!dl.is_empty());
+    let empty_theme: VscodeIconTheme = VscodeIconTheme::with_builtin_languages("empty");
+    reset_reactive_runtime();
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(320, 400).clone());
+    let mut app: App = App::headless(cfg).expect("vscode fallback app");
+    let pal: VscodeExplorerPalette = VscodeExplorerPalette::eva_defaults(ThemeMode::Dark);
+    let clicked: Rc<RefCell<Vec<(String, bool)>>> = Rc::new(RefCell::new(Vec::new()));
+    let clicked_cb: Rc<RefCell<Vec<(String, bool)>>> = Rc::clone(&clicked);
+    let root_id: NodeId = app.mount(move || {
+        let rows: Vec<EuvVscodeExplorerRow> = vec![
+            EuvVscodeExplorerRow::new(
+                "src".to_string(),
+                "src".to_string(),
+                String::new(),
+                0,
+                true,
+                true,
+                VscodeGitStatus::Modified,
+            ),
+            EuvVscodeExplorerRow::new(
+                "src/lib.rs".to_string(),
+                "lib.rs".to_string(),
+                "M".to_string(),
+                1,
+                false,
+                false,
+                VscodeGitStatus::Modified,
+            ),
+            EuvVscodeExplorerRow::new(
+                "docs".to_string(),
+                "docs".to_string(),
+                String::new(),
+                0,
+                true,
+                false,
+                VscodeGitStatus::Untracked,
+            ),
+            EuvVscodeExplorerRow::new(
+                "bad.rs".to_string(),
+                "bad.rs".to_string(),
+                "!".to_string(),
+                2,
+                false,
+                false,
+                VscodeGitStatus::Conflicting,
+            ),
+        ];
+        let mounted: Vec<NodeId> = mount_vscode_explorer_rows(
+            &rows,
+            Some("src/lib.rs"),
+            ThemeMode::Dark,
+            pal,
+            &empty_theme,
+            move |p: &str, is_d: bool| {
+                clicked_cb.borrow_mut().push((p.to_string(), is_d));
+            },
+        );
+        let col_st: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexDirection::Column
+        };
+        let host: NodeId = view! {
+            column {
+                style: col_st
+            }
+        };
+        current_context().append_many(host, mounted.as_slice());
+        host
+    });
+    let _: FrameStats = app.step_frame().expect("fallback explorer frame");
+    let kids: Vec<NodeId> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| tree.children_vec(root_id), Vec::new());
+    for &row_id in kids.iter() {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                if let Some(h) = tree.get_node(row_id).and_then(|n: &SceneNode| {
+                    n.get_handlers().handler_for(&UiEventKind::PointerEnter)
+                }) && let Ok(mut f) = h.try_borrow_mut()
+                {
+                    f(&UiEvent::new(row_id, UiEventKind::PointerEnter));
+                }
+                if let Some(h) = tree.get_node(row_id).and_then(|n: &SceneNode| {
+                    n.get_handlers().handler_for(&UiEventKind::PointerLeave)
+                }) && let Ok(mut f) = h.try_borrow_mut()
+                {
+                    f(&UiEvent::new(row_id, UiEventKind::PointerLeave));
+                }
+                if let Some(h) = tree.get_node(row_id).and_then(|n: &SceneNode| {
+                    n.get_handlers()
+                        .handler_for(&UiEventKind::Click(Point::default()))
+                }) && let Ok(mut f) = h.try_borrow_mut()
+                {
+                    f(&UiEvent::new(row_id, UiEventKind::Click(Point::default())));
+                }
+            },
+            (),
+        );
+    }
+    let _: FrameStats = app.step_frame().expect("fallback explorer clicks");
+    assert_eq!(clicked.borrow().len(), 4);
+    let _: Result<(), _> = fs::remove_dir_all(&tmp_dir);
+}

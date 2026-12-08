@@ -2354,3 +2354,504 @@ fn flex_grow_align_self_stretch_centers_nested_row_and_syncs_window_events() {
         "zh-CN"
     );
 }
+
+#[test]
+fn indefinite_column_flex_grow_child_preserves_intrinsic_height_serial_and_parallel() {
+    let build_scene: fn() -> (SceneTree, NodeId, NodeId) = || -> (SceneTree, NodeId, NodeId) {
+        let mut tree: SceneTree = SceneTree::default();
+        let root: NodeId = tree.get_root();
+        let scroll: NodeId = tree.create_scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Px(800.0))
+                .height(Length::Px(400.0))
+                .overflow(Overflow::Scroll),
+        );
+        let wrapper_col: NodeId =
+            tree.create_view(Style::default().column().width(Length::Percent(100.0)));
+        let grow_col: NodeId = tree.create_view(
+            Style::default()
+                .column()
+                .flex_grow(1.0)
+                .flex_shrink(1.0)
+                .width(Length::Percent(100.0)),
+        );
+        let tall_content: NodeId = tree.create_view(
+            Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Px(1200.0)),
+        );
+        tree.append_child(grow_col, tall_content);
+        tree.append_child(wrapper_col, grow_col);
+        tree.append_child(scroll, wrapper_col);
+        tree.append_child(root, scroll);
+        (tree, scroll, grow_col)
+    };
+    let viewport: Size = Size::new(800.0, 400.0);
+    let (mut serial_tree, serial_scroll, serial_grow): (SceneTree, NodeId, NodeId) = build_scene();
+    let mut serial_engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = serial_engine.compute_serial(&mut serial_tree, viewport);
+    let serial_grow_h: f32 = serial_tree
+        .get_node(serial_grow)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_height();
+    let serial_scroll_content_h: f32 = serial_tree
+        .get_node(serial_scroll)
+        .unwrap()
+        .get_layout_box()
+        .get_content_size()
+        .get_height();
+    assert!(
+        (serial_grow_h - 1200.0).abs() <= 0.5,
+        "serial grow child collapsed: height={serial_grow_h}"
+    );
+    assert!(
+        (serial_scroll_content_h - 1200.0).abs() <= 0.5,
+        "serial scroll content collapsed: height={serial_scroll_content_h}"
+    );
+    let (mut parallel_tree, parallel_scroll, parallel_grow): (SceneTree, NodeId, NodeId) =
+        build_scene();
+    let mut parallel_engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = parallel_engine.compute_parallel(&mut parallel_tree, viewport);
+    let parallel_grow_h: f32 = parallel_tree
+        .get_node(parallel_grow)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_height();
+    let parallel_scroll_content_h: f32 = parallel_tree
+        .get_node(parallel_scroll)
+        .unwrap()
+        .get_layout_box()
+        .get_content_size()
+        .get_height();
+    assert!(
+        (parallel_grow_h - 1200.0).abs() <= 0.5,
+        "parallel grow child collapsed: height={parallel_grow_h}"
+    );
+    assert!(
+        (parallel_scroll_content_h - 1200.0).abs() <= 0.5,
+        "parallel scroll content collapsed: height={parallel_scroll_content_h}"
+    );
+}
+
+#[test]
+fn dirty_leaf_in_large_fixed_row_list_relayouts_in_o_dirty_nodes() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let mut root_style: Style = Style::default().column();
+    let _: &mut LayoutStyle = root_style
+        .get_mut_layout()
+        .set_width(Length::Px(1280.0))
+        .set_row_gap(4.0);
+    tree.set_style(root, root_style);
+    let mut row_style: Style = Style::default().row();
+    let _: &mut LayoutStyle = row_style
+        .get_mut_layout()
+        .set_width(Length::Percent(100.0))
+        .set_height(Length::Px(24.0));
+    let mut text_style: Style = Style::default();
+    let _: &mut TextStyle = text_style.get_mut_text().set_font_size(12.0);
+    let mut target_label: NodeId = NodeId::default();
+    let mut target_row: NodeId = NodeId::default();
+    for idx in 0..2_000usize {
+        let row: NodeId = tree.create_view(row_style);
+        tree.append_child(root, row);
+        let label: NodeId = tree.create_text(format!("Row {idx}"), text_style);
+        tree.append_child(row, label);
+        if idx == 1_000 {
+            target_row = row;
+            target_label = label;
+        }
+    }
+    let viewport: Size = Size::new(1280.0, 800.0);
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = engine.compute(&mut tree, viewport);
+    let row_before: Rect = tree
+        .get_node(target_row)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    let _: bool = tree.mutate_style(target_label, |style: &mut Style| {
+        let _: &mut LayoutStyle = style.get_mut_layout().set_width(Length::Px(220.0));
+    });
+    let stats: LayoutStats = engine.compute(&mut tree, viewport);
+    let label_after: Rect = tree
+        .get_node(target_label)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    let row_after: Rect = tree
+        .get_node(target_row)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    assert!((label_after.get_width() - 220.0).abs() <= 0.01);
+    assert_eq!(row_before, row_after);
+    assert!(
+        stats.get_nodes_computed() <= 4,
+        "expected O(dirty) boundary relayout computing <= 4 nodes, got {}",
+        stats.get_nodes_computed()
+    );
+    assert_eq!(
+        engine.split_cache_stats().final_hits(),
+        0,
+        "boundary fast path must not probe 499 clean sibling rows"
+    );
+    assert!(
+        stats.get_subtrees_skipped() >= 499,
+        "expected >= 499 clean sibling rows skipped in O(1), got {}",
+        stats.get_subtrees_skipped()
+    );
+}
+
+#[test]
+fn spatial_hit_test_1000_scroll_rows_visits_logarithmic_nodes_even_after_paint_mutation() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let scroll: NodeId = tree.create_scroll_view(
+        Style::default()
+            .column()
+            .width(Length::Px(800.0))
+            .height(Length::Px(600.0))
+            .overflow(Overflow::Scroll),
+    );
+    tree.append_child(root, scroll);
+    let row_style: Style = Style::default()
+        .row()
+        .width(Length::Percent(100.0))
+        .height(Length::Px(28.0));
+    let mut rows: Vec<NodeId> = Vec::with_capacity(1_000);
+    let mut labels: Vec<NodeId> = Vec::with_capacity(1_000);
+    for idx in 0..1_000usize {
+        let row: NodeId = tree.create_view(row_style);
+        let label: NodeId =
+            tree.create_text(format!("Row #{idx}"), Style::default().font_size(12.0));
+        tree.append_child(row, label);
+        tree.append_child(scroll, row);
+        rows.push(row);
+        labels.push(label);
+    }
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = engine.compute(&mut tree, Size::new(800.0, 600.0));
+    let _: bool = tree.mutate_style(rows[0], |style: &mut Style| {
+        let _: &mut PaintStyle = style
+            .get_mut_paint()
+            .set_background(Some(Color::rgb(40, 50, 70)));
+    });
+    let pt_top: Point = Point::new(16.0, 14.0);
+    let (hit_top, visited_top): (Option<NodeId>, usize) =
+        engine.hit_test_with_visited(&tree, pt_top);
+    assert_eq!(hit_top, Some(labels[0]));
+    assert_eq!(hit_test(&tree, pt_top), Some(labels[0]));
+    assert!(
+        visited_top <= 16,
+        "expected O(log N) hit-test visits after paint mutation, got {visited_top}"
+    );
+    tree.set_scroll_offset(scroll, Point::new(0.0, 28.0 * 500.0));
+    let pt_mid: Point = Point::new(16.0, 14.0);
+    let (hit_mid, visited_mid): (Option<NodeId>, usize) =
+        engine.hit_test_with_visited(&tree, pt_mid);
+    assert_eq!(hit_mid, Some(labels[500]));
+    assert_eq!(hit_test(&tree, pt_mid), Some(labels[500]));
+    assert!(
+        visited_mid <= 16,
+        "expected O(log N) scrolled hit-test visits, got {visited_mid}"
+    );
+}
+
+#[test]
+fn parallel_layout_solver_wide_grid_reverse_wrap_stretch_and_overflow_paths() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let col: NodeId = tree.create_view(Style::default().column().width(Length::Px(640.0)).gap(4.0));
+    let wide_grid: NodeId =
+        tree.create_view(Style::default().grid(3).width(Length::Px(480.0)).gap(6.0));
+    for idx in 0..36usize {
+        let cell: NodeId = tree.create_view(
+            Style::default()
+                .width(if idx % 3 == 0 {
+                    Length::Px(100.0)
+                } else {
+                    Length::Auto
+                })
+                .height(Length::Px(if idx % 2 == 0 { 24.0 } else { 44.0 })),
+        );
+        tree.append_child(wide_grid, cell);
+    }
+    let small_grid: NodeId =
+        tree.create_view(Style::default().grid(2).width(Length::Px(320.0)).gap(4.0));
+    for idx in 0..4usize {
+        let cell: NodeId = tree.create_view(
+            Style::default()
+                .width(if idx == 0 {
+                    Length::Px(90.0)
+                } else {
+                    Length::Auto
+                })
+                .height(Length::Px(if idx % 2 == 0 { 20.0 } else { 42.0 })),
+        );
+        tree.append_child(small_grid, cell);
+    }
+    let wide_stretch_col: NodeId = tree.create_view(
+        Style::default()
+            .column()
+            .width(Length::Px(180.0))
+            .align(AlignItems::Stretch)
+            .gap(2.0),
+    );
+    for idx in 0..36usize {
+        let child: NodeId = tree.create_view(
+            Style::default()
+                .width(if idx == 0 {
+                    Length::Px(260.0)
+                } else {
+                    Length::Auto
+                })
+                .height(Length::Px(16.0))
+                .margin(Edges::all(2.0)),
+        );
+        tree.append_child(wide_stretch_col, child);
+    }
+    let wide_rev_wrap: NodeId = tree.create_view(
+        Style::default()
+            .direction(FlexDirection::RowReverse)
+            .wrap(FlexWrap::Wrap)
+            .align(AlignItems::Stretch)
+            .width(Length::Px(300.0))
+            .gap(4.0),
+    );
+    for idx in 0..36usize {
+        let mut item_style: Style = Style::default()
+            .width(Length::Px(64.0))
+            .height(Length::Px(if idx % 3 == 0 { 30.0 } else { 18.0 }))
+            .flex_grow(if idx % 4 == 0 { 1.0 } else { 0.0 })
+            .flex_shrink(1.0)
+            .min_width(Length::Px(32.0))
+            .max_width(Length::Px(140.0));
+        if idx % 5 == 0 {
+            let _: &mut LayoutStyle = item_style.get_mut_layout().set_flex_basis(Length::Px(50.0));
+        }
+        let item: NodeId = tree.create_view(item_style);
+        tree.append_child(wide_rev_wrap, item);
+    }
+    let abs_child: NodeId = tree.create_view(
+        Style::default()
+            .position(Position::Absolute)
+            .inset(Some(4.0), None, None, Some(6.0))
+            .width(Length::Px(24.0))
+            .height(Length::Px(14.0)),
+    );
+    let fixed_child: NodeId = tree.create_view(
+        Style::default()
+            .position(Position::Fixed)
+            .inset(Some(8.0), None, None, Some(8.0))
+            .width(Length::Px(24.0))
+            .height(Length::Px(14.0)),
+    );
+    let hidden_child: NodeId = tree.create_view(Style::default().display(Display::None));
+    tree.append_child(wide_rev_wrap, abs_child);
+    tree.append_child(wide_rev_wrap, fixed_child);
+    tree.append_child(wide_rev_wrap, hidden_child);
+    let small_rev: NodeId = tree.create_view(
+        Style::default()
+            .direction(FlexDirection::ColumnReverse)
+            .width(Length::Px(200.0))
+            .gap(2.0),
+    );
+    for idx in 0..4usize {
+        let txt: NodeId = tree.create_text(format!("Rev {idx}"), Style::default().font_size(12.0));
+        tree.append_child(small_rev, txt);
+    }
+    tree.append_child(col, wide_grid);
+    tree.append_child(col, small_grid);
+    tree.append_child(col, wide_stretch_col);
+    tree.append_child(col, wide_rev_wrap);
+    tree.append_child(col, small_rev);
+    let mut extra_wide_last: NodeId = NodeId::default();
+    for g_idx in 0..34usize {
+        let group: NodeId =
+            tree.create_view(Style::default().column().width(Length::Px(200.0)).display(
+                if g_idx == 33 {
+                    Display::None
+                } else {
+                    Display::Flex
+                },
+            ));
+        for _ in 0..34usize {
+            let row: NodeId = tree.create_view(
+                Style::default()
+                    .width(Length::Px(180.0))
+                    .height(Length::Px(10.0)),
+            );
+            tree.append_child(group, row);
+        }
+        tree.append_child(col, group);
+        extra_wide_last = group;
+    }
+    tree.append_child(root, col);
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let stats1: LayoutStats = engine.compute(&mut tree, Size::new(640.0, 900.0));
+    assert!(stats1.get_nodes_computed() > 100);
+    let _: bool = tree.mutate_style(small_rev, |style: &mut Style| {
+        let _: &mut LayoutStyle = style.get_mut_layout().set_row_gap(6.0);
+    });
+    let stats2: LayoutStats = engine.compute(&mut tree, Size::new(640.0, 900.0));
+    assert!(stats2.get_nodes_computed() > 0);
+    let _: NodeId = extra_wide_last;
+    let solver_a: ParallelLayoutSolver = ParallelLayoutSolver::default();
+    let solver_b: ParallelLayoutSolver = solver_a.clone();
+    assert_eq!(solver_b.last_stats(), solver_a.last_stats());
+    let mut wrap_soa: SceneLayoutSoa = SceneLayoutSoa::default();
+    wrap_soa.sync_from_tree(&tree);
+    let mut wrap_arena: ParallelOutputArena = ParallelOutputArena::default();
+    wrap_arena.prepare_from_soa(&wrap_soa);
+    wrap_arena.pass_epoch = u32::MAX;
+    wrap_arena.prepare_from_soa(&wrap_soa);
+    assert_eq!(wrap_arena.pass_epoch, 1);
+}
+
+#[test]
+fn scene_tree_spatial_index_recycling_halos_dirty_queue_overflow_and_transforms() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let row_wrap: NodeId = tree.create_view(
+        Style::default()
+            .row()
+            .width(Length::Px(1600.0))
+            .height(Length::Px(60.0)),
+    );
+    let mut row_items: Vec<NodeId> = Vec::new();
+    for idx in 0..36usize {
+        let mut st: Style = Style::default()
+            .width(Length::Px(40.0))
+            .height(Length::Px(32.0));
+        if idx == 1 {
+            st = st.display(Display::None);
+        } else if idx == 2 {
+            let _: &mut PaintStyle = st.get_mut_paint().set_shadow(Some(Shadow::new(
+                2.0,
+                3.0,
+                8.0,
+                1.0,
+                Color::rgba(0, 0, 0, 80),
+            )));
+        } else if idx == 3 {
+            let _: &mut PaintStyle = st
+                .get_mut_paint()
+                .set_focus_ring(Some(Border::new(2.0, Color::rgb(60, 140, 255))));
+        }
+        let item: NodeId = tree.create_view(st);
+        tree.append_child(row_wrap, item);
+        row_items.push(item);
+    }
+    let disqualified_col: NodeId =
+        tree.create_view(Style::default().column().width(Length::Px(200.0)));
+    for idx in 0..36usize {
+        let item: NodeId = tree.create_view(
+            Style::default()
+                .width(Length::Px(120.0))
+                .height(Length::Px(12.0))
+                .position(if idx == 5 {
+                    Position::Fixed
+                } else {
+                    Position::Relative
+                }),
+        );
+        tree.append_child(disqualified_col, item);
+    }
+    let z_col: NodeId = tree.create_view(Style::default().column().width(Length::Px(200.0)));
+    for idx in 0..36usize {
+        let item: NodeId = tree.create_view(
+            Style::default()
+                .width(Length::Px(120.0))
+                .height(Length::Px(12.0))
+                .z_index(if idx == 4 { 2 } else { 0 }),
+        );
+        tree.append_child(z_col, item);
+    }
+    let non_mono_col: NodeId = tree.create_view(Style::default().column().width(Length::Px(200.0)));
+    for idx in 0..36usize {
+        let item: NodeId = tree.create_view(
+            Style::default()
+                .width(Length::Px(120.0))
+                .height(Length::Px(12.0))
+                .margin(Edges::new(
+                    if idx == 10 { -40.0 } else { 0.0 },
+                    0.0,
+                    0.0,
+                    if idx == 10 { -40.0 } else { 0.0 },
+                )),
+        );
+        tree.append_child(non_mono_col, item);
+    }
+    tree.append_child(root, row_wrap);
+    tree.append_child(root, disqualified_col);
+    tree.append_child(root, z_col);
+    tree.append_child(root, non_mono_col);
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = engine.compute(&mut tree, Size::new(1024.0, 768.0));
+    assert!(tree.spatial_child_index(row_wrap).is_some());
+    let x_vis: Option<&[NodeId]> =
+        tree.spatial_visible_children(row_wrap, Rect::new(40.0, 0.0, 120.0, 60.0));
+    assert!(x_vis.is_some());
+    assert!(tree.spatial_child_index(disqualified_col).is_none());
+    assert!(tree.spatial_child_index(z_col).is_none());
+    assert!(tree.spatial_child_index(non_mono_col).is_none());
+    tree.translate_subtree_bounds(row_items[0], 4.0, 2.0);
+    tree.store_subtree_bounds(
+        row_items[0].as_usize() + 8,
+        0,
+        Rect::new(0.0, 0.0, 10.0, 10.0),
+    );
+    let mut scaled_style: Style = *tree.get_node(row_wrap).unwrap().style_ref();
+    let _: &mut PaintStyle = scaled_style
+        .get_mut_paint()
+        .set_transform(Transform2D::new(0.0, 0.0, 1.5, 1.5, 0.0));
+    tree.set_style(row_wrap, scaled_style);
+    tree.set_style(row_wrap, scaled_style);
+    tree.set_style(NodeId::new(999_999, 1), scaled_style);
+    let _: LayoutStats = engine.compute(&mut tree, Size::new(1024.0, 768.0));
+    assert!(
+        tree.spatial_visible_children(row_wrap, Rect::new(0.0, 0.0, 200.0, 60.0))
+            .is_none()
+    );
+    let dead_item: NodeId = row_items[35];
+    let _: DisposedSubtreePayload = tree.dispose_subtree_collect(dead_item);
+    let recycled: NodeId = tree.create_view(Style::default().width(Length::Px(20.0)));
+    assert_eq!(recycled.get_index(), dead_item.get_index());
+    tree.append_child(row_wrap, recycled);
+    let _: LayoutStats = engine.compute(&mut tree, Size::new(1024.0, 768.0));
+    let mut overflow_nodes: Vec<NodeId> = Vec::with_capacity(DIRTY_LAYOUT_QUEUE_MAX + 8);
+    for _ in 0..(DIRTY_LAYOUT_QUEUE_MAX + 8) {
+        let node: NodeId = tree.create_view(Style::default().width(Length::Px(10.0)));
+        tree.append_child(root, node);
+        overflow_nodes.push(node);
+    }
+    let _: LayoutStats = engine.compute(&mut tree, Size::new(1024.0, 768.0));
+    for &nid in overflow_nodes.iter() {
+        tree.mark_dirty(nid, DIRTY_LAYOUT);
+    }
+    assert!(tree.get_dirty_layout_overflow());
+    tree.clear_dirty_layout_queue();
+    assert!(!tree.get_dirty_layout_overflow());
+    let inp: NodeId = tree.create_input(InputNodeState::text("hello"), Style::default());
+    tree.append_child(root, inp);
+    let _: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(Some(inp));
+    if let Some(node) = tree.get_node_mut(inp)
+        && let NodeKind::Input(state) = node.get_mut_kind()
+    {
+        let _: &mut InputNodeState = state.set_preedit("comp".to_string());
+    }
+    let _: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(None);
+    let cleared_preedit: String = tree
+        .get_node(inp)
+        .and_then(|n: &SceneNode| match n.get_kind() {
+            NodeKind::Input(st) => Some(st.get_preedit().clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    assert!(cleared_preedit.is_empty());
+}

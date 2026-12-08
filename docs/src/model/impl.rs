@@ -20,6 +20,11 @@ impl DocSite {
         {
             self.set_logo(logo.trim().to_string());
         }
+        if let Some(site_url) = config_spec.get_site().try_get_url().as_deref()
+            && !site_url.trim().is_empty()
+        {
+            self.set_url(site_url.trim().to_string());
+        }
         if let Some(link) = config_spec.get_site().try_get_footer_link().as_deref()
             && !link.trim().is_empty()
         {

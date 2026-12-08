@@ -35,10 +35,10 @@ pub struct PackedGlyphAtlas {
     /// Texture height in pixels.
     #[get(type(copy))]
     pub(crate) height: u32,
-    /// Packed RGBA8 pixel data (white RGB with glyph alpha coverage).
-    pub(crate) pixels: Vec<u8>,
-    /// Atlas UV rectangles `(x, y, w, h)` per cached `GlyphKey`.
-    pub(crate) regions: HashMap<GlyphKey, (u32, u32, u32, u32)>,
+    /// Shared packed RGBA8 pixel data (white RGB with glyph alpha coverage).
+    pub(crate) pixels: Arc<Vec<u8>>,
+    /// Shared atlas UV rectangles `(x, y, w, h)` per cached `GlyphKey`.
+    pub(crate) regions: Arc<HashMap<GlyphKey, (u32, u32, u32, u32)>>,
     /// Revision number matching the source `GlyphAtlas`.
     #[get(type(copy))]
     pub(crate) revision: u64,

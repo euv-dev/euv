@@ -455,3 +455,108 @@ fn parallel_ab_suite_verifies_real_gpu_parity_and_json() {
     assert!(json.contains(PARALLEL_AB3_NAME));
     assert!(json.contains(PARALLEL_AB6_NAME));
 }
+
+#[test]
+fn hotspot_stress_suite_covers_all_five_subsystems_and_visual_quality() {
+    let layout_entry: HotspotStressEntry = hotspot_layout_dirty_subtree_10k(2);
+    let deep_flex_entry: HotspotStressEntry = hotspot_layout_deep_flex_tree(2);
+    let soa_entry: HotspotStressEntry = hotspot_layout_parallel_soa_10k(2);
+    let text_entry: HotspotStressEntry = hotspot_layout_text_measure_cache(2);
+    let hit_entry: HotspotStressEntry = hotspot_scene_hittest_10k_scroll_top(2);
+    let ptr_entry: HotspotStressEntry = hotspot_scene_pointer_move_5k(2);
+    let scroll_entry: HotspotStressEntry = hotspot_scene_scroll_dispatch_10k(2);
+    let dirty_entry: HotspotStressEntry = hotspot_scene_dirty_propagation_10k(2);
+    let dl_entry: HotspotStressEntry = hotspot_render_display_list_10k_scroll(2);
+    let sw_entry: HotspotStressEntry = hotspot_render_software_1080p_multi_rect(2);
+    let hw_entry: HotspotStressEntry = hotspot_render_hardware_5k_cull_text(2);
+    let glyph_entry: HotspotStressEntry = hotspot_render_glyph_atlas_shaping_500(2);
+    let fanout_entry: HotspotStressEntry = hotspot_reactive_fanout_1000(4);
+    let diamond_entry: HotspotStressEntry = hotspot_reactive_deep_diamond_32(4);
+    let (visual_entry, quality): (HotspotStressEntry, VisualQualityMetrics) =
+        hotspot_visual_hidpi_quality(2);
+    let backend_entry: HotspotStressEntry = hotspot_visual_backend_dispatch_overhead(2);
+    let (water_entry, water_metrics): (HotspotStressEntry, Water3dHorizonMetrics) =
+        hotspot_visual_water3d_horizon(2);
+    assert!(quality.get_sharpness_1x() > 10.0);
+    assert!(quality.get_sharpness_2x() > 10.0);
+    assert!(quality.get_aa_edge_smoothness() >= 0.0);
+    assert!(quality.get_ssim() >= 0.99);
+    assert!(quality.get_psnr_db() >= 40.0);
+    assert!(quality.get_framebuffer_bytes_2x() > 0);
+    assert!(water_metrics.get_level_seam_max_jump() >= 0.0);
+    assert!(water_metrics.get_level_seam_mean_jump() >= 0.0);
+    assert!(water_metrics.get_tilted_jaggedness() >= 0.0);
+    assert!(water_metrics.get_far_water_temporal_flicker() >= 0.0);
+    assert!(water_metrics.get_far_water_max_flicker() >= 0.0);
+    assert!(water_metrics.get_near_water_sharpness() > 5.0);
+    assert!(water_metrics.get_gpu_pass_prep_us() > 0.0);
+    assert!(water_metrics.get_gpu_boat_verts() > 0);
+    assert!(water_entry.get_detail().contains("tilt_jagg="));
+    assert!(diamond_entry.get_detail().contains("sink_runs=4/4"));
+    assert_eq!(soa_entry.get_iterations(), 2);
+    assert_eq!(ptr_entry.get_iterations(), 2);
+    assert_eq!(scroll_entry.get_iterations(), 2);
+    let report: HotspotStressReport = HotspotStressReport::new(
+        allocation_tracking_active(),
+        vec![
+            layout_entry,
+            deep_flex_entry,
+            soa_entry,
+            text_entry,
+            hit_entry,
+            ptr_entry,
+            scroll_entry,
+            dirty_entry,
+            dl_entry,
+            sw_entry,
+            hw_entry,
+            glyph_entry,
+            fanout_entry,
+            diamond_entry,
+            visual_entry,
+            backend_entry,
+            water_entry,
+        ],
+    );
+    assert!(!report.is_empty());
+    assert_eq!(report.len(), 17);
+    assert_eq!(
+        report.get_allocation_tracking(),
+        allocation_tracking_active()
+    );
+    for entry in report.get_entries().iter() {
+        assert!(!entry.get_name().is_empty());
+        assert!(!entry.get_subsystem().is_empty());
+        assert!(entry.get_iterations() > 0);
+        assert!(entry.get_p50_us() >= 0.0);
+        assert!(entry.get_p95_us() >= 0.0);
+        assert!(entry.get_p99_us() >= 0.0);
+        assert!(entry.get_max_us() >= 0.0);
+        assert!(entry.get_mean_us() >= 0.0);
+        assert!(entry.get_effective_fps() >= 0.0);
+        assert!(entry.get_allocs_per_op() >= 0.0);
+        assert!(entry.get_bytes_per_op() >= 0.0);
+        let _: u64 = entry.get_peak_live_bytes();
+    }
+    let text_out: String = format_hotspot_stress_report(&report);
+    let json_out: String = hotspot_stress_to_json(&report);
+    assert!(text_out.contains(HOTSPOT_LAYOUT_DIRTY_10K));
+    assert!(text_out.contains(HOTSPOT_LAYOUT_PARALLEL_SOA_10K));
+    assert!(text_out.contains(HOTSPOT_SCENE_POINTER_ROUTE_5K));
+    assert!(text_out.contains(HOTSPOT_SCENE_SCROLL_DISPATCH_10K));
+    assert!(json_out.contains(HOTSPOT_VISUAL_HIDPI_QUALITY));
+    assert!(json_out.contains(HOTSPOT_VISUAL_WATER3D_HORIZON));
+    let empty_filtered: HotspotStressReport =
+        run_filtered_hotspot_stress_suite(Some("no_matching_hotspot_scenario"));
+    assert!(empty_filtered.is_empty());
+    assert_eq!(empty_filtered.len(), 0);
+    let empty_text: String = format_hotspot_stress_report(&empty_filtered);
+    assert!(!empty_text.is_empty());
+    let single_filtered: HotspotStressReport =
+        run_filtered_hotspot_stress_suite(Some(HOTSPOT_REACTIVE_DIAMOND_32));
+    assert_eq!(single_filtered.len(), 1);
+    let all_none: HotspotStressReport = run_filtered_hotspot_stress_suite(None);
+    assert_eq!(all_none.len(), 17);
+    let all_empty_str: HotspotStressReport = run_filtered_hotspot_stress_suite(Some(""));
+    assert_eq!(all_empty_str.len(), 17);
+}

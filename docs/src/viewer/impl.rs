@@ -578,6 +578,49 @@ impl DocsViewerState {
         }
     }
 
+    /// Returns localized `(all_label, clear_label, expand_all_label, collapse_all_label)` control labels for the full-directory page.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `[&'static str; 4]` - Localized directory toolbar control labels.
+    #[must_use]
+    pub fn directory_action_labels(&self) -> [&'static str; 4] {
+        let lang_lower: String = self.get_site().resolved_lang().to_ascii_lowercase();
+        if lang_lower.starts_with(DOCS_LANG_PREFIX_ZH) {
+            [
+                DOCS_DIR_ALL_ZH,
+                DOCS_DIR_CLEAR_ZH,
+                DOCS_DIR_EXPAND_ALL_ZH,
+                DOCS_DIR_COLLAPSE_ALL_ZH,
+            ]
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_JA) {
+            [
+                DOCS_DIR_ALL_JA,
+                DOCS_DIR_CLEAR_JA,
+                DOCS_DIR_EXPAND_ALL_JA,
+                DOCS_DIR_COLLAPSE_ALL_JA,
+            ]
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_KO) {
+            [
+                DOCS_DIR_ALL_KO,
+                DOCS_DIR_CLEAR_KO,
+                DOCS_DIR_EXPAND_ALL_KO,
+                DOCS_DIR_COLLAPSE_ALL_KO,
+            ]
+        } else {
+            [
+                DOCS_DIR_ALL_EN,
+                DOCS_DIR_CLEAR_EN,
+                DOCS_DIR_EXPAND_ALL_EN,
+                DOCS_DIR_COLLAPSE_ALL_EN,
+            ]
+        }
+    }
+
     /// Returns whether the left sidebar must be hidden on `route` (the landing home page and the full directory page).
     ///
     /// # Arguments

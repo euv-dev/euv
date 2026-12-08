@@ -346,6 +346,43 @@ fn find_scroll_anchor_node(
     let dirty_layout_base: u16 = DIRTY_LAYOUT | DIRTY_CHILDREN;
     let dirty_layout_mask: u16 = dirty_layout_base | DIRTY_SUBTREE_LAYOUT;
     let mut fallback_anchor: Option<NodeId> = None;
+    let visible_rect: Rect = Rect::new(
+        container_node.layout_box_ref().get_bounds().get_x(),
+        view_top,
+        container_node
+            .layout_box_ref()
+            .get_bounds()
+            .get_width()
+            .max(1.0),
+        (view_bottom - view_top).max(1.0),
+    );
+    if let Some(visible_children) = tree.spatial_visible_children(container_id, visible_rect) {
+        for &child_id in visible_children.iter() {
+            let Some(child_node) = tree.get_node(child_id) else {
+                continue;
+            };
+            let child_layout: &LayoutStyle = child_node.layout_ref();
+            if child_layout.get_display() == Display::None
+                || child_layout.get_position() != Position::Relative
+            {
+                continue;
+            }
+            let bounds: Rect = child_node.layout_box_ref().get_bounds();
+            if bounds.get_height() <= 0.0 || bounds.bottom() <= view_top + SCROLL_ANCHOR_DELTA_EPS {
+                continue;
+            }
+            if bounds.get_y() >= view_bottom {
+                break;
+            }
+            if (child_node.get_dirty().get_bits() & dirty_layout_mask) == 0 {
+                return Some(child_id);
+            }
+            if fallback_anchor.is_none() && bounds.get_y() >= view_top - SCROLL_ANCHOR_DELTA_EPS {
+                fallback_anchor = Some(child_id);
+            }
+        }
+        return fallback_anchor;
+    }
     for child_id in tree.children_iter(container_id) {
         let Some(child_node) = tree.get_node(child_id) else {
             continue;

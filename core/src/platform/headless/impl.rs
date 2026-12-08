@@ -134,91 +134,37 @@ impl WindowController for HeadlessPlatform {
     ///
     /// - `Result<(), PlatformError>` - Success or `WindowNotFound`.
     fn apply_command(&mut self, command: WindowCommand) -> Result<(), PlatformError> {
+        let id: WindowId = match &command {
+            WindowCommand::SetTitle(id, _)
+            | WindowCommand::SetSize(id, _, _)
+            | WindowCommand::SetPosition(id, _, _)
+            | WindowCommand::SetResizable(id, _)
+            | WindowCommand::SetDecorations(id, _)
+            | WindowCommand::SetAlwaysOnTop(id, _)
+            | WindowCommand::SetFullscreen(id, _)
+            | WindowCommand::SetVisible(id, _)
+            | WindowCommand::SetCursor(id, _)
+            | WindowCommand::SetIme(id, _, _)
+            | WindowCommand::SetStatusBarStyle(id, _)
+            | WindowCommand::RequestRedraw(id)
+            | WindowCommand::SetRenderMode(id, _)
+            | WindowCommand::Close(id) => *id,
+        };
         match command {
-            WindowCommand::SetTitle(id, title) => {
-                let record: &mut HeadlessWindowRecord = self
-                    .get_mut_windows()
-                    .get_mut(&id)
-                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                record.get_mut_config().set_title(title);
+            WindowCommand::Close(_) => {
+                if self.get_mut_windows().remove(&id).is_none() {
+                    return Err(PlatformError::WindowNotFound(id.get_value()));
+                }
                 Ok(())
             }
-            WindowCommand::SetSize(id, width, height) => {
-                let scale: f32 = {
-                    let record: &mut HeadlessWindowRecord = self
-                        .get_mut_windows()
-                        .get_mut(&id)
-                        .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                    let source_val: f32 = record.get_state().get_scale_factor();
-                    record.get_mut_config().set_width(width.max(1));
-                    record.get_mut_config().set_height(height.max(1));
-                    record
-                        .get_mut_state()
-                        .set_logical_width(width.max(1) as f32);
-                    record
-                        .get_mut_state()
-                        .set_logical_height(height.max(1) as f32);
-                    record
-                        .get_mut_state()
-                        .set_physical_width(((width.max(1) as f32) * source_val).round() as u32);
-                    record
-                        .get_mut_state()
-                        .set_physical_height(((height.max(1) as f32) * source_val).round() as u32);
-                    source_val
-                };
-                self.push_event(WindowEvent::Resized(id, width.max(1), height.max(1), scale));
+            WindowCommand::RequestRedraw(_) => {
+                if !self.get_windows().contains_key(&id) {
+                    return Err(PlatformError::WindowNotFound(id.get_value()));
+                }
+                self.push_event(WindowEvent::RedrawRequested(id));
                 Ok(())
             }
-            WindowCommand::SetPosition(id, pos_x, pos_y) => {
-                let record: &mut HeadlessWindowRecord = self
-                    .get_mut_windows()
-                    .get_mut(&id)
-                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                record.get_mut_config().set_position(Some((pos_x, pos_y)));
-                Ok(())
-            }
-            WindowCommand::SetResizable(id, resizable) => {
-                let record: &mut HeadlessWindowRecord = self
-                    .get_mut_windows()
-                    .get_mut(&id)
-                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                record.get_mut_config().set_resizable(resizable);
-                Ok(())
-            }
-            WindowCommand::SetDecorations(id, decorations) => {
-                let record: &mut HeadlessWindowRecord = self
-                    .get_mut_windows()
-                    .get_mut(&id)
-                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                record.get_mut_config().set_decorations(decorations);
-                Ok(())
-            }
-            WindowCommand::SetAlwaysOnTop(id, on_top) => {
-                let record: &mut HeadlessWindowRecord = self
-                    .get_mut_windows()
-                    .get_mut(&id)
-                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                record.get_mut_config().set_always_on_top(on_top);
-                Ok(())
-            }
-            WindowCommand::SetFullscreen(id, mode) => {
-                let record: &mut HeadlessWindowRecord = self
-                    .get_mut_windows()
-                    .get_mut(&id)
-                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                record.get_mut_config().set_fullscreen(mode);
-                record.get_mut_state().set_fullscreen(mode);
-                Ok(())
-            }
-            WindowCommand::SetVisible(id, visible) => {
-                let record: &mut HeadlessWindowRecord = self
-                    .get_mut_windows()
-                    .get_mut(&id)
-                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                record.get_mut_config().set_visible(visible);
-                Ok(())
-            }
-            WindowCommand::SetCursor(id, cursor) => {
+            WindowCommand::SetCursor(_, cursor) => {
                 let record: &mut HeadlessWindowRecord = self
                     .get_mut_windows()
                     .get_mut(&id)
@@ -226,7 +172,7 @@ impl WindowController for HeadlessPlatform {
                 record.set_cursor(cursor);
                 Ok(())
             }
-            WindowCommand::SetIme(id, enabled, rect) => {
+            WindowCommand::SetIme(_, enabled, rect) => {
                 let record: &mut HeadlessWindowRecord = self
                     .get_mut_windows()
                     .get_mut(&id)
@@ -235,7 +181,7 @@ impl WindowController for HeadlessPlatform {
                 record.set_ime_rect(rect);
                 Ok(())
             }
-            WindowCommand::SetStatusBarStyle(id, style) => {
+            WindowCommand::SetStatusBarStyle(_, style) => {
                 let record: &mut HeadlessWindowRecord = self
                     .get_mut_windows()
                     .get_mut(&id)
@@ -243,24 +189,22 @@ impl WindowController for HeadlessPlatform {
                 record.get_mut_config().set_status_bar(style);
                 Ok(())
             }
-            WindowCommand::RequestRedraw(id) => {
-                if !self.get_windows().contains_key(&id) {
-                    return Err(PlatformError::WindowNotFound(id.get_value()));
-                }
-                self.push_event(WindowEvent::RedrawRequested(id));
-                Ok(())
-            }
-            WindowCommand::SetRenderMode(id, mode) => {
-                let record: &mut HeadlessWindowRecord = self
-                    .get_mut_windows()
-                    .get_mut(&id)
-                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                record.get_mut_config().get_mut_render().set_mode(mode);
-                Ok(())
-            }
-            WindowCommand::Close(id) => {
-                if self.get_mut_windows().remove(&id).is_none() {
-                    return Err(PlatformError::WindowNotFound(id.get_value()));
+            other => {
+                let resized_info: Option<(u32, u32, f32)> = {
+                    let record: &mut HeadlessWindowRecord = self
+                        .get_mut_windows()
+                        .get_mut(&id)
+                        .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                    let HeadlessWindowRecord { config, state, .. } = record;
+                    let _: bool = host_apply_common_window_state(config, state, &other);
+                    if let WindowCommand::SetSize(_, width, height) = other {
+                        Some((width.max(1), height.max(1), state.get_scale_factor()))
+                    } else {
+                        None
+                    }
+                };
+                if let Some((width_val, height_val, scale)) = resized_info {
+                    self.push_event(WindowEvent::Resized(id, width_val, height_val, scale));
                 }
                 Ok(())
             }
@@ -368,7 +312,13 @@ impl PlatformBackend for HeadlessPlatform {
     ///
     /// - `Vec<WindowEvent>` - Pending events.
     fn poll_events(&mut self) -> Vec<WindowEvent> {
-        take(self.get_mut_pending_events())
+        let queue: &mut Vec<WindowEvent> = self.get_mut_pending_events();
+        if queue.is_empty() {
+            return Vec::new();
+        }
+        let mut out: Vec<WindowEvent> = Vec::with_capacity(queue.len());
+        out.append(queue);
+        out
     }
 
     /// Records a background wait invocation and drains any queued synthetic events immediately.

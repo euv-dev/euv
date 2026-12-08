@@ -50,6 +50,22 @@ impl EuvStreamingMarkdown {
         self
     }
 
+    /// Configures whether fenced `EuvCodeBlock` blocks start collapsed by default (`false` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source component.
+    /// - `bool` - `true` to mount fenced code blocks collapsed until expanded by the user.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated component.
+    #[must_use]
+    pub fn code_blocks_collapsed_by_default(mut self, collapsed: bool) -> Self {
+        let _: &mut Self = self.set_code_blocks_collapsed_by_default(collapsed);
+        self
+    }
+
     /// Registers a callback invoked when a Markdown hyperlink or citation source URL is activated.
     ///
     /// # Arguments
@@ -130,6 +146,7 @@ impl EuvStreamingMarkdown {
         let citations_sig: Option<Signal<Vec<CitationSource>>> = self.get_citations();
         let thinking_ms_sig: Option<Signal<u64>> = self.get_thinking_elapsed_ms();
         let max_height: f32 = self.get_max_height();
+        let cb_collapsed: bool = self.get_code_blocks_collapsed_by_default();
         let Self {
             style,
             on_link_click,
@@ -145,35 +162,81 @@ impl EuvStreamingMarkdown {
         let selected_citation: Signal<Option<usize>> = Signal::new(None);
         let sticky_bottom: Signal<bool> = Signal::new(true);
         let show_jump_pill: Signal<bool> = Signal::new(false);
-        let root_st: Style = style! {
-            Width(Length::Percent(100.0))
-            FlexDirection::Column
-            Gap(SPACE_SM)
-        }
-        .with_overrides(*style);
-        let mut scroll_st: Style = style! {
-            Width(Length::Percent(100.0))
-            FlexDirection::Column
-            Gap(SPACE_SM)
-            Overflow::Scroll
+        let use_inner_scroll: bool = max_height > 0.0;
+        let root_st: Style = if use_inner_scroll {
+            style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(SPACE_SM)
+            }
+            .with_overrides(*style)
+        } else {
+            style! {
+                MaxWidth(Length::Percent(100.0))
+                FlexDirection::Column
+                AlignItems::Start
+                Gap(SPACE_SM)
+                FlexShrink(0.0)
+            }
+            .with_overrides(*style)
         };
-        if max_height > 0.0 {
+        let mut scroll_st: Style = if use_inner_scroll {
+            style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(SPACE_SM)
+                Overflow::Scroll
+            }
+        } else {
+            style! {
+                MaxWidth(Length::Percent(100.0))
+                FlexDirection::Column
+                AlignItems::Start
+                Gap(SPACE_SM)
+                Overflow::Visible
+                FlexShrink(0.0)
+            }
+        };
+        if use_inner_scroll {
             let _: &mut LayoutStyle = scroll_st
                 .get_mut_layout()
                 .set_max_height(Length::Px(max_height));
         }
-        let host_col_st: Style = style! {
-            Width(Length::Percent(100.0))
-            FlexDirection::Column
-            Gap(SPACE_SM)
+        let host_col_st: Style = if use_inner_scroll {
+            style! {
+                Width(Length::Percent(100.0))
+                Display::None
+                FlexDirection::Column
+                Gap(SPACE_SM)
+            }
+        } else {
+            style! {
+                MaxWidth(Length::Percent(100.0))
+                Display::None
+                FlexDirection::Column
+                AlignItems::Start
+                Gap(SPACE_SM)
+                FlexShrink(0.0)
+            }
         };
         let anchor_st: Style = style! {
             Width(Length::Percent(100.0))
             Height(Length::Px(1.0))
         };
-        let popover_host_st: Style = style! {
-            Width(Length::Percent(100.0))
-            FlexDirection::Column
+        let popover_host_st: Style = if use_inner_scroll {
+            style! {
+                Width(Length::Percent(100.0))
+                Display::None
+                FlexDirection::Column
+            }
+        } else {
+            style! {
+                MaxWidth(Length::Percent(100.0))
+                Display::None
+                FlexDirection::Column
+                AlignItems::Start
+                FlexShrink(0.0)
+            }
         };
         let jump_row_st: Style = style! {
             Width(Length::Percent(100.0))
@@ -188,60 +251,88 @@ impl EuvStreamingMarkdown {
         let mut tail_anchor: NodeId = NodeId::default();
         let mut popover_host: NodeId = NodeId::default();
         let mut jump_row_node: NodeId = NodeId::default();
-        let handle_jump: SceneHandle = ctx.get_scene().clone();
-        let jump_btn: NodeId = EuvButton::new(SMD_BTN_JUMP_LATEST.to_string(), base_tokens)
-            .small()
-            .on_click(move |_: &UiEvent| {
-                let _: bool = sticky_bottom.set_if_changed(true);
-                let _: bool = show_jump_pill.set_if_changed(false);
-                handle_jump.with_write(
-                    |tree: &mut SceneTree| {
-                        tree.request_scroll_into_view(tail_anchor);
-                    },
-                    (),
-                );
-            })
-            .mount();
-        let root: NodeId = view! {
-            column {
-                style: root_st
-                role: A11yRole::Region
-                a11y_label: SMD_A11Y_ROOT.to_string()
-                scroll {
-                    node_ref: scroll_node
-                    style: scroll_st
-                    column {
-                        node_ref: committed_host
-                        style: host_col_st
-                    }
-                    column {
-                        node_ref: tail_host
-                        style: host_col_st
-                    }
-                    view {
-                        node_ref: tail_anchor
-                        style: anchor_st
-                    }
-                }
-                row {
-                    node_ref: jump_row_node
-                    style: jump_row_st
-                    { jump_btn }
-                }
+        let root: NodeId = if use_inner_scroll {
+            let handle_jump: SceneHandle = ctx.get_scene().clone();
+            let jump_btn: NodeId = EuvButton::new(SMD_BTN_JUMP_LATEST.to_string(), base_tokens)
+                .small()
+                .on_click(move |_: &UiEvent| {
+                    let _: bool = sticky_bottom.set_if_changed(true);
+                    let _: bool = show_jump_pill.set_if_changed(false);
+                    handle_jump.with_write(
+                        |tree: &mut SceneTree| {
+                            tree.request_scroll_into_view(tail_anchor);
+                        },
+                        (),
+                    );
+                })
+                .mount();
+            view! {
                 column {
-                    node_ref: popover_host
-                    style: popover_host_st
+                    style: root_st
+                    role: A11yRole::Region
+                    a11y_label: SMD_A11Y_ROOT.to_string()
+                    scroll {
+                        node_ref: scroll_node
+                        style: scroll_st
+                        column {
+                            node_ref: committed_host
+                            style: host_col_st
+                        }
+                        column {
+                            node_ref: tail_host
+                            style: host_col_st
+                        }
+                        view {
+                            node_ref: tail_anchor
+                            style: anchor_st
+                        }
+                    }
+                    row {
+                        node_ref: jump_row_node
+                        style: jump_row_st
+                        { jump_btn }
+                    }
+                    column {
+                        node_ref: popover_host
+                        style: popover_host_st
+                    }
+                }
+            }
+        } else {
+            view! {
+                column {
+                    style: root_st
+                    role: A11yRole::Region
+                    a11y_label: SMD_A11Y_ROOT.to_string()
+                    column {
+                        node_ref: scroll_node
+                        style: scroll_st
+                        column {
+                            node_ref: committed_host
+                            style: host_col_st
+                        }
+                        column {
+                            node_ref: tail_host
+                            style: host_col_st
+                        }
+                    }
+                    column {
+                        node_ref: popover_host
+                        style: popover_host_st
+                    }
                 }
             }
         };
-        ctx.on_scroll(scroll_node, move |ui_event: &UiEvent| {
-            if let UiEventKind::Scroll(delta) = ui_event.get_kind()
-                && delta.get_y() < SMD_SCROLL_UNPIN_THRESHOLD
-            {
-                let _: bool = sticky_bottom.set_if_changed(false);
-                let _: bool = show_jump_pill.set_if_changed(true);
-            }
-        });
+        if use_inner_scroll {
+            ctx.on_scroll(scroll_node, move |ui_event: &UiEvent| {
+                if let UiEventKind::Scroll(delta) = ui_event.get_kind()
+                    && delta.get_y() < SMD_SCROLL_UNPIN_THRESHOLD
+                {
+                    let _: bool = sticky_bottom.set_if_changed(false);
+                    let _: bool = show_jump_pill.set_if_changed(true);
+                }
+            });
+        }
         let parser_cell: Rc<RefCell<StreamingMarkdownParser>> =
             Rc::new(RefCell::new(StreamingMarkdownParser::new()));
         let last_raw: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
@@ -259,26 +350,28 @@ impl EuvStreamingMarkdown {
         let link_cb_pop: Option<MarkdownStrCallback> = callbacks.0.as_ref().map(Rc::clone);
         let handle_jump_vis: SceneHandle = ctx.get_scene().clone();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            let _: Effect = Effect::new(move || {
-                let visible: bool = show_jump_pill.get();
-                handle_jump_vis.with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(node) = tree.get_node_mut(jump_row_node) {
-                            let _: &mut LayoutStyle = node
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_display(if visible {
-                                    Display::Flex
-                                } else {
-                                    Display::None
-                                });
-                            let dirty_layout_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(jump_row_node, dirty_layout_sub | DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            });
+            if use_inner_scroll {
+                let _: Effect = Effect::new(move || {
+                    let visible: bool = show_jump_pill.get();
+                    handle_jump_vis.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(node) = tree.get_node_mut(jump_row_node) {
+                                let _: &mut LayoutStyle = node
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(if visible {
+                                        Display::Flex
+                                    } else {
+                                        Display::None
+                                    });
+                                let dirty_layout_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree.mark_dirty(jump_row_node, dirty_layout_sub | DIRTY_PAINT);
+                            }
+                        },
+                        (),
+                    );
+                });
+            }
             let _: Effect = Effect::new(move || {
                 let sel_opt: Option<usize> = selected_citation.get();
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
@@ -301,7 +394,25 @@ impl EuvStreamingMarkdown {
                     });
                     next_children.push(card_node);
                 }
+                let has_popover: bool = !next_children.is_empty();
                 handle_pop.replace_children_safe(popover_host, next_children);
+                handle_pop.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node) = tree.get_node_mut(popover_host) {
+                            let _: &mut LayoutStyle = node
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_display(if has_popover {
+                                    Display::Flex
+                                } else {
+                                    Display::None
+                                });
+                            let dirty_layout_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree.mark_dirty(popover_host, dirty_layout_sub | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
             });
             Effect::new(move || {
                 let raw_text: String = content_sig.get();
@@ -381,6 +492,7 @@ impl EuvStreamingMarkdown {
                                     citations_sig,
                                     selected_citation,
                                     &callbacks_stream,
+                                    cb_collapsed,
                                 )
                             })
                             .collect()
@@ -397,6 +509,7 @@ impl EuvStreamingMarkdown {
                                     citations_sig,
                                     selected_citation,
                                     &callbacks_stream,
+                                    cb_collapsed,
                                 )
                             })
                             .collect()
@@ -418,6 +531,7 @@ impl EuvStreamingMarkdown {
                                 citations_sig,
                                 selected_citation,
                                 &callbacks_stream,
+                                cb_collapsed,
                             )
                         })
                         .collect();
@@ -426,15 +540,41 @@ impl EuvStreamingMarkdown {
                     }
                     out
                 });
+                let has_committed: bool = next_committed_total > 0;
+                let has_tail: bool = !tail_nodes.is_empty();
                 handle_stream.replace_children_safe(tail_host, tail_nodes);
-                if sticky_bottom.get_untracked() {
-                    handle_stream.with_write(
-                        |tree: &mut SceneTree| {
+                handle_stream.with_write(
+                    |tree: &mut SceneTree| {
+                        let dirty_layout_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        let dirty_all: u16 = dirty_layout_sub | DIRTY_PAINT;
+                        if let Some(node) = tree.get_node_mut(committed_host) {
+                            let _: &mut LayoutStyle = node
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_display(if has_committed {
+                                    Display::Flex
+                                } else {
+                                    Display::None
+                                });
+                            tree.mark_dirty(committed_host, dirty_all);
+                        }
+                        if let Some(node) = tree.get_node_mut(tail_host) {
+                            let _: &mut LayoutStyle = node
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_display(if has_tail {
+                                    Display::Flex
+                                } else {
+                                    Display::None
+                                });
+                            tree.mark_dirty(tail_host, dirty_all);
+                        }
+                        if use_inner_scroll && sticky_bottom.get_untracked() {
                             tree.request_scroll_into_view(tail_anchor);
-                        },
-                        (),
-                    );
-                }
+                        }
+                    },
+                    (),
+                );
             })
         });
         ctx.get_scene().with_write(

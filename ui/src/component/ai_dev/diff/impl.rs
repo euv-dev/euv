@@ -118,10 +118,13 @@ impl EuvDiffViewer {
         );
         if segments.is_empty() {
             let empty_st: Style = style! {
+                FlexShrink(0.0)
                 FontFamily::Monospace
                 FontSize(CODE_FONT_SIZE)
                 LineHeight(DIFF_CODE_LINE_HEIGHT)
                 TextColor(eva.get_foreground())
+                TextOverflow::Clip
+                TextSelectMode::SelectAndCopy
             };
             return vec![view! {
                 text {
@@ -134,6 +137,11 @@ impl EuvDiffViewer {
             .into_iter()
             .map(
                 |(seg_text, tok_kind, changed): (String, CodeTokenKind, bool)| {
+                    let rendered_text: String = if seg_text.contains('\t') {
+                        seg_text.replace('\t', DIFF_TAB_SPACES)
+                    } else {
+                        seg_text
+                    };
                     let (raw_fg, tok_weight): (Color, FontWeight) = eva.token_style(tok_kind);
                     let eff_bg: Color = if changed { word_bg } else { row_bg };
                     let safe_fg: Color = if contrast_ratio(raw_fg, eff_bg) >= CONTRAST_MIN_TEXT {
@@ -142,12 +150,18 @@ impl EuvDiffViewer {
                         palette.readable_foreground_with(raw_fg, eff_bg)
                     };
                     let mut sp_st: Style = style! {
+                        FlexShrink(0.0)
                         FontFamily::Monospace
                         FontSize(CODE_FONT_SIZE)
                         LineHeight(DIFF_CODE_LINE_HEIGHT)
                         tok_weight
                         TextColor(safe_fg)
+                        TextOverflow::Clip
+                        TextSelectMode::SelectAndCopy
                     };
+                    if tok_kind == CodeTokenKind::Comment {
+                        let _: &mut TextStyle = sp_st.get_mut_text().set_italic(true);
+                    }
                     if changed {
                         let _: &mut PaintStyle = sp_st
                             .get_mut_paint()
@@ -157,7 +171,7 @@ impl EuvDiffViewer {
                     view! {
                         text {
                             style: sp_st
-                            { seg_text }
+                            { rendered_text }
                         }
                     }
                 },
@@ -201,6 +215,7 @@ impl EuvDiffViewer {
             FlexDirection::Row
             AlignItems::Stretch
             Background(row_bg)
+            Overflow::Hidden
         };
         let bar_st: Style = style! {
             Width(Length::Px(DIFF_GUTTER_ACCENT_WIDTH))
@@ -215,6 +230,7 @@ impl EuvDiffViewer {
             Padding(Edges::symmetric(0.0, SPACE_XS))
             Gap(SPACE_XS)
             Background(gutter_bg)
+            TextSelectMode::None
         };
         let gutter_fg: Color =
             if contrast_ratio(eva.get_line_number(), gutter_bg) >= CONTRAST_MIN_TEXT {
@@ -236,6 +252,8 @@ impl EuvDiffViewer {
             LineHeight(DIFF_CODE_LINE_HEIGHT)
             TextAlign::Right
             TextColor(gutter_fg)
+            TextOverflow::Clip
+            TextSelectMode::None
         };
         let divider_st: Style = style! {
             Width(Length::Px(1.0))
@@ -253,15 +271,18 @@ impl EuvDiffViewer {
             FontWeight::Bold
             TextAlign::Center
             TextColor(safe_sign_fg)
+            TextOverflow::Clip
+            TextSelectMode::None
         };
         let content_st: Style = style! {
             FlexGrow(1.0)
             FlexShrink(1.0)
             MinWidth(Length::Px(0.0))
             FlexDirection::Row
-            FlexWrap::Wrap
+            FlexWrap::NoWrap
             AlignItems::Center
             Padding(Edges::new(0.0, SPACE_SM, 0.0, 2.0))
+            Overflow::Scroll
         };
         let mut spans_row: NodeId = NodeId::default();
         let row_node: NodeId = view! {
@@ -288,7 +309,7 @@ impl EuvDiffViewer {
                     style: sign_st
                     { sign.to_string() }
                 }
-                row {
+                scroll {
                     node_ref: spans_row
                     style: content_st
                 }
@@ -337,6 +358,7 @@ impl EuvDiffViewer {
                 FlexDirection::Row
                 AlignItems::Stretch
                 Background(blank_bg)
+                Overflow::Hidden
             };
             let blank_bar_st: Style = style! {
                 Width(Length::Px(DIFF_GUTTER_ACCENT_WIDTH))
@@ -394,6 +416,7 @@ impl EuvDiffViewer {
             FlexDirection::Row
             AlignItems::Stretch
             Background(row_bg)
+            Overflow::Hidden
         };
         let bar_st: Style = style! {
             Width(Length::Px(DIFF_GUTTER_ACCENT_WIDTH))
@@ -409,6 +432,7 @@ impl EuvDiffViewer {
             JustifyContent::End
             Padding(Edges::symmetric(0.0, SPACE_XS))
             Background(gutter_bg)
+            TextSelectMode::None
         };
         let side_gutter_fg: Color =
             if contrast_ratio(eva.get_line_number(), gutter_bg) >= CONTRAST_MIN_TEXT {
@@ -428,6 +452,8 @@ impl EuvDiffViewer {
             LineHeight(DIFF_CODE_LINE_HEIGHT)
             TextAlign::Right
             TextColor(side_gutter_fg)
+            TextOverflow::Clip
+            TextSelectMode::None
         };
         let div_st: Style = style! {
             Width(Length::Px(1.0))
@@ -445,15 +471,18 @@ impl EuvDiffViewer {
             FontWeight::Bold
             TextAlign::Center
             TextColor(side_sign_fg)
+            TextOverflow::Clip
+            TextSelectMode::None
         };
         let spans_st: Style = style! {
             FlexGrow(1.0)
             FlexShrink(1.0)
             MinWidth(Length::Px(0.0))
             FlexDirection::Row
-            FlexWrap::Wrap
+            FlexWrap::NoWrap
             AlignItems::Center
             Padding(Edges::new(0.0, SPACE_SM, 0.0, 2.0))
+            Overflow::Scroll
         };
         let mut spans_host: NodeId = NodeId::default();
         let cell_node: NodeId = view! {
@@ -476,7 +505,7 @@ impl EuvDiffViewer {
                     style: sign_st
                     { sign.to_string() }
                 }
-                row {
+                scroll {
                     node_ref: spans_host
                     style: spans_st
                 }
@@ -682,6 +711,7 @@ impl EuvDiffViewer {
             Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
             Background(init_header_surface.get_bg())
             Overflow::Hidden
+            TextSelectMode::None
         };
         let _: &mut PaintStyle = header_st
             .get_mut_paint()
@@ -780,6 +810,8 @@ impl EuvDiffViewer {
         };
         let body_st: Style = style! {
             Width(Length::Percent(100.0))
+            FlexShrink(1.0)
+            MinHeight(Length::Px(0.0))
             FlexDirection::Column
             Gap(0.0)
             Padding(Edges::symmetric(SPACE_XS, 0.0))

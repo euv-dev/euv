@@ -109,6 +109,8 @@ pub enum WindowEvent {
     PointerMove(WindowId, PointerEvent),
     /// Pointer released.
     PointerUp(WindowId, PointerEvent),
+    /// Pointer left the window content bounds or became occluded by another window.
+    PointerLeave(WindowId),
     /// Pointer gesture cancelled by OS.
     PointerCancel(WindowId, u64),
     /// Scroll wheel / trackpad / pan delta.

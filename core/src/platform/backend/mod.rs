@@ -7,8 +7,8 @@ mod r#struct;
 mod r#trait;
 mod r#type;
 
-pub use {r#enum::*, r#fn::*, r#struct::*, r#trait::*};
+pub use {r#const::*, r#enum::*, r#fn::*, r#struct::*, r#trait::*};
 
-pub(crate) use {r#const::*, r#static::*, r#type::*};
+pub(crate) use {r#static::*, r#type::*};
 
 use super::*;

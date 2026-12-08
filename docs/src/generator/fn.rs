@@ -448,9 +448,10 @@ fn render_page_html_with_context(page: &DocPage, ctx: &PageRenderContext<'_>) ->
             .filter(|n: &&DocCatalogNode| n.get_is_dir())
             .collect();
         if !dir_nodes.is_empty() {
+            let home_dir_open: bool = dir_nodes.len() <= 6 && site.get_pages().len() <= 40;
             out.push_str(HTML_DIR_GRID_OPEN);
             for node in dir_nodes.into_iter() {
-                render_directory_card_html(node, base, &mut out);
+                render_directory_card_html(node, base, home_dir_open, &mut out);
             }
             out.push_str(HTML_DIV_CLOSE);
         }
@@ -650,14 +651,20 @@ fn render_directory_node_items_html(
     }
 }
 
-/// Appends a styled static HTML directory card for one top-level catalog node into `out`.
+/// Appends a styled collapsible static HTML directory card for one top-level catalog node into `out`.
 ///
 /// # Arguments
 ///
 /// - `&DocCatalogNode` - Top-level catalog directory or standalone node.
 /// - `&str` - Normalized base URL prefix without trailing slash.
+/// - `bool` - Whether the collapsible card starts expanded by default.
 /// - `&mut String` - Destination HTML output buffer.
-fn render_directory_card_html(node: &DocCatalogNode, base: &str, out: &mut String) {
+fn render_directory_card_html(
+    node: &DocCatalogNode,
+    base: &str,
+    default_open: bool,
+    out: &mut String,
+) {
     let target_opt: Option<&str> =
         if !node.get_is_dir() || (node.get_has_own_content() && !node.get_index_disabled()) {
             node.try_get_route()
@@ -669,7 +676,11 @@ fn render_directory_card_html(node: &DocCatalogNode, base: &str, out: &mut Strin
                 .or_else(|| node.try_get_route().as_deref())
         };
     let page_count: usize = count_static_catalog_pages(node);
-    out.push_str(HTML_DIR_CARD_OPEN);
+    out.push_str(if default_open {
+        HTML_DIR_CARD_OPEN
+    } else {
+        HTML_DIR_CARD_COLLAPSED_OPEN
+    });
     if let Some(target) = target_opt {
         let href: String = href_for_route(base, target);
         out.push_str(HTML_A_HREF_OPEN);
@@ -741,11 +752,17 @@ fn render_directory_page_html(ctx: &PageRenderContext<'_>) -> String {
     out.push_str(HTML_P_CLOSE);
     out.push_str("<input id=\"euv-dir-filter\" class=\"dir-filter\" type=\"search\" placeholder=\"Filter projects or pages...\" autocomplete=\"off\" aria-label=\"Filter documentation directory\">");
     out.push_str(HTML_DIR_GRID_OPEN);
+    let dir_project_count: usize = ctx
+        .get_catalog_tree()
+        .iter()
+        .filter(|node: &&DocCatalogNode| node.get_is_dir())
+        .count();
+    let dir_default_open: bool = dir_project_count <= 6 && site.get_pages().len() <= 40;
     for node in ctx.get_catalog_tree().iter() {
         if node.try_get_route().as_deref() == Some(ROOT_ROUTE_STR) && !node.get_is_dir() {
             continue;
         }
-        render_directory_card_html(node, base, &mut out);
+        render_directory_card_html(node, base, dir_default_open, &mut out);
     }
     out.push_str(HTML_DIV_CLOSE);
     out.push_str(HTML_FOOTER_PREFIX);

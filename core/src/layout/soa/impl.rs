@@ -492,6 +492,7 @@ impl SceneLayoutSoa {
         let tree_rev: u64 = tree.get_revision();
         let tree_topo_rev: u64 = tree.get_topology_revision();
         let tree_serial_epoch: u64 = tree.get_serial_layout_epoch();
+        let tree_paint_only_rev: u64 = tree.get_paint_only_revision();
         if self.get_synced_revision() == tree_rev
             && self.get_synced_topology_revision() == tree_topo_rev
             && self.get_synced_serial_epoch() == tree_serial_epoch
@@ -509,6 +510,7 @@ impl SceneLayoutSoa {
             synced_revision,
             synced_topology_revision,
             synced_serial_epoch,
+            synced_paint_only_revision,
             last_sync_mode,
             topology,
             node_ids,
@@ -521,6 +523,7 @@ impl SceneLayoutSoa {
             dirty_masks,
             synced_node_epochs,
             text_slices,
+            text_hashes,
             text_bytes,
             image_sizes,
             gpu_inputs,
@@ -533,6 +536,7 @@ impl SceneLayoutSoa {
         let force_full: bool = topo_rebuilt
             || node_ids.len() != arena_len
             || synced_node_epochs.len() != arena_len
+            || text_hashes.len() != arena_len
             || gpu_inputs.len() != bfs_len
             || gpu_visuals.len() != bfs_len;
         input_dirty_spans.clear();
@@ -548,6 +552,7 @@ impl SceneLayoutSoa {
             dirty_masks.resize(arena_len, 0);
             synced_node_epochs.resize(arena_len, 0);
             text_slices.resize(arena_len, SoaTextSlice::default());
+            text_hashes.resize(arena_len, (0, 0));
             image_sizes.resize(arena_len, Size::default());
             text_bytes.clear();
             gpu_inputs.resize(bfs_len, GpuLayoutNodeInput::default());
@@ -558,11 +563,35 @@ impl SceneLayoutSoa {
         let meta_slice: &[NodeMeta] = tree.get_meta().as_slice();
         let tree_epochs: &[u32] = tree.get_node_mutation_epochs().as_slice();
         let bfs_to_arena: &[u32] = topology.get_bfs_to_arena().as_slice();
+        let arena_to_bfs: &[u32] = topology.get_arena_to_bfs().as_slice();
         let parent_bfs: &[u32] = topology.get_parent_bfs().as_slice();
         let child_first: &[u32] = topology.get_child_first().as_slice();
         let child_count: &[u32] = topology.get_child_count().as_slice();
-        for bfs_idx in 0..bfs_len {
-            let arena_idx: usize = bfs_to_arena[bfs_idx] as usize;
+        let dirty_layout_nodes: &[NodeId] = tree.get_dirty_layout_nodes();
+        let sparse_layout_only: bool = !force_full
+            && !serial_diverged
+            && !tree.get_dirty_layout_overflow()
+            && *synced_paint_only_revision == tree_paint_only_rev
+            && !dirty_layout_nodes.is_empty();
+        let iter_count: usize = if sparse_layout_only {
+            dirty_layout_nodes.len()
+        } else {
+            bfs_len
+        };
+        for step_idx in 0..iter_count {
+            let (bfs_idx, arena_idx): (usize, usize) = if sparse_layout_only {
+                let cur_arena: usize = dirty_layout_nodes[step_idx].as_usize();
+                if cur_arena >= arena_to_bfs.len() {
+                    continue;
+                }
+                let cur_bfs: u32 = arena_to_bfs[cur_arena];
+                if cur_bfs == GPU_LAYOUT_INDEX_NONE {
+                    continue;
+                }
+                (cur_bfs as usize, cur_arena)
+            } else {
+                (step_idx, bfs_to_arena[step_idx] as usize)
+            };
             let node: &SceneNode = &nodes[arena_idx];
             let dirty_bits: u16 = meta_slice[arena_idx].get_dirty();
             let node_epoch: u32 = tree_epochs.get(arena_idx).copied().unwrap_or(0);
@@ -618,23 +647,30 @@ impl SceneLayoutSoa {
                     let prev_slice: SoaTextSlice = text_slices[arena_idx];
                     let prev_start: usize = prev_slice.get_byte_start() as usize;
                     let prev_len: usize = prev_slice.get_byte_len() as usize;
-                    let next_slice: SoaTextSlice = if !force_full
-                        && raw_bytes.len() <= prev_len
+                    let unchanged_bytes: bool = !force_full
+                        && raw_bytes.len() == prev_len
                         && prev_start.saturating_add(prev_len) <= text_bytes.len()
-                    {
-                        text_bytes[prev_start..prev_start + raw_bytes.len()]
-                            .copy_from_slice(raw_bytes);
-                        SoaTextSlice::new(
-                            prev_slice.get_byte_start(),
-                            raw_bytes.len() as u32,
-                            text.is_ascii(),
-                        )
-                    } else {
-                        let text_start: u32 = text_bytes.len() as u32;
-                        text_bytes.extend_from_slice(raw_bytes);
-                        SoaTextSlice::new(text_start, raw_bytes.len() as u32, text.is_ascii())
-                    };
-                    text_slices[arena_idx] = next_slice;
+                        && &text_bytes[prev_start..prev_start + prev_len] == raw_bytes;
+                    if !unchanged_bytes {
+                        let next_slice: SoaTextSlice = if !force_full
+                            && raw_bytes.len() <= prev_len
+                            && prev_start.saturating_add(prev_len) <= text_bytes.len()
+                        {
+                            text_bytes[prev_start..prev_start + raw_bytes.len()]
+                                .copy_from_slice(raw_bytes);
+                            SoaTextSlice::new(
+                                prev_slice.get_byte_start(),
+                                raw_bytes.len() as u32,
+                                text.is_ascii(),
+                            )
+                        } else {
+                            let text_start: u32 = text_bytes.len() as u32;
+                            text_bytes.extend_from_slice(raw_bytes);
+                            SoaTextSlice::new(text_start, raw_bytes.len() as u32, text.is_ascii())
+                        };
+                        text_slices[arena_idx] = next_slice;
+                        text_hashes[arena_idx] = TextSizeCache::hash_text_128(raw_bytes);
+                    }
                     wrapping_text = text_style.get_overflow() != TextOverflow::Clip;
                 }
                 NodeKind::Input(input_state) => {
@@ -647,29 +683,37 @@ impl SceneLayoutSoa {
                     let prev_slice: SoaTextSlice = text_slices[arena_idx];
                     let prev_start: usize = prev_slice.get_byte_start() as usize;
                     let prev_len: usize = prev_slice.get_byte_len() as usize;
-                    let next_slice: SoaTextSlice = if !force_full
-                        && raw_bytes.len() <= prev_len
+                    let unchanged_bytes: bool = !force_full
+                        && raw_bytes.len() == prev_len
                         && prev_start.saturating_add(prev_len) <= text_bytes.len()
-                    {
-                        text_bytes[prev_start..prev_start + raw_bytes.len()]
-                            .copy_from_slice(raw_bytes);
-                        SoaTextSlice::new(
-                            prev_slice.get_byte_start(),
-                            raw_bytes.len() as u32,
-                            sample.is_ascii(),
-                        )
-                    } else {
-                        let text_start: u32 = text_bytes.len() as u32;
-                        text_bytes.extend_from_slice(raw_bytes);
-                        SoaTextSlice::new(text_start, raw_bytes.len() as u32, sample.is_ascii())
-                    };
-                    text_slices[arena_idx] = next_slice;
+                        && &text_bytes[prev_start..prev_start + prev_len] == raw_bytes;
+                    if !unchanged_bytes {
+                        let next_slice: SoaTextSlice = if !force_full
+                            && raw_bytes.len() <= prev_len
+                            && prev_start.saturating_add(prev_len) <= text_bytes.len()
+                        {
+                            text_bytes[prev_start..prev_start + raw_bytes.len()]
+                                .copy_from_slice(raw_bytes);
+                            SoaTextSlice::new(
+                                prev_slice.get_byte_start(),
+                                raw_bytes.len() as u32,
+                                sample.is_ascii(),
+                            )
+                        } else {
+                            let text_start: u32 = text_bytes.len() as u32;
+                            text_bytes.extend_from_slice(raw_bytes);
+                            SoaTextSlice::new(text_start, raw_bytes.len() as u32, sample.is_ascii())
+                        };
+                        text_slices[arena_idx] = next_slice;
+                        text_hashes[arena_idx] = TextSizeCache::hash_text_128(raw_bytes);
+                    }
                     wrapping_text = text_style.get_overflow() != TextOverflow::Clip;
                 }
                 NodeKind::Image(img) => {
                     intrinsic_size = Size::new(img.get_width() as f32, img.get_height() as f32);
                     image_sizes[arena_idx] = intrinsic_size;
                     text_slices[arena_idx] = SoaTextSlice::default();
+                    text_hashes[arena_idx] = (0, 0);
                 }
                 NodeKind::View
                 | NodeKind::ScrollView
@@ -677,6 +721,7 @@ impl SceneLayoutSoa {
                 | NodeKind::Fragment
                 | NodeKind::Canvas(_) => {
                     text_slices[arena_idx] = SoaTextSlice::default();
+                    text_hashes[arena_idx] = (0, 0);
                 }
             }
             let p_bfs: u32 = parent_bfs[bfs_idx];
@@ -740,6 +785,28 @@ impl SceneLayoutSoa {
                 ],
             };
         }
+        if sparse_layout_only {
+            for &nid in dirty_layout_nodes.iter() {
+                let cur_arena: usize = nid.as_usize();
+                if cur_arena >= arena_to_bfs.len() {
+                    continue;
+                }
+                let mut cur_bfs: u32 = arena_to_bfs[cur_arena];
+                if cur_bfs == GPU_LAYOUT_INDEX_NONE {
+                    continue;
+                }
+                let mut p_bfs: u32 = parent_bfs[cur_bfs as usize];
+                while p_bfs != GPU_LAYOUT_INDEX_NONE {
+                    cur_bfs = p_bfs;
+                    let p_arena: usize = bfs_to_arena[cur_bfs as usize] as usize;
+                    let p_dirty: u16 = meta_slice[p_arena].get_dirty();
+                    if dirty_masks[p_arena] != p_dirty {
+                        dirty_masks[p_arena] = p_dirty;
+                    }
+                    p_bfs = parent_bfs[cur_bfs as usize];
+                }
+            }
+        }
         if force_full && bfs_len > 0 {
             input_dirty_spans.mark_range(0, bfs_len.saturating_mul(GPU_LAYOUT_NODE_INPUT_BYTES));
             visual_dirty_spans.mark_range(0, bfs_len.saturating_mul(GPU_VISUAL_STYLE_INPUT_BYTES));
@@ -747,6 +814,7 @@ impl SceneLayoutSoa {
         *synced_revision = tree_rev;
         *synced_topology_revision = tree_topo_rev;
         *synced_serial_epoch = tree_serial_epoch;
+        *synced_paint_only_revision = tree_paint_only_rev;
         let sync_mode: SoaSyncMode = if force_full {
             SoaSyncMode::FullRebuild
         } else {

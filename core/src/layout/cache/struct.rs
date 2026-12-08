@@ -235,6 +235,8 @@ pub(crate) struct FinalLayoutSlot {
     pub(crate) post_stretched: bool,
     /// Whether this node was committed under `Display::None` (preserving descendant warm caches).
     pub(crate) hidden: bool,
+    /// Compact 64-bit fingerprint of parent-facing layout properties (`display`, `position`, `margin`, `flex`, `size` mode, `overflow`, `z_index`).
+    pub(crate) parent_facing_sig: u64,
 }
 
 /// Cached per-node 128-bit text hash avoiding repeat UTF-8 byte hashing across layout probes and resizes.

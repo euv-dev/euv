@@ -177,6 +177,7 @@ impl Default for ReactiveRuntime {
             batch_depth: 0,
             flushing: false,
             clock: 0,
+            clean_epoch: 1,
             global_states: HashMap::new(),
             named_global_states: HashMap::new(),
             event_channels: HashMap::new(),
@@ -226,11 +227,17 @@ impl ReactiveRuntime {
         DirtyTarget::Many
     }
 
+    /// Advances `clean_epoch` so subsequent signal writes propagate freshly to newly cleaned memos or unscheduled effects.
+    #[inline(always)]
+    pub(crate) fn bump_clean_epoch(&mut self) {
+        let next: u64 = self.get_clean_epoch().wrapping_add(1).max(1);
+        self.set_clean_epoch(next);
+    }
+
     /// Allocates a new SBO signal slot storing `initial_value` without heap allocation for payloads `<= 24 B`.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable reference to the reactive runtime.
     /// - `ValueType` - Initial signal value.
     ///
     /// # Returns
@@ -240,29 +247,7 @@ impl ReactiveRuntime {
     where
         ValueType: 'static,
     {
-        let slot_val: SignalSlot = SignalSlot::new(initial_value);
-        let id: SignalId = if let Some(index) = self.get_mut_free_signals().pop() {
-            let entry: &mut SignalEntry = &mut self.get_mut_signals()[index as usize];
-            let next_gen: u32 = entry.get_generation().wrapping_add(1);
-            entry.set_generation(next_gen);
-            entry.set_version(0);
-            entry.set_value(slot_val);
-            entry.set_sub_head(EDGE_NONE);
-            entry.set_sub_tail(EDGE_NONE);
-            entry.set_sub_count(0);
-            SignalId::from_slot(SlotId::new(index, next_gen))
-        } else {
-            let index: u32 = self.get_signals().len() as u32;
-            self.get_mut_signals().push(SignalEntry {
-                generation: 1,
-                version: 0,
-                value: slot_val,
-                sub_head: EDGE_NONE,
-                sub_tail: EDGE_NONE,
-                sub_count: 0,
-            });
-            SignalId::from_slot(SlotId::new(index, 1))
-        };
+        let id: SignalId = self.create_detached_signal(initial_value);
         if let Some(scope_id) = self.get_scope_stack().last().copied() {
             self.attach_signal_to_scope(scope_id, id);
         }
@@ -273,7 +258,6 @@ impl ReactiveRuntime {
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable reactive runtime.
     /// - `ValueType` - Initial signal value.
     ///
     /// # Returns
@@ -293,6 +277,7 @@ impl ReactiveRuntime {
             entry.set_sub_head(EDGE_NONE);
             entry.set_sub_tail(EDGE_NONE);
             entry.set_sub_count(0);
+            entry.set_notified_epoch(0);
             SignalId::from_slot(SlotId::new(index, next_gen))
         } else {
             let index: u32 = self.get_signals().len() as u32;
@@ -303,6 +288,7 @@ impl ReactiveRuntime {
                 sub_head: EDGE_NONE,
                 sub_tail: EDGE_NONE,
                 sub_count: 0,
+                notified_epoch: 0,
             });
             SignalId::from_slot(SlotId::new(index, 1))
         }
@@ -649,11 +635,40 @@ impl ReactiveRuntime {
         out
     }
 
-    /// Writes a new signal value in place inside its SBO slot and propagates dirty notifications without heap allocations.
+    /// Completes dirty propagation and clock update after mutating a signal slot, skipping redundant subscriber walks within the same `clean_epoch`.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable reference to the reactive runtime.
+    /// - `usize` - Mutated signal arena slot index.
+    /// - `u32` - Head edge index of the signal's subscriber list (`EDGE_NONE` when empty).
+    /// - `u64` - Previous `SignalEntry::notified_epoch` value.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the signal had at least one subscriber.
+    #[inline(always)]
+    fn finish_signal_write(&mut self, idx: usize, sub_head: u32, prev_notified: u64) -> bool {
+        let next_clock: u64 = self.get_clock().wrapping_add(1);
+        self.set_clock(next_clock);
+        if sub_head == EDGE_NONE {
+            return false;
+        }
+        let cur_epoch: u64 = self.get_clean_epoch();
+        if prev_notified == cur_epoch {
+            return true;
+        }
+        let target: DirtyTarget = self.dirty_target_from_head(sub_head);
+        self.propagate_signal_dirty(idx, target);
+        if let Some(entry) = self.get_mut_signals().get_mut(idx) {
+            entry.set_notified_epoch(cur_epoch);
+        }
+        true
+    }
+
+    /// Replaces a signal's stored value in place and propagates dirtiness downstream.
+    ///
+    /// # Arguments
+    ///
     /// - `SignalId` - Signal identifier to update.
     /// - `ValueType` - Replacement value.
     ///
@@ -667,7 +682,7 @@ impl ReactiveRuntime {
     {
         let slot: SlotId = id.slot();
         let idx: usize = slot.as_usize();
-        let sub_head: u32 = {
+        let (sub_head, prev_notified): (u32, u64) = {
             let Some(entry) = self.get_mut_signals().get_mut(idx) else {
                 return (false, false);
             };
@@ -678,15 +693,11 @@ impl ReactiveRuntime {
             entry.get_mut_value().replace(value);
             let next_ver: u64 = entry.get_version().wrapping_add(1);
             entry.set_version(next_ver);
-            entry.get_sub_head()
+            (entry.get_sub_head(), entry.get_notified_epoch())
         };
-        let target: DirtyTarget = self.dirty_target_from_head(sub_head);
-        let next_clock: u64 = self.get_clock().wrapping_add(1);
-        self.set_clock(next_clock);
-        if matches!(target, DirtyTarget::Empty) {
+        if !self.finish_signal_write(idx, sub_head, prev_notified) {
             return (true, false);
         }
-        self.propagate_signal_dirty(idx, target);
         let should_flush: bool = self.get_batch_depth() == 0
             && !self.get_flushing()
             && !self.get_pending_effects().is_empty();
@@ -697,7 +708,6 @@ impl ReactiveRuntime {
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable reference to the reactive runtime.
     /// - `SignalId` - Signal identifier to update.
     /// - `ValueType` - Replacement value.
     ///
@@ -711,7 +721,7 @@ impl ReactiveRuntime {
     {
         let slot: SlotId = id.slot();
         let idx: usize = slot.as_usize();
-        let sub_head: u32 = {
+        let (sub_head, prev_notified): (u32, u64) = {
             let Some(entry) = self.get_mut_signals().get_mut(idx) else {
                 return false;
             };
@@ -722,23 +732,15 @@ impl ReactiveRuntime {
             entry.get_mut_value().replace(value);
             let next_ver: u64 = entry.get_version().wrapping_add(1);
             entry.set_version(next_ver);
-            entry.get_sub_head()
+            (entry.get_sub_head(), entry.get_notified_epoch())
         };
-        let target: DirtyTarget = self.dirty_target_from_head(sub_head);
-        let next_clock: u64 = self.get_clock().wrapping_add(1);
-        self.set_clock(next_clock);
-        if matches!(target, DirtyTarget::Empty) {
-            return false;
-        }
-        self.propagate_signal_dirty(idx, target);
-        true
+        self.finish_signal_write(idx, sub_head, prev_notified)
     }
 
     /// Atomically updates an optional deselected and newly selected `Selector` signal pair in one runtime borrow.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable reference to the reactive runtime.
     /// - `Option<SignalId>` - Previously selected key signal to set to `false`, if any.
     /// - `Option<SignalId>` - Newly selected key signal to set to `true`, if any.
     ///
@@ -771,7 +773,6 @@ impl ReactiveRuntime {
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable reference to the reactive runtime.
     /// - `SignalId` - Signal identifier to update.
     /// - `ValueType` - Candidate value compared using `PartialEq`.
     ///
@@ -789,7 +790,7 @@ impl ReactiveRuntime {
     {
         let slot: SlotId = id.slot();
         let idx: usize = slot.as_usize();
-        let sub_head: u32 = {
+        let (sub_head, prev_notified): (u32, u64) = {
             let Some(entry) = self.get_mut_signals().get_mut(idx) else {
                 return (false, false);
             };
@@ -805,15 +806,11 @@ impl ReactiveRuntime {
             *current = value;
             let next_ver: u64 = entry.get_version().wrapping_add(1);
             entry.set_version(next_ver);
-            entry.get_sub_head()
+            (entry.get_sub_head(), entry.get_notified_epoch())
         };
-        let target: DirtyTarget = self.dirty_target_from_head(sub_head);
-        let next_clock: u64 = self.get_clock().wrapping_add(1);
-        self.set_clock(next_clock);
-        if matches!(target, DirtyTarget::Empty) {
+        if !self.finish_signal_write(idx, sub_head, prev_notified) {
             return (true, false);
         }
-        self.propagate_signal_dirty(idx, target);
         let should_flush: bool = self.get_batch_depth() == 0
             && !self.get_flushing()
             && !self.get_pending_effects().is_empty();
@@ -1232,6 +1229,7 @@ impl ReactiveRuntime {
             sig.set_sub_tail(edge_idx);
             let next_count: u32 = sig.get_sub_count().saturating_add(1);
             sig.set_sub_count(next_count);
+            sig.set_notified_epoch(0);
             tail
         };
         if prev_sub != EDGE_NONE {
@@ -1948,61 +1946,122 @@ impl ReactiveRuntime {
         }
     }
 
-    /// Propagates dirty flags downstream from signal slot `signal_idx` using the reusable scratch queue.
+    /// Propagates dirty flags downstream from signal slot `signal_idx`, scheduling direct effects inline and queuing downstream memos in strict BFS order.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable reference to the reactive runtime.
     /// - `usize` - Signal arena slot index.
     pub(crate) fn mark_signal_subscribers_dirty(&mut self, signal_idx: usize) {
         let Self {
             signals,
+            effects,
             edges,
+            pending_effects,
             dirty_queue,
             ..
         } = self;
         dirty_queue.clear();
+        let mut scheduled_any: bool = false;
         if let Some(entry) = signals.get(signal_idx) {
             let mut cur: u32 = entry.get_sub_head();
             while cur != EDGE_NONE {
                 let edge: &ReactiveEdge = &edges[cur as usize];
-                dirty_queue.push((edge.get_sub_tag(), NodeState::Dirty));
+                let sub_tag: u32 = edge.get_sub_tag();
+                if is_effect_sub_tag(sub_tag) {
+                    let eff_idx: usize = decode_edge_tag_index(sub_tag);
+                    if let Some(eff_entry) = effects.get_mut(eff_idx)
+                        && eff_entry.get_alive()
+                    {
+                        if eff_entry.get_frozen_depth() > 0 {
+                            eff_entry.set_pending_while_frozen(true);
+                        } else if !eff_entry.get_scheduled() {
+                            eff_entry.set_scheduled(true);
+                            let eff_id: EffectId = EffectId::from_slot(SlotId::new(
+                                eff_idx as u32,
+                                eff_entry.get_generation(),
+                            ));
+                            pending_effects.push(eff_id);
+                            scheduled_any = true;
+                        }
+                    }
+                } else {
+                    dirty_queue.push((sub_tag, NodeState::Dirty));
+                }
                 cur = edge.get_next_sub();
             }
         }
-        self.drain_dirty_queue(false);
+        if scheduled_any {
+            notify_frame_needed();
+        }
+        if !dirty_queue.is_empty() {
+            self.drain_dirty_queue(false);
+        }
     }
 
-    /// Propagates dirty flags downstream from memo slot `memo_idx` using the reusable scratch queue.
+    /// Propagates dirty flags downstream from memo slot `memo_idx` in strict BFS order using the reusable scratch queue.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable reference to the reactive runtime.
     /// - `usize` - Memo arena slot index.
     pub(crate) fn mark_memo_subscribers_dirty(&mut self, memo_idx: usize) {
         let Self {
             memos,
+            effects,
             edges,
+            observer_stack,
+            pending_effects,
             dirty_queue,
             ..
         } = self;
         dirty_queue.clear();
+        let check_running: bool = !observer_stack.is_empty();
+        let mut scheduled_any: bool = false;
         if let Some(entry) = memos.get(memo_idx) {
             let mut cur: u32 = entry.get_sub_head();
             while cur != EDGE_NONE {
                 let edge: &ReactiveEdge = &edges[cur as usize];
-                dirty_queue.push((edge.get_sub_tag(), NodeState::Dirty));
+                let sub_tag: u32 = edge.get_sub_tag();
+                if is_effect_sub_tag(sub_tag) {
+                    let is_running: bool = check_running
+                        && observer_stack.iter().any(|frame: &Option<ObserverFrame>| {
+                            matches!(frame, Some(active) if active.get_sub_tag() == sub_tag)
+                        });
+                    if !is_running {
+                        let eff_idx: usize = decode_edge_tag_index(sub_tag);
+                        if let Some(eff_entry) = effects.get_mut(eff_idx)
+                            && eff_entry.get_alive()
+                        {
+                            if eff_entry.get_frozen_depth() > 0 {
+                                eff_entry.set_pending_while_frozen(true);
+                            } else if !eff_entry.get_scheduled() {
+                                eff_entry.set_scheduled(true);
+                                let eff_id: EffectId = EffectId::from_slot(SlotId::new(
+                                    eff_idx as u32,
+                                    eff_entry.get_generation(),
+                                ));
+                                pending_effects.push(eff_id);
+                                scheduled_any = true;
+                            }
+                        }
+                    }
+                } else {
+                    dirty_queue.push((sub_tag, NodeState::Dirty));
+                }
                 cur = edge.get_next_sub();
             }
         }
-        self.drain_dirty_queue(true);
+        if scheduled_any {
+            notify_frame_needed();
+        }
+        if !dirty_queue.is_empty() {
+            self.drain_dirty_queue(true);
+        }
     }
 
-    /// Drains the reusable `dirty_queue`, marking downstream memos and scheduling effects with zero allocations.
+    /// Drains the reusable `dirty_queue` in strict FIFO BFS order, marking downstream memos and scheduling effects inline with zero allocations.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable reference to the reactive runtime.
     /// - `bool` - `true` when propagating from a pulled memo recomputation (skipping currently executing effects on `observer_stack`).
     fn drain_dirty_queue(&mut self, from_memo: bool) {
         let Self {
@@ -2015,7 +2074,11 @@ impl ReactiveRuntime {
             ..
         } = self;
         let check_running: bool = from_memo && !observer_stack.is_empty();
-        while let Some((sub_tag, target_state)) = dirty_queue.pop() {
+        let mut scheduled_any: bool = false;
+        let mut head: usize = 0;
+        while head < dirty_queue.len() {
+            let (sub_tag, target_state): (u32, NodeState) = dirty_queue[head];
+            head += 1;
             if is_effect_sub_tag(sub_tag) {
                 if check_running
                     && observer_stack.iter().any(|frame: &Option<ObserverFrame>| {
@@ -2037,7 +2100,7 @@ impl ReactiveRuntime {
                             entry.get_generation(),
                         ));
                         pending_effects.push(eff_id);
-                        notify_frame_needed();
+                        scheduled_any = true;
                     }
                 }
             } else {
@@ -2056,11 +2119,41 @@ impl ReactiveRuntime {
                     let mut cur_edge: u32 = entry.get_sub_head();
                     while cur_edge != EDGE_NONE {
                         let edge: &ReactiveEdge = &edges[cur_edge as usize];
-                        dirty_queue.push((edge.get_sub_tag(), NodeState::Check));
+                        let down_tag: u32 = edge.get_sub_tag();
+                        if is_effect_sub_tag(down_tag) {
+                            let is_running: bool = check_running
+                                && observer_stack.iter().any(|frame: &Option<ObserverFrame>| {
+                                    matches!(frame, Some(active) if active.get_sub_tag() == down_tag)
+                                });
+                            if !is_running {
+                                let eff_idx: usize = decode_edge_tag_index(down_tag);
+                                if let Some(eff_entry) = effects.get_mut(eff_idx)
+                                    && eff_entry.get_alive()
+                                {
+                                    if eff_entry.get_frozen_depth() > 0 {
+                                        eff_entry.set_pending_while_frozen(true);
+                                    } else if !eff_entry.get_scheduled() {
+                                        eff_entry.set_scheduled(true);
+                                        let eff_id: EffectId = EffectId::from_slot(SlotId::new(
+                                            eff_idx as u32,
+                                            eff_entry.get_generation(),
+                                        ));
+                                        pending_effects.push(eff_id);
+                                        scheduled_any = true;
+                                    }
+                                }
+                            }
+                        } else {
+                            dirty_queue.push((down_tag, NodeState::Check));
+                        }
                         cur_edge = edge.get_next_sub();
                     }
                 }
             }
+        }
+        dirty_queue.clear();
+        if scheduled_any {
+            notify_frame_needed();
         }
     }
 
@@ -2487,7 +2580,6 @@ impl ReactiveRuntime {
                         if !eff.get_scheduled() {
                             eff.set_scheduled(true);
                             pending_effects.push(eff_id);
-                            notify_frame_needed();
                             any_resumed_dirty = true;
                         }
                     }
@@ -2516,6 +2608,7 @@ impl ReactiveRuntime {
             scope_stack_scratch,
             batch_depth,
             flushing,
+            clean_epoch,
             ..
         } = self;
         let root_slot: SlotId = id.slot();
@@ -2528,6 +2621,9 @@ impl ReactiveRuntime {
             return false;
         }
         root_entry.set_frozen(freeze);
+        if !freeze {
+            *clean_epoch = clean_epoch.wrapping_add(1).max(1);
+        }
         let root_children_empty: bool = root_entry.get_children().is_empty();
         let root_effects_empty: bool = root_entry.get_effects().is_empty();
         if root_children_empty && root_effects_empty {
@@ -2544,6 +2640,9 @@ impl ReactiveRuntime {
             )
         };
         if root_children_empty {
+            if any_resumed_dirty {
+                notify_frame_needed();
+            }
             return any_resumed_dirty && *batch_depth == 0 && !*flushing;
         }
         scope_stack_scratch.clear();
@@ -2568,6 +2667,9 @@ impl ReactiveRuntime {
                     any_resumed_dirty = true;
                 }
             }
+        }
+        if any_resumed_dirty {
+            notify_frame_needed();
         }
         any_resumed_dirty && *batch_depth == 0 && !*flushing
     }

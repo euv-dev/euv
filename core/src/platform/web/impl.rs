@@ -1167,7 +1167,7 @@ impl PlatformBackend for WebPlatform {
             self.get_mut_pending_events()
                 .push(WindowEvent::System(SystemEvent::DeviceMotion(motion)));
         }
-        take(self.get_mut_pending_events())
+        drain_events_preserving_capacity(self.get_mut_pending_events())
     }
 
     /// Pauses or resumes the browser `requestAnimationFrame` pump flag.

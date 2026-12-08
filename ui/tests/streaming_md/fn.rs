@@ -613,6 +613,126 @@ fn ai_chat_thread_message_and_composer_mount_and_interact_cleanly() {
 }
 
 #[test]
+fn ai_chat_composer_ime_preedit_commit_and_window_enter_clear_cleanly() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut config: AppConfig = AppConfig::default();
+    config.set_window(WindowConfig::default().set_size(960, 720).clone());
+    let mut app: App = App::headless(config).expect("headless app");
+    let draft_sig: Signal<String> = Signal::new(String::new());
+    let streaming_sig: Signal<bool> = Signal::new(false);
+    let sent_msgs: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let sent_cb: Rc<RefCell<Vec<String>>> = Rc::clone(&sent_msgs);
+    let root_id: NodeId = app.mount(move || {
+        EuvChatComposer::new(draft_sig, streaming_sig, tokens)
+            .on_send(move |text: &str| {
+                if let Ok(mut guard) = sent_cb.try_borrow_mut() {
+                    guard.push(text.to_string());
+                }
+            })
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("frame ime 1");
+    let input_node: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| find_node_by_role(tree, root_id, A11yRole::TextInput),
+            None,
+        )
+        .expect("composer input");
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(Some(input_node));
+        },
+        (),
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Ime(
+        wid,
+        ImeEvent::Preedit("nihao".to_string(), Some((5, 5))),
+    ));
+    let _: FrameStats = app.step_frame().expect("frame ime preedit");
+    let preedit_now: String = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(input_node)
+                .and_then(|node: &SceneNode| match node.get_kind() {
+                    NodeKind::Input(inp) => Some(inp.get_preedit().clone()),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        },
+        String::new(),
+    );
+    assert_eq!(preedit_now, "nihao");
+    app.dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Commit("你好".to_string())));
+    let _: FrameStats = app.step_frame().expect("frame ime commit");
+    assert_eq!(draft_sig.get_untracked(), "你好");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(
+            KeyCode::Enter,
+            Modifiers::new(true, false, false, false),
+            false,
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("frame shift enter");
+    assert_eq!(draft_sig.get_untracked(), "你好\n");
+    app.dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Commit("世界".to_string())));
+    let _: FrameStats = app.step_frame().expect("frame second commit");
+    assert_eq!(draft_sig.get_untracked(), "你好\n世界");
+    app.dispatch_window_event(WindowEvent::TextInput(wid, "\u{F702}\u{F703}".to_string()));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowLeft, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("frame arrow no garble");
+    assert_eq!(draft_sig.get_untracked(), "你好\n世界");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(
+            KeyCode::Character('z'),
+            Modifiers::new(false, false, false, true),
+            false,
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("frame undo");
+    assert_eq!(draft_sig.get_untracked(), "你好\n");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(
+            KeyCode::Character('z'),
+            Modifiers::new(true, false, false, true),
+            false,
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("frame redo");
+    assert_eq!(draft_sig.get_untracked(), "你好\n世界");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("frame enter send");
+    assert_eq!(sent_msgs.borrow().as_slice(), &["你好\n世界".to_string()]);
+    assert!(draft_sig.get_untracked().is_empty());
+    let input_after: (String, String, usize) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(input_node)
+                .and_then(|node: &SceneNode| match node.get_kind() {
+                    NodeKind::Input(inp) => Some((
+                        inp.get_value().clone(),
+                        inp.get_preedit().clone(),
+                        inp.get_caret(),
+                    )),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        },
+        (String::new(), String::new(), 0),
+    );
+    assert_eq!(input_after, (String::new(), String::new(), 0));
+}
+
+#[test]
 fn diff_viewer_computes_word_diffs_passes_34_theme_wcag_and_mounts_modes() {
     let old_src: &str =
         "line 1\nline 2\nline 3\nline 4\nlet count = 10;\nline 6\nline 7\nline 8\nline 9\n";
@@ -1206,5 +1326,524 @@ fn log_viewer_smooth_subpixel_scroll_avoids_rebuilds_on_ten_thousand_rows() {
     assert!(
         offset_mid.get_y() > 0.0,
         "mid-list scroll must keep non-zero sub-pixel local offset across overscan rows"
+    );
+}
+
+#[test]
+fn diff_viewer_preserves_leading_and_inline_whitespace_in_layout() {
+    reset_reactive_runtime();
+    let old_src: &str = "    pub fn compute(alpha: i32) -> i32 {\n\tlet sum: i32 = alpha + 1;\n}";
+    let new_src: &str = "    pub fn compute(alpha: i64) -> i64 {\n\tlet sum: i64 = alpha + 2;\n}";
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut config: AppConfig = AppConfig::default();
+    config.set_window(WindowConfig::default().set_size(960, 640).clone());
+    let mut app: App = App::headless(config).expect("headless app");
+    let root_id: NodeId = app.mount(move || {
+        EuvDiffViewer::new(old_src.to_string(), new_src.to_string(), tokens)
+            .old_title("Before (src/lib.rs)")
+            .new_title("After (src/lib.rs)")
+            .mode(DiffViewMode::Unified)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("diff whitespace frame");
+    let (found_indent_w, found_space_w, found_tab_w, found_rust_badge): (
+        Option<f32>,
+        Option<f32>,
+        Option<f32>,
+        bool,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut indent_w: Option<f32> = None;
+            let mut space_w: Option<f32> = None;
+            let mut tab_w: Option<f32> = None;
+            let mut rust_badge: bool = false;
+            let mut stack: Vec<NodeId> = vec![root_id];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if let NodeKind::Text(ref txt) = *node.get_kind() {
+                        let rect: Rect = node.get_layout_box().get_bounds();
+                        if txt.as_str() == "RUST" {
+                            rust_badge = true;
+                        }
+                        if txt.as_str() == "    " && indent_w.is_none() {
+                            assert_eq!(
+                                node.style_ref().get_text().get_overflow(),
+                                TextOverflow::Clip
+                            );
+                            indent_w = Some(rect.get_width());
+                        }
+                        if txt.as_str() == " "
+                            && node.style_ref().get_text().get_family() == FontFamily::Monospace
+                            && node.style_ref().get_text().get_overflow() == TextOverflow::Clip
+                            && rect.get_width() > 0.0
+                            && space_w.is_none()
+                        {
+                            space_w = Some(rect.get_width());
+                        }
+                        if txt.starts_with("    ") && txt.len() >= 4 && tab_w.is_none() {
+                            tab_w = Some(rect.get_width());
+                        }
+                    }
+                    for child in tree.children_iter(nid) {
+                        stack.push(child);
+                    }
+                }
+            }
+            (indent_w, space_w, tab_w, rust_badge)
+        },
+        (None, None, None, false),
+    );
+    assert!(
+        found_rust_badge,
+        "parenthesized filename title should resolve RUST language badge"
+    );
+    assert!(
+        found_indent_w.unwrap_or(0.0) > 20.0,
+        "4-space leading indentation must retain full monospace width, got {:?}",
+        found_indent_w
+    );
+    assert!(
+        found_space_w.unwrap_or(0.0) > 4.0,
+        "inline space token must retain positive monospace width, got {:?}",
+        found_space_w
+    );
+    assert!(
+        found_tab_w.unwrap_or(0.0) > 20.0,
+        "expanded tab indentation must retain positive monospace width, got {:?}",
+        found_tab_w
+    );
+}
+
+#[test]
+fn vscode_explorer_parses_jsonc_colors_porcelain_and_resolves_icons_and_svg_pixels() {
+    let jsonc: &str = "{\n  // comment\n  \"workbench.iconTheme\": \"vscode-icons\",\n  /* block */\n  \"workbench.colorTheme\": \"Eva Light Bold\",\n}\n";
+    let stripped: String = strip_jsonc(jsonc);
+    let parsed: Value = from_str(&stripped).expect("valid stripped json");
+    assert_eq!(
+        parsed.get("workbench.iconTheme").and_then(Value::as_str),
+        Some("vscode-icons")
+    );
+    assert_eq!(
+        parse_vscode_hex_color("#0065FF33"),
+        Some(Color::rgba(0x00, 0x65, 0xFF, 0x33))
+    );
+    assert_eq!(
+        parse_vscode_hex_color("#E1E4EB"),
+        Some(Color::rgb(0xE1, 0xE4, 0xEB))
+    );
+    assert_eq!(
+        parse_vscode_hex_color("#abc"),
+        Some(Color::rgb(0xAA, 0xBB, 0xCC))
+    );
+    let porcelain: &str = "!! target/\n!! dist/\nM  scripts/test/e2e-all.sh\nA  scripts/test/test-githooks.py\n M ui/src/component/ai_dev/diff/impl.rs\n?? notes.txt\n";
+    let statuses: BTreeMap<String, VscodeGitStatus> = parse_vscode_git_porcelain(porcelain);
+    assert_eq!(statuses.get("target"), Some(&VscodeGitStatus::Ignored));
+    assert_eq!(statuses.get("dist"), Some(&VscodeGitStatus::Ignored));
+    assert_eq!(
+        statuses.get("scripts/test/e2e-all.sh"),
+        Some(&VscodeGitStatus::StagedModified)
+    );
+    assert_eq!(
+        statuses.get("scripts/test/test-githooks.py"),
+        Some(&VscodeGitStatus::Added)
+    );
+    assert_eq!(
+        statuses.get("scripts/test"),
+        Some(&VscodeGitStatus::StagedModified)
+    );
+    assert_eq!(
+        statuses.get("scripts"),
+        Some(&VscodeGitStatus::StagedModified)
+    );
+    assert_eq!(
+        statuses.get("ui/src/component"),
+        Some(&VscodeGitStatus::Modified)
+    );
+    assert_eq!(statuses.get("ui"), Some(&VscodeGitStatus::Modified));
+    assert_eq!(statuses.get("notes.txt"), Some(&VscodeGitStatus::Untracked));
+    let light_pal: VscodeExplorerPalette = active_vscode_explorer_palette(ThemeMode::Light);
+    let dark_pal: VscodeExplorerPalette = active_vscode_explorer_palette(ThemeMode::Dark);
+    assert_ne!(light_pal.get_sidebar_bg(), dark_pal.get_sidebar_bg());
+    assert_eq!(
+        light_pal.color_for_git_status(VscodeGitStatus::StagedModified),
+        light_pal.get_git_stage_modified()
+    );
+    let icon_theme: Arc<VscodeIconTheme> = active_vscode_icon_theme();
+    if !icon_theme.get_icon_definitions().is_empty() {
+        let rust_light: &PathBuf = icon_theme
+            .resolve_file_icon_path("impl.rs", ThemeMode::Light)
+            .expect("rust light icon");
+        let rust_dark: &PathBuf = icon_theme
+            .resolve_file_icon_path("impl.rs", ThemeMode::Dark)
+            .expect("rust dark icon");
+        assert!(
+            rust_light
+                .file_name()
+                .and_then(|s: &OsStr| s.to_str())
+                .unwrap_or("")
+                .contains("light_rust")
+        );
+        assert!(
+            rust_dark
+                .file_name()
+                .and_then(|s: &OsStr| s.to_str())
+                .unwrap_or("")
+                .contains("rust")
+        );
+        for (file_name, expected_sub) in [
+            ("coverage-gate.py", "python"),
+            ("e2e-all.sh", "shell"),
+            ("README.md", "markdown"),
+            ("Cargo.toml", "cargo"),
+            ("config.toml", "toml"),
+        ] {
+            let resolved: &PathBuf = icon_theme
+                .resolve_file_icon_path(file_name, ThemeMode::Light)
+                .unwrap_or_else(|| panic!("expected icon for {file_name}"));
+            let fname: &str = resolved
+                .file_name()
+                .and_then(|s: &OsStr| s.to_str())
+                .unwrap_or("");
+            assert!(
+                fname.contains(expected_sub),
+                "expected {file_name} -> *{expected_sub}*, got {fname}"
+            );
+        }
+        for (folder_name, expanded, expected_sub) in [
+            (".github", false, "github"),
+            ("cli", false, "cli"),
+            ("dist", false, "dist"),
+            ("docs", false, "docs"),
+            ("scripts", false, "script"),
+            ("test", true, "test_opened"),
+            ("src", false, "src"),
+            ("ui", false, "component"),
+            ("assets", false, "asset"),
+            ("target", false, "dist"),
+            ("protocol", false, "default_folder.svg"),
+            ("protocol", true, "default_folder_opened.svg"),
+        ] {
+            let resolved: &PathBuf = icon_theme
+                .resolve_folder_icon_path(folder_name, expanded, false, ThemeMode::Light)
+                .unwrap_or_else(|| panic!("expected folder icon for {folder_name}"));
+            let fname: &str = resolved
+                .file_name()
+                .and_then(|s: &OsStr| s.to_str())
+                .unwrap_or("");
+            assert!(
+                fname.contains(expected_sub),
+                "expected folder {folder_name} (expanded={expanded}) -> *{expected_sub}*, got {fname}"
+            );
+        }
+        let normal_px: VscodeRasterIcon =
+            rasterize_vscode_svg_icon(rust_light, VSCODE_EXPLORER_ICON_RASTER_PX, false)
+                .expect("rasterized rust svg");
+        let dimmed_px: VscodeRasterIcon =
+            rasterize_vscode_svg_icon(rust_light, VSCODE_EXPLORER_ICON_RASTER_PX, true)
+                .expect("rasterized dimmed rust svg");
+        assert_eq!(normal_px.get_width(), VSCODE_EXPLORER_ICON_RASTER_PX);
+        assert_eq!(
+            normal_px.get_pixels().len(),
+            (VSCODE_EXPLORER_ICON_RASTER_PX * VSCODE_EXPLORER_ICON_RASTER_PX * 4) as usize
+        );
+        let max_alpha_norm: u8 = normal_px
+            .get_pixels()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c: &[u8; 4]| c[3])
+            .max()
+            .unwrap_or(0);
+        let max_alpha_dim: u8 = dimmed_px
+            .get_pixels()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c: &[u8; 4]| c[3])
+            .max()
+            .unwrap_or(0);
+        assert!(max_alpha_norm >= 200);
+        assert!(max_alpha_dim > 0 && max_alpha_dim < max_alpha_norm);
+    }
+}
+
+#[test]
+fn vscode_explorer_mounts_rows_and_dispatches_clicks_in_light_and_dark() {
+    let icon_theme: Arc<VscodeIconTheme> = active_vscode_icon_theme();
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        reset_reactive_runtime();
+        let palette: VscodeExplorerPalette = active_vscode_explorer_palette(mode);
+        let mut config: AppConfig = AppConfig::default();
+        config.set_window(WindowConfig::default().set_size(320, 480).clone());
+        let mut app: App = App::headless(config).expect("headless app");
+        let clicked: Rc<RefCell<Option<(String, bool)>>> = Rc::new(RefCell::new(None));
+        let clicked_cb: Rc<RefCell<Option<(String, bool)>>> = Rc::clone(&clicked);
+        let theme_for_mount: Arc<VscodeIconTheme> = Arc::clone(&icon_theme);
+        let root_id: NodeId = app.mount(move || {
+            let sample_rows: Vec<EuvVscodeExplorerRow> = vec![
+                EuvVscodeExplorerRow::new(
+                    "target".to_string(),
+                    "target".to_string(),
+                    String::new(),
+                    0,
+                    true,
+                    false,
+                    VscodeGitStatus::Ignored,
+                ),
+                EuvVscodeExplorerRow::new(
+                    "scripts".to_string(),
+                    "scripts".to_string(),
+                    String::new(),
+                    0,
+                    true,
+                    true,
+                    VscodeGitStatus::StagedModified,
+                ),
+                EuvVscodeExplorerRow::new(
+                    "scripts/e2e-all.sh".to_string(),
+                    "e2e-all.sh".to_string(),
+                    String::new(),
+                    1,
+                    false,
+                    false,
+                    VscodeGitStatus::StagedModified,
+                ),
+                EuvVscodeExplorerRow::new(
+                    "ui/src/impl.rs".to_string(),
+                    "impl.rs".to_string(),
+                    String::new(),
+                    2,
+                    false,
+                    false,
+                    VscodeGitStatus::Clean,
+                ),
+            ];
+            let mounted: Vec<NodeId> = mount_vscode_explorer_rows(
+                &sample_rows,
+                Some("scripts/e2e-all.sh"),
+                mode,
+                palette,
+                &theme_for_mount,
+                move |path: &str, is_dir: bool| {
+                    *clicked_cb.borrow_mut() = Some((path.to_string(), is_dir));
+                },
+            );
+            let col_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Height(Length::Percent(100.0))
+                FlexDirection::Column
+                Background(palette.get_sidebar_bg())
+            };
+            let container: NodeId = view! {
+                column {
+                    style: col_style
+                }
+            };
+            let scene: SceneHandle = current_context().get_scene().clone();
+            scene.with_write(
+                |tree: &mut SceneTree| {
+                    for child in mounted {
+                        tree.append_child(container, child);
+                    }
+                },
+                (),
+            );
+            container
+        });
+        let _: FrameStats = app.step_frame().expect("vscode explorer frame");
+        let child_rows: Vec<NodeId> = app
+            .get_scene()
+            .with_read(|tree: &SceneTree| tree.children_vec(root_id), Vec::new());
+        assert_eq!(child_rows.len(), 4);
+        let row_h: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.node_screen_bounds(child_rows[2])
+                    .map(|r: Rect| r.get_height())
+                    .unwrap_or(0.0)
+            },
+            0.0,
+        );
+        assert!((row_h - VSCODE_EXPLORER_ROW_HEIGHT).abs() <= 0.5);
+        let _: bool = fire_node_event(
+            &app,
+            UiEvent::new(child_rows[2], UiEventKind::Click(Point::default())),
+        );
+        assert_eq!(
+            *clicked.borrow(),
+            Some(("scripts/e2e-all.sh".to_string(), false))
+        );
+    }
+}
+
+#[test]
+fn ai_chat_message_containers_auto_fit_text_width_height_and_streaming_growth() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut config: AppConfig = AppConfig::default();
+    config.set_window(WindowConfig::default().set_size(900, 960).clone());
+    let mut app: App = App::headless(config).expect("headless app");
+    let user_short_sig: Signal<String> = Signal::new("你好".to_string());
+    let user_idle_sig: Signal<bool> = Signal::new(false);
+    let asst_short_sig: Signal<String> = Signal::new("已收到".to_string());
+    let asst_rich_sig: Signal<String> = Signal::new("**已收到**".to_string());
+    let asst_long_sig: Signal<String> = Signal::new(
+        "这是一段较长的中文与 Markdown 混合回答，用于验证对话气泡容器在面对多行自然换行段落、**强调语法** 以及代码块时能够平滑扩展至最大阅读宽度并自动增高，绝不发生文字裁切或溢出。\n\n```rust\nfn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n```"
+            .to_string(),
+    );
+    let asst_idle_sig: Signal<bool> = Signal::new(false);
+    let stream_content_sig: Signal<String> = Signal::new("Hi".to_string());
+    let stream_active_sig: Signal<bool> = Signal::new(true);
+    let lane_nodes_cell: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
+    let lane_nodes_mount: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&lane_nodes_cell);
+    let _root_id: NodeId = app.mount(move || {
+        let user_short: NodeId =
+            EuvChatMessage::new(ChatRole::User, user_short_sig, user_idle_sig, tokens)
+                .author("You")
+                .mount();
+        let asst_short: NodeId =
+            EuvChatMessage::new(ChatRole::Assistant, asst_short_sig, asst_idle_sig, tokens)
+                .author("Agent")
+                .mount();
+        let asst_rich: NodeId =
+            EuvChatMessage::new(ChatRole::Assistant, asst_rich_sig, asst_idle_sig, tokens)
+                .author("Agent")
+                .mount();
+        let asst_long: NodeId =
+            EuvChatMessage::new(ChatRole::Assistant, asst_long_sig, asst_idle_sig, tokens)
+                .author("Agent")
+                .mount();
+        let stream_msg: NodeId = EuvChatMessage::new(
+            ChatRole::Assistant,
+            stream_content_sig,
+            stream_active_sig,
+            tokens,
+        )
+        .author("Agent")
+        .mount();
+        *lane_nodes_mount.borrow_mut() =
+            vec![user_short, asst_short, asst_rich, asst_long, stream_msg];
+        let lane_st: Style = style! {
+            Width(Length::Px(900.0))
+            FlexDirection::Column
+            Gap(SPACE_MD)
+            Padding(Edges::all(SPACE_SM))
+        };
+        view! {
+            column {
+                style: lane_st
+                { user_short }
+                { asst_short }
+                { asst_rich }
+                { asst_long }
+                { stream_msg }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("frame 1");
+    let measure_bubble = move |app_ref: &App, msg_root: NodeId| -> Rect {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                let kids: Vec<NodeId> = tree.children_vec(msg_root);
+                let bubble_id: NodeId = kids[1];
+                tree.node_screen_bounds(bubble_id).unwrap_or_default()
+            },
+            Rect::default(),
+        )
+    };
+    let nodes: Vec<NodeId> = lane_nodes_cell.borrow().clone();
+    let user_short_b: Rect = measure_bubble(&app, nodes[0]);
+    let asst_short_b: Rect = measure_bubble(&app, nodes[1]);
+    let asst_rich_b: Rect = measure_bubble(&app, nodes[2]);
+    let asst_long_b: Rect = measure_bubble(&app, nodes[3]);
+    let stream_b_1: Rect = measure_bubble(&app, nodes[4]);
+    let _: bool = stream_content_sig.set(
+        "Streaming response expanding across multiple lines with **bold highlights** and CJK characters to verify live dynamic width and height growth inside the assistant bubble container.\n\n第二段继续补充更多说明内容，确保流式输出期间气泡高度持续平滑增长。"
+            .to_string(),
+    );
+    let _: FrameStats = app.step_frame().expect("frame 2");
+    let stream_b_2: Rect = measure_bubble(&app, nodes[4]);
+    let _: bool = stream_active_sig.set(false);
+    let _: FrameStats = app.step_frame().expect("frame 3");
+    let stream_b_3: Rect = measure_bubble(&app, nodes[4]);
+    let _: bool = user_short_sig.set(
+        "现在用户消息突然变长了很多很多文字，用来验证 DIRTY_TEXT 失效后文本宽度与换行高度都会立即更新。"
+            .to_string(),
+    );
+    let _: FrameStats = app.step_frame().expect("frame 4");
+    let user_grown_b: Rect = measure_bubble(&app, nodes[0]);
+    println!(
+        "CHAT_AUTOFIT user_short=({:.1},{:.1}) asst_short=({:.1},{:.1}) asst_rich=({:.1},{:.1}) asst_long=({:.1},{:.1}) stream1=({:.1},{:.1}) stream2=({:.1},{:.1}) stream3=({:.1},{:.1}) user_grown=({:.1},{:.1})",
+        user_short_b.get_width(),
+        user_short_b.get_height(),
+        asst_short_b.get_width(),
+        asst_short_b.get_height(),
+        asst_rich_b.get_width(),
+        asst_rich_b.get_height(),
+        asst_long_b.get_width(),
+        asst_long_b.get_height(),
+        stream_b_1.get_width(),
+        stream_b_1.get_height(),
+        stream_b_2.get_width(),
+        stream_b_2.get_height(),
+        stream_b_3.get_width(),
+        stream_b_3.get_height(),
+        user_grown_b.get_width(),
+        user_grown_b.get_height(),
+    );
+    assert!(
+        user_short_b.get_width() > 30.0 && user_short_b.get_width() < 220.0,
+        "user_short={user_short_b:?} asst_short={asst_short_b:?} asst_rich={asst_rich_b:?} asst_long={asst_long_b:?} stream1={stream_b_1:?} stream2={stream_b_2:?} stream3={stream_b_3:?} user_grown={user_grown_b:?}"
+    );
+    assert!(
+        user_short_b.get_height() >= 24.0 && user_short_b.get_height() <= 68.0,
+        "user_short height out of range: {user_short_b:?}"
+    );
+    assert!(
+        asst_short_b.get_width() > 30.0 && asst_short_b.get_width() < 240.0,
+        "asst_short={asst_short_b:?} asst_rich={asst_rich_b:?} asst_long={asst_long_b:?} stream1={stream_b_1:?} stream2={stream_b_2:?} stream3={stream_b_3:?}"
+    );
+    assert!(
+        asst_short_b.get_height() >= 24.0 && asst_short_b.get_height() <= 68.0,
+        "asst_short height out of range: {asst_short_b:?}"
+    );
+    assert!(
+        asst_rich_b.get_width() > 30.0 && asst_rich_b.get_width() < 240.0,
+        "asst_rich width out of range: {asst_rich_b:?}"
+    );
+    assert!(
+        asst_rich_b.get_height() >= 24.0 && asst_rich_b.get_height() <= 68.0,
+        "asst_rich height out of range: {asst_rich_b:?}"
+    );
+    assert!(
+        asst_long_b.get_width() > asst_short_b.get_width() * 2.0,
+        "asst_long should expand wider than short bubble: long={asst_long_b:?} short={asst_short_b:?}"
+    );
+    assert!(
+        asst_long_b.get_width() <= 900.0,
+        "asst_long should never overflow viewport: {asst_long_b:?}"
+    );
+    assert!(
+        asst_long_b.get_height() > asst_short_b.get_height() * 1.8,
+        "asst_long should grow taller than short bubble: long={asst_long_b:?} short={asst_short_b:?}"
+    );
+    assert!(
+        stream_b_1.get_width() > 24.0 && stream_b_1.get_width() < 220.0,
+        "stream initial bubble should shrink-wrap: {stream_b_1:?}"
+    );
+    assert!(
+        stream_b_2.get_width() > stream_b_1.get_width() * 1.8,
+        "stream bubble should widen on chunk growth: before={stream_b_1:?} after={stream_b_2:?}"
+    );
+    assert!(
+        stream_b_2.get_height() > stream_b_1.get_height() * 1.5,
+        "stream bubble should grow taller on chunk growth: before={stream_b_1:?} after={stream_b_2:?}"
+    );
+    assert!(
+        stream_b_3.get_height() <= stream_b_2.get_height(),
+        "stream bubble should not gain phantom height after finishing: streaming={stream_b_2:?} finished={stream_b_3:?}"
+    );
+    assert!(
+        user_grown_b.get_width() > user_short_b.get_width() * 2.0,
+        "user bubble should grow when content_sig updates: before={user_short_b:?} after={user_grown_b:?}"
     );
 }

@@ -888,10 +888,13 @@ impl SplitLayoutCache {
             return (idx, 1);
         }
         if is_dirty && invalidated_epochs[idx] != *pass_epoch {
+            let wrapped: bool = content_gens[idx] == u32::MAX;
             let next_gen: u32 = content_gens[idx].wrapping_add(1).max(1);
             content_gens[idx] = next_gen;
             invalidated_epochs[idx] = *pass_epoch;
-            measure_slots[idx] = [MeasureCacheSlot::default(); MEASURE_CACHE_SLOTS];
+            if wrapped {
+                measure_slots[idx] = [MeasureCacheSlot::default(); MEASURE_CACHE_SLOTS];
+            }
             final_slots[idx] = None;
             return (idx, next_gen);
         }
@@ -1001,6 +1004,162 @@ impl SplitLayoutCache {
         } else {
             None
         }
+    }
+
+    /// Reads the previous committed `FinalLayoutSlot` for `node_id` guarded only by live `NodeId::generation`, used for O(dirty + depth) boundary relayout before invalidation.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Target scene node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<FinalLayoutSlot>` - Most recent committed `FinalLayoutSlot` for `node_id`, if valid.
+    #[must_use]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    pub(crate) fn lookup_previous_final(&self, node_id: NodeId) -> Option<FinalLayoutSlot> {
+        let idx: usize = node_id.as_usize();
+        let Self {
+            node_gens,
+            final_slots,
+            ..
+        } = self;
+        if idx < node_gens.len() && node_gens[idx] == node_id.get_generation() {
+            final_slots[idx]
+        } else {
+            None
+        }
+    }
+
+    /// Ensures all dense SoA cache vectors cover at least `len` arena slots in one upfront pass.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Required minimum arena slot length.
+    pub(crate) fn ensure_len(&mut self, len: usize) {
+        let Self {
+            node_gens,
+            content_gens,
+            invalidated_epochs,
+            measure_slots,
+            final_slots,
+            text_hashes,
+            subtree_bounds,
+            subtree_flags,
+            snapshot_seen_gen,
+            ..
+        } = self;
+        if len > node_gens.len() {
+            node_gens.resize(len, 0);
+            content_gens.resize(len, 0);
+            invalidated_epochs.resize(len, 0);
+            measure_slots.resize(len, [MeasureCacheSlot::default(); MEASURE_CACHE_SLOTS]);
+            final_slots.resize(len, None);
+            text_hashes.resize(len, NodeTextHashSlot::default());
+            subtree_bounds.resize(len, Rect::default());
+            subtree_flags.resize(len, 0);
+            snapshot_seen_gen.resize(len, 0);
+        }
+    }
+
+    /// Commits a single parallel-solved node directly into `SplitLayoutCache` without zeroing 4-slot measure arrays.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Arena slot index (`< node_gens.len()`).
+    /// - `u32` - Live `NodeId::generation`.
+    /// - `Option<FinalLayoutSlot>` - Optional committed final slot (its `subtree_gen` is stamped in place).
+    /// - `Rect` - Computed subtree visual/hit bounds.
+    /// - `bool` - Whether any direct child has non-zero `z_index`.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    pub(crate) fn commit_parallel_slot(
+        &mut self,
+        idx: usize,
+        node_gen: u32,
+        slot_opt: Option<FinalLayoutSlot>,
+        sub_bounds: Rect,
+        has_nonzero_z: bool,
+    ) {
+        let Self {
+            node_gens,
+            content_gens,
+            invalidated_epochs,
+            measure_slots,
+            final_slots,
+            text_hashes,
+            subtree_bounds,
+            subtree_flags,
+            pass_epoch,
+            ..
+        } = self;
+        let next_gen: u32 = if node_gens[idx] != node_gen {
+            node_gens[idx] = node_gen;
+            content_gens[idx] = 1;
+            invalidated_epochs[idx] = *pass_epoch;
+            measure_slots[idx] = [MeasureCacheSlot::default(); MEASURE_CACHE_SLOTS];
+            text_hashes[idx] = NodeTextHashSlot::default();
+            1
+        } else {
+            let wrapped: bool = content_gens[idx] == u32::MAX;
+            let bumped: u32 = content_gens[idx].wrapping_add(1).max(1);
+            content_gens[idx] = bumped;
+            invalidated_epochs[idx] = *pass_epoch;
+            if wrapped {
+                measure_slots[idx] = [MeasureCacheSlot::default(); MEASURE_CACHE_SLOTS];
+            }
+            bumped
+        };
+        if let Some(mut slot) = slot_opt {
+            slot.subtree_gen = next_gen;
+            let hidden: bool = slot.hidden;
+            let space: AvailableSpace = slot.space;
+            let size: Size = slot.size;
+            let dep_flags: u8 = slot.dep_flags;
+            let min_avail_w: f32 = slot.min_avail_w;
+            final_slots[idx] = Some(slot);
+            if !hidden {
+                let (known_w, known_h): (f32, f32) = space.known_dimensions();
+                let vp: Size = space.get_viewport();
+                measure_slots[idx][0] = MeasureCacheSlot {
+                    occupied: true,
+                    known_w,
+                    known_h,
+                    avail_w: space.get_width(),
+                    avail_h: space.get_height(),
+                    viewport_w: vp.get_width(),
+                    viewport_h: vp.get_height(),
+                    min_avail_w,
+                    run_mode: LayoutRunMode::PerformLayout,
+                    content_gen: next_gen,
+                    dep_flags,
+                    size,
+                };
+            }
+        } else {
+            final_slots[idx] = None;
+        }
+        subtree_bounds[idx] = sub_bounds;
+        subtree_flags[idx] = if has_nonzero_z {
+            SUBTREE_FLAG_VALID | SUBTREE_FLAG_NONZERO_Z_CHILD
+        } else {
+            SUBTREE_FLAG_VALID
+        };
+    }
+
+    /// Returns whether this cache was last synced against `root_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Active root node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `synced_root` matches `root_id` and is valid.
+    #[must_use]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    pub(crate) fn has_synced_root(&self, root_id: NodeId) -> bool {
+        let Self { synced_root, .. } = self;
+        *synced_root == root_id && synced_root.is_valid()
     }
 
     /// Writes `slot` into `final_slots[idx]` without touching `measure_slots[idx]`.

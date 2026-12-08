@@ -2586,6 +2586,8 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
         } else {
             None
         };
+        let clip_x0: u32 = (task.get_restore_x0_bytes() / 4) as u32;
+        let clip_x1: u32 = clip_x0.saturating_add((task.get_restore_row_bytes() / 4) as u32);
         local_shaded += SoftwareRenderer::render_band(
             &mut band,
             commands,
@@ -2598,7 +2600,7 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
                 band_indices,
             },
             atlas,
-            (job.scale, job.aa),
+            (job.scale, job.aa, clip_x0, clip_x1),
         );
     }
     if local_shaded > 0 {

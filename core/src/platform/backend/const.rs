@@ -1,27 +1,23 @@
-/// Error prefix when a requested OS window handle does not exist.
-pub(crate) const ERR_WINDOW_NOT_FOUND: &str = "window handle not found";
-
-/// Error prefix when the native OS API fails to initialize a display or window.
-pub(crate) const ERR_NATIVE_INIT_FAILED: &str = "native platform initialization failed";
-
-/// Error prefix when a requested graphics surface operation is unsupported.
-pub(crate) const ERR_SURFACE_UNAVAILABLE: &str = "native rendering surface unavailable";
-
-/// Shared GLSL ES 3.00 fullscreen quad vertex shader for hardware 3D sky and ocean passes.
-#[cfg(any(target_os = "android", target_os = "linux", target_arch = "wasm32"))]
-pub(crate) const GLSL_ES3_SCENE_FULLSCREEN_VERT: &str = "#version 300 es\n\
+pub const GLSL_ES3_SCENE_BOAT_FRAG: &str = "#version 300 es\n\
 precision highp float;\n\
-precision highp int;\n\
-out highp vec2 v_uv;\n\
+in vec4 v_color;\n\
+out vec4 out_color;\n\
 void main() {\n\
-    vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n\
-    gl_Position = vec4(p, 1.0, 1.0);\n\
-    v_uv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);\n\
+    out_color = v_color;\n\
 }\n";
 
-/// Shared GLSL ES 3.00 analytical ocean wave, refraction, foam, wake, and caustics fragment shader.
-#[cfg(any(target_os = "android", target_os = "linux", target_arch = "wasm32"))]
-pub(crate) const GLSL_ES3_SCENE_OCEAN_FRAG: &str = r#"#version 300 es
+pub const GLSL_ES3_SCENE_BOAT_VERT: &str = "#version 300 es\n\
+precision highp float;\n\
+layout(location = 0) in vec4 a_pos_ndc;\n\
+layout(location = 1) in vec4 a_color;\n\
+out vec4 v_color;\n\
+void main() {\n\
+    float w = max(a_pos_ndc.w, 1.0e-4);\n\
+    gl_Position = vec4(a_pos_ndc.xy * w, (a_pos_ndc.z * 2.0 - 1.0) * w, w);\n\
+    v_color = a_color;\n\
+}\n";
+
+pub const GLSL_ES3_SCENE_OCEAN_FRAG: &str = r#"#version 300 es
 precision highp float;
 precision highp int;
 precision highp sampler2D;
@@ -87,7 +83,31 @@ float euv_cloud_fbm(vec2 p, int octs) {
     }
     return clamp(val, 0.0, 1.0);
 }
-vec3 euv_sky(vec3 ray, vec3 sun_dir, vec2 sun_az_dir, float sim_time, bool high_detail) {
+vec3 euv_horizon_sky_col(vec3 ray, vec3 sun_dir, vec2 sun_az_dir) {
+    float rxz2 = dot(ray.xz, ray.xz);
+    vec2 ray_az = (rxz2 > 1.0e-6) ? (ray.xz * inversesqrt(rxz2)) : vec2(0.0, 1.0);
+    vec3 h_ray = vec3(ray_az.x, 0.0, ray_az.y);
+    float h_sdot = clamp(dot(h_ray, sun_dir), 0.0, 1.0);
+    float h_sp2 = h_sdot * h_sdot;
+    float h_sp4 = h_sp2 * h_sp2;
+    float h_sp16 = h_sp4 * h_sp4 * h_sp4 * h_sp4;
+    float h_sp64 = h_sp16 * h_sp16 * h_sp16 * h_sp16;
+    float h_az = clamp(dot(ray_az, sun_az_dir), 0.0, 1.0);
+    float h_az2 = h_az * h_az;
+    float h_az4 = h_az2 * h_az2;
+    float h_disk = smoothstep(0.99910, 0.99968, h_sdot);
+    float h_corona_inner = exp(-(1.0 - h_sdot) * 420.0);
+    float h_corona_outer = exp(-(1.0 - h_sdot) * 42.0);
+    return vec3(0.56, 0.70, 0.76)
+        + vec3(0.62, 0.34, 0.08) * h_az4
+        + vec3(0.85, 0.58, 0.24) * h_sp16
+        + vec3(1.25, 0.96, 0.58) * h_sp64
+        + vec3(0.32, 0.22, 0.11) * h_sp4
+        + vec3(4.6, 3.95, 2.95) * h_disk
+        + vec3(1.35, 1.02, 0.60) * h_corona_inner
+        + vec3(0.32, 0.24, 0.13) * h_corona_outer;
+}
+vec3 euv_sky(vec3 ray, vec3 sun_dir, vec2 sun_az_dir, float sim_time, bool high_detail, bool eval_clouds) {
     float ry = max(ray.y, 0.0);
     float sdot = clamp(dot(ray, sun_dir), 0.0, 1.0);
     float sp2 = sdot * sdot;
@@ -113,7 +133,7 @@ vec3 euv_sky(vec3 ray, vec3 sun_dir, vec2 sun_az_dir, float sim_time, bool high_
     base_sky += vec3(0.32, 0.22, 0.11) * (sp4 * (0.30 + 0.70 * horiz_band));
     float horiz_clear = smoothstep(0.014, 0.115, ry);
     float cloud_alpha = 0.0;
-    if (horiz_clear > 0.001) {
+    if (eval_clouds && horiz_clear > 0.001) {
         float t_shell = (sqrt(ry * ry + 0.08) - ry) * 25.0;
         vec2 base_c = ray.xz * (t_shell * 0.46) + vec2(sim_time * 0.016, -sim_time * 0.009);
         float warp_a = euv_noise(base_c * 0.48 + vec2(3.1, -1.4));
@@ -147,7 +167,7 @@ vec3 euv_sky(vec3 ray, vec3 sun_dir, vec2 sun_az_dir, float sim_time, bool high_
     }
     return base_sky;
 }
-vec2 euv_coastal_island_h(float ax) {
+vec2 euv_coastal_island_h(float ax, float d_ax) {
     float far_h = 0.0;
     if (ax < 0.08) {
         float dl_f = (ax + 0.62) * (1.0 / 0.34);
@@ -166,11 +186,15 @@ vec2 euv_coastal_island_h(float ax) {
         float dr_n = (ax - 0.34) * (1.0 / 0.24);
         float db_n = (ax - 0.165) * (1.0 / 0.052);
         float di_n = (ax - 0.025) * (1.0 / 0.022);
+        float bluff_nyq = 46.0 * d_ax * 1.5;
+        float bluff_aa = (bluff_nyq < 4.5) ? exp(-0.5 * bluff_nyq * bluff_nyq) : 0.0;
+        float islet_nyq = 95.0 * d_ax * 1.5;
+        float islet_aa = (islet_nyq < 4.5) ? exp(-0.5 * islet_nyq * islet_nyq) : 0.0;
         float near_r = max(
             0.048 * exp(-dr_n * dr_n) * (0.66 + 0.22 * sin(ax * 15.0 - 1.1) + 0.12 * cos(ax * 31.0 + 0.5)),
-            0.0265 * exp(-db_n * db_n) * (0.90 + 0.10 * cos(ax * 46.0))
+            0.0265 * exp(-db_n * db_n) * (0.90 + 0.10 * bluff_aa * cos(ax * 46.0))
         );
-        float islet = 0.013 * exp(-di_n * di_n) * (0.78 + 0.22 * cos(ax * 95.0));
+        float islet = 0.013 * exp(-di_n * di_n) * (0.78 + 0.22 * islet_aa * cos(ax * 95.0));
         near_h = max(near_h, max(near_r, islet));
     }
     return vec2(far_h, near_h);
@@ -186,45 +210,56 @@ float euv_ocean_swell_h(vec2 wp, float sim_time, float agitation) {
     float h1 = 0.172 * (exp(-(1.0 - sin(ph1)) * 0.85) - 0.42);
     return (h0 + h1) * agitation;
 }
-vec3 euv_coastal_horizon(vec3 base_sky, vec3 ray, float sim_time, float d_rx, float d_ry) {
+vec3 euv_coastal_horizon(vec3 base_sky, vec3 horiz_mist, vec3 ray, float sim_time, float d_rx, float d_ry) {
     float ry = ray.y;
     if (ry >= 0.095 || ray.z <= 0.15) {
         return base_sky;
     }
-    float ax = ray.x / max(ray.z, 0.25);
-    vec2 ih = euv_coastal_island_h(ax);
-    vec2 ih_p = euv_coastal_island_h(ax + 0.008);
+    float inv_rz = 1.0 / max(ray.z, 0.25);
+    float ax = ray.x * inv_rz;
+    float d_ax = d_rx * inv_rz;
+    float eps_ax = 0.004;
+    vec2 ih = euv_coastal_island_h(ax, d_ax);
+    vec2 ih_p = euv_coastal_island_h(ax + eps_ax, d_ax);
+    vec2 ih_m = euv_coastal_island_h(ax - eps_ax, d_ax);
     float far_h = ih.x;
     float near_h = ih.y;
-    float aa_y = max(d_ry * 1.25, 0.0012);
-    float aa_x = max(d_rx * 1.25, 0.0012);
-    vec3 horiz_mist = vec3(0.58, 0.72, 0.78);
+    float far_dh = (ih_p.x - ih_m.x) * (0.5 / eps_ax);
+    float near_dh = (ih_p.y - ih_m.y) * (0.5 / eps_ax);
+    float aa_y = max(d_ry * 1.25, 0.0009);
+    float aa_x = max(d_ax * 1.25, 0.0009);
+    float far_aa = max(length(vec2(d_ry, far_dh * d_ax)) * 1.25, 0.0009);
+    float near_aa = max(length(vec2(d_ry, near_dh * d_ax)) * 1.25, 0.0009);
+    float waterline_aa = max(d_ry * 1.85, 0.0010);
+    float waterline_fade = smoothstep(0.0, waterline_aa, ry);
     vec3 col = base_sky;
-    if (far_h > 0.002 && ry < far_h + aa_y * 2.0) {
-        float far_mask = 1.0 - smoothstep(far_h - aa_y, far_h + aa_y, ry);
-        float far_slope = clamp((ih_p.x - far_h) * 42.0, -1.0, 1.0);
+    if (far_h > 0.002 && ry < far_h + far_aa * 2.0) {
+        float far_mask = (1.0 - smoothstep(far_h - far_aa, far_h + far_aa, ry)) * waterline_fade;
+        float far_slope = clamp(far_dh * 0.34, -1.0, 1.0);
         float far_sun = clamp(0.50 + far_slope * 0.45, 0.15, 1.0);
         vec3 far_col = mix(vec3(0.18, 0.30, 0.48), vec3(0.44, 0.52, 0.62), far_sun);
-        float far_haze = 0.46 - 0.14 * smoothstep(0.0, 0.07, ry);
+        float far_haze = 0.48 - 0.14 * smoothstep(0.0, 0.07, ry);
         far_col = mix(far_col, horiz_mist, far_haze);
         col = mix(col, far_col, far_mask);
     }
-    if (near_h > 0.002 && ry < near_h + aa_y * 2.0) {
-        float near_mask = 1.0 - smoothstep(near_h - aa_y, near_h + aa_y, ry);
-        float near_slope = clamp((ih_p.y - near_h) * 48.0, -1.0, 1.0);
+    if (near_h > 0.002 && ry < near_h + near_aa * 2.0) {
+        float near_mask = (1.0 - smoothstep(near_h - near_aa, near_h + near_aa, ry)) * waterline_fade;
+        float near_slope = clamp(near_dh * 0.38, -1.0, 1.0);
         float sun_side = clamp(0.50 + near_slope * 0.48, 0.12, 1.0);
         float cliff_band = smoothstep(0.003, 0.014, ry);
-        float ridge_tex = 0.85 + 0.15 * sin(ax * 76.0 + ry * 155.0);
+        float ridge_nyq = 76.0 * d_ax * 1.5;
+        float ridge_aa = (ridge_nyq < 4.5) ? exp(-0.5 * ridge_nyq * ridge_nyq) : 0.0;
+        float ridge_tex = 0.85 + 0.15 * ridge_aa * sin(ax * 76.0 + ry * 155.0);
         vec3 beach_sand = vec3(0.74, 0.66, 0.50);
         vec3 cliff_warm = vec3(0.32, 0.42, 0.28) * ridge_tex;
         vec3 cliff_cool = vec3(0.15, 0.27, 0.34) * ridge_tex;
         vec3 land_col = mix(beach_sand, mix(cliff_cool, cliff_warm, sun_side), cliff_band);
-        float surf_fade = smoothstep(0.0, aa_y * 2.0, ry);
-        float surf_line = (1.0 - smoothstep(0.0005, max(0.0038, aa_y * 2.4), ry)) * 0.42 * surf_fade;
+        float surf_fade = smoothstep(0.0, waterline_aa * 1.15, ry);
+        float surf_line = (1.0 - smoothstep(waterline_aa * 0.6, max(0.0042, waterline_aa * 2.4), ry)) * 0.36 * surf_fade;
         land_col = mix(land_col, vec3(0.95, 0.97, 1.0), surf_line);
-        float near_haze = 0.26 - 0.08 * smoothstep(0.0, 0.048, ry);
+        float near_haze = 0.28 - 0.08 * smoothstep(0.0, 0.048, ry);
         land_col = mix(land_col, horiz_mist, near_haze);
-        col = mix(col, land_col, near_mask * smoothstep(0.0, aa_y * 1.6, ry));
+        col = mix(col, land_col, near_mask);
     }
     float lh_ax = 0.165;
     float lh_dx = abs(ax - lh_ax);
@@ -295,16 +330,27 @@ void main() {
     float inv_rlen = inversesqrt(dot(ray_u, ray_u));
     vec3 ray = ray_u * inv_rlen;
     float inv_res_y = max(abs(dFdy(v_uv.y)), 1.0 / 16384.0);
-    float d_ry = (2.0 * inv_res_y) * inv_rlen * max(1.0 - ray.y * ray.y, 0.15);
-    float d_rx = (2.0 * inv_res_y) * inv_rlen;
+    float base_d_ry = (2.0 * inv_res_y) * inv_rlen * max(1.0 - ray.y * ray.y, 0.15);
+    float base_d_rx = (2.0 * inv_res_y) * inv_rlen;
+    float d_ry = max(length(vec2(dFdx(ray.y), dFdy(ray.y))), base_d_ry);
+    float d_rx = max(length(vec2(dFdx(ray.x), dFdy(ray.x))), base_d_rx);
     vec3 hdr;
     if (ray.y >= 0.0) {
-        hdr = euv_sky(ray, sun_dir, sun_az_dir, sim_time, true);
-        hdr = euv_coastal_horizon(hdr, ray, sim_time, d_rx, d_ry);
+        hdr = euv_sky(ray, sun_dir, sun_az_dir, sim_time, true, true);
+        vec3 h_mist = euv_horizon_sky_col(ray, sun_dir, sun_az_dir);
+        hdr = euv_coastal_horizon(hdr, h_mist, ray, sim_time, d_rx, d_ry);
     } else {
         float neg_ry_true = max(-ray.y, 1.0e-4);
         float dist_true = 1.42 / neg_ry_true;
         float dist = min(dist_true, 600.0);
+        float horiz_blend = exp(-neg_ry_true * 96.0);
+        float dist_haze = 1.0 - exp(-dist * 0.0020);
+        float pixel_hor_aa = 1.0 - smoothstep(0.0, d_ry * 2.45, neg_ry_true);
+        float atm_mix = clamp(max(max(horiz_blend, dist_haze), pixel_hor_aa), 0.0, 1.0);
+        float atm_w = clamp((atm_mix - 0.002) * (1.0 / 0.998), 0.0, 1.0);
+        if (neg_ry_true <= d_ry * 1.10 || atm_w >= 0.995) {
+            hdr = euv_horizon_sky_col(ray, sun_dir, sun_az_dir);
+        } else {
         float px_span_z = dist_true * (d_ry / neg_ry_true);
         float px_span_x = dist_true * d_rx;
         float px_span = max(px_span_z, px_span_x);
@@ -368,7 +414,8 @@ void main() {
         }
         float near_steep = 1.0 + 0.46 * exp(-dist * 0.068);
         grad *= near_steep;
-        float cap_nyq1 = px_span * 14.5 * 2.25;
+        float cap_span = max(px_span_x, px_span_z * 0.60);
+        float cap_nyq1 = cap_span * 14.5 * 2.25;
         float cap_aa1 = (cap_nyq1 < 4.5) ? exp(-0.5 * cap_nyq1 * cap_nyq1) : 0.0;
         normal_var += 0.0014 * (1.0 - cap_aa1 * cap_aa1) * ag_cap;
         if (cap_aa1 > 0.001) {
@@ -380,7 +427,7 @@ void main() {
             float g1c = cos(p1c) * 0.042 * cap_aa1 * agitation;
             grad += vec2(0.8572, 0.5150) * g1a + vec2(-0.4226, 0.9063) * g1b + vec2(0.9613, -0.2756) * g1c;
         }
-        float cap_nyq2 = px_span * 34.0 * 2.25;
+        float cap_nyq2 = cap_span * 34.0 * 2.25;
         float cap_aa2 = (cap_nyq2 < 4.5) ? exp(-0.5 * cap_nyq2 * cap_nyq2) : 0.0;
         normal_var += 0.0008 * (1.0 - cap_aa2 * cap_aa2) * ag_cap;
         if (cap_aa2 > 0.001) {
@@ -439,20 +486,27 @@ void main() {
         float fresnel = clamp(0.0204 + (0.94 - min(eff_nvar * 1.6, 0.34)) * (om_nv2 * om_nv2 * om_nv), 0.022, 0.90);
         vec3 refl_dir = reflect(ray, norm);
         refl_dir.y = max(refl_dir.y, 0.008);
-        vec3 sky_refl = euv_sky(normalize(refl_dir), sun_dir, sun_az_dir, sim_time, false);
-        float ax_w = ray.x / max(ray.z, 0.25);
-        if (dist > 34.0) {
-            vec2 ih_w = euv_coastal_island_h(ax_w + grad.x * 0.045);
+        vec3 sky_refl = euv_sky(normalize(refl_dir), sun_dir, sun_az_dir, sim_time, false, atm_w < 0.78);
+        float inv_rz_w = 1.0 / max(ray.z, 0.25);
+        float ax_w = ray.x * inv_rz_w;
+        if (dist > 22.0) {
+            float d_ax_w = d_rx * inv_rz_w;
+            vec2 ih_w = euv_coastal_island_h(ax_w + grad.x * 0.045, d_ax_w);
             float isl_ref_h = max(ih_w.y, ih_w.x * 0.55);
-            float ref_band = (1.0 - smoothstep(0.0, isl_ref_h * 1.25 + 0.008, neg_ry_true)) * smoothstep(0.005, 0.026, isl_ref_h);
-            sky_refl = mix(sky_refl, vec3(0.14, 0.26, 0.36), ref_band * 0.46);
+            float ref_dist_fade = smoothstep(22.0, 44.0, dist);
+            float ref_hor_fade = smoothstep(d_ry * 0.8, d_ry * 3.5, neg_ry_true);
+            float ref_band = (1.0 - smoothstep(0.0, isl_ref_h * 1.25 + 0.008, neg_ry_true)) * smoothstep(0.005, 0.026, isl_ref_h) * ref_dist_fade * ref_hor_fade;
+            sky_refl = mix(sky_refl, vec3(0.14, 0.26, 0.36), ref_band * 0.44);
         }
-        vec2 cs_uv = (wp0 + sun_dir.xz * 22.0) * 0.026 + vec2(sim_time * 0.016, -sim_time * 0.009);
-        float cs_n1 = euv_noise(cs_uv);
-        float cs_n2 = 0.5 + 0.5 * sin(cs_uv.x * 4.3 + cs_uv.y * 2.9 + 1.4);
-        float cs_cov = smoothstep(0.45, 0.74, cs_n1 * 0.74 + cs_n2 * 0.26);
-        float cs_dist = smoothstep(4.0, 14.0, dist) * exp(-dist * 0.0038);
-        float cloud_sun_vis = mix(1.0, 0.42, cs_cov * cs_dist);
+        float cloud_sun_vis = 1.0;
+        if (dist > 4.0 && dist < 420.0 && atm_w < 0.92) {
+            vec2 cs_uv = (wp0 + sun_dir.xz * 22.0) * 0.026 + vec2(sim_time * 0.016, -sim_time * 0.009);
+            float cs_n1 = euv_noise(cs_uv);
+            float cs_n2 = 0.5 + 0.5 * sin(cs_uv.x * 4.3 + cs_uv.y * 2.9 + 1.4);
+            float cs_cov = smoothstep(0.45, 0.74, cs_n1 * 0.74 + cs_n2 * 0.26);
+            float cs_dist = smoothstep(4.0, 14.0, dist) * exp(-dist * 0.0038);
+            cloud_sun_vis = mix(1.0, 0.42, cs_cov * cs_dist);
+        }
         vec3 hv_raw = view_dir + sun_dir;
         float hv2 = dot(hv_raw, hv_raw);
         vec3 half_vec = (hv2 > 1.0e-6) ? (hv_raw * inversesqrt(hv2)) : vec3(0.0, 1.0, 0.0);
@@ -495,8 +549,10 @@ void main() {
         vec3 deep_trough = vec3(0.002, 0.038, 0.185);
         vec3 mid_sea = vec3(0.005, 0.138, 0.395);
         vec3 shoal_col = vec3(0.014, 0.335, 0.465);
-        vec3 base_water = mix(deep_trough, mid_sea, trough_ao);
-        base_water = mix(base_water, shoal_col, shoal_w * 0.48);
+        float water_depth = mix(0.65, 3.8, clamp((1.0 - shoal_w * 0.72) * (1.0 - trough_ao * 0.35), 0.0, 1.0));
+        vec3 beer_trans = exp(-water_depth * vec3(0.42, 0.14, 0.055));
+        vec3 base_water = mix(deep_trough, mid_sea, trough_ao) * mix(vec3(0.78, 0.90, 0.97), vec3(0.96, 1.08, 1.06), beer_trans);
+        base_water = mix(base_water, shoal_col, shoal_w * 0.52);
         vec3 sss_glow = vec3(0.018, 0.54, 0.50) * (sss * 1.25) + vec3(0.010, 0.28, 0.52) * (crest_thin * exp(-dist * 0.035) * 0.22 * cloud_sun_vis);
         vec3 deep_body = base_water * (0.62 + 0.38 * cloud_sun_vis) + sss_glow;
         float refl_weight = clamp(fresnel * 0.62 + 0.022, 0.022, 0.72);
@@ -571,59 +627,18 @@ void main() {
                 hdr = mix(hdr, vec3(0.96, 0.98, 1.0), hull_foam);
             }
         }
-        float horiz_blend = exp(-neg_ry_true * 115.0);
-        float dist_haze = 1.0 - exp(-dist * 0.0018);
-        float pixel_hor_aa = 1.0 - smoothstep(0.0, d_ry * 1.75, neg_ry_true);
-        float atm_mix = clamp(max(max(horiz_blend, dist_haze), pixel_hor_aa), 0.0, 1.0);
-        float atm_w = clamp((atm_mix - 0.002) * (1.0 / 0.998), 0.0, 1.0);
         if (atm_w > 0.0) {
-            vec3 h_ray = normalize(vec3(ray.x, max(0.0005, d_ry * 0.5), ray.z));
-            float h_sdot = clamp(dot(h_ray, sun_dir), 0.0, 1.0);
-            float h_sp2 = h_sdot * h_sdot;
-            float h_sp4 = h_sp2 * h_sp2;
-            float h_sp16 = h_sp4 * h_sp4 * h_sp4 * h_sp4;
-            float h_sp64 = h_sp16 * h_sp16 * h_sp16 * h_sp16;
-            float h_az = clamp(dot(fwd_xz, sun_az_dir), 0.0, 1.0);
-            float h_az2 = h_az * h_az;
-            float h_az4 = h_az2 * h_az2;
-            vec3 fog_col = vec3(0.56, 0.70, 0.76)
-                + vec3(0.62, 0.34, 0.08) * h_az4
-                + vec3(0.85, 0.58, 0.24) * h_sp16
-                + vec3(1.25, 0.96, 0.58) * h_sp64
-                + vec3(0.32, 0.22, 0.11) * h_sp4;
+            vec3 fog_col = euv_horizon_sky_col(ray, sun_dir, sun_az_dir);
             hdr = mix(hdr, fog_col, atm_w);
         }
+        }
     }
-    out_color = vec4(euv_aces(hdr), 1.0);
+    float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    out_color = vec4(clamp(euv_aces(hdr) + (ign - 0.5) * (1.0 / 255.0), vec3(0.0), vec3(1.0)), 1.0);
 }
 "#;
 
-/// Shared GLSL ES 3.00 2D vector boat overlay vertex shader.
-#[cfg(any(target_os = "android", target_os = "linux", target_arch = "wasm32"))]
-pub(crate) const GLSL_ES3_SCENE_BOAT_VERT: &str = "#version 300 es\n\
-precision highp float;\n\
-layout(location = 0) in vec4 a_pos_ndc;\n\
-layout(location = 1) in vec4 a_color;\n\
-out vec4 v_color;\n\
-void main() {\n\
-    float w = max(a_pos_ndc.w, 1.0e-4);\n\
-    gl_Position = vec4(a_pos_ndc.xy * w, (a_pos_ndc.z * 2.0 - 1.0) * w, w);\n\
-    v_color = a_color;\n\
-}\n";
-
-/// Shared GLSL ES 3.00 2D vector boat overlay fragment shader.
-#[cfg(any(target_os = "android", target_os = "linux", target_arch = "wasm32"))]
-pub(crate) const GLSL_ES3_SCENE_BOAT_FRAG: &str = "#version 300 es\n\
-precision highp float;\n\
-in vec4 v_color;\n\
-out vec4 out_color;\n\
-void main() {\n\
-    out_color = v_color;\n\
-}\n";
-
-/// Shared GLSL ES 3.00 procedural atmospheric sky dome and dynamic cloud fragment shader.
-#[cfg(any(target_os = "android", target_os = "linux", target_arch = "wasm32"))]
-pub(crate) const GLSL_ES3_SCENE_3D_SKY_FRAG: &str = r#"#version 300 es
+pub const GLSL_ES3_SCENE_3D_SKY_FRAG: &str = r#"#version 300 es
 precision highp float;
 in highp vec2 v_uv;
 uniform highp mat4 u_view_proj;
@@ -741,113 +756,7 @@ void main() {
 }
 "#;
 
-/// Shared GLSL ES 3.00 instanced 3D PBR mesh vertex shader.
-#[cfg(any(target_os = "android", target_os = "linux", target_arch = "wasm32"))]
-pub(crate) const GLSL_ES3_SCENE_3D_MESH_VERT: &str = r#"#version 300 es
-precision highp float;
-layout(location = 0) in vec4 a_pos;
-layout(location = 1) in vec4 a_norm;
-layout(location = 2) in vec4 a_submat;
-layout(location = 3) in vec4 a_m0;
-layout(location = 4) in vec4 a_m1;
-layout(location = 5) in vec4 a_m2;
-layout(location = 6) in vec4 a_m3;
-layout(location = 7) in vec4 a_albedo_met;
-layout(location = 8) in vec4 a_emissive_rough;
-uniform highp mat4 u_view_proj;
-uniform highp vec4 u_sky_horizon_tod;
-out highp vec3 v_world_pos;
-out highp vec3 v_world_norm;
-out highp vec4 v_base_met;
-out highp vec4 v_emissive_rough;
-out highp float v_submat_mode;
-out highp float v_detail_mode;
-void main() {
-    float detail_mode = a_m3.w;
-    vec4 wp;
-    vec3 wn;
-    if (detail_mode > 8.5) {
-        vec3 center = a_m3.xyz;
-        vec3 cam_r = normalize(vec3(u_view_proj[0].x, u_view_proj[1].x, u_view_proj[2].x));
-        vec3 cam_u = normalize(vec3(u_view_proj[0].y, u_view_proj[1].y, u_view_proj[2].y));
-        float life_r = a_m0.z;
-        if (detail_mode > 9.5) {
-            float cross_r = a_m0.x;
-            float stretch_l = a_m0.y;
-            vec3 vel_dir = normalize(a_m2.xyz + vec3(0.0, 1.0e-4, 0.0));
-            vec3 cam_f = normalize(cross(cam_r, cam_u));
-            vec3 side_raw = cross(vel_dir, cam_f);
-            vec3 side_dir = (length(side_raw) > 1.0e-3) ? normalize(side_raw) : cam_r;
-            wp = vec4(center + side_dir * (a_pos.x * cross_r) + vel_dir * (a_pos.y * stretch_l), 1.0);
-        } else {
-            float rad = a_m0.x;
-            float spin = a_m0.y;
-            float cs = cos(spin);
-            float sn = sin(spin);
-            float rx = a_pos.x * cs - a_pos.y * sn;
-            float ry = a_pos.x * sn + a_pos.y * cs;
-            wp = vec4(center + (cam_r * rx + cam_u * ry) * rad, 1.0);
-        }
-        wn = vec3(a_pos.x, a_pos.y, life_r);
-    } else {
-        vec4 m3_fixed = vec4(a_m3.xyz, 1.0);
-        mat4 model = mat4(a_m0, a_m1, a_m2, m3_fixed);
-        wp = model * vec4(a_pos.xyz, 1.0);
-        float w_time = u_sky_horizon_tod.w;
-        if (detail_mode > 5.5 && detail_mode < 6.5) {
-            bool is_leaf = (a_submat.w < 0.5) || (a_submat.w > 2.5);
-            float bend_w = clamp((a_pos.y - 0.50) / 5.8, 0.0, 1.35);
-            float sway_amp = bend_w * (0.20 + 0.58 * bend_w);
-            float gust_ph = wp.x * 0.065 + wp.z * 0.048 - w_time * 1.25;
-            float gust_x = sin(gust_ph) * 0.18 + sin(gust_ph * 2.17 + 1.3) * 0.05;
-            float gust_z = cos(gust_ph * 0.87 + 0.7) * 0.13 + sin(gust_ph * 2.41) * 0.04;
-            wp.x += gust_x * sway_amp;
-            wp.z += gust_z * sway_amp;
-            wp.y += abs(gust_x) * (-0.025) * sway_amp;
-            if (is_leaf) {
-                float flutter_w = clamp(length(a_pos.xz) * 0.42, 0.0, 1.0) * clamp(a_pos.y * 0.30, 0.0, 1.0);
-                float leaf_fl = sin(w_time * 4.6 + wp.x * 2.7 + wp.y * 2.1 + wp.z * 2.5) * 0.042 * flutter_w;
-                wp.x += leaf_fl;
-                wp.z += leaf_fl * 0.72;
-                wp.y += cos(w_time * 3.9 + wp.x * 2.1 + wp.z * 2.5) * 0.020 * flutter_w;
-            }
-        } else if (detail_mode > 7.5 && detail_mode < 8.5) {
-            float r_wave = sin(wp.x * 0.48 + wp.z * 0.34 - w_time * 1.95) * 0.026
-                + sin(-wp.x * 0.17 + wp.z * 0.31 - w_time * 1.78) * 0.020;
-            wp.y += r_wave;
-        } else if (detail_mode > 2.5 && detail_mode < 3.5) {
-            float o_wave = sin(wp.x * 0.23 + wp.z * 0.11 - w_time * 1.35) * 0.058
-                + sin(-wp.x * 0.17 + wp.z * 0.31 - w_time * 1.78) * 0.042;
-            wp.y += o_wave;
-        }
-        vec3 c0 = a_m0.xyz;
-        vec3 c1 = a_m1.xyz;
-        vec3 c2 = a_m2.xyz;
-        mat3 cof = mat3(cross(c1, c2), cross(c2, c0), cross(c0, c1));
-        vec3 wn_raw = cof * a_norm.xyz;
-        float wn_len = length(wn_raw);
-        wn = (wn_len > 1.0e-5) ? (wn_raw / wn_len) : vec3(0.0, 1.0, 0.0);
-    }
-    gl_Position = u_view_proj * wp;
-    v_world_pos = wp.xyz;
-    v_world_norm = wn;
-    if (a_submat.w > 0.5) {
-        float sub_met = (a_pos.w >= 0.0) ? clamp(a_pos.w, 0.0, 1.0) : a_albedo_met.w;
-        float sub_rough = (a_norm.w >= 0.0) ? clamp(a_norm.w, 0.05, 1.0) : a_emissive_rough.w;
-        v_base_met = vec4(clamp(a_submat.rgb, 0.0, 1.0), sub_met);
-        v_emissive_rough = vec4(0.0, 0.0, 0.0, sub_rough);
-    } else {
-        v_base_met = vec4(a_albedo_met.rgb * a_submat.rgb, a_albedo_met.w);
-        v_emissive_rough = a_emissive_rough;
-    }
-    v_submat_mode = a_submat.w;
-    v_detail_mode = detail_mode;
-}
-"#;
-
-/// Shared GLSL ES 3.00 instanced 3D PBR open-world fragment shader with clearcoat, contact AO, multi-bounce GI, and safe view normalization.
-#[cfg(any(target_os = "android", target_os = "linux", target_arch = "wasm32"))]
-pub(crate) const GLSL_ES3_SCENE_3D_MESH_FRAG: &str = r#"#version 300 es
+pub const GLSL_ES3_SCENE_3D_MESH_FRAG: &str = r#"#version 300 es
 precision highp float;
 in highp vec3 v_world_pos;
 in highp vec3 v_world_norm;
@@ -1896,3 +1805,124 @@ void main() {
     out_color = vec4(euv_aces(hdr * u_camera_pos.w), out_alpha);
 }
 "#;
+
+pub const GLSL_ES3_SCENE_3D_MESH_VERT: &str = r#"#version 300 es
+precision highp float;
+layout(location = 0) in vec4 a_pos;
+layout(location = 1) in vec4 a_norm;
+layout(location = 2) in vec4 a_submat;
+layout(location = 3) in vec4 a_m0;
+layout(location = 4) in vec4 a_m1;
+layout(location = 5) in vec4 a_m2;
+layout(location = 6) in vec4 a_m3;
+layout(location = 7) in vec4 a_albedo_met;
+layout(location = 8) in vec4 a_emissive_rough;
+uniform highp mat4 u_view_proj;
+uniform highp vec4 u_sky_horizon_tod;
+out highp vec3 v_world_pos;
+out highp vec3 v_world_norm;
+out highp vec4 v_base_met;
+out highp vec4 v_emissive_rough;
+out highp float v_submat_mode;
+out highp float v_detail_mode;
+void main() {
+    float detail_mode = a_m3.w;
+    vec4 wp;
+    vec3 wn;
+    if (detail_mode > 8.5) {
+        vec3 center = a_m3.xyz;
+        vec3 cam_r = normalize(vec3(u_view_proj[0].x, u_view_proj[1].x, u_view_proj[2].x));
+        vec3 cam_u = normalize(vec3(u_view_proj[0].y, u_view_proj[1].y, u_view_proj[2].y));
+        float life_r = a_m0.z;
+        if (detail_mode > 9.5) {
+            float cross_r = a_m0.x;
+            float stretch_l = a_m0.y;
+            vec3 vel_dir = normalize(a_m2.xyz + vec3(0.0, 1.0e-4, 0.0));
+            vec3 cam_f = normalize(cross(cam_r, cam_u));
+            vec3 side_raw = cross(vel_dir, cam_f);
+            vec3 side_dir = (length(side_raw) > 1.0e-3) ? normalize(side_raw) : cam_r;
+            wp = vec4(center + side_dir * (a_pos.x * cross_r) + vel_dir * (a_pos.y * stretch_l), 1.0);
+        } else {
+            float rad = a_m0.x;
+            float spin = a_m0.y;
+            float cs = cos(spin);
+            float sn = sin(spin);
+            float rx = a_pos.x * cs - a_pos.y * sn;
+            float ry = a_pos.x * sn + a_pos.y * cs;
+            wp = vec4(center + (cam_r * rx + cam_u * ry) * rad, 1.0);
+        }
+        wn = vec3(a_pos.x, a_pos.y, life_r);
+    } else {
+        vec4 m3_fixed = vec4(a_m3.xyz, 1.0);
+        mat4 model = mat4(a_m0, a_m1, a_m2, m3_fixed);
+        wp = model * vec4(a_pos.xyz, 1.0);
+        float w_time = u_sky_horizon_tod.w;
+        if (detail_mode > 5.5 && detail_mode < 6.5) {
+            bool is_leaf = (a_submat.w < 0.5) || (a_submat.w > 2.5);
+            float bend_w = clamp((a_pos.y - 0.50) / 5.8, 0.0, 1.35);
+            float sway_amp = bend_w * (0.20 + 0.58 * bend_w);
+            float gust_ph = wp.x * 0.065 + wp.z * 0.048 - w_time * 1.25;
+            float gust_x = sin(gust_ph) * 0.18 + sin(gust_ph * 2.17 + 1.3) * 0.05;
+            float gust_z = cos(gust_ph * 0.87 + 0.7) * 0.13 + sin(gust_ph * 2.41) * 0.04;
+            wp.x += gust_x * sway_amp;
+            wp.z += gust_z * sway_amp;
+            wp.y += abs(gust_x) * (-0.025) * sway_amp;
+            if (is_leaf) {
+                float flutter_w = clamp(length(a_pos.xz) * 0.42, 0.0, 1.0) * clamp(a_pos.y * 0.30, 0.0, 1.0);
+                float leaf_fl = sin(w_time * 4.6 + wp.x * 2.7 + wp.y * 2.1 + wp.z * 2.5) * 0.042 * flutter_w;
+                wp.x += leaf_fl;
+                wp.z += leaf_fl * 0.72;
+                wp.y += cos(w_time * 3.9 + wp.x * 2.1 + wp.z * 2.5) * 0.020 * flutter_w;
+            }
+        } else if (detail_mode > 7.5 && detail_mode < 8.5) {
+            float r_wave = sin(wp.x * 0.48 + wp.z * 0.34 - w_time * 1.95) * 0.026
+                + sin(-wp.x * 0.17 + wp.z * 0.31 - w_time * 1.78) * 0.020;
+            wp.y += r_wave;
+        } else if (detail_mode > 2.5 && detail_mode < 3.5) {
+            float o_wave = sin(wp.x * 0.23 + wp.z * 0.11 - w_time * 1.35) * 0.058
+                + sin(-wp.x * 0.17 + wp.z * 0.31 - w_time * 1.78) * 0.042;
+            wp.y += o_wave;
+        }
+        vec3 c0 = a_m0.xyz;
+        vec3 c1 = a_m1.xyz;
+        vec3 c2 = a_m2.xyz;
+        mat3 cof = mat3(cross(c1, c2), cross(c2, c0), cross(c0, c1));
+        vec3 wn_raw = cof * a_norm.xyz;
+        float wn_len = length(wn_raw);
+        wn = (wn_len > 1.0e-5) ? (wn_raw / wn_len) : vec3(0.0, 1.0, 0.0);
+    }
+    gl_Position = u_view_proj * wp;
+    v_world_pos = wp.xyz;
+    v_world_norm = wn;
+    if (a_submat.w > 0.5) {
+        float sub_met = (a_pos.w >= 0.0) ? clamp(a_pos.w, 0.0, 1.0) : a_albedo_met.w;
+        float sub_rough = (a_norm.w >= 0.0) ? clamp(a_norm.w, 0.05, 1.0) : a_emissive_rough.w;
+        v_base_met = vec4(clamp(a_submat.rgb, 0.0, 1.0), sub_met);
+        v_emissive_rough = vec4(0.0, 0.0, 0.0, sub_rough);
+    } else {
+        v_base_met = vec4(a_albedo_met.rgb * a_submat.rgb, a_albedo_met.w);
+        v_emissive_rough = a_emissive_rough;
+    }
+    v_submat_mode = a_submat.w;
+    v_detail_mode = detail_mode;
+}
+"#;
+
+pub const GLSL_ES3_SCENE_FULLSCREEN_VERT: &str = "#version 300 es\n\
+precision highp float;\n\
+precision highp int;\n\
+out highp vec2 v_uv;\n\
+void main() {\n\
+    vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n\
+    gl_Position = vec4(p, 1.0, 1.0);\n\
+    v_uv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);\n\
+}\n";
+
+/// Error prefix when a requested OS window handle does not exist.
+pub(crate) const ERR_WINDOW_NOT_FOUND: &str = "window handle not found";
+
+/// Error prefix when the native OS API fails to initialize a display or window.
+pub(crate) const ERR_NATIVE_INIT_FAILED: &str = "native platform initialization failed";
+
+/// Error prefix when a requested graphics surface operation is unsupported.
+pub(crate) const ERR_SURFACE_UNAVAILABLE: &str = "native rendering surface unavailable";

@@ -4367,6 +4367,28 @@ pub(crate) fn clamp_lightbox_zoom(zoom: f32) -> f32 {
     zoom.clamp(MD_LIGHTBOX_MIN_ZOOM, MD_LIGHTBOX_MAX_ZOOM)
 }
 
+/// Computes the next lightbox zoom factor from a vertical mouse-wheel or trackpad scroll delta using symmetric exponential scaling.
+///
+/// # Arguments
+///
+/// - `f32` - Active zoom scale factor.
+/// - `f32` - Vertical scroll delta in logical pixels (negative zooms in, positive zooms out).
+///
+/// # Returns
+///
+/// - `f32` - Clamped next zoom factor in `[MD_LIGHTBOX_MIN_ZOOM, MD_LIGHTBOX_MAX_ZOOM]`.
+#[must_use]
+pub(crate) fn compute_lightbox_wheel_zoom(current_zoom: f32, delta_y: f32) -> f32 {
+    let base: f32 = clamp_lightbox_zoom(current_zoom);
+    if !delta_y.is_finite() || delta_y.abs() <= 0.01 {
+        return base;
+    }
+    let factor: f32 = (-delta_y * MD_LIGHTBOX_WHEEL_SENSITIVITY)
+        .exp()
+        .clamp(MD_LIGHTBOX_WHEEL_MIN_FACTOR, MD_LIGHTBOX_WHEEL_MAX_FACTOR);
+    clamp_lightbox_zoom(base * factor)
+}
+
 /// Computes the fitted `1.0x` display size for an image inside the full-viewport lightbox stage within `90%` width and `82%` height preserving natural aspect ratio.
 ///
 /// # Arguments
@@ -4711,8 +4733,7 @@ pub(crate) fn attach_image_lightbox_trigger(
             if dy.abs() <= 0.01 {
                 return;
             }
-            let factor: f32 = (1.0 - dy * MD_LIGHTBOX_WHEEL_SENSITIVITY).clamp(0.75, 1.35);
-            let next_z: f32 = clamp_lightbox_zoom(zoom_sig.get_untracked() * factor);
+            let next_z: f32 = compute_lightbox_wheel_zoom(zoom_sig.get_untracked(), dy);
             let _: bool = zoom_sig.set_if_changed(next_z);
             let vp_now: Size = vp_sig.get_untracked();
             let fit_now: (f32, f32) =
@@ -5255,4 +5276,46 @@ pub(crate) fn attach_image_lightbox_trigger(
     if let Some(node) = tree.get_node_mut(clickable_img) {
         node.get_mut_handlers().set_on_click(Some(on_open_lightbox));
     }
+}
+
+/// Draws a crisp vector disclosure chevron pointing right when collapsed or down when expanded.
+///
+/// # Arguments
+///
+/// - `bool` - Whether the code block is currently collapsed.
+/// - `Rect` - Target logical bounding box.
+/// - `&mut DisplayList` - Destination vector draw command list.
+/// - `Color` - Foreground stroke color resolved from live `ThemeTokens`.
+pub(crate) fn draw_code_collapse_chevron(
+    collapsed: bool,
+    bounds: Rect,
+    display_list: &mut DisplayList,
+    color: Color,
+) {
+    if !collapsed {
+        draw_euv_icon(EuvIconName::ChevronDown, bounds, display_list, color);
+        return;
+    }
+    let width_val: f32 = bounds.get_width().max(6.0);
+    let height_val: f32 = bounds.get_height().max(6.0);
+    let side: f32 = width_val.min(height_val);
+    let ox: f32 = bounds.get_x() + (width_val - side) * 0.5;
+    let oy: f32 = bounds.get_y() + (height_val - side) * 0.5;
+    let unit: f32 = side / 16.0;
+    let stroke_w: f32 = (side * 0.11).clamp(1.3, 2.2);
+    let top_pt: Point = Point::new(ox + 5.8 * unit, oy + 3.6 * unit);
+    let tip_pt: Point = Point::new(ox + 10.6 * unit, oy + 8.0 * unit);
+    let bot_pt: Point = Point::new(ox + 5.8 * unit, oy + 12.4 * unit);
+    display_list.push(DrawCommand::Line {
+        from: top_pt,
+        to: tip_pt,
+        color,
+        width: stroke_w,
+    });
+    display_list.push(DrawCommand::Line {
+        from: tip_pt,
+        to: bot_pt,
+        color,
+        width: stroke_w,
+    });
 }

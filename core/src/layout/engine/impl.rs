@@ -96,13 +96,13 @@ impl LayoutEngine {
             let new_bounds: Rect = layout_box.get_bounds();
             let new_content_bounds: Rect = layout_box.get_content_bounds();
             let new_content_size: Size = layout_box.get_content_size();
-            let bounds_changed: bool = !Self::rect_approx_eq(snap.old_bounds, new_bounds);
+            let bounds_changed: bool = !layout_rect_approx_eq(snap.old_bounds, new_bounds);
             let content_changed: bool =
-                !Self::rect_approx_eq(snap.old_content_bounds, new_content_bounds);
+                !layout_rect_approx_eq(snap.old_content_bounds, new_content_bounds);
             let is_scroll_box: bool =
                 node.style_ref().layout_ref().get_overflow() == Overflow::Scroll;
             let scroll_content_changed: bool =
-                is_scroll_box && !Self::size_approx_eq(snap.old_content_size, new_content_size);
+                is_scroll_box && !layout_size_approx_eq(snap.old_content_size, new_content_size);
             let geom_changed: bool = bounds_changed || content_changed;
             if !geom_changed && !scroll_content_changed {
                 continue;
@@ -438,13 +438,15 @@ impl LayoutEngine {
         self.get_mut_flex_items_scratch().clear();
         self.get_mut_flex_lines_scratch().clear();
         self.get_mut_translate_scratch().clear();
-        let _: (Size, u8, f32) = self.layout_node_mode(
-            tree,
-            root_id,
-            space,
-            LayoutRunMode::PerformLayout,
-            &mut stats,
-        );
+        if !self.try_compute_dirty_boundaries(tree, root_id, space, &mut stats) {
+            let _: (Size, u8, f32) = self.layout_node_mode(
+                tree,
+                root_id,
+                space,
+                LayoutRunMode::PerformLayout,
+                &mut stats,
+            );
+        }
         debug_assert!(self.get_children_scratch().is_empty());
         debug_assert!(self.get_flow_scratch().is_empty());
         debug_assert!(self.get_abs_scratch().is_empty());
@@ -457,14 +459,228 @@ impl LayoutEngine {
         stats
     }
 
+    /// Attempts O(dirty + depth) bottom-up relayout-boundary solving for sparse dirty layout queues without walking clean sibling subtrees.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Retained scene tree to lay out.
+    /// - `NodeId` - Active root node handle.
+    /// - `AvailableSpace` - Root viewport constraint space.
+    /// - `&mut LayoutStats` - Mutable pass telemetry counters.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when all dirty layout nodes settled within invariant relayout boundaries and ancestor dirty masks were cleared.
+    fn try_compute_dirty_boundaries(
+        &mut self,
+        tree: &mut SceneTree,
+        root_id: NodeId,
+        space: AvailableSpace,
+        stats: &mut LayoutStats,
+    ) -> bool {
+        if tree.get_dirty_layout_overflow()
+            || tree.get_dirty_layout_nodes().is_empty()
+            || tree.get_has_stale_hidden_dirty()
+        {
+            return false;
+        }
+        {
+            let Self { split_cache, .. } = self;
+            if !split_cache.has_synced_root(root_id) {
+                return false;
+            }
+            let Some(root_slot) = split_cache.lookup_previous_final(root_id) else {
+                return false;
+            };
+            if root_slot.hidden
+                || !root_slot.space.can_reuse(space)
+                || !root_slot.space.same_origin(space)
+            {
+                return false;
+            }
+        }
+        let Some(root_node) = tree.get_node(root_id) else {
+            return false;
+        };
+        if (root_node.get_dirty().get_bits() & DIRTY_FULL_DAMAGE_MASK) != 0 {
+            return false;
+        }
+        let dirty_len: usize = tree.get_dirty_layout_nodes().len();
+        if dirty_len > DIRTY_LAYOUT_QUEUE_MAX {
+            return false;
+        }
+        let mut dirty_buf: [NodeId; DIRTY_LAYOUT_QUEUE_MAX] =
+            [NodeId::default(); DIRTY_LAYOUT_QUEUE_MAX];
+        for (idx, &nid) in tree.get_dirty_layout_nodes().iter().enumerate() {
+            dirty_buf[idx] = nid;
+        }
+        let mut boundary_buf: [NodeId; DIRTY_LAYOUT_QUEUE_MAX] =
+            [NodeId::default(); DIRTY_LAYOUT_QUEUE_MAX];
+        let mut boundary_len: usize = 0;
+        for &dirty_id in dirty_buf.iter().take(dirty_len) {
+            let mut walk_cur: Option<NodeId> = Some(dirty_id);
+            let mut attached_to_root: bool = false;
+            while let Some(nid) = walk_cur {
+                let Some(node) = tree.get_node(nid) else {
+                    return false;
+                };
+                if nid != dirty_id && node.style_ref().layout_ref().get_display() == Display::None {
+                    return false;
+                }
+                if nid == root_id {
+                    attached_to_root = true;
+                    break;
+                }
+                walk_cur = node.parent_id();
+            }
+            if !attached_to_root {
+                return false;
+            }
+            let still_dirty: bool = tree.get_node(dirty_id).is_some_and(|node: &SceneNode| {
+                node.get_dirty().intersects(DIRTY_LAYOUT_PASS_MASK)
+            });
+            if !still_dirty {
+                continue;
+            }
+            let mut candidate: NodeId = dirty_id;
+            let settled_boundary: Option<NodeId>;
+            loop {
+                if candidate == root_id {
+                    return false;
+                }
+                let Some((cand_dirty, cand_parent, cand_layout, cand_is_portal)) =
+                    tree.get_node(candidate).map(|node: &SceneNode| {
+                        let layout: LayoutStyle = *node.style_ref().layout_ref();
+                        let is_portal: bool = matches!(node.get_kind(), NodeKind::Portal)
+                            || layout.get_position() == Position::Fixed;
+                        (
+                            node.get_dirty().get_bits(),
+                            node.parent_id(),
+                            layout,
+                            is_portal,
+                        )
+                    })
+                else {
+                    return false;
+                };
+                if cand_is_portal {
+                    return false;
+                }
+                let Some(parent_id) = cand_parent else {
+                    return false;
+                };
+                let parent_self_dirty: bool =
+                    tree.get_node(parent_id).is_none_or(|pnode: &SceneNode| {
+                        (pnode.get_dirty().get_bits() & DIRTY_FULL_DAMAGE_MASK) != 0
+                    });
+                let old_slot_opt: Option<FinalLayoutSlot> = {
+                    let Self { split_cache, .. } = self;
+                    split_cache.lookup_previous_final(candidate)
+                };
+                let definite_boundary: bool =
+                    !matches!(cand_layout.get_width(), Length::Auto | Length::FitContent)
+                        && !matches!(cand_layout.get_height(), Length::Auto | Length::FitContent);
+                let can_try_here: bool = if parent_self_dirty
+                    || cand_layout.get_display() == Display::None
+                {
+                    false
+                } else if let Some(old_slot) = old_slot_opt {
+                    if old_slot.hidden || old_slot.post_stretched {
+                        false
+                    } else if (cand_dirty & DIRTY_LAYOUT) != 0 {
+                        (candidate == dirty_id || definite_boundary)
+                            && parent_facing_layout_sig(&cand_layout) == old_slot.parent_facing_sig
+                    } else {
+                        definite_boundary
+                    }
+                } else {
+                    false
+                };
+                if !can_try_here {
+                    candidate = parent_id;
+                    continue;
+                }
+                let Some(old_slot) = old_slot_opt else {
+                    return false;
+                };
+                let old_sb: Option<Rect> = {
+                    let Self { split_cache, .. } = self;
+                    split_cache.subtree_bounds_for(candidate)
+                };
+                let (new_size, new_deps, new_min_aw): (Size, u8, f32) = self.layout_node_mode(
+                    tree,
+                    candidate,
+                    old_slot.space,
+                    LayoutRunMode::PerformLayout,
+                    stats,
+                );
+                let new_sb: Option<Rect> = {
+                    let Self { split_cache, .. } = self;
+                    split_cache.subtree_bounds_for(candidate)
+                };
+                let size_same: bool = layout_size_approx_eq(new_size, old_slot.size);
+                let deps_same: bool = (new_deps & !old_slot.dep_flags) == 0
+                    && ((old_slot.dep_flags & LAYOUT_DEP_AVAIL_W) != 0
+                        || new_min_aw <= old_slot.min_avail_w + 0.001);
+                let sb_same: bool = match (old_sb, new_sb) {
+                    (Some(prev_sb), Some(cur_sb)) => layout_rect_approx_eq(prev_sb, cur_sb),
+                    _ => false,
+                };
+                if size_same && deps_same && sb_same {
+                    settled_boundary = Some(candidate);
+                    break;
+                }
+                candidate = parent_id;
+            }
+            if let Some(boundary_id) = settled_boundary
+                && boundary_len < DIRTY_LAYOUT_QUEUE_MAX
+            {
+                boundary_buf[boundary_len] = boundary_id;
+                boundary_len += 1;
+            }
+        }
+        for &boundary_id in boundary_buf.iter().take(boundary_len) {
+            let mut ancestor_opt: Option<NodeId> =
+                tree.get_node(boundary_id).and_then(SceneNode::parent_id);
+            while let Some(anc_id) = ancestor_opt {
+                let anc_idx: usize = anc_id.as_usize();
+                let next_parent: Option<NodeId> = match tree.get_node_mut(anc_id) {
+                    Some(anc_node) => {
+                        if !anc_node.get_dirty().intersects(DIRTY_SUBTREE_LAYOUT) {
+                            break;
+                        }
+                        anc_node.get_mut_dirty().remove(DIRTY_SUBTREE_LAYOUT);
+                        anc_node.parent_id()
+                    }
+                    None => break,
+                };
+                let skipped_siblings: usize = tree.child_count(anc_id).saturating_sub(1);
+                if skipped_siblings > 0 {
+                    stats.set_subtrees_skipped(
+                        stats
+                            .get_subtrees_skipped()
+                            .saturating_add(skipped_siblings),
+                    );
+                }
+                if let Some(meta) = tree.get_mut_meta().get_mut(anc_idx) {
+                    let next_dirty: u16 = meta.get_dirty() & !DIRTY_SUBTREE_LAYOUT;
+                    let _: &mut NodeMeta = meta.set_dirty(next_dirty);
+                }
+                ancestor_opt = next_parent;
+            }
+        }
+        true
+    }
+
     /// Commits post-pass sync metadata and cumulative `LayoutTelemetry` after either serial or parallel layout.
     ///
     /// # Arguments
     ///
-    /// - `&SceneTree` - Retained scene tree whose layout just finished.
+    /// - `&mut SceneTree` - Retained scene tree whose layout just finished.
     /// - `NodeId` - Active root node handle.
     /// - `LayoutStats` - Completed pass statistics.
-    fn finish_layout_pass(&mut self, tree: &SceneTree, root_id: NodeId, stats: LayoutStats) {
+    fn finish_layout_pass(&mut self, tree: &mut SceneTree, root_id: NodeId, stats: LayoutStats) {
+        tree.clear_dirty_layout_queue();
         {
             let Self {
                 split_cache,
@@ -639,54 +855,6 @@ impl LayoutEngine {
             has_old_screen,
             old_screen,
         });
-    }
-
-    /// Returns `true` when two layout rectangles are equal within subpixel tolerance.
-    ///
-    /// # Arguments
-    ///
-    /// - `Rect` - First rectangle.
-    /// - `Rect` - Second rectangle.
-    ///
-    /// # Returns
-    ///
-    /// - `bool` - Whether position and dimensions match within `0.001` logical pixels.
-    #[inline]
-    fn rect_approx_eq(rect_bounds: Rect, clip_bounds: Rect) -> bool {
-        (rect_bounds.get_x() - clip_bounds.get_x()).abs() <= 0.001
-            && (rect_bounds.get_y() - clip_bounds.get_y()).abs() <= 0.001
-            && (rect_bounds.get_width() - clip_bounds.get_width()).abs() <= 0.001
-            && (rect_bounds.get_height() - clip_bounds.get_height()).abs() <= 0.001
-    }
-
-    /// Returns `true` when `length` depends on the root viewport dimensions (`vw` or `vh`).
-    ///
-    /// # Arguments
-    ///
-    /// - `Length` - Length value to classify.
-    ///
-    /// # Returns
-    ///
-    /// - `bool` - `true` when `length` is `Length::ViewportWidth` or `Length::ViewportHeight`.
-    #[inline(always)]
-    fn is_viewport_length(length: Length) -> bool {
-        matches!(length, Length::ViewportWidth(_)) || matches!(length, Length::ViewportHeight(_))
-    }
-
-    /// Returns `true` when two layout sizes are equal within subpixel tolerance.
-    ///
-    /// # Arguments
-    ///
-    /// - `Size` - First size.
-    /// - `Size` - Second size.
-    ///
-    /// # Returns
-    ///
-    /// - `bool` - Whether width and height match within `0.001` logical pixels.
-    #[inline]
-    fn size_approx_eq(box_size: Size, viewport_size: Size) -> bool {
-        (box_size.get_width() - viewport_size.get_width()).abs() <= 0.001
-            && (box_size.get_height() - viewport_size.get_height()).abs() <= 0.001
     }
 
     /// Measures text bounding dimensions via per-node cached 128-bit hashes and the interval-aware `TextSizeCache`.
@@ -893,6 +1061,7 @@ impl LayoutEngine {
             text: text_ref,
         } = style_ref;
         if layout_ref.get_display() == Display::None {
+            let hidden_sig: u64 = parent_facing_layout_sig(layout_ref);
             {
                 let Self {
                     last_split_stats, ..
@@ -917,7 +1086,7 @@ impl LayoutEngine {
                     let old_b: Rect = hidden_node.get_layout_box().get_bounds();
                     let csize: Size = hidden_node.get_layout_box().get_content_size();
                     let sub_dirty: bool = hidden_node.get_dirty().intersects(DIRTY_SUBTREE_LAYOUT);
-                    if !Self::rect_approx_eq(old_b, Rect::default()) {
+                    if !layout_rect_approx_eq(old_b, Rect::default()) {
                         stats.set_nodes_changed(stats.get_nodes_changed().saturating_add(1));
                     }
                     hidden_node.get_mut_layout_box().set_bounds(Rect::default());
@@ -951,89 +1120,38 @@ impl LayoutEngine {
                     min_avail_w: 0.0,
                     post_stretched: false,
                     hidden: true,
+                    parent_facing_sig: hidden_sig,
                 },
             );
             split_cache.store_subtree_meta(slot_idx, Rect::default(), false);
+            tree.store_subtree_bounds(slot_idx, node_id.get_generation(), Rect::default());
+            tree.remove_spatial_child_index(node_id);
             return (Size::default(), LAYOUT_DEP_NONE, 0.0);
         }
-        let w_len: Length = layout_ref.get_width();
         let h_len: Length = layout_ref.get_height();
-        let min_w_len: Length = layout_ref.get_min_width();
-        let max_w_len: Length = layout_ref.get_max_width();
-        let min_h_len: Length = layout_ref.get_min_height();
-        let max_h_len: Length = layout_ref.get_max_height();
-        let mut own_deps: u8 = LAYOUT_DEP_NONE;
-        if matches!(w_len, Length::Percent(_))
-            || matches!(min_w_len, Length::Percent(_))
-            || matches!(max_w_len, Length::Percent(_))
-        {
-            own_deps |= LAYOUT_DEP_AVAIL_W;
-        }
-        if matches!(h_len, Length::Percent(_))
-            || matches!(min_h_len, Length::Percent(_))
-            || matches!(max_h_len, Length::Percent(_))
-        {
-            own_deps |= LAYOUT_DEP_AVAIL_H;
-        }
-        if Self::is_viewport_length(w_len)
-            || Self::is_viewport_length(h_len)
-            || Self::is_viewport_length(min_w_len)
-            || Self::is_viewport_length(max_w_len)
-            || Self::is_viewport_length(min_h_len)
-            || Self::is_viewport_length(max_h_len)
-        {
-            own_deps |= LAYOUT_DEP_VIEWPORT;
-        }
-        let padding: Edges = layout_ref.get_padding();
         let border_w: f32 = paint_ref.get_border().get_width();
         let node_transform: Transform2D = paint_ref.get_transform();
         let node_scroll: Point = node.get_layout_box().get_scroll_offset();
         let self_is_portal: bool = matches!(node.get_kind(), NodeKind::Portal)
             || layout_ref.get_position() == Position::Fixed;
-        let chrome_h: f32 = padding.horizontal() + border_w * 2.0;
-        let chrome_v: f32 = padding.vertical() + border_w * 2.0;
-        let explicit_w: Option<f32> = w_len.resolve(space.get_width(), space.get_viewport());
-        let explicit_h: Option<f32> = h_len.resolve(space.get_height(), space.get_viewport());
-        let mut resolved_w: Option<f32> = explicit_w;
-        let mut resolved_h: Option<f32> = explicit_h;
-        let stretched_w: bool = resolved_w.is_none() && space.get_stretch_width();
-        let stretched_h: bool = resolved_h.is_none() && space.get_stretch_height();
-        if stretched_w {
-            resolved_w = Some(space.get_width());
-            own_deps |= LAYOUT_DEP_AVAIL_W;
-        }
-        if stretched_h {
-            resolved_h = Some(space.get_height());
-            own_deps |= LAYOUT_DEP_AVAIL_H;
-        }
-        let min_w: f32 = min_w_len
-            .resolve(space.get_width(), space.get_viewport())
-            .unwrap_or(0.0);
-        let min_h: f32 = min_h_len
-            .resolve(space.get_height(), space.get_viewport())
-            .unwrap_or(0.0);
-        let max_w: f32 = max_w_len
-            .resolve(space.get_width(), space.get_viewport())
-            .unwrap_or(f32::INFINITY)
-            .max(min_w);
-        let max_h: f32 = max_h_len
-            .resolve(space.get_height(), space.get_viewport())
-            .unwrap_or(f32::INFINITY)
-            .max(min_h);
+        let ResolvedNodeConstraints {
+            own_deps,
+            resolved_w,
+            resolved_h,
+            explicit_w,
+            stretched_w,
+            min_w,
+            max_w,
+            min_h,
+            max_h,
+            chrome_h,
+            chrome_v,
+            inner_avail_w,
+            inner_avail_h,
+            content_origin_x,
+            content_origin_y,
+        } = resolve_node_constraints(*layout_ref, border_w, space);
         let aspect_ratio: Option<f32> = layout_ref.aspect_ratio_value();
-        if let Some(ratio) = aspect_ratio
-            && ratio > 0.0
-        {
-            if let Some(width_val) = resolved_w
-                && resolved_h.is_none()
-            {
-                resolved_h = Some(width_val.clamp(min_w, max_w) / ratio);
-            } else if let Some(height_val) = resolved_h
-                && resolved_w.is_none()
-            {
-                resolved_w = Some(height_val.clamp(min_h, max_h) * ratio);
-            }
-        }
         let node_overflow: Overflow = layout_ref.get_overflow();
         let node_flex_grow: f32 = layout_ref.get_flex_grow();
         let width_independent: bool = explicit_w.is_some()
@@ -1055,20 +1173,8 @@ impl LayoutEngine {
             );
             return (final_size, own_deps, 0.0);
         }
-        let avail_w_outer: f32 = resolved_w
-            .unwrap_or(space.get_width())
-            .max(min_w)
-            .min(max_w);
-        let avail_h_outer: f32 = resolved_h
-            .unwrap_or(space.get_height())
-            .max(min_h)
-            .min(max_h);
-        let inner_avail_w: f32 = (avail_w_outer - chrome_h).max(0.0);
-        let inner_avail_h: f32 = (avail_h_outer - chrome_v).max(0.0);
         let origin_x: f32 = space.get_origin_x();
         let origin_y: f32 = space.get_origin_y();
-        let content_origin_x: f32 = origin_x + padding.get_left() + border_w;
-        let content_origin_y: f32 = origin_y + padding.get_top() + border_w;
         let shields_avail_w: bool = resolved_w.is_some() && (own_deps & LAYOUT_DEP_AVAIL_W) == 0;
         let shields_avail_h: bool = resolved_h.is_some() && (own_deps & LAYOUT_DEP_AVAIL_H) == 0;
         let skip_leaf_measure: bool =
@@ -1237,9 +1343,9 @@ impl LayoutEngine {
         self.record_layout_snapshot(tree, node_id);
         if let Some(node) = tree.get_node_mut(node_id) {
             let prev_box: LayoutBox = node.get_layout_box();
-            let changed: bool = !Self::rect_approx_eq(prev_box.get_bounds(), bounds)
-                || !Self::rect_approx_eq(prev_box.get_content_bounds(), content_bounds)
-                || !Self::size_approx_eq(prev_box.get_content_size(), content_size);
+            let changed: bool = !layout_rect_approx_eq(prev_box.get_bounds(), bounds)
+                || !layout_rect_approx_eq(prev_box.get_content_bounds(), content_bounds)
+                || !layout_size_approx_eq(prev_box.get_content_size(), content_size);
             if changed {
                 stats.set_nodes_changed(stats.get_nodes_changed().saturating_add(1));
             }
@@ -1298,6 +1404,8 @@ impl LayoutEngine {
             }
             self.get_mut_children_scratch().truncate(c_start);
         }
+        let child_len: usize = child_range.map_or(0, |(s, e): (usize, usize)| e.saturating_sub(s));
+        let pf_sig: u64 = parent_facing_layout_sig(&parent_layout_copy);
         let Self { split_cache, .. } = self;
         split_cache.store_final(
             slot_idx,
@@ -1312,6 +1420,7 @@ impl LayoutEngine {
                 min_avail_w: final_min_aw,
                 post_stretched: false,
                 hidden: false,
+                parent_facing_sig: pf_sig,
             },
         );
         if split_cache
@@ -1327,6 +1436,10 @@ impl LayoutEngine {
             );
         }
         split_cache.store_subtree_meta(slot_idx, sub_bounds, has_nonzero_z);
+        tree.store_subtree_bounds(slot_idx, node_id.get_generation(), sub_bounds);
+        if child_len >= SPATIAL_INDEX_MIN_CHILDREN || tree.spatial_child_index(node_id).is_some() {
+            tree.rebuild_spatial_child_index(node_id, has_nonzero_z);
+        }
         (final_size, final_deps, final_min_aw)
     }
 
@@ -1760,6 +1873,13 @@ impl LayoutEngine {
                                 c_transform,
                                 is_clipped,
                             );
+                            if let Some(updated_sb) = split_cache.subtree_bounds_for(child_id) {
+                                tree.store_subtree_bounds(
+                                    child_id.as_usize(),
+                                    child_id.get_generation(),
+                                    updated_sb,
+                                );
+                            }
                         }
                     }
                     if stretch_w {
@@ -1824,6 +1944,14 @@ impl LayoutEngine {
                             transform_val,
                             is_clipped,
                         );
+                        if let Some(updated_sb) = split_cache.subtree_bounds_for(rec.get_node_id())
+                        {
+                            tree.store_subtree_bounds(
+                                rec.get_node_id().as_usize(),
+                                rec.get_node_id().get_generation(),
+                                updated_sb,
+                            );
+                        }
                     }
                 }
             }
@@ -1836,18 +1964,12 @@ impl LayoutEngine {
             return (out_size, agg_deps, agg_min_aw);
         }
         let items_start: usize = self.get_flex_items_scratch().len();
-        let probe_template: AvailableSpace = AvailableSpace::new(
-            inner_avail.get_width(),
-            inner_avail.get_height(),
-            viewport,
-            content_origin.get_x(),
-            content_origin.get_y(),
-        );
         let mut total_grow: f32 = 0.0;
         let mut single_line_main: f32 = 0.0;
         let mut single_line_cross: f32 = 0.0;
         let mut pass1_deps: u8 = LAYOUT_DEP_NONE;
         let mut pass1_min_aw: f32 = 0.0;
+        let has_definite_main: bool = flex_container_has_definite_main(frame, is_row);
         for flow_idx in flow_start..flow_end {
             let child_id: NodeId = self.get_flow_scratch()[flow_idx];
             let mut rec: FlexItemRecord = FlexItemRecord::new(
@@ -1859,147 +1981,58 @@ impl LayoutEngine {
                 FLEX_ITEM_DEFAULT_FLAGS,
             );
             let _: &mut FlexItemRecord = rec.set_flex_shrink(1.0);
-            let mut zero_basis_size: Option<Size> = None;
-            let mut explicit_basis_main: Option<f32> = None;
-            let mut explicit_min_main: Option<f32> = None;
-            let mut explicit_max_main: Option<f32> = None;
-            let mut is_unwrapped_clip_text: bool = false;
-            let mut has_px_main: bool = false;
+            let mut meta: PreparedFlexItemMeta = PreparedFlexItemMeta::default();
             if let Some(node) = tree.get_node(child_id) {
                 let child_style: &Style = node.style_ref();
-                let child_layout: &LayoutStyle = child_style.layout_ref();
-                let child_text: &TextStyle = child_style.text_ref();
-                let width_len: Length = child_layout.get_width();
-                let height_len: Length = child_layout.get_height();
-                let basis_len: Length = child_layout.get_flex_basis();
-                has_px_main = matches!(if is_row { width_len } else { height_len }, Length::Px(_));
-                let min_main_len: Length = if is_row {
-                    child_layout.get_min_width()
-                } else {
-                    child_layout.get_min_height()
-                };
-                let max_main_len: Length = if is_row {
-                    child_layout.get_max_width()
-                } else {
-                    child_layout.get_max_height()
-                };
-                if matches!(min_main_len, Length::Percent(_))
-                    || matches!(max_main_len, Length::Percent(_))
-                    || matches!(basis_len, Length::Percent(_))
-                {
-                    pass1_deps |= if is_row {
-                        LAYOUT_DEP_AVAIL_W
-                    } else {
-                        LAYOUT_DEP_AVAIL_H
-                    };
-                }
-                if Self::is_viewport_length(min_main_len)
-                    || Self::is_viewport_length(max_main_len)
-                    || Self::is_viewport_length(basis_len)
-                {
-                    pass1_deps |= LAYOUT_DEP_VIEWPORT;
-                }
-                explicit_min_main = min_main_len.resolve(main_avail, viewport);
-                explicit_max_main = max_main_len.resolve(main_avail, viewport);
-                explicit_basis_main = basis_len.resolve(main_avail, viewport);
-                is_unwrapped_clip_text = matches!(node.get_kind(), NodeKind::Text(_))
-                    && child_text.get_overflow() == TextOverflow::Clip;
-                let grow: f32 = child_layout.get_flex_grow();
-                let shrink: f32 = child_layout.get_flex_shrink().max(0.0);
-                let width_auto: bool = width_len == Length::Auto;
-                let height_auto: bool = height_len == Length::Auto;
-                let mut factor_val: u16 = 0;
-                if width_auto {
-                    factor_val |= FLEX_ITEM_WIDTH_AUTO;
-                }
-                if height_auto {
-                    factor_val |= FLEX_ITEM_HEIGHT_AUTO;
-                }
-                if matches!(width_len, Length::Percent(_))
-                    || matches!(child_layout.get_min_width(), Length::Percent(_))
-                    || matches!(child_layout.get_max_width(), Length::Percent(_))
-                {
-                    factor_val |= FLEX_ITEM_WIDTH_PERCENT;
-                }
-                if matches!(height_len, Length::Percent(_))
-                    || matches!(child_layout.get_min_height(), Length::Percent(_))
-                    || matches!(child_layout.get_max_height(), Length::Percent(_))
-                {
-                    factor_val |= FLEX_ITEM_HEIGHT_PERCENT;
-                }
-                if let Some(basis_raw) = explicit_basis_main {
-                    let mut clamped_basis: f32 = basis_raw.max(explicit_min_main.unwrap_or(0.0));
-                    if let Some(max_bound) = explicit_max_main {
-                        clamped_basis = clamped_basis.min(max_bound);
-                    }
-                    if is_row {
-                        if matches!(height_len, Length::Percent(_)) {
-                            pass1_deps |= LAYOUT_DEP_AVAIL_H;
-                        }
-                        if Self::is_viewport_length(height_len) {
-                            pass1_deps |= LAYOUT_DEP_VIEWPORT;
-                        }
-                        if let Some(resolved_h) = height_len.resolve(cross_avail, viewport) {
-                            zero_basis_size = Some(Size::new(clamped_basis, resolved_h));
-                        } else if grow > 0.0 {
-                            zero_basis_size = Some(Size::new(clamped_basis, 0.0));
-                        }
-                    } else {
-                        if matches!(width_len, Length::Percent(_)) {
-                            pass1_deps |= LAYOUT_DEP_AVAIL_W;
-                        }
-                        if Self::is_viewport_length(width_len) {
-                            pass1_deps |= LAYOUT_DEP_VIEWPORT;
-                        }
-                        if let Some(resolved_w) = width_len.resolve(cross_avail, viewport) {
-                            zero_basis_size = Some(Size::new(resolved_w, clamped_basis));
-                        } else if grow > 0.0 {
-                            zero_basis_size = Some(Size::new(0.0, clamped_basis));
-                        }
-                    }
-                } else {
-                    let zero_basis: bool = !wrap_enabled
-                        && grow > 0.0
-                        && if is_row { width_auto } else { height_auto };
-                    if zero_basis {
-                        if is_row {
-                            if matches!(height_len, Length::Percent(_)) {
-                                pass1_deps |= LAYOUT_DEP_AVAIL_H;
-                            }
-                            if Self::is_viewport_length(height_len) {
-                                pass1_deps |= LAYOUT_DEP_VIEWPORT;
-                            }
-                            let height_val: f32 =
-                                height_len.resolve(cross_avail, viewport).unwrap_or(0.0);
-                            zero_basis_size = Some(Size::new(0.0, height_val));
-                        } else {
-                            if matches!(width_len, Length::Percent(_)) {
-                                pass1_deps |= LAYOUT_DEP_AVAIL_W;
-                            }
-                            if Self::is_viewport_length(width_len) {
-                                pass1_deps |= LAYOUT_DEP_VIEWPORT;
-                            }
-                            let width_val: f32 =
-                                width_len.resolve(cross_avail, viewport).unwrap_or(0.0);
-                            zero_basis_size = Some(Size::new(width_val, 0.0));
-                        }
-                    }
-                }
+                let child_layout: LayoutStyle = *child_style.layout_ref();
+                let child_text: TextStyle = *child_style.text_ref();
+                let is_text: bool = matches!(node.get_kind(), NodeKind::Text(_));
+                let (flags, grow, shrink, prepared_meta, dep_bits): (
+                    u16,
+                    f32,
+                    f32,
+                    PreparedFlexItemMeta,
+                    u8,
+                ) = prepare_flex_item_meta(
+                    child_layout,
+                    is_text,
+                    child_text,
+                    (
+                        is_row,
+                        wrap_enabled,
+                        has_definite_main,
+                        main_avail,
+                        cross_avail,
+                        viewport,
+                    ),
+                );
+                pass1_deps |= dep_bits;
+                meta = prepared_meta;
                 let _: &mut FlexItemRecord = rec.set_margin(child_layout.get_margin());
                 let _: &mut FlexItemRecord = rec.set_flex_grow(grow);
                 let _: &mut FlexItemRecord = rec.set_flex_shrink(shrink);
                 let _: &mut FlexItemRecord = rec.set_align_self(child_layout.get_align_self());
                 let _: &mut FlexItemRecord = rec.set_overflow(child_layout.get_overflow());
-                let _: &mut FlexItemRecord = rec.set_flags(factor_val);
+                let _: &mut FlexItemRecord = rec.set_flags(flags);
             }
             total_grow += rec.get_flex_grow();
-            let mut child_size: Size = if let Some(zb) = zero_basis_size {
+            let mut child_size: Size = if let Some(zb) = meta.zero_basis_size {
                 zb
             } else {
+                let (probe_space, stretch_deps): (AvailableSpace, u8) =
+                    build_flex_pass1_probe_space(
+                        frame,
+                        is_row,
+                        wrap_enabled,
+                        rec.get_align_self(),
+                        rec.get_flags(),
+                        rec.get_margin(),
+                    );
+                pass1_deps |= stretch_deps;
                 let (measured, c_deps, c_min_aw): (Size, u8, f32) = self.layout_node_mode(
                     tree,
                     child_id,
-                    probe_template,
+                    probe_space,
                     LayoutRunMode::ComputeSize,
                     stats,
                 );
@@ -2009,11 +2042,11 @@ impl LayoutEngine {
                 }
                 measured
             };
-            if let Some(basis_raw) = explicit_basis_main
-                && zero_basis_size.is_none()
+            if let Some(basis_raw) = meta.explicit_basis_main
+                && meta.zero_basis_size.is_none()
             {
-                let mut clamped_basis: f32 = basis_raw.max(explicit_min_main.unwrap_or(0.0));
-                if let Some(max_bound) = explicit_max_main {
+                let mut clamped_basis: f32 = basis_raw.max(meta.explicit_min_main.unwrap_or(0.0));
+                if let Some(max_bound) = meta.explicit_max_main {
                     clamped_basis = clamped_basis.min(max_bound);
                 }
                 if is_row {
@@ -2022,21 +2055,8 @@ impl LayoutEngine {
                     child_size.set_height(clamped_basis);
                 }
             }
-            let resolved_min_main: f32 = if let Some(explicit_min) = explicit_min_main {
-                explicit_min.max(0.0)
-            } else if rec.get_overflow() == Overflow::Scroll
-                || (rec.get_overflow() == Overflow::Hidden && !has_px_main)
-            {
-                0.0
-            } else if is_row {
-                if is_unwrapped_clip_text {
-                    child_size.get_width()
-                } else {
-                    0.0
-                }
-            } else {
-                child_size.get_height()
-            };
+            let resolved_min_main: f32 =
+                resolve_flex_item_min_main(meta, rec.get_overflow(), is_row, child_size);
             let _: &mut FlexItemRecord = rec.set_min_main(resolved_min_main);
             if !wrap_enabled {
                 if is_row {
@@ -2211,34 +2231,9 @@ impl LayoutEngine {
         } else {
             0.0
         };
-        let mut line_deps: u8 = LAYOUT_DEP_NONE;
         let mut line_min_aw: f32 = 0.0;
-        let has_definite_or_grow: bool = frame.get_definite_width() || total_grow > 0.0;
-        let effective_main_avail: f32 = if is_row {
-            if has_definite_or_grow || wrap_enabled {
-                if total_grow > 0.0 {
-                    line_deps |= LAYOUT_DEP_AVAIL_W;
-                }
-                main_avail
-            } else {
-                let min_w_len: Length = parent_layout.get_min_width();
-                if matches!(min_w_len, Length::Percent(_)) || Self::is_viewport_length(min_w_len) {
-                    line_deps |= LAYOUT_DEP_VIEWPORT;
-                }
-                frame.get_min_inner_size().get_width()
-            }
-        } else if frame.get_definite_height() {
-            if total_grow > 0.0 {
-                line_deps |= LAYOUT_DEP_AVAIL_H;
-            }
-            main_avail
-        } else {
-            let min_h_len: Length = parent_layout.get_min_height();
-            if matches!(min_h_len, Length::Percent(_)) || Self::is_viewport_length(min_h_len) {
-                line_deps |= LAYOUT_DEP_VIEWPORT;
-            }
-            frame.get_min_inner_size().get_height()
-        };
+        let (effective_main_avail, mut line_deps): (f32, u8) =
+            resolve_flex_effective_main_avail(frame, is_row, wrap_enabled, total_grow, main_avail);
         let has_main_cap: bool = parent_layout.get_overflow() != Overflow::Scroll
             && if is_row {
                 frame.get_definite_width() || parent_layout.get_max_width() != Length::Auto
@@ -2364,28 +2359,15 @@ impl LayoutEngine {
                             (item.get_flags() & FLEX_ITEM_WIDTH_AUTO) != 0
                         };
                     if auto_cross {
-                        let probe_w: f32 = if is_row {
-                            item.get_size().get_width()
-                        } else {
-                            cross_avail
-                        };
-                        let probe_h: f32 = if is_row {
-                            cross_avail
-                        } else {
-                            item.get_size().get_height()
-                        };
-                        let stretch_pw: bool =
-                            is_row && (item.get_flags() & FLEX_ITEM_WIDTH_AUTO) != 0;
-                        let stretch_ph: bool =
-                            !is_row && (item.get_flags() & FLEX_ITEM_HEIGHT_AUTO) != 0;
-                        let probe_sp: AvailableSpace = AvailableSpace::new(
-                            probe_w,
-                            probe_h,
-                            viewport,
-                            content_origin.get_x(),
-                            content_origin.get_y(),
-                        )
-                        .with_stretch(stretch_pw, stretch_ph);
+                        let (probe_sp, stretch_deps): (AvailableSpace, u8) =
+                            build_flex_pass2_reprobe_space(
+                                ctx,
+                                item.get_size(),
+                                item.get_align_self(),
+                                item.get_flags(),
+                                item.get_margin(),
+                            );
+                        line_deps |= stretch_deps;
                         let (measured, c_deps, c_min_aw): (Size, u8, f32) = self.layout_node_mode(
                             tree,
                             item.get_node_id(),
@@ -2648,6 +2630,13 @@ impl LayoutEngine {
                         object_transform,
                         is_clipped,
                     );
+                    if let Some(updated_sb) = split_cache.subtree_bounds_for(child_id) {
+                        tree.store_subtree_bounds(
+                            child_id.as_usize(),
+                            child_id.get_generation(),
+                            updated_sb,
+                        );
+                    }
                 }
             }
             let advance: f32 = if is_row {
@@ -2759,6 +2748,13 @@ impl LayoutEngine {
                     if let Some((blue_val, transform_val, clipped)) = adjusted_opt {
                         let Self { split_cache, .. } = self;
                         split_cache.mark_post_stretched(child_id, blue_val, transform_val, clipped);
+                        if let Some(updated_sb) = split_cache.subtree_bounds_for(child_id) {
+                            tree.store_subtree_bounds(
+                                child_id.as_usize(),
+                                child_id.get_generation(),
+                                updated_sb,
+                            );
+                        }
                     }
                 }
                 let ch: f32 = child_size.get_height();
@@ -2808,6 +2804,13 @@ impl LayoutEngine {
                                 object_transform,
                                 clipped,
                             );
+                            if let Some(updated_sb) = split_cache.subtree_bounds_for(child_id) {
+                                tree.store_subtree_bounds(
+                                    child_id.as_usize(),
+                                    child_id.get_generation(),
+                                    updated_sb,
+                                );
+                            }
                         }
                     }
                 }
@@ -2870,6 +2873,7 @@ impl LayoutEngine {
             let Self { split_cache, .. } = self;
             split_cache.translate_node_cache(root_id, dx, dy);
         }
+        tree.translate_subtree_bounds(root_id, dx, dy);
         if root_children_empty {
             return;
         }
@@ -2918,6 +2922,7 @@ impl LayoutEngine {
             }
             let Self { split_cache, .. } = self;
             split_cache.translate_node_cache(nid, dx, dy);
+            tree.translate_subtree_bounds(nid, dx, dy);
         }
     }
 }

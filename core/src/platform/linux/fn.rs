@@ -1634,19 +1634,19 @@ unsafe fn linux_gles_init_scene_pipeline(syms: &LinuxEglGlesSyms) -> Option<Linu
             transmute(syms.get_gl_delete_program() as *const c_void);
         let ocean_program: u32 = linux_gles_link_program(
             syms,
-            LINUX_GL_SCENE_FULLSCREEN_VERT,
-            LINUX_GL_SCENE_OCEAN_FRAG,
+            GLSL_ES3_SCENE_FULLSCREEN_VERT,
+            GLSL_ES3_SCENE_OCEAN_FRAG,
         )?;
         let Some(boat_program) =
-            linux_gles_link_program(syms, LINUX_GL_SCENE_BOAT_VERT, LINUX_GL_SCENE_BOAT_FRAG)
+            linux_gles_link_program(syms, GLSL_ES3_SCENE_BOAT_VERT, GLSL_ES3_SCENE_BOAT_FRAG)
         else {
             del_prog(ocean_program);
             return None;
         };
         let Some(sky3d_program) = linux_gles_link_program(
             syms,
-            LINUX_GL_SCENE_FULLSCREEN_VERT,
-            LINUX_GL_SCENE_3D_SKY_FRAG,
+            GLSL_ES3_SCENE_FULLSCREEN_VERT,
+            GLSL_ES3_SCENE_3D_SKY_FRAG,
         ) else {
             del_prog(ocean_program);
             del_prog(boat_program);
@@ -1654,8 +1654,8 @@ unsafe fn linux_gles_init_scene_pipeline(syms: &LinuxEglGlesSyms) -> Option<Linu
         };
         let Some(mesh3d_program) = linux_gles_link_program(
             syms,
-            LINUX_GL_SCENE_3D_MESH_VERT,
-            LINUX_GL_SCENE_3D_MESH_FRAG,
+            GLSL_ES3_SCENE_3D_MESH_VERT,
+            GLSL_ES3_SCENE_3D_MESH_FRAG,
         ) else {
             del_prog(ocean_program);
             del_prog(boat_program);
@@ -3109,13 +3109,10 @@ unsafe fn linux_gles_execute_scene_pass(
                             }
                             let morph_deltas: &[[f32; 4]] = mesh_buf.get_morph_deltas().as_slice();
                             if !morph_deltas.is_empty() {
-                                let rows: usize = morph_deltas.len().div_ceil(256).max(1);
-                                res.data_tex_scratch.clear();
-                                res.data_tex_scratch.resize(rows * 256 * 4, 0.0);
-                                for (mi, delta) in morph_deltas.iter().enumerate() {
-                                    let dst: usize = mi * 4;
-                                    res.data_tex_scratch[dst..dst + 4].copy_from_slice(delta);
-                                }
+                                let rows: usize = pack_pbr_morph_deltas_into(
+                                    morph_deltas,
+                                    &mut res.data_tex_scratch,
+                                );
                                 bind_tex(LINUX_GL_TEXTURE_2D, res.morph_tex);
                                 tex_img(
                                     LINUX_GL_TEXTURE_2D,
@@ -3170,13 +3167,8 @@ unsafe fn linux_gles_execute_scene_pass(
                         );
                         let bones_slice: &[[f32; 16]] = pbr.get_bone_matrices().as_slice();
                         if !bones_slice.is_empty() {
-                            let bone_rows: usize = bones_slice.len().div_ceil(64).max(1);
-                            res.data_tex_scratch.clear();
-                            res.data_tex_scratch.resize(bone_rows * 256 * 4, 0.0);
-                            for (bi, bm) in bones_slice.iter().enumerate() {
-                                let dst: usize = bi * 16;
-                                res.data_tex_scratch[dst..dst + 16].copy_from_slice(bm);
-                            }
+                            let bone_rows: usize =
+                                pack_pbr_bone_matrices_into(bones_slice, &mut res.data_tex_scratch);
                             bind_tex(LINUX_GL_TEXTURE_2D, res.bone_tex);
                             tex_img(
                                 LINUX_GL_TEXTURE_2D,
@@ -3986,14 +3978,22 @@ pub(crate) fn linux_egl_present_submission(
             transmute(syms.get_gl_bind_texture() as *const c_void);
         let del_tex: unsafe extern "C" fn(i32, *const u32) =
             transmute(syms.get_gl_delete_textures() as *const c_void);
-        if let Some(glyph_atlas) = submission.glyph_atlas_r8_ref()
-            && glyph_atlas.get_width() > 0
-            && glyph_atlas.get_height() > 0
-        {
+        if let Some(glyph_atlas) = submission.glyph_atlas_r8_ref() {
             let gw: u32 = glyph_atlas.get_width();
             let gh: u32 = glyph_atlas.get_height();
+            let grev: u64 = glyph_atlas.get_revision();
+            let dirty_rects: &[PixelDirtyRect] = submission.get_glyph_dirty_rects().as_slice();
             let pixels: &[u8] = &glyph_atlas.get_pixels()[..];
-            if pixels.len() >= (gw as usize).saturating_mul(gh as usize) {
+            if should_upload_atlas(
+                surface.get_glyph_r8_rev(),
+                surface.get_glyph_r8_w(),
+                surface.get_glyph_r8_h(),
+                grev,
+                gw,
+                gh,
+                dirty_rects,
+            ) && pixels.len() >= (gw as usize).saturating_mul(gh as usize)
+            {
                 active_tex(LINUX_GL_TEXTURE0);
                 if gw == surface.get_glyph_r8_w() && gh == surface.get_glyph_r8_h() {
                     bind_tex(LINUX_GL_TEXTURE_2D, surface.get_glyph_r8_tex());
@@ -4004,7 +4004,7 @@ pub(crate) fn linux_egl_present_submission(
                         gw,
                         gh,
                         pixels,
-                        submission.get_glyph_dirty_rects().as_slice(),
+                        dirty_rects,
                     );
                 } else {
                     let old_tex: u32 = surface.get_glyph_r8_tex();
@@ -4024,17 +4024,25 @@ pub(crate) fn linux_egl_present_submission(
                     surface.set_glyph_r8_w(gw);
                     surface.set_glyph_r8_h(gh);
                 }
-                surface.set_glyph_r8_rev(glyph_atlas.get_revision());
+                surface.set_glyph_r8_rev(grev);
             }
         }
-        if let Some(img_atlas) = submission.image_atlas_rgba8_ref()
-            && img_atlas.get_width() > 0
-            && img_atlas.get_height() > 0
-        {
+        if let Some(img_atlas) = submission.image_atlas_rgba8_ref() {
             let iw: u32 = img_atlas.get_width();
             let ih: u32 = img_atlas.get_height();
+            let irev: u64 = img_atlas.get_revision();
+            let dirty_rects: &[PixelDirtyRect] = submission.get_image_dirty_rects().as_slice();
             let pixels: &[u8] = &img_atlas.get_pixels()[..];
-            if pixels.len() >= (iw as usize).saturating_mul(ih as usize).saturating_mul(4) {
+            if should_upload_atlas(
+                surface.get_image_rev(),
+                surface.get_image_w(),
+                surface.get_image_h(),
+                irev,
+                iw,
+                ih,
+                dirty_rects,
+            ) && pixels.len() >= (iw as usize).saturating_mul(ih as usize).saturating_mul(4)
+            {
                 active_tex(LINUX_GL_TEXTURE2);
                 if iw == surface.get_image_w() && ih == surface.get_image_h() {
                     bind_tex(LINUX_GL_TEXTURE_2D, surface.get_image_tex());
@@ -4045,7 +4053,7 @@ pub(crate) fn linux_egl_present_submission(
                         iw,
                         ih,
                         pixels,
-                        submission.get_image_dirty_rects().as_slice(),
+                        dirty_rects,
                     );
                 } else {
                     let old_tex: u32 = surface.get_image_tex();
@@ -4065,7 +4073,7 @@ pub(crate) fn linux_egl_present_submission(
                     surface.set_image_w(iw);
                     surface.set_image_h(ih);
                 }
-                surface.set_image_rev(img_atlas.get_revision());
+                surface.set_image_rev(irev);
             }
         }
         let active_external_tex: u32 = if let Some(pass) = submission.gpu_scene_pass_ref() {
@@ -4087,28 +4095,11 @@ pub(crate) fn linux_egl_present_submission(
                 scratch_ranges,
                 ..
             } = surface;
-            scratch_prims.clear();
-            scratch_ranges.clear();
-            let mut has_any_blur: bool = false;
-            for batch in submission.get_batches().iter() {
-                let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
-                if prims.is_empty() {
-                    continue;
-                }
-                let has_blur: bool = prims.iter().any(|prim_item: &GpuPrimitiveInstance| {
-                    prim_item.prim_kind() == PrimKind::BackdropBlur
-                });
-                has_any_blur |= has_blur;
-                let base_inst: usize = scratch_prims.len();
-                scratch_prims.extend_from_slice(prims);
-                scratch_ranges.push((
-                    base_inst,
-                    prims.len(),
-                    batch.get_scissor(),
-                    batch.get_scroll_offset(),
-                    has_blur,
-                ));
-            }
+            let has_any_blur: bool = flatten_gpu_batches_into(
+                submission.get_batches().as_slice(),
+                scratch_prims,
+                scratch_ranges,
+            );
             (scratch_prims.len(), scratch_ranges.len(), has_any_blur)
         };
         let use_blur_fbo: bool = if frame_has_blur {
@@ -4203,7 +4194,9 @@ pub(crate) fn linux_egl_present_submission(
                 scratch_ranges,
                 ..
             } = surface;
-            for &(base_inst, count, scissor, scroll, has_blur) in scratch_ranges.iter() {
+            for &(base_inst_u32, count_u32, scissor, scroll, has_blur) in scratch_ranges.iter() {
+                let base_inst: usize = base_inst_u32 as usize;
+                let count: usize = count_u32 as usize;
                 if count == 0 || base_inst >= total_prims {
                     continue;
                 }
@@ -5409,41 +5402,8 @@ pub(crate) fn linux_normalize_damage_rects(
     framebuffer: &Framebuffer,
     damage: DamageRegion,
 ) -> Vec<(u32, u32, u32, u32)> {
-    let fb_w: u32 = framebuffer.get_width();
-    let fb_h: u32 = framebuffer.get_height();
-    if fb_w == 0 || fb_h == 0 {
-        return Vec::new();
-    }
-    if damage.get_full_damage() {
-        return vec![(0, 0, fb_w, fb_h)];
-    }
-    let DamageRegion {
-        rects: raw_rects,
-        rect_count,
-        ..
-    } = damage;
-    let count: usize = (rect_count as usize).min(raw_rects.len());
     let mut rects: Vec<(u32, u32, u32, u32)> = Vec::new();
-    for rect in raw_rects[..count].iter() {
-        let x0: u32 = (rect.get_x().floor().max(0.0) as u32).min(fb_w);
-        let y0: u32 = (rect.get_y().floor().max(0.0) as u32).min(fb_h);
-        let x1: u32 = ((rect.get_x() + rect.get_width()).ceil().max(0.0) as u32).min(fb_w);
-        let y1: u32 = ((rect.get_y() + rect.get_height()).ceil().max(0.0) as u32).min(fb_h);
-        if x1 > x0 && y1 > y0 {
-            rects.push((x0, y0, x1 - x0, y1 - y0));
-        }
-    }
-    if rects.is_empty()
-        && let Some(bounds) = damage.bounds_rect()
-    {
-        let x0: u32 = (bounds.get_x().floor().max(0.0) as u32).min(fb_w);
-        let y0: u32 = (bounds.get_y().floor().max(0.0) as u32).min(fb_h);
-        let x1: u32 = ((bounds.get_x() + bounds.get_width()).ceil().max(0.0) as u32).min(fb_w);
-        let y1: u32 = ((bounds.get_y() + bounds.get_height()).ceil().max(0.0) as u32).min(fb_h);
-        if x1 > x0 && y1 > y0 {
-            rects.push((x0, y0, x1 - x0, y1 - y0));
-        }
-    }
+    normalize_damage_rects_into(framebuffer, damage, &mut rects);
     rects
 }
 

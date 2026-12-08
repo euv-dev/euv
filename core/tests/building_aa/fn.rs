@@ -245,10 +245,10 @@ fn open_world_city_buildings_have_disjoint_footprints() {
 fn all_five_gpu_world3d_shaders_use_continuous_wall_tangent_and_toksvig_aa() {
     let glsl_shared: &str = include_str!("../../src/platform/backend/const.rs");
     for &(name, alias_src) in [
-        ("webgl2", include_str!("../../src/platform/web/const.rs")),
+        ("webgl2", include_str!("../../src/platform/web/fn.rs")),
         (
             "linux_gles3",
-            include_str!("../../src/platform/linux/const.rs"),
+            include_str!("../../src/platform/linux/fn.rs"),
         ),
         (
             "android_gles3",

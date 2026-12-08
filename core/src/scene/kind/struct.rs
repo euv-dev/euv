@@ -31,6 +31,16 @@ pub struct InputNodeState {
     /// Optional byte offset of the selection anchor inside `value` (`None` when collapsed).
     #[get(type(copy))]
     pub(crate) selection_anchor: Option<usize>,
+    /// Active IME pre-edit (composition) UTF-8 text displayed inline at the caret before commit.
+    pub(crate) preedit: String,
+    /// Bounded undo history snapshots storing `(value, caret)` prior to user edits.
+    #[get(skip)]
+    #[set(skip)]
+    pub(crate) undo_stack: Vec<(String, usize)>,
+    /// Bounded redo history snapshots populated when undoing user edits.
+    #[get(skip)]
+    #[set(skip)]
+    pub(crate) redo_stack: Vec<(String, usize)>,
     /// Whether characters should be masked as a password field.
     #[get(type(copy))]
     pub(crate) password: bool,

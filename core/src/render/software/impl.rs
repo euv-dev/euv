@@ -47,11 +47,11 @@ impl BandWorkerPool {
         let (pixels, width, y_offset, height, start_byte): (&mut [u8], u32, u32, u32, usize) =
             slice_spec;
         let (scale, aa, restore): (f32, AntialiasingMode, BandRestoreSpec<'_>) = render_opts;
+        let x0_clamped: u32 = restore.x0.min(width);
+        let x1_clamped: u32 = restore.x1.clamp(x0_clamped, width);
         if let Some(src_buf) = restore.base_pixels {
             let end_byte: usize = start_byte + pixels.len();
             if let Some(src_slice) = src_buf.get(start_byte..end_byte) {
-                let x0_clamped: u32 = restore.x0.min(width);
-                let x1_clamped: u32 = restore.x1.clamp(x0_clamped, width);
                 restore_band_strip(
                     pixels,
                     src_slice,
@@ -71,7 +71,14 @@ impl BandWorkerPool {
             height,
             pixels,
         };
-        SoftwareRenderer::render_band(&mut band, commands, prepped, aux, atlas, (scale, aa))
+        SoftwareRenderer::render_band(
+            &mut band,
+            commands,
+            prepped,
+            aux,
+            atlas,
+            (scale, aa, x0_clamped, x1_clamped),
+        )
     }
 
     /// Returns total participating rasterizer threads (background workers plus the calling main thread).
@@ -1627,6 +1634,7 @@ impl SoftwareRenderer {
             cached_scrim_luts: None,
             serial_dispatches: 0,
             parallel_dispatches: 0,
+            prepare_pass_count: 0,
             culled_occluded_commands: 0,
             adaptive_parallel_threshold_pixels: ADAPTIVE_PARALLEL_DEFAULT_PIXELS,
             adaptive_threshold_override: 0,
@@ -2134,18 +2142,26 @@ impl SoftwareRenderer {
             for sub in norm_rects.iter().take(norm_count) {
                 sum_area = sum_area.saturating_add(Self::rect_pixel_area(*sub, phys_w, phys_h));
             }
-            let union_area: usize = effective_damage
-                .resolve(phys_w, phys_h)
-                .map_or(0, |rect_bounds: Rect| {
-                    Self::rect_pixel_area(rect_bounds, phys_w, phys_h)
-                });
-            if sum_area.saturating_mul(4) < union_area.saturating_mul(3) {
+            let union_clip_opt: Option<Rect> = effective_damage.resolve(phys_w, phys_h);
+            let union_area: usize = union_clip_opt.map_or(0, |rect_bounds: Rect| {
+                Self::rect_pixel_area(rect_bounds, phys_w, phys_h)
+            });
+            if sum_area.saturating_mul(4) < union_area.saturating_mul(3)
+                && let Some(union_clip) = union_clip_opt
+            {
                 if !has_portals {
                     self.set_base_cache_hash(0);
                     self.set_prev_base_hash(0);
                 }
                 self.set_prev_portal_bounds(None);
                 self.set_prev_portal_scrim(None);
+                self.prepare_frame_range(
+                    display_list,
+                    (0, commands.len()),
+                    union_clip,
+                    &norm_rects[..norm_count],
+                    (phys_w, phys_h, scale),
+                );
                 let mut total_tiles: usize = 0;
                 let mut total_shaded: usize = 0;
                 for sub_clip in norm_rects.iter().take(norm_count).copied() {
@@ -2154,12 +2170,6 @@ impl SoftwareRenderer {
                     let ty: usize =
                         ((sub_clip.get_height().ceil() as u32).div_ceil(tile_sz)) as usize;
                     total_tiles = total_tiles.saturating_add(tx.saturating_mul(ty));
-                    self.prepare_frame_range(
-                        display_list,
-                        (0, commands.len()),
-                        sub_clip,
-                        (phys_w, phys_h, scale),
-                    );
                     let shaded: usize = self.execute_prepared_bands(
                         commands,
                         sub_clip,
@@ -2205,6 +2215,7 @@ impl SoftwareRenderer {
                     display_list,
                     (split, commands.len()),
                     root_clip,
+                    &[],
                     (phys_w, phys_h, scale),
                 );
                 let cur_scrim: Option<Color> = Self::detect_full_viewport_scrim(
@@ -2273,7 +2284,13 @@ impl SoftwareRenderer {
                 self.finish_frame_render();
                 return (tiles_updated, total_portal_shaded.max(1));
             }
-            self.prepare_frame_range(display_list, (0, split), root_clip, (phys_w, phys_h, scale));
+            self.prepare_frame_range(
+                display_list,
+                (0, split),
+                root_clip,
+                &[],
+                (phys_w, phys_h, scale),
+            );
             let base_shaded: usize = self.execute_prepared_bands(
                 commands,
                 root_clip,
@@ -2306,6 +2323,7 @@ impl SoftwareRenderer {
                 display_list,
                 (split, commands.len()),
                 root_clip,
+                &[],
                 (phys_w, phys_h, scale),
             );
             let cur_scrim: Option<Color> = Self::detect_full_viewport_scrim(
@@ -2350,6 +2368,7 @@ impl SoftwareRenderer {
             display_list,
             (0, commands.len()),
             root_clip,
+            &[],
             (phys_w, phys_h, scale),
         );
         let pixels_shaded: usize = self.execute_prepared_bands(
@@ -2559,7 +2578,7 @@ impl SoftwareRenderer {
             prepped_slice,
             aux,
             atlas_ref,
-            (scale, aa),
+            (scale, aa, clip_x0, clip_x1),
         );
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(serial_t0) = serial_t0_opt {
@@ -2806,7 +2825,12 @@ impl SoftwareRenderer {
         let scrim_luts_ref: Option<&[[u8; 256]; 4]> = if let Some(scrim_c) = scrim_color {
             if *cached_scrim_color != Some(scrim_c) || cached_scrim_luts.is_none() {
                 *cached_scrim_color = Some(scrim_c);
-                *cached_scrim_luts = Some(Box::new(build_linear_blend_luts(scrim_c)));
+                let next_luts: [[u8; 256]; 4] = build_linear_blend_luts(scrim_c);
+                if let Some(existing) = cached_scrim_luts.as_deref_mut() {
+                    *existing = next_luts;
+                } else {
+                    *cached_scrim_luts = Some(Box::new(next_luts));
+                }
             }
             cached_scrim_luts.as_deref()
         } else {
@@ -2914,6 +2938,30 @@ impl SoftwareRenderer {
         total_shaded
     }
 
+    /// Returns `true` when `damage_rects` is empty or `rect` overlaps at least one disjoint damage sub-rectangle.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Candidate physical primitive or clip rectangle.
+    /// - `&[Rect]` - Optional disjoint physical damage sub-rectangles (empty means no sub-rect filter).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `rect` may contribute pixels to the active damage region.
+    #[inline(always)]
+    #[must_use]
+    fn rect_intersects_any(rect: Rect, damage_rects: &[Rect]) -> bool {
+        if damage_rects.is_empty() {
+            return true;
+        }
+        for sub in damage_rects.iter() {
+            if rect.intersect(*sub).is_some() {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Runs a lightweight main-thread pre-pass over `commands[range.0..range.1]` into reusable scratch buffers to resolve clips, opaque shadow cutouts, cached text layouts, and pre-positioned glyphs.
     ///
     /// # Arguments
@@ -2922,12 +2970,14 @@ impl SoftwareRenderer {
     /// - `&DisplayList` - Incoming command stream.
     /// - `(usize, usize)` - Command slice `(start_idx, end_idx)` into `display_list.get_commands()`.
     /// - `Rect` - Root physical damage clip rectangle.
+    /// - `&[Rect]` - Optional disjoint physical damage sub-rectangles for multi-rect culling.
     /// - `(u32, u32, f32)` - Tuple `(phys_w, phys_h, scale)`.
     fn prepare_frame_range(
         &mut self,
         display_list: &DisplayList,
         range: (usize, usize),
         root_clip: Rect,
+        damage_rects: &[Rect],
         dims: (u32, u32, f32),
     ) {
         let (start_idx, end_idx): (usize, usize) = range;
@@ -2956,9 +3006,11 @@ impl SoftwareRenderer {
             prepped_fg_bounds,
             clip_scope_scratch: clip_scopes,
             antialiasing,
+            prepare_pass_count,
             culled_occluded_commands,
             ..
         } = self;
+        *prepare_pass_count = prepare_pass_count.wrapping_add(1);
         let aa: AntialiasingMode = *antialiasing;
         prepped.clear();
         prepped.reserve(clamped_end - clamped_start);
@@ -3008,6 +3060,10 @@ impl SoftwareRenderer {
                         empty_clip_depth = 1;
                         continue;
                     };
+                    if !Self::rect_intersects_any(next, damage_rects) {
+                        empty_clip_depth = 1;
+                        continue;
+                    }
                     let nx0: u32 = (next.get_x().floor().max(0.0) as u32).min(phys_w);
                     let nx1: u32 = (next.right().ceil().max(0.0) as u32).min(phys_w);
                     let ny0: u32 = (next.get_y().floor().max(0.0) as u32).min(phys_h);
@@ -3049,6 +3105,10 @@ impl SoftwareRenderer {
                         empty_clip_depth = 1;
                         continue;
                     };
+                    if !Self::rect_intersects_any(next, damage_rects) {
+                        empty_clip_depth = 1;
+                        continue;
+                    }
                     let nx0: u32 = (next.get_x().floor().max(0.0) as u32).min(phys_w);
                     let nx1: u32 = (next.right().ceil().max(0.0) as u32).min(phys_w);
                     let ny0: u32 = (next.get_y().floor().max(0.0) as u32).min(phys_h);
@@ -3184,7 +3244,9 @@ impl SoftwareRenderer {
                     border,
                 } => {
                     let phys: Rect = snap_physical_rect(*rect, scale);
-                    if let Some(vis) = phys.intersect(active_clip) {
+                    if let Some(vis) = phys.intersect(active_clip)
+                        && Self::rect_intersects_any(vis, damage_rects)
+                    {
                         let y0: u32 = (vis.get_y().floor().max(0.0) as u32).min(phys_h);
                         let y1: u32 = (vis.bottom().ceil().max(0.0) as u32).min(phys_h);
                         if y0 < y1 {
@@ -3249,7 +3311,9 @@ impl SoftwareRenderer {
                 | DrawCommand::SpriteRegion { rect, .. }
                 | DrawCommand::ExternalSurface { rect, .. } => {
                     let phys: Rect = snap_physical_rect(*rect, scale);
-                    if let Some(vis) = phys.intersect(active_clip) {
+                    if let Some(vis) = phys.intersect(active_clip)
+                        && Self::rect_intersects_any(vis, damage_rects)
+                    {
                         let y0: u32 = (vis.get_y().floor().max(0.0) as u32).min(phys_h);
                         let y1: u32 = (vis.bottom().ceil().max(0.0) as u32).min(phys_h);
                         if y0 < y1 {
@@ -3301,7 +3365,9 @@ impl SoftwareRenderer {
                         caster_rect.get_width() + pad * 2.0,
                         caster_rect.get_height() + pad * 2.0,
                     );
-                    if let Some(vis) = shadow_rect.intersect(active_clip) {
+                    if let Some(vis) = shadow_rect.intersect(active_clip)
+                        && Self::rect_intersects_any(vis, damage_rects)
+                    {
                         let y0: u32 = (vis.get_y().floor().max(0.0) as u32).min(phys_h);
                         let y1: u32 = (vis.bottom().ceil().max(0.0) as u32).min(phys_h);
                         if y0 < y1 {
@@ -3351,6 +3417,9 @@ impl SoftwareRenderer {
                     let Some(vis) = expanded.intersect(active_clip) else {
                         continue;
                     };
+                    if !Self::rect_intersects_any(vis, damage_rects) {
+                        continue;
+                    }
                     let vis_y0: u32 = (vis.get_y().floor().max(0.0) as u32).min(phys_h);
                     let vis_y1: u32 = (vis.bottom().ceil().max(0.0) as u32).min(phys_h);
                     if vis_y0 >= vis_y1 {
@@ -3771,6 +3840,9 @@ impl SoftwareRenderer {
                     let Some(vis) = phys_content.intersect(active_clip) else {
                         continue;
                     };
+                    if !Self::rect_intersects_any(vis, damage_rects) {
+                        continue;
+                    }
                     let vis_y0: u32 = (vis.get_y().floor().max(0.0) as u32).min(phys_h);
                     let vis_y1: u32 = (vis.bottom().ceil().max(0.0) as u32).min(phys_h);
                     if vis_y0 >= vis_y1 {
@@ -3792,6 +3864,7 @@ impl SoftwareRenderer {
                         });
                     let caret_rect: Rect = Self::resolve_text_caret_rect(
                         text_layout_cache.get(layout_idx),
+                        text,
                         (*text_rect, *content_rect),
                         *style,
                         (*caret_height, scale, *multiline),
@@ -3842,6 +3915,7 @@ impl SoftwareRenderer {
                     let max_y: f32 = from.get_y().max(to.get_y()) * scale + half_w;
                     if let Some(vis) =
                         Rect::new(min_x, min_y, max_x - min_x, max_y - min_y).intersect(active_clip)
+                        && Self::rect_intersects_any(vis, damage_rects)
                     {
                         let y0: u32 = (vis.get_y().floor().max(0.0) as u32).min(phys_h);
                         let y1: u32 = (vis.bottom().ceil().max(0.0) as u32).min(phys_h);
@@ -3881,7 +3955,9 @@ impl SoftwareRenderer {
                         red_val * 2.0,
                         red_val * 2.0,
                     );
-                    if let Some(vis) = bounds.intersect(active_clip) {
+                    if let Some(vis) = bounds.intersect(active_clip)
+                        && Self::rect_intersects_any(vis, damage_rects)
+                    {
                         let y0: u32 = (vis.get_y().floor().max(0.0) as u32).min(phys_h);
                         let y1: u32 = (vis.bottom().ceil().max(0.0) as u32).min(phys_h);
                         if y0 < y1 {
@@ -3919,6 +3995,7 @@ impl SoftwareRenderer {
                     let max_y: f32 = p0.get_y().max(p1.get_y()).max(p2.get_y()) * scale + 1.0;
                     if let Some(vis) =
                         Rect::new(min_x, min_y, max_x - min_x, max_y - min_y).intersect(active_clip)
+                        && Self::rect_intersects_any(vis, damage_rects)
                     {
                         let y0: u32 = (vis.get_y().floor().max(0.0) as u32).min(phys_h);
                         let y1: u32 = (vis.bottom().ceil().max(0.0) as u32).min(phys_h);
@@ -4961,6 +5038,7 @@ impl SoftwareRenderer {
     /// # Arguments
     ///
     /// - `Option<&TextLayoutResult>` - Cached wrapped text layout, if present.
+    /// - `&str` - Raw caret prefix text preserving trailing spaces.
     /// - `(Rect, Rect)` - Tuple `(text_rect, content_rect)` in logical pixels.
     /// - `TextStyle` - Typography style.
     /// - `(f32, f32, bool)` - Tuple `(caret_height, scale, multiline)`.
@@ -4972,6 +5050,7 @@ impl SoftwareRenderer {
     #[must_use]
     fn resolve_text_caret_rect(
         layout_opt: Option<&TextLayoutResult>,
+        raw_text: &str,
         rects: (Rect, Rect),
         style: TextStyle,
         caret_opts: (f32, f32, bool),
@@ -5021,6 +5100,22 @@ impl SoftwareRenderer {
                                 (glyph_atlas.glyph_by_slot(slot).get_advance() as f32).max(1.0);
                             acc += adv + letter_sp;
                         }
+                    }
+                    let raw_tail: &str = raw_text.rsplit('\n').next().unwrap_or(raw_text);
+                    let raw_spaces: usize = raw_tail
+                        .bytes()
+                        .rev()
+                        .take_while(|b: &u8| *b == b' ')
+                        .count();
+                    let line_spaces: usize = line
+                        .get_text()
+                        .bytes()
+                        .rev()
+                        .take_while(|b: &u8| *b == b' ')
+                        .count();
+                    let missing_spaces: usize = raw_spaces.saturating_sub(line_spaces);
+                    if missing_spaces > 0 {
+                        acc += (missing_spaces as f32) * space_step;
                     }
                     acc
                 } else {
@@ -5365,7 +5460,7 @@ impl SoftwareRenderer {
     /// - `&[PreppedCommand]` - Pre-clipped command list.
     /// - `BandAuxSlices<'_>` - Pre-positioned glyphs, caret rectangles, active rounded clip masks, and cached corner masks.
     /// - `&GlyphAtlas` - Immutable pre-warmed glyph atlas.
-    /// - `(f32, AntialiasingMode)` - Tuple `(scale, antialiasing)`.
+    /// - `(f32, AntialiasingMode, u32, u32)` - Tuple `(scale, antialiasing, clip_x0, clip_x1)`.
     ///
     /// # Returns
     ///
@@ -5376,7 +5471,7 @@ impl SoftwareRenderer {
         prepped: &[PreppedCommand],
         aux: BandAuxSlices<'_>,
         glyph_atlas: &GlyphAtlas,
-        render_opts: (f32, AntialiasingMode),
+        render_opts: (f32, AntialiasingMode, u32, u32),
     ) -> usize {
         let BandAuxSlices {
             positioned_glyphs,
@@ -5385,12 +5480,18 @@ impl SoftwareRenderer {
             corner_masks,
             band_indices,
         } = aux;
-        let (scale, aa): (f32, AntialiasingMode) = render_opts;
+        let (scale, aa, clip_x0, clip_x1): (f32, AntialiasingMode, u32, u32) = render_opts;
         let band_y0: u32 = band.y_offset();
         let band_y1: u32 = band.y_end();
         let fb_w: u32 = band.width();
-        let band_rect: Rect =
-            Rect::new(0.0, band_y0 as f32, fb_w as f32, (band_y1 - band_y0) as f32);
+        let bx0: u32 = clip_x0.min(fb_w);
+        let bx1: u32 = clip_x1.clamp(bx0, fb_w);
+        let band_rect: Rect = Rect::new(
+            bx0 as f32,
+            band_y0 as f32,
+            (bx1 - bx0) as f32,
+            (band_y1 - band_y0) as f32,
+        );
         let has_any_rounded: bool = !rounded_clips.is_empty();
         let mut scratch: BandCornerScratch = if has_any_rounded {
             BAND_CORNER_SCRATCH

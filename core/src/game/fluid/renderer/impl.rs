@@ -934,8 +934,10 @@ impl LiquidOpticalRenderer {
         let sim_time: f32 = snapshot.get_sim_time_secs();
         self.ensure_sky_luts(sun_dir, sim_time);
         let mut wave_time_phases: [f32; 8] = [0.0; 8];
+        let tau: f32 = PI * 2.0;
+        let inv_tau: f32 = 1.0 / tau;
         for (slot, wave) in OCEAN_WAVE_SPECTRUM.iter().enumerate() {
-            wave_time_phases[slot] = sim_time * wave[4];
+            wave_time_phases[slot] = ((sim_time * wave[4]) * inv_tau).fract() * tau;
         }
         let raw_horizon_v: f32 = (OCEAN_HORIZON_V + fill_shift).clamp(0.46, 0.62);
         let raw_sway: (f32, f32) = if snapshot.get_buoyant_body_count() > 0 {
@@ -1171,8 +1173,10 @@ impl LiquidOpticalRenderer {
         ];
         let sim_time: f32 = snapshot.get_sim_time_secs();
         let mut wave_time_phases: [f32; 8] = [0.0; 8];
+        let tau: f32 = PI * 2.0;
+        let inv_tau: f32 = 1.0 / tau;
         for (slot, wave) in OCEAN_WAVE_SPECTRUM.iter().enumerate() {
-            wave_time_phases[slot] = sim_time * wave[4];
+            wave_time_phases[slot] = ((sim_time * wave[4]) * inv_tau).fract() * tau;
         }
         let raw_horizon_v: f32 = (OCEAN_HORIZON_V + fill_shift).clamp(0.46, 0.62);
         let raw_sway: (f32, f32) = if snapshot.get_buoyant_body_count() > 0 {

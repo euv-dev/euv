@@ -1,0 +1,1232 @@
+use super::*;
+
+/// Packs a 24-bit `0xRRGGBB` integer with an explicit alpha byte into a `Color`.
+///
+/// # Arguments
+///
+/// - `u32` - Packed 24-bit RGB hex value.
+/// - `u8` - Alpha channel byte (`0..=255`).
+///
+/// # Returns
+///
+/// - `Color` - RGBA color value.
+pub(crate) fn vscode_rgb_alpha(rgb: u32, alpha: u8) -> Color {
+    Color::rgba(
+        ((rgb >> 16) & 0xFF) as u8,
+        ((rgb >> 8) & 0xFF) as u8,
+        (rgb & 0xFF) as u8,
+        alpha,
+    )
+}
+
+/// Reads and parses a VS Code `#RGB`/`#RGBA`/`#RRGGBB`/`#RRGGBBAA` color entry from a JSON map.
+///
+/// # Arguments
+///
+/// - `&Map<String, Value>` - Theme `colors` JSON object.
+/// - `&str` - VS Code workbench color key.
+///
+/// # Returns
+///
+/// - `Option<Color>` - Parsed RGBA color when present and valid.
+pub(crate) fn lookup_theme_color(colors: &Map<String, Value>, key: &str) -> Option<Color> {
+    colors
+        .get(key)
+        .and_then(Value::as_str)
+        .and_then(parse_vscode_hex_color)
+}
+
+/// Reads an optional string property from a JSON object map.
+///
+/// # Arguments
+///
+/// - `&Map<String, Value>` - Source JSON object.
+/// - `&str` - Property key.
+///
+/// # Returns
+///
+/// - `Option<String>` - Owned string value when present.
+pub(crate) fn read_json_string(obj: &Map<String, Value>, key: &str) -> Option<String> {
+    obj.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+/// Reads an object property mapping string keys (lowercased) to icon definition IDs.
+///
+/// # Arguments
+///
+/// - `&Map<String, Value>` - Source JSON object.
+/// - `&str` - Nested map key (such as `"fileNames"` or `"folderNames"`).
+///
+/// # Returns
+///
+/// - `HashMap<String, String>` - Lowercased lookup map from name/extension to icon definition ID.
+pub(crate) fn read_json_string_map(obj: &Map<String, Value>, key: &str) -> HashMap<String, String> {
+    let mut out: HashMap<String, String> = HashMap::new();
+    let Some(map): Option<&Map<String, Value>> = obj.get(key).and_then(Value::as_object) else {
+        return out;
+    };
+    for (entry_key, entry_val) in map {
+        if let Some(icon_id) = entry_val.as_str() {
+            let _: Option<String> = out.insert(entry_key.to_ascii_lowercase(), icon_id.to_string());
+        }
+    }
+    out
+}
+
+/// Resolves a scalar icon definition path checking the optional `light` tier before the `dark` tier,
+/// skipping empty placeholder definitions such as `_folder_light` whose `iconPath` is `""`.
+///
+/// # Arguments
+///
+/// - `&'a HashMap<String, PathBuf>` - Non-empty icon definitions table.
+/// - `Option<&'a VscodeIconManifestTier>` - Optional light override tier.
+/// - `&'a VscodeIconManifestTier` - Root dark tier.
+/// - `F` - Accessor selecting the target scalar icon ID field.
+///
+/// # Returns
+///
+/// - `Option<&'a PathBuf>` - Resolved non-empty icon file path.
+pub(crate) fn resolve_tier_opt_path<'a, F>(
+    defs: &'a HashMap<String, PathBuf>,
+    light: Option<&'a VscodeIconManifestTier>,
+    dark: &'a VscodeIconManifestTier,
+    getter: F,
+) -> Option<&'a PathBuf>
+where
+    F: Fn(&'a VscodeIconManifestTier) -> Option<&'a str>,
+{
+    light
+        .and_then(&getter)
+        .and_then(|id: &str| defs.get(id))
+        .or_else(|| getter(dark).and_then(|id: &str| defs.get(id)))
+}
+
+/// Resolves a keyed icon definition path checking the optional `light` tier before the `dark` tier,
+/// skipping empty placeholder definitions.
+///
+/// # Arguments
+///
+/// - `&'a HashMap<String, PathBuf>` - Non-empty icon definitions table.
+/// - `Option<&'a VscodeIconManifestTier>` - Optional light override tier.
+/// - `&'a VscodeIconManifestTier` - Root dark tier.
+/// - `&str` - Lowercased lookup key.
+/// - `F` - Accessor selecting the target lookup map.
+///
+/// # Returns
+///
+/// - `Option<&'a PathBuf>` - Resolved non-empty icon file path.
+pub(crate) fn resolve_tier_map_path<'a, F>(
+    defs: &'a HashMap<String, PathBuf>,
+    light: Option<&'a VscodeIconManifestTier>,
+    dark: &'a VscodeIconManifestTier,
+    key: &str,
+    getter: F,
+) -> Option<&'a PathBuf>
+where
+    F: Fn(&'a VscodeIconManifestTier) -> &'a HashMap<String, String>,
+{
+    light
+        .and_then(|tier: &'a VscodeIconManifestTier| getter(tier).get(key).map(String::as_str))
+        .and_then(|id: &str| defs.get(id))
+        .or_else(|| {
+            getter(dark)
+                .get(key)
+                .map(String::as_str)
+                .and_then(|id: &str| defs.get(id))
+        })
+}
+
+/// Collects all dot-separated suffixes of a lowercased filename from longest to shortest.
+///
+/// # Arguments
+///
+/// - `&str` - Lowercased file basename.
+///
+/// # Returns
+///
+/// - `Vec<&str>` - Compound and terminal extensions ordered longest-first.
+pub(crate) fn collect_dot_suffixes(lower: &str) -> Vec<&str> {
+    let mut suffixes: Vec<&str> = Vec::new();
+    for (idx, ch) in lower.char_indices() {
+        if ch == '.' && idx > 0 {
+            let rest: &str = &lower[(idx + 1)..];
+            if !rest.is_empty() {
+                suffixes.push(rest);
+            }
+        }
+    }
+    suffixes
+}
+
+/// Strips JSONC `//` line comments, `/* ... */` block comments, and trailing commas for standard JSON parsing.
+///
+/// # Arguments
+///
+/// - `&str` - Raw JSONC text (such as VS Code `settings.json` or color/icon theme JSON).
+///
+/// # Returns
+///
+/// - `String` - Strict RFC 8259 JSON string with comments and trailing commas removed.
+#[must_use]
+pub fn strip_jsonc(raw: &str) -> String {
+    let bytes: &[u8] = raw.as_bytes();
+    let len: usize = bytes.len();
+    let mut no_comments: String = String::with_capacity(len);
+    let mut idx: usize = 0;
+    let mut in_string: bool = false;
+    let mut escaped: bool = false;
+    while idx < len {
+        let cur: u8 = bytes[idx];
+        if in_string {
+            if cur < 0x80 {
+                no_comments.push(cur as char);
+                idx += 1;
+            } else if let Some(ch) = raw[idx..].chars().next() {
+                no_comments.push(ch);
+                idx += ch.len_utf8();
+            } else {
+                break;
+            }
+            if escaped {
+                escaped = false;
+            } else if cur == b'\\' {
+                escaped = true;
+            } else if cur == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        if cur == b'"' {
+            in_string = true;
+            no_comments.push('"');
+            idx += 1;
+            continue;
+        }
+        if cur == b'/' && idx + 1 < len && bytes[idx + 1] == b'/' {
+            idx += 2;
+            while idx < len && bytes[idx] != b'\n' {
+                idx += 1;
+            }
+            continue;
+        }
+        if cur == b'/' && idx + 1 < len && bytes[idx + 1] == b'*' {
+            idx += 2;
+            while idx + 1 < len && !(bytes[idx] == b'*' && bytes[idx + 1] == b'/') {
+                idx += 1;
+            }
+            idx = (idx + 2).min(len);
+            continue;
+        }
+        if cur < 0x80 {
+            no_comments.push(cur as char);
+            idx += 1;
+        } else if let Some(ch) = raw[idx..].chars().next() {
+            no_comments.push(ch);
+            idx += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let clean_bytes: &[u8] = no_comments.as_bytes();
+    let clean_len: usize = clean_bytes.len();
+    let mut out: String = String::with_capacity(clean_len);
+    let mut pos: usize = 0;
+    in_string = false;
+    escaped = false;
+    while pos < clean_len {
+        let cur: u8 = clean_bytes[pos];
+        if in_string {
+            if cur < 0x80 {
+                out.push(cur as char);
+                pos += 1;
+            } else if let Some(ch) = no_comments[pos..].chars().next() {
+                out.push(ch);
+                pos += ch.len_utf8();
+            } else {
+                break;
+            }
+            if escaped {
+                escaped = false;
+            } else if cur == b'\\' {
+                escaped = true;
+            } else if cur == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        if cur == b'"' {
+            in_string = true;
+            out.push('"');
+            pos += 1;
+            continue;
+        }
+        if cur == b',' {
+            let mut look: usize = pos + 1;
+            while look < clean_len && clean_bytes[look].is_ascii_whitespace() {
+                look += 1;
+            }
+            if look < clean_len && (clean_bytes[look] == b'}' || clean_bytes[look] == b']') {
+                pos += 1;
+                continue;
+            }
+        }
+        if cur < 0x80 {
+            out.push(cur as char);
+            pos += 1;
+        } else if let Some(ch) = no_comments[pos..].chars().next() {
+            out.push(ch);
+            pos += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// Parses a VS Code hexadecimal color string (`#RGB`, `#RGBA`, `#RRGGBB`, or `#RRGGBBAA`).
+///
+/// # Arguments
+///
+/// - `&str` - Raw color string from a VS Code theme JSON file.
+///
+/// # Returns
+///
+/// - `Option<Color>` - Parsed RGBA color, or `None` if malformed.
+#[must_use]
+pub fn parse_vscode_hex_color(raw: &str) -> Option<Color> {
+    let trimmed: &str = raw.trim();
+    let hex: &str = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    match hex.len() {
+        3 => {
+            let red: u8 = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
+            let green: u8 = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
+            let blue: u8 = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
+            Some(Color::rgb(red, green, blue))
+        }
+        4 => {
+            let red: u8 = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
+            let green: u8 = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
+            let blue: u8 = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
+            let alpha: u8 = u8::from_str_radix(&hex[3..4], 16).ok()? * 17;
+            Some(Color::rgba(red, green, blue, alpha))
+        }
+        6 => {
+            let red: u8 = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let green: u8 = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let blue: u8 = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            Some(Color::rgb(red, green, blue))
+        }
+        8 => {
+            let red: u8 = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let green: u8 = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let blue: u8 = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            let alpha: u8 = u8::from_str_radix(&hex[6..8], 16).ok()?;
+            Some(Color::rgba(red, green, blue, alpha))
+        }
+        _ => None,
+    }
+}
+
+/// Resolves a relative POSIX/Windows manifest path (such as `../../icons/file_type_rust.svg`) against `base_dir`.
+///
+/// # Arguments
+///
+/// - `&Path` - Base directory containing the manifest JSON file.
+/// - `&str` - Relative path string from `iconPath` or `path`.
+///
+/// # Returns
+///
+/// - `PathBuf` - Normalized absolute or joined path with `.` and `..` segments resolved.
+#[must_use]
+pub fn normalize_rel_path(base_dir: &Path, rel_path: &str) -> PathBuf {
+    let mut out: PathBuf = base_dir.to_path_buf();
+    for segment in rel_path.split(['/', '\\']) {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." {
+            let _: bool = out.pop();
+        } else {
+            out.push(segment);
+        }
+    }
+    out
+}
+
+/// Parses `git status --porcelain=v1 --ignored=matching -uall` output and propagates highest-priority
+/// Git statuses up to every ancestor directory, matching VS Code Explorer decorations.
+///
+/// # Arguments
+///
+/// - `&str` - Raw stdout from `git status --porcelain=v1 --ignored=matching -uall`.
+///
+/// # Returns
+///
+/// - `BTreeMap<String, VscodeGitStatus>` - Map from workspace-relative POSIX path to resolved Git status.
+#[must_use]
+pub fn parse_vscode_git_porcelain(porcelain_output: &str) -> BTreeMap<String, VscodeGitStatus> {
+    let mut statuses: BTreeMap<String, VscodeGitStatus> = BTreeMap::new();
+    for raw_line in porcelain_output.lines() {
+        let bytes: &[u8] = raw_line.as_bytes();
+        if bytes.len() < 4 {
+            continue;
+        }
+        let idx_code: u8 = bytes[0];
+        let work_code: u8 = bytes[1];
+        let path_part: &str = raw_line[3..].trim();
+        if path_part.is_empty() {
+            continue;
+        }
+        let effective_raw: &str = match path_part.rsplit_once(VSCODE_GIT_RENAME_ARROW) {
+            Some((_, dest)) => dest,
+            None => path_part,
+        };
+        let unquoted: &str = effective_raw
+            .strip_prefix('"')
+            .and_then(|s: &str| s.strip_suffix('"'))
+            .unwrap_or(effective_raw);
+        let clean_path: &str = unquoted.trim_end_matches('/');
+        if clean_path.is_empty() {
+            continue;
+        }
+        let status: VscodeGitStatus = classify_porcelain_xy(idx_code, work_code);
+        if status == VscodeGitStatus::Clean {
+            continue;
+        }
+        let entry_slot: &mut VscodeGitStatus = statuses
+            .entry(clean_path.to_string())
+            .or_insert(VscodeGitStatus::Clean);
+        *entry_slot = entry_slot.merge_child(status);
+        if status.has_folder_dot() {
+            let mut prefix: &str = clean_path;
+            while let Some((parent, _)) = prefix.rsplit_once('/') {
+                if parent.is_empty() {
+                    break;
+                }
+                let parent_slot: &mut VscodeGitStatus = statuses
+                    .entry(parent.to_string())
+                    .or_insert(VscodeGitStatus::Clean);
+                *parent_slot = parent_slot.merge_child(status);
+                prefix = parent;
+            }
+        }
+    }
+    statuses
+}
+
+/// Maps two-byte Git porcelain status (`XY`) to a `VscodeGitStatus`.
+///
+/// # Arguments
+///
+/// - `u8` - Index status byte (`X`).
+/// - `u8` - Working-tree status byte (`Y`).
+///
+/// # Returns
+///
+/// - `VscodeGitStatus` - Classified Git decoration status.
+pub(crate) fn classify_porcelain_xy(idx_code: u8, work_code: u8) -> VscodeGitStatus {
+    match (idx_code, work_code) {
+        (b'!', b'!') => VscodeGitStatus::Ignored,
+        (b'?', b'?') => VscodeGitStatus::Untracked,
+        (b'U', _) => VscodeGitStatus::Conflicting,
+        (_, b'U') => VscodeGitStatus::Conflicting,
+        (b'A', b'A') => VscodeGitStatus::Conflicting,
+        (b'D', b'D') => VscodeGitStatus::Conflicting,
+        (b'R', _) | (_, b'R') => VscodeGitStatus::Renamed,
+        (b'D', _) | (_, b'D') => VscodeGitStatus::Deleted,
+        (b'A', _) => VscodeGitStatus::Added,
+        (_, b'M') => VscodeGitStatus::Modified,
+        (b'M', _) => VscodeGitStatus::StagedModified,
+        _ => VscodeGitStatus::Clean,
+    }
+}
+
+/// Rasterizes a VS Code `.svg` icon file into a cached straight-RGBA8 `VscodeRasterIcon` via pure-Rust `resvg`.
+///
+/// # Arguments
+///
+/// - `&Path` - Absolute filesystem path to the `.svg` icon file.
+/// - `u32` - Target square physical pixel size (e.g. `32` for Retina 2x).
+/// - `bool` - `true` to multiply icon opacity by `VSCODE_EXPLORER_IGNORED_ICON_ALPHA` for `.gitignore`-d entries.
+///
+/// # Returns
+///
+/// - `Option<VscodeRasterIcon>` - Cached RGBA8 icon ready for `DrawCommand::SharedImage`, or `None` if unavailable.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn rasterize_vscode_svg_icon(
+    svg_path: &Path,
+    size_px: u32,
+    dimmed: bool,
+) -> Option<VscodeRasterIcon> {
+    if size_px == 0 {
+        return None;
+    }
+    let cache: &Mutex<VscodeRasterIconMap> =
+        VSCODE_SVG_ICON_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key: VscodeRasterIconKey = (svg_path.to_path_buf(), size_px, dimmed);
+    if let Ok(guard) = cache.lock()
+        && let Some(hit) = guard.get(&key)
+    {
+        return hit.clone();
+    }
+    let rasterized: Option<VscodeRasterIcon> =
+        rasterize_svg_file_uncached(svg_path, size_px, dimmed);
+    if let Ok(mut guard) = cache.lock() {
+        let _: Option<Option<VscodeRasterIcon>> = guard.insert(key, rasterized.clone());
+    }
+    rasterized
+}
+
+/// WebAssembly fallback returning `None` when local filesystem VS Code SVG icons are unavailable.
+///
+/// # Arguments
+///
+/// - `&Path` - Ignored SVG icon path on WebAssembly.
+/// - `u32` - Ignored pixel dimension on WebAssembly.
+/// - `bool` - Ignored dimmed flag on WebAssembly.
+///
+/// # Returns
+///
+/// - `Option<VscodeRasterIcon>` - Always `None` on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn rasterize_vscode_svg_icon(
+    _svg_path: &Path,
+    _size_px: u32,
+    _dimmed: bool,
+) -> Option<VscodeRasterIcon> {
+    None
+}
+
+/// Decodes and rasterizes an `.svg` file into straight (unpremultiplied) RGBA8 bytes using `resvg`.
+///
+/// # Arguments
+///
+/// - `&Path` - Filesystem path to the `.svg` file.
+/// - `u32` - Target square pixel dimension.
+/// - `bool` - `true` to dim alpha for `.gitignore`-d entries.
+///
+/// # Returns
+///
+/// - `Option<VscodeRasterIcon>` - Rasterized straight-RGBA8 icon, or `None` on decode error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn rasterize_svg_file_uncached(
+    svg_path: &Path,
+    size_px: u32,
+    dimmed: bool,
+) -> Option<VscodeRasterIcon> {
+    let svg_bytes: Vec<u8> = fs::read(svg_path).ok()?;
+    let options: Options = Options::default();
+    let resolvers: Resolvers = Resolvers::default();
+    let tree: Tree = Tree::from_data(&svg_bytes, &options, &resolvers).ok()?;
+    let src_w: f32 = tree.size().width().max(1.0);
+    let src_h: f32 = tree.size().height().max(1.0);
+    let target_f: f32 = size_px as f32;
+    let scale: f32 = (target_f / src_w).min(target_f / src_h);
+    let tx: f32 = (target_f - src_w * scale) * 0.5;
+    let ty: f32 = (target_f - src_h * scale) * 0.5;
+    let transform: Transform = Transform::from_scale(scale, scale).post_translate(tx, ty);
+    let mut pixmap: Pixmap = Pixmap::new(size_px, size_px)?;
+    render(&tree, transform, &mut pixmap.as_mut());
+    let premul: &[u8] = pixmap.data();
+    let mut straight: Vec<u8> = Vec::with_capacity(premul.len());
+    for px in premul.as_chunks::<4>().0 {
+        let pr: u8 = px[0];
+        let pg: u8 = px[1];
+        let pb: u8 = px[2];
+        let pa: u8 = px[3];
+        if pa == 0 {
+            straight.extend_from_slice(&[0, 0, 0, 0]);
+        } else {
+            let pa_u16: u16 = u16::from(pa);
+            let half: u16 = pa_u16 / 2;
+            let red: u8 = ((u16::from(pr) * 255 + half) / pa_u16).min(255) as u8;
+            let green: u8 = ((u16::from(pg) * 255 + half) / pa_u16).min(255) as u8;
+            let blue: u8 = ((u16::from(pb) * 255 + half) / pa_u16).min(255) as u8;
+            let alpha: u8 = if dimmed {
+                ((f32::from(pa) * VSCODE_EXPLORER_IGNORED_ICON_ALPHA).round() as u32).min(255) as u8
+            } else {
+                pa
+            };
+            straight.extend_from_slice(&[red, green, blue, alpha]);
+        }
+    }
+    Some(VscodeRasterIcon {
+        width: size_px,
+        height: size_px,
+        pixels: Arc::new(straight),
+    })
+}
+
+/// Returns the user's home directory path on desktop platforms.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Resolved home directory path if set in environment.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn vscode_home_dir() -> Option<PathBuf> {
+    env::var_os(VSCODE_ENV_HOME)
+        .or_else(|| env::var_os(VSCODE_ENV_USERPROFILE))
+        .map(PathBuf::from)
+}
+
+/// Locates the user's VS Code `settings.json` path across macOS, Linux, and Windows.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Existing `settings.json` file path when found.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn vscode_user_settings_path() -> Option<PathBuf> {
+    if let Some(home) = vscode_home_dir() {
+        let mac_path: PathBuf = home.join(VSCODE_MAC_SETTINGS_REL);
+        if mac_path.is_file() {
+            return Some(mac_path);
+        }
+        let linux_path: PathBuf = home.join(VSCODE_LINUX_SETTINGS_REL);
+        if linux_path.is_file() {
+            return Some(linux_path);
+        }
+    }
+    if let Some(appdata) = env::var_os(VSCODE_ENV_APPDATA) {
+        let win_path: PathBuf = PathBuf::from(appdata).join(VSCODE_WIN_SETTINGS_REL);
+        if win_path.is_file() {
+            return Some(win_path);
+        }
+    }
+    None
+}
+
+/// Reads a string setting from the user's VS Code `settings.json` (tolerating JSONC comments/trailing commas).
+///
+/// # Arguments
+///
+/// - `&str` - VS Code settings key (e.g. `"workbench.iconTheme"`).
+///
+/// # Returns
+///
+/// - `Option<String>` - Configured setting string if present.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn read_vscode_setting_str(key: &str) -> Option<String> {
+    let settings_path: PathBuf = vscode_user_settings_path()?;
+    let raw: String = fs::read_to_string(&settings_path).ok()?;
+    let cleaned: String = strip_jsonc(&raw);
+    let parsed: Value = from_str(&cleaned).ok()?;
+    parsed.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+/// Lists sorted subdirectories inside `~/.vscode/extensions`.
+///
+/// # Returns
+///
+/// - `Vec<PathBuf>` - Lexicographically sorted installed extension directory paths.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn vscode_user_extension_dirs() -> Vec<PathBuf> {
+    let Some(home): Option<PathBuf> = vscode_home_dir() else {
+        return Vec::new();
+    };
+    let ext_root: PathBuf = home.join(VSCODE_EXTENSIONS_DIR_REL);
+    let Ok(entries) = fs::read_dir(&ext_root) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = entries
+        .filter_map(|entry: Result<DirEntry, _>| entry.ok().map(|e: DirEntry| e.path()))
+        .filter(|path: &PathBuf| path.is_dir())
+        .collect();
+    dirs.sort();
+    dirs
+}
+
+/// Discovers and loads the user's active VS Code file icon theme (e.g. `vscode-icons`) once per process.
+///
+/// # Returns
+///
+/// - `Arc<VscodeIconTheme>` - Cached icon theme complete with `iconDefinitions`, `light` overrides, and `languageIds`.
+#[must_use]
+pub fn active_vscode_icon_theme() -> Arc<VscodeIconTheme> {
+    VSCODE_ACTIVE_ICON_THEME
+        .get_or_init(|| Arc::new(discover_active_vscode_icon_theme()))
+        .clone()
+}
+
+/// Performs one-time filesystem discovery of the active VS Code icon theme and language ID tables.
+///
+/// # Returns
+///
+/// - `VscodeIconTheme` - Loaded icon theme populated with definitions and language mappings.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn discover_active_vscode_icon_theme() -> VscodeIconTheme {
+    let target_id: String = read_vscode_setting_str(VSCODE_KEY_ICON_THEME)
+        .unwrap_or_else(|| VSCODE_DEFAULT_ICON_THEME_ID.to_string());
+    let ext_dirs: Vec<PathBuf> = vscode_user_extension_dirs();
+    let mut matched_manifest: Option<PathBuf> = None;
+    for ext_dir in &ext_dirs {
+        let pkg_path: PathBuf = ext_dir.join(VSCODE_PKG_JSON);
+        let Ok(raw_pkg) = fs::read_to_string(&pkg_path) else {
+            continue;
+        };
+        let Ok(parsed): Result<Value, _> = from_str(&raw_pkg) else {
+            continue;
+        };
+        let Some(icon_themes): Option<&Vec<Value>> = parsed
+            .get(VSCODE_KEY_CONTRIBUTES)
+            .and_then(|val: &Value| val.get(VSCODE_KEY_ICON_THEMES))
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        for item in icon_themes {
+            let id_matches: bool = item
+                .get(VSCODE_KEY_ID)
+                .and_then(Value::as_str)
+                .is_some_and(|id: &str| id.eq_ignore_ascii_case(&target_id));
+            if id_matches && let Some(rel) = item.get(VSCODE_KEY_PATH).and_then(Value::as_str) {
+                matched_manifest = Some(normalize_rel_path(ext_dir, rel));
+            }
+        }
+    }
+    let mut theme: VscodeIconTheme = match matched_manifest {
+        Some(manifest_path) => match fs::read_to_string(&manifest_path) {
+            Ok(raw_manifest) => {
+                let manifest_dir: &Path = manifest_path.parent().unwrap_or_else(|| Path::new("."));
+                VscodeIconTheme::from_manifest_json(&target_id, manifest_dir, &raw_manifest)
+            }
+            Err(_) => VscodeIconTheme::with_builtin_languages(&target_id),
+        },
+        None => VscodeIconTheme::with_builtin_languages(&target_id),
+    };
+    let mac_builtin: &Path = Path::new(VSCODE_MAC_BUILTIN_EXT_DIR);
+    if mac_builtin.is_dir() {
+        theme.load_language_contributions_from_dir(mac_builtin);
+    }
+    let linux_builtin: &Path = Path::new(VSCODE_LINUX_BUILTIN_EXT_DIR);
+    if linux_builtin.is_dir() {
+        theme.load_language_contributions_from_dir(linux_builtin);
+    }
+    if let Some(home) = vscode_home_dir() {
+        let user_exts: PathBuf = home.join(VSCODE_EXTENSIONS_DIR_REL);
+        if user_exts.is_dir() {
+            theme.load_language_contributions_from_dir(&user_exts);
+        }
+    }
+    theme
+}
+
+/// WebAssembly stub returning built-in language ID mappings without local filesystem discovery.
+///
+/// # Returns
+///
+/// - `VscodeIconTheme` - Theme seeded with fallback built-in language IDs.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn discover_active_vscode_icon_theme() -> VscodeIconTheme {
+    VscodeIconTheme::with_builtin_languages(VSCODE_DEFAULT_ICON_THEME_ID)
+}
+
+/// Returns the cached VS Code Explorer color palette for `mode`, dynamically reading the user's active
+/// VS Code color theme (and its paired Light/Dark variant) before falling back to Eva Light/Dark Bold.
+///
+/// # Arguments
+///
+/// - `ThemeMode` - Target light or dark polarity.
+///
+/// # Returns
+///
+/// - `VscodeExplorerPalette` - Resolved Explorer background, foreground, selection, hover, and Git colors.
+#[must_use]
+pub fn active_vscode_explorer_palette(mode: ThemeMode) -> VscodeExplorerPalette {
+    match mode {
+        ThemeMode::Light => *VSCODE_LIGHT_EXPLORER_PALETTE
+            .get_or_init(|| discover_vscode_explorer_palette(ThemeMode::Light)),
+        ThemeMode::Dark => *VSCODE_DARK_EXPLORER_PALETTE
+            .get_or_init(|| discover_vscode_explorer_palette(ThemeMode::Dark)),
+    }
+}
+
+/// Searches installed VS Code theme extensions for the active color theme (or its paired Light/Dark counterpart).
+///
+/// # Arguments
+///
+/// - `ThemeMode` - Target light or dark polarity.
+///
+/// # Returns
+///
+/// - `VscodeExplorerPalette` - Resolved Explorer color palette.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn discover_vscode_explorer_palette(mode: ThemeMode) -> VscodeExplorerPalette {
+    let active_name: String =
+        read_vscode_setting_str(VSCODE_KEY_COLOR_THEME).unwrap_or_else(|| match mode {
+            ThemeMode::Light => VSCODE_DEFAULT_LIGHT_THEME_NAME.to_string(),
+            ThemeMode::Dark => VSCODE_DEFAULT_DARK_THEME_NAME.to_string(),
+        });
+    let paired_name: String = match mode {
+        ThemeMode::Light => active_name.replace(VSCODE_WORD_DARK, VSCODE_WORD_LIGHT),
+        ThemeMode::Dark => active_name.replace(VSCODE_WORD_LIGHT, VSCODE_WORD_DARK),
+    };
+    let want_light: bool = matches!(mode, ThemeMode::Light);
+    let mut exact_path: Option<PathBuf> = None;
+    let mut paired_path: Option<PathBuf> = None;
+    for ext_dir in vscode_user_extension_dirs() {
+        let pkg_path: PathBuf = ext_dir.join(VSCODE_PKG_JSON);
+        let Ok(raw_pkg) = fs::read_to_string(&pkg_path) else {
+            continue;
+        };
+        let Ok(parsed): Result<Value, _> = from_str(&raw_pkg) else {
+            continue;
+        };
+        let Some(themes): Option<&Vec<Value>> = parsed
+            .get(VSCODE_KEY_CONTRIBUTES)
+            .and_then(|val: &Value| val.get(VSCODE_KEY_THEMES))
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        for item in themes {
+            let label: &str = item
+                .get(VSCODE_KEY_LABEL)
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let ui_theme: &str = item
+                .get(VSCODE_KEY_UI_THEME)
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let is_light_theme: bool = ui_theme.eq_ignore_ascii_case(VSCODE_UI_THEME_LIGHT);
+            let Some(rel): Option<&str> = item.get(VSCODE_KEY_PATH).and_then(Value::as_str) else {
+                continue;
+            };
+            if label.eq_ignore_ascii_case(&active_name) && is_light_theme == want_light {
+                exact_path = Some(normalize_rel_path(&ext_dir, rel));
+            } else if label.eq_ignore_ascii_case(&paired_name) && is_light_theme == want_light {
+                paired_path = Some(normalize_rel_path(&ext_dir, rel));
+            }
+        }
+    }
+    let chosen_path: Option<PathBuf> = exact_path.or(paired_path);
+    if let Some(theme_path) = chosen_path
+        && let Ok(raw_theme) = fs::read_to_string(&theme_path)
+    {
+        return VscodeExplorerPalette::from_vscode_theme_json(&raw_theme, mode);
+    }
+    VscodeExplorerPalette::eva_defaults(mode)
+}
+
+/// WebAssembly stub returning built-in Eva Light Bold / Eva Dark Bold palettes.
+///
+/// # Arguments
+///
+/// - `ThemeMode` - Target light or dark polarity.
+///
+/// # Returns
+///
+/// - `VscodeExplorerPalette` - Built-in Eva Light Bold or Eva Dark Bold palette.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn discover_vscode_explorer_palette(mode: ThemeMode) -> VscodeExplorerPalette {
+    VscodeExplorerPalette::eva_defaults(mode)
+}
+
+/// Paints crisp `1px` vertical VS Code tree indent guides aligned beneath each ancestor chevron.
+///
+/// # Arguments
+///
+/// - `usize` - Visual indentation depth of the row.
+/// - `Rect` - Bounding box of the row's leading indent canvas.
+/// - `&mut DisplayList` - Destination vector draw command list.
+/// - `Color` - Indent guide stroke color (`tree.indentGuidesStroke`).
+pub fn draw_vscode_indent_guides(
+    depth: usize,
+    bounds: Rect,
+    display_list: &mut DisplayList,
+    guide_color: Color,
+) {
+    let clamped: usize = depth.min(VSCODE_EXPLORER_MAX_INDENT_DEPTH);
+    for level in 0..clamped {
+        let guide_x: f32 = bounds.get_x()
+            + VSCODE_EXPLORER_BASE_PAD_LEFT
+            + (level as f32) * VSCODE_EXPLORER_INDENT_STEP
+            + 7.5;
+        display_list.push(DrawCommand::Line {
+            from: Point::new(guide_x, bounds.get_y()),
+            to: Point::new(guide_x, bounds.get_y() + bounds.get_height()),
+            color: guide_color,
+            width: 1.0,
+        });
+    }
+}
+
+/// Paints a minimal vector fallback folder/file glyph when no local VS Code SVG icon is available.
+///
+/// # Arguments
+///
+/// - `bool` - `true` for a directory glyph, `false` for a file glyph.
+/// - `bool` - `true` when the directory is expanded.
+/// - `Rect` - Target logical icon bounds.
+/// - `&mut DisplayList` - Destination vector draw command list.
+/// - `Color` - Fallback fill color.
+pub(crate) fn draw_vscode_fallback_icon(
+    is_dir: bool,
+    is_expanded: bool,
+    bounds: Rect,
+    display_list: &mut DisplayList,
+    color: Color,
+) {
+    let bx: f32 = bounds.get_x();
+    let by: f32 = bounds.get_y();
+    let bw: f32 = bounds.get_width();
+    let bh: f32 = bounds.get_height();
+    if is_dir {
+        let tab_h: f32 = 2.6;
+        let body_y: f32 = by + 4.0;
+        let body_h: f32 = (bh - 6.0).max(6.0);
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(bx + 1.5, by + 2.4, (bw * 0.42).max(4.0), tab_h),
+            color,
+            radius: CornerRadius::all(1.0),
+            border: Border::default(),
+        });
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(
+                bx + 1.5,
+                if is_expanded { body_y + 1.0 } else { body_y },
+                (bw - 3.0).max(8.0),
+                if is_expanded {
+                    (body_h - 1.0).max(5.0)
+                } else {
+                    body_h
+                },
+            ),
+            color,
+            radius: CornerRadius::all(1.5),
+            border: Border::default(),
+        });
+    } else {
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(bx + 3.0, by + 2.0, (bw - 6.0).max(6.0), (bh - 4.0).max(8.0)),
+            color,
+            radius: CornerRadius::all(1.5),
+            border: Border::default(),
+        });
+    }
+}
+
+/// Mounts VS Code Explorer tree rows with real rasterized `vscode-icons` SVG icons, Eva Light/Dark Bold
+/// colors, vertical indent guides, hover washes, rounded selection bars, and right-aligned Git badges/dots.
+///
+/// # Arguments
+///
+/// - `&[EuvVscodeExplorerRow]` - Flattened visible Explorer rows in display order.
+/// - `Option<&str>` - Workspace-relative path of the currently selected file or folder.
+/// - `ThemeMode` - Active light or dark mode (selects `light.*` icon overrides and palette polarity).
+/// - `VscodeExplorerPalette` - Resolved Explorer color palette (e.g. from `active_vscode_explorer_palette`).
+/// - `&VscodeIconTheme` - Loaded VS Code icon theme (e.g. from `active_vscode_icon_theme`).
+/// - `OnClick` - Callback invoked with `(rel_path, is_dir)` when the user clicks a row.
+///
+/// # Returns
+///
+/// - `Vec<NodeId>` - Mounted `euv` row nodes ready to attach to a scrollable column container.
+pub fn mount_vscode_explorer_rows<OnClick>(
+    rows: &[EuvVscodeExplorerRow],
+    selected_path: Option<&str>,
+    mode: ThemeMode,
+    palette: VscodeExplorerPalette,
+    icon_theme: &VscodeIconTheme,
+    on_row_click: OnClick,
+) -> Vec<NodeId>
+where
+    OnClick: Fn(&str, bool) + Clone + 'static,
+{
+    let scene_handle: SceneHandle = current_context().get_scene().clone();
+    let mut out: Vec<NodeId> = Vec::with_capacity(rows.len());
+    for row_data in rows {
+        let rel_path: String = row_data.get_rel_path().clone();
+        let display_name: String = row_data.get_display_name().clone();
+        let parent_dir: String = row_data.get_parent_dir().clone();
+        let depth: usize = row_data.get_depth();
+        let is_dir: bool = row_data.get_is_dir();
+        let is_expanded: bool = row_data.get_is_expanded();
+        let git_status: VscodeGitStatus = row_data.get_git_status();
+        let is_selected: bool = selected_path == Some(rel_path.as_str());
+        let clamped_depth: usize = depth.min(VSCODE_EXPLORER_MAX_INDENT_DEPTH);
+        let indent_w: f32 =
+            VSCODE_EXPLORER_BASE_PAD_LEFT + (clamped_depth as f32) * VSCODE_EXPLORER_INDENT_STEP;
+        let row_bg: Color = if is_selected {
+            palette.get_inactive_sel_bg()
+        } else {
+            COLOR_TRANSPARENT
+        };
+        let effective_row_bg: Color = if is_selected {
+            palette.get_inactive_sel_bg()
+        } else {
+            palette.get_sidebar_bg()
+        };
+        let label_fg: Color = if git_status != VscodeGitStatus::Clean {
+            palette.color_for_git_status(git_status)
+        } else if is_selected {
+            palette.get_active_fg()
+        } else {
+            palette.get_row_fg()
+        };
+        let row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::Start
+            Padding(Edges::new(0.0, 6.0, 0.0, 0.0))
+            Radius(VSCODE_EXPLORER_ROW_RADIUS)
+            Background(row_bg)
+            Overflow::Hidden
+            CursorIcon::Pointer
+            TextSelectMode::None
+            FlexShrink(0.0)
+        };
+        let indent_style: Style = style! {
+            Width(Length::Px(indent_w))
+            Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
+            FlexShrink(0.0)
+        };
+        let guide_color: Color = palette.get_indent_guide();
+        let paint_guides = move |bounds: Rect, dl: &mut DisplayList| {
+            draw_vscode_indent_guides(depth, bounds, dl, guide_color);
+        };
+        let chevron_style: Style = style! {
+            Width(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Height(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Margin(Edges::new(0.0, VSCODE_EXPLORER_CHEVRON_GAP, 0.0, 0.0))
+            FlexShrink(0.0)
+            AlignSelf::Center
+        };
+        let chevron_color: Color = if git_status.is_dimmed() {
+            palette.get_git_ignored()
+        } else {
+            palette.get_chevron_fg()
+        };
+        let chevron_node: NodeId = if is_dir {
+            let paint_chevron = move |bounds: Rect, dl: &mut DisplayList| {
+                draw_disclosure_chevron(is_expanded, bounds, dl, chevron_color);
+            };
+            view! {
+                canvas {
+                    style: chevron_style
+                    painter: paint_chevron
+                }
+            }
+        } else {
+            view! {
+                view {
+                    style: chevron_style
+                }
+            }
+        };
+        let icon_svg_path: Option<&PathBuf> = if is_dir {
+            icon_theme.resolve_folder_icon_path(&display_name, is_expanded, false, mode)
+        } else {
+            icon_theme.resolve_file_icon_path(&display_name, mode)
+        };
+        let raster_icon: Option<VscodeRasterIcon> = icon_svg_path.and_then(|path: &PathBuf| {
+            rasterize_vscode_svg_icon(path, VSCODE_EXPLORER_ICON_RASTER_PX, git_status.is_dimmed())
+        });
+        let icon_style: Style = style! {
+            Width(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Height(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Margin(Edges::new(0.0, VSCODE_EXPLORER_ICON_GAP, 0.0, 0.0))
+            FlexShrink(0.0)
+            AlignSelf::Center
+        };
+        let fallback_icon_fg: Color = if git_status.is_dimmed() {
+            palette.get_git_ignored()
+        } else {
+            palette.get_chevron_fg()
+        };
+        let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
+            if let Some(icon) = &raster_icon {
+                dl.push(DrawCommand::SharedImage {
+                    rect: bounds,
+                    width: icon.get_width(),
+                    height: icon.get_height(),
+                    pixels: icon.get_pixels().clone(),
+                    radius: CornerRadius::all(0.0),
+                });
+            } else {
+                draw_vscode_fallback_icon(is_dir, is_expanded, bounds, dl, fallback_icon_fg);
+            }
+        };
+        let label_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(VSCODE_EXPLORER_FONT_SIZE)
+            FontWeight::Normal
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+            TextSelectMode::None
+            TextColor(label_fg)
+        };
+        let label_node: NodeId = view! {
+            text {
+                style: label_style
+                { display_name }
+            }
+        };
+        let parent_node_opt: Option<NodeId> = if parent_dir.is_empty() {
+            None
+        } else {
+            let parent_style: Style = style! {
+                FontSize(VSCODE_EXPLORER_HEADER_FONT_SIZE)
+                FontWeight::Normal
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+                TextSelectMode::None
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                Margin(Edges::new(0.0, 4.0, 0.0, 6.0))
+                TextColor(palette.get_muted_fg())
+            };
+            Some(view! {
+                text {
+                    style: parent_style
+                    { parent_dir }
+                }
+            })
+        };
+        let git_trailing_opt: Option<NodeId> = if is_dir && git_status.has_folder_dot() {
+            let raw_git_col: Color = palette.color_for_git_status(git_status);
+            let dot_col: Color = blend_over(
+                Color::rgba(
+                    raw_git_col.get_red(),
+                    raw_git_col.get_green(),
+                    raw_git_col.get_blue(),
+                    VSCODE_EXPLORER_DOT_ALPHA,
+                ),
+                effective_row_bg,
+            );
+            let dot_style: Style = style! {
+                Width(Length::Px(VSCODE_EXPLORER_BADGE_SLOT_W))
+                Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
+                FlexShrink(0.0)
+            };
+            let paint_dot = move |bounds: Rect, dl: &mut DisplayList| {
+                dl.push(DrawCommand::Circle {
+                    center: Point::new(
+                        bounds.get_x() + bounds.get_width() - 5.0,
+                        bounds.get_y() + bounds.get_height() * 0.5,
+                    ),
+                    radius: VSCODE_EXPLORER_DOT_SIZE * 0.5,
+                    color: dot_col,
+                });
+            };
+            Some(view! {
+                canvas {
+                    style: dot_style
+                    painter: paint_dot
+                }
+            })
+        } else if !is_dir {
+            git_status.badge_label().map(|badge_str: &'static str| {
+                let badge_col: Color = palette.color_for_git_status(git_status);
+                let badge_style: Style = style! {
+                    MinWidth(Length::Px(VSCODE_EXPLORER_BADGE_SLOT_W))
+                    FontSize(VSCODE_EXPLORER_BADGE_FONT_SIZE)
+                    FontWeight::SemiBold
+                    TextAlign::Right
+                    TextSelectMode::None
+                    FlexShrink(0.0)
+                    TextColor(badge_col)
+                };
+                view! {
+                    text {
+                        style: badge_style
+                        { badge_str }
+                    }
+                }
+            })
+        } else {
+            None
+        };
+        let click_cb: OnClick = on_row_click.clone();
+        let click_path: String = rel_path;
+        let on_click = move |_event: &UiEvent| {
+            click_cb(&click_path, is_dir);
+        };
+        let row_id: NodeId = match (parent_node_opt, git_trailing_opt) {
+            (Some(parent_node), Some(git_node)) => view! {
+                row {
+                    style: row_style
+                    on_click: on_click
+                    canvas {
+                        style: indent_style
+                        painter: paint_guides
+                    }
+                    { chevron_node }
+                    canvas {
+                        style: icon_style
+                        painter: paint_icon
+                    }
+                    { label_node }
+                    { parent_node }
+                    { git_node }
+                }
+            },
+            (Some(parent_node), None) => view! {
+                row {
+                    style: row_style
+                    on_click: on_click
+                    canvas {
+                        style: indent_style
+                        painter: paint_guides
+                    }
+                    { chevron_node }
+                    canvas {
+                        style: icon_style
+                        painter: paint_icon
+                    }
+                    { label_node }
+                    { parent_node }
+                }
+            },
+            (None, Some(git_node)) => view! {
+                row {
+                    style: row_style
+                    on_click: on_click
+                    canvas {
+                        style: indent_style
+                        painter: paint_guides
+                    }
+                    { chevron_node }
+                    canvas {
+                        style: icon_style
+                        painter: paint_icon
+                    }
+                    { label_node }
+                    { git_node }
+                }
+            },
+            (None, None) => view! {
+                row {
+                    style: row_style
+                    on_click: on_click
+                    canvas {
+                        style: indent_style
+                        painter: paint_guides
+                    }
+                    { chevron_node }
+                    canvas {
+                        style: icon_style
+                        painter: paint_icon
+                    }
+                    { label_node }
+                }
+            },
+        };
+        let mut hov_paint: PaintStyle = row_style.get_paint();
+        let _: &mut PaintStyle = hov_paint.set_background(Some(palette.get_hover_bg()));
+        scene_handle.with_write(
+            |tree: &mut SceneTree| {
+                if let Some(scene_node) = tree.get_node_mut(row_id) {
+                    let _: &mut SceneNode = scene_node.set_hover_style(Some(hov_paint));
+                }
+            },
+            (),
+        );
+        out.push(row_id);
+    }
+    out
+}

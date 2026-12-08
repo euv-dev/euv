@@ -61,6 +61,16 @@ pub struct IncrementalGpuGlyphAtlas {
     /// Cumulative R8 bytes uploaded to the GPU glyph texture across all frames.
     #[get(type(copy))]
     pub(crate) total_uploaded_bytes: u64,
+    /// Cached style signature for the fast 128-entry direct ASCII GPU placement table (`u32::MAX` when empty).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) ascii_cache_style: u32,
+    /// Direct 128-entry ASCII GPU glyph placement cache eliminating SipHash lookups on hot text runs.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) ascii_cache_slots: [Option<GpuGlyphPlacement>; 128],
 }
 
 /// Cached RGBA8 image placement inside the persistent incremental GPU image atlas.
@@ -81,6 +91,23 @@ pub struct GpuImagePlacement {
     /// Pre-encoded normalized UV rectangle `[u0, v0, u1, v1]` in `[0..=65535]`.
     #[get(type(copy))]
     pub(crate) uv_rect: [u16; 4],
+}
+
+/// Inline O(1) identity cache entry avoiding full-buffer pixel hashing for unchanged `Arc` RGBA8 images.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ImageIdentityCacheEntry {
+    /// Backing pixel slice base pointer (`0` when empty).
+    pub(crate) ptr: usize,
+    /// Backing pixel slice byte length.
+    pub(crate) byte_len: usize,
+    /// Source image width in pixels.
+    pub(crate) width: u32,
+    /// Source image height in pixels.
+    pub(crate) height: u32,
+    /// Fast 4-corner + center pixel signature detecting in-place buffer mutation.
+    pub(crate) sample_sig: u64,
+    /// Cached full-buffer content hash key into `IncrementalGpuImageAtlas::placements`.
+    pub(crate) content_hash: u64,
 }
 
 /// Persistent shelf-packed RGBA8 GPU image atlas with content-hash caching and incremental dirty sub-rectangle tracking.
@@ -113,6 +140,19 @@ pub struct IncrementalGpuImageAtlas {
     /// Monotonic revision incremented whenever image pixels are packed or repacked.
     #[get(type(copy))]
     pub(crate) revision: u64,
+    /// Monotonic counter incremented strictly when `reset_shelves` wipes existing placements.
+    #[get(type(copy))]
+    pub(crate) shelf_reset_epoch: u64,
+    /// Small 16-entry identity cache avoiding full RGBA8 buffer re-hashing on static frames.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) identity_cache: [ImageIdentityCacheEntry; 16],
+    /// Next round-robin write slot inside `identity_cache`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) identity_cursor: usize,
 }
 
 /// Scheduled render-graph frame plan listing the active passes and resource requirements for one frame.

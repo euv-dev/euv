@@ -676,6 +676,11 @@ pub struct SoftwareRenderer {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) hash_tiles_valid: bool,
+    /// Cumulative number of `prepare_frame_range` passes executed across frames.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) prepare_pass_count: u64,
 }
 
 /// Compact 16-byte hot per-column cache entry reused across every vertical shadow strip scanline.

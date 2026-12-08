@@ -458,29 +458,14 @@ impl WindowController for MacOsPlatform {
                         },
                     );
                 }
-                let scale: f32 = if record.get_ns_window() != 0 {
+                let scale: f32 = clamp_viewport_scale(if record.get_ns_window() != 0 {
                     macos_window_backing_scale(record.get_ns_window() as *mut c_void)
                 } else {
                     record.get_state().get_scale_factor()
-                };
-                let phys_w: u32 = ((width_val as f32) * scale).round().max(1.0) as u32;
-                let phys_h: u32 = ((height_val as f32) * scale).round().max(1.0) as u32;
-                let layer_ptr: *mut c_void = record.get_metal_layer() as *mut c_void;
-                if !layer_ptr.is_null() {
-                    objc_send_void_f64(
-                        layer_ptr,
-                        objc_sel(OBJC_SEL_SET_CONTENTS_SCALE),
-                        scale as f64,
-                    );
-                    objc_send_void_size(
-                        layer_ptr,
-                        objc_sel(OBJC_SEL_SET_DRAWABLE_SIZE),
-                        CgSize {
-                            width: phys_w as f64,
-                            height: phys_h as f64,
-                        },
-                    );
-                }
+                });
+                let phys_w: u32 = compute_lossless_physical_dim(f64::from(width_val), scale);
+                let phys_h: u32 = compute_lossless_physical_dim(f64::from(height_val), scale);
+                macos_sync_metal_layer_metrics(record.get_metal_layer(), phys_w, phys_h, scale);
                 record.get_mut_config().set_width(width_val);
                 record.get_mut_config().set_height(height_val);
                 record.get_mut_state().set_logical_width(width_val as f32);
@@ -664,33 +649,29 @@ impl WindowController for MacOsPlatform {
                                 || span_height != prev_h
                                 || (scale - prev_scale).abs() > 0.01
                             {
-                                let phys_w: u32 =
-                                    ((span_width as f32) * scale).round().max(1.0) as u32;
-                                let phys_h: u32 =
-                                    ((span_height as f32) * scale).round().max(1.0) as u32;
-                                if !layer_ptr.is_null() {
-                                    objc_send_void_f64(
-                                        layer_ptr,
-                                        objc_sel(OBJC_SEL_SET_CONTENTS_SCALE),
-                                        scale as f64,
-                                    );
-                                    objc_send_void_size(
-                                        layer_ptr,
-                                        objc_sel(OBJC_SEL_SET_DRAWABLE_SIZE),
-                                        CgSize {
-                                            width: phys_w as f64,
-                                            height: phys_h as f64,
-                                        },
-                                    );
-                                }
+                                let clamped_scale: f32 = clamp_viewport_scale(scale);
+                                let phys_w: u32 = compute_lossless_physical_dim(
+                                    f64::from(span_width),
+                                    clamped_scale,
+                                );
+                                let phys_h: u32 = compute_lossless_physical_dim(
+                                    f64::from(span_height),
+                                    clamped_scale,
+                                );
+                                macos_sync_metal_layer_metrics(
+                                    layer_ptr as usize,
+                                    phys_w,
+                                    phys_h,
+                                    clamped_scale,
+                                );
                                 record.get_mut_state().set_logical_width(span_width as f32);
                                 record
                                     .get_mut_state()
                                     .set_logical_height(span_height as f32);
-                                record.get_mut_state().set_scale_factor(scale);
+                                record.get_mut_state().set_scale_factor(clamped_scale);
                                 record.get_mut_state().set_physical_width(phys_w);
                                 record.get_mut_state().set_physical_height(phys_h);
-                                pending_resize = Some((span_width, span_height, scale));
+                                pending_resize = Some((span_width, span_height, clamped_scale));
                             }
                         }
                     }
@@ -824,7 +805,20 @@ impl WindowController for MacOsPlatform {
                 }
                 Ok(())
             }
-            WindowCommand::SetIme(id, _, _) | WindowCommand::SetStatusBarStyle(id, _) => {
+            WindowCommand::SetIme(id, enabled, cursor_rect) => {
+                let record: &MacOsWindowRecord = self
+                    .get_windows()
+                    .get(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                macos_set_ime_state(
+                    record.get_ns_window(),
+                    record.get_ns_view(),
+                    enabled,
+                    cursor_rect,
+                );
+                Ok(())
+            }
+            WindowCommand::SetStatusBarStyle(id, _) => {
                 if !self.get_windows().contains_key(&id) {
                     return Err(PlatformError::WindowNotFound(id.get_value()));
                 }
@@ -895,19 +889,10 @@ impl PlatformBackend for MacOsPlatform {
                 let (log_w, log_h): (f64, f64) =
                     macos_view_logical_size_f64(ns_view as *mut c_void)
                         .unwrap_or((config.get_width() as f64, config.get_height() as f64));
-                objc_send_void_f64(
-                    metal_layer as *mut c_void,
-                    objc_sel(OBJC_SEL_SET_CONTENTS_SCALE),
-                    scale as f64,
-                );
-                objc_send_void_size(
-                    metal_layer as *mut c_void,
-                    objc_sel(OBJC_SEL_SET_DRAWABLE_SIZE),
-                    CgSize {
-                        width: (log_w * (scale as f64)).round().max(1.0),
-                        height: (log_h * (scale as f64)).round().max(1.0),
-                    },
-                );
+                let clamped_scale: f32 = clamp_viewport_scale(scale);
+                let phys_w: u32 = compute_lossless_physical_dim(log_w, clamped_scale);
+                let phys_h: u32 = compute_lossless_physical_dim(log_h, clamped_scale);
+                macos_sync_metal_layer_metrics(metal_layer, phys_w, phys_h, clamped_scale);
             }
             let screen_ptr: usize = macos_window_screen_ptr(win_ptr);
             let hz: f32 = macos_display_link_refresh_hz(self.get_display_link())
@@ -950,6 +935,7 @@ impl PlatformBackend for MacOsPlatform {
                     metal_layer,
                     ns_delegate,
                     revealed: false,
+                    pointer_inside: false,
                     last_screen_ptr: screen_ptr,
                     saved_windowed_frame: None,
                     saved_style_mask: 0,
@@ -967,6 +953,8 @@ impl PlatformBackend for MacOsPlatform {
                         failed_frames: 0,
                     },
                     metal_driver,
+                    cached_glyph_atlas: (0, 0, 0),
+                    cached_image_atlas: (0, 0, 0),
                 },
             );
             Ok(state)
@@ -1022,7 +1010,7 @@ impl PlatformBackend for MacOsPlatform {
     fn poll_events(&mut self) -> Vec<WindowEvent> {
         let mut pumped: Vec<WindowEvent> = Vec::new();
         macos_with_autorelease_pool(|| {
-            macos_pump_events(self.get_windows(), &mut pumped);
+            macos_pump_events(self.get_mut_windows(), &mut pumped);
         });
         self.finish_native_events(pumped)
     }
@@ -1047,7 +1035,7 @@ impl PlatformBackend for MacOsPlatform {
         };
         macos_with_autorelease_pool(|| {
             macos_dequeue_native_events(
-                self.get_windows(),
+                self.get_mut_windows(),
                 effective_wait,
                 &mut events,
                 &mut modal_tokens,
@@ -1074,6 +1062,7 @@ impl PlatformBackend for MacOsPlatform {
         macos_with_autorelease_pool(|| -> Vec<WindowEvent> {
             let mut resized_events: Vec<(WindowId, u32, u32, f32)> = Vec::new();
             let mut focus_events: Vec<(WindowId, bool)> = Vec::new();
+            let mut leave_events: Vec<WindowId> = Vec::new();
             let mut closed_ids: Vec<WindowId> = Vec::new();
             let app_hidden: bool = macos_app_is_hidden();
             let mut any_miniaturized: bool = false;
@@ -1084,14 +1073,23 @@ impl PlatformBackend for MacOsPlatform {
                     primary_wid = Some(*id);
                 }
                 let win_ptr: *mut c_void = rec.get_ns_window() as *mut c_void;
+                let view_ptr: *mut c_void = rec.get_ns_view() as *mut c_void;
                 if !win_ptr.is_null() {
                     let is_mini: bool =
                         objc_send_bool0(win_ptr, objc_sel(OBJC_SEL_IS_MINIATURIZED));
                     if is_mini {
                         any_miniaturized = true;
+                        if rec.get_pointer_inside() {
+                            rec.set_pointer_inside(false);
+                            leave_events.push(*id);
+                        }
                         continue;
                     }
                     if app_hidden {
+                        if rec.get_pointer_inside() {
+                            rec.set_pointer_inside(false);
+                            leave_events.push(*id);
+                        }
                         continue;
                     }
                     let is_visible: bool = objc_send_bool0(win_ptr, objc_sel(OBJC_SEL_IS_VISIBLE));
@@ -1099,13 +1097,29 @@ impl PlatformBackend for MacOsPlatform {
                         rec.set_revealed(true);
                     }
                     if rec.get_revealed() && rec.get_config().get_visible() && !is_visible {
+                        rec.set_pointer_inside(false);
                         closed_ids.push(*id);
                         continue;
                     }
                     let is_key: bool = objc_send_bool0(win_ptr, objc_sel(OBJC_SEL_IS_KEY_WINDOW));
                     if is_key != rec.get_state().get_focused() {
                         rec.get_mut_state().set_focused(is_key);
+                        if !is_key {
+                            rec.set_pointer_inside(false);
+                        }
                         focus_events.push((*id, is_key));
+                    }
+                    if rec.get_pointer_inside()
+                        && !view_ptr.is_null()
+                        && !macos_live_cursor_inside_unoccluded_window(
+                            win_ptr,
+                            view_ptr,
+                            rec.get_state().get_logical_width(),
+                            rec.get_state().get_logical_height(),
+                        )
+                    {
+                        rec.set_pointer_inside(false);
+                        leave_events.push(*id);
                     }
                     let cur_screen: usize = macos_window_screen_ptr(win_ptr);
                     if cur_screen != 0 && cur_screen != rec.get_last_screen_ptr() {
@@ -1117,7 +1131,6 @@ impl PlatformBackend for MacOsPlatform {
                         updated_refresh_hz = Some(screen_hz);
                     }
                 }
-                let view_ptr: *mut c_void = rec.get_ns_view() as *mut c_void;
                 if let Some((width_val, height_val)) = macos_view_logical_size(view_ptr) {
                     let prev_w: u32 = rec.get_state().get_logical_width().round() as u32;
                     let prev_h: u32 = rec.get_state().get_logical_height().round() as u32;
@@ -1127,30 +1140,23 @@ impl PlatformBackend for MacOsPlatform {
                         || height_val != prev_h
                         || (scale - prev_scale).abs() > 0.01
                     {
-                        let phys_w: u32 = ((width_val as f32) * scale).round().max(1.0) as u32;
-                        let phys_h: u32 = ((height_val as f32) * scale).round().max(1.0) as u32;
-                        let layer_ptr: *mut c_void = rec.get_metal_layer() as *mut c_void;
-                        if !layer_ptr.is_null() {
-                            objc_send_void_f64(
-                                layer_ptr,
-                                objc_sel(OBJC_SEL_SET_CONTENTS_SCALE),
-                                scale as f64,
-                            );
-                            objc_send_void_size(
-                                layer_ptr,
-                                objc_sel(OBJC_SEL_SET_DRAWABLE_SIZE),
-                                CgSize {
-                                    width: phys_w as f64,
-                                    height: phys_h as f64,
-                                },
-                            );
-                        }
+                        let clamped_scale: f32 = clamp_viewport_scale(scale);
+                        let phys_w: u32 =
+                            compute_lossless_physical_dim(f64::from(width_val), clamped_scale);
+                        let phys_h: u32 =
+                            compute_lossless_physical_dim(f64::from(height_val), clamped_scale);
+                        macos_sync_metal_layer_metrics(
+                            rec.get_metal_layer(),
+                            phys_w,
+                            phys_h,
+                            clamped_scale,
+                        );
                         rec.get_mut_state().set_logical_width(width_val as f32);
                         rec.get_mut_state().set_logical_height(height_val as f32);
-                        rec.get_mut_state().set_scale_factor(scale);
+                        rec.get_mut_state().set_scale_factor(clamped_scale);
                         rec.get_mut_state().set_physical_width(phys_w);
                         rec.get_mut_state().set_physical_height(phys_h);
-                        resized_events.push((*id, width_val, height_val, scale));
+                        resized_events.push((*id, width_val, height_val, clamped_scale));
                     }
                 }
             }
@@ -1233,11 +1239,17 @@ impl PlatformBackend for MacOsPlatform {
                 ));
             }
             self.get_mut_pending_events().extend(pumped);
+            for id in leave_events.into_iter() {
+                if self.get_pending_events().last() != Some(&WindowEvent::PointerLeave(id)) {
+                    self.get_mut_pending_events()
+                        .push(WindowEvent::PointerLeave(id));
+                }
+            }
             for id in closed_ids.into_iter() {
                 self.get_mut_pending_events()
                     .push(WindowEvent::CloseRequested(id));
             }
-            take(self.get_mut_pending_events())
+            drain_events_preserving_capacity(self.get_mut_pending_events())
         })
     }
 
@@ -1254,7 +1266,7 @@ impl PlatformBackend for MacOsPlatform {
         macos_with_autorelease_pool(|| {
             if self.get_pending_events().is_empty() && !self.get_windows().is_empty() {
                 let mut waited: Vec<WindowEvent> = Vec::new();
-                macos_wait_next_event(self.get_windows(), &mut waited);
+                macos_wait_next_event(self.get_mut_windows(), &mut waited);
                 self.get_mut_pending_events().extend(waited);
             }
         });
@@ -1275,7 +1287,11 @@ impl PlatformBackend for MacOsPlatform {
         macos_with_autorelease_pool(|| {
             if self.get_pending_events().is_empty() && !self.get_windows().is_empty() {
                 let mut waited: Vec<WindowEvent> = Vec::new();
-                macos_wait_next_event_timeout(self.get_windows(), &mut waited, Some(timeout_ms));
+                macos_wait_next_event_timeout(
+                    self.get_mut_windows(),
+                    &mut waited,
+                    Some(timeout_ms),
+                );
                 self.get_mut_pending_events().extend(waited);
             }
         });
@@ -1367,116 +1383,44 @@ impl PlatformBackend for MacOsPlatform {
                 !rec.get_revealed() && rec.get_config().get_visible(),
             )
         };
-        let (blur_draws, presented_time_ns, gpu_exec_ns): (usize, u64, u64) = match driver_arc
-            .lock()
-        {
-            Ok(mut drv) => {
-                if let Some(atlas) = submission.glyph_atlas_r8_ref()
-                    && atlas.get_width() > 0
-                    && atlas.get_height() > 0
-                {
-                    let atlas_w: u32 = atlas.get_width();
-                    let atlas_h: u32 = atlas.get_height();
-                    let stride: usize = atlas_w as usize;
-                    let pixels: &[u8] = atlas.get_pixels().as_slice();
-                    if submission.get_glyph_dirty_rects().is_empty() {
-                        let _: bool = drv.upload_texture_dirty_rect(
-                            GpuAtlasPixelFormat::R8Unorm,
-                            0,
-                            (atlas_w, atlas_h),
-                            (0, 0, atlas_w, atlas_h),
-                            pixels,
-                            stride,
-                        );
-                    } else {
-                        for rect in submission.get_glyph_dirty_rects().iter() {
-                            if let Some(clamped) = rect.clamp_to(atlas_w, atlas_h) {
-                                let off: usize = (clamped.get_y() as usize)
-                                    .saturating_mul(stride)
-                                    .saturating_add(clamped.get_x() as usize);
-                                if off < pixels.len() {
-                                    let _: bool = drv.upload_texture_dirty_rect(
-                                        GpuAtlasPixelFormat::R8Unorm,
-                                        0,
-                                        (atlas_w, atlas_h),
-                                        (
-                                            clamped.get_x(),
-                                            clamped.get_y(),
-                                            clamped.get_width(),
-                                            clamped.get_height(),
-                                        ),
-                                        &pixels[off..],
-                                        stride,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Some(atlas) = submission.image_atlas_rgba8_ref()
-                    && atlas.get_width() > 0
-                    && atlas.get_height() > 0
-                {
-                    let atlas_w: u32 = atlas.get_width();
-                    let atlas_h: u32 = atlas.get_height();
-                    let stride: usize = (atlas_w as usize).saturating_mul(4);
-                    let pixels: &[u8] = atlas.get_pixels().as_slice();
-                    if submission.get_image_dirty_rects().is_empty() {
-                        let _: bool = drv.upload_texture_dirty_rect(
-                            GpuAtlasPixelFormat::Rgba8Unorm,
-                            2,
-                            (atlas_w, atlas_h),
-                            (0, 0, atlas_w, atlas_h),
-                            pixels,
-                            stride,
-                        );
-                    } else {
-                        for rect in submission.get_image_dirty_rects().iter() {
-                            if let Some(clamped) = rect.clamp_to(atlas_w, atlas_h) {
-                                let off: usize = (clamped.get_y() as usize)
-                                    .saturating_mul(stride)
-                                    .saturating_add((clamped.get_x() as usize).saturating_mul(4));
-                                if off < pixels.len() {
-                                    let _: bool = drv.upload_texture_dirty_rect(
-                                        GpuAtlasPixelFormat::Rgba8Unorm,
-                                        2,
-                                        (atlas_w, atlas_h),
-                                        (
-                                            clamped.get_x(),
-                                            clamped.get_y(),
-                                            clamped.get_width(),
-                                            clamped.get_height(),
-                                        ),
-                                        &pixels[off..],
-                                        stride,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-                if submission.get_external_texture_handle() != 0 {
-                    drv.set_external_texture(submission.get_external_texture_handle());
-                }
-                let _: usize = drv.submit_batches_with_scene_pass(
-                    submission.get_width(),
-                    submission.get_height(),
-                    submission.get_clear_color(),
-                    submission.get_batches().as_slice(),
-                    submission.gpu_scene_pass_ref(),
-                )?;
-                (
-                    submission.get_blur_passes().len(),
-                    drv.get_last_presented_time_ns(),
-                    drv.get_last_gpu_exec_ns(),
-                )
-            }
-            Err(_) => {
-                return Err(PlatformError::SurfaceError(
-                    ERR_MACOS_METAL_DIRECT_UNAVAILABLE.to_string(),
-                ));
-            }
+        let (mut glyph_cache, mut image_cache): ((u64, u32, u32), (u64, u32, u32)) = {
+            let rec: &MacOsWindowRecord = self
+                .get_windows()
+                .get(&id)
+                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+            (rec.get_cached_glyph_atlas(), rec.get_cached_image_atlas())
         };
+        let (blur_draws, presented_time_ns, gpu_exec_ns): (usize, u64, u64) =
+            match driver_arc.lock() {
+                Ok(mut drv) => {
+                    upload_metal_submission_atlases(
+                        &mut drv,
+                        submission,
+                        &mut glyph_cache,
+                        &mut image_cache,
+                    );
+                    if submission.get_external_texture_handle() != 0 {
+                        drv.set_external_texture(submission.get_external_texture_handle());
+                    }
+                    let _: usize = drv.submit_batches_with_scene_pass(
+                        submission.get_width(),
+                        submission.get_height(),
+                        submission.get_clear_color(),
+                        submission.get_batches().as_slice(),
+                        submission.gpu_scene_pass_ref(),
+                    )?;
+                    (
+                        submission.get_blur_passes().len(),
+                        drv.get_last_presented_time_ns(),
+                        drv.get_last_gpu_exec_ns(),
+                    )
+                }
+                Err(_) => {
+                    return Err(PlatformError::SurfaceError(
+                        ERR_MACOS_METAL_DIRECT_UNAVAILABLE.to_string(),
+                    ));
+                }
+            };
         if should_reveal {
             macos_with_autorelease_pool(|| {
                 macos_reveal_native_window(ns_window);
@@ -1491,6 +1435,8 @@ impl PlatformBackend for MacOsPlatform {
             .get_mut_windows()
             .get_mut(&id)
             .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        rec.set_cached_glyph_atlas(glyph_cache);
+        rec.set_cached_image_atlas(image_cache);
         if should_reveal {
             rec.set_revealed(true);
         }
@@ -1528,10 +1474,12 @@ impl PlatformBackend for MacOsPlatform {
     ///
     /// - `Option<String>` - Clipboard text if present.
     fn read_clipboard(&self) -> Option<String> {
-        let Self {
-            clipboard_cache, ..
-        } = self;
-        clipboard_cache.clone()
+        read_system_clipboard().or_else(|| {
+            let Self {
+                clipboard_cache, ..
+            } = self;
+            clipboard_cache.clone()
+        })
     }
 
     /// Writes `text` into the clipboard cache.

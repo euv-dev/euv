@@ -12,6 +12,27 @@ unsafe extern "C" {
     ///
     /// - `*mut c_void` - A `*mut c_void` value.
     fn objc_getClass(name: *const c_char) -> *mut c_void;
+    /// Looks up a registered Objective-C protocol by null-terminated name.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_char` - Protocol name (e.g. `"NSTextInputClient\0"`).
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Protocol pointer or null if unavailable.
+    fn objc_getProtocol(name: *const c_char) -> *mut c_void;
+    /// Declares protocol conformance on an Objective-C class.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Target class pointer.
+    /// - `*mut c_void` - Protocol pointer returned by `objc_getProtocol`.
+    ///
+    /// # Returns
+    ///
+    /// - `i8` - Non-zero on success.
+    fn class_addProtocol(cls: *mut c_void, protocol: *mut c_void) -> i8;
     /// Body of the `sel_registerName` free function.
     ///
     /// # Arguments
@@ -24,6 +45,8 @@ unsafe extern "C" {
     fn sel_registerName(name: *const c_char) -> *mut c_void;
     /// Body of the `objc_msgSend` free function.
     fn objc_msgSend();
+    /// Superclass dispatch entry point for overridden Objective-C methods (`-[super ...]`).
+    fn objc_msgSendSuper();
     /// Struct-return `objc_msgSend_stret` entry point required for `CGRect` returns on x86_64 macOS.
     #[cfg(target_arch = "x86_64")]
     fn objc_msgSend_stret();
@@ -180,6 +203,18 @@ unsafe extern "C" {
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
+    /// Creates a calibrated `CGColorSpaceRef` matching the named color space (e.g. `kCGColorSpaceSRGB`).
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Named CoreGraphics color space constant (`CFStringRef`).
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Retained `CGColorSpaceRef`, or null if unavailable.
+    fn CGColorSpaceCreateWithName(name: *const c_void) -> *mut c_void;
+    /// Global CoreGraphics constant identifying the standard sRGB IEC61966-2.1 color space.
+    static kCGColorSpaceSRGB: *const c_void;
     /// Body of the `CGColorSpaceCreateDeviceRGB` free function.
     ///
     /// # Returns
@@ -725,6 +760,661 @@ pub(crate) fn objc_send_point0(receiver: *mut c_void, sel: *mut c_void) -> CgPoi
     }
 }
 
+/// Sends a single-`CgPoint` Objective-C message returning `CgPoint` (e.g. `convertPointToScreen:` / `convertPointFromScreen:`).
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Objective-C receiver.
+/// - `*mut c_void` - Objective-C selector.
+/// - `CgPoint` - Source 2D point.
+///
+/// # Returns
+///
+/// - `CgPoint` - Converted 2D point.
+pub(crate) fn objc_send_point_point1(
+    receiver: *mut c_void,
+    sel: *mut c_void,
+    point: CgPoint,
+) -> CgPoint {
+    if receiver.is_null() {
+        return CgPoint::default();
+    }
+    // SAFETY: `CGPoint` (two `f64`, 16 bytes) is passed and returned in floating-point registers on arm64 and x86_64.
+    unsafe {
+        let func: unsafe extern "C" fn(*mut c_void, *mut c_void, CgPoint) -> CgPoint =
+            transmute(objc_msgSend as *const ());
+        func(receiver, sel, point)
+    }
+}
+
+/// Sends `-[NSView convertPoint:fromView:]` returning the converted `CgPoint`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Destination `NSView*` receiver.
+/// - `*mut c_void` - Objective-C selector (`convertPoint:fromView:`).
+/// - `CgPoint` - Source point in `from_view` coordinates (or window base coordinates when `from_view` is null).
+/// - `*mut c_void` - Optional source `NSView*` (`null_mut()` for window base coordinates).
+///
+/// # Returns
+///
+/// - `CgPoint` - Point converted into `receiver` view coordinates.
+pub(crate) fn objc_send_point_from_view(
+    receiver: *mut c_void,
+    sel: *mut c_void,
+    point: CgPoint,
+    from_view: *mut c_void,
+) -> CgPoint {
+    if receiver.is_null() {
+        return point;
+    }
+    // SAFETY: `CGPoint` is passed and returned in floating-point registers on 64-bit Apple targets.
+    unsafe {
+        let func: unsafe extern "C" fn(*mut c_void, *mut c_void, CgPoint, *mut c_void) -> CgPoint =
+            transmute(objc_msgSend as *const ());
+        func(receiver, sel, point, from_view)
+    }
+}
+
+/// Sends `+[NSWindow windowNumberAtPoint:belowWindowWithWindowNumber:]` returning the topmost window number at `screen_point`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `NSWindow` Objective-C class pointer.
+/// - `*mut c_void` - Objective-C selector (`windowNumberAtPoint:belowWindowWithWindowNumber:`).
+/// - `CgPoint` - Global screen coordinate point (bottom-left primary display origin).
+/// - `isize` - Window number boundary (`0` queries from the very top of the desktop window stack).
+///
+/// # Returns
+///
+/// - `isize` - Frontmost window number at `screen_point` (`0` when no window owns that point).
+pub(crate) fn objc_send_window_number_at_point(
+    win_cls: *mut c_void,
+    sel: *mut c_void,
+    screen_point: CgPoint,
+    below_window_number: isize,
+) -> isize {
+    if win_cls.is_null() {
+        return 0;
+    }
+    // SAFETY: Matches `NSInteger (Class, SEL, NSPoint, NSInteger)` ABI on arm64 and x86_64 macOS.
+    unsafe {
+        let func: unsafe extern "C" fn(*mut c_void, *mut c_void, CgPoint, isize) -> isize =
+            transmute(objc_msgSend as *const ());
+        func(win_cls, sel, screen_point, below_window_number)
+    }
+}
+
+/// Sends a single pointer-argument Objective-C message returning void.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Objective-C receiver.
+/// - `*mut c_void` - Objective-C selector.
+/// - `*mut c_void` - Pointer argument.
+pub(crate) fn objc_send_void_ptr1(receiver: *mut c_void, sel: *mut c_void, arg: *mut c_void) {
+    if receiver.is_null() {
+        return;
+    }
+    // SAFETY: `objc_msgSend` matches `void (id, SEL, id)` ABI on 64-bit Apple targets.
+    unsafe {
+        let func: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
+            transmute(objc_msgSend as *const ());
+        func(receiver, sel, arg);
+    }
+}
+
+/// Sends a 1-pointer-argument Objective-C message returning `BOOL`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Objective-C receiver.
+/// - `*mut c_void` - Objective-C selector.
+/// - `*mut c_void` - Pointer argument.
+///
+/// # Returns
+///
+/// - `bool` - Boolean return value (`false` when receiver is null).
+pub(crate) fn objc_send_bool1(receiver: *mut c_void, sel: *mut c_void, arg: *mut c_void) -> bool {
+    if receiver.is_null() {
+        return false;
+    }
+    // SAFETY: `objc_msgSend` matches `BOOL (id, SEL, id)` ABI on 64-bit Apple targets.
+    unsafe {
+        let func: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i8 =
+            transmute(objc_msgSend as *const ());
+        func(receiver, sel, arg) != 0
+    }
+}
+
+/// Extracts UTF-8 Rust text from either an `NSString*` or an `NSAttributedString*`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `NSString*` or `NSAttributedString*` passed by AppKit IME callbacks.
+///
+/// # Returns
+///
+/// - `String` - Decoded UTF-8 string (empty when null).
+pub(crate) fn macos_extract_ns_text(a_string: *mut c_void) -> String {
+    if a_string.is_null() {
+        return String::new();
+    }
+    let string_sel: *mut c_void = objc_sel(OBJC_SEL_STRING);
+    let ns_str: *mut c_void = if objc_send_bool1(
+        a_string,
+        objc_sel(OBJC_SEL_RESPONDS_TO_SELECTOR),
+        string_sel,
+    ) {
+        objc_send_ptr0(a_string, string_sel)
+    } else {
+        a_string
+    };
+    if ns_str.is_null() {
+        return String::new();
+    }
+    let utf8_ptr: *const c_char = objc_send_ptr0(ns_str, objc_sel(OBJC_SEL_UTF8_STRING)).cast();
+    if utf8_ptr.is_null() {
+        return String::new();
+    }
+    // SAFETY: `UTF8String` returns a valid null-terminated UTF-8 C string when non-null.
+    unsafe { CStr::from_ptr(utf8_ptr).to_str().unwrap_or("").to_string() }
+}
+
+/// `NSTextInputClient` / `NSResponder` callback allowing `EuvImeView` to accept first responder focus.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver.
+/// - `*mut c_void` - Objective-C selector.
+///
+/// # Returns
+///
+/// - `i8` - `1` (`YES`).
+unsafe extern "C" fn macos_ime_yes(_self: *mut c_void, _cmd: *mut c_void) -> i8 {
+    1
+}
+
+/// `NSTextInputClient` callback returning whether marked (pre-edit) IME composition text is active.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver.
+/// - `*mut c_void` - Objective-C selector.
+///
+/// # Returns
+///
+/// - `i8` - `1` when marked text is non-empty, `0` otherwise.
+unsafe extern "C" fn macos_ime_has_marked_text(_self: *mut c_void, _cmd: *mut c_void) -> i8 {
+    if let Ok(guard) = MACOS_IME_STATE.lock() {
+        i8::from(!guard.marked_text.is_empty())
+    } else {
+        0
+    }
+}
+
+/// `NSTextInputClient` callback returning the UTF-16 range of currently marked composition text.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver.
+/// - `*mut c_void` - Objective-C selector.
+///
+/// # Returns
+///
+/// - `NsRange` - Active marked range or `{NSNotFound, 0}` when inactive.
+unsafe extern "C" fn macos_ime_marked_range(_self: *mut c_void, _cmd: *mut c_void) -> NsRange {
+    if let Ok(guard) = MACOS_IME_STATE.lock()
+        && !guard.marked_text.is_empty()
+    {
+        return NsRange {
+            location: 0,
+            length: guard.marked_text.encode_utf16().count(),
+        };
+    }
+    NsRange {
+        location: MACOS_NS_NOT_FOUND,
+        length: 0,
+    }
+}
+
+/// `NSTextInputClient` callback returning a valid active caret `NSRange` so macOS IME stays engaged.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver.
+/// - `*mut c_void` - Objective-C selector.
+///
+/// # Returns
+///
+/// - `NsRange` - Valid zero-length range `{0, 0}`.
+unsafe extern "C" fn macos_ime_selected_range(_self: *mut c_void, _cmd: *mut c_void) -> NsRange {
+    NsRange {
+        location: 0,
+        length: 0,
+    }
+}
+
+/// `NSTextInputClient` callback returning supported marked-text attributes (`[NSArray array]`).
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver.
+/// - `*mut c_void` - Objective-C selector.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Empty autoreleased `NSArray*`.
+unsafe extern "C" fn macos_ime_valid_attributes(
+    _self: *mut c_void,
+    _cmd: *mut c_void,
+) -> *mut c_void {
+    let arr_cls: *mut c_void = objc_class(OBJC_CLS_NS_ARRAY);
+    objc_send_ptr0(arr_cls, objc_sel(OBJC_SEL_ARRAY))
+}
+
+/// `NSTextInputClient` callback returning `nil` for attributed substring queries.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver.
+/// - `*mut c_void` - Objective-C selector.
+/// - `NsRange` - Proposed character range.
+/// - `*mut NsRange` - Optional output actual range pointer.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Null pointer (`nil`).
+unsafe extern "C" fn macos_ime_attributed_substring(
+    _self: *mut c_void,
+    _cmd: *mut c_void,
+    _range: NsRange,
+    _actual: *mut NsRange,
+) -> *mut c_void {
+    null_mut()
+}
+
+/// `NSTextInputClient` callback mapping a screen point to a character index (`0`).
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver.
+/// - `*mut c_void` - Objective-C selector.
+/// - `CgPoint` - Screen point.
+///
+/// # Returns
+///
+/// - `usize` - Character index (`0`).
+unsafe extern "C" fn macos_ime_char_index_for_point(
+    _self: *mut c_void,
+    _cmd: *mut c_void,
+    _pt: CgPoint,
+) -> usize {
+    0
+}
+
+/// `NSTextInputClient` callback returning the macOS screen-space cursor rectangle so the CJK candidate window floats directly below the caret.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver.
+/// - `*mut c_void` - Objective-C selector.
+/// - `NsRange` - Character range requested by AppKit IME.
+/// - `*mut NsRange` - Optional output actual range pointer.
+///
+/// # Returns
+///
+/// - `CgRect` - Screen-space `NSRect` anchored beneath the active text input.
+unsafe extern "C" fn macos_ime_first_rect(
+    self_view: *mut c_void,
+    _cmd: *mut c_void,
+    range: NsRange,
+    actual: *mut NsRange,
+) -> CgRect {
+    if !actual.is_null() {
+        // SAFETY: Caller passes a valid writable `NSRange*` when non-null.
+        unsafe {
+            *actual = range;
+        }
+    }
+    let (cursor_rect, win_ptr): (Rect, usize) = if let Ok(guard) = MACOS_IME_STATE.lock() {
+        (guard.cursor_rect, guard.active_window_ptr)
+    } else {
+        (Rect::new(0.0, 0.0, 1.0, 18.0), 0)
+    };
+    let view_h: f64 = f64::from(
+        macos_view_logical_size(self_view)
+            .map(|(_, height): (u32, u32)| height.max(1))
+            .unwrap_or(1),
+    );
+    let local_x: f64 = f64::from(cursor_rect.get_x().max(0.0));
+    let local_h: f64 = f64::from(cursor_rect.get_height().max(16.0));
+    let local_w: f64 = f64::from(cursor_rect.get_width().max(2.0));
+    let local_y_appkit: f64 =
+        (view_h - f64::from(cursor_rect.get_y() + cursor_rect.get_height())).max(0.0);
+    let (win_x, win_y): (f64, f64) = if win_ptr != 0
+        && let Some(win_frame) = macos_objc_rect(win_ptr as *mut c_void, objc_sel(OBJC_SEL_FRAME))
+    {
+        (win_frame.origin.x, win_frame.origin.y)
+    } else {
+        (0.0, 0.0)
+    };
+    CgRect {
+        origin: CgPoint {
+            x: win_x + local_x,
+            y: win_y + local_y_appkit,
+        },
+        size: CgSize {
+            width: local_w,
+            height: local_h,
+        },
+    }
+}
+
+/// `NSTextInputClient` callback committing final UTF-8 text (CJK, dead-key, English, Space, emoji) from macOS IME.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver.
+/// - `*mut c_void` - Objective-C selector.
+/// - `*mut c_void` - Committed `NSString*` or `NSAttributedString*`.
+/// - `NsRange` - Replacement range.
+unsafe extern "C" fn macos_ime_insert_text(
+    _self: *mut c_void,
+    _cmd: *mut c_void,
+    a_string: *mut c_void,
+    _replacement: NsRange,
+) {
+    let raw_text: String = macos_extract_ns_text(a_string);
+    let text: String = raw_text
+        .chars()
+        .filter(|ch: &char| !('\u{F700}'..='\u{F8FF}').contains(ch))
+        .collect();
+    if let Ok(mut guard) = MACOS_IME_STATE.lock() {
+        let had_marked: bool = !guard.marked_text.is_empty();
+        if !had_marked
+            && (text.is_empty()
+                || text
+                    .chars()
+                    .all(|ch: char| ch.is_control() || ('\u{F700}'..='\u{F8FF}').contains(&ch)))
+        {
+            return;
+        }
+        if had_marked {
+            guard.marked_text.clear();
+            guard
+                .pending_events
+                .push(ImeEvent::Preedit(String::new(), None));
+        }
+        let clean: String = text
+            .chars()
+            .filter(|ch: &char| !ch.is_control() && !('\u{F700}'..='\u{F8FF}').contains(ch))
+            .collect();
+        if !clean.is_empty() {
+            guard.pending_events.push(ImeEvent::Commit(clean));
+        }
+        guard.consumed_keydown = true;
+    }
+}
+
+/// `NSTextInputClient` callback updating live marked (pre-edit) text during CJK or dead-key composition.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver.
+/// - `*mut c_void` - Objective-C selector.
+/// - `*mut c_void` - Marked `NSString*` or `NSAttributedString*`.
+/// - `NsRange` - Selected sub-range within marked text.
+/// - `NsRange` - Replacement range.
+unsafe extern "C" fn macos_ime_set_marked_text(
+    _self: *mut c_void,
+    _cmd: *mut c_void,
+    a_string: *mut c_void,
+    selected_range: NsRange,
+    _replacement: NsRange,
+) {
+    let text: String = macos_extract_ns_text(a_string);
+    if let Ok(mut guard) = MACOS_IME_STATE.lock() {
+        guard.marked_text = text.clone();
+        let sel: Option<(usize, usize)> = if text.is_empty() {
+            None
+        } else {
+            Some((
+                selected_range.location,
+                selected_range
+                    .location
+                    .saturating_add(selected_range.length),
+            ))
+        };
+        guard.pending_events.push(ImeEvent::Preedit(text, sel));
+        guard.consumed_keydown = true;
+    }
+}
+
+/// `NSTextInputClient` callback clearing active marked composition text.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver.
+/// - `*mut c_void` - Objective-C selector.
+unsafe extern "C" fn macos_ime_unmark_text(_self: *mut c_void, _cmd: *mut c_void) {
+    if let Ok(mut guard) = MACOS_IME_STATE.lock() {
+        guard.marked_text.clear();
+        guard
+            .pending_events
+            .push(ImeEvent::Preedit(String::new(), None));
+        guard.consumed_keydown = true;
+    }
+}
+
+/// `NSResponder` callback swallowing AppKit editing selectors (`insertNewline:`, `deleteBackward:`, `moveLeft:`, etc.) without system alert beeps so `euv-core` handles editing keys cleanly.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver.
+/// - `*mut c_void` - Objective-C selector.
+/// - `*mut c_void` - Command selector argument.
+unsafe extern "C" fn macos_ime_do_command(
+    _self: *mut c_void,
+    _cmd: *mut c_void,
+    _selector: *mut c_void,
+) {
+}
+
+/// `NSView` override forwarding `setFrameSize:` to `NSView` and synchronously pumping a live-resize frame when AppKit is inside a modal resize tracking loop.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver.
+/// - `*mut c_void` - Objective-C selector (`setFrameSize:`).
+/// - `CgSize` - Updated view frame size in logical points.
+unsafe extern "C" fn macos_ime_view_set_frame_size(
+    self_view: *mut c_void,
+    cmd: *mut c_void,
+    new_size: CgSize,
+) {
+    let super_cls: *mut c_void = objc_class(OBJC_CLS_NS_VIEW);
+    if !super_cls.is_null() {
+        let mut sup: ObjcSuper = ObjcSuper {
+            receiver: self_view,
+            super_class: super_cls,
+        };
+        // SAFETY: Invokes `-[NSView setFrameSize:]` on `super` with matching `NSSize` (`CgSize`) ABI.
+        unsafe {
+            let func: unsafe extern "C" fn(*mut ObjcSuper, *mut c_void, CgSize) =
+                transmute(objc_msgSendSuper as *const ());
+            func(&mut sup, cmd, new_size);
+        }
+    }
+}
+
+/// Registers (once per process) and returns the custom `EuvImeView` Objective-C `Class` implementing `NSView` + `NSTextInputClient`.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Registered `EuvImeView` `Class` pointer (falls back to `NSView` on failure).
+pub(crate) fn macos_ime_view_class() -> *mut c_void {
+    let addr: usize = *MACOS_IME_VIEW_CLASS.get_or_init(|| {
+        let existing: *mut c_void = objc_class(OBJC_CLS_EUV_IME_VIEW);
+        if !existing.is_null() {
+            return existing as usize;
+        }
+        let super_cls: *mut c_void = objc_class(OBJC_CLS_NS_VIEW);
+        if super_cls.is_null() {
+            return 0;
+        }
+        // SAFETY: Allocates and registers a unique `NSView` subclass implementing `NSTextInputClient` once per process.
+        unsafe {
+            let cls: *mut c_void = objc_allocateClassPair(
+                super_cls,
+                OBJC_CLS_EUV_IME_VIEW.as_ptr().cast::<c_char>(),
+                0,
+            );
+            if cls.is_null() {
+                return super_cls as usize;
+            }
+            let proto: *mut c_void =
+                objc_getProtocol(OBJC_PROTO_NS_TEXT_INPUT_CLIENT.as_ptr().cast::<c_char>());
+            if !proto.is_null() {
+                let _: i8 = class_addProtocol(cls, proto);
+            }
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel("acceptsFirstResponder\0"),
+                macos_ime_yes as *const c_void,
+                c"c@:".as_ptr(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel("canBecomeKeyView\0"),
+                macos_ime_yes as *const c_void,
+                c"c@:".as_ptr(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel("hasMarkedText\0"),
+                macos_ime_has_marked_text as *const c_void,
+                c"c@:".as_ptr(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel("markedRange\0"),
+                macos_ime_marked_range as *const c_void,
+                OBJC_ENC_NSRANGE_RET.as_ptr().cast::<c_char>(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel("selectedRange\0"),
+                macos_ime_selected_range as *const c_void,
+                OBJC_ENC_NSRANGE_RET.as_ptr().cast::<c_char>(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel("validAttributesForMarkedText\0"),
+                macos_ime_valid_attributes as *const c_void,
+                c"@@:".as_ptr(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel("attributedSubstringForProposedRange:actualRange:\0"),
+                macos_ime_attributed_substring as *const c_void,
+                c"@@:{_NSRange=QQ}^{_NSRange=QQ}".as_ptr(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel("characterIndexForPoint:\0"),
+                macos_ime_char_index_for_point as *const c_void,
+                c"Q@:{CGPoint=dd}".as_ptr(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel("firstRectForCharacterRange:actualRange:\0"),
+                macos_ime_first_rect as *const c_void,
+                c"{CGRect={CGPoint=dd}{CGSize=dd}}@:{_NSRange=QQ}^{_NSRange=QQ}".as_ptr(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel("insertText:replacementRange:\0"),
+                macos_ime_insert_text as *const c_void,
+                c"v@:@{_NSRange=QQ}".as_ptr(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel("setMarkedText:selectedRange:replacementRange:\0"),
+                macos_ime_set_marked_text as *const c_void,
+                c"v@:@{_NSRange=QQ}{_NSRange=QQ}".as_ptr(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel("unmarkText\0"),
+                macos_ime_unmark_text as *const c_void,
+                c"v@:".as_ptr(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel("doCommandBySelector:\0"),
+                macos_ime_do_command as *const c_void,
+                c"v@::".as_ptr(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel(OBJC_SEL_SET_FRAME_SIZE),
+                macos_ime_view_set_frame_size as *const c_void,
+                c"v@:{CGSize=dd}".as_ptr(),
+            );
+            objc_registerClassPair(cls);
+            cls as usize
+        }
+    });
+    addr as *mut c_void
+}
+
+/// Updates the active macOS IME focus state and candidate-window anchor rectangle from `WindowCommand::SetIme`.
+///
+/// # Arguments
+///
+/// - `usize` - Raw `NSWindow*` handle.
+/// - `usize` - Raw `EuvImeView*` content view handle.
+/// - `bool` - Whether an `euv` text input is currently focused.
+/// - `Rect` - Focused input rectangle in logical top-left content coordinates.
+pub(crate) fn macos_set_ime_state(
+    ns_window: usize,
+    ns_view: usize,
+    enabled: bool,
+    cursor_rect: Rect,
+) {
+    let had_marked: bool = if let Ok(mut guard) = MACOS_IME_STATE.lock() {
+        let prev_marked: bool = !guard.marked_text.is_empty();
+        guard.active = enabled;
+        guard.active_window_ptr = ns_window;
+        guard.cursor_rect = cursor_rect;
+        if !enabled {
+            guard.marked_text.clear();
+        }
+        prev_marked
+    } else {
+        false
+    };
+    if enabled && ns_window != 0 && ns_view != 0 {
+        let _: bool = objc_send_bool1(
+            ns_window as *mut c_void,
+            objc_sel(OBJC_SEL_MAKE_FIRST_RESPONDER),
+            ns_view as *mut c_void,
+        );
+        let input_ctx: *mut c_void =
+            objc_send_ptr0(ns_view as *mut c_void, objc_sel(OBJC_SEL_INPUT_CONTEXT));
+        if !input_ctx.is_null() {
+            let _: *mut c_void = objc_send_ptr0(input_ctx, objc_sel(OBJC_SEL_ACTIVATE));
+        }
+    } else if !enabled && had_marked && ns_view != 0 {
+        let input_ctx: *mut c_void =
+            objc_send_ptr0(ns_view as *mut c_void, objc_sel(OBJC_SEL_INPUT_CONTEXT));
+        if !input_ctx.is_null() {
+            let _: *mut c_void = objc_send_ptr0(input_ctx, objc_sel(OBJC_SEL_DISCARD_MARKED_TEXT));
+        }
+    }
+}
+
 /// Queries an `NSView`'s exact fractional logical bounds size in points (`f64`) on Apple Silicon.
 ///
 /// # Arguments
@@ -947,12 +1637,261 @@ pub(crate) fn macos_map_modifiers(flags: usize) -> Modifiers {
     )
 }
 
+/// Returns whether top-left logical content coordinates `(pos_x, pos_y)` lie strictly inside `[0, logical_width) x [0, logical_height)`.
+///
+/// # Arguments
+///
+/// - `f32` - Logical X coordinate in content view space.
+/// - `f32` - Logical Y coordinate in top-left content view space.
+/// - `f32` - Content view logical width in points.
+/// - `f32` - Content view logical height in points.
+///
+/// # Returns
+///
+/// - `bool` - `true` only when all values are finite, bounds are non-empty, and `(pos_x, pos_y)` lies inside the content view.
+#[must_use]
+pub fn macos_point_inside_content_bounds(
+    pos_x: f32,
+    pos_y: f32,
+    logical_width: f32,
+    logical_height: f32,
+) -> bool {
+    pos_x.is_finite()
+        && pos_y.is_finite()
+        && logical_width.is_finite()
+        && logical_height.is_finite()
+        && logical_width > 0.0
+        && logical_height > 0.0
+        && pos_x >= 0.0
+        && pos_y >= 0.0
+        && pos_x < logical_width
+        && pos_y < logical_height
+}
+
+/// Returns whether `target_window_number` is a valid positive macOS window number matching the frontmost window number at the cursor point.
+///
+/// # Arguments
+///
+/// - `isize` - Window number returned by `-[NSWindow windowNumber]`.
+/// - `isize` - Frontmost window number returned by `+[NSWindow windowNumberAtPoint:belowWindowWithWindowNumber:0]`.
+///
+/// # Returns
+///
+/// - `bool` - `true` only when `target_window_number > 0` and no other window occludes it at the probed screen point.
+#[must_use]
+pub fn macos_window_number_is_unoccluded(
+    target_window_number: isize,
+    topmost_window_number: isize,
+) -> bool {
+    target_window_number > 0 && topmost_window_number == target_window_number
+}
+
+/// Validates that an AppKit pointer event belongs to `target_window_ptr`, lands inside content bounds, and is not occluded by another macOS window.
+///
+/// # Arguments
+///
+/// - `usize` - Raw `NSEvent.window` pointer (`0` for unassociated screen-space events).
+/// - `usize` - Raw target `NSWindow*` pointer.
+/// - `isize` - Target `NSWindow.windowNumber`.
+/// - `isize` - Frontmost `NSWindow` number at the event's screen point.
+/// - `Point` - Converted logical coordinates in top-left content view space.
+/// - `Size` - Content view logical dimensions in points.
+///
+/// # Returns
+///
+/// - `bool` - `true` only when the event targets this exact unoccluded window within its content bounds.
+#[must_use]
+pub fn macos_pointer_event_targets_unoccluded_window(
+    event_window_ptr: usize,
+    target_window_ptr: usize,
+    target_window_number: isize,
+    topmost_window_number: isize,
+    ui_point: Point,
+    logical_size: Size,
+) -> bool {
+    event_window_ptr != 0
+        && event_window_ptr == target_window_ptr
+        && macos_window_number_is_unoccluded(target_window_number, topmost_window_number)
+        && macos_point_inside_content_bounds(
+            ui_point.get_x(),
+            ui_point.get_y(),
+            logical_size.get_width(),
+            logical_size.get_height(),
+        )
+}
+
+/// Queries AppKit whether `ns_window` is the frontmost unoccluded window at window-space coordinate `win_pt`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Native `NSWindow*` pointer.
+/// - `CgPoint` - Point in `ns_window` base coordinates (as returned by `NSEvent.locationInWindow`).
+///
+/// # Returns
+///
+/// - `bool` - `true` only when `ns_window` owns the topmost WindowServer hit at `win_pt`.
+pub(crate) fn macos_window_is_unoccluded_at_window_point(
+    ns_window: *mut c_void,
+    win_pt: CgPoint,
+) -> bool {
+    if ns_window.is_null() {
+        return false;
+    }
+    let target_num: isize = objc_send_isize0(ns_window, objc_sel(OBJC_SEL_WINDOW_NUMBER));
+    if target_num <= 0 {
+        return false;
+    }
+    let screen_pt: CgPoint = objc_send_point_point1(
+        ns_window,
+        objc_sel(OBJC_SEL_CONVERT_POINT_TO_SCREEN),
+        win_pt,
+    );
+    let win_cls: *mut c_void = objc_class(OBJC_CLS_NS_WINDOW);
+    let top_num: isize = objc_send_window_number_at_point(
+        win_cls,
+        objc_sel(OBJC_SEL_WINDOW_NUMBER_AT_POINT),
+        screen_pt,
+        0,
+    );
+    macos_window_number_is_unoccluded(target_num, top_num)
+}
+
+/// Queries AppKit whether the live desktop cursor currently lies inside `ns_view`'s unoccluded content bounds.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Native `NSWindow*` pointer.
+/// - `*mut c_void` - Native `NSView*` content view pointer.
+/// - `f32` - Content view logical width in points.
+/// - `f32` - Content view logical height in points.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the global mouse cursor is currently inside `ns_view` and not occluded by another window.
+pub(crate) fn macos_live_cursor_inside_unoccluded_window(
+    ns_window: *mut c_void,
+    ns_view: *mut c_void,
+    logical_width: f32,
+    logical_height: f32,
+) -> bool {
+    if ns_window.is_null() || ns_view.is_null() {
+        return false;
+    }
+    let target_num: isize = objc_send_isize0(ns_window, objc_sel(OBJC_SEL_WINDOW_NUMBER));
+    if target_num <= 0 {
+        return false;
+    }
+    let ev_cls: *mut c_void = objc_class(OBJC_CLS_NS_EVENT);
+    let screen_pt: CgPoint = objc_send_point0(ev_cls, objc_sel(OBJC_SEL_MOUSE_LOCATION));
+    let win_cls: *mut c_void = objc_class(OBJC_CLS_NS_WINDOW);
+    let top_num: isize = objc_send_window_number_at_point(
+        win_cls,
+        objc_sel(OBJC_SEL_WINDOW_NUMBER_AT_POINT),
+        screen_pt,
+        0,
+    );
+    if !macos_window_number_is_unoccluded(target_num, top_num) {
+        return false;
+    }
+    let win_pt: CgPoint = objc_send_point_point1(
+        ns_window,
+        objc_sel(OBJC_SEL_CONVERT_POINT_FROM_SCREEN),
+        screen_pt,
+    );
+    let view_pt: CgPoint = objc_send_point_from_view(
+        ns_view,
+        objc_sel(OBJC_SEL_CONVERT_POINT_FROM_VIEW),
+        win_pt,
+        null_mut(),
+    );
+    let ui_x: f32 = view_pt.x as f32;
+    let ui_y: f32 = logical_height - (view_pt.y as f32);
+    macos_point_inside_content_bounds(ui_x, ui_y, logical_width, logical_height)
+}
+
+/// Appends a deduplicated `WindowEvent::PointerLeave(wid)` onto `out_events`.
+///
+/// # Arguments
+///
+/// - `WindowId` - Window identifier whose pointer exited.
+/// - `&mut Vec<WindowEvent>` - Output event queue.
+fn macos_emit_pointer_leave_if_needed(wid: WindowId, out_events: &mut Vec<WindowEvent>) {
+    if out_events.last() != Some(&WindowEvent::PointerLeave(wid)) {
+        out_events.push(WindowEvent::PointerLeave(wid));
+    }
+}
+
+/// Clears `pointer_inside` and emits `WindowEvent::PointerLeave` for every window except `keep_wid` that previously tracked the cursor inside.
+///
+/// # Arguments
+///
+/// - `&mut HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
+/// - `Option<WindowId>` - Optional window identifier to skip clearing.
+/// - `&mut Vec<WindowEvent>` - Output event queue.
+fn macos_clear_other_windows_pointer_inside(
+    windows: &mut HashMap<WindowId, MacOsWindowRecord>,
+    keep_wid: Option<WindowId>,
+    out_events: &mut Vec<WindowEvent>,
+) {
+    for (wid, rec) in windows.iter_mut() {
+        if keep_wid != Some(*wid) && rec.get_pointer_inside() {
+            rec.set_pointer_inside(false);
+            macos_emit_pointer_leave_if_needed(*wid, out_events);
+        }
+    }
+}
+
+/// Installs an `NSTrackingArea` on `ns_view` so AppKit posts `NSEventTypeMouseExited` whenever the cursor leaves the visible content rect.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Native `NSView*` content view pointer.
+pub(crate) fn macos_install_tracking_area(ns_view: *mut c_void) {
+    if ns_view.is_null() {
+        return;
+    }
+    let ta_cls: *mut c_void = objc_class(OBJC_CLS_NS_TRACKING_AREA);
+    if ta_cls.is_null() {
+        return;
+    }
+    let allocated: *mut c_void = objc_send_ptr0(ta_cls, objc_sel(OBJC_SEL_ALLOC));
+    if allocated.is_null() {
+        return;
+    }
+    let options: usize = NS_TRACKING_MOUSE_ENTERED_AND_EXITED
+        | NS_TRACKING_ACTIVE_ALWAYS
+        | NS_TRACKING_IN_VISIBLE_RECT;
+    // SAFETY: Invokes `-[NSTrackingArea initWithRect:options:owner:userInfo:]` with exact 64-bit Apple ABI.
+    let tracking_area: *mut c_void = unsafe {
+        let init_fn: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            CgRect,
+            usize,
+            *mut c_void,
+            *mut c_void,
+        ) -> *mut c_void = transmute(objc_msgSend as *const ());
+        init_fn(
+            allocated,
+            objc_sel(OBJC_SEL_INIT_TRACKING_AREA),
+            CgRect::default(),
+            options,
+            ns_view,
+            null_mut(),
+        )
+    };
+    if !tracking_area.is_null() {
+        objc_send_void_ptr1(ns_view, objc_sel(OBJC_SEL_ADD_TRACKING_AREA), tracking_area);
+        let _: *mut c_void = objc_send_ptr0(tracking_area, objc_sel(OBJC_SEL_RELEASE));
+    }
+}
+
 /// Translates a single dequeued AppKit `NSEvent*` into `out_events` without invoking `-[NSApplication sendEvent:]`.
 ///
 /// # Arguments
 ///
 /// - `*mut c_void` - Dequeued `NSEvent*` pointer.
-/// - `&HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
+/// - `&mut HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
 /// - `&mut Vec<WindowEvent>` - Output event queue.
 ///
 /// # Returns
@@ -960,7 +1899,7 @@ pub(crate) fn macos_map_modifiers(flags: usize) -> Modifiers {
 /// - `bool` - `true` when AppKit should still receive `-[NSApplication sendEvent:]` for window chrome, focus, or resize tracking.
 pub(crate) fn macos_translate_single_event(
     event: *mut c_void,
-    windows: &HashMap<WindowId, MacOsWindowRecord>,
+    windows: &mut HashMap<WindowId, MacOsWindowRecord>,
     out_events: &mut Vec<WindowEvent>,
 ) -> bool {
     let type_sel: *mut c_void = objc_sel(OBJC_SEL_TYPE);
@@ -979,33 +1918,85 @@ pub(crate) fn macos_translate_single_event(
     }
     let ev_win: usize = objc_send_ptr0(event, win_sel) as usize;
     let mods: Modifiers = macos_map_modifiers(objc_send_usize0(event, mod_sel));
-    let matched: Option<(WindowId, f32)> = windows
+    let is_keyboard_event: bool = ev_type == NS_EVENT_KEY_DOWN
+        || ev_type == NS_EVENT_KEY_UP
+        || ev_type == NS_EVENT_FLAGS_CHANGED;
+    let matched: Option<(WindowId, usize, f32, f32, usize)> = windows
         .iter()
         .find(|(_, rec): &(&WindowId, &MacOsWindowRecord)| {
-            rec.get_ns_window() == ev_win || ev_win == 0
+            (ev_win != 0 && rec.get_ns_window() == ev_win) || (is_keyboard_event && ev_win == 0)
         })
         .map(|(id, rec): (&WindowId, &MacOsWindowRecord)| {
-            (*id, rec.get_state().get_logical_height())
+            (
+                *id,
+                rec.get_ns_window(),
+                rec.get_state().get_logical_width(),
+                rec.get_state().get_logical_height(),
+                rec.get_ns_view(),
+            )
         });
     let mut forward_to_appkit: bool = true;
-    if let Some((wid, logical_h)) = matched {
+    if matched.is_none() && matches!(ev_type, NS_EVENT_MOUSE_MOVED | NS_EVENT_MOUSE_EXITED) {
+        macos_clear_other_windows_pointer_inside(windows, None, out_events);
+    }
+    if let Some((wid, ns_window, logical_w, logical_h, view_ptr)) = matched {
         let loc: CgPoint = objc_send_point0(event, loc_sel);
-        let ui_x: f32 = loc.x as f32;
-        let ui_y: f32 = logical_h - (loc.y as f32);
-        let inside_content: bool = ui_y >= 0.0 && ui_y <= logical_h && ui_x >= 0.0;
+        let view_pt: CgPoint = if view_ptr != 0 && ev_win != 0 {
+            objc_send_point_from_view(
+                view_ptr as *mut c_void,
+                objc_sel(OBJC_SEL_CONVERT_POINT_FROM_VIEW),
+                loc,
+                null_mut(),
+            )
+        } else {
+            loc
+        };
+        let ui_x: f32 = view_pt.x as f32;
+        let ui_y: f32 = logical_h - (view_pt.y as f32);
+        let inside_content: bool =
+            macos_point_inside_content_bounds(ui_x, ui_y, logical_w, logical_h);
         match ev_type {
-            NS_EVENT_LEFT_MOUSE_DOWN if inside_content => {
-                out_events.push(WindowEvent::PointerDown(
-                    wid,
-                    PointerEvent::new(
-                        1,
-                        PointerDevice::Mouse,
-                        Point::new(ui_x, ui_y),
-                        PointerButton::Primary,
-                        1.0,
-                        mods,
-                    ),
-                ));
+            NS_EVENT_LEFT_MOUSE_DOWN => {
+                let unoccluded: bool = inside_content
+                    && macos_window_is_unoccluded_at_window_point(ns_window as *mut c_void, loc);
+                if unoccluded {
+                    if let Some(rec) = windows.get_mut(&wid) {
+                        rec.set_pointer_inside(true);
+                    }
+                    let has_marked: bool = MACOS_IME_STATE
+                        .lock()
+                        .map(|guard: MutexGuard<'_, MacOsImeState>| !guard.marked_text.is_empty())
+                        .unwrap_or(false);
+                    if has_marked && view_ptr != 0 {
+                        let input_ctx: *mut c_void = objc_send_ptr0(
+                            view_ptr as *mut c_void,
+                            objc_sel(OBJC_SEL_INPUT_CONTEXT),
+                        );
+                        if !input_ctx.is_null() {
+                            let _: bool =
+                                objc_send_bool1(input_ctx, objc_sel(OBJC_SEL_HANDLE_EVENT), event);
+                        }
+                        let drained: Vec<ImeEvent> = if let Ok(mut guard) = MACOS_IME_STATE.lock() {
+                            take(&mut guard.pending_events)
+                        } else {
+                            Vec::new()
+                        };
+                        for ime_ev in drained.into_iter() {
+                            out_events.push(WindowEvent::Ime(wid, ime_ev));
+                        }
+                    }
+                    out_events.push(WindowEvent::PointerDown(
+                        wid,
+                        PointerEvent::new(
+                            1,
+                            PointerDevice::Mouse,
+                            Point::new(ui_x, ui_y),
+                            PointerButton::Primary,
+                            1.0,
+                            mods,
+                        ),
+                    ));
+                }
             }
             NS_EVENT_LEFT_MOUSE_UP => {
                 out_events.push(WindowEvent::PointerUp(
@@ -1019,51 +2010,95 @@ pub(crate) fn macos_translate_single_event(
                         mods,
                     ),
                 ));
-            }
-            NS_EVENT_RIGHT_MOUSE_DOWN if inside_content => {
-                out_events.push(WindowEvent::PointerDown(
-                    wid,
-                    PointerEvent::new(
-                        1,
-                        PointerDevice::Mouse,
-                        Point::new(ui_x, ui_y),
-                        PointerButton::Secondary,
-                        1.0,
-                        mods,
-                    ),
-                ));
-            }
-            NS_EVENT_RIGHT_MOUSE_UP if inside_content => {
-                out_events.push(WindowEvent::PointerUp(
-                    wid,
-                    PointerEvent::new(
-                        1,
-                        PointerDevice::Mouse,
-                        Point::new(ui_x, ui_y),
-                        PointerButton::Secondary,
-                        0.0,
-                        mods,
-                    ),
-                ));
-            }
-            NS_EVENT_MOUSE_MOVED if inside_content => {
-                let next_ptr: PointerEvent = PointerEvent::new(
-                    1,
-                    PointerDevice::Mouse,
-                    Point::new(ui_x, ui_y),
-                    PointerButton::Primary,
-                    0.0,
-                    mods,
-                );
-                if let Some(WindowEvent::PointerMove(prev_wid, prev_ptr)) = out_events.last_mut()
-                    && *prev_wid == wid
-                {
-                    *prev_ptr = next_ptr;
-                } else {
-                    out_events.push(WindowEvent::PointerMove(wid, next_ptr));
+                let unoccluded: bool = inside_content
+                    && macos_window_is_unoccluded_at_window_point(ns_window as *mut c_void, loc);
+                if let Some(rec) = windows.get_mut(&wid) {
+                    rec.set_pointer_inside(unoccluded);
+                }
+                if !unoccluded {
+                    macos_emit_pointer_leave_if_needed(wid, out_events);
                 }
             }
+            NS_EVENT_RIGHT_MOUSE_DOWN => {
+                let unoccluded: bool = inside_content
+                    && macos_window_is_unoccluded_at_window_point(ns_window as *mut c_void, loc);
+                if unoccluded {
+                    if let Some(rec) = windows.get_mut(&wid) {
+                        rec.set_pointer_inside(true);
+                    }
+                    out_events.push(WindowEvent::PointerDown(
+                        wid,
+                        PointerEvent::new(
+                            1,
+                            PointerDevice::Mouse,
+                            Point::new(ui_x, ui_y),
+                            PointerButton::Secondary,
+                            1.0,
+                            mods,
+                        ),
+                    ));
+                }
+            }
+            NS_EVENT_RIGHT_MOUSE_UP => {
+                let unoccluded: bool = inside_content
+                    && macos_window_is_unoccluded_at_window_point(ns_window as *mut c_void, loc);
+                if unoccluded {
+                    out_events.push(WindowEvent::PointerUp(
+                        wid,
+                        PointerEvent::new(
+                            1,
+                            PointerDevice::Mouse,
+                            Point::new(ui_x, ui_y),
+                            PointerButton::Secondary,
+                            0.0,
+                            mods,
+                        ),
+                    ));
+                }
+            }
+            NS_EVENT_MOUSE_MOVED => {
+                macos_clear_other_windows_pointer_inside(windows, Some(wid), out_events);
+                let unoccluded: bool = inside_content
+                    && macos_window_is_unoccluded_at_window_point(ns_window as *mut c_void, loc);
+                if unoccluded {
+                    if let Some(rec) = windows.get_mut(&wid) {
+                        rec.set_pointer_inside(true);
+                    }
+                    let next_ptr: PointerEvent = PointerEvent::new(
+                        1,
+                        PointerDevice::Mouse,
+                        Point::new(ui_x, ui_y),
+                        PointerButton::Primary,
+                        0.0,
+                        mods,
+                    );
+                    if let Some(WindowEvent::PointerMove(prev_wid, prev_ptr)) =
+                        out_events.last_mut()
+                        && *prev_wid == wid
+                    {
+                        *prev_ptr = next_ptr;
+                    } else {
+                        out_events.push(WindowEvent::PointerMove(wid, next_ptr));
+                    }
+                } else if let Some(rec) = windows.get_mut(&wid)
+                    && rec.get_pointer_inside()
+                {
+                    rec.set_pointer_inside(false);
+                    macos_emit_pointer_leave_if_needed(wid, out_events);
+                }
+            }
+            NS_EVENT_MOUSE_EXITED => {
+                if let Some(rec) = windows.get_mut(&wid) {
+                    rec.set_pointer_inside(false);
+                }
+                macos_emit_pointer_leave_if_needed(wid, out_events);
+            }
             NS_EVENT_LEFT_MOUSE_DRAGGED => {
+                let unoccluded: bool = inside_content
+                    && macos_window_is_unoccluded_at_window_point(ns_window as *mut c_void, loc);
+                if let Some(rec) = windows.get_mut(&wid) {
+                    rec.set_pointer_inside(unoccluded);
+                }
                 let next_ptr: PointerEvent = PointerEvent::new(
                     1,
                     PointerDevice::Mouse,
@@ -1080,32 +2115,36 @@ pub(crate) fn macos_translate_single_event(
                     out_events.push(WindowEvent::PointerMove(wid, next_ptr));
                 }
             }
-            NS_EVENT_SCROLL_WHEEL if inside_content => {
-                let is_precise: bool = objc_send_bool0(event, precise_scroll_sel);
-                let scroll_raw_x: f32 = -(objc_send_f64_0(event, scroll_x_sel) as f32);
-                let scroll_raw_y: f32 = -(objc_send_f64_0(event, scroll_y_sel) as f32);
-                let (raw_dx, raw_dy): (f32, f32) = if is_precise {
-                    (scroll_raw_x, scroll_raw_y)
-                } else {
-                    let discrete_mult: f32 = 9.0;
-                    let discrete_cap: f32 = 72.0;
-                    (
-                        (scroll_raw_x * discrete_mult).clamp(-discrete_cap, discrete_cap),
-                        (scroll_raw_y * discrete_mult).clamp(-discrete_cap, discrete_cap),
-                    )
-                };
-                let (dx, dy): (f32, f32) =
-                    if mods.get_shift() && raw_dx.abs() <= 0.01 && raw_dy.abs() > 0.01 {
-                        (raw_dy, 0.0)
+            NS_EVENT_SCROLL_WHEEL => {
+                let unoccluded: bool = inside_content
+                    && macos_window_is_unoccluded_at_window_point(ns_window as *mut c_void, loc);
+                if unoccluded {
+                    let is_precise: bool = objc_send_bool0(event, precise_scroll_sel);
+                    let scroll_raw_x: f32 = -(objc_send_f64_0(event, scroll_x_sel) as f32);
+                    let scroll_raw_y: f32 = -(objc_send_f64_0(event, scroll_y_sel) as f32);
+                    let (raw_dx, raw_dy): (f32, f32) = if is_precise {
+                        (scroll_raw_x, scroll_raw_y)
                     } else {
-                        (raw_dx, raw_dy)
+                        let discrete_mult: f32 = 9.0;
+                        let discrete_cap: f32 = 72.0;
+                        (
+                            (scroll_raw_x * discrete_mult).clamp(-discrete_cap, discrete_cap),
+                            (scroll_raw_y * discrete_mult).clamp(-discrete_cap, discrete_cap),
+                        )
                     };
-                if let Some(WindowEvent::Scroll(prev_wid, prev_delta)) = out_events.last_mut()
-                    && *prev_wid == wid
-                {
-                    *prev_delta = Point::new(prev_delta.get_x() + dx, prev_delta.get_y() + dy);
-                } else {
-                    out_events.push(WindowEvent::Scroll(wid, Point::new(dx, dy)));
+                    let (dx, dy): (f32, f32) =
+                        if mods.get_shift() && raw_dx.abs() <= 0.01 && raw_dy.abs() > 0.01 {
+                            (raw_dy, 0.0)
+                        } else {
+                            (raw_dx, raw_dy)
+                        };
+                    if let Some(WindowEvent::Scroll(prev_wid, prev_delta)) = out_events.last_mut()
+                        && *prev_wid == wid
+                    {
+                        *prev_delta = Point::new(prev_delta.get_x() + dx, prev_delta.get_y() + dy);
+                    } else {
+                        out_events.push(WindowEvent::Scroll(wid, Point::new(dx, dy)));
+                    }
                 }
             }
             NS_EVENT_KEY_DOWN => {
@@ -1133,24 +2172,106 @@ pub(crate) fn macos_translate_single_event(
                     text.clone()
                 };
                 let key_code: KeyCode = macos_map_key_code(raw_key, &key_text);
-                out_events.push(WindowEvent::KeyDown(
-                    wid,
-                    KeyEvent::new(key_code, mods, false),
-                ));
-                if !mods.get_meta() && !mods.get_ctrl() {
-                    let printable: String = text
-                        .chars()
-                        .filter(|char_value: &char| !char_value.is_control())
-                        .collect();
-                    if !printable.is_empty() {
-                        out_events.push(WindowEvent::TextInput(wid, printable));
+                let is_input_source_shortcut: bool =
+                    key_code == KeyCode::Space && (mods.get_ctrl() || mods.get_meta());
+                if is_input_source_shortcut {
+                    forward_to_appkit = true;
+                } else if !mods.get_meta() && !mods.get_ctrl() {
+                    let ime_active: bool = MACOS_IME_STATE
+                        .lock()
+                        .map(|guard: MutexGuard<'_, MacOsImeState>| guard.active)
+                        .unwrap_or(false);
+                    if ime_active && view_ptr != 0 {
+                        let had_marked_before: bool = if let Ok(mut guard) = MACOS_IME_STATE.lock()
+                        {
+                            guard.consumed_keydown = false;
+                            !guard.marked_text.is_empty()
+                        } else {
+                            false
+                        };
+                        let arr_cls: *mut c_void = objc_class(OBJC_CLS_NS_ARRAY);
+                        let event_arr: *mut c_void =
+                            objc_send_ptr1(arr_cls, objc_sel(OBJC_SEL_ARRAY_WITH_OBJECT), event);
+                        if !event_arr.is_null() {
+                            let _: *mut c_void = objc_send_ptr1(
+                                view_ptr as *mut c_void,
+                                objc_sel(OBJC_SEL_INTERPRET_KEY_EVENTS),
+                                event_arr,
+                            );
+                        }
+                        let (ime_events, has_marked_now, consumed): (Vec<ImeEvent>, bool, bool) =
+                            if let Ok(mut guard) = MACOS_IME_STATE.lock() {
+                                let drained: Vec<ImeEvent> = take(&mut guard.pending_events);
+                                (
+                                    drained,
+                                    !guard.marked_text.is_empty(),
+                                    guard.consumed_keydown,
+                                )
+                            } else {
+                                (Vec::new(), false, false)
+                            };
+                        for ime_ev in ime_events.into_iter() {
+                            out_events.push(WindowEvent::Ime(wid, ime_ev));
+                        }
+                        if !had_marked_before && !has_marked_now && !consumed {
+                            out_events.push(WindowEvent::KeyDown(
+                                wid,
+                                KeyEvent::new(key_code, mods, false),
+                            ));
+                        }
+                        forward_to_appkit = false;
+                    } else {
+                        out_events.push(WindowEvent::KeyDown(
+                            wid,
+                            KeyEvent::new(key_code, mods, false),
+                        ));
+                        let printable: String = text
+                            .chars()
+                            .filter(|char_value: &char| {
+                                !char_value.is_control()
+                                    && !('\u{F700}'..='\u{F8FF}').contains(char_value)
+                            })
+                            .collect();
+                        if !printable.is_empty() {
+                            out_events.push(WindowEvent::TextInput(wid, printable));
+                        } else if key_code == KeyCode::Space && !mods.get_alt() {
+                            out_events.push(WindowEvent::TextInput(wid, " ".to_string()));
+                        }
+                        forward_to_appkit = false;
                     }
-                    forward_to_appkit = false;
-                } else if matches!(
-                    key_code,
-                    KeyCode::Character('c' | 'C' | 'a' | 'A' | 'v' | 'V' | 'x' | 'X' | 'k' | 'K')
-                ) {
-                    forward_to_appkit = false;
+                } else {
+                    out_events.push(WindowEvent::KeyDown(
+                        wid,
+                        KeyEvent::new(key_code, mods, false),
+                    ));
+                    if matches!(
+                        key_code,
+                        KeyCode::ArrowLeft
+                            | KeyCode::ArrowRight
+                            | KeyCode::ArrowUp
+                            | KeyCode::ArrowDown
+                            | KeyCode::Home
+                            | KeyCode::End
+                            | KeyCode::Backspace
+                            | KeyCode::Delete
+                            | KeyCode::Character(
+                                'c' | 'C'
+                                    | 'a'
+                                    | 'A'
+                                    | 'v'
+                                    | 'V'
+                                    | 'x'
+                                    | 'X'
+                                    | 'k'
+                                    | 'K'
+                                    | 'z'
+                                    | 'Z'
+                                    | 'y'
+                                    | 'Y'
+                            )
+                    ) {
+                        forward_to_appkit = false;
+                    }
                 }
             }
             NS_EVENT_KEY_UP => {
@@ -1169,11 +2290,19 @@ pub(crate) fn macos_translate_single_event(
                     wid,
                     KeyEvent::new(key_code, mods, false),
                 ));
-                if !mods.get_meta() {
+                if !mods.get_meta() && !mods.get_ctrl() {
                     forward_to_appkit = false;
                 }
             }
-            12 => {
+            NS_EVENT_FLAGS_CHANGED => {
+                if view_ptr != 0 {
+                    let input_ctx: *mut c_void =
+                        objc_send_ptr0(view_ptr as *mut c_void, objc_sel(OBJC_SEL_INPUT_CONTEXT));
+                    if !input_ctx.is_null() {
+                        let _: bool =
+                            objc_send_bool1(input_ctx, objc_sel(OBJC_SEL_HANDLE_EVENT), event);
+                    }
+                }
                 out_events.push(WindowEvent::KeyUp(
                     wid,
                     KeyEvent::new(KeyCode::Unknown, mods, false),
@@ -1191,12 +2320,12 @@ pub(crate) fn macos_translate_single_event(
 ///
 /// - `*mut c_void` - Shared `NSApplication*` pointer.
 /// - `*mut c_void` - Dequeued `NSEvent*` pointer.
-/// - `&HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
+/// - `&mut HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
 /// - `&mut Vec<WindowEvent>` - Output event queue.
 pub(crate) fn macos_dispatch_single_event(
     app: *mut c_void,
     event: *mut c_void,
-    windows: &HashMap<WindowId, MacOsWindowRecord>,
+    windows: &mut HashMap<WindowId, MacOsWindowRecord>,
     out_events: &mut Vec<WindowEvent>,
 ) {
     if macos_translate_single_event(event, windows, out_events) {
@@ -1208,12 +2337,12 @@ pub(crate) fn macos_dispatch_single_event(
 ///
 /// # Arguments
 ///
-/// - `&HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
+/// - `&mut HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
 /// - `NativeEventWait` - Non-blocking poll or blocking wait policy.
 /// - `&mut Vec<WindowEvent>` - Sink receiving translated cross-platform events.
 /// - `&mut Vec<NativeModalToken>` - Sink receiving retained AppKit events awaiting `sendEvent:`.
 pub(crate) fn macos_dequeue_native_events(
-    windows: &HashMap<WindowId, MacOsWindowRecord>,
+    windows: &mut HashMap<WindowId, MacOsWindowRecord>,
     wait: NativeEventWait,
     out_events: &mut Vec<WindowEvent>,
     modal_tokens: &mut Vec<NativeModalToken>,
@@ -1223,7 +2352,8 @@ pub(crate) fn macos_dequeue_native_events(
     if app.is_null() {
         return;
     }
-    let mode_ns: *mut c_void = macos_ns_string(NS_DEFAULT_RUN_LOOP_MODE);
+    let mode_ns: *mut c_void =
+        macos_cached_ns_string(&MACOS_DEFAULT_RUNLOOP_MODE_NS, NS_DEFAULT_RUN_LOOP_MODE);
     let next_sel: *mut c_void = objc_sel(OBJC_SEL_NEXT_EVENT);
     let retain_sel: *mut c_void = objc_sel(OBJC_SEL_RETAIN);
     let first_until: *mut c_void = match wait {
@@ -1514,10 +2644,10 @@ pub(crate) fn macos_create_window_delegate() -> *mut c_void {
 ///
 /// # Arguments
 ///
-/// - `&HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
+/// - `&mut HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
 /// - `&mut Vec<WindowEvent>` - Output event queue.
 pub(crate) fn macos_pump_events(
-    windows: &HashMap<WindowId, MacOsWindowRecord>,
+    windows: &mut HashMap<WindowId, MacOsWindowRecord>,
     out_events: &mut Vec<WindowEvent>,
 ) {
     let app_cls: *mut c_void = objc_class(OBJC_CLS_NS_APPLICATION);
@@ -1525,7 +2655,8 @@ pub(crate) fn macos_pump_events(
     if app.is_null() {
         return;
     }
-    let mode_ns: *mut c_void = macos_ns_string(NS_DEFAULT_RUN_LOOP_MODE);
+    let mode_ns: *mut c_void =
+        macos_cached_ns_string(&MACOS_DEFAULT_RUNLOOP_MODE_NS, NS_DEFAULT_RUN_LOOP_MODE);
     let next_sel: *mut c_void = objc_sel(OBJC_SEL_NEXT_EVENT);
     let mut processed: usize = 0;
     while processed < 64 {
@@ -1554,10 +2685,10 @@ pub(crate) fn macos_pump_events(
 ///
 /// # Arguments
 ///
-/// - `&HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
+/// - `&mut HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
 /// - `&mut Vec<WindowEvent>` - Output event queue receiving the waking event.
 pub(crate) fn macos_wait_next_event(
-    windows: &HashMap<WindowId, MacOsWindowRecord>,
+    windows: &mut HashMap<WindowId, MacOsWindowRecord>,
     out_events: &mut Vec<WindowEvent>,
 ) {
     macos_wait_next_event_timeout(windows, out_events, None);
@@ -1567,11 +2698,11 @@ pub(crate) fn macos_wait_next_event(
 ///
 /// # Arguments
 ///
-/// - `&HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
+/// - `&mut HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
 /// - `&mut Vec<WindowEvent>` - Output event queue receiving the waking event.
 /// - `Option<u32>` - Optional wait timeout in milliseconds (`None` blocks until `distantFuture`).
 pub(crate) fn macos_wait_next_event_timeout(
-    windows: &HashMap<WindowId, MacOsWindowRecord>,
+    windows: &mut HashMap<WindowId, MacOsWindowRecord>,
     out_events: &mut Vec<WindowEvent>,
     timeout_ms: Option<u32>,
 ) {
@@ -1597,7 +2728,8 @@ pub(crate) fn macos_wait_next_event_timeout(
         }
         None => objc_send_ptr0(date_cls, objc_sel(OBJC_SEL_DISTANT_FUTURE)),
     };
-    let mode_ns: *mut c_void = macos_ns_string(NS_DEFAULT_RUN_LOOP_MODE);
+    let mode_ns: *mut c_void =
+        macos_cached_ns_string(&MACOS_DEFAULT_RUNLOOP_MODE_NS, NS_DEFAULT_RUN_LOOP_MODE);
     let next_sel: *mut c_void = objc_sel(OBJC_SEL_NEXT_EVENT);
     // SAFETY: Invokes `-[NSApplication nextEventMatchingMask:untilDate:inMode:dequeue:]` blocking up to `until_date`.
     let event: *mut c_void = unsafe {
@@ -1826,7 +2958,8 @@ pub(crate) fn macos_configure_metal_layer_defaults(
         objc_sel(OBJC_SEL_SET_DISPLAY_SYNC_ENABLED),
         metal_preferred_display_sync_enabled_for_mode(present_mode),
     );
-    let gravity_ns: *mut c_void = macos_ns_string(CA_GRAVITY_TOP_LEFT);
+    let gravity_ns: *mut c_void =
+        macos_cached_ns_string(&MACOS_CA_GRAVITY_TOP_LEFT_NS, CA_GRAVITY_TOP_LEFT);
     if !gravity_ns.is_null() {
         let _: *mut c_void = objc_send_ptr1(
             metal_layer,
@@ -1952,7 +3085,37 @@ pub(crate) fn macos_create_native_window(
         objc_send_void_bool(ns_window, objc_sel(OBJC_SEL_SET_TITLEBAR_TRANSPARENT), true);
         objc_send_void_isize(ns_window, objc_sel(OBJC_SEL_SET_TITLE_VISIBILITY), 1);
     }
-    let ns_view: *mut c_void = objc_send_ptr0(ns_window, objc_sel(OBJC_SEL_CONTENT_VIEW));
+    let ime_cls: *mut c_void = macos_ime_view_class();
+    let ns_view: *mut c_void = if !ime_cls.is_null() {
+        let raw_view: *mut c_void = objc_send_ptr0(ime_cls, objc_sel(OBJC_SEL_ALLOC));
+        let init_frame: CgRect = CgRect {
+            origin: CgPoint { x: 0.0, y: 0.0 },
+            size: CgSize {
+                width: config.get_width().max(1) as f64,
+                height: config.get_height().max(1) as f64,
+            },
+        };
+        // SAFETY: `-[NSView initWithFrame:]` takes one `NSRect` (`CgRect`) and returns initialized `id`.
+        let initialized: *mut c_void = unsafe {
+            let func: unsafe extern "C" fn(*mut c_void, *mut c_void, CgRect) -> *mut c_void =
+                transmute(objc_msgSend as *const ());
+            func(raw_view, objc_sel(OBJC_SEL_INIT_WITH_FRAME), init_frame)
+        };
+        if !initialized.is_null() {
+            let _: *mut c_void =
+                objc_send_ptr1(ns_window, objc_sel(OBJC_SEL_SET_CONTENT_VIEW), initialized);
+            let _: bool = objc_send_bool1(
+                ns_window,
+                objc_sel(OBJC_SEL_MAKE_FIRST_RESPONDER),
+                initialized,
+            );
+            initialized
+        } else {
+            objc_send_ptr0(ns_window, objc_sel(OBJC_SEL_CONTENT_VIEW))
+        }
+    } else {
+        objc_send_ptr0(ns_window, objc_sel(OBJC_SEL_CONTENT_VIEW))
+    };
     let layer_cls: *mut c_void = objc_class(OBJC_CLS_CA_METAL_LAYER);
     let metal_layer: *mut c_void = objc_send_ptr0(layer_cls, objc_sel(OBJC_SEL_LAYER));
     if !ns_view.is_null() && !metal_layer.is_null() {
@@ -1994,6 +3157,7 @@ pub(crate) fn macos_create_native_window(
             objc_send_ptr1(ns_window, objc_sel(OBJC_SEL_SET_DELEGATE), ns_delegate);
     }
     if !ns_view.is_null() {
+        macos_install_tracking_area(ns_view);
         MACOS_PRIMARY_CONTENT_VIEW.store(ns_view, Ordering::Release);
     }
     if config.get_always_on_top() {
@@ -2015,14 +3179,77 @@ pub(crate) fn macos_create_native_window(
     ))
 }
 
-/// Allocates a CoreGraphics device RGB color space pointer suitable for caching across frames.
+/// Synchronizes a `CAMetalLayer`'s `contentsScale` and `drawableSize` to exact HiDPI physical pixel dimensions.
+///
+/// # Arguments
+///
+/// - `usize` - Raw `CAMetalLayer*` pointer (`0` is a no-op).
+/// - `u32` - Physical drawable width in pixels.
+/// - `u32` - Physical drawable height in pixels.
+/// - `f32` - Validated backing scale factor.
+pub(crate) fn macos_sync_metal_layer_metrics(
+    layer_ptr: usize,
+    phys_w: u32,
+    phys_h: u32,
+    scale: f32,
+) {
+    if layer_ptr == 0 {
+        return;
+    }
+    let layer: *mut c_void = layer_ptr as *mut c_void;
+    let clamped_scale: f32 = clamp_viewport_scale(scale);
+    objc_send_void_f64(
+        layer,
+        objc_sel(OBJC_SEL_SET_CONTENTS_SCALE),
+        f64::from(clamped_scale),
+    );
+    objc_send_void_size(
+        layer,
+        objc_sel(OBJC_SEL_SET_DRAWABLE_SIZE),
+        CgSize {
+            width: f64::from(phys_w.max(1)),
+            height: f64::from(phys_h.max(1)),
+        },
+    );
+}
+
+/// Allocates a retained `NSString*` once and caches it in `cache` for zero-allocation hot-path reuse.
+///
+/// # Arguments
+///
+/// - `&OnceLock<usize>` - Process-wide cache slot storing the retained `NSString*` address.
+/// - `&'static str` - UTF-8 string value to materialize on first access.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Retained `NSString*` pointer, or null if Objective-C string creation failed.
+pub(crate) fn macos_cached_ns_string(cache: &OnceLock<usize>, text: &'static str) -> *mut c_void {
+    let addr: usize = *cache.get_or_init(|| -> usize {
+        let created: *mut c_void = macos_ns_string(text);
+        if created.is_null() {
+            return 0;
+        }
+        let retained: *mut c_void = objc_send_ptr0(created, objc_sel(OBJC_SEL_RETAIN));
+        retained as usize
+    });
+    addr as *mut c_void
+}
+
+/// Allocates a calibrated CoreGraphics sRGB color space pointer (falling back to DeviceRGB) suitable for caching across frames.
 ///
 /// # Returns
 ///
 /// - `usize` - Raw `CGColorSpaceRef` pointer as `usize`.
 pub(crate) fn macos_create_device_rgb_space() -> usize {
-    // SAFETY: `CGColorSpaceCreateDeviceRGB` returns a retained `CGColorSpaceRef` valid for the process lifetime.
-    unsafe { CGColorSpaceCreateDeviceRGB() as usize }
+    // SAFETY: `kCGColorSpaceSRGB` is a CoreGraphics framework constant; falls back to `CGColorSpaceCreateDeviceRGB`.
+    unsafe {
+        let srgb: *mut c_void = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        if !srgb.is_null() {
+            srgb as usize
+        } else {
+            CGColorSpaceCreateDeviceRGB() as usize
+        }
+    }
 }
 
 /// Blits an RGBA8 `Framebuffer` directly into a `CALayer` / `CAMetalLayer` via `CFData` + `CGImageCreate` + `setContents:`.
@@ -2051,7 +3278,7 @@ pub(crate) fn macos_present_cg_image(
     unsafe {
         let owned_space: bool = cached_space == 0;
         let color_space: *mut c_void = if owned_space {
-            CGColorSpaceCreateDeviceRGB()
+            macos_create_device_rgb_space() as *mut c_void
         } else {
             cached_space as *mut c_void
         };
@@ -2079,7 +3306,8 @@ pub(crate) fn macos_present_cg_image(
             )
         };
         if !cg_image.is_null() {
-            let gravity_str: *mut c_void = macos_ns_string(CA_GRAVITY_TOP_LEFT);
+            let gravity_str: *mut c_void =
+                macos_cached_ns_string(&MACOS_CA_GRAVITY_TOP_LEFT_NS, CA_GRAVITY_TOP_LEFT);
             if !gravity_str.is_null() {
                 let _: *mut c_void = objc_send_ptr1(
                     layer_ptr as *mut c_void,

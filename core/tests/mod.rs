@@ -14,6 +14,7 @@ mod game;
 mod gpu_compute_render;
 mod gpu_pbr_meshlet;
 mod hidpi_lossless;
+mod hover_boundary;
 mod idle_settle;
 mod jianlai_ink_3d;
 mod layout;

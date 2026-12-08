@@ -691,7 +691,7 @@ impl PlatformBackend for WindowsPlatform {
             ..
         } = self;
         win32_drain_queued_events(windows, pending_events);
-        take(pending_events)
+        drain_events_preserving_capacity(pending_events)
     }
 
     /// Phase-1 two-phase Win32 dequeue separating `MsgWaitForMultipleObjects`/`PeekMessageW` from modal `DispatchMessageW`.

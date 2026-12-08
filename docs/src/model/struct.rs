@@ -120,6 +120,9 @@ pub struct DocSiteFrontmatter {
     pub(crate) description: Option<String>,
     /// Optional brand logo URL or monogram text.
     pub(crate) logo: Option<String>,
+    /// Optional canonical site origin URL used to normalize same-origin links into portable absolute paths.
+    #[serde(default)]
+    pub(crate) url: Option<String>,
     /// Optional footer attribution line.
     pub(crate) footer: Option<String>,
     /// Optional URL opened when clicking the primary footer attribution text.
@@ -443,6 +446,10 @@ pub struct DocSite {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     #[new(skip)]
     pub(crate) logo: String,
+    /// Optional canonical site origin URL used to normalize same-origin links into portable absolute paths.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[new(skip)]
+    pub(crate) url: String,
     /// Localized footer attribution line.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     #[new(skip)]

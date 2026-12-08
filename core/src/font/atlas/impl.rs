@@ -1,5 +1,17 @@
 use super::*;
 
+/// Empty-reset `Clone` implementation for `CachedPackedRgbaAtlas` avoiding mutex locking during atlas clones.
+impl Clone for CachedPackedRgbaAtlas {
+    /// Returns an empty `CachedPackedRgbaAtlas` so cloned atlases lazily rebuild on demand.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty cache wrapper.
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 /// Caching lookup, bounded LRU eviction, and telemetry operations for `GlyphAtlas`.
 impl GlyphAtlas {
     /// Losslessly packs all fields of `GlyphKey` into the low 40 bits of a `u64`.
@@ -1123,50 +1135,50 @@ impl GlyphAtlas {
                 ..
             } = self;
             if code < 128 && !ascii_tables.is_empty() {
-                if *last_ascii_style_sig == style_sig && *last_ascii_table_idx < ascii_tables.len()
+                let table_idx: Option<usize> = if *last_ascii_style_sig == style_sig
+                    && *last_ascii_table_idx < ascii_tables.len()
                 {
-                    let cached: u32 = ascii_tables[*last_ascii_table_idx].slots[code as usize];
+                    Some(*last_ascii_table_idx)
+                } else {
+                    ascii_tables
+                        .iter()
+                        .position(|table: &AsciiGlyphStyleTable| table.style_sig == style_sig)
+                };
+                if let Some(idx) = table_idx {
+                    *last_ascii_style_sig = style_sig;
+                    *last_ascii_table_idx = idx;
+                    let cached: u32 = ascii_tables[idx].slots[code as usize];
                     if cached != u32::MAX {
                         *cache_hits = cache_hits.wrapping_add(1);
-                        *lru_clock = lru_clock.wrapping_add(1);
-                        if let Some(tick) = entry_last_used.get_mut(cached as usize) {
-                            *tick = *lru_clock;
+                        let tick: u64 = lru_clock.wrapping_add(1);
+                        *lru_clock = tick;
+                        if let Some(slot_tick) = entry_last_used.get_mut(cached as usize) {
+                            *slot_tick = tick;
                         }
-                        if let Some(fence) = entry_fence_ids.get_mut(cached as usize) {
-                            *fence = (*fence).max(*active_fence_id);
+                        let active_fence: u64 = *active_fence_id;
+                        if active_fence != 0
+                            && let Some(fence) = entry_fence_ids.get_mut(cached as usize)
+                            && *fence < active_fence
+                        {
+                            *fence = active_fence;
                         }
                         return cached;
-                    }
-                } else {
-                    for (idx, table) in ascii_tables.iter().enumerate() {
-                        if table.style_sig == style_sig {
-                            *last_ascii_style_sig = style_sig;
-                            *last_ascii_table_idx = idx;
-                            let cached: u32 = table.slots[code as usize];
-                            if cached != u32::MAX {
-                                *cache_hits = cache_hits.wrapping_add(1);
-                                *lru_clock = lru_clock.wrapping_add(1);
-                                if let Some(tick) = entry_last_used.get_mut(cached as usize) {
-                                    *tick = *lru_clock;
-                                }
-                                if let Some(fence) = entry_fence_ids.get_mut(cached as usize) {
-                                    *fence = (*fence).max(*active_fence_id);
-                                }
-                                return cached;
-                            }
-                            break;
-                        }
                     }
                 }
             }
             if let Some(slot) = Self::lookup_index(glyph_index, packed_key) {
                 *cache_hits = cache_hits.wrapping_add(1);
-                *lru_clock = lru_clock.wrapping_add(1);
-                if let Some(tick) = entry_last_used.get_mut(slot as usize) {
-                    *tick = *lru_clock;
+                let tick: u64 = lru_clock.wrapping_add(1);
+                *lru_clock = tick;
+                if let Some(slot_tick) = entry_last_used.get_mut(slot as usize) {
+                    *slot_tick = tick;
                 }
-                if let Some(fence) = entry_fence_ids.get_mut(slot as usize) {
-                    *fence = (*fence).max(*active_fence_id);
+                let active_fence: u64 = *active_fence_id;
+                if active_fence != 0
+                    && let Some(fence) = entry_fence_ids.get_mut(slot as usize)
+                    && *fence < active_fence
+                {
+                    *fence = active_fence;
                 }
                 if code < 128 {
                     for (idx, table) in ascii_tables.iter_mut().enumerate() {
@@ -1380,8 +1392,19 @@ impl GlyphAtlas {
     /// - `PackedGlyphAtlas` - Packed RGBA8 texture, per-glyph UV rects, and revision tag.
     #[must_use]
     pub fn pack_rgba_atlas(&self) -> PackedGlyphAtlas {
+        let rev: u64 = self.get_revision();
         let entries: &[(GlyphKey, RasterizedGlyph)] = self.get_entries().as_slice();
         let glyph_count: usize = entries.len();
+        let Self {
+            packed_rgba_cache, ..
+        } = self;
+        if let Ok(guard) = packed_rgba_cache.inner.lock()
+            && let Some(cached) = guard.as_ref()
+            && cached.get_revision() == rev
+            && cached.get_regions().len() == glyph_count
+        {
+            return cached.clone();
+        }
         let mut total_row_w: u32 = 1;
         let mut max_glyph_w: u32 = 0;
         for (_, glyph) in entries.iter() {
@@ -1449,7 +1472,12 @@ impl GlyphAtlas {
         for &(entry_idx, rx, ry) in placements.iter() {
             Self::blit_glyph_to_rgba(&entries[entry_idx].1, &mut pixels, atlas_w_usize, rx, ry);
         }
-        PackedGlyphAtlas::new(atlas_w, atlas_h, pixels, regions, self.get_revision())
+        let packed: PackedGlyphAtlas =
+            PackedGlyphAtlas::new(atlas_w, atlas_h, Arc::new(pixels), Arc::new(regions), rev);
+        if let Ok(mut guard) = packed_rgba_cache.inner.lock() {
+            *guard = Some(packed.clone());
+        }
+        packed
     }
 
     /// Shelf-packs cached glyphs into a multi-page RGBA8 atlas where every page obeys `<= min(max_texture_dim, 2048)` per axis and LRU page eviction bounds total page count to `max_pages`.
@@ -1646,9 +1674,14 @@ impl GlyphAtlas {
     /// - `&Self` - Mutable reference to the glyph atlas.
     pub fn clear(&mut self) {
         let Self {
-            recent_dpi_slots, ..
+            recent_dpi_slots,
+            packed_rgba_cache,
+            ..
         } = self;
         recent_dpi_slots.clear();
+        if let Ok(mut guard) = packed_rgba_cache.inner.lock() {
+            *guard = None;
+        }
         self.clear_with_fence_deferral();
     }
 }

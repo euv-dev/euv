@@ -1,15 +1,16 @@
 use std::{env, fs, process};
 
 use euv_performance::{
-    BENCH_FLAG_FILTER, BENCH_FLAG_JSON, BENCH_FLAG_OBSERVABILITY_JSON, BENCH_FLAG_PARALLEL_AB,
-    BENCH_FLAG_STRESS_MATRIX, BENCH_FLAG_TTFF, BenchReport, ColdStartTtffReport,
-    OBSERVABILITY_DEFAULT_COMMIT, OBSERVABILITY_DEFAULT_PROFILE, ObservabilityReportV1,
-    ParallelAbReport, StressMatrixReport, cold_start_ttff_to_json,
-    emit_stress_observability_report, format_bench_report, format_cold_start_ttff_report,
-    format_parallel_ab_report, format_stress_matrix_report, observability_report_to_json,
+    BENCH_FLAG_FILTER, BENCH_FLAG_HOTSPOT_STRESS, BENCH_FLAG_JSON, BENCH_FLAG_OBSERVABILITY_JSON,
+    BENCH_FLAG_PARALLEL_AB, BENCH_FLAG_STRESS_MATRIX, BENCH_FLAG_TTFF, BenchReport,
+    ColdStartTtffReport, HotspotStressReport, OBSERVABILITY_DEFAULT_COMMIT,
+    OBSERVABILITY_DEFAULT_PROFILE, ObservabilityReportV1, ParallelAbReport, StressMatrixReport,
+    cold_start_ttff_to_json, emit_stress_observability_report, format_bench_report,
+    format_cold_start_ttff_report, format_hotspot_stress_report, format_parallel_ab_report,
+    format_stress_matrix_report, hotspot_stress_to_json, observability_report_to_json,
     parallel_ab_report_to_json, report_to_json, run_cold_start_ttff_report,
-    run_filtered_benchmark_suite, run_filtered_parallel_ab_suite, run_filtered_stress_matrix,
-    stress_matrix_to_json,
+    run_filtered_benchmark_suite, run_filtered_hotspot_stress_suite,
+    run_filtered_parallel_ab_suite, run_filtered_stress_matrix, stress_matrix_to_json,
 };
 
 /// CLI entrypoint for running the euv benchmark suite, parallel CPU+GPU A/B suite, stress matrix, TTFF stages, or observability JSON export.
@@ -17,6 +18,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     let mut filter: Option<String> = None;
     let mut stress_matrix: bool = false;
+    let mut hotspot_stress: bool = false;
     let mut parallel_ab: bool = false;
     let mut emit_json: bool = false;
     let mut emit_ttff: bool = false;
@@ -37,6 +39,8 @@ fn main() {
             filter = Some(val.to_string());
         } else if arg == BENCH_FLAG_STRESS_MATRIX {
             stress_matrix = true;
+        } else if arg == BENCH_FLAG_HOTSPOT_STRESS {
+            hotspot_stress = true;
         } else if arg == BENCH_FLAG_PARALLEL_AB {
             parallel_ab = true;
         } else if arg == BENCH_FLAG_JSON {
@@ -92,6 +96,13 @@ fn main() {
             println!("{}", cold_start_ttff_to_json(&report));
         } else {
             print!("{}", format_cold_start_ttff_report(&report));
+        }
+    } else if hotspot_stress {
+        let report: HotspotStressReport = run_filtered_hotspot_stress_suite(filter.as_deref());
+        if emit_json {
+            println!("{}", hotspot_stress_to_json(&report));
+        } else {
+            print!("{}", format_hotspot_stress_report(&report));
         }
     } else if stress_matrix {
         let report: StressMatrixReport = run_filtered_stress_matrix(filter.as_deref());

@@ -124,17 +124,28 @@ impl DeterministicTextMeasurer {
         let mut width: f32 = 0.0;
         if raw_line.is_ascii() {
             let bytes: &[u8] = raw_line.as_bytes();
+            let byte_len: usize = bytes.len();
             if is_mono {
-                for _ in bytes.iter() {
-                    width += mono_w;
-                }
-            } else {
-                for &blue_val in bytes.iter() {
-                    width += font_size * ASCII_ADVANCE_LUT[blue_val as usize] * bold_factor
-                        + letter_spacing;
-                }
+                return ((byte_len as f32) * mono_w, byte_len);
             }
-            return (width, bytes.len());
+            let scale: f32 = font_size * bold_factor;
+            let (chunks, tail): (&[[u8; 4]], &[u8]) = bytes.as_chunks::<4>();
+            let mut sum0: f32 = 0.0;
+            let mut sum1: f32 = 0.0;
+            let mut sum2: f32 = 0.0;
+            let mut sum3: f32 = 0.0;
+            for blk in chunks.iter() {
+                sum0 += ASCII_ADVANCE_LUT[blk[0] as usize];
+                sum1 += ASCII_ADVANCE_LUT[blk[1] as usize];
+                sum2 += ASCII_ADVANCE_LUT[blk[2] as usize];
+                sum3 += ASCII_ADVANCE_LUT[blk[3] as usize];
+            }
+            let mut ratio_sum: f32 = (sum0 + sum1) + (sum2 + sum3);
+            for &byte_val in tail.iter() {
+                ratio_sum += ASCII_ADVANCE_LUT[byte_val as usize];
+            }
+            width = ratio_sum * scale + (byte_len as f32) * letter_spacing;
+            return (width, byte_len);
         }
         let mut char_count: usize = 0;
         for ch in raw_line.chars() {

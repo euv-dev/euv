@@ -4792,14 +4792,22 @@ pub(crate) fn win32_d3d11_present_submission(
             swapchain.set_width(vw);
             swapchain.set_height(vh);
         }
-        if let Some(glyph_atlas) = submission.glyph_atlas_r8_ref()
-            && glyph_atlas.get_width() > 0
-            && glyph_atlas.get_height() > 0
-        {
+        if let Some(glyph_atlas) = submission.glyph_atlas_r8_ref() {
             let gw: u32 = glyph_atlas.get_width();
             let gh: u32 = glyph_atlas.get_height();
+            let grev: u64 = glyph_atlas.get_revision();
+            let dirty_rects: &[PixelDirtyRect] = submission.get_glyph_dirty_rects().as_slice();
             let pixels: &[u8] = &glyph_atlas.get_pixels()[..];
-            if pixels.len() >= (gw as usize).saturating_mul(gh as usize) {
+            if should_upload_atlas(
+                swapchain.get_glyph_r8_rev(),
+                swapchain.get_glyph_r8_w(),
+                swapchain.get_glyph_r8_h(),
+                grev,
+                gw,
+                gh,
+                dirty_rects,
+            ) && pixels.len() >= (gw as usize).saturating_mul(gh as usize)
+            {
                 if gw == swapchain.get_glyph_r8_w() && gh == swapchain.get_glyph_r8_h() {
                     win32_d3d11_upload_atlas_dirty_rects(
                         context,
@@ -4808,7 +4816,7 @@ pub(crate) fn win32_d3d11_present_submission(
                         gw,
                         gh,
                         pixels,
-                        submission.get_glyph_dirty_rects().as_slice(),
+                        dirty_rects,
                     );
                 } else if let Some((tex, srv)) = win32_d3d11_create_texture_with_srv(
                     device,
@@ -4825,18 +4833,26 @@ pub(crate) fn win32_d3d11_present_submission(
                     swapchain.set_glyph_r8_w(gw);
                     swapchain.set_glyph_r8_h(gh);
                 }
-                swapchain.set_glyph_r8_rev(glyph_atlas.get_revision());
+                swapchain.set_glyph_r8_rev(grev);
             }
         }
-        if let Some(img_atlas) = submission.image_atlas_rgba8_ref()
-            && img_atlas.get_width() > 0
-            && img_atlas.get_height() > 0
-        {
+        if let Some(img_atlas) = submission.image_atlas_rgba8_ref() {
             let iw: u32 = img_atlas.get_width();
             let ih: u32 = img_atlas.get_height();
+            let irev: u64 = img_atlas.get_revision();
             let pitch: u32 = iw.saturating_mul(4);
+            let dirty_rects: &[PixelDirtyRect] = submission.get_image_dirty_rects().as_slice();
             let pixels: &[u8] = &img_atlas.get_pixels()[..];
-            if pixels.len() >= (iw as usize).saturating_mul(ih as usize).saturating_mul(4) {
+            if should_upload_atlas(
+                swapchain.get_image_rev(),
+                swapchain.get_image_w(),
+                swapchain.get_image_h(),
+                irev,
+                iw,
+                ih,
+                dirty_rects,
+            ) && pixels.len() >= (iw as usize).saturating_mul(ih as usize).saturating_mul(4)
+            {
                 if iw == swapchain.get_image_w() && ih == swapchain.get_image_h() {
                     win32_d3d11_upload_atlas_dirty_rects(
                         context,
@@ -4845,7 +4861,7 @@ pub(crate) fn win32_d3d11_present_submission(
                         iw,
                         ih,
                         pixels,
-                        submission.get_image_dirty_rects().as_slice(),
+                        dirty_rects,
                     );
                 } else if let Some((tex, srv)) = win32_d3d11_create_texture_with_srv(
                     device,
@@ -4862,7 +4878,7 @@ pub(crate) fn win32_d3d11_present_submission(
                     swapchain.set_image_w(iw);
                     swapchain.set_image_h(ih);
                 }
-                swapchain.set_image_rev(img_atlas.get_revision());
+                swapchain.set_image_rev(irev);
             }
         }
         let active_ext_srv: usize = if let Some(pass) = submission.gpu_scene_pass_ref() {
@@ -4876,28 +4892,11 @@ pub(crate) fn win32_d3d11_present_submission(
                 scratch_ranges,
                 ..
             } = swapchain;
-            scratch_prims.clear();
-            scratch_ranges.clear();
-            let mut has_any_blur: bool = false;
-            for batch in submission.get_batches().iter() {
-                let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
-                if prims.is_empty() {
-                    continue;
-                }
-                let has_blur: bool = prims.iter().any(|prim_item: &GpuPrimitiveInstance| {
-                    prim_item.prim_kind() == PrimKind::BackdropBlur
-                });
-                has_any_blur |= has_blur;
-                let base: u32 = scratch_prims.len() as u32;
-                scratch_prims.extend_from_slice(prims);
-                scratch_ranges.push((
-                    base,
-                    prims.len() as u32,
-                    batch.get_scissor(),
-                    batch.get_scroll_offset(),
-                    has_blur,
-                ));
-            }
+            let has_any_blur: bool = flatten_gpu_batches_into(
+                submission.get_batches().as_slice(),
+                scratch_prims,
+                scratch_ranges,
+            );
             (scratch_prims.len(), scratch_ranges.len(), has_any_blur)
         };
         if prim_count > 0 && win32_d3d11_ensure_instance_buffer(swapchain, prim_count) {

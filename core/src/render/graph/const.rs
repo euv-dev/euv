@@ -18,5 +18,7 @@ pub const GPU_IMAGE_ATLAS_INITIAL_WIDTH: u32 = 1024;
 pub const GPU_IMAGE_ATLAS_INITIAL_HEIGHT: u32 = 512;
 /// Maximum width/height dimension in pixels for the persistent incremental RGBA8 GPU image atlas.
 pub const GPU_IMAGE_ATLAS_MAX_DIM: u32 = 4096;
+/// Default maximum single-image dimension in texels so two 2K photos always pack side-by-side inside a `4096px` shelf.
+pub const GPU_IMAGE_ATLAS_DEFAULT_SLOT_MAX_DIM: u32 = 2044;
 /// Gutter padding in texels separating packed images inside the RGBA8 GPU image atlas.
 pub const GPU_IMAGE_ATLAS_PAD_PX: u32 = 1;

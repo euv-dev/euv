@@ -445,6 +445,94 @@ fn translucent_rounded_rect_has_uniform_interior_and_no_nested_hover_tint() {
 }
 
 #[test]
+fn portal_dismiss_wrapper_and_dialog_barrier_never_tint_backdrop_on_tab_hover() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(400, 300).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0))
+                .background(COLOR_WHITE),
+        );
+        let scrim: NodeId = ctx.portal(
+            Style::default()
+                .position(Position::Fixed)
+                .inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0))
+                .background(Color::rgba(0, 0, 0, 120)),
+        );
+        let dismiss_wrap: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0))
+                .justify(JustifyContent::Center)
+                .align(AlignItems::Center),
+        );
+        ctx.on_click(dismiss_wrap, |_: &UiEvent| {});
+        let dialog: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(220.0))
+                .height(Length::Px(140.0))
+                .padding(Edges::all(16.0))
+                .background(COLOR_WHITE),
+        );
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(dialog) {
+                    let _: &mut SceneNode =
+                        node.set_a11y(Some(A11yProps::new(A11yRole::Dialog, "Dialog".to_string())));
+                }
+            },
+            (),
+        );
+        let tab: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(90.0))
+                .height(Length::Px(32.0))
+                .radius(6.0)
+                .background(COLOR_WHITE),
+        );
+        ctx.on_click(tab, |_: &UiEvent| {});
+        ctx.append(dialog, tab);
+        ctx.append(dismiss_wrap, dialog);
+        ctx.append(scrim, dismiss_wrap);
+        ctx.append(root, scrim);
+        root
+    });
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let baseline: Color = app
+        .get_renderer()
+        .framebuffer()
+        .unwrap()
+        .get_pixel(20, 20)
+        .unwrap();
+    for (hx, hy) in [
+        (200.0, 200.0),
+        (140.0, 110.0),
+        (20.0, 150.0),
+        (140.0, 110.0),
+    ] {
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(hx, hy)));
+        let _: FrameStats = app.step_frame().unwrap();
+        let after: Color = app
+            .get_renderer()
+            .framebuffer()
+            .unwrap()
+            .get_pixel(20, 20)
+            .unwrap();
+        assert_eq!(after, baseline);
+    }
+}
+
+#[test]
 fn touch_scroll_thumb_lift_reversal_never_flings_backward() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
@@ -7090,6 +7178,9 @@ fn macos_headless_metal_layer_delegate_and_platform_live_resize_contracts() {
             cpu_mirror_active: false,
             last_telemetry: MacOsPresentTelemetry::default(),
             metal_driver,
+            pointer_inside: false,
+            cached_glyph_atlas: (0, 0, 0),
+            cached_image_atlas: (0, 0, 0),
         },
     );
     assert_eq!(
@@ -7163,12 +7254,12 @@ fn macos_headless_metal_layer_delegate_and_platform_live_resize_contracts() {
         let mut translated: Vec<WindowEvent> = Vec::new();
         assert!(!macos_translate_single_event(
             ev_app,
-            mac_plat.get_windows(),
+            mac_plat.get_mut_windows(),
             &mut translated
         ));
         assert!(macos_translate_single_event(
             ev_key,
-            mac_plat.get_windows(),
+            mac_plat.get_mut_windows(),
             &mut translated
         ));
         assert_eq!(translated.len(), 1);
@@ -7295,4 +7386,1031 @@ fn linux_headless_wayland_xdg_shm_and_present_mode_contracts() {
             ))
     );
     linux_plat.apply_command(WindowCommand::Close(wid)).unwrap();
+}
+
+#[test]
+fn hover_style_without_radius_inherits_base_corner_radius() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(240, 160).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
+    let mut btn_id: NodeId = NodeId::default();
+    let bg_color: Color = Color::hex(0xFFFFFF);
+    let idle_color: Color = Color::hex(0xE2E8F0);
+    let hover_color: Color = Color::hex(0x2563EB);
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0))
+                .padding(Edges::all(24.0))
+                .background(bg_color),
+        );
+        btn_id = ctx.view(
+            Style::default()
+                .width(Length::Px(120.0))
+                .height(Length::Px(44.0))
+                .radius(14.0)
+                .background(idle_color)
+                .cursor(CursorIcon::Pointer),
+        );
+        ctx.on_click(btn_id, |_: &UiEvent| {});
+        let mut hover_paint: PaintStyle = PaintStyle::default();
+        let _: &mut PaintStyle = hover_paint.set_background(Some(hover_color));
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(btn_id) {
+                    let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+                }
+            },
+            (),
+        );
+        ctx.append(root, btn_id);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let btn_rect: Rect = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(btn_id)
+                .map(|node: &SceneNode| node.get_layout_box().get_bounds())
+                .unwrap_or_default()
+        },
+        Rect::default(),
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(
+            btn_rect.get_x() + btn_rect.get_width() * 0.5,
+            btn_rect.get_y() + btn_rect.get_height() * 0.5,
+        ),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let dl: &DisplayList = app.get_renderer().get_display_list();
+    let hovered_radius: Option<f32> = dl.get_commands().iter().find_map(|cmd: &DrawCommand| {
+        if let DrawCommand::FillRoundedRect { color, radius, .. } = cmd
+            && *color == hover_color
+        {
+            Some(radius.max_radius())
+        } else {
+            None
+        }
+    });
+    assert_eq!(hovered_radius, Some(14.0));
+    let fb: &Framebuffer = app.get_renderer().framebuffer().unwrap();
+    let corner_px: Color = fb
+        .get_pixel(btn_rect.get_x() as u32, btn_rect.get_y() as u32)
+        .unwrap();
+    assert_eq!(corner_px, bg_color);
+    let center_px: Color = fb
+        .get_pixel(
+            (btn_rect.get_x() + btn_rect.get_width() * 0.5) as u32,
+            (btn_rect.get_y() + btn_rect.get_height() * 0.5) as u32,
+        )
+        .unwrap();
+    assert_eq!(center_px, hover_color);
+}
+
+#[test]
+fn paint_pass_retained_scroll_index_matches_uncached_display_list_bit_exactly() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let mut scroll_style: Style = Style::default().column();
+    scroll_style.get_mut_layout().set_width(Length::Px(640.0));
+    scroll_style.get_mut_layout().set_height(Length::Px(320.0));
+    scroll_style.get_mut_layout().set_overflow(Overflow::Scroll);
+    let scroll_id: NodeId = tree.create_scroll_view(scroll_style);
+    tree.append_child(root, scroll_id);
+    let mut row_style: Style = Style::default().row();
+    row_style.get_mut_layout().set_width(Length::Percent(100.0));
+    row_style.get_mut_layout().set_height(Length::Px(28.0));
+    row_style
+        .get_mut_paint()
+        .set_background(Some(Color::rgb(28, 34, 48)));
+    let mut text_style: Style = Style::default();
+    text_style.get_mut_text().set_font_size(12.0);
+    for idx in 0..256usize {
+        let row_node: NodeId = tree.create_view(row_style);
+        let label: NodeId = tree.create_text(format!("Row #{idx}"), text_style);
+        tree.append_child(row_node, label);
+        tree.append_child(scroll_id, row_node);
+    }
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let viewport: Size = Size::new(640.0, 320.0);
+    let _: LayoutStats = engine.compute(&mut tree, viewport);
+    let mut retained_dl: DisplayList = DisplayList::default();
+    let mut uncached_dl: DisplayList = DisplayList::default();
+    let mut cache: PaintFragmentCache = PaintFragmentCache::default();
+    PaintPass::build_retained(
+        &tree,
+        viewport,
+        2.0,
+        Color::rgb(12, 16, 24),
+        true,
+        &mut retained_dl,
+        &mut cache,
+    );
+    for scroll_y in [0.0_f32, 320.0, 1800.0, 4200.0, 6800.0] {
+        tree.set_scroll_offset(scroll_id, Point::new(0.0, scroll_y));
+        PaintPass::build_retained(
+            &tree,
+            viewport,
+            2.0,
+            Color::rgb(12, 16, 24),
+            false,
+            &mut retained_dl,
+            &mut cache,
+        );
+        PaintPass::build(
+            &tree,
+            viewport,
+            2.0,
+            Color::rgb(12, 16, 24),
+            &mut uncached_dl,
+        );
+        assert_eq!(retained_dl.get_commands(), uncached_dl.get_commands());
+    }
+    assert!(cache.get_scroll_index_hits() >= 4);
+}
+
+#[test]
+fn hardware_renderer_retained_batch_cache_and_empty_clip_cull_preserve_exact_output() {
+    let viewport: Size = Size::new(800.0, 600.0);
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(viewport, 2.0);
+    dl.push(DrawCommand::Clear(Color::rgb(14, 18, 28)));
+    dl.push(DrawCommand::PushClip(Rect::new(0.0, 0.0, 400.0, 300.0)));
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(20.0, 20.0, 160.0, 48.0),
+        color: Color::rgb(32, 48, 84),
+        radius: CornerRadius::all(8.0),
+        border: Border::new(1.0, Color::rgb(96, 120, 164)),
+    });
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(32.0, 32.0, 136.0, 22.0),
+        text: "Hardware Cache Check".to_string(),
+        style: *TextStyle::default()
+            .set_font_size(14.0)
+            .set_color(COLOR_WHITE),
+    });
+    dl.push(DrawCommand::PushClip(Rect::new(500.0, 400.0, 100.0, 80.0)));
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(510.0, 410.0, 60.0, 40.0),
+        color: Color::rgb(220, 40, 40),
+        radius: CornerRadius::all(4.0),
+        border: Border::default(),
+    });
+    dl.push(DrawCommand::PopClip);
+    dl.push(DrawCommand::PopClip);
+    let mut hw: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Metal,
+        1600,
+        1200,
+        RenderConfig::hardware(),
+        false,
+    );
+    let first_res: (usize, usize) = hw.render(&dl, DamageRegion::full()).unwrap();
+    let first_batches: Vec<GpuBatch> = hw.active_batches_slice().to_vec();
+    let first_telemetry: (usize, usize, usize, usize, usize) = hw.last_frame_telemetry();
+    let second_res: (usize, usize) = hw.render(&dl, DamageRegion::full()).unwrap();
+    let second_batches: Vec<GpuBatch> = hw.active_batches_slice().to_vec();
+    let second_telemetry: (usize, usize, usize, usize, usize) = hw.last_frame_telemetry();
+    assert_eq!(first_res, second_res);
+    assert_eq!(first_batches, second_batches);
+    assert_eq!(first_telemetry, second_telemetry);
+    assert!(hw.get_retained_batch_hits() >= 1);
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(420.0, 20.0, 80.0, 40.0),
+        color: Color::rgb(40, 180, 110),
+        radius: CornerRadius::all(6.0),
+        border: Border::default(),
+    });
+    let _: (usize, usize) = hw.render(&dl, DamageRegion::full()).unwrap();
+    assert_ne!(hw.active_batches_slice(), first_batches.as_slice());
+}
+
+#[test]
+fn software_multi_rect_damage_matches_full_redraw_and_uses_single_prepare_pass() {
+    let viewport: Size = Size::new(640.0, 480.0);
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(viewport, 1.0);
+    dl.push(DrawCommand::Clear(Color::rgb(14, 18, 28)));
+    let text_style: TextStyle = *TextStyle::default()
+        .set_font_size(13.0)
+        .set_color(Color::rgb(235, 240, 250));
+    for row in 0..4usize {
+        for col in 0..4usize {
+            let x: f32 = 16.0 + (col as f32) * 154.0;
+            let y: f32 = 16.0 + (row as f32) * 112.0;
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(x, y, 140.0, 96.0),
+                color: Color::rgb(28 + ((row * 10) as u8), 36 + ((col * 10) as u8), 58),
+                radius: CornerRadius::all(8.0),
+                border: Border::new(1.0, Color::rgb(78, 92, 120)),
+            });
+            dl.push(DrawCommand::TextRun {
+                rect: Rect::new(x + 8.0, y + 10.0, 124.0, 22.0),
+                text: format!("Card {row}:{col}"),
+                style: text_style,
+            });
+        }
+    }
+    let mut sw_ref: SoftwareRenderer =
+        SoftwareRenderer::with_config(640, 480, RenderConfig::software());
+    let _: (usize, usize) = sw_ref.render(&dl, DamageRegion::full());
+    let mut sw_multi: SoftwareRenderer =
+        SoftwareRenderer::with_config(640, 480, RenderConfig::software());
+    let _: (usize, usize) = sw_multi.render(&dl, DamageRegion::full());
+    let before_prepares: u64 = sw_multi.get_prepare_pass_count();
+    let mut damage: DamageRegion = DamageRegion::default();
+    damage.add_rect(Rect::new(16.0, 16.0, 140.0, 96.0));
+    damage.add_rect(Rect::new(324.0, 16.0, 140.0, 96.0));
+    damage.add_rect(Rect::new(170.0, 240.0, 140.0, 96.0));
+    damage.add_rect(Rect::new(478.0, 352.0, 140.0, 96.0));
+    let _: (usize, usize) = sw_multi.render(&dl, damage);
+    assert_eq!(sw_multi.get_prepare_pass_count() - before_prepares, 1);
+    assert_eq!(
+        sw_multi.get_framebuffer().fnv1a_hash(),
+        sw_ref.get_framebuffer().fnv1a_hash()
+    );
+}
+
+#[test]
+fn visual_quality_gamma_glyph_blending_and_gpu_gradient_dithering_are_active() {
+    let mut fb: Framebuffer = Framebuffer::allocate(4, 1);
+    fb.clear(COLOR_BLACK);
+    let cov: [u8; 4] = [0, 128, 128, 255];
+    let shaded: usize = fb.blend_glyph_row(0, 0, &cov, COLOR_WHITE);
+    assert_eq!(shaded, 3);
+    let mid_px: Color = fb.get_pixel(1, 0).unwrap();
+    assert!(
+        mid_px.get_red() >= 170,
+        "gamma-correct linear-light 50% white-on-black glyph coverage should be >= 170, got {}",
+        mid_px.get_red()
+    );
+    assert!(WGSL_UI_SHADER.contains("grad_dither"));
+    assert!(MSL_UI_SHADER.contains("grad_dither"));
+    assert!(GLSL_ES3_UI_FRAGMENT_SHADER.contains("grad_dither"));
+    assert!(HLSL_UI_SHADER.contains("grad_dither"));
+}
+
+#[test]
+fn software_portal_scrim_fade_reuses_lut_and_matches_full_redraw_bit_exactly() {
+    let viewport: Size = Size::new(240.0, 180.0);
+    let mut cached_sw: SoftwareRenderer =
+        SoftwareRenderer::with_config(240, 180, RenderConfig::software());
+    let mut uncached_sw: SoftwareRenderer =
+        SoftwareRenderer::with_config(240, 180, RenderConfig::software());
+    let mut dl: DisplayList = DisplayList::default();
+    let alphas: [u8; 6] = [24, 48, 72, 96, 128, 64];
+    for (step, &alpha) in alphas.iter().enumerate() {
+        dl.reset(viewport, 1.0);
+        dl.push(DrawCommand::Clear(Color::rgb(240, 244, 250)));
+        dl.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(16.0, 16.0, 208.0, 64.0),
+            color: Color::rgb(40, 96, 180),
+            radius: CornerRadius::all(10.0),
+            border: Border::new(1.0, Color::rgb(20, 50, 110)),
+        });
+        let split: usize = dl.len();
+        dl.finalize_base_layer(split);
+        dl.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(0.0, 0.0, 240.0, 180.0),
+            color: Color::rgba(15, 23, 42, alpha),
+            radius: CornerRadius::all(0.0),
+            border: Border::default(),
+        });
+        dl.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(140.0 - (step as f32) * 8.0, 0.0, 100.0, 180.0),
+            color: COLOR_WHITE,
+            radius: CornerRadius::all(0.0),
+            border: Border::default(),
+        });
+        let _: (usize, usize) = cached_sw.render(&dl, DamageRegion::full());
+        uncached_sw.set_base_cache_hash(0);
+        uncached_sw.set_prev_base_hash(0);
+        let _: (usize, usize) = uncached_sw.render(&dl, DamageRegion::full());
+        assert_eq!(
+            cached_sw.get_framebuffer().fnv1a_hash(),
+            uncached_sw.get_framebuffer().fnv1a_hash()
+        );
+    }
+}
+
+#[test]
+fn hardware_renderer_mid_frame_image_atlas_shelf_reset_preserves_all_visible_images() {
+    let mut hw: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Metal,
+        1440,
+        2400,
+        RenderConfig::hardware(),
+        false,
+    );
+    let tile_w: u32 = 2048;
+    let tile_h: u32 = 1538;
+    let make_solid = move |r: u8, g: u8, b: u8| -> Arc<Vec<u8>> {
+        let mut px: Vec<u8> = vec![0u8; (tile_w * tile_h * 4) as usize];
+        for chunk in px.as_chunks_mut::<4>().0.iter_mut() {
+            *chunk = [r, g, b, 255];
+        }
+        Arc::new(px)
+    };
+    let expected: [[u8; 4]; 6] = [
+        [220, 30, 40, 255],
+        [30, 210, 80, 255],
+        [40, 90, 230, 255],
+        [235, 185, 25, 255],
+        [195, 55, 215, 255],
+        [35, 195, 210, 255],
+    ];
+    let mut scroll_dl: DisplayList = DisplayList::default();
+    scroll_dl.reset(Size::new(1440.0, 2400.0), 1.0);
+    for (idx, &[r, g, b, _]) in expected.iter().enumerate() {
+        scroll_dl.push(DrawCommand::SharedImage {
+            rect: Rect::new(24.0, 16.0 + (idx as f32) * 380.0, 680.0, 360.0),
+            width: tile_w,
+            height: tile_h,
+            pixels: make_solid(r, g, b),
+            radius: CornerRadius::default(),
+        });
+    }
+    let _: (usize, usize) = hw.render(&scroll_dl, DamageRegion::full()).unwrap();
+    let atlas: &IncrementalGpuImageAtlas = hw.get_gpu_image_atlas();
+    let atlas_w: u32 = atlas.get_width();
+    let atlas_h: u32 = atlas.get_height();
+    let pixels: &[u8] = atlas.get_pixels().as_slice();
+    let mut sampled_colors: Vec<[u8; 4]> = Vec::new();
+    for batch in hw.active_batches_slice().iter() {
+        for prim in batch.get_primitives().iter() {
+            if (prim.get_kind_flags() & 0xF) == (PrimKind::ImageTexture as u32) {
+                let uv: [u16; 4] = prim.get_uv_rect();
+                let u_mid: f32 = ((f32::from(uv[0]) + f32::from(uv[2])) * 0.5) / 65535.0;
+                let v_mid: f32 = ((f32::from(uv[1]) + f32::from(uv[3])) * 0.5) / 65535.0;
+                let tx: usize = ((u_mid * (atlas_w as f32)) as usize).min((atlas_w - 1) as usize);
+                let ty: usize = ((v_mid * (atlas_h as f32)) as usize).min((atlas_h - 1) as usize);
+                let off: usize = (ty * (atlas_w as usize) + tx) * 4;
+                sampled_colors.push([
+                    pixels[off],
+                    pixels[off + 1],
+                    pixels[off + 2],
+                    pixels[off + 3],
+                ]);
+            }
+        }
+    }
+    assert_eq!(sampled_colors.len(), 6);
+    for (idx, &exp_col) in expected.iter().enumerate() {
+        assert_eq!(sampled_colors[idx], exp_col);
+    }
+}
+
+#[test]
+fn hardware_renderer_full_command_lowering_culling_caret_and_cache_paths() {
+    let clip_arr: [f32; 4] = [0.0, 0.0, 800.0, 600.0];
+    let rr_rounded: GpuQuadInstance = GpuQuadInstance::from_rounded_rect(
+        Rect::new(10.0, 12.0, 80.0, 40.0),
+        Color::rgb(20, 40, 60),
+        CornerRadius::all(6.0),
+        Border::new(1.3, Color::rgb(200, 210, 220)),
+        clip_arr,
+        2.0,
+        true,
+    );
+    assert_eq!(rr_rounded.stroke_or_blur, 3.0);
+    let rr_unrounded: GpuQuadInstance = GpuQuadInstance::from_rounded_rect(
+        Rect::new(10.0, 12.0, 80.0, 40.0),
+        Color::rgb(20, 40, 60),
+        CornerRadius::all(6.0),
+        Border::new(1.3, Color::rgb(200, 210, 220)),
+        clip_arr,
+        2.0,
+        false,
+    );
+    assert!((rr_unrounded.stroke_or_blur - 2.6).abs() < 0.01);
+    let rr_noborder: GpuQuadInstance = GpuQuadInstance::from_rounded_rect(
+        Rect::new(10.0, 12.0, 80.0, 40.0),
+        Color::rgb(20, 40, 60),
+        CornerRadius::default(),
+        Border::default(),
+        clip_arr,
+        1.0,
+        true,
+    );
+    assert_eq!(rr_noborder.stroke_or_blur, 0.0);
+    let grad_inst: GpuQuadInstance = GpuQuadInstance::from_linear_gradient(
+        Rect::new(0.0, 0.0, 100.0, 50.0),
+        LinearGradient::new(45.0, Color::rgb(10, 20, 30), Color::rgb(200, 180, 160)),
+        CornerRadius::all(4.0),
+        clip_arr,
+        1.0,
+    );
+    assert_eq!(grad_inst.kind, GpuPrimitiveKind::Gradient as u32);
+    let sh_inst: GpuQuadInstance = GpuQuadInstance::from_box_shadow(
+        Rect::new(20.0, 20.0, 100.0, 40.0),
+        CornerRadius::all(8.0),
+        Shadow::new(2.0, 4.0, 10.0, 1.0, Color::rgba(0, 0, 0, 96)),
+        clip_arr,
+        1.0,
+        64.0,
+    );
+    assert_eq!(sh_inst.kind, GpuPrimitiveKind::Shadow as u32);
+    let circ_inst: GpuQuadInstance = GpuQuadInstance::from_circle(
+        Point::new(50.0, 50.0),
+        12.0,
+        Color::rgb(255, 0, 0),
+        clip_arr,
+        1.0,
+    );
+    assert_eq!(circ_inst.kind, GpuPrimitiveKind::Circle as u32);
+    let line_inst: GpuQuadInstance = GpuQuadInstance::from_line(
+        Point::new(10.0, 10.0),
+        Point::new(90.0, 40.0),
+        Color::rgb(0, 255, 0),
+        2.0,
+        clip_arr,
+        1.0,
+    );
+    assert_eq!(line_inst.kind, GpuPrimitiveKind::Line as u32);
+    let tri_inst: GpuQuadInstance = GpuQuadInstance::from_triangle(
+        Point::new(10.0, 10.0),
+        Point::new(60.0, 10.0),
+        Point::new(35.0, 50.0),
+        Color::rgb(0, 0, 255),
+        clip_arr,
+        1.0,
+    );
+    assert_eq!(tri_inst.kind, GpuPrimitiveKind::Triangle as u32);
+    let mut glyph_atlas: GlyphAtlas = GlyphAtlas::default();
+    let font_prov: NativeSystemFont = NativeSystemFont::default();
+    let caret_style: TextStyle = *TextStyle::default()
+        .set_font_size(14.0)
+        .set_letter_spacing(0.5);
+    let caret_rect: Rect = Rect::new(10.0, 10.0, 200.0, 80.0);
+    let q_atlas_fp: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+        "line1\nhi\tthere   ",
+        Some(("hi\tthere", 2, 18.0)),
+        (caret_rect, caret_rect),
+        caret_style,
+        (16.0, 2.0, true),
+        Some(&mut glyph_atlas),
+        Some(&font_prov),
+    );
+    assert!(q_atlas_fp[0] > 20.0);
+    let q_atlas_nofp: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+        "abc  ",
+        Some(("abc", 1, 18.0)),
+        (caret_rect, caret_rect),
+        caret_style,
+        (16.0, 1.0, false),
+        Some(&mut glyph_atlas),
+        None,
+    );
+    assert!(q_atlas_nofp[0] > 10.0);
+    let q_no_atlas: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+        "hello",
+        Some(("hello", 1, 18.0)),
+        (caret_rect, caret_rect),
+        caret_style,
+        (16.0, 1.0, false),
+        None,
+        None,
+    );
+    assert!(q_no_atlas[0] > 10.0);
+    let q_empty: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+        "",
+        None,
+        (caret_rect, caret_rect),
+        caret_style,
+        (16.0, 1.0, false),
+        None,
+        None,
+    );
+    assert_eq!(q_empty[0], 10.0);
+    let mut hw: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Metal,
+        640,
+        480,
+        RenderConfig::hardware(),
+        false,
+    );
+    let _: &mut HardwareRenderer = hw.set_font_provider(NativeSystemFont::default());
+    let _: &mut HardwareRenderer = hw.set_per_glyph_atlas(true);
+    let mut img_px: Vec<u8> = vec![0u8; 64 * 64 * 4];
+    for chunk in img_px.as_chunks_mut::<4>().0.iter_mut() {
+        *chunk = [120, 180, 240, 255];
+    }
+    let img_buf: ImageBuffer = ImageBuffer::new(64, 64, img_px.clone());
+    let shared_px: Arc<Vec<u8>> = Arc::new(img_px);
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(640.0, 480.0), 1.0);
+    dl.push(DrawCommand::Clear(Color::rgb(12, 16, 24)));
+    dl.push(DrawCommand::PushClip(Rect::new(0.0, 0.0, 640.0, 480.0)));
+    dl.push(DrawCommand::PushClip(Rect::new(2000.0, 2000.0, 40.0, 40.0)));
+    dl.push(DrawCommand::PushClip(Rect::new(0.0, 0.0, 10.0, 10.0)));
+    dl.push(DrawCommand::PushRoundedClip {
+        rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+        radius: CornerRadius::all(4.0),
+    });
+    dl.push(DrawCommand::Clear(Color::rgb(15, 20, 28)));
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(10.0, 10.0, 20.0, 20.0),
+        color: Color::rgb(90, 90, 90),
+        radius: CornerRadius::default(),
+        border: Border::default(),
+    });
+    dl.push(DrawCommand::PopClip);
+    dl.push(DrawCommand::PopClip);
+    dl.push(DrawCommand::PopClip);
+    dl.push(DrawCommand::PushRoundedClip {
+        rect: Rect::new(2000.0, 2000.0, 40.0, 40.0),
+        radius: CornerRadius::all(6.0),
+    });
+    dl.push(DrawCommand::PopClip);
+    dl.push(DrawCommand::PushRoundedClip {
+        rect: Rect::new(8.0, 8.0, 624.0, 464.0),
+        radius: CornerRadius::all(10.0),
+    });
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(20.0, 20.0, 120.0, 60.0),
+        color: Color::rgb(40, 80, 160),
+        radius: CornerRadius::all(8.0),
+        border: Border::new(1.0, Color::rgb(200, 200, 200)),
+    });
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(900.0, 900.0, 40.0, 40.0),
+        color: Color::rgb(40, 80, 160),
+        radius: CornerRadius::default(),
+        border: Border::default(),
+    });
+    dl.push(DrawCommand::LinearGradientRect {
+        rect: Rect::new(150.0, 20.0, 120.0, 60.0),
+        gradient: LinearGradient::new(90.0, Color::rgb(255, 80, 40), Color::rgb(40, 80, 255)),
+        radius: CornerRadius::all(6.0),
+    });
+    dl.push(DrawCommand::LinearGradientRect {
+        rect: Rect::new(900.0, 900.0, 40.0, 40.0),
+        gradient: LinearGradient::new(0.0, Color::rgb(255, 80, 40), Color::rgb(40, 80, 255)),
+        radius: CornerRadius::default(),
+    });
+    dl.push(DrawCommand::BoxShadow {
+        rect: Rect::new(20.0, 100.0, 100.0, 40.0),
+        radius: CornerRadius::all(6.0),
+        shadow: Shadow::new(0.0, 4.0, 8.0, 0.0, Color::rgba(0, 0, 0, 80)),
+    });
+    dl.push(DrawCommand::BoxShadow {
+        rect: Rect::new(950.0, 950.0, 40.0, 40.0),
+        radius: CornerRadius::default(),
+        shadow: Shadow::new(0.0, 2.0, 4.0, 0.0, Color::rgba(0, 0, 0, 80)),
+    });
+    dl.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(140.0, 100.0, 100.0, 40.0),
+        radius: CornerRadius::all(8.0),
+        blur_radius: 10.0,
+    });
+    dl.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(950.0, 950.0, 40.0, 40.0),
+        radius: CornerRadius::default(),
+        blur_radius: 8.0,
+    });
+    let center_style: TextStyle = *TextStyle::default()
+        .set_font_size(14.0)
+        .set_align(TextAlign::Center)
+        .set_overflow(TextOverflow::Clip);
+    let right_style: TextStyle = *TextStyle::default()
+        .set_font_size(14.0)
+        .set_align(TextAlign::Right)
+        .set_overflow(TextOverflow::Ellipsis);
+    let wrap_style: TextStyle = *TextStyle::default()
+        .set_font_size(14.0)
+        .set_overflow(TextOverflow::Wrap);
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(20.0, 160.0, 140.0, 24.0),
+        text: "Hello\tWorld 中文".to_string(),
+        style: center_style,
+    });
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(20.0, 190.0, 80.0, 24.0),
+        text: "Right aligned very long text".to_string(),
+        style: right_style,
+    });
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(20.0, 220.0, 120.0, 60.0),
+        text: "Multi line wrapped text spanning two lines easily".to_string(),
+        style: wrap_style,
+    });
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(900.0, 900.0, 100.0, 24.0),
+        text: "Culled text".to_string(),
+        style: center_style,
+    });
+    dl.push(DrawCommand::TextCaret {
+        text_rect: Rect::new(20.0, 290.0, 180.0, 24.0),
+        content_rect: Rect::new(20.0, 290.0, 180.0, 24.0),
+        text: "caret single  ".to_string(),
+        style: center_style,
+        caret_height: 16.0,
+        color: Color::rgb(255, 255, 255),
+        multiline: false,
+    });
+    dl.push(DrawCommand::TextCaret {
+        text_rect: Rect::new(20.0, 320.0, 180.0, 48.0),
+        content_rect: Rect::new(20.0, 320.0, 180.0, 48.0),
+        text: "line one\nline two".to_string(),
+        style: wrap_style,
+        caret_height: 16.0,
+        color: Color::rgb(255, 255, 255),
+        multiline: true,
+    });
+    dl.push(DrawCommand::TextCaret {
+        text_rect: Rect::new(900.0, 900.0, 100.0, 24.0),
+        content_rect: Rect::new(900.0, 900.0, 100.0, 24.0),
+        text: "offscreen".to_string(),
+        style: center_style,
+        caret_height: 16.0,
+        color: Color::rgb(255, 255, 255),
+        multiline: false,
+    });
+    dl.push(DrawCommand::Image {
+        rect: Rect::new(280.0, 20.0, 64.0, 64.0),
+        buffer: img_buf.clone(),
+        radius: CornerRadius::all(6.0),
+    });
+    dl.push(DrawCommand::Image {
+        rect: Rect::new(900.0, 900.0, 64.0, 64.0),
+        buffer: img_buf.clone(),
+        radius: CornerRadius::default(),
+    });
+    dl.push(DrawCommand::SharedImage {
+        rect: Rect::new(360.0, 20.0, 64.0, 64.0),
+        width: 64,
+        height: 64,
+        pixels: shared_px.clone(),
+        radius: CornerRadius::all(4.0),
+    });
+    dl.push(DrawCommand::SharedImage {
+        rect: Rect::new(900.0, 900.0, 64.0, 64.0),
+        width: 64,
+        height: 64,
+        pixels: shared_px,
+        radius: CornerRadius::default(),
+    });
+    dl.push(DrawCommand::Circle {
+        center: Point::new(480.0, 50.0),
+        radius: 20.0,
+        color: Color::rgb(255, 160, 40),
+    });
+    dl.push(DrawCommand::Circle {
+        center: Point::new(950.0, 950.0),
+        radius: 10.0,
+        color: Color::rgb(255, 160, 40),
+    });
+    dl.push(DrawCommand::Line {
+        from: Point::new(280.0, 120.0),
+        to: Point::new(420.0, 150.0),
+        color: Color::rgb(60, 220, 140),
+        width: 2.0,
+    });
+    dl.push(DrawCommand::Line {
+        from: Point::new(900.0, 900.0),
+        to: Point::new(940.0, 940.0),
+        color: Color::rgb(60, 220, 140),
+        width: 2.0,
+    });
+    dl.push(DrawCommand::Triangle {
+        p0: Point::new(450.0, 110.0),
+        p1: Point::new(510.0, 110.0),
+        p2: Point::new(480.0, 160.0),
+        color: Color::rgb(180, 90, 255),
+    });
+    dl.push(DrawCommand::Triangle {
+        p0: Point::new(900.0, 900.0),
+        p1: Point::new(920.0, 900.0),
+        p2: Point::new(910.0, 920.0),
+        color: Color::rgb(180, 90, 255),
+    });
+    dl.push(DrawCommand::SpriteRegion {
+        rect: Rect::new(280.0, 180.0, 48.0, 48.0),
+        buffer: img_buf.clone(),
+        src_rect: Rect::new(0.0, 0.0, 32.0, 32.0),
+        tint: Color::rgb(255, 255, 255),
+    });
+    dl.push(DrawCommand::SpriteRegion {
+        rect: Rect::new(900.0, 900.0, 48.0, 48.0),
+        buffer: img_buf,
+        src_rect: Rect::new(0.0, 0.0, 32.0, 32.0),
+        tint: Color::rgb(255, 255, 255),
+    });
+    dl.push(DrawCommand::ExternalSurface {
+        rect: Rect::new(350.0, 180.0, 120.0, 80.0),
+        radius: CornerRadius::all(8.0),
+    });
+    dl.push(DrawCommand::ExternalSurface {
+        rect: Rect::new(950.0, 950.0, 40.0, 40.0),
+        radius: CornerRadius::default(),
+    });
+    dl.push(DrawCommand::PopClip);
+    dl.push(DrawCommand::PopClip);
+    let (sub1, px1): (usize, usize) = hw.render(&dl, DamageRegion::full()).unwrap();
+    assert!(sub1 > 0 && px1 == 640 * 480);
+    let (sub2, _): (usize, usize) = hw.render(&dl, DamageRegion::full()).unwrap();
+    assert!(sub2 > 0);
+    let _: &mut HardwareRenderer = hw.set_enable_readback(true);
+    let (sub3, _): (usize, usize) = hw.render(&dl, DamageRegion::full()).unwrap();
+    assert!(sub3 > 0);
+    let rb: &Framebuffer = hw.capture_reference_readback(&dl, DamageRegion::full());
+    assert_eq!(rb.get_width(), 640);
+    let _: usize = hw.complete_gpu_fence(hw.get_last_fence_id());
+    let _: usize = hw.trim_gpu_caches(0.5);
+    let _: &mut HardwareRenderer = hw.set_per_glyph_atlas(false);
+    let (sub4, _): (usize, usize) = hw.render(&dl, DamageRegion::full()).unwrap();
+    assert!(sub4 > 0);
+    let mut repack_hw: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Metal,
+        1440,
+        2400,
+        RenderConfig::hardware(),
+        false,
+    );
+    let mut big_dl: DisplayList = DisplayList::default();
+    big_dl.reset(Size::new(1440.0, 2400.0), 1.0);
+    let big_w: u32 = 1100;
+    let big_h: u32 = 1100;
+    for idx in 0..17u8 {
+        let mut px: Vec<u8> = vec![0u8; (big_w * big_h * 4) as usize];
+        px[0] = idx.wrapping_mul(13);
+        px[1] = 200;
+        px[2] = 100;
+        px[3] = 255;
+        let buf: ImageBuffer = ImageBuffer::new(big_w, big_h, px);
+        if idx < 15 {
+            big_dl.push(DrawCommand::Image {
+                rect: Rect::new(10.0, 10.0 + f32::from(idx) * 120.0, 100.0, 100.0),
+                buffer: buf,
+                radius: CornerRadius::default(),
+            });
+        } else {
+            big_dl.push(DrawCommand::SpriteRegion {
+                rect: Rect::new(200.0, 10.0 + f32::from(idx - 15) * 120.0, 100.0, 100.0),
+                buffer: buf,
+                src_rect: Rect::new(0.0, 0.0, 500.0, 500.0),
+                tint: COLOR_WHITE,
+            });
+        }
+    }
+    let (repack_sub, _): (usize, usize) = repack_hw.render(&big_dl, DamageRegion::full()).unwrap();
+    assert!(repack_sub > 0);
+}
+
+#[test]
+fn app_runner_pointer_leave_ime_preedit_input_shortcuts_and_clipped_hscroll() {
+    reset_reactive_runtime();
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win_cfg
+        .set_size(480, 360)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).unwrap();
+    let scene: SceneHandle = app.get_scene().clone();
+    let wid: WindowId = app.get_window_state().get_id();
+    let (hover_id, multi_input_id, single_input_id, text_id, scroll_id): (
+        NodeId,
+        NodeId,
+        NodeId,
+        NodeId,
+        NodeId,
+    ) = scene.with_write(
+        |tree: &mut SceneTree| {
+            let root: NodeId = tree.get_root();
+            let col: NodeId = tree.create_view(
+                Style::default()
+                    .column()
+                    .width(Length::Px(480.0))
+                    .height(Length::Px(360.0))
+                    .gap(4.0),
+            );
+            let hover_btn: NodeId = tree.create_view(
+                Style::default()
+                    .width(Length::Px(120.0))
+                    .height(Length::Px(28.0))
+                    .cursor(CursorIcon::Pointer)
+                    .background(Color::rgb(30, 40, 60)),
+            );
+            let mut multi_st: InputNodeState = InputNodeState::text("alpha beta\ngamma delta");
+            let _: &mut InputNodeState = multi_st.set_multiline(true);
+            let multi_in: NodeId = tree.create_input(
+                multi_st,
+                Style::default()
+                    .width(Length::Px(300.0))
+                    .height(Length::Px(64.0))
+                    .font_size(14.0),
+            );
+            let single_st: InputNodeState = InputNodeState::text("single");
+            let single_in: NodeId = tree.create_input(
+                single_st,
+                Style::default()
+                    .width(Length::Px(240.0))
+                    .height(Length::Px(28.0))
+                    .font_size(14.0),
+            );
+            let sel_txt: NodeId = tree.create_text(
+                "Selectable copy text line".to_string(),
+                Style::default()
+                    .width(Length::Px(240.0))
+                    .height(Length::Px(24.0))
+                    .font_size(14.0)
+                    .selectable(true),
+            );
+            let clip_outer: NodeId = tree.create_view(
+                Style::default()
+                    .width(Length::Px(240.0))
+                    .height(Length::Px(100.0))
+                    .overflow(Overflow::Hidden)
+                    .border(1.0, Color::rgb(80, 90, 100)),
+            );
+            let scroller: NodeId = tree.create_scroll_view(
+                Style::default()
+                    .column()
+                    .width(Length::Px(240.0))
+                    .height(Length::Px(140.0))
+                    .overflow(Overflow::Scroll),
+            );
+            let wide_tall: NodeId = tree.create_view(
+                Style::default()
+                    .width(Length::Px(900.0))
+                    .height(Length::Px(600.0)),
+            );
+            tree.append_child(scroller, wide_tall);
+            tree.append_child(clip_outer, scroller);
+            tree.append_child(col, hover_btn);
+            tree.append_child(col, multi_in);
+            tree.append_child(col, single_in);
+            tree.append_child(col, sel_txt);
+            tree.append_child(col, clip_outer);
+            tree.append_child(root, col);
+            (hover_btn, multi_in, single_in, sel_txt, scroller)
+        },
+        (
+            NodeId::default(),
+            NodeId::default(),
+            NodeId::default(),
+            NodeId::default(),
+            NodeId::default(),
+        ),
+    );
+    scene.with_write(
+        |tree: &mut SceneTree| {
+            let noop_a: UiEventHandler = Rc::new(RefCell::new(|_: &UiEvent| {}));
+            let noop_b: UiEventHandler = Rc::new(RefCell::new(|_: &UiEvent| {}));
+            if let Some(node) = tree.get_node_mut(multi_input_id) {
+                let _: &mut EventHandlers = node.get_mut_handlers().set_on_change(Some(noop_a));
+            }
+            if let Some(node) = tree.get_node_mut(single_input_id) {
+                let _: &mut EventHandlers = node.get_mut_handlers().set_on_change(Some(noop_b));
+            }
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: NodeId = hover_id;
+    let no_mods: Modifiers = Modifiers::default();
+    app.dispatch_window_event(WindowEvent::Ime(
+        wid,
+        ImeEvent::Preedit("ignored".to_string(), None),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(20.0, 12.0),
+    ));
+    app.set_idle_badge_paint_pending(true);
+    app.dispatch_coalesced_window_events(vec![
+        WindowEvent::PointerLeave(wid),
+        WindowEvent::PointerLeave(wid),
+    ]);
+    assert_eq!(app.get_last_cursor(), CursorIcon::Default);
+    let outside_ptr: PointerEvent = PointerEvent::mouse(-12.0, -5.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, outside_ptr));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, outside_ptr));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::End, no_mods, false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Home, no_mods, false),
+    ));
+    let hbar_rect: Rect = scene.with_read(
+        |tree: &SceneTree| tree.node_screen_bounds(scroll_id).unwrap_or_default(),
+        Rect::default(),
+    );
+    let hbar_down: PointerEvent = PointerEvent::new(
+        2,
+        PointerDevice::Mouse,
+        Point::new(hbar_rect.get_x() + 40.0, hbar_rect.get_y() + 94.0),
+        PointerButton::Primary,
+        1.0,
+        no_mods,
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, hbar_down));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, hbar_down));
+    let txt_rect: Rect = scene.with_read(
+        |tree: &SceneTree| tree.node_screen_bounds(text_id).unwrap_or_default(),
+        Rect::default(),
+    );
+    let txt_down: PointerEvent = PointerEvent::new(
+        3,
+        PointerDevice::Mouse,
+        Point::new(txt_rect.get_x() + 8.0, txt_rect.get_y() + 8.0),
+        PointerButton::Primary,
+        1.0,
+        no_mods,
+    );
+    let txt_drag: PointerEvent = PointerEvent::new(
+        3,
+        PointerDevice::Mouse,
+        Point::new(txt_rect.get_x() + 80.0, txt_rect.get_y() + 8.0),
+        PointerButton::Primary,
+        1.0,
+        no_mods,
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, txt_down));
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, txt_drag));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, txt_drag));
+    let in_rect: Rect = scene.with_read(
+        |tree: &SceneTree| tree.node_screen_bounds(multi_input_id).unwrap_or_default(),
+        Rect::default(),
+    );
+    let in_down: PointerEvent = PointerEvent::new(
+        4,
+        PointerDevice::Mouse,
+        Point::new(in_rect.get_x() + 10.0, in_rect.get_y() + 10.0),
+        PointerButton::Primary,
+        1.0,
+        no_mods,
+    );
+    let in_drag: PointerEvent = PointerEvent::new(
+        4,
+        PointerDevice::Mouse,
+        Point::new(in_rect.get_x() + 90.0, in_rect.get_y() + 10.0),
+        PointerButton::Primary,
+        1.0,
+        no_mods,
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, in_down));
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, in_drag));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, in_drag));
+    app.dispatch_window_event(WindowEvent::Ime(
+        wid,
+        ImeEvent::Preedit("ni".to_string(), Some((0, 2))),
+    ));
+    app.dispatch_window_event(WindowEvent::Ime(
+        wid,
+        ImeEvent::Commit("ok\r\n\u{F702}\x07!".to_string()),
+    ));
+    app.dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Disabled));
+    let mut ctrl_mod: Modifiers = Modifiers::default();
+    ctrl_mod.set_ctrl(true);
+    let mut ctrl_shift_mod: Modifiers = Modifiers::default();
+    ctrl_shift_mod.set_ctrl(true);
+    ctrl_shift_mod.set_shift(true);
+    let mut alt_mod: Modifiers = Modifiers::default();
+    alt_mod.set_alt(true);
+    let mut meta_mod: Modifiers = Modifiers::default();
+    meta_mod.set_meta(true);
+    let send_key = move |app_ref: &mut App, code: KeyCode, mods: Modifiers| {
+        app_ref.dispatch_window_event(WindowEvent::KeyDown(wid, KeyEvent::new(code, mods, false)));
+    };
+    send_key(&mut app, KeyCode::Enter, no_mods);
+    send_key(&mut app, KeyCode::Character('z'), ctrl_mod);
+    send_key(&mut app, KeyCode::Character('z'), ctrl_shift_mod);
+    send_key(&mut app, KeyCode::Character('y'), ctrl_mod);
+    send_key(&mut app, KeyCode::ArrowLeft, alt_mod);
+    send_key(&mut app, KeyCode::ArrowRight, no_mods);
+    send_key(&mut app, KeyCode::ArrowUp, no_mods);
+    send_key(&mut app, KeyCode::ArrowUp, meta_mod);
+    send_key(&mut app, KeyCode::ArrowDown, no_mods);
+    send_key(&mut app, KeyCode::ArrowDown, meta_mod);
+    send_key(&mut app, KeyCode::Home, ctrl_mod);
+    send_key(&mut app, KeyCode::End, ctrl_mod);
+    send_key(&mut app, KeyCode::Backspace, no_mods);
+    send_key(&mut app, KeyCode::Backspace, alt_mod);
+    send_key(&mut app, KeyCode::Backspace, meta_mod);
+    send_key(&mut app, KeyCode::Home, ctrl_mod);
+    send_key(&mut app, KeyCode::Delete, no_mods);
+    send_key(&mut app, KeyCode::Delete, alt_mod);
+    send_key(&mut app, KeyCode::Delete, meta_mod);
+    let _: Vec<(UiEventHandler, UiEvent)> = scene.with_write(
+        |tree: &mut SceneTree| tree.update_focus(Some(single_input_id)),
+        Vec::new(),
+    );
+    app.dispatch_window_event(WindowEvent::TextInput(wid, "a\nb".to_string()));
+    send_key(&mut app, KeyCode::Enter, no_mods);
+    assert!(scene.with_read(
+        |tree: &SceneTree| tree.get_focus().focused_node().is_none(),
+        false,
+    ));
 }

@@ -107,6 +107,41 @@ impl EuvChatMessage {
         self
     }
 
+    /// Sets compact token usage text revealed inside the hover action bar beneath the message.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source message component.
+    /// - `TextValue` - Compact token usage label (e.g. `"↑310 ↓532 tok"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated message component.
+    #[must_use]
+    pub fn token_usage<TextValue>(mut self, usage: TextValue) -> Self
+    where
+        TextValue: Into<String>,
+    {
+        let _: &mut Self = self.set_token_usage(usage.into());
+        self
+    }
+
+    /// Configures whether fenced `EuvCodeBlock` blocks rendered inside this chat message start collapsed by default (`false` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source message component.
+    /// - `bool` - `true` to collapse fenced code blocks by default until expanded.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated message component.
+    #[must_use]
+    pub fn code_blocks_collapsed_by_default(mut self, collapsed: bool) -> Self {
+        let _: &mut Self = self.set_code_blocks_collapsed_by_default(collapsed);
+        self
+    }
+
     /// Registers a copy callback invoked with the message Markdown source.
     ///
     /// # Arguments
@@ -226,12 +261,14 @@ impl EuvChatMessage {
         let content_sig: Signal<String> = self.get_content();
         let streaming_sig: Signal<bool> = self.get_is_streaming();
         let citations_sig: Option<Signal<Vec<CitationSource>>> = self.get_citations();
+        let cb_collapsed: bool = self.get_code_blocks_collapsed_by_default();
         let Self {
             message_id,
             author,
             timestamp,
             attachments,
             tool_calls,
+            token_usage,
             style,
             on_copy,
             on_regenerate,
@@ -247,6 +284,8 @@ impl EuvChatMessage {
         } else {
             author.clone()
         };
+        let is_user: bool = role == ChatRole::User;
+        let is_assistant: bool = role == ChatRole::Assistant;
         let avatar_role: SurfaceRole = chat_role_avatar_surface(role);
         let card_role: SurfaceRole = match role {
             ChatRole::User => SurfaceRole::Muted,
@@ -259,24 +298,19 @@ impl EuvChatMessage {
         let root_st: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Column
-            Gap(SPACE_SM)
-            Padding(Edges::all(SPACE_MD))
-            Background(card_surf.get_bg())
-            Border::new(geom.get_border_width(), card_surf.get_border())
-            Radius(geom.get_radius_lg())
+            if is_user { AlignItems::End } else { AlignItems::Start }
+            Gap(4.0)
+            FlexShrink(0.0)
+            Background(COLOR_TRANSPARENT)
         }
         .with_overrides(*style);
         let header_st: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Row
             AlignItems::Center
-            JustifyContent::SpaceBetween
-            Gap(SPACE_SM)
-        };
-        let author_group_st: Style = style! {
-            FlexDirection::Row
-            AlignItems::Center
-            Gap(SPACE_SM)
+            if is_user { JustifyContent::End } else { JustifyContent::Start }
+            Gap(6.0)
+            Padding(Edges::new(0.0, 2.0, 0.0, 2.0))
         };
         let avatar_st: Style = style! {
             Width(Length::Px(CHAT_AVATAR_SIZE))
@@ -289,21 +323,48 @@ impl EuvChatMessage {
             Radius(RADIUS_PILL)
         };
         let avatar_txt_st: Style = style! {
-            FontSize(11.0)
+            FontSize(10.0)
             FontWeight::Bold
             TextColor(avatar_surf.get_fg())
         };
         let author_txt_st: Style = style! {
-            FontSize(13.5)
+            FontSize(12.5)
             FontWeight::SemiBold
-            TextColor(card_surf.get_fg())
+            TextColor(palette.get_foreground())
         };
         let ts_txt_st: Style = style! {
-            FontSize(11.5)
+            FontSize(11.0)
             TextColor(palette.get_muted_foreground())
         };
+        let bubble_st: Style = if is_user {
+            style! {
+                MaxWidth(Length::Percent(82.0))
+                MinWidth(Length::Px(44.0))
+                FlexDirection::Column
+                AlignItems::Start
+                Gap(SPACE_XS)
+                Padding(Edges::new(10.0, 14.0, 10.0, 14.0))
+                FlexShrink(0.0)
+                Background(card_surf.get_bg())
+                Border::new(geom.get_border_width(), card_surf.get_border())
+                Radius(geom.get_radius_lg())
+            }
+        } else {
+            style! {
+                MaxWidth(Length::Percent(92.0))
+                MinWidth(Length::Px(44.0))
+                FlexDirection::Column
+                AlignItems::Start
+                Gap(SPACE_XS)
+                Padding(Edges::new(10.0, 14.0, 10.0, 14.0))
+                FlexShrink(0.0)
+                Background(card_surf.get_bg())
+                Border::new(geom.get_border_width(), card_surf.get_border())
+                Radius(geom.get_radius_lg())
+            }
+        };
         let chips_row_st: Style = style! {
-            Width(Length::Percent(100.0))
+            MaxWidth(Length::Percent(100.0))
             FlexDirection::Row
             FlexWrap::Wrap
             AlignItems::Center
@@ -311,39 +372,102 @@ impl EuvChatMessage {
         };
         let actions_row_st: Style = style! {
             Width(Length::Percent(100.0))
+            Height(Length::Px(CHAT_ACTION_BTN_SIZE))
             FlexDirection::Row
-            FlexWrap::Wrap
             AlignItems::Center
-            Gap(SPACE_XS)
-            Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
+            if is_user { JustifyContent::End } else { JustifyContent::Start }
+            Gap(2.0)
+            Padding(Edges::new(0.0, 2.0, 0.0, 2.0))
+            Opacity(0.0)
+            PointerEvents::None
         };
-        let mut md_widget: EuvStreamingMarkdown =
-            EuvStreamingMarkdown::new(content_sig, streaming_sig, base_tokens);
-        if let Some(c_sig) = citations_sig {
-            md_widget = md_widget.citations(c_sig);
-        }
-        if let Some(link_cb) = on_link_click {
-            let _: &mut EuvStreamingMarkdown =
-                md_widget.set_on_link_click(Some(Rc::clone(link_cb)));
-        }
-        if let Some(cite_cb) = on_citation_click {
-            let _: &mut EuvStreamingMarkdown =
-                md_widget.set_on_citation_click(Some(Rc::clone(cite_cb)));
-        }
-        if let Some(copy_cb) = on_copy {
-            let _: &mut EuvStreamingMarkdown = md_widget.set_on_copy(Some(Rc::clone(copy_cb)));
-        }
-        let md_node: NodeId = md_widget.mount();
+        let body_node: NodeId = if is_user && citations_sig.is_none() {
+            let user_txt_st: Style = style! {
+                MaxWidth(Length::Percent(100.0))
+                FontSize(14.0)
+                LineHeight(1.45)
+                TextColor(card_surf.get_fg())
+                TextOverflow::Wrap
+                TextSelectMode::SelectAndCopy
+            };
+            let initial_text: String = content_sig.get_untracked();
+            let mut txt_node: NodeId = NodeId::default();
+            let node: NodeId = view! {
+                text {
+                    node_ref: txt_node
+                    style: user_txt_st
+                    { initial_text }
+                }
+            };
+            let h_txt: SceneHandle = ctx.get_scene().clone();
+            let (txt_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let latest: String = content_sig.get();
+                    h_txt.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(n) = tree.get_node_mut(txt_node) {
+                                let _: &mut SceneNode = n.set_kind(NodeKind::Text(latest));
+                                let dirty_text_layout: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
+                                tree.mark_dirty(txt_node, dirty_text_layout | DIRTY_PAINT);
+                            }
+                        },
+                        (),
+                    );
+                })
+            });
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(node, txt_scope);
+                },
+                (),
+            );
+            node
+        } else {
+            let mut md_widget: EuvStreamingMarkdown =
+                EuvStreamingMarkdown::new(content_sig, streaming_sig, base_tokens)
+                    .code_blocks_collapsed_by_default(cb_collapsed);
+            if let Some(c_sig) = citations_sig {
+                md_widget = md_widget.citations(c_sig);
+            }
+            if let Some(link_cb) = on_link_click {
+                let _: &mut EuvStreamingMarkdown =
+                    md_widget.set_on_link_click(Some(Rc::clone(link_cb)));
+            }
+            if let Some(cite_cb) = on_citation_click {
+                let _: &mut EuvStreamingMarkdown =
+                    md_widget.set_on_citation_click(Some(Rc::clone(cite_cb)));
+            }
+            if let Some(copy_cb) = on_copy {
+                let _: &mut EuvStreamingMarkdown = md_widget.set_on_copy(Some(Rc::clone(copy_cb)));
+            }
+            md_widget.mount()
+        };
+        let hovered_sig: Signal<bool> = Signal::new(false);
         let copied_sig: Signal<bool> = Signal::new(false);
         let copy_timer_slot: Rc<Cell<u64>> = Rc::new(Cell::new(0));
         let feedback_sig: Signal<Option<ChatFeedbackKind>> = Signal::new(None);
         let ctx_copy: Context = ctx.clone();
         let copy_timer_click: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
         let on_copy_btn: Option<MarkdownStrCallback> = on_copy.as_ref().map(Rc::clone);
-        let copy_btn: NodeId = EuvButton::new(CHAT_BTN_COPY.to_string(), base_tokens)
-            .ghost()
-            .small()
-            .on_click(move |_: &UiEvent| {
+        let copy_btn: NodeId = mount_chat_action_icon_btn(
+            CHAT_BTN_COPY,
+            base_tokens,
+            move |bounds: Rect, dl: &mut DisplayList, live_tok: ThemeTokens| {
+                let lp: ThemePalette = live_tok.get_palette();
+                let is_copied: bool = copied_sig.get_untracked();
+                let color: Color = if is_copied {
+                    lp.get_primary()
+                } else {
+                    lp.get_muted_foreground()
+                };
+                let icon_name: EuvIconName = if is_copied {
+                    EuvIconName::Check
+                } else {
+                    EuvIconName::Copy
+                };
+                draw_euv_icon(icon_name, bounds, dl, color);
+            },
+            move |_: &UiEvent| {
                 let raw: String = content_sig.get_untracked();
                 let _: bool = ctx_copy.copy_to_clipboard(raw.as_str());
                 let _: bool = copied_sig.set_if_changed(true);
@@ -353,44 +477,68 @@ impl EuvChatMessage {
                 if let Some(cb) = &on_copy_btn {
                     cb(raw.as_str());
                 }
-            })
-            .mount();
-        let is_assistant: bool = role == ChatRole::Assistant;
+            },
+        );
         let msg_id_regen: String = message_id.clone();
         let on_regen_opt: Option<ChatMessageIdCallback> = on_regenerate.as_ref().map(Rc::clone);
-        let regen_btn: NodeId = EuvButton::new(CHAT_BTN_REGENERATE.to_string(), base_tokens)
-            .ghost()
-            .small()
-            .on_click(move |_: &UiEvent| {
+        let regen_btn: NodeId = mount_chat_action_icon_btn(
+            CHAT_BTN_REGENERATE,
+            base_tokens,
+            move |bounds: Rect, dl: &mut DisplayList, live_tok: ThemeTokens| {
+                let color: Color = live_tok.get_palette().get_muted_foreground();
+                draw_euv_icon(EuvIconName::Refresh, bounds, dl, color);
+            },
+            move |_: &UiEvent| {
                 if let Some(cb) = &on_regen_opt {
                     cb(msg_id_regen.as_str());
                 }
-            })
-            .mount();
+            },
+        );
         let msg_id_good: String = message_id.clone();
         let on_fb_good: Option<ChatFeedbackCallback> = on_feedback.as_ref().map(Rc::clone);
-        let good_btn: NodeId = EuvButton::new(CHAT_BTN_GOOD.to_string(), base_tokens)
-            .ghost()
-            .small()
-            .on_click(move |_: &UiEvent| {
+        let good_btn: NodeId = mount_chat_action_icon_btn(
+            CHAT_BTN_GOOD,
+            base_tokens,
+            move |bounds: Rect, dl: &mut DisplayList, live_tok: ThemeTokens| {
+                let lp: ThemePalette = live_tok.get_palette();
+                let active: bool = feedback_sig.get_untracked() == Some(ChatFeedbackKind::ThumbsUp);
+                let color: Color = if active {
+                    lp.get_primary()
+                } else {
+                    lp.get_muted_foreground()
+                };
+                draw_chat_thumb_icon(true, bounds, dl, color);
+            },
+            move |_: &UiEvent| {
                 let _: bool = feedback_sig.set_if_changed(Some(ChatFeedbackKind::ThumbsUp));
                 if let Some(cb) = &on_fb_good {
                     cb(msg_id_good.as_str(), ChatFeedbackKind::ThumbsUp);
                 }
-            })
-            .mount();
+            },
+        );
         let msg_id_bad: String = message_id.clone();
         let on_fb_bad: Option<ChatFeedbackCallback> = on_feedback.as_ref().map(Rc::clone);
-        let bad_btn: NodeId = EuvButton::new(CHAT_BTN_BAD.to_string(), base_tokens)
-            .ghost()
-            .small()
-            .on_click(move |_: &UiEvent| {
+        let bad_btn: NodeId = mount_chat_action_icon_btn(
+            CHAT_BTN_BAD,
+            base_tokens,
+            move |bounds: Rect, dl: &mut DisplayList, live_tok: ThemeTokens| {
+                let lp: ThemePalette = live_tok.get_palette();
+                let active: bool =
+                    feedback_sig.get_untracked() == Some(ChatFeedbackKind::ThumbsDown);
+                let color: Color = if active {
+                    lp.get_destructive()
+                } else {
+                    lp.get_muted_foreground()
+                };
+                draw_chat_thumb_icon(false, bounds, dl, color);
+            },
+            move |_: &UiEvent| {
                 let _: bool = feedback_sig.set_if_changed(Some(ChatFeedbackKind::ThumbsDown));
                 if let Some(cb) = &on_fb_bad {
                     cb(msg_id_bad.as_str(), ChatFeedbackKind::ThumbsDown);
                 }
-            })
-            .mount();
+            },
+        );
         let mut tool_nodes: Vec<NodeId> = Vec::with_capacity(tool_calls.len());
         for call in tool_calls.iter() {
             let (status_lbl, tone): (&'static str, EuvTone) =
@@ -415,35 +563,56 @@ impl EuvChatMessage {
         let has_attachments: bool = !attach_nodes.is_empty();
         let has_ts: bool = !timestamp.is_empty();
         let mut root_node: NodeId = NodeId::default();
+        let mut bubble_node: NodeId = NodeId::default();
+        let mut actions_row_node: NodeId = NodeId::default();
         let mut avatar_node: NodeId = NodeId::default();
         let mut avatar_lbl_node: NodeId = NodeId::default();
         let mut author_lbl_node: NodeId = NodeId::default();
         let mut tools_row: NodeId = NodeId::default();
         let mut attach_row: NodeId = NodeId::default();
-        let mounted: NodeId = view! {
-            column {
-                node_ref: root_node
-                style: root_st
-                role: A11yRole::Region
-                a11y_label: a11y_label
+        let header_row: NodeId = if is_user {
+            view! {
+                row {
+                    style: header_st
+                    if has_ts {
+                        text {
+                            style: ts_txt_st
+                            { timestamp.clone() }
+                        }
+                    }
+                    text {
+                        node_ref: author_lbl_node
+                        style: author_txt_st
+                        { display_author }
+                    }
+                    row {
+                        node_ref: avatar_node
+                        style: avatar_st
+                        text {
+                            node_ref: avatar_lbl_node
+                            style: avatar_txt_st
+                            { avatar_initials.to_string() }
+                        }
+                    }
+                }
+            }
+        } else {
+            view! {
                 row {
                     style: header_st
                     row {
-                        style: author_group_st
-                        row {
-                            node_ref: avatar_node
-                            style: avatar_st
-                            text {
-                                node_ref: avatar_lbl_node
-                                style: avatar_txt_st
-                                { avatar_initials.to_string() }
-                            }
-                        }
+                        node_ref: avatar_node
+                        style: avatar_st
                         text {
-                            node_ref: author_lbl_node
-                            style: author_txt_st
-                            { display_author }
+                            node_ref: avatar_lbl_node
+                            style: avatar_txt_st
+                            { avatar_initials.to_string() }
                         }
+                    }
+                    text {
+                        node_ref: author_lbl_node
+                        style: author_txt_st
+                        { display_author }
                     }
                     if has_ts {
                         text {
@@ -452,26 +621,60 @@ impl EuvChatMessage {
                         }
                     }
                 }
-                if has_tools {
-                    row {
-                        node_ref: tools_row
-                        style: chips_row_st
+            }
+        };
+        let has_token_usage: bool = !token_usage.trim().is_empty();
+        let token_usage_txt_st: Style = style! {
+            FontFamily::Monospace
+            FontSize(11.0)
+            TextColor(palette.get_muted_foreground())
+            Padding(Edges::new(0.0, 4.0, 0.0, 4.0))
+            FlexShrink(0.0)
+        };
+        let mounted: NodeId = view! {
+            column {
+                node_ref: root_node
+                style: root_st
+                role: A11yRole::Region
+                a11y_label: a11y_label
+                { header_row }
+                column {
+                    node_ref: bubble_node
+                    style: bubble_st
+                    if has_tools {
+                        row {
+                            node_ref: tools_row
+                            style: chips_row_st
+                        }
                     }
-                }
-                if has_attachments {
-                    row {
-                        node_ref: attach_row
-                        style: chips_row_st
+                    if has_attachments {
+                        row {
+                            node_ref: attach_row
+                            style: chips_row_st
+                        }
                     }
+                    { body_node }
                 }
-                { md_node }
                 row {
+                    node_ref: actions_row_node
                     style: actions_row_st
+                    if is_user && has_token_usage {
+                        text {
+                            style: token_usage_txt_st
+                            { token_usage.clone() }
+                        }
+                    }
                     { copy_btn }
                     if is_assistant {
                         { regen_btn }
                         { good_btn }
                         { bad_btn }
+                    }
+                    if !is_user && has_token_usage {
+                        text {
+                            style: token_usage_txt_st
+                            { token_usage.clone() }
+                        }
                     }
                 }
             }
@@ -482,8 +685,18 @@ impl EuvChatMessage {
         if has_attachments {
             ctx.append_many(attach_row, attach_nodes.as_slice());
         }
+        ctx.on_hover(root_node, move |ev: &UiEvent| match ev.get_kind() {
+            UiEventKind::PointerEnter => {
+                let _: bool = hovered_sig.set_if_changed(true);
+            }
+            UiEventKind::PointerLeave => {
+                let _: bool = hovered_sig.set_if_changed(false);
+            }
+            _ => {}
+        });
         let handle: SceneHandle = ctx.get_scene().clone();
-        let handle_copy_lbl: SceneHandle = ctx.get_scene().clone();
+        let handle_vis: SceneHandle = ctx.get_scene().clone();
+        let handle_icons: SceneHandle = ctx.get_scene().clone();
         let ctx_cleanup: Context = ctx.clone();
         let timer_cleanup: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
         let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
@@ -496,19 +709,41 @@ impl EuvChatMessage {
             });
             let _: Effect = Effect::new(move || {
                 let is_copied: bool = copied_sig.get();
-                let next_lbl: &'static str = if is_copied {
-                    CHAT_BTN_COPIED
-                } else {
-                    CHAT_BTN_COPY
-                };
-                handle_copy_lbl.with_write(
+                let fb_val: Option<ChatFeedbackKind> = feedback_sig.get();
+                let show_actions: bool = is_copied || hovered_sig.get() || fb_val.is_some();
+                handle_vis.with_write(
                     |tree: &mut SceneTree| {
-                        if let Some(child_id) = tree.first_child(copy_btn)
-                            && let Some(node) = tree.get_node_mut(child_id)
-                        {
-                            let _: &mut SceneNode =
-                                node.set_kind(NodeKind::Text(next_lbl.to_string()));
-                            tree.mark_dirty(child_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                        if let Some(node) = tree.get_node_mut(actions_row_node) {
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_opacity(if show_actions { 1.0 } else { 0.0 })
+                                .set_pointer_events(if show_actions {
+                                    PointerEvents::Auto
+                                } else {
+                                    PointerEvents::None
+                                });
+                            tree.mark_dirty(actions_row_node, DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+                handle_icons.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node) = tree.get_node_mut(copy_btn) {
+                            let next_a11y: &str = if is_copied {
+                                CHAT_BTN_COPIED
+                            } else {
+                                CHAT_BTN_COPY
+                            };
+                            if let Some(a11y) = node.get_mut_a11y() {
+                                let _: &mut A11yProps = a11y.set_label(next_a11y.to_string());
+                            }
+                        }
+                        tree.mark_dirty(copy_btn, DIRTY_PAINT);
+                        if is_assistant {
+                            tree.mark_dirty(good_btn, DIRTY_PAINT);
+                            tree.mark_dirty(bad_btn, DIRTY_PAINT);
                         }
                     },
                     (),
@@ -525,7 +760,7 @@ impl EuvChatMessage {
                 let next_avatar: SurfaceColors = pal.surface(avatar_role);
                 handle.with_write(
                     |tree: &mut SceneTree| {
-                        if let Some(node) = tree.get_node_mut(root_node) {
+                        if let Some(node) = tree.get_node_mut(bubble_node) {
                             let _: &mut PaintStyle = node
                                 .get_mut_style()
                                 .get_mut_paint()
@@ -534,7 +769,7 @@ impl EuvChatMessage {
                                     gm.get_border_width(),
                                     next_card.get_border(),
                                 ));
-                            tree.mark_dirty(root_node, DIRTY_PAINT);
+                            tree.mark_dirty(bubble_node, DIRTY_PAINT);
                         }
                         if let Some(node) = tree.get_node_mut(avatar_node) {
                             let _: &mut PaintStyle = node
@@ -554,7 +789,7 @@ impl EuvChatMessage {
                             let _: &mut TextStyle = node
                                 .get_mut_style()
                                 .get_mut_text()
-                                .set_color(next_card.get_fg());
+                                .set_color(pal.get_foreground());
                             tree.mark_dirty(author_lbl_node, DIRTY_PAINT);
                         }
                     },
@@ -566,7 +801,7 @@ impl EuvChatMessage {
             |tree: &mut SceneTree| {
                 mark_theme_owned(
                     tree,
-                    &[root_node, avatar_node, avatar_lbl_node, author_lbl_node],
+                    &[bubble_node, avatar_node, avatar_lbl_node, author_lbl_node],
                 );
                 tree.attach_scope(mounted, scope);
             },
@@ -591,6 +826,22 @@ impl EuvChatThread {
     #[must_use]
     pub fn max_height(mut self, height: f32) -> Self {
         let _: &mut Self = self.set_max_height(height);
+        self
+    }
+
+    /// Enables vertical auto-height expansion without an internal vertical scroll container.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source chat thread.
+    /// - `bool` - `true` to expand vertically inside an outer scroll container.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated chat thread.
+    #[must_use]
+    pub fn auto_height(mut self, enabled: bool) -> Self {
+        let _: &mut Self = self.set_auto_height(enabled);
         self
     }
 
@@ -726,6 +977,22 @@ impl EuvChatThread {
         let _: &mut Self = self.set_on_citation_click(Some(Rc::new(handler)));
         self
     }
+
+    /// Configures whether fenced `EuvCodeBlock` blocks inside every message in this thread start collapsed by default (`false` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source chat thread.
+    /// - `bool` - `true` to collapse fenced code blocks by default across thread messages.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated chat thread.
+    #[must_use]
+    pub fn code_blocks_collapsed_by_default(mut self, collapsed: bool) -> Self {
+        let _: &mut Self = self.set_code_blocks_collapsed_by_default(collapsed);
+        self
+    }
 }
 
 /// Declarative `#[component]` implementation for `EuvChatThread`.
@@ -745,6 +1012,8 @@ impl EuvChatThread {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let messages_sig: Signal<Vec<ChatMessageData>> = self.get_messages();
+        let auto_h: bool = self.get_auto_height();
+        let cb_collapsed: bool = self.get_code_blocks_collapsed_by_default();
         let max_h: f32 = if self.get_max_height() > 0.0 {
             self.get_max_height()
         } else {
@@ -779,17 +1048,25 @@ impl EuvChatThread {
             Gap(SPACE_SM)
         }
         .with_overrides(*style);
-        let scroll_st: Style = style! {
-            Width(Length::Percent(100.0))
-            MaxHeight(Length::Px(max_h))
-            FlexDirection::Column
-            Gap(SPACE_MD)
-            Overflow::Scroll
+        let scroll_st: Style = if auto_h {
+            style! {
+                Width(Length::Percent(100.0))
+                FlexDirection::Column
+                Gap(SPACE_SM)
+            }
+        } else {
+            style! {
+                Width(Length::Percent(100.0))
+                MaxHeight(Length::Px(max_h))
+                FlexDirection::Column
+                Gap(SPACE_SM)
+                Overflow::Scroll
+            }
         };
         let host_st: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Column
-            Gap(SPACE_MD)
+            Gap(SPACE_SM)
         };
         let anchor_st: Style = style! {
             Width(Length::Percent(100.0))
@@ -819,38 +1096,67 @@ impl EuvChatThread {
                 );
             })
             .mount();
-        let root: NodeId = view! {
-            column {
-                style: root_st
-                role: A11yRole::List
-                a11y_label: CHAT_A11Y_THREAD.to_string()
-                scroll {
-                    node_ref: scroll_node
-                    style: scroll_st
+        let root: NodeId = if auto_h {
+            view! {
+                column {
+                    style: root_st
+                    role: A11yRole::List
+                    a11y_label: CHAT_A11Y_THREAD.to_string()
                     column {
-                        node_ref: list_host
-                        style: host_st
+                        node_ref: scroll_node
+                        style: scroll_st
+                        column {
+                            node_ref: list_host
+                            style: host_st
+                        }
+                        view {
+                            node_ref: bottom_anchor
+                            style: anchor_st
+                        }
                     }
-                    view {
-                        node_ref: bottom_anchor
-                        style: anchor_st
+                    row {
+                        node_ref: jump_row_node
+                        style: jump_row_st
+                        { jump_btn }
                     }
                 }
-                row {
-                    node_ref: jump_row_node
-                    style: jump_row_st
-                    { jump_btn }
+            }
+        } else {
+            view! {
+                column {
+                    style: root_st
+                    role: A11yRole::List
+                    a11y_label: CHAT_A11Y_THREAD.to_string()
+                    scroll {
+                        node_ref: scroll_node
+                        style: scroll_st
+                        column {
+                            node_ref: list_host
+                            style: host_st
+                        }
+                        view {
+                            node_ref: bottom_anchor
+                            style: anchor_st
+                        }
+                    }
+                    row {
+                        node_ref: jump_row_node
+                        style: jump_row_st
+                        { jump_btn }
+                    }
                 }
             }
         };
-        ctx.on_scroll(scroll_node, move |ui_event: &UiEvent| {
-            if let UiEventKind::Scroll(delta) = ui_event.get_kind()
-                && delta.get_y() < CHAT_SCROLL_UNPIN_THRESHOLD
-            {
-                let _: bool = sticky_bottom.set_if_changed(false);
-                let _: bool = show_jump_pill.set_if_changed(true);
-            }
-        });
+        if !auto_h {
+            ctx.on_scroll(scroll_node, move |ui_event: &UiEvent| {
+                if let UiEventKind::Scroll(delta) = ui_event.get_kind()
+                    && delta.get_y() < CHAT_SCROLL_UNPIN_THRESHOLD
+                {
+                    let _: bool = sticky_bottom.set_if_changed(false);
+                    let _: bool = show_jump_pill.set_if_changed(true);
+                }
+            });
+        }
         let handle_list: SceneHandle = ctx.get_scene().clone();
         let handle_jump_vis: SceneHandle = ctx.get_scene().clone();
         let ctx_list: Context = ctx.clone();
@@ -958,7 +1264,9 @@ impl EuvChatThread {
                             .author(msg.get_author().clone())
                             .timestamp(msg.get_timestamp().clone())
                             .attachments(msg.get_attachments().clone())
-                            .tool_calls(msg.get_tool_calls().clone());
+                            .tool_calls(msg.get_tool_calls().clone())
+                            .token_usage(msg.get_token_usage().clone())
+                            .code_blocks_collapsed_by_default(cb_collapsed);
                             if !msg.get_citations().is_empty() {
                                 let cite_sig: Signal<Vec<CitationSource>> =
                                     Signal::new(msg.get_citations().clone());
@@ -1131,6 +1439,22 @@ impl EuvChatComposer {
         self
     }
 
+    /// Binds a reactive compact status/telemetry text signal displayed directly to the left of the Send/Stop button.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source composer.
+    /// - `Signal<String>` - Reactive telemetry string (e.g. elapsed time, token usage, and context occupancy).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated composer.
+    #[must_use]
+    pub fn status_text(mut self, text_sig: Signal<String>) -> Self {
+        let _: &mut Self = self.set_status_text(Some(text_sig));
+        self
+    }
+
     /// Registers an attachment trigger callback invoked when Attach is clicked.
     ///
     /// # Arguments
@@ -1178,6 +1502,7 @@ impl EuvChatComposer {
             placeholder,
             models,
             selected_model,
+            status_text,
             attachments,
             style,
             on_send,
@@ -1195,20 +1520,20 @@ impl EuvChatComposer {
         let root_st: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Column
-            Gap(SPACE_SM)
-            Padding(Edges::all(SPACE_MD))
+            Gap(6.0)
+            Padding(Edges::new(10.0, 12.0, 8.0, 12.0))
             Background(card_surf.get_bg())
             Border::new(geom.get_border_width(), card_surf.get_border())
-            Radius(geom.get_radius_lg())
+            Radius(geom.get_radius_xl().max(16.0))
+            geom.get_shadow_sm()
         }
         .with_overrides(*style);
         let input_st: Style = style! {
             Width(Length::Percent(100.0))
             Height(Length::Px(initial_h))
-            Padding(Edges::all(SPACE_SM))
-            Background(palette.get_background())
-            Border::new(geom.get_border_width(), card_surf.get_border())
-            Radius(geom.get_radius_md())
+            Padding(Edges::new(2.0, 2.0, 2.0, 2.0))
+            Background(COLOR_TRANSPARENT)
+            Border::new(0.0, COLOR_TRANSPARENT)
             Overflow::Scroll
             TextColor(card_surf.get_fg())
             FontSize(geom.get_font_body())
@@ -1219,6 +1544,7 @@ impl EuvChatComposer {
             AlignItems::Center
             JustifyContent::SpaceBetween
             Gap(SPACE_SM)
+            Padding(Edges::new(2.0, 0.0, 0.0, 0.0))
         };
         let left_tools_st: Style = style! {
             FlexDirection::Row
@@ -1226,10 +1552,29 @@ impl EuvChatComposer {
             FlexWrap::Wrap
             Gap(SPACE_XS)
         };
+        let right_tools_st: Style = style! {
+            FlexDirection::Row
+            AlignItems::Center
+            Gap(SPACE_SM)
+            FlexShrink(0.0)
+        };
+        let status_txt_st: Style = style! {
+            FontFamily::Monospace
+            FontSize(11.0)
+            TextColor(palette.get_muted_foreground())
+            FlexShrink(0.0)
+        };
+        let status_sig_opt: Option<Signal<String>> = *status_text;
+        let init_status_text: String = status_sig_opt
+            .map(|sig: Signal<String>| sig.get_untracked())
+            .unwrap_or_default();
+        let has_status_sig: bool = status_sig_opt.is_some();
+        let mut status_text_node: NodeId = NodeId::default();
         let action_host_st: Style = style! {
             FlexDirection::Row
             AlignItems::Center
             Gap(SPACE_XS)
+            FlexShrink(0.0)
         };
         let chips_st: Style = style! {
             Width(Length::Percent(100.0))
@@ -1248,6 +1593,7 @@ impl EuvChatComposer {
         let mut action_host: NodeId = NodeId::default();
         let mut attach_row: NodeId = NodeId::default();
         let has_models: bool = !models.is_empty();
+        let has_attach_cb: bool = on_attach.is_some();
         let model_sig: Signal<usize> = selected_model.unwrap_or_else(|| Signal::new(0));
         let model_list: Rc<Vec<String>> = Rc::new(models.clone());
         let init_model_idx: usize = if model_list.is_empty() {
@@ -1257,28 +1603,54 @@ impl EuvChatComposer {
         };
         let init_model_label: String = model_list.get(init_model_idx).cloned().unwrap_or_default();
         let model_list_click: Rc<Vec<String>> = Rc::clone(&model_list);
-        let model_btn: NodeId = EuvButton::new(init_model_label, base_tokens)
-            .outline()
-            .small()
-            .disabled(disabled)
-            .on_click(move |_: &UiEvent| {
-                if !model_list_click.is_empty() {
-                    let next_idx: usize = (model_sig.get_untracked() + 1) % model_list_click.len();
-                    let _: bool = model_sig.set_if_changed(next_idx);
+        let muted_surf: SurfaceColors = palette.surface(SurfaceRole::Muted);
+        let model_pill_st: Style = style! {
+            Height(Length::Px(26.0))
+            FlexDirection::Row
+            AlignItems::Center
+            Padding(Edges::new(0.0, 10.0, 0.0, 10.0))
+            Radius(RADIUS_PILL)
+            Background(muted_surf.get_bg())
+            CursorIcon::Pointer
+        };
+        let model_pill_txt_st: Style = style! {
+            FontSize(12.0)
+            FontWeight::Medium
+            TextColor(palette.get_muted_foreground())
+            PointerEvents::None
+        };
+        let model_btn: NodeId = view! {
+            row {
+                style: model_pill_st
+                role: A11yRole::Button
+                a11y_label: init_model_label.clone()
+                on_click: move |_: &UiEvent| {
+                    if !disabled && !model_list_click.is_empty() {
+                        let next_idx: usize =
+                        (model_sig.get_untracked() + 1) % model_list_click.len();
+                        let _: bool = model_sig.set_if_changed(next_idx);
+                    }
                 }
-            })
-            .mount();
+                text {
+                    style: model_pill_txt_st
+                    { init_model_label }
+                }
+            }
+        };
         let attach_cb_opt: Option<ChatActionCallback> = on_attach.as_ref().map(Rc::clone);
-        let attach_btn: NodeId = EuvButton::new(CHAT_BTN_ATTACH.to_string(), base_tokens)
-            .ghost()
-            .small()
-            .disabled(disabled)
-            .on_click(move |_: &UiEvent| {
-                if let Some(cb) = &attach_cb_opt {
+        let attach_btn: NodeId = mount_chat_action_icon_btn(
+            CHAT_BTN_ATTACH,
+            base_tokens,
+            move |bounds: Rect, dl: &mut DisplayList, live_tok: ThemeTokens| {
+                let color: Color = live_tok.get_palette().get_muted_foreground();
+                draw_chat_attach_icon(bounds, dl, color);
+            },
+            move |_: &UiEvent| {
+                if !disabled && let Some(cb) = &attach_cb_opt {
                     cb();
                 }
-            })
-            .mount();
+            },
+        );
         let mut attach_chips: Vec<NodeId> = Vec::with_capacity(attachments.len());
         for att in attachments.iter() {
             let lbl: String = if att.get_size_label().is_empty() {
@@ -1318,14 +1690,26 @@ impl EuvChatComposer {
                     style: footer_st
                     row {
                         style: left_tools_st
-                        { attach_btn }
+                        if has_attach_cb {
+                            { attach_btn }
+                        }
                         if has_models {
                             { model_btn }
                         }
                     }
                     row {
-                        node_ref: action_host
-                        style: action_host_st
+                        style: right_tools_st
+                        if has_status_sig {
+                            text {
+                                node_ref: status_text_node
+                                style: status_txt_st
+                                { init_status_text }
+                            }
+                        }
+                        row {
+                            node_ref: action_host
+                            style: action_host_st
+                        }
                     }
                 }
             }
@@ -1333,23 +1717,84 @@ impl EuvChatComposer {
         if has_attach {
             ctx.append_many(attach_row, attach_chips.as_slice());
         }
+        let handle_key: SceneHandle = ctx.get_scene().clone();
+        let handle_btn_clear: SceneHandle = ctx.get_scene().clone();
         ctx.on_key(input_node, move |ui_event: &UiEvent| {
             if disabled {
                 return;
             }
             if let UiEventKind::KeyDown(KeyCode::Enter, mods) = ui_event.get_kind() {
                 if mods.get_shift() {
-                    let mut cur: String = value_sig.get_untracked();
-                    cur.push('\n');
-                    let _: bool = value_sig.set_if_changed(cur);
+                    let mut next_val: String = value_sig.get_untracked();
+                    let next_from_tree: Option<String> = handle_key.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(node) = tree.get_node_mut(input_node)
+                                && let NodeKind::Input(inp) = node.get_mut_kind()
+                            {
+                                inp.insert_str("\n");
+                                let updated: String = inp.get_value().clone();
+                                let next_h: f32 = compute_composer_height(updated.as_str());
+                                let _: &mut LayoutStyle = node
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_height(Length::Px(next_h));
+                                let dirty_mask: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                let dirty_all: u16 = dirty_mask | DIRTY_PAINT;
+                                tree.mark_dirty(input_node, dirty_all | DIRTY_TEXT);
+                                return Some(updated);
+                            }
+                            None
+                        },
+                        None,
+                    );
+                    if let Some(updated) = next_from_tree {
+                        next_val = updated;
+                    } else {
+                        next_val.push('\n');
+                    }
+                    let _: bool = value_sig.set_if_changed(next_val);
                 } else if !streaming_sig.get_untracked() {
-                    let cur: String = value_sig.get_untracked();
+                    let cur: String = handle_key.with_read(
+                        |tree: &SceneTree| {
+                            tree.get_node(input_node)
+                                .and_then(|node: &SceneNode| match node.get_kind() {
+                                    NodeKind::Input(inp) => Some(inp.get_value().clone()),
+                                    _ => None,
+                                })
+                                .unwrap_or_else(|| value_sig.get_untracked())
+                        },
+                        value_sig.get_untracked(),
+                    );
                     let trimmed: &str = cur.trim();
                     if !trimmed.is_empty() {
                         if let Some(cb) = &send_cb_key {
                             cb(trimmed);
                         }
-                        let _: bool = value_sig.set_if_changed(String::new());
+                        let _: bool = value_sig.set(String::new());
+                        let empty_h: f32 = compute_composer_height("");
+                        handle_key.with_write(
+                            |tree: &mut SceneTree| {
+                                if let Some(node) = tree.get_node_mut(input_node) {
+                                    let _: &mut LayoutStyle = node
+                                        .get_mut_style()
+                                        .get_mut_layout()
+                                        .set_height(Length::Px(empty_h));
+                                    if let NodeKind::Input(inp) = node.get_mut_kind() {
+                                        let _: &mut InputNodeState = inp.set_value(String::new());
+                                        let _: &mut InputNodeState = inp.set_caret(0);
+                                        let _: &mut InputNodeState = inp.set_selection_anchor(None);
+                                        let _: &mut InputNodeState = inp.set_preedit(String::new());
+                                    }
+                                    if let Some(a11y) = node.get_mut_a11y().as_mut() {
+                                        let _: &mut A11yProps = a11y.set_value(String::new());
+                                    }
+                                    let dirty_mask: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                    let dirty_all: u16 = dirty_mask | DIRTY_PAINT;
+                                    tree.mark_dirty(input_node, dirty_all | DIRTY_TEXT);
+                                }
+                            },
+                            (),
+                        );
                     }
                 }
             }
@@ -1357,6 +1802,7 @@ impl EuvChatComposer {
         let handle_val: SceneHandle = ctx.get_scene().clone();
         let handle_btn: SceneHandle = ctx.get_scene().clone();
         let handle_model: SceneHandle = ctx.get_scene().clone();
+        let handle_status: SceneHandle = ctx.get_scene().clone();
         let handle_theme: SceneHandle = ctx.get_scene().clone();
         let ctx_btn: Context = ctx.clone();
         let send_cb_btn: Option<ChatSendCallback> = on_send.as_ref().map(Rc::clone);
@@ -1374,17 +1820,23 @@ impl EuvChatComposer {
                                 .get_mut_layout()
                                 .set_height(Length::Px(next_h));
                             if let NodeKind::Input(inp) = node.get_mut_kind()
-                                && inp.get_value() != &next_val
+                                && (inp.get_value() != &next_val
+                                    || (next_val.is_empty() && !inp.get_preedit().is_empty()))
                             {
                                 let len: usize = next_val.len();
                                 let _: &mut InputNodeState = inp.set_value(next_val.clone());
                                 let _: &mut InputNodeState = inp.set_caret(len);
+                                if next_val.is_empty() {
+                                    let _: &mut InputNodeState = inp.set_selection_anchor(None);
+                                    let _: &mut InputNodeState = inp.set_preedit(String::new());
+                                }
                             }
                             if let Some(a11y) = node.get_mut_a11y().as_mut() {
                                 let _: &mut A11yProps = a11y.set_value(next_val);
                             }
                             let dirty_layout_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(input_node, dirty_layout_sub | DIRTY_PAINT);
+                            let dirty_all: u16 = dirty_layout_sub | DIRTY_PAINT;
+                            tree.mark_dirty(input_node, dirty_all | DIRTY_TEXT);
                         }
                     },
                     (),
@@ -1395,32 +1847,135 @@ impl EuvChatComposer {
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
                 let send_cb_local: Option<ChatSendCallback> = send_cb_btn.as_ref().map(Rc::clone);
                 let stop_cb_local: Option<ChatActionCallback> = stop_cb_btn.as_ref().map(Rc::clone);
+                let handle_btn_local: SceneHandle = handle_btn_clear.clone();
                 let btn_node: NodeId = with_context(ctx_btn.clone(), || {
+                    let live_pal: ThemePalette = tok.get_palette();
+                    let icon_st: Style = style! {
+                        Width(Length::Px(15.0))
+                        Height(Length::Px(15.0))
+                        PointerEvents::None
+                    };
                     if is_stream {
-                        EuvButton::new(CHAT_BTN_STOP.to_string(), tok)
-                            .destructive()
-                            .small()
-                            .on_click(move |_: &UiEvent| {
-                                if let Some(cb) = &stop_cb_local {
-                                    cb();
-                                }
-                            })
-                            .mount()
-                    } else {
-                        EuvButton::new(CHAT_BTN_SEND.to_string(), tok)
-                            .small()
-                            .disabled(disabled)
-                            .on_click(move |_: &UiEvent| {
-                                let cur: String = value_sig.get_untracked();
-                                let trimmed: &str = cur.trim();
-                                if !trimmed.is_empty() {
-                                    if let Some(cb) = &send_cb_local {
-                                        cb(trimmed);
+                        let stop_surf: SurfaceColors = live_pal.surface(SurfaceRole::Destructive);
+                        let stop_fg: Color = stop_surf.get_fg();
+                        let stop_st: Style = style! {
+                            Width(Length::Px(CHAT_COMPOSER_SEND_SIZE))
+                            Height(Length::Px(CHAT_COMPOSER_SEND_SIZE))
+                            FlexDirection::Row
+                            AlignItems::Center
+                            JustifyContent::Center
+                            Radius(RADIUS_PILL)
+                            Background(stop_surf.get_bg())
+                            CursorIcon::Pointer
+                            FlexShrink(0.0)
+                        };
+                        view! {
+                            row {
+                                style: stop_st
+                                role: A11yRole::Button
+                                a11y_label: CHAT_BTN_STOP.to_string()
+                                on_click: move |_: &UiEvent| {
+                                    if let Some(cb) = &stop_cb_local {
+                                        cb();
                                     }
-                                    let _: bool = value_sig.set_if_changed(String::new());
                                 }
-                            })
-                            .mount()
+                                canvas {
+                                    style: icon_st
+                                    painter: move |bounds: Rect, dl: &mut DisplayList| {
+                                        draw_chat_stop_icon(bounds, dl, stop_fg);
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        let send_surf: SurfaceColors = live_pal.surface(SurfaceRole::Primary);
+                        let send_fg: Color = send_surf.get_fg();
+                        let send_st: Style = style! {
+                            Width(Length::Px(CHAT_COMPOSER_SEND_SIZE))
+                            Height(Length::Px(CHAT_COMPOSER_SEND_SIZE))
+                            FlexDirection::Row
+                            AlignItems::Center
+                            JustifyContent::Center
+                            Radius(RADIUS_PILL)
+                            Background(send_surf.get_bg())
+                            if disabled { Opacity(0.45) } else { Opacity(1.0) }
+                            CursorIcon::Pointer
+                            FlexShrink(0.0)
+                        };
+                        view! {
+                            row {
+                                style: send_st
+                                role: A11yRole::Button
+                                a11y_label: CHAT_BTN_SEND.to_string()
+                                on_click: move |_: &UiEvent| {
+                                    if disabled {
+                                        return;
+                                    }
+                                    let cur: String = handle_btn_local.with_read(
+                                        |tree: &SceneTree| {
+                                            tree.get_node(input_node)
+                                            .and_then(|node: &SceneNode| match node.get_kind() {
+                                                NodeKind::Input(inp) => {
+                                                    Some(inp.get_value().clone())
+                                                }
+                                                _ => None,
+                                            })
+                                            .unwrap_or_else(|| value_sig.get_untracked())
+                                        },
+                                        value_sig.get_untracked(),
+                                    );
+                                    let trimmed: &str = cur.trim();
+                                    if !trimmed.is_empty() {
+                                        if let Some(cb) = &send_cb_local {
+                                            cb(trimmed);
+                                        }
+                                        let _: bool = value_sig.set(String::new());
+                                        let empty_h: f32 = compute_composer_height("");
+                                        handle_btn_local.with_write(
+                                            |tree: &mut SceneTree| {
+                                                if let Some(node) = tree.get_node_mut(input_node) {
+                                                    let _: &mut LayoutStyle = node
+                                                    .get_mut_style()
+                                                    .get_mut_layout()
+                                                    .set_height(Length::Px(empty_h));
+                                                    if let NodeKind::Input(inp) =
+                                                    node.get_mut_kind()
+                                                    {
+                                                        let _: &mut InputNodeState =
+                                                        inp.set_value(String::new());
+                                                        let _: &mut InputNodeState =
+                                                        inp.set_caret(0);
+                                                        let _: &mut InputNodeState =
+                                                        inp.set_selection_anchor(None);
+                                                        let _: &mut InputNodeState =
+                                                        inp.set_preedit(String::new());
+                                                    }
+                                                    if let Some(a11y) = node.get_mut_a11y().as_mut()
+                                                    {
+                                                        let _: &mut A11yProps =
+                                                        a11y.set_value(String::new());
+                                                    }
+                                                    let dirty_mask: u16 =
+                                                    DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                                    let dirty_all: u16 = dirty_mask | DIRTY_PAINT;
+                                                    tree.mark_dirty(
+                                                        input_node,
+                                                        dirty_all | DIRTY_TEXT,
+                                                    );
+                                                }
+                                            },
+                                            (),
+                                        );
+                                    }
+                                }
+                                canvas {
+                                    style: icon_st
+                                    painter: move |bounds: Rect, dl: &mut DisplayList| {
+                                        draw_chat_send_icon(bounds, dl, send_fg);
+                                    }
+                                }
+                            }
+                        }
                     }
                 });
                 handle_btn.replace_children_safe(action_host, vec![btn_node]);
@@ -1441,6 +1996,21 @@ impl EuvChatComposer {
                         {
                             let _: &mut SceneNode = node.set_kind(NodeKind::Text(next_lbl));
                             tree.mark_dirty(child_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            });
+            let _: Effect = Effect::new(move || {
+                let Some(sig) = status_sig_opt else {
+                    return;
+                };
+                let next_status: String = sig.get();
+                handle_status.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node) = tree.get_node_mut(status_text_node) {
+                            let _: &mut SceneNode = node.set_kind(NodeKind::Text(next_status));
+                            tree.mark_dirty(status_text_node, DIRTY_LAYOUT | DIRTY_PAINT);
                         }
                     },
                     (),
@@ -1468,8 +2038,8 @@ impl EuvChatComposer {
                             let _: &mut PaintStyle = node
                                 .get_mut_style()
                                 .get_mut_paint()
-                                .set_background(Some(pal.get_background()))
-                                .set_border(Border::new(gm.get_border_width(), surf.get_border()));
+                                .set_background(Some(COLOR_TRANSPARENT))
+                                .set_border(Border::new(0.0, COLOR_TRANSPARENT));
                             let _: &mut TextStyle =
                                 node.get_mut_style().get_mut_text().set_color(surf.get_fg());
                             tree.mark_dirty(input_node, DIRTY_PAINT);

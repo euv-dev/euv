@@ -148,8 +148,12 @@ pub(crate) const CODE_HINT_GET: &str = "GET ";
 pub(crate) const CODE_HINT_POST: &str = "POST ";
 pub(crate) const CODE_BUTTON_COPY: &str = "Copy";
 pub(crate) const CODE_BUTTON_COPIED: &str = "Copied";
+pub(crate) const CODE_BUTTON_EXPAND: &str = "Expand";
+pub(crate) const CODE_BUTTON_COLLAPSE: &str = "Collapse";
 pub(crate) const CODE_BUTTON_FULLSCREEN: &str = "Fullscreen";
 pub(crate) const CODE_BUTTON_CLOSE: &str = "Close";
+pub(crate) const CODE_LINE_SINGULAR: &str = "line";
+pub(crate) const CODE_LINE_PLURAL: &str = "lines";
 pub(crate) const CODE_FULLSCREEN_OVERLAY_NAME: &str = "EuvCodeBlockFullscreen";
 pub(crate) const CODE_THEME_LABEL_LIGHT: &str = "Eva Light Bold";
 pub(crate) const CODE_THEME_LABEL_DARK: &str = "Eva Dark Bold";
@@ -245,7 +249,7 @@ pub(crate) const MD_BADGE_HOST_PATTERNS: [&str; 8] = [
     "actions/workflows/",
     "crates.io/crates/",
 ];
-pub(crate) const MD_IMAGE_LOADING_LABEL: &str = "Loading image...";
+pub(crate) const MD_IMAGE_LOADING_PLACEHOLDER_HEIGHT: f32 = 160.0;
 pub(crate) const MD_IMAGE_LIGHTBOX_OVERLAY_NAME: &str = "EuvMarkdownImageLightbox";
 pub(crate) const MD_LIGHTBOX_A11Y_PREVIEW: &str = "Image preview";
 pub(crate) const MD_LIGHTBOX_A11Y_ZOOM_OUT: &str = "Zoom out";
@@ -261,7 +265,9 @@ pub(crate) const MD_LIGHTBOX_DBLCLICK_DIST_PX: f32 = 24.0;
 pub(crate) const MD_LIGHTBOX_DRAG_THRESHOLD_PX: f32 = 4.0;
 pub(crate) const MD_LIGHTBOX_FIT_WIDTH_RATIO: f32 = 0.90;
 pub(crate) const MD_LIGHTBOX_FIT_HEIGHT_RATIO: f32 = 0.82;
-pub(crate) const MD_LIGHTBOX_WHEEL_SENSITIVITY: f32 = 0.002;
+pub(crate) const MD_LIGHTBOX_WHEEL_SENSITIVITY: f32 = 0.0065;
+pub(crate) const MD_LIGHTBOX_WHEEL_MIN_FACTOR: f32 = 0.5;
+pub(crate) const MD_LIGHTBOX_WHEEL_MAX_FACTOR: f32 = 2.0;
 pub(crate) const MD_LIGHTBOX_BUTTON_SIZE: f32 = 32.0;
 pub(crate) const MD_LIGHTBOX_ICON_SIZE: f32 = 14.0;
 pub(crate) const MD_LIGHTBOX_SCRIM_ALPHA: u8 = 219;

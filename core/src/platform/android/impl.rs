@@ -634,7 +634,7 @@ impl PlatformBackend for AndroidPlatform {
     ///
     /// - `Vec<WindowEvent>` - Pending events.
     fn poll_events(&mut self) -> Vec<WindowEvent> {
-        take(self.get_mut_pending_events())
+        drain_events_preserving_capacity(self.get_mut_pending_events())
     }
 
     /// Pauses or resumes the Android Choreographer / NDK frame pump flag.
