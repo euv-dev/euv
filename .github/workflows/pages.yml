@@ -1,4 +1,4 @@
-name: Deploy Pages
+name: deploy pages
 
 on:
   push:
@@ -22,21 +22,21 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Checkout
+      - name: checkout
         uses: actions/checkout@v4
 
-      - name: Setup Python
+      - name: setup python
         uses: actions/setup-python@v5
         with:
           python-version: '3.13'
 
-      - name: Install Rust WebAssembly toolchain
+      - name: install rust webassembly toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           targets: wasm32-unknown-unknown
 
-      - name: Resolve workspace and wasm-bindgen versions
+      - name: resolve workspace and wasm-bindgen versions
         id: versions
         run: |
           set -euo pipefail
@@ -75,14 +75,14 @@ jobs:
           print(f'wasm_bindgen={wb_version}')
           PY
 
-      - name: Cache wasm-bindgen-cli
+      - name: cache wasm-bindgen-cli
         id: cache_wasm_bindgen
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/wasm-bindgen
           key: wasm-bindgen-cli-${{ steps.versions.outputs.wasm_bindgen }}-${{ runner.os }}
 
-      - name: Install wasm-bindgen-cli and optional wasm-opt
+      - name: install wasm-bindgen-cli and optional wasm-opt
         env:
           WASM_BINDGEN_VERSION: ${{ steps.versions.outputs.wasm_bindgen }}
         run: |
@@ -121,7 +121,7 @@ jobs:
             echo "wasm-opt unavailable; euv build will skip optional binaryen pass"
           fi
 
-      - name: Build release WebAssembly showcase bundle
+      - name: build release webassembly showcase bundle
         run: |
           set -euo pipefail
           cargo build --profile cli-fast -p euv-cli
@@ -132,16 +132,16 @@ jobs:
             --verify
           ls -la dist/web
 
-      - name: Upload GitHub Pages artifact
+      - name: upload github pages artifact
         uses: actions/upload-pages-artifact@v4
         with:
           path: dist/web
 
-      - name: Deploy to GitHub Pages
+      - name: deploy to github pages
         id: deployment
         uses: actions/deploy-pages@v4
 
-      - name: Verify live GitHub Pages deployment
+      - name: verify live github pages deployment
         env:
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
           EXPECTED_VERSION: ${{ steps.versions.outputs.workspace }}
