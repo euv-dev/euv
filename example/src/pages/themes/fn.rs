@@ -64,25 +64,25 @@ pub(crate) fn mount_theme_swatch(idx: usize, tokens: ThemeTokens) -> NodeId {
         let (bg, _): (Color, Color) = themes_role_colors(&live.get_palette(), idx);
         style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Px(THEMES_SWATCH_HEIGHT))
-            Padding(Edges::symmetric(0.0, SPACE_MD))
-            Gap(SPACE_XS)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(THEMES_SWATCH_HEIGHT))
+            Padding::new(Edges::symmetric(0.0, SPACE_MD))
+            Gap::new(SPACE_XS)
             JustifyContent::Center
             Overflow::Hidden
-            Background(bg)
+            Background::new(bg)
             Border::new(live.get_geometry().get_border_width(), live.get_palette().get_border())
-            Radius(live.get_geometry().get_radius_lg())
+            Radius::new(live.get_geometry().get_radius_lg())
         }
     };
     let name_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let (_, fg): (Color, Color) = themes_role_colors(&live.get_palette(), idx);
         let mut computed_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(live.get_geometry().get_font_body())
+            Width::new(Length::Percent(100.0))
+            FontSize::new(live.get_geometry().get_font_body())
             FontWeight::SemiBold
-            TextColor(fg)
+            TextColor::new(fg)
         };
         computed_style.get_mut_text().set_line_height(1.25);
         computed_style
@@ -91,10 +91,10 @@ pub(crate) fn mount_theme_swatch(idx: usize, tokens: ThemeTokens) -> NodeId {
         let live: ThemeTokens = use_live_tokens(tokens);
         let (_, fg): (Color, Color) = themes_role_colors(&live.get_palette(), idx);
         let mut element_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(live.get_geometry().get_font_body() - 1.5)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(live.get_geometry().get_font_body() - 1.5)
             FontFamily::Monospace
-            TextColor(fg)
+            TextColor::new(fg)
         };
         element_style.get_mut_text().set_line_height(1.25);
         element_style
@@ -151,21 +151,21 @@ pub(crate) fn mount_radius_tile(idx: usize, tokens: ThemeTokens) -> NodeId {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         style! {
-            Width(Length::Px(THEMES_RADIUS_TILE))
-            Height(Length::Px(THEMES_RADIUS_TILE))
-            Background(live_p.get_primary().with_alpha(36))
+            Width::new(Length::Px(THEMES_RADIUS_TILE))
+            Height::new(Length::Px(THEMES_RADIUS_TILE))
+            Background::new(live_p.get_primary().with_alpha(36))
             Border::new(2.0, live_p.get_primary())
-            Radius(themes_radius_value(&live.get_geometry(), idx))
+            Radius::new(themes_radius_value(&live.get_geometry(), idx))
         }
     };
     let column_tertiary_style: Style = style! {
         AlignItems::Center
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
     };
     let text_fifth_style: Style = style! {
-        FontSize(12.0)
+        FontSize::new(12.0)
         FontFamily::Monospace
-        TextColor(palette.get_muted_foreground())
+        TextColor::new(palette.get_muted_foreground())
     };
     let mut tile_node: NodeId = NodeId::default();
     let col_node: NodeId = view! {
@@ -210,29 +210,29 @@ pub(crate) fn mount_token_row(
     let palette: ThemePalette = tokens.get_palette();
     let value_txt: String = format!("{value:.0}px");
     let row_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         AlignItems::Center
-        Gap(SPACE_MD)
+        Gap::new(SPACE_MD)
     };
     let text_tertiary_style: Style = style! {
-        Width(Length::Px(96.0))
-        FlexShrink(0.0)
-        FontSize(12.5)
+        Width::new(Length::Px(96.0))
+        FlexShrink::new(0.0)
+        FontSize::new(12.5)
         FontFamily::Monospace
-        TextColor(palette.get_muted_foreground())
+        TextColor::new(palette.get_muted_foreground())
     };
     let row_quaternary_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         AlignItems::Center
         Overflow::Hidden
     };
     let text_quaternary_style: Style = style! {
-        FlexShrink(0.0)
-        FontSize(12.5)
+        FlexShrink::new(0.0)
+        FontSize::new(12.5)
         FontFamily::Monospace
-        TextColor(palette.get_foreground())
+        TextColor::new(palette.get_foreground())
     };
     view! {
         row {
@@ -268,11 +268,11 @@ pub(crate) fn mount_scale_bar(width: f32, height: f32, tokens: ThemeTokens) -> N
     let bar_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Px(width))
-            Height(Length::Px(height))
-            Background(live.get_palette().get_primary().with_alpha(64))
+            Width::new(Length::Px(width))
+            Height::new(Length::Px(height))
+            Background::new(live.get_palette().get_primary().with_alpha(64))
             Border::new(1.0, live.get_palette().get_primary())
-            Radius(live.get_geometry().get_radius_sm())
+            Radius::new(live.get_geometry().get_radius_sm())
         }
     };
     let bar_node: NodeId = view! {
@@ -371,15 +371,15 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     live_p.interaction_colors(role, active, hovered_sig.get(), pressed_sig.get());
                 style! {
                     FlexDirection::Row
-                    Width(Length::Percent(100.0))
-                    Height(Length::Px(live_g.get_control_sm()))
-                    Padding(Edges::symmetric(0.0, SPACE_SM))
+                    Width::new(Length::Percent(100.0))
+                    Height::new(Length::Px(live_g.get_control_sm()))
+                    Padding::new(Edges::symmetric(0.0, SPACE_SM))
                     AlignItems::Center
-                    Gap(SPACE_SM)
+                    Gap::new(SPACE_SM)
                     Overflow::Hidden
-                    Background(surface.get_bg())
+                    Background::new(surface.get_bg())
                     Border::new(live_g.get_border_width(), surface.get_border())
-                    Radius(live_g.get_radius_md())
+                    Radius::new(live_g.get_radius_md())
                     CursorIcon::Pointer
                 }
             };
@@ -399,12 +399,12 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     live_p.get_border()
                 };
                 style! {
-                    Width(Length::Px(10.0))
-                    Height(Length::Px(10.0))
-                    FlexShrink(0.0)
-                    Background(preview.get_primary())
+                    Width::new(Length::Px(10.0))
+                    Height::new(Length::Px(10.0))
+                    FlexShrink::new(0.0)
+                    Background::new(preview.get_primary())
                     Border::new(live_g.get_border_width(), border_c)
-                    Radius(THEMES_PILL_RADIUS)
+                    Radius::new(THEMES_PILL_RADIUS)
                 }
             };
             let lbl_style = move || -> Style {
@@ -418,16 +418,16 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 };
                 let surface: SurfaceColors = live_p.interaction_colors(role, active, false, false);
                 style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    MinWidth(Length::Px(0.0))
-                    FontSize(12.5)
+                    FlexGrow::new(1.0)
+                    FlexShrink::new(1.0)
+                    MinWidth::new(Length::Px(0.0))
+                    FontSize::new(12.5)
                     if active {
                         FontWeight::SemiBold
                     } else {
                         FontWeight::Medium
                     }
-                    TextColor(surface.get_fg())
+                    TextColor::new(surface.get_fg())
                     Overflow::Hidden
                     TextOverflow::Ellipsis
                 }
@@ -499,9 +499,9 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         .map(|(idx, value): (usize, &f32)| {
             let size: f32 = *value;
             let text_secondary_style: Style = style! {
-                FontSize(size)
+                FontSize::new(size)
                 FontWeight::SemiBold
-                TextColor(palette.get_foreground())
+                TextColor::new(palette.get_foreground())
                 Overflow::Hidden
                 TextOverflow::Ellipsis
             };
@@ -525,15 +525,15 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let preview_query: Signal<String> = Signal::new(String::new());
     let preview_switch: Signal<bool> = Signal::new(true);
     let text_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(14.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(14.0)
         FontWeight::SemiBold
-        TextColor(palette.get_foreground())
+        TextColor::new(palette.get_foreground())
     };
     let grid_style: Style = style! {
-        Width(Length::Percent(100.0))
-        GridColumns(2)
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        GridColumns::new(2)
+        Gap::new(SPACE_SM)
     };
     let selector_card: NodeId = view! {
         EuvCard {
@@ -571,10 +571,10 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         }
     };
     let row_secondary_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexWrap::Wrap
         AlignItems::Center
-        Gap(SPACE_SM)
+        Gap::new(SPACE_SM)
     };
     let preview_card: NodeId = view! {
         EuvCard {
@@ -631,8 +631,8 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         }
     };
     let column_secondary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
     };
     let rail: NodeId = view! {
         column {
@@ -644,9 +644,9 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let scale_cards: Vec<NodeId> = vec![
         {
             let row_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexWrap::Wrap
-                Gap(SPACE_LG)
+                Gap::new(SPACE_LG)
             };
             view! {
                 EuvCard {
@@ -687,8 +687,8 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     ];
     let scale_grid: NodeId = mount_responsive_grid(scale_cards, 2);
     let column_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
     };
     let main: NodeId = view! {
         column {

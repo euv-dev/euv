@@ -65,18 +65,18 @@ impl CounterCard {
         let container_style: Style = style! {
             FlexDirection::Column
             Overflow::Hidden
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_XL))
-            Gap(SPACE_MD)
-            Background(palette.get_card())
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_XL))
+            Gap::new(SPACE_MD)
+            Background::new(palette.get_card())
             Border::new(geometry.get_border_width(), palette.get_border())
-            Radius(geometry.get_radius_lg())
+            Radius::new(geometry.get_radius_lg())
         };
         let text_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(20.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(20.0)
             FontWeight::Bold
-            TextColor(palette.get_foreground())
+            TextColor::new(palette.get_foreground())
         };
 
         let count_text = move || -> String { format!("Count: {}", count.get()) };

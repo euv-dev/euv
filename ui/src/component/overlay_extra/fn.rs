@@ -22,13 +22,13 @@ pub(crate) fn mount_floating_portal_backdrop(
     let backdrop_style: Style = style! {
         if init_open { Display::Flex } else { Display::None }
         Position::Fixed
-        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
-        Background(COLOR_TRANSPARENT)
+        Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
+        Background::new(COLOR_TRANSPARENT)
         if init_open { PointerEvents::Auto } else { PointerEvents::None }
-        StopScrollPropagation(true)
-        ZIndex(z_index.saturating_sub(1))
+        StopScrollPropagation::new(true)
+        ZIndex::new(z_index.saturating_sub(1))
     };
     let backdrop: NodeId = view! {
         portal {

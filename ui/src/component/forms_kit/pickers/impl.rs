@@ -388,107 +388,107 @@ impl EuvDateRangePicker {
         let trigger_idle: SurfaceColors = Self::trigger_colors(init_palette, false);
         let card_surface: SurfaceColors = init_palette.surface(SurfaceRole::Card);
         let root_base_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_XS)
-            if disabled { Opacity(PICKER_DISABLED_OPACITY) } else { Opacity(1.0) }
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_XS)
+            if disabled { Opacity::new(PICKER_DISABLED_OPACITY) } else { Opacity::new(1.0) }
             if disabled { PointerEvents::None } else { PointerEvents::Auto }
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let trigger_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(init_geometry.get_control_md()))
-            Padding(Edges::symmetric(0.0, SPACE_MD))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(init_geometry.get_control_md()))
+            Padding::new(Edges::symmetric(0.0, SPACE_MD))
             JustifyContent::SpaceBetween
             AlignItems::Center
-            Gap(SPACE_SM)
-            Background(trigger_idle.get_bg())
+            Gap::new(SPACE_SM)
+            Background::new(trigger_idle.get_bg())
             Border::new(init_geometry.get_border_width(), trigger_idle.get_border())
-            Radius(init_geometry.get_radius_md())
+            Radius::new(init_geometry.get_radius_md())
             Overflow::Hidden
             CursorIcon::Pointer
         };
         let trigger_text_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            FontSize(13.0)
-            TextColor(trigger_idle.get_fg())
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            FontSize::new(13.0)
+            TextColor::new(trigger_idle.get_fg())
             TextOverflow::Ellipsis
         };
         let clear_btn_idle: SurfaceColors =
             init_palette.interaction_colors(InteractionRole::GhostSurface, false, false, false);
         let clear_btn_style: Style = style! {
             if init_range.is_empty() { Display::None } else { Display::Flex }
-            Width(Length::Px(22.0))
-            Height(Length::Px(22.0))
+            Width::new(Length::Px(22.0))
+            Height::new(Length::Px(22.0))
             JustifyContent::Center
             AlignItems::Center
-            Background(clear_btn_idle.get_bg())
-            Radius(RADIUS_PILL)
+            Background::new(clear_btn_idle.get_bg())
+            Radius::new(RADIUS_PILL)
             CursorIcon::Pointer
-            StopEventPropagation(true)
+            StopEventPropagation::new(true)
         };
         let clear_text_style: Style = style! {
-            FontSize(12.0)
+            FontSize::new(12.0)
             FontWeight::SemiBold
-            TextColor(clear_btn_idle.get_fg())
+            TextColor::new(clear_btn_idle.get_fg())
         };
         let chevron_style: Style = style! {
-            Width(Length::Px(12.0))
-            Height(Length::Px(12.0))
-            FlexShrink(0.0)
+            Width::new(Length::Px(12.0))
+            Height::new(Length::Px(12.0))
+            FlexShrink::new(0.0)
         };
         let popover_style: Style = style! {
             if init_open { Display::Flex } else { Display::None }
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_MD))
-            Gap(SPACE_SM)
-            Background(card_surface.get_bg())
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_MD))
+            Gap::new(SPACE_SM)
+            Background::new(card_surface.get_bg())
             Border::new(init_geometry.get_border_width(), card_surface.get_border())
-            Radius(init_geometry.get_radius_lg())
+            Radius::new(init_geometry.get_radius_lg())
             init_geometry.get_shadow_md()
             Overflow::Hidden
         };
         let presets_row_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexWrap::Wrap
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let nav_row_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             JustifyContent::SpaceBetween
             AlignItems::Center
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
         };
         let nav_btn_idle: SurfaceColors =
             init_palette.interaction_colors(InteractionRole::OutlineSurface, false, false, false);
         let nav_btn_style: Style = style! {
-            Width(Length::Px(28.0))
-            Height(Length::Px(28.0))
+            Width::new(Length::Px(28.0))
+            Height::new(Length::Px(28.0))
             JustifyContent::Center
             AlignItems::Center
-            Background(nav_btn_idle.get_bg())
+            Background::new(nav_btn_idle.get_bg())
             Border::new(init_geometry.get_border_width(), nav_btn_idle.get_border())
-            Radius(init_geometry.get_radius_md())
+            Radius::new(init_geometry.get_radius_md())
             CursorIcon::Pointer
         };
         let nav_btn_text_style: Style = style! {
-            FontSize(13.0)
+            FontSize::new(13.0)
             FontWeight::SemiBold
-            TextColor(nav_btn_idle.get_fg())
+            TextColor::new(nav_btn_idle.get_fg())
         };
         let month_title_style: Style = style! {
-            FontSize(13.0)
+            FontSize::new(13.0)
             FontWeight::SemiBold
-            TextColor(card_surface.get_fg())
+            TextColor::new(card_surface.get_fg())
         };
         let weekday_row_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(CONTROL_INSET)
+            Width::new(Length::Percent(100.0))
+            Gap::new(CONTROL_INSET)
         };
         let grid_col_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(CONTROL_INSET)
+            Width::new(Length::Percent(100.0))
+            Gap::new(CONTROL_INSET)
         };
         let placeholder_for_label: String = resolved_placeholder;
         let trigger_label_fn = move || -> String {
@@ -557,19 +557,19 @@ impl EuvDateRangePicker {
         for preset in presets.into_iter() {
             let mut p_txt: NodeId = NodeId::default();
             let p_style: Style = style! {
-                Height(Length::Px(26.0))
-                Padding(Edges::symmetric(0.0, SPACE_SM))
+                Height::new(Length::Px(26.0))
+                Padding::new(Edges::symmetric(0.0, SPACE_SM))
                 JustifyContent::Center
                 AlignItems::Center
-                Background(preset_idle.get_bg())
+                Background::new(preset_idle.get_bg())
                 Border::new(init_geometry.get_border_width(), preset_idle.get_border())
-                Radius(init_geometry.get_radius_sm())
+                Radius::new(init_geometry.get_radius_sm())
                 CursorIcon::Pointer
             };
             let p_txt_style: Style = style! {
-                FontSize(11.0)
+                FontSize::new(11.0)
                 FontWeight::Medium
-                TextColor(preset_idle.get_fg())
+                TextColor::new(preset_idle.get_fg())
             };
             let on_preset = move |_: &UiEvent| {
                 let resolved: EuvDateRange = preset.resolve(anchor_today);
@@ -614,16 +614,16 @@ impl EuvDateRangePicker {
         for wd in DATE_RANGE_WEEKDAYS.into_iter() {
             let mut wd_txt: NodeId = NodeId::default();
             let wd_cell_style: Style = style! {
-                FlexGrow(1.0)
-                FlexBasis(Length::Px(0.0))
-                Height(Length::Px(22.0))
+                FlexGrow::new(1.0)
+                FlexBasis::new(Length::Px(0.0))
+                Height::new(Length::Px(22.0))
                 JustifyContent::Center
                 AlignItems::Center
             };
             let wd_txt_style: Style = style! {
-                FontSize(11.0)
+                FontSize::new(11.0)
                 FontWeight::Medium
-                TextColor(weekday_fg)
+                TextColor::new(weekday_fg)
             };
             let wd_node: NodeId = view! {
                 row {
@@ -656,9 +656,9 @@ impl EuvDateRangePicker {
                     let slot: usize = week_idx * 7 + col_idx;
                     if slot < leading || slot >= total_slots {
                         let empty_cell_style: Style = style! {
-                            FlexGrow(1.0)
-                            FlexBasis(Length::Px(0.0))
-                            Height(Length::Px(DATE_CELL_HEIGHT))
+                            FlexGrow::new(1.0)
+                            FlexBasis::new(Length::Px(0.0))
+                            Height::new(Length::Px(DATE_CELL_HEIGHT))
                         };
                         let empty_node: NodeId = view! {
                             view {
@@ -676,19 +676,19 @@ impl EuvDateRangePicker {
                     let cell_colors: SurfaceColors =
                         Self::day_cell_colors(live_p, is_ep, in_span, is_hov);
                     let cell_style: Style = style! {
-                        FlexGrow(1.0)
-                        FlexBasis(Length::Px(0.0))
-                        Height(Length::Px(DATE_CELL_HEIGHT))
+                        FlexGrow::new(1.0)
+                        FlexBasis::new(Length::Px(0.0))
+                        Height::new(Length::Px(DATE_CELL_HEIGHT))
                         JustifyContent::Center
                         AlignItems::Center
-                        Background(cell_colors.get_bg())
-                        Radius(live_g.get_radius_sm())
+                        Background::new(cell_colors.get_bg())
+                        Radius::new(live_g.get_radius_sm())
                         CursorIcon::Pointer
                     };
                     let cell_txt_style: Style = style! {
-                        FontSize(12.0)
+                        FontSize::new(12.0)
                         if is_ep { FontWeight::SemiBold } else { FontWeight::Normal }
-                        TextColor(cell_colors.get_fg())
+                        TextColor::new(cell_colors.get_fg())
                     };
                     let on_day_click = move |_: &UiEvent| {
                         let prev_r: EuvDateRange = range_sig.get_untracked();
@@ -727,8 +727,8 @@ impl EuvDateRangePicker {
                     cells.push(cell_node);
                 }
                 let week_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    Gap(CONTROL_INSET)
+                    Width::new(Length::Percent(100.0))
+                    Gap::new(CONTROL_INSET)
                 };
                 let week_node: NodeId = view! {
                     row {
@@ -1478,34 +1478,34 @@ impl EuvRangeSlider {
         };
         let badge_surface: SurfaceColors = init_palette.surface(SurfaceRole::Secondary);
         let root_base_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(40.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(40.0))
             AlignItems::Center
-            Gap(SPACE_SM)
-            StopEventPropagation(true)
-            if disabled { Opacity(PICKER_DISABLED_OPACITY) } else { Opacity(1.0) }
+            Gap::new(SPACE_SM)
+            StopEventPropagation::new(true)
+            if disabled { Opacity::new(PICKER_DISABLED_OPACITY) } else { Opacity::new(1.0) }
             if disabled { PointerEvents::None } else { PointerEvents::Auto }
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let badge_style: Style = style! {
-            MinWidth(Length::Px(44.0))
-            Height(Length::Px(24.0))
-            Padding(Edges::symmetric(0.0, SPACE_XS))
+            MinWidth::new(Length::Px(44.0))
+            Height::new(Length::Px(24.0))
+            Padding::new(Edges::symmetric(0.0, SPACE_XS))
             JustifyContent::Center
             AlignItems::Center
-            Background(badge_surface.get_bg())
+            Background::new(badge_surface.get_bg())
             Border::new(init_geometry.get_border_width(), badge_surface.get_border())
-            Radius(init_geometry.get_radius_sm())
+            Radius::new(init_geometry.get_radius_sm())
         };
         let badge_text_style: Style = style! {
-            FontSize(11.0)
+            FontSize::new(11.0)
             FontWeight::Medium
-            TextColor(badge_surface.get_fg())
+            TextColor::new(badge_surface.get_fg())
         };
         let canvas_style: Style = style! {
-            FlexGrow(1.0)
-            Height(Length::Px(40.0))
-            StopEventPropagation(true)
+            FlexGrow::new(1.0)
+            Height::new(Length::Px(40.0))
+            StopEventPropagation::new(true)
             CursorIcon::Pointer
         };
         let low_text = move || -> String { format!("{:.1}", range_sig.get().0) };
@@ -2147,35 +2147,35 @@ impl EuvFileUpload {
         let meta_fg: Color = init_palette
             .readable_foreground_with(init_palette.get_muted_foreground(), drop_idle.get_bg());
         let root_base_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_SM)
-            if disabled { Opacity(PICKER_DISABLED_OPACITY) } else { Opacity(1.0) }
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_SM)
+            if disabled { Opacity::new(PICKER_DISABLED_OPACITY) } else { Opacity::new(1.0) }
             if disabled { PointerEvents::None } else { PointerEvents::Auto }
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let dropzone_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_LG))
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_LG))
             AlignItems::Center
             JustifyContent::Center
-            Gap(SPACE_XS)
-            Background(drop_idle.get_bg())
+            Gap::new(SPACE_XS)
+            Background::new(drop_idle.get_bg())
             Border::new(init_geometry.get_border_width(), drop_idle.get_border())
-            Radius(init_geometry.get_radius_lg())
+            Radius::new(init_geometry.get_radius_lg())
             CursorIcon::Pointer
         };
         let prompt_style: Style = style! {
-            FontSize(13.0)
+            FontSize::new(13.0)
             FontWeight::Medium
-            TextColor(drop_idle.get_fg())
+            TextColor::new(drop_idle.get_fg())
         };
         let meta_style: Style = style! {
-            FontSize(12.0)
-            TextColor(meta_fg)
+            FontSize::new(12.0)
+            TextColor::new(meta_fg)
         };
         let list_col_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_XS)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_XS)
         };
         let on_pick_cb: Option<UiEventHandler> = on_pick.clone();
         let on_drop_click = move |ui_event: &UiEvent| {
@@ -2215,43 +2215,43 @@ impl EuvFileUpload {
                     EuvUploadStatus::Error => (FILE_STATUS_ERROR, EuvTone::Destructive),
                 };
                 let card_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    Padding(Edges::all(SPACE_SM))
-                    Gap(SPACE_XS)
-                    Background(c_surf.get_bg())
+                    Width::new(Length::Percent(100.0))
+                    Padding::new(Edges::all(SPACE_SM))
+                    Gap::new(SPACE_XS)
+                    Background::new(c_surf.get_bg())
                     Border::new(live_g.get_border_width(), c_surf.get_border())
-                    Radius(live_g.get_radius_md())
+                    Radius::new(live_g.get_radius_md())
                 };
                 let top_row_style: Style = style! {
-                    Width(Length::Percent(100.0))
+                    Width::new(Length::Percent(100.0))
                     JustifyContent::SpaceBetween
                     AlignItems::Center
-                    Gap(SPACE_SM)
+                    Gap::new(SPACE_SM)
                 };
                 let info_col_style: Style = style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    MinWidth(Length::Px(0.0))
-                    Gap(2.0)
+                    FlexGrow::new(1.0)
+                    FlexShrink::new(1.0)
+                    MinWidth::new(Length::Px(0.0))
+                    Gap::new(2.0)
                 };
                 let name_style: Style = style! {
-                    FontSize(13.0)
+                    FontSize::new(13.0)
                     FontWeight::Medium
-                    TextColor(c_surf.get_fg())
+                    TextColor::new(c_surf.get_fg())
                     TextOverflow::Ellipsis
                 };
                 let size_style: Style = style! {
-                    FontSize(11.0)
-                    TextColor(muted_fg)
+                    FontSize::new(11.0)
+                    TextColor::new(muted_fg)
                 };
                 let actions_row_style: Style = style! {
                     AlignItems::Center
-                    Gap(SPACE_XS)
-                    FlexShrink(0.0)
+                    Gap::new(SPACE_XS)
+                    FlexShrink::new(0.0)
                 };
                 let err_style: Style = style! {
-                    FontSize(11.0)
-                    TextColor(err_fg)
+                    FontSize::new(11.0)
+                    TextColor::new(err_fg)
                 };
                 let retry_id: String = item_id.clone();
                 let retry_cb_local: Option<EuvFileItemCallback> = on_retry_cb.clone();

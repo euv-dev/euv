@@ -14,8 +14,8 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let host: GameEngineHost = state.get_game_host().clone();
     let fs_2d_open: Signal<bool> = state.get_game_fullscreen_open();
     let viewport: NodeId = host.mount_viewport(style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
     });
     let fs_enter_btn: NodeId = mount_game_fullscreen_enter_button(fs_2d_open, tokens);
     let vp_sig: Signal<Size> = use_viewport_size();
@@ -24,11 +24,11 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         let height_val: f32 = adaptive_viewport_height(vp_sig.get().get_height());
         style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Px(height_val))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(height_val))
             Overflow::Hidden
             Border::new(live.get_geometry().get_border_width(), live.get_palette().get_border())
-            Radius(live.get_geometry().get_radius_md())
+            Radius::new(live.get_geometry().get_radius_md())
         }
     };
     let viewport_frame: NodeId = view! {
@@ -42,8 +42,8 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let audio_bar: NodeId =
         mount_game_audio_controls_row(state, viewport, ROUTE_GAME, GAME_HUD_CONTROLS_HINT, tokens);
     let card_col_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let arena_card: NodeId = view! {
         EuvCard {
@@ -84,8 +84,8 @@ pub(crate) fn mount_game_fullscreen_enter_button(
 ) -> NodeId {
     let corner_style: Style = style! {
         Position::Absolute
-        Inset(Some(SPACE_SM), Some(SPACE_SM), None, None)
-        ZIndex(2)
+        Inset::new(Some(SPACE_SM), Some(SPACE_SM), None, None)
+        ZIndex::new(2)
     };
     EuvFullscreenButton::enter(tokens)
         .fullscreen_sig(open)
@@ -118,12 +118,12 @@ pub(crate) fn mount_game_fullscreen_portal(
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let fs_viewport: NodeId = host.mount_viewport(style! {
         Position::Absolute
-        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
+        Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
         Overflow::Hidden
-        StopScrollPropagation(true)
-        StopEventPropagation(true)
+        StopScrollPropagation::new(true)
+        StopEventPropagation::new(true)
     });
     let init_dark: ThemeTokens =
         ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark);
@@ -136,27 +136,27 @@ pub(crate) fn mount_game_fullscreen_portal(
             resolve_fullscreen_corner_insets(vp_sig.get(), safe_sig.get());
         style! {
             Position::Absolute
-            Inset(Some(top_inset), Some(right_inset), None, None)
-            ZIndex(2)
+            Inset::new(Some(top_inset), Some(right_inset), None, None)
+            ZIndex::new(2)
         }
     };
     let portal_style: Style = style! {
         FlexDirection::Column
         Display::None
         Position::Fixed
-        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
-        Padding(Edges::all(0.0))
-        Margin(Edges::all(0.0))
-        Background(init_dark_p.get_background())
+        Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
+        Padding::new(Edges::all(0.0))
+        Margin::new(Edges::all(0.0))
+        Background::new(init_dark_p.get_background())
         Border::new(0.0, COLOR_TRANSPARENT)
-        Radius(0.0)
+        Radius::new(0.0)
         Overflow::Hidden
         PointerEvents::None
-        StopScrollPropagation(true)
-        StopEventPropagation(true)
-        ZIndex(Z_INDEX_FULLSCREEN)
+        StopScrollPropagation::new(true)
+        StopEventPropagation::new(true)
+        ZIndex::new(Z_INDEX_FULLSCREEN)
     };
     let portal: NodeId = view! {
         portal {
@@ -313,11 +313,11 @@ pub(crate) fn mount_game_audio_controls_row(
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::Center
-            FlexShrink(0.0)
-            Height(Length::Px(geo.get_control_sm()))
-            Padding(Edges::symmetric(0.0, SPACE_SM))
-            Radius(geo.get_radius_sm())
-            Background(surf.get_bg())
+            FlexShrink::new(0.0)
+            Height::new(Length::Px(geo.get_control_sm()))
+            Padding::new(Edges::symmetric(0.0, SPACE_SM))
+            Radius::new(geo.get_radius_sm())
+            Background::new(surf.get_bg())
             Border::new(geo.get_border_width(), surf.get_border())
             CursorIcon::Pointer
         }
@@ -331,9 +331,9 @@ pub(crate) fn mount_game_audio_controls_row(
             pal.surface(SurfaceRole::Primary)
         };
         style! {
-            FontSize(11.5)
+            FontSize::new(11.5)
             FontWeight::SemiBold
-            TextColor(surf.get_fg())
+            TextColor::new(surf.get_fg())
         }
     };
     let on_mute_click = move |_: &UiEvent| {
@@ -345,19 +345,19 @@ pub(crate) fn mount_game_audio_controls_row(
     let hint_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            FontSize(12.0)
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            FontSize::new(12.0)
             FontFamily::Monospace
-            TextColor(live.get_palette().get_muted_foreground())
+            TextColor::new(live.get_palette().get_muted_foreground())
         }
     };
     let row_style: Style = style! {
         FlexDirection::Row
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         AlignItems::Center
-        Gap(SPACE_SM)
+        Gap::new(SPACE_SM)
     };
     let row_node: NodeId = view! {
         row {

@@ -746,8 +746,8 @@ fn split_pane_drag_clamping_double_click_reset_and_vertical_mode() {
         let a: NodeId = view! { text { "Pane A" } };
         let b: NodeId = view! { text { "Pane B" } };
         let sp_style: Style = style! {
-            Width(Length::Px(800.0))
-            Height(Length::Px(400.0))
+            Width::new(Length::Px(800.0))
+            Height::new(Length::Px(400.0))
         };
         EuvSplitPane::new(h_ratio, a, b, tokens)
             .min_ratio(0.2)
@@ -802,8 +802,8 @@ fn split_pane_drag_clamping_double_click_reset_and_vertical_mode() {
         let top: NodeId = view! { text { "Top Pane" } };
         let bot: NodeId = view! { text { "Bottom Pane" } };
         let sp_style: Style = style! {
-            Width(Length::Px(600.0))
-            Height(Length::Px(400.0))
+            Width::new(Length::Px(600.0))
+            Height::new(Length::Px(400.0))
         };
         EuvSplitPane::new(v_ratio, top, bot, tokens)
             .min_ratio(0.25)
@@ -1335,9 +1335,9 @@ fn adaptive_split_pane_and_masonry_tightly_hug_content_height_across_breakpoints
             };
             masonry_ref.set(masonry_node);
             let page_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Padding(Edges::all(SPACE_MD))
-                Gap(SPACE_MD)
+                Width::new(Length::Percent(100.0))
+                Padding::new(Edges::all(SPACE_MD))
+                Gap::new(SPACE_MD)
             };
             view! {
                 column {

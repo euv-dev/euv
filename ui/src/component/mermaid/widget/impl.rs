@@ -338,80 +338,80 @@ impl EuvMermaid {
                 paint_modal_copy_icon,
             );
             let column_secondary_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Height(Length::Percent(100.0))
-                FlexGrow(1.0)
-                Padding(Edges::all(0.0))
-                Margin(Edges::all(0.0))
-                Background(live_eva.get_background())
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Percent(100.0))
+                FlexGrow::new(1.0)
+                Padding::new(Edges::all(0.0))
+                Margin::new(Edges::all(0.0))
+                Background::new(live_eva.get_background())
                 Border::new(0.0, COLOR_TRANSPARENT)
-                Radius(0.0)
+                Radius::new(0.0)
                 Overflow::Hidden
-                StopEventPropagation(true)
+                StopEventPropagation::new(true)
             };
             let row_sixth_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FlexShrink(0.0)
-                Padding(init_fs.get_header_padding())
+                Width::new(Length::Percent(100.0))
+                FlexShrink::new(0.0)
+                Padding::new(init_fs.get_header_padding())
                 JustifyContent::SpaceBetween
                 AlignItems::Center
-                Gap(SPACE_SM)
+                Gap::new(SPACE_SM)
                 Overflow::Hidden
-                Background(modal_header_surface.get_bg())
+                Background::new(modal_header_surface.get_bg())
             };
             let row_seventh_style: Style = style! {
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
                 AlignItems::Center
-                Gap(SPACE_SM)
+                Gap::new(SPACE_SM)
                 Overflow::Hidden
             };
             let row_eighth_style: Style = toolbar_action_badge_style(live_tok);
             let text_tertiary_style: Style = style! {
-                FontSize(10.5)
+                FontSize::new(10.5)
                 FontWeight::Bold
-                TextColor(modal_action_surface.get_fg())
+                TextColor::new(modal_action_surface.get_fg())
                 TextOverflow::Clip
             };
             let text_quaternary_style: Style = style! {
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
                 Overflow::Hidden
                 TextOverflow::Ellipsis
-                FontSize(13.0)
+                FontSize::new(13.0)
                 FontWeight::SemiBold
-                TextColor(modal_header_surface.get_fg())
+                TextColor::new(modal_header_surface.get_fg())
             };
             let row_ninth_style: Style = style! {
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
                 AlignItems::Center
-                Gap(SPACE_XS)
+                Gap::new(SPACE_XS)
             };
             let view_secondary_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Height(Length::Px(1.0))
-                Background(live_p.get_border())
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Px(1.0))
+                Background::new(live_p.get_border())
             };
             let scroll_secondary_style: Style = style! {
                 modal_scroll_st
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinHeight(Length::Px(0.0))
-                Width(Length::Percent(100.0))
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                MinHeight::new(Length::Px(0.0))
+                Width::new(Length::Percent(100.0))
                 AlignItems::Start
-                Padding(Edges::new(
+                Padding::new(Edges::new(
                     SPACE_MD,
                     SPACE_MD + init_body.get_right(),
                     SPACE_MD + init_body.get_bottom(),
                     SPACE_MD + init_body.get_left()
                 ))
-                StopScrollPropagation(true)
+                StopScrollPropagation::new(true)
             };
             let canvas_quaternary_style: Style = style! {
-                Width(Length::Px(modal_base_w))
-                Height(Length::Px(modal_base_h))
-                FlexShrink(0.0)
+                Width::new(Length::Px(modal_base_w))
+                Height::new(Length::Px(modal_base_h))
+                FlexShrink::new(0.0)
                 CursorIcon::Grab
             };
             let modal_panel: NodeId = view! {
@@ -561,86 +561,86 @@ impl EuvMermaid {
                 .set_max_height(Length::Px(max_h));
         }
         let column_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Background(eva.get_background())
+            Width::new(Length::Percent(100.0))
+            Background::new(eva.get_background())
             Border::new(geometry.get_border_width(), palette.get_border())
-            Radius(geometry.get_radius_lg())
+            Radius::new(geometry.get_radius_lg())
             Overflow::Hidden
         };
         let row_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
             JustifyContent::SpaceBetween
             AlignItems::Center
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
             Overflow::Hidden
-            Background(header_surface.get_bg())
+            Background::new(header_surface.get_bg())
         };
         let row_secondary_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
             AlignItems::Center
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
             Overflow::Hidden
         };
         let row_tertiary_style: Style = toolbar_action_badge_style(tokens);
         let text_style: Style = style! {
-            FontSize(10.5)
+            FontSize::new(10.5)
             FontWeight::Bold
-            TextColor(action_surface.get_fg())
+            TextColor::new(action_surface.get_fg())
             TextOverflow::Clip
         };
         let text_secondary_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
             Overflow::Hidden
             TextOverflow::Ellipsis
-            FontSize(12.0)
+            FontSize::new(12.0)
             FontWeight::SemiBold
-            TextColor(header_surface.get_fg())
+            TextColor::new(header_surface.get_fg())
         };
         let row_quaternary_style: Style = style! {
-            FlexShrink(0.0)
+            FlexShrink::new(0.0)
             AlignItems::Center
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let view_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(1.0))
-            Background(palette.get_border())
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(1.0))
+            Background::new(palette.get_border())
         };
         let scroll_style: Style = style! {
             inline_scroll_st
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             AlignItems::Start
         };
         let canvas_secondary_style: Style = style! {
-            Width(Length::Px(nat_sz.get_width()))
-            Height(Length::Px(nat_sz.get_height()))
-            FlexShrink(0.0)
+            Width::new(Length::Px(nat_sz.get_width()))
+            Height::new(Length::Px(nat_sz.get_height()))
+            FlexShrink::new(0.0)
             CursorIcon::Grab
         };
         let portal_style: Style = style! {
             FlexDirection::Column
             Display::None
             Position::Fixed
-            Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(0.0))
-            Margin(Edges::all(0.0))
+            Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(0.0))
+            Margin::new(Edges::all(0.0))
             JustifyContent::Start
             AlignItems::Stretch
-            Background(eva.get_background())
+            Background::new(eva.get_background())
             Border::new(0.0, COLOR_TRANSPARENT)
-            Radius(0.0)
+            Radius::new(0.0)
             Overflow::Hidden
             PointerEvents::None
-            StopScrollPropagation(true)
-            StopEventPropagation(true)
-            ZIndex(Z_INDEX_FULLSCREEN)
+            StopScrollPropagation::new(true)
+            StopEventPropagation::new(true)
+            ZIndex::new(Z_INDEX_FULLSCREEN)
         };
         let inline_fs_btn: NodeId = EuvFullscreenButton::enter(base_tokens)
             .a11y_label(MERMAID_BUTTON_FULLSCREEN)

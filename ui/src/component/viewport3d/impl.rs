@@ -945,16 +945,16 @@ impl EuvViewport3D {
         let inline_overlay_style: Style = style! {
             FlexDirection::Row
             Position::Absolute
-            Inset(Some(SPACE_SM), Some(SPACE_SM), None, None)
+            Inset::new(Some(SPACE_SM), Some(SPACE_SM), None, None)
             AlignItems::Center
-            Gap(SPACE_XS)
-            ZIndex(10)
+            Gap::new(SPACE_XS)
+            ZIndex::new(10)
         };
         let base_container_style: Style = style! {
             FlexDirection::Row
-            Width(Length::Percent(100.0))
-            Height(Length::Px(VIEWPORT3D_DEFAULT_HEIGHT))
-            Gap(SPACE_MD)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(VIEWPORT3D_DEFAULT_HEIGHT))
+            Gap::new(SPACE_MD)
             AlignItems::Stretch
             Overflow::Hidden
         };
@@ -962,13 +962,13 @@ impl EuvViewport3D {
         let stage_style: Style = style! {
             FlexDirection::Column
             Position::Relative
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            Height(Length::Percent(100.0))
-            Background(palette.get_media_surface())
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            Height::new(Length::Percent(100.0))
+            Background::new(palette.get_media_surface())
             Border::new(geometry.get_border_width(), palette.get_border())
-            Radius(geometry.get_radius_md())
+            Radius::new(geometry.get_radius_md())
             Overflow::Hidden
         };
         let inspector_rail_opt: Option<NodeId> = if inspector_enabled {
@@ -1014,19 +1014,19 @@ impl EuvViewport3D {
             FlexDirection::Column
             Display::None
             Position::Fixed
-            Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(0.0))
-            Margin(Edges::all(0.0))
-            Background(palette.get_media_surface())
+            Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(0.0))
+            Margin::new(Edges::all(0.0))
+            Background::new(palette.get_media_surface())
             Border::new(0.0, COLOR_TRANSPARENT)
-            Radius(0.0)
+            Radius::new(0.0)
             Overflow::Hidden
             PointerEvents::None
-            StopScrollPropagation(true)
-            StopEventPropagation(true)
-            ZIndex(Z_INDEX_FULLSCREEN)
+            StopScrollPropagation::new(true)
+            StopEventPropagation::new(true)
+            ZIndex::new(Z_INDEX_FULLSCREEN)
         };
         let mut fs_portal: NodeId = NodeId::default();
         let root: NodeId = view! {
@@ -1103,13 +1103,13 @@ impl EuvViewport3D {
             let fs_root_style: Style = style! {
                 FlexDirection::Column
                 Position::Relative
-                Width(Length::Percent(100.0))
-                Height(Length::Percent(100.0))
-                Padding(Edges::all(0.0))
-                Margin(Edges::all(0.0))
-                Background(live_p.get_media_surface())
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Percent(100.0))
+                Padding::new(Edges::all(0.0))
+                Margin::new(Edges::all(0.0))
+                Background::new(live_p.get_media_surface())
                 Overflow::Hidden
-                StopEventPropagation(true)
+                StopEventPropagation::new(true)
             };
             let fs_controls_style = move || -> Style {
                 let (top_inset, right_inset): (f32, f32) =
@@ -1117,9 +1117,9 @@ impl EuvViewport3D {
                 style! {
                     FlexDirection::Row
                     Position::Absolute
-                    Inset(Some(top_inset), Some(right_inset), None, None)
+                    Inset::new(Some(top_inset), Some(right_inset), None, None)
                     AlignItems::Center
-                    ZIndex(10)
+                    ZIndex::new(10)
                 }
             };
             view! {

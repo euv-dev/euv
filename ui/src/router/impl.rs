@@ -869,24 +869,24 @@ impl EuvRouterOutlet {
             let portal_style: Style = style! {
                 Display::None
                 Position::Fixed
-                Inset(None, Some(0.0), Some(bottom_inset), Some(0.0))
-                Width(Length::Percent(100.0))
+                Inset::new(None, Some(0.0), Some(bottom_inset), Some(0.0))
+                Width::new(Length::Percent(100.0))
                 JustifyContent::Center
                 AlignItems::Center
                 PointerEvents::None
-                ZIndex(Z_INDEX_EXIT_TOAST)
+                ZIndex::new(Z_INDEX_EXIT_TOAST)
             };
             let row_style: Style = style! {
-                Padding(Edges::symmetric(10.0, 20.0))
-                Background(Color::rgba(17, 24, 39, 236))
+                Padding::new(Edges::symmetric(10.0, 20.0))
+                Background::new(Color::rgba(17, 24, 39, 236))
                 Border::new(1.0, Color::rgba(255, 255, 255, 36))
-                Radius(EXIT_TOAST_RADIUS)
+                Radius::new(EXIT_TOAST_RADIUS)
                 Shadow::new(0.0, 8.0, 24.0, 0.0, Color::rgba(0, 0, 0, 84))
             };
             let text_style: Style = style! {
-                FontSize(13.5)
+                FontSize::new(13.5)
                 FontWeight::Medium
-                TextColor(Color::rgb(248, 250, 252))
+                TextColor::new(Color::rgb(248, 250, 252))
                 TextAlign::Center
             };
             view! {

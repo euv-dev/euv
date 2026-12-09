@@ -510,7 +510,7 @@ fn all_forms_kit_components_mount_interact_and_switch_light_dark_themes_cleanly(
             .hint("Enter your legal name")
             .error(Some(name_err))
             .child(input_child)
-            .style(style! { Padding(Edges::all(SPACE_XS)) })
+            .style(style! { Padding::new(Edges::all(SPACE_XS)) })
             .mount();
         let date_node: NodeId = view! {
             EuvDateRangePicker {
@@ -621,9 +621,9 @@ fn all_forms_kit_components_mount_interact_and_switch_light_dark_themes_cleanly(
             }
         };
         let container_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_MD))
-            Gap(SPACE_SM)
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_MD))
+            Gap::new(SPACE_SM)
         };
         view! {
             column {
@@ -787,8 +787,8 @@ fn rich_select_cascader_and_date_range_picker_interactive_handlers_work() {
             }
         };
         let wrap_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_SM)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_SM)
         };
         view! {
             column {
@@ -894,8 +894,8 @@ fn search_bar_autocomplete_and_mention_input_interactive_handlers_work() {
         })
         .mount();
         let wrap_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_SM)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_SM)
         };
         view! {
             column {
@@ -961,8 +961,8 @@ fn range_slider_keyboard_step_and_file_upload_actions_work() {
             })
             .mount();
         let wrap_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_SM)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_SM)
         };
         view! {
             column {
@@ -1221,7 +1221,7 @@ fn range_slider_overlap_pointer_and_keyboard_disambiguation_at_min_mid_max() {
         };
         root_c.set(slider_node);
         let wrap_style: Style = style! {
-            Width(Length::Px(360.0))
+            Width::new(Length::Px(360.0))
         };
         view! {
             column {

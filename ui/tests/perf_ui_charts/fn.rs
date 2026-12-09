@@ -41,8 +41,8 @@ fn echart_hover_skips_data_view_and_layout_while_updating_tooltip_and_retained_s
     let option: EuvChartOption = build_sample_hover_line_option();
     let _: NodeId = app.mount(move || {
         let chart_style: Style = style! {
-            Width(Length::Px(720.0))
-            Height(Length::Px(360.0))
+            Width::new(Length::Px(720.0))
+            Height::new(Length::Px(360.0))
         };
         view! {
             EuvEChart {
@@ -145,10 +145,10 @@ fn echart_lazy_option_loader_defers_offscreen_cards_until_visible() {
     let _: NodeId = app.mount(move || {
         let mut scroll_id: NodeId = NodeId::default();
         let scroll_style: Style = style! {
-            Width(Length::Px(800.0))
-            Height(Length::Px(420.0))
+            Width::new(Length::Px(800.0))
+            Height::new(Length::Px(420.0))
             FlexDirection::Column
-            Gap(SPACE_MD)
+            Gap::new(SPACE_MD)
             Overflow::Scroll
         };
         let root: NodeId = view! {
@@ -169,9 +169,9 @@ fn echart_lazy_option_loader_defers_offscreen_cards_until_visible() {
                 build_sample_hover_line_option()
             });
             let chart_style: Style = style! {
-                Width(Length::Px(760.0))
-                Height(Length::Px(340.0))
-                FlexShrink(0.0)
+                Width::new(Length::Px(760.0))
+                Height::new(Length::Px(340.0))
+                FlexShrink::new(0.0)
             };
             let card_node: NodeId = view! {
                 EuvEChart {
@@ -243,7 +243,7 @@ fn app_shell_fps_hud_skips_sub_integer_deltas_and_idle_updates_and_hides_closed_
     let mut app: App = new_headless_app(1280, 800);
     let _: NodeId = app.mount(move || {
         let sidebar_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
         };
         let sidebar: NodeId = view! {
             column {
@@ -252,7 +252,7 @@ fn app_shell_fps_hud_skips_sub_integer_deltas_and_idle_updates_and_hides_closed_
             }
         };
         let content_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
         };
         let content: NodeId = view! {
             column {

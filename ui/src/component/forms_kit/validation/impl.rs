@@ -520,30 +520,30 @@ impl EuvFormField {
             Color,
         ) = Self::caption_colors(init_palette);
         let root_base_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_XS)
-            if disabled { Opacity(FORM_FIELD_DISABLED_OPACITY) } else { Opacity(1.0) }
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_XS)
+            if disabled { Opacity::new(FORM_FIELD_DISABLED_OPACITY) } else { Opacity::new(1.0) }
             if disabled { PointerEvents::None } else { PointerEvents::Auto }
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let label_row_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             AlignItems::Center
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let label_text_style: Style = style! {
-            FontSize(FORM_FIELD_LABEL_FONT_SIZE)
+            FontSize::new(FORM_FIELD_LABEL_FONT_SIZE)
             FontWeight::Medium
-            TextColor(label_fg)
+            TextColor::new(label_fg)
         };
         let req_text_style: Style = style! {
-            FontSize(FORM_FIELD_LABEL_FONT_SIZE)
+            FontSize::new(FORM_FIELD_LABEL_FONT_SIZE)
             FontWeight::SemiBold
-            TextColor(required_fg)
+            TextColor::new(required_fg)
         };
         let body_col_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_XS)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_XS)
         };
         let init_caption_state: (String, Color, bool) = {
             let active_err: Option<String> = error_sig_opt
@@ -570,9 +570,9 @@ impl EuvFormField {
         let init_caption_visible: bool = !init_caption_state.0.trim().is_empty();
         let caption_style: Style = style! {
             if init_caption_visible { Display::Flex } else { Display::None }
-            Width(Length::Percent(100.0))
-            FontSize(FORM_FIELD_CAPTION_FONT_SIZE)
-            TextColor(init_caption_state.1)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(FORM_FIELD_CAPTION_FONT_SIZE)
+            TextColor::new(init_caption_state.1)
         };
         let a11y_group_label: String = if label_owned.trim().is_empty() {
             FORM_FIELD_A11Y_FALLBACK.to_string()

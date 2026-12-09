@@ -34,20 +34,20 @@ pub fn run() -> Result<(), PlatformError> {
         let container_style: Style = style! {
             FlexDirection::Column
             Overflow::Hidden
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_LG))
-            Gap(SPACE_MD)
-            Background(p.get_background())
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_LG))
+            Gap::new(SPACE_MD)
+            Background::new(p.get_background())
         };
         let count_text = move || -> String { format!("Count: {}", count.get()) };
         let on_increment = move |_: &UiEvent| {
             let _: bool = count.set(count.get_untracked() + 1);
         };
         let text_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(18.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(18.0)
             FontWeight::SemiBold
-            TextColor(p.get_foreground())
+            TextColor::new(p.get_foreground())
         };
         view! {
             view {

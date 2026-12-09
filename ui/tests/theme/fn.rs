@@ -335,19 +335,19 @@ fn multi_hop_theme_switch_preserves_radii_layout_contrast_and_live_form_controls
         seg_root = seg;
         inp_node = element_id;
         let column_tertiary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_MD))
-            Gap(SPACE_MD)
-            Background(theme_palette.get_background())
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_MD))
+            Gap::new(SPACE_MD)
+            Background::new(theme_palette.get_background())
         };
         let row_tertiary_style: Style = style! {
-            Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-            Background(theme_palette.get_primary())
-            Radius(geometry.get_radius_md())
+            Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
+            Background::new(theme_palette.get_primary())
+            Radius::new(geometry.get_radius_md())
         };
         let text_fifth_style: Style = style! {
-            TextColor(theme_palette.get_primary_foreground())
-            FontSize(13.0)
+            TextColor::new(theme_palette.get_primary_foreground())
+            FontSize::new(13.0)
         };
         view! {
             column {
@@ -610,10 +610,10 @@ fn hard_contrast_safety_net_repairs_clashing_text_and_hover_backgrounds() {
     let root: NodeId = app.mount(|| {
         let lp: ThemePalette = light.get_palette();
         let column_secondary_style: Style = style! {
-            Background(lp.get_card())
+            Background::new(lp.get_card())
         };
         let text_quaternary_style: Style = style! {
-            TextColor(Color::hex(0x121212))
+            TextColor::new(Color::hex(0x121212))
         };
         view! {
             column {
@@ -704,7 +704,7 @@ fn kitchen_sink_scene_tree_wcag_contrast_and_invariance_across_switches_and_trig
         let theme_palette: ThemePalette = init_tok.get_palette();
         let m_body: NodeId = {
             let text_tertiary_style: Style = style! {
-                TextColor(theme_palette.get_card_foreground())
+                TextColor::new(theme_palette.get_card_foreground())
             };
             view! {
                 text { style: text_tertiary_style
@@ -713,7 +713,7 @@ fn kitchen_sink_scene_tree_wcag_contrast_and_invariance_across_switches_and_trig
         };
         let d_body: NodeId = {
             let text_secondary_style: Style = style! {
-                TextColor(theme_palette.get_card_foreground())
+                TextColor::new(theme_palette.get_card_foreground())
             };
             view! {
                 text { style: text_secondary_style
@@ -722,7 +722,7 @@ fn kitchen_sink_scene_tree_wcag_contrast_and_invariance_across_switches_and_trig
         };
         let s_body: NodeId = {
             let text_style: Style = style! {
-                TextColor(theme_palette.get_card_foreground())
+                TextColor::new(theme_palette.get_card_foreground())
             };
             view! {
                 text { style: text_style
@@ -730,7 +730,7 @@ fn kitchen_sink_scene_tree_wcag_contrast_and_invariance_across_switches_and_trig
             }
         };
         let euv_icon_style: Style = style! {
-            TextColor(theme_palette.get_foreground())
+            TextColor::new(theme_palette.get_foreground())
         };
         let ic: NodeId = view! {
             EuvIcon {
@@ -756,15 +756,15 @@ fn kitchen_sink_scene_tree_wcag_contrast_and_invariance_across_switches_and_trig
             .variant(EuvButtonVariant::Ghost)
             .mount();
         let column_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_MD)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_MD)
         };
         let row_style: Style = style! {
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
             FlexWrap::Wrap
         };
         let row_secondary_style: Style = style! {
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
         };
         let content: NodeId = view! {
             column {

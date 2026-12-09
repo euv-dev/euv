@@ -385,32 +385,32 @@ impl EuvTabs {
         let bar_st: Style = style! {
             FlexDirection::Row
             FlexWrap::NoWrap
-            Width(Length::Percent(100.0))
-            Gap(CONTROL_INSET)
-            Padding(Edges::all(CONTROL_INSET))
+            Width::new(Length::Percent(100.0))
+            Gap::new(CONTROL_INSET)
+            Padding::new(Edges::all(CONTROL_INSET))
             Overflow::Hidden
-            Background(init_p.get_muted())
-            Radius(track_radius)
+            Background::new(init_p.get_muted())
+            Radius::new(track_radius)
         };
         let base_tab_st: Style = style! {
             FlexDirection::Row
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            FlexBasis(Length::Px(0.0))
-            MinWidth(Length::Px(0.0))
-            Height(Length::Px(init_g.get_control_sm()))
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            FlexBasis::new(Length::Px(0.0))
+            MinWidth::new(Length::Px(0.0))
+            Height::new(Length::Px(init_g.get_control_sm()))
             JustifyContent::Center
             AlignItems::Center
-            Padding(Edges::symmetric(0.0, tab_pad_x))
+            Padding::new(Edges::symmetric(0.0, tab_pad_x))
             Overflow::Hidden
-            Radius(tab_radius)
+            Radius::new(tab_radius)
             CursorIcon::Pointer
         };
         let base_lbl_st: Style = style! {
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            MaxWidth(Length::Percent(100.0))
-            FontSize(tab_font_size)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            MaxWidth::new(Length::Percent(100.0))
+            FontSize::new(tab_font_size)
             FontWeight::Medium
             TextAlign::Center
             TextOverflow::Ellipsis
@@ -665,18 +665,18 @@ impl EuvBottomNav {
         let row_quaternary_style: Style = style! {
             initial_display
             Position::Absolute
-            Inset(Some(0.0), None, None, Some(0.0))
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(init_slot_edges)
-            ZIndex(0)
+            Inset::new(Some(0.0), None, None, Some(0.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(init_slot_edges)
+            ZIndex::new(0)
             PointerEvents::None
         };
         let view_tertiary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Radius(pill_radius)
-            Background(init_primary.get_bg())
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Radius::new(pill_radius)
+            Background::new(init_primary.get_bg())
             Overflow::Hidden
         };
         let indicator_node: NodeId = view! {
@@ -694,26 +694,26 @@ impl EuvBottomNav {
             initial_display
             if init_vertical { FlexDirection::Column } else { FlexDirection::Row }
             Position::Absolute
-            Inset(Some(0.0), None, None, Some(0.0))
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
+            Inset::new(Some(0.0), None, None, Some(0.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
             JustifyContent::Start
             AlignItems::Center
-            Gap(0.0)
-            ZIndex(-1)
+            Gap::new(0.0)
+            ZIndex::new(-1)
             PointerEvents::None
         };
         let view_style: Style = style! {
             initial_spacer_display
-            Width(if init_vertical { Length::Px(1.0) } else { Length::Percent(initial_spacer_pct) })
-            Height(if init_vertical { Length::Percent(initial_spacer_pct) } else { Length::Px(1.0) })
-            FlexShrink(0.0)
+            Width::new(if init_vertical { Length::Px(1.0) } else { Length::Percent(initial_spacer_pct) })
+            Height::new(if init_vertical { Length::Percent(initial_spacer_pct) } else { Length::Px(1.0) })
+            FlexShrink::new(0.0)
             PointerEvents::None
         };
         let view_secondary_style: Style = style! {
-            Width(if init_vertical { Length::Percent(100.0) } else { Length::Percent(slot_pct) })
-            Height(if init_vertical { Length::Percent(slot_pct) } else { Length::Percent(100.0) })
-            FlexShrink(0.0)
+            Width::new(if init_vertical { Length::Percent(100.0) } else { Length::Percent(slot_pct) })
+            Height::new(if init_vertical { Length::Percent(slot_pct) } else { Length::Percent(100.0) })
+            FlexShrink::new(0.0)
             PointerEvents::None
         };
         let indicator_track: NodeId = view! {
@@ -764,8 +764,8 @@ impl EuvBottomNav {
                 draw_bottom_nav_icon(bounds, display_list, &icon_path, &icon_label, col);
             };
             let canvas_style: Style = style! {
-                Width(Length::Px(20.0))
-                Height(Length::Px(18.0))
+                Width::new(Length::Px(20.0))
+                Height::new(Length::Px(18.0))
             };
             let icon_canvas: NodeId = view! {
                 canvas {
@@ -776,32 +776,32 @@ impl EuvBottomNav {
             let mut tab_col: NodeId = NodeId::default();
             let mut label_node: NodeId = NodeId::default();
             let row_secondary_style: Style = style! {
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
-                MinHeight(Length::Px(0.0))
-                Width(if init_vertical { Length::Percent(100.0) } else { Length::Auto })
-                Height(if init_vertical { Length::Auto } else { Length::Percent(100.0) })
-                Padding(init_slot_edges)
-                ZIndex(1)
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
+                MinHeight::new(Length::Px(0.0))
+                Width::new(if init_vertical { Length::Percent(100.0) } else { Length::Auto })
+                Height::new(if init_vertical { Length::Auto } else { Length::Percent(100.0) })
+                Padding::new(init_slot_edges)
+                ZIndex::new(1)
             };
             let column_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Height(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Percent(100.0))
                 JustifyContent::Center
                 AlignItems::Center
-                Gap(2.0)
-                Padding(Edges::symmetric(2.0, 4.0))
-                Radius(pill_radius)
+                Gap::new(2.0)
+                Padding::new(Edges::symmetric(2.0, 4.0))
+                Radius::new(pill_radius)
                 Overflow::Hidden
-                Background(init_tab_bg)
+                Background::new(init_tab_bg)
                 CursorIcon::Pointer
             };
             let text_style: Style = style! {
                 if init_icon_only { Display::None } else { Display::Flex }
-                FontSize(10.5)
+                FontSize::new(10.5)
                 if init_under { FontWeight::Bold } else { FontWeight::Medium }
-                TextColor(init_fg)
+                TextColor::new(init_fg)
                 TextAlign::Center
                 TextOverflow::Clip
             };
@@ -848,11 +848,11 @@ impl EuvBottomNav {
         );
         let row_style: Style = style! {
             if init_vertical { FlexDirection::Column } else { FlexDirection::Row }
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
             JustifyContent::SpaceBetween
             AlignItems::Center
-            Gap(0.0)
+            Gap::new(0.0)
             Overflow::Hidden
         };
         let bar_node: NodeId = view! {

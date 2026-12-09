@@ -36,11 +36,11 @@ pub(crate) fn mount_stable_log_box(
             Display::None
         };
         let slot_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(SYSTEM_LOG_ROW_HEIGHT))
-            FontSize(12.0)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(SYSTEM_LOG_ROW_HEIGHT))
+            FontSize::new(12.0)
             FontFamily::Monospace
-            TextColor(initial_color)
+            TextColor::new(initial_color)
             Overflow::Hidden
             TextOverflow::Ellipsis
             initial_display
@@ -54,12 +54,12 @@ pub(crate) fn mount_stable_log_box(
         slot_ids.push(slot_node);
     }
     let container_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Padding(Edges::all(SPACE_SM))
-        Gap(SPACE_XS)
-        Background(palette.get_muted())
+        Width::new(Length::Percent(100.0))
+        Padding::new(Edges::all(SPACE_SM))
+        Gap::new(SPACE_XS)
+        Background::new(palette.get_muted())
         Border::new(geometry.get_border_width(), palette.get_border())
-        Radius(geometry.get_radius_md())
+        Radius::new(geometry.get_radius_md())
         Overflow::Hidden
     };
     let box_node: NodeId = view! {
@@ -292,26 +292,26 @@ pub(crate) fn mount_system_event_card(
         TextSelectMode::SelectAndCopy
     };
     let column_fifth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let text_eighth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.5)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(13.5)
         FontWeight::SemiBold
-        TextColor(palette.get_primary())
+        TextColor::new(palette.get_primary())
     };
     let text_ninth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.5)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.5)
         FontWeight::Medium
-        TextColor(palette.get_card_foreground())
+        TextColor::new(palette.get_card_foreground())
     };
     let text_tenth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
         FontFamily::Monospace
-        TextColor(palette.get_foreground())
+        TextColor::new(palette.get_foreground())
     };
     let card: NodeId = view! {
         EuvCard {
@@ -418,11 +418,11 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
     let mut ctx: Context = current_context();
     let scene_handle: SceneHandle = ctx.get_scene().clone();
     let empty_text_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Px(SYSTEM_LOG_ROW_HEIGHT))
-        FontSize(12.0)
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(SYSTEM_LOG_ROW_HEIGHT))
+        FontSize::new(12.0)
         FontFamily::Monospace
-        TextColor(palette.get_muted_foreground())
+        TextColor::new(palette.get_muted_foreground())
         Overflow::Hidden
         TextOverflow::Ellipsis
         Display::Flex
@@ -443,41 +443,41 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
         let mut badge_box_id: NodeId = NodeId::default();
         let mut badge_text_id: NodeId = NodeId::default();
         let row_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
             AlignItems::Center
             JustifyContent::SpaceBetween
-            Gap(SPACE_SM)
-            Background(palette.get_card())
+            Gap::new(SPACE_SM)
+            Background::new(palette.get_card())
             Border::new(geometry.get_border_width(), palette.get_border())
-            Radius(geometry.get_radius_sm())
+            Radius::new(geometry.get_radius_sm())
             Overflow::Hidden
             Display::None
         };
         let path_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            Height(Length::Px(SYSTEM_LOG_ROW_HEIGHT))
-            FontSize(12.0)
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            Height::new(Length::Px(SYSTEM_LOG_ROW_HEIGHT))
+            FontSize::new(12.0)
             FontFamily::Monospace
-            TextColor(palette.get_card_foreground())
+            TextColor::new(palette.get_card_foreground())
             Overflow::Hidden
             TextOverflow::Ellipsis
         };
         let badge_box_style: Style = style! {
-            FlexShrink(0.0)
-            Padding(Edges::symmetric(2.0, SPACE_SM))
+            FlexShrink::new(0.0)
+            Padding::new(Edges::symmetric(2.0, SPACE_SM))
             AlignItems::Center
             JustifyContent::Center
-            Background(primary_badge_colors.get_bg())
-            Radius(geometry.get_radius_sm())
+            Background::new(primary_badge_colors.get_bg())
+            Radius::new(geometry.get_radius_sm())
             Overflow::Hidden
         };
         let badge_text_style: Style = style! {
-            FontSize(11.0)
+            FontSize::new(11.0)
             FontWeight::SemiBold
-            TextColor(primary_badge_colors.get_fg())
+            TextColor::new(primary_badge_colors.get_fg())
             TextOverflow::Clip
         };
         let row_id: NodeId = view! {
@@ -503,12 +503,12 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
         slot_nodes.push(row_id);
     }
     let column_quaternary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Padding(Edges::all(SPACE_SM))
-        Gap(SPACE_XS)
-        Background(palette.get_muted())
+        Width::new(Length::Percent(100.0))
+        Padding::new(Edges::all(SPACE_SM))
+        Gap::new(SPACE_XS)
+        Background::new(palette.get_muted())
         Border::new(geometry.get_border_width(), palette.get_border())
-        Radius(geometry.get_radius_md())
+        Radius::new(geometry.get_radius_md())
         Overflow::Hidden
     };
     let list_col: NodeId = view! {
@@ -594,20 +594,20 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
         (),
     );
     let column_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let text_quaternary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.5)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(13.5)
         FontWeight::SemiBold
-        TextColor(palette.get_primary())
+        TextColor::new(palette.get_primary())
     };
     let text_fifth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
         FontFamily::Monospace
-        TextColor(palette.get_muted_foreground())
+        TextColor::new(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -692,14 +692,14 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
         };
         style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Px(112.0))
-            Padding(Edges::all(SPACE_MD))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(112.0))
+            Padding::new(Edges::all(SPACE_MD))
             JustifyContent::Center
-            Gap(SPACE_XS)
-            Background(bg)
+            Gap::new(SPACE_XS)
+            Background::new(bg)
             Border::new(lg.get_border_width().max(1.0), border_col)
-            Radius(lg.get_radius_md())
+            Radius::new(lg.get_radius_md())
             CursorIcon::Pointer
             Overflow::Hidden
         }
@@ -713,10 +713,10 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
             lp.get_foreground()
         };
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(13.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(13.0)
             FontWeight::SemiBold
-            TextColor(fg)
+            TextColor::new(fg)
         }
     };
     let pad_coords_style = move || -> Style {
@@ -728,10 +728,10 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
             lp.get_muted_foreground()
         };
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
             FontFamily::Monospace
-            TextColor(fg)
+            TextColor::new(fg)
         }
     };
     let pad_coords_text = move || -> String {
@@ -826,14 +826,14 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
         tokens,
     );
     let column_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let text_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.5)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.5)
         FontWeight::SemiBold
-        TextColor(palette.get_primary())
+        TextColor::new(palette.get_primary())
     };
     let mut pad_node: NodeId = NodeId::default();
     let card_node: NodeId = view! {

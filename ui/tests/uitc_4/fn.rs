@@ -246,8 +246,8 @@ fn uitc_4_all_34_themes_mount_with_pill_radii_and_wcag_contrast() {
                 c_c.set(carousel_id);
                 i_c.set(item_id);
                 let column_sixth_style: Style = style! {
-                    Width(Length::Px(440.0))
-                    Gap(SPACE_SM)
+                    Width::new(Length::Px(440.0))
+                    Gap::new(SPACE_SM)
                 };
                 view! {
                     column {
@@ -502,8 +502,8 @@ fn uitc_4_live_theme_switch_and_post_switch_interactions_have_zero_stale_colors(
         quest_c.set(quest_id);
         tbl_c.set(tbl_id);
         let column_fifth_style: Style = style! {
-            Width(Length::Px(480.0))
-            Gap(SPACE_SM)
+            Width::new(Length::Px(480.0))
+            Gap::new(SPACE_SM)
         };
         view! {
             column {
@@ -677,8 +677,8 @@ fn uitc_4_equal_inset_concentric_geometry_and_popup_1_to_1_width() {
         dp_c.set(dp_id);
         ctx_c.set(ctx_id);
         let column_quaternary_style: Style = style! {
-            Width(Length::Px(420.0))
-            Gap(SPACE_SM)
+            Width::new(Length::Px(420.0))
+            Gap::new(SPACE_SM)
         };
         view! {
             column {
@@ -778,8 +778,8 @@ fn uitc_4_overlays_animate_close_with_pointer_events_none_and_cancel_on_reopen()
         d_c.set(d_id);
         cm_c.set(cm_id);
         let column_tertiary_style: Style = style! {
-            Width(Length::Px(440.0))
-            Gap(SPACE_SM)
+            Width::new(Length::Px(440.0))
+            Gap::new(SPACE_SM)
         };
         view! {
             column {
@@ -926,8 +926,8 @@ fn uitc_4_data_table_numeric_header_sort_unicode_filter_and_resizable_drag() {
         tbl_c.set(tbl_id);
         res_c.set(res_id);
         let column_secondary_style: Style = style! {
-            Width(Length::Px(500.0))
-            Gap(SPACE_MD)
+            Width::new(Length::Px(500.0))
+            Gap::new(SPACE_MD)
         };
         view! {
             column {
@@ -1028,8 +1028,8 @@ fn unified_motion_tokens_and_reduced_motion_close_timing() {
         let mut m_id: NodeId = NodeId::default();
         let mut dr_id: NodeId = NodeId::default();
         let column_style: Style = style! {
-            Width(Length::Px(600.0))
-            Height(Length::Px(600.0))
+            Width::new(Length::Px(600.0))
+            Height::new(Length::Px(600.0))
         };
         let root: NodeId = view! {
             column {

@@ -558,9 +558,9 @@ fn ai_chat_thread_message_and_composer_mount_and_interact_cleanly() {
                 })
                 .mount();
             let wrap_st: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Gap(SPACE_MD)
+                Gap::new(SPACE_MD)
             };
             view! {
                 column {
@@ -1168,10 +1168,10 @@ fn tree_and_json_tree_vertically_center_disclosure_chevron_with_text_and_row() {
         tree_ref.set(dir_tree);
         json_ref.set(json_tree);
         let col_st: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Column
-            Gap(SPACE_MD)
-            Padding(Edges::all(SPACE_MD))
+            Gap::new(SPACE_MD)
+            Padding::new(Edges::all(SPACE_MD))
         };
         view! {
             column {
@@ -1657,10 +1657,10 @@ fn vscode_explorer_mounts_rows_and_dispatches_clicks_in_light_and_dark() {
                 },
             );
             let col_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Height(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Percent(100.0))
                 FlexDirection::Column
-                Background(palette.get_sidebar_bg())
+                Background::new(palette.get_sidebar_bg())
             };
             let container: NodeId = view! {
                 column {
@@ -1751,10 +1751,10 @@ fn ai_chat_message_containers_auto_fit_text_width_height_and_streaming_growth() 
         *lane_nodes_mount.borrow_mut() =
             vec![user_short, asst_short, asst_rich, asst_long, stream_msg];
         let lane_st: Style = style! {
-            Width(Length::Px(900.0))
+            Width::new(Length::Px(900.0))
             FlexDirection::Column
-            Gap(SPACE_MD)
-            Padding(Edges::all(SPACE_SM))
+            Gap::new(SPACE_MD)
+            Padding::new(Edges::all(SPACE_SM))
         };
         view! {
             column {

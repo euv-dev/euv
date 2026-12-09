@@ -75,7 +75,7 @@ use {
 ///     view! {
 ///         column {
 ///             style: {
-///                 Width(Length::Px(100.0))
+///                 Width::new(Length::Px(100.0))
 ///             }
 ///         }
 ///     }
@@ -155,6 +155,16 @@ pub fn view(input: TokenStream) -> TokenStream {
 }
 
 /// Keyless compile-time style macro compiling newline-separated typed `StyleApply` structs and enums directly into zero-copy `Style` constructor functions or `Style` expressions.
+///
+/// Parameterized style wrappers must use `Type::new(...)`; bare tuple construction is rejected at compile time:
+///
+/// ```compile_fail
+/// use euv::*;
+///
+/// let _bare_tuple: Style = style! {
+///     Width(Length::Px(10.0))
+/// };
+/// ```
 ///
 /// Legacy `key: value` entries are rejected at compile time:
 ///

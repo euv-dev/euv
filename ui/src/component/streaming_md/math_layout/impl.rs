@@ -56,14 +56,14 @@ impl EuvMathCanvas {
         let a11y_label: String = format!("{MATH_A11Y_PREFIX}{expression}");
         let container_st: Style = if display_mode {
             style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexDirection::Row
                 JustifyContent::Center
                 AlignItems::Center
-                Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-                Background(init_surface.get_bg())
+                Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
+                Background::new(init_surface.get_bg())
                 Border::new(init_geom.get_border_width(), init_surface.get_border())
-                Radius(init_geom.get_radius_md())
+                Radius::new(init_geom.get_radius_md())
                 Overflow::Scroll
             }
             .with_overrides(*style)
@@ -71,17 +71,17 @@ impl EuvMathCanvas {
             style! {
                 FlexDirection::Row
                 AlignItems::Center
-                Padding(Edges::symmetric(1.0, 3.0))
-                Background(init_surface.get_bg())
-                Radius(init_geom.get_radius_sm())
+                Padding::new(Edges::symmetric(1.0, 3.0))
+                Background::new(init_surface.get_bg())
+                Radius::new(init_geom.get_radius_sm())
                 Overflow::Hidden
             }
             .with_overrides(*style)
         };
         let canvas_st: Style = style! {
-            Width(Length::Px(canvas_w))
-            Height(Length::Px(canvas_h))
-            FlexShrink(0.0)
+            Width::new(Length::Px(canvas_w))
+            Height::new(Length::Px(canvas_h))
+            FlexShrink::new(0.0)
         };
         let parsed_paint: Rc<MathNode> = Rc::clone(&parsed);
         let paint_math = move |bounds: Rect, display_list: &mut DisplayList| {

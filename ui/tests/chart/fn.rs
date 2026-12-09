@@ -866,12 +866,12 @@ fn euv_echart_widget_mounts_reactively_in_headless_app() {
     let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let column_sixth_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_MD)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_MD)
         };
         let euv_e_chart_fifth_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(320.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(320.0))
         };
         view! {
             column {
@@ -1003,8 +1003,8 @@ fn euv_echart_fullscreen_edge_to_edge_hides_app_shell_chrome_and_restores_on_exi
                     ),
                 ));
             let euv_e_chart_quaternary_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Height(Length::Px(260.0))
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Px(260.0))
             };
             let node: NodeId = view! {
                 EuvEChart {
@@ -1016,11 +1016,11 @@ fn euv_echart_fullscreen_edge_to_edge_hides_app_shell_chrome_and_restores_on_exi
             vec![node]
         };
         let column_quaternary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_MD)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_MD)
         };
         let column_fifth_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
         };
         let main_col: NodeId = view! {
             column {
@@ -1200,22 +1200,22 @@ fn echart_inline_chains_and_fullscreen_scrolls_over_canvas_center_with_zoom() {
     let _: NodeId = app.mount(move || {
         let chart_node: NodeId = EuvEChart::new(opt, tokens)
             .style(style! {
-                Width(Length::Px(366.0))
-                Height(Length::Px(260.0))
+                Width::new(Length::Px(366.0))
+                Height::new(Length::Px(260.0))
             })
             .mount();
         let mut page_id: NodeId = NodeId::default();
         let scroll_tertiary_style: Style = style! {
             FlexDirection::Column
-            Width(Length::Px(390.0))
-            Height(Length::Px(640.0))
-            Padding(Edges::all(12.0))
-            Gap(12.0)
+            Width::new(Length::Px(390.0))
+            Height::new(Length::Px(640.0))
+            Padding::new(Edges::all(12.0))
+            Gap::new(12.0)
         };
         let view_tertiary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(1200.0))
-            FlexShrink(0.0)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(1200.0))
+            FlexShrink::new(0.0)
         };
         let root: NodeId = view! {
             scroll {
@@ -1603,12 +1603,12 @@ fn data_zoom_slider_handles_window_brush_track_click_and_pixel_repaint_work() {
             zoom_log_cb.borrow_mut().push((lo, hi));
         });
         let column_tertiary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(12.0))
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(12.0))
         };
         let euv_e_chart_tertiary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(320.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(320.0))
         };
         view! {
             column {
@@ -1701,24 +1701,24 @@ fn data_zoom_full_span_brush_drag_and_out_of_bounds_continuation_after_page_scro
         let mut page_id: NodeId = NodeId::default();
         let scroll_secondary_style: Style = style! {
             FlexDirection::Column
-            Width(Length::Px(720.0))
-            Height(Length::Px(520.0))
-            Padding(Edges::all(12.0))
-            Gap(12.0)
+            Width::new(Length::Px(720.0))
+            Height::new(Length::Px(520.0))
+            Padding::new(Edges::all(12.0))
+            Gap::new(12.0)
         };
         let view_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(240.0))
-            FlexShrink(0.0)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(240.0))
+            FlexShrink::new(0.0)
         };
         let euv_e_chart_secondary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(320.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(320.0))
         };
         let view_secondary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(600.0))
-            FlexShrink(0.0)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(600.0))
+            FlexShrink::new(0.0)
         };
         let root: NodeId = view! {
             scroll {
@@ -1843,16 +1843,16 @@ fn dense_chart_overflows_inner_scroll_dataview_is_inset_and_fullscreen_scrolls_w
     let _: NodeId = app.mount(move || {
         let chart_node: NodeId = EuvEChart::new(opt, tokens)
             .style(style! {
-                Width(Length::Px(366.0))
-                Height(Length::Px(280.0))
+                Width::new(Length::Px(366.0))
+                Height::new(Length::Px(280.0))
             })
             .mount();
         chart_root_c.set(chart_node);
         let scroll_style: Style = style! {
             FlexDirection::Column
-            Width(Length::Px(390.0))
-            Height(Length::Px(700.0))
-            Padding(Edges::all(12.0))
+            Width::new(Length::Px(390.0))
+            Height::new(Length::Px(700.0))
+            Padding::new(Edges::all(12.0))
         };
         view! {
             scroll {
@@ -2421,8 +2421,8 @@ fn echart_horizontal_scroll_and_inside_pan_follow_canonical_non_inverted_directi
         };
         EuvEChart::new(opt, tokens)
             .style(style! {
-                Width(Length::Px(600.0))
-                Height(Length::Px(320.0))
+                Width::new(Length::Px(600.0))
+                Height::new(Length::Px(320.0))
             })
             .on_zoom_change(Rc::new(on_zoom))
             .mount()
@@ -2497,8 +2497,8 @@ fn scrollable_components_virtual_list_scroll_area_mermaid_and_dataview_follow_ca
         let mut ctx: Context = current_context();
         let area: NodeId = EuvScrollArea::new(tokens)
             .style(style! {
-                Width(Length::Px(380.0))
-                Height(Length::Px(140.0))
+                Width::new(Length::Px(380.0))
+                Height::new(Length::Px(140.0))
             })
             .mount();
         sa_ref.set(area);
@@ -2506,7 +2506,7 @@ fn scrollable_components_virtual_list_scroll_area_mermaid_and_dataview_follow_ca
             let row: NodeId = ctx.text(
                 format!("Area Row {item_index}"),
                 style! {
-                    Height(Length::Px(28.0))
+                    Height::new(Length::Px(28.0))
                 },
             );
             ctx.append(area, row);
@@ -2518,7 +2518,7 @@ fn scrollable_components_virtual_list_scroll_area_mermaid_and_dataview_follow_ca
                 rctx.text(
                     format!("VList Row {idx}"),
                     style! {
-                        Height(Length::Px(30.0))
+                        Height::new(Length::Px(30.0))
                     },
                 )
             });
@@ -2528,13 +2528,13 @@ fn scrollable_components_virtual_list_scroll_area_mermaid_and_dataview_follow_ca
             tokens,
         )
         .style(style! {
-            MaxHeight(Length::Px(140.0))
+            MaxHeight::new(Length::Px(140.0))
         })
         .mount();
         let column_secondary_style: Style = style! {
-            Width(Length::Px(400.0))
-            Height(Length::Px(600.0))
-            Gap(8.0)
+            Width::new(Length::Px(400.0))
+            Height::new(Length::Px(600.0))
+            Gap::new(8.0)
         };
         view! {
             column {
@@ -2632,12 +2632,12 @@ fn euv_echart_header_aligns_title_with_toolbox_on_single_row_and_exits_fullscree
                 ])),
             ));
         let column_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_MD))
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_MD))
         };
         let euv_e_chart_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(280.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(280.0))
         };
         view! {
             column {
@@ -2851,8 +2851,8 @@ fn stacked_bar_seams_background_radius_single_scroll_and_hover_split_cache() {
     let _: NodeId = app.mount(move || {
         let ch: NodeId = EuvEChart::new(opt, tokens)
             .style(style! {
-                Width(Length::Px(440.0))
-                Height(Length::Px(280.0))
+                Width::new(Length::Px(440.0))
+                Height::new(Length::Px(280.0))
             })
             .mount();
         chart_slot_c.set(ch);
@@ -2929,8 +2929,8 @@ fn echart_hidpi_hover_updates_display_list_digest_and_preserves_rounded_card_cor
     let _: NodeId = app.mount(move || {
         let chart_node: NodeId = EuvEChart::from_signal(option_sig, tokens)
             .style(style! {
-                Width(Length::Px(560.0))
-                Height(Length::Px(300.0))
+                Width::new(Length::Px(560.0))
+                Height::new(Length::Px(300.0))
             })
             .mount();
         slot_writer.set(chart_node);
@@ -3382,8 +3382,8 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
         let opt_clone: EuvChartOption = families[0].1.clone().toolbox(EuvChartToolbox::default());
         let _: NodeId = app.mount(move || {
             let chart_st: Style = style! {
-                Width(Length::Percent(100.0))
-                Height(Length::Px(280.0))
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Px(280.0))
             };
             EuvEChart::new(opt_clone, tokens).style(chart_st).mount()
         });

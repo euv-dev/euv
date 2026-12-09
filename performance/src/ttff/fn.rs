@@ -70,41 +70,41 @@ pub fn measure_single_cold_start_ttff() -> ColdStartTtffStages {
     let geometry: ThemeGeometry = tokens.get_geometry();
     let _: NodeId = app.mount(|| {
         let column_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_MD))
-            Gap(SPACE_SM)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_MD))
+            Gap::new(SPACE_SM)
             Overflow::Hidden
-            Background(palette.get_background())
+            Background::new(palette.get_background())
         };
         let grid_style: Style = style! {
-            GridColumns(3)
-            Width(Length::Percent(100.0))
-            Gap(SPACE_SM)
+            GridColumns::new(3)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_SM)
         };
         let column_secondary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_SM))
-            Gap(SPACE_XS)
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_SM))
+            Gap::new(SPACE_XS)
             Overflow::Hidden
-            Background(palette.get_card())
+            Background::new(palette.get_card())
             Border::new(geometry.get_border_width(), palette.get_border())
-            Radius(geometry.get_radius_md())
+            Radius::new(geometry.get_radius_md())
             geometry.get_shadow_sm()
         };
         let text_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(13.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(13.0)
             FontWeight::SemiBold
-            TextColor(palette.get_card_foreground())
+            TextColor::new(palette.get_card_foreground())
         };
         let text_secondary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(11.0)
-            TextColor(palette.get_muted_foreground())
+            Width::new(Length::Percent(100.0))
+            FontSize::new(11.0)
+            TextColor::new(palette.get_muted_foreground())
         };
         let row_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             JustifyContent::SpaceBetween
             AlignItems::Center
         };

@@ -1369,33 +1369,33 @@ where
             palette.get_row_fg()
         };
         let row_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::Start
-            Padding(Edges::new(0.0, 6.0, 0.0, 0.0))
-            Radius(VSCODE_EXPLORER_ROW_RADIUS)
-            Background(row_bg)
+            Padding::new(Edges::new(0.0, 6.0, 0.0, 0.0))
+            Radius::new(VSCODE_EXPLORER_ROW_RADIUS)
+            Background::new(row_bg)
             Overflow::Hidden
             CursorIcon::Pointer
             TextSelectMode::None
-            FlexShrink(0.0)
+            FlexShrink::new(0.0)
         };
         let indent_style: Style = style! {
-            Width(Length::Px(indent_w))
-            Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
-            FlexShrink(0.0)
+            Width::new(Length::Px(indent_w))
+            Height::new(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
+            FlexShrink::new(0.0)
         };
         let guide_color: Color = palette.get_indent_guide();
         let paint_guides = move |bounds: Rect, dl: &mut DisplayList| {
             draw_vscode_indent_guides(depth, bounds, dl, guide_color);
         };
         let chevron_style: Style = style! {
-            Width(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
-            Height(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
-            Margin(Edges::new(0.0, VSCODE_EXPLORER_CHEVRON_GAP, 0.0, 0.0))
-            FlexShrink(0.0)
+            Width::new(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Height::new(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Margin::new(Edges::new(0.0, VSCODE_EXPLORER_CHEVRON_GAP, 0.0, 0.0))
+            FlexShrink::new(0.0)
             AlignSelf::Center
         };
         let chevron_color: Color = if git_status.is_dimmed() {
@@ -1432,10 +1432,10 @@ where
         let dimmed_icon: bool = git_status.is_dimmed();
         let row_icon_cache: RefCell<Option<(u32, Option<VscodeRasterIcon>)>> = RefCell::new(None);
         let icon_style: Style = style! {
-            Width(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
-            Height(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
-            Margin(Edges::new(0.0, VSCODE_EXPLORER_ICON_GAP, 0.0, 0.0))
-            FlexShrink(0.0)
+            Width::new(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Height::new(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
+            Margin::new(Edges::new(0.0, VSCODE_EXPLORER_ICON_GAP, 0.0, 0.0))
+            FlexShrink::new(0.0)
             AlignSelf::Center
         };
         let fallback_icon_fg: Color = if dimmed_icon {
@@ -1482,15 +1482,15 @@ where
             }
         };
         let label_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            FontSize(VSCODE_EXPLORER_FONT_SIZE)
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            FontSize::new(VSCODE_EXPLORER_FONT_SIZE)
             FontWeight::Normal
             Overflow::Hidden
             TextOverflow::Ellipsis
             TextSelectMode::None
-            TextColor(label_fg)
+            TextColor::new(label_fg)
         };
         let label_node: NodeId = view! {
             text {
@@ -1502,15 +1502,15 @@ where
             None
         } else {
             let parent_style: Style = style! {
-                FontSize(VSCODE_EXPLORER_HEADER_FONT_SIZE)
+                FontSize::new(VSCODE_EXPLORER_HEADER_FONT_SIZE)
                 FontWeight::Normal
                 Overflow::Hidden
                 TextOverflow::Ellipsis
                 TextSelectMode::None
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
-                Margin(Edges::new(0.0, 4.0, 0.0, 6.0))
-                TextColor(palette.get_muted_fg())
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
+                Margin::new(Edges::new(0.0, 4.0, 0.0, 6.0))
+                TextColor::new(palette.get_muted_fg())
             };
             Some(view! {
                 text {
@@ -1531,9 +1531,9 @@ where
                 effective_row_bg,
             );
             let dot_style: Style = style! {
-                Width(Length::Px(VSCODE_EXPLORER_BADGE_SLOT_W))
-                Height(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
-                FlexShrink(0.0)
+                Width::new(Length::Px(VSCODE_EXPLORER_BADGE_SLOT_W))
+                Height::new(Length::Px(VSCODE_EXPLORER_ROW_HEIGHT))
+                FlexShrink::new(0.0)
             };
             let paint_dot = move |bounds: Rect, dl: &mut DisplayList| {
                 dl.push(DrawCommand::Circle {
@@ -1555,13 +1555,13 @@ where
             git_status.badge_label().map(|badge_str: &'static str| {
                 let badge_col: Color = palette.color_for_git_status(git_status);
                 let badge_style: Style = style! {
-                    MinWidth(Length::Px(VSCODE_EXPLORER_BADGE_SLOT_W))
-                    FontSize(VSCODE_EXPLORER_BADGE_FONT_SIZE)
+                    MinWidth::new(Length::Px(VSCODE_EXPLORER_BADGE_SLOT_W))
+                    FontSize::new(VSCODE_EXPLORER_BADGE_FONT_SIZE)
                     FontWeight::SemiBold
                     TextAlign::Right
                     TextSelectMode::None
-                    FlexShrink(0.0)
-                    TextColor(badge_col)
+                    FlexShrink::new(0.0)
+                    TextColor::new(badge_col)
                 };
                 view! {
                     text {

@@ -29,8 +29,8 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         let _: bool = stats_sig.set_if_changed(existing_scene.stats());
     }
     let viewport: NodeId = host.mount_viewport(style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
     });
     #[cfg(target_arch = "wasm32")]
     {
@@ -67,11 +67,11 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         let height_val: f32 = adaptive_viewport_height(vp_sig.get().get_height());
         style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Px(height_val))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(height_val))
             Overflow::Hidden
             Border::new(live.get_geometry().get_border_width(), live.get_palette().get_border())
-            Radius(live.get_geometry().get_radius_md())
+            Radius::new(live.get_geometry().get_radius_md())
         }
     };
     let viewport_frame: NodeId = view! {
@@ -235,12 +235,12 @@ fn mount_water_viewport_card(
     let telemetry_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(20.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(20.0))
             Overflow::Hidden
-            FontSize(12.0)
+            FontSize::new(12.0)
             FontFamily::Monospace
-            TextColor(live.get_palette().get_muted_foreground())
+            TextColor::new(live.get_palette().get_muted_foreground())
         }
     };
     let telemetry_text = move || -> String {
@@ -263,8 +263,8 @@ fn mount_water_viewport_card(
         )
     };
     let column_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
         Overflow::Hidden
     };
     view! {
@@ -310,12 +310,12 @@ fn mount_water_fullscreen_portal(
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let fs_viewport: NodeId = host.mount_viewport(style! {
         Position::Absolute
-        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
+        Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
         Overflow::Hidden
-        StopScrollPropagation(true)
-        StopEventPropagation(true)
+        StopScrollPropagation::new(true)
+        StopEventPropagation::new(true)
     });
     let hud_telemetry = move || -> String {
         let source_val: GyroLiquidStats = stats_sig.get();
@@ -336,12 +336,12 @@ fn mount_water_fullscreen_portal(
         let hp: Edges = fs_lay.get_header_padding();
         style! {
             Position::Absolute
-            Inset(Some(hp.get_top()), None, None, Some(hp.get_left()))
+            Inset::new(Some(hp.get_top()), None, None, Some(hp.get_left()))
             FlexDirection::Row
-            Height(Length::Px(live_geometry.get_control_sm()))
-            Padding(Edges::symmetric(0.0, SPACE_MD))
-            Radius(live_geometry.get_radius_sm())
-            Background(chip_surface.get_bg())
+            Height::new(Length::Px(live_geometry.get_control_sm()))
+            Padding::new(Edges::symmetric(0.0, SPACE_MD))
+            Radius::new(live_geometry.get_radius_sm())
+            Background::new(chip_surface.get_bg())
             Border::new(live_geometry.get_border_width(), chip_surface.get_border())
             live_geometry.get_shadow_xs()
             AlignItems::Center
@@ -353,9 +353,9 @@ fn mount_water_fullscreen_portal(
         let chip_surface: SurfaceColors =
             resolve_toolbar_action_surface(live_palette, false, false);
         style! {
-            FontSize(12.5)
+            FontSize::new(12.5)
             FontWeight::SemiBold
-            TextColor(chip_surface.get_fg())
+            TextColor::new(chip_surface.get_fg())
             TextOverflow::Clip
         }
     };
@@ -367,8 +367,8 @@ fn mount_water_fullscreen_portal(
             resolve_fullscreen_corner_insets(vp_sig.get(), safe_sig.get());
         style! {
             Position::Absolute
-            Inset(Some(top_inset), Some(right_inset), None, None)
-            ZIndex(2)
+            Inset::new(Some(top_inset), Some(right_inset), None, None)
+            ZIndex::new(2)
         }
     };
     let init_dark_p: ThemePalette =
@@ -378,19 +378,19 @@ fn mount_water_fullscreen_portal(
         FlexDirection::Column
         Display::None
         Position::Fixed
-        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
-        Padding(Edges::all(0.0))
-        Margin(Edges::all(0.0))
-        Background(init_dark_p.get_media_surface())
+        Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
+        Padding::new(Edges::all(0.0))
+        Margin::new(Edges::all(0.0))
+        Background::new(init_dark_p.get_media_surface())
         Border::new(0.0, COLOR_TRANSPARENT)
-        Radius(0.0)
+        Radius::new(0.0)
         Overflow::Hidden
         PointerEvents::None
-        StopScrollPropagation(true)
-        StopEventPropagation(true)
-        ZIndex(Z_INDEX_FULLSCREEN)
+        StopScrollPropagation::new(true)
+        StopEventPropagation::new(true)
+        ZIndex::new(Z_INDEX_FULLSCREEN)
     };
     let portal: NodeId = view! {
         portal {

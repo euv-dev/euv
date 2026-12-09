@@ -138,11 +138,11 @@ impl EuvDiffViewer {
         );
         if segments.is_empty() {
             let empty_st: Style = style! {
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
                 FontFamily::Monospace
-                FontSize(CODE_FONT_SIZE)
-                LineHeight(DIFF_CODE_LINE_HEIGHT)
-                TextColor(eva.get_foreground())
+                FontSize::new(CODE_FONT_SIZE)
+                LineHeight::new(DIFF_CODE_LINE_HEIGHT)
+                TextColor::new(eva.get_foreground())
                 TextOverflow::Clip
                 TextSelectMode::SelectAndCopy
             };
@@ -164,12 +164,12 @@ impl EuvDiffViewer {
                     };
                     let (tok_fg, tok_weight): (Color, FontWeight) = eva.token_style(tok_kind);
                     let mut sp_st: Style = style! {
-                        FlexShrink(0.0)
+                        FlexShrink::new(0.0)
                         FontFamily::Monospace
-                        FontSize(CODE_FONT_SIZE)
-                        LineHeight(DIFF_CODE_LINE_HEIGHT)
+                        FontSize::new(CODE_FONT_SIZE)
+                        LineHeight::new(DIFF_CODE_LINE_HEIGHT)
                         tok_weight
-                        TextColor(tok_fg)
+                        TextColor::new(tok_fg)
                         TextOverflow::Clip
                         TextSelectMode::SelectAndCopy
                     };
@@ -230,50 +230,50 @@ impl EuvDiffViewer {
             DiffLineKind::Context => " ",
         };
         let gutter_row_st: Style = style! {
-            Height(Length::Px(DIFF_LINE_HEIGHT))
-            FlexShrink(0.0)
+            Height::new(Length::Px(DIFF_LINE_HEIGHT))
+            FlexShrink::new(0.0)
             FlexDirection::Row
             AlignItems::Stretch
-            Background(row_bg)
+            Background::new(row_bg)
             TextSelectMode::None
         };
         let bar_st: Style = style! {
-            Width(Length::Px(DIFF_GUTTER_ACCENT_WIDTH))
+            Width::new(Length::Px(DIFF_GUTTER_ACCENT_WIDTH))
             AlignSelf::Stretch
-            FlexShrink(0.0)
-            Background(bar_col)
+            FlexShrink::new(0.0)
+            Background::new(bar_col)
         };
         let gutter_wrap_st: Style = style! {
             FlexDirection::Row
             AlignItems::Center
-            FlexShrink(0.0)
-            Padding(Edges::symmetric(0.0, SPACE_XS))
-            Gap(SPACE_XS)
-            Background(gutter_bg)
+            FlexShrink::new(0.0)
+            Padding::new(Edges::symmetric(0.0, SPACE_XS))
+            Gap::new(SPACE_XS)
+            Background::new(gutter_bg)
             TextSelectMode::None
         };
         let gutter_st: Style = style! {
-            Width(Length::Px(DIFF_GUTTER_WIDTH))
-            FlexShrink(0.0)
+            Width::new(Length::Px(DIFF_GUTTER_WIDTH))
+            FlexShrink::new(0.0)
             AlignSelf::Center
             FontFamily::Monospace
-            FontSize(11.5)
-            LineHeight(DIFF_CODE_LINE_HEIGHT)
+            FontSize::new(11.5)
+            LineHeight::new(DIFF_CODE_LINE_HEIGHT)
             TextAlign::Right
-            TextColor(eva.get_line_number())
+            TextColor::new(eva.get_line_number())
             TextOverflow::Clip
             TextSelectMode::None
         };
         let sign_st: Style = style! {
-            Width(Length::Px(DIFF_SIGN_WIDTH))
-            FlexShrink(0.0)
+            Width::new(Length::Px(DIFF_SIGN_WIDTH))
+            FlexShrink::new(0.0)
             AlignSelf::Center
             FontFamily::Monospace
-            FontSize(CODE_FONT_SIZE)
-            LineHeight(DIFF_CODE_LINE_HEIGHT)
+            FontSize::new(CODE_FONT_SIZE)
+            LineHeight::new(DIFF_CODE_LINE_HEIGHT)
             FontWeight::Normal
             TextAlign::Center
-            TextColor(sign_col)
+            TextColor::new(sign_col)
             TextOverflow::Clip
             TextSelectMode::None
         };
@@ -301,14 +301,14 @@ impl EuvDiffViewer {
             }
         };
         let code_row_st: Style = style! {
-            MinWidth(Length::Percent(100.0))
-            Height(Length::Px(DIFF_LINE_HEIGHT))
-            FlexShrink(0.0)
+            MinWidth::new(Length::Percent(100.0))
+            Height::new(Length::Px(DIFF_LINE_HEIGHT))
+            FlexShrink::new(0.0)
             FlexDirection::Row
             FlexWrap::NoWrap
             AlignItems::Center
-            Padding(Edges::new(0.0, SPACE_SM, 0.0, 4.0))
-            Background(row_bg)
+            Padding::new(Edges::new(0.0, SPACE_SM, 0.0, 4.0))
+            Background::new(row_bg)
         };
         let mut code_row: NodeId = NodeId::default();
         let _: NodeId = view! {
@@ -351,24 +351,24 @@ impl EuvDiffViewer {
         let Some(line) = line_opt else {
             let diag_color: Color = eva.get_diff_diagonal();
             let blank_gutter_row_st: Style = style! {
-                Height(Length::Px(DIFF_LINE_HEIGHT))
-                FlexShrink(0.0)
+                Height::new(Length::Px(DIFF_LINE_HEIGHT))
+                FlexShrink::new(0.0)
                 FlexDirection::Row
                 AlignItems::Stretch
-                Background(eva.get_background())
+                Background::new(eva.get_background())
                 TextSelectMode::None
             };
             let blank_bar_st: Style = style! {
-                Width(Length::Px(DIFF_GUTTER_ACCENT_WIDTH))
+                Width::new(Length::Px(DIFF_GUTTER_ACCENT_WIDTH))
                 AlignSelf::Stretch
-                FlexShrink(0.0)
-                Background(COLOR_TRANSPARENT)
+                FlexShrink::new(0.0)
+                Background::new(COLOR_TRANSPARENT)
             };
             let blank_gutter_st: Style = style! {
-                Width(Length::Px(DIFF_GUTTER_WIDTH + SPACE_XS * 2.0 + DIFF_SIGN_WIDTH))
+                Width::new(Length::Px(DIFF_GUTTER_WIDTH + SPACE_XS * 2.0 + DIFF_SIGN_WIDTH))
                 AlignSelf::Stretch
-                FlexShrink(0.0)
-                Background(eva.get_background())
+                FlexShrink::new(0.0)
+                Background::new(eva.get_background())
             };
             let gutter_row: NodeId = view! {
                 row {
@@ -382,11 +382,11 @@ impl EuvDiffViewer {
                 }
             };
             let hatch_st: Style = style! {
-                MinWidth(Length::Percent(100.0))
-                Height(Length::Px(DIFF_LINE_HEIGHT))
-                FlexShrink(0.0)
+                MinWidth::new(Length::Percent(100.0))
+                Height::new(Length::Px(DIFF_LINE_HEIGHT))
+                FlexShrink::new(0.0)
                 AlignSelf::Stretch
-                Background(eva.get_background())
+                Background::new(eva.get_background())
             };
             let paint_diagonal = move |bounds: Rect, list: &mut DisplayList| {
                 let w: f32 = bounds.get_width();
@@ -437,49 +437,49 @@ impl EuvDiffViewer {
             DiffLineKind::Context => " ",
         };
         let gutter_row_st: Style = style! {
-            Height(Length::Px(DIFF_LINE_HEIGHT))
-            FlexShrink(0.0)
+            Height::new(Length::Px(DIFF_LINE_HEIGHT))
+            FlexShrink::new(0.0)
             FlexDirection::Row
             AlignItems::Stretch
-            Background(row_bg)
+            Background::new(row_bg)
             TextSelectMode::None
         };
         let bar_st: Style = style! {
-            Width(Length::Px(DIFF_GUTTER_ACCENT_WIDTH))
+            Width::new(Length::Px(DIFF_GUTTER_ACCENT_WIDTH))
             AlignSelf::Stretch
-            FlexShrink(0.0)
-            Background(bar_col)
+            FlexShrink::new(0.0)
+            Background::new(bar_col)
         };
         let num_wrap_st: Style = style! {
-            Width(Length::Px(DIFF_GUTTER_WIDTH + SPACE_XS * 2.0))
-            FlexShrink(0.0)
+            Width::new(Length::Px(DIFF_GUTTER_WIDTH + SPACE_XS * 2.0))
+            FlexShrink::new(0.0)
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::End
-            Padding(Edges::symmetric(0.0, SPACE_XS))
-            Background(gutter_bg)
+            Padding::new(Edges::symmetric(0.0, SPACE_XS))
+            Background::new(gutter_bg)
             TextSelectMode::None
         };
         let num_st: Style = style! {
             AlignSelf::Center
             FontFamily::Monospace
-            FontSize(11.5)
-            LineHeight(DIFF_CODE_LINE_HEIGHT)
+            FontSize::new(11.5)
+            LineHeight::new(DIFF_CODE_LINE_HEIGHT)
             TextAlign::Right
-            TextColor(eva.get_line_number())
+            TextColor::new(eva.get_line_number())
             TextOverflow::Clip
             TextSelectMode::None
         };
         let sign_st: Style = style! {
-            Width(Length::Px(DIFF_SIGN_WIDTH))
-            FlexShrink(0.0)
+            Width::new(Length::Px(DIFF_SIGN_WIDTH))
+            FlexShrink::new(0.0)
             AlignSelf::Center
             FontFamily::Monospace
-            FontSize(CODE_FONT_SIZE)
-            LineHeight(DIFF_CODE_LINE_HEIGHT)
+            FontSize::new(CODE_FONT_SIZE)
+            LineHeight::new(DIFF_CODE_LINE_HEIGHT)
             FontWeight::Normal
             TextAlign::Center
-            TextColor(sign_col)
+            TextColor::new(sign_col)
             TextOverflow::Clip
             TextSelectMode::None
         };
@@ -503,14 +503,14 @@ impl EuvDiffViewer {
             }
         };
         let code_row_st: Style = style! {
-            MinWidth(Length::Percent(100.0))
-            Height(Length::Px(DIFF_LINE_HEIGHT))
-            FlexShrink(0.0)
+            MinWidth::new(Length::Percent(100.0))
+            Height::new(Length::Px(DIFF_LINE_HEIGHT))
+            FlexShrink::new(0.0)
             FlexDirection::Row
             FlexWrap::NoWrap
             AlignItems::Center
-            Padding(Edges::new(0.0, SPACE_SM, 0.0, 4.0))
-            Background(row_bg)
+            Padding::new(Edges::new(0.0, SPACE_SM, 0.0, 4.0))
+            Background::new(row_bg)
         };
         let mut code_row: NodeId = NodeId::default();
         let _: NodeId = view! {
@@ -544,25 +544,25 @@ impl EuvDiffViewer {
         expanded_hunks_sig: Signal<Vec<usize>>,
     ) -> NodeId {
         let wrap_st: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(DIFF_COLLAPSE_TOTAL_HEIGHT))
-            FlexShrink(0.0)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(DIFF_COLLAPSE_TOTAL_HEIGHT))
+            FlexShrink::new(0.0)
             FlexDirection::Column
-            Gap(0.0)
+            Gap::new(0.0)
             CursorIcon::Pointer
             TextSelectMode::None
         };
         let line_st: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(1.0))
-            FlexShrink(0.0)
-            Background(eva.get_border())
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(1.0))
+            FlexShrink::new(0.0)
+            Background::new(eva.get_border())
         };
         let mid_st: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(DIFF_COLLAPSE_ROW_HEIGHT))
-            FlexShrink(0.0)
-            Background(eva.get_diff_unchanged_bg())
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(DIFF_COLLAPSE_ROW_HEIGHT))
+            FlexShrink::new(0.0)
+            Background::new(eva.get_diff_unchanged_bg())
         };
         let on_expand = move |_: &UiEvent| {
             let mut next: Vec<usize> = expanded_hunks_sig.get_untracked();
@@ -610,28 +610,28 @@ impl EuvDiffViewer {
     ) -> NodeId {
         let btn_lbl: String = format!("Expand {count} unchanged lines");
         let wrap_st: Style = style! {
-            MinWidth(Length::Percent(100.0))
-            Height(Length::Px(DIFF_COLLAPSE_TOTAL_HEIGHT))
-            FlexShrink(0.0)
+            MinWidth::new(Length::Percent(100.0))
+            Height::new(Length::Px(DIFF_COLLAPSE_TOTAL_HEIGHT))
+            FlexShrink::new(0.0)
             FlexDirection::Column
-            Gap(0.0)
+            Gap::new(0.0)
         };
         let line_st: Style = style! {
-            MinWidth(Length::Percent(100.0))
-            Height(Length::Px(1.0))
-            FlexShrink(0.0)
-            Background(eva.get_border())
+            MinWidth::new(Length::Percent(100.0))
+            Height::new(Length::Px(1.0))
+            FlexShrink::new(0.0)
+            Background::new(eva.get_border())
         };
         let row_st: Style = style! {
-            MinWidth(Length::Percent(100.0))
-            Height(Length::Px(DIFF_COLLAPSE_ROW_HEIGHT))
-            FlexShrink(0.0)
+            MinWidth::new(Length::Percent(100.0))
+            Height::new(Length::Px(DIFF_COLLAPSE_ROW_HEIGHT))
+            FlexShrink::new(0.0)
             FlexDirection::Row
             JustifyContent::Start
             AlignItems::Center
-            Padding(Edges::symmetric(0.0, SPACE_MD))
-            Gap(SPACE_XS)
-            Background(eva.get_diff_unchanged_bg())
+            Padding::new(Edges::symmetric(0.0, SPACE_MD))
+            Gap::new(SPACE_XS)
+            Background::new(eva.get_diff_unchanged_bg())
             CursorIcon::Pointer
         };
         let on_expand = move |_: &UiEvent| {
@@ -659,18 +659,18 @@ impl EuvDiffViewer {
             };
         }
         let chev_st: Style = style! {
-            Width(Length::Px(TREE_CHEVRON_SIZE))
-            Height(Length::Px(TREE_CHEVRON_SIZE))
-            FlexShrink(0.0)
+            Width::new(Length::Px(TREE_CHEVRON_SIZE))
+            Height::new(Length::Px(TREE_CHEVRON_SIZE))
+            FlexShrink::new(0.0)
             AlignSelf::Center
         };
         let fold_fg: Color = eva.get_diff_unchanged_fg();
         let fold_txt_st: Style = style! {
             AlignSelf::Center
             FontFamily::Monospace
-            FontSize(11.5)
+            FontSize::new(11.5)
             FontWeight::Normal
-            TextColor(fold_fg)
+            TextColor::new(fold_fg)
         };
         let paint_fold_chev = move |bounds: Rect, list: &mut DisplayList| {
             draw_disclosure_chevron(false, bounds, list, fold_fg);
@@ -725,57 +725,57 @@ impl EuvDiffViewer {
         let mut ctx: Context = current_context();
         let pane_st: Style = if half_width {
             style! {
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                FlexBasis(Length::Px(0.0))
-                MinWidth(Length::Px(0.0))
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                FlexBasis::new(Length::Px(0.0))
+                MinWidth::new(Length::Px(0.0))
                 FlexDirection::Row
                 AlignItems::Stretch
-                Gap(0.0)
+                Gap::new(0.0)
                 Overflow::Hidden
             }
         } else {
             style! {
-                Width(Length::Percent(100.0))
-                MinWidth(Length::Px(0.0))
+                Width::new(Length::Percent(100.0))
+                MinWidth::new(Length::Px(0.0))
                 FlexDirection::Row
                 AlignItems::Stretch
-                Gap(0.0)
+                Gap::new(0.0)
                 Overflow::Hidden
             }
         };
         let gutter_col_st: Style = style! {
-            Width(Length::Px(gutter_width))
-            MinWidth(Length::Px(gutter_width))
-            MaxWidth(Length::Px(gutter_width))
+            Width::new(Length::Px(gutter_width))
+            MinWidth::new(Length::Px(gutter_width))
+            MaxWidth::new(Length::Px(gutter_width))
             FlexDirection::Column
-            FlexShrink(0.0)
-            Gap(0.0)
-            Padding(Edges::new(0.0, 0.0, DIFF_HSCROLL_BOTTOM_PAD, 0.0))
+            FlexShrink::new(0.0)
+            Gap::new(0.0)
+            Padding::new(Edges::new(0.0, 0.0, DIFF_HSCROLL_BOTTOM_PAD, 0.0))
             TextSelectMode::None
         };
         let divider_st: Style = style! {
-            Width(Length::Px(1.0))
+            Width::new(Length::Px(1.0))
             AlignSelf::Stretch
-            FlexShrink(0.0)
-            Background(eva.get_border())
+            FlexShrink::new(0.0)
+            Background::new(eva.get_border())
         };
         let code_h_scroll_st: Style = style! {
             FlexDirection::Column
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            FlexBasis(Length::Px(0.0))
-            MinWidth(Length::Px(0.0))
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            FlexBasis::new(Length::Px(0.0))
+            MinWidth::new(Length::Px(0.0))
             AlignItems::Start
             Overflow::Scroll
-            Padding(Edges::new(0.0, 0.0, DIFF_HSCROLL_BOTTOM_PAD, 0.0))
+            Padding::new(Edges::new(0.0, 0.0, DIFF_HSCROLL_BOTTOM_PAD, 0.0))
         };
         let code_col_st: Style = style! {
             FlexDirection::Column
-            MinWidth(Length::Percent(100.0))
+            MinWidth::new(Length::Percent(100.0))
             AlignItems::Stretch
-            FlexShrink(0.0)
-            Gap(0.0)
+            FlexShrink::new(0.0)
+            Gap::new(0.0)
         };
         let mut gutter_col: NodeId = NodeId::default();
         let mut code_col: NodeId = NodeId::default();
@@ -1022,17 +1022,17 @@ impl EuvDiffViewer {
             true,
         );
         let split_row_st: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Row
             AlignItems::Stretch
-            Gap(0.0)
+            Gap::new(0.0)
             Overflow::Hidden
         };
         let split_div_st: Style = style! {
-            Width(Length::Px(1.0))
+            Width::new(Length::Px(1.0))
             AlignSelf::Stretch
-            FlexShrink(0.0)
-            Background(eva.get_border())
+            FlexShrink::new(0.0)
+            Background::new(eva.get_border())
         };
         view! {
             row {
@@ -1124,27 +1124,27 @@ impl EuvDiffViewer {
         let mode_sig: Signal<DiffViewMode> = Signal::new(init_mode);
         let expanded_hunks_sig: Signal<Vec<usize>> = Signal::new(Vec::new());
         let root_st: Style = style! {
-            Width(Length::Percent(100.0))
-            MaxWidth(Length::Percent(100.0))
-            MinWidth(Length::Px(0.0))
+            Width::new(Length::Percent(100.0))
+            MaxWidth::new(Length::Percent(100.0))
+            MinWidth::new(Length::Px(0.0))
             FlexDirection::Column
-            Gap(0.0)
-            Padding(Edges::all(0.0))
-            Background(init_eva.get_background())
+            Gap::new(0.0)
+            Padding::new(Edges::all(0.0))
+            Background::new(init_eva.get_background())
             Border::new(border_width, init_pal.get_border())
-            Radius(outer_rad)
+            Radius::new(outer_rad)
             Overflow::Hidden
         }
         .with_overrides(style_override);
         let mut header_st: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::SpaceBetween
             FlexWrap::Wrap
-            Gap(SPACE_SM)
-            Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-            Background(init_header_surface.get_bg())
+            Gap::new(SPACE_SM)
+            Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
+            Background::new(init_header_surface.get_bg())
             Overflow::Hidden
             TextSelectMode::None
         };
@@ -1153,54 +1153,54 @@ impl EuvDiffViewer {
             .set_radius(CornerRadius::new(inner_rad, inner_rad, 0.0, 0.0));
         let title_group_st: Style = style! {
             FlexDirection::Row
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
             AlignItems::Center
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
             Overflow::Hidden
         };
         let dots_st: Style = style! {
             FlexDirection::Row
-            FlexShrink(0.0)
+            FlexShrink::new(0.0)
             AlignItems::Center
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let dot_red_style: Style = style! {
-            Width(Length::Px(9.0))
-            Height(Length::Px(9.0))
-            Radius(RADIUS_PILL)
-            Background(Color::hex(CODE_DOT_RED))
+            Width::new(Length::Px(9.0))
+            Height::new(Length::Px(9.0))
+            Radius::new(RADIUS_PILL)
+            Background::new(Color::hex(CODE_DOT_RED))
         };
         let dot_yellow_style: Style = style! {
-            Width(Length::Px(9.0))
-            Height(Length::Px(9.0))
-            Radius(RADIUS_PILL)
-            Background(Color::hex(CODE_DOT_YELLOW))
+            Width::new(Length::Px(9.0))
+            Height::new(Length::Px(9.0))
+            Radius::new(RADIUS_PILL)
+            Background::new(Color::hex(CODE_DOT_YELLOW))
         };
         let dot_green_style: Style = style! {
-            Width(Length::Px(9.0))
-            Height(Length::Px(9.0))
-            Radius(RADIUS_PILL)
-            Background(Color::hex(CODE_DOT_GREEN))
+            Width::new(Length::Px(9.0))
+            Height::new(Length::Px(9.0))
+            Radius::new(RADIUS_PILL)
+            Background::new(Color::hex(CODE_DOT_GREEN))
         };
         let title_txt_st: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
             AlignSelf::Center
-            FontSize(12.0)
+            FontSize::new(12.0)
             FontWeight::SemiBold
-            TextColor(init_header_surface.get_fg())
+            TextColor::new(init_header_surface.get_fg())
             Overflow::Hidden
             TextOverflow::Ellipsis
         };
         let controls_st: Style = style! {
             FlexDirection::Row
-            FlexShrink(0.0)
+            FlexShrink::new(0.0)
             AlignItems::Center
             FlexWrap::Wrap
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let pill_st: Style = toolbar_action_badge_style(init_tok);
         let init_pill_bg: Color = init_action_surface.get_bg();
@@ -1218,38 +1218,38 @@ impl EuvDiffViewer {
                 init_pal.readable_foreground_with(init_eva.get_diff_del(), init_pill_bg)
             };
         let lang_txt_st: Style = style! {
-            FontSize(10.5)
+            FontSize::new(10.5)
             FontWeight::Bold
-            TextColor(init_lang_fg)
+            TextColor::new(init_lang_fg)
             TextOverflow::Clip
         };
         let add_txt_st: Style = style! {
             FontFamily::Monospace
-            FontSize(11.0)
+            FontSize::new(11.0)
             FontWeight::Bold
-            TextColor(init_add_fg)
+            TextColor::new(init_add_fg)
             TextOverflow::Clip
         };
         let del_txt_st: Style = style! {
             FontFamily::Monospace
-            FontSize(11.0)
+            FontSize::new(11.0)
             FontWeight::Bold
-            TextColor(init_del_fg)
+            TextColor::new(init_del_fg)
             TextOverflow::Clip
         };
         let header_div_st: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(1.0))
-            FlexShrink(0.0)
-            Background(init_pal.get_border())
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(1.0))
+            FlexShrink::new(0.0)
+            Background::new(init_pal.get_border())
         };
         let body_st: Style = style! {
-            Width(Length::Percent(100.0))
-            FlexShrink(1.0)
-            MinHeight(Length::Px(0.0))
+            Width::new(Length::Percent(100.0))
+            FlexShrink::new(1.0)
+            MinHeight::new(Length::Px(0.0))
             FlexDirection::Column
-            Gap(0.0)
-            Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
+            Gap::new(0.0)
+            Padding::new(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
             Overflow::Hidden
         };
         let added_label: String = format!("+{}", summary.get_added());
@@ -1493,9 +1493,9 @@ impl EuvDiffViewer {
                 let rows: Vec<NodeId> = with_context(ctx_render.clone(), || {
                     if hunks.is_empty() {
                         let empty_st: Style = style! {
-                            FontSize(12.5)
-                            TextColor(eva.get_line_number())
-                            Padding(Edges::all(SPACE_MD))
+                            FontSize::new(12.5)
+                            TextColor::new(eva.get_line_number())
+                            Padding::new(Edges::all(SPACE_MD))
                         };
                         return vec![view! {
                             text {
@@ -1507,26 +1507,26 @@ impl EuvDiffViewer {
                     let mut built: Vec<NodeId> = Vec::new();
                     if cur_mode == DiffViewMode::SideBySide {
                         let sub_bar_st: Style = style! {
-                            Width(Length::Percent(100.0))
-                            Height(Length::Px(26.0))
+                            Width::new(Length::Percent(100.0))
+                            Height::new(Length::Px(26.0))
                             FlexDirection::Row
                             AlignItems::Stretch
-                            Background(eva.get_header_bg())
+                            Background::new(eva.get_header_bg())
                         };
                         let sub_half_st: Style = style! {
-                            FlexGrow(1.0)
-                            FlexShrink(1.0)
-                            FlexBasis(Length::Px(0.0))
-                            MinWidth(Length::Px(0.0))
+                            FlexGrow::new(1.0)
+                            FlexShrink::new(1.0)
+                            FlexBasis::new(Length::Px(0.0))
+                            MinWidth::new(Length::Px(0.0))
                             FlexDirection::Row
                             AlignItems::Center
-                            Padding(Edges::symmetric(0.0, SPACE_SM))
+                            Padding::new(Edges::symmetric(0.0, SPACE_SM))
                         };
                         let sub_div_st: Style = style! {
-                            Width(Length::Px(1.0))
+                            Width::new(Length::Px(1.0))
                             AlignSelf::Stretch
-                            FlexShrink(0.0)
-                            Background(eva.get_border())
+                            FlexShrink::new(0.0)
+                            Background::new(eva.get_border())
                         };
                         let safe_sub_fg: Color =
                             if contrast_ratio(eva.get_line_number(), eva.get_header_bg())
@@ -1542,17 +1542,17 @@ impl EuvDiffViewer {
                         let sub_lbl_st: Style = style! {
                             AlignSelf::Center
                             FontFamily::Monospace
-                            FontSize(11.0)
+                            FontSize::new(11.0)
                             FontWeight::SemiBold
-                            TextColor(safe_sub_fg)
+                            TextColor::new(safe_sub_fg)
                             Overflow::Hidden
                             TextOverflow::Ellipsis
                         };
                         let sub_hairline_st: Style = style! {
-                            Width(Length::Percent(100.0))
-                            Height(Length::Px(1.0))
-                            FlexShrink(0.0)
-                            Background(eva.get_border())
+                            Width::new(Length::Percent(100.0))
+                            Height::new(Length::Px(1.0))
+                            FlexShrink::new(0.0)
+                            Background::new(eva.get_border())
                         };
                         built.push(view! {
                             column {

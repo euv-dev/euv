@@ -69,10 +69,10 @@ impl EuvRichTextToolbar {
         let pal: ThemePalette = tokens.get_palette();
         let geom: ThemeGeometry = tokens.get_geometry();
         let div_st: Style = style! {
-            Width(Length::Px(geom.get_border_width().max(1.0)))
-            Height(Length::Px(RTB_DIVIDER_HEIGHT))
-            FlexShrink(0.0)
-            Background(pal.get_border())
+            Width::new(Length::Px(geom.get_border_width().max(1.0)))
+            Height::new(Length::Px(RTB_DIVIDER_HEIGHT))
+            FlexShrink::new(0.0)
+            Background::new(pal.get_border())
         };
         view! {
             view {
@@ -157,15 +157,15 @@ impl EuvRichTextToolbar {
             style, on_action, ..
         } = self;
         let root_st: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Row
             FlexWrap::Wrap
             AlignItems::Center
-            Gap(SPACE_XS)
-            Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
-            Background(card_surf.get_bg())
+            Gap::new(SPACE_XS)
+            Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Background::new(card_surf.get_bg())
             Border::new(init_geom.get_border_width(), card_surf.get_border())
-            Radius(init_geom.get_radius_md())
+            Radius::new(init_geom.get_radius_md())
         }
         .with_overrides(*style);
         let mut root_node: NodeId = NodeId::default();

@@ -365,37 +365,37 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_eva: CodeThemePalette = CodeThemePalette::resolve(live.get_mode());
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
             FontFamily::Monospace
             FontWeight::SemiBold
-            TextColor(live_eva.get_keyword())
+            TextColor::new(live_eva.get_keyword())
         }
     };
     let mode_label_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
             FontWeight::SemiBold
-            TextColor(live.get_palette().get_foreground())
+            TextColor::new(live.get_palette().get_foreground())
         }
     };
     let mode_desc_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
-            TextColor(live.get_palette().get_muted_foreground())
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
+            TextColor::new(live.get_palette().get_muted_foreground())
         }
     };
     let telemetry_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
             FontFamily::Monospace
-            TextColor(live.get_palette().get_primary())
+            TextColor::new(live.get_palette().get_primary())
         }
     };
     let active_mode_desc = move || -> String {
@@ -416,10 +416,10 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     _ => live_eva.get_property(),
                 };
                 style! {
-                    Width(Length::Px(24.0))
-                    Height(Length::Px(24.0))
-                    Radius(live_g.get_radius_sm())
-                    Background(col)
+                    Width::new(Length::Px(24.0))
+                    Height::new(Length::Px(24.0))
+                    Radius::new(live_g.get_radius_sm())
+                    Background::new(col)
                     Border::new(live_g.get_border_width(), live_eva.get_border())
                 }
             };
@@ -489,7 +489,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         };
         if mode == EuvCodeBlockSizeMode::AutoExpandWidth {
             let scroll_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
             };
             let wrapped: NodeId = view! {
                 scroll {
@@ -537,16 +537,16 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         .mount();
     let mut code_host_id: NodeId = NodeId::default();
     let column_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
     };
     let row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         AlignItems::Center
         FlexWrap::Wrap
-        Gap(SPACE_SM)
+        Gap::new(SPACE_SM)
     };
     let column_secondary_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
     };
     let theme_card: NodeId = view! {
         EuvCard {
@@ -758,8 +758,8 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let wide_row_style = move || -> Style {
         let wide: bool = vp_sig.get().get_width() >= DESKTOP_WIDE_LAYOUT_BREAKPOINT;
         let base: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_LG)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_LG)
             AlignItems::Start
         };
         if wide { base.row() } else { base.column() }
@@ -768,8 +768,8 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let wide: bool = vp_sig.get().get_width() >= DESKTOP_WIDE_LAYOUT_BREAKPOINT;
         let base: Style = style! {
             FlexDirection::Column
-            Gap(SPACE_MD)
-            MinWidth(Length::Px(0.0))
+            Gap::new(SPACE_MD)
+            MinWidth::new(Length::Px(0.0))
         };
         if wide {
             base.flex_grow(1.0)
@@ -782,13 +782,13 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let sticky_toc_host_style: Style = style! {
         if init_wide { Display::Flex } else { Display::None }
         FlexDirection::Column
-        Width(Length::Px(DOCS_TOC_WIDTH))
-        FlexShrink(0.0)
+        Width::new(Length::Px(DOCS_TOC_WIDTH))
+        FlexShrink::new(0.0)
     };
     let sticky_toc_scroll_style: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
-        MaxHeight(Length::Px(init_toc_max_h))
+        Width::new(Length::Percent(100.0))
+        MaxHeight::new(Length::Px(init_toc_max_h))
         Overflow::Scroll
     };
     let docs_layout_node: NodeId = view! {
@@ -825,7 +825,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let docs_page_style: Style = style! {
-        MaxWidth(Length::Px(DOCS_SHELL_MAX_WIDTH))
+        MaxWidth::new(Length::Px(DOCS_SHELL_MAX_WIDTH))
     };
     let page_node: NodeId = view! {
         EuvPage {

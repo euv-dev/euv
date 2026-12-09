@@ -1604,7 +1604,7 @@ impl StyleApply for Width {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_width(self.0);
+        let _: &mut LayoutStyle = style.get_mut_layout().set_width(self.get_value());
     }
 }
 
@@ -1618,7 +1618,7 @@ impl StyleApply for Height {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_height(self.0);
+        let _: &mut LayoutStyle = style.get_mut_layout().set_height(self.get_value());
     }
 }
 
@@ -1632,7 +1632,7 @@ impl StyleApply for MinWidth {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_min_width(self.0);
+        let _: &mut LayoutStyle = style.get_mut_layout().set_min_width(self.get_value());
     }
 }
 
@@ -1646,7 +1646,7 @@ impl StyleApply for MinHeight {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_min_height(self.0);
+        let _: &mut LayoutStyle = style.get_mut_layout().set_min_height(self.get_value());
     }
 }
 
@@ -1660,7 +1660,7 @@ impl StyleApply for MaxWidth {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_max_width(self.0);
+        let _: &mut LayoutStyle = style.get_mut_layout().set_max_width(self.get_value());
     }
 }
 
@@ -1674,7 +1674,7 @@ impl StyleApply for MaxHeight {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_max_height(self.0);
+        let _: &mut LayoutStyle = style.get_mut_layout().set_max_height(self.get_value());
     }
 }
 
@@ -1688,7 +1688,7 @@ impl StyleApply for FlexBasis {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_flex_basis(self.0);
+        let _: &mut LayoutStyle = style.get_mut_layout().set_flex_basis(self.get_value());
     }
 }
 
@@ -1702,8 +1702,9 @@ impl StyleApply for AspectRatio {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        if self.0 > 0.0 && self.0.is_finite() {
-            let _: &mut LayoutStyle = style.get_mut_layout().set_aspect_ratio(Some(self.0));
+        let ratio: f32 = self.get_value();
+        if ratio > 0.0 && ratio.is_finite() {
+            let _: &mut LayoutStyle = style.get_mut_layout().set_aspect_ratio(Some(ratio));
         }
     }
 }
@@ -1718,7 +1719,7 @@ impl StyleApply for Padding {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_padding(self.0);
+        let _: &mut LayoutStyle = style.get_mut_layout().set_padding(self.get_value());
     }
 }
 
@@ -1732,7 +1733,7 @@ impl StyleApply for Margin {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_margin(self.0);
+        let _: &mut LayoutStyle = style.get_mut_layout().set_margin(self.get_value());
     }
 }
 
@@ -1746,7 +1747,7 @@ impl StyleApply for Gap {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut Style = style.set_gap_in_place(self.0);
+        let _: &mut Style = style.set_gap_in_place(self.get_value());
     }
 }
 
@@ -1760,7 +1761,9 @@ impl StyleApply for RowGap {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_row_gap(self.0.max(0.0));
+        let _: &mut LayoutStyle = style
+            .get_mut_layout()
+            .set_row_gap(self.get_value().max(0.0));
     }
 }
 
@@ -1774,7 +1777,9 @@ impl StyleApply for ColumnGap {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_column_gap(self.0.max(0.0));
+        let _: &mut LayoutStyle = style
+            .get_mut_layout()
+            .set_column_gap(self.get_value().max(0.0));
     }
 }
 
@@ -1788,7 +1793,9 @@ impl StyleApply for FlexGrow {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_flex_grow(self.0.max(0.0));
+        let _: &mut LayoutStyle = style
+            .get_mut_layout()
+            .set_flex_grow(self.get_value().max(0.0));
     }
 }
 
@@ -1802,7 +1809,9 @@ impl StyleApply for FlexShrink {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_flex_shrink(self.0.max(0.0));
+        let _: &mut LayoutStyle = style
+            .get_mut_layout()
+            .set_flex_shrink(self.get_value().max(0.0));
     }
 }
 
@@ -1816,7 +1825,7 @@ impl StyleApply for ZIndex {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_z_index(self.0);
+        let _: &mut LayoutStyle = style.get_mut_layout().set_z_index(self.get_value());
     }
 }
 
@@ -1830,13 +1839,13 @@ impl StyleApply for GridColumns {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut Style = style.set_grid_in_place(self.0);
+        let _: &mut Style = style.set_grid_in_place(self.get_value());
     }
 }
 
 /// `StyleApply` implementation for `Inset`.
 impl StyleApply for Inset {
-    /// Applies `Inset(top, right, bottom, left)` directly in place onto `style`.
+    /// Applies `Inset::new(top, right, bottom, left)` directly in place onto `style`.
     ///
     /// # Arguments
     ///
@@ -1846,10 +1855,10 @@ impl StyleApply for Inset {
     fn apply_in_place(self, style: &mut Style) {
         let _: &mut LayoutStyle = style
             .get_mut_layout()
-            .set_top(self.0)
-            .set_right(self.1)
-            .set_bottom(self.2)
-            .set_left(self.3);
+            .set_top(self.try_get_top())
+            .set_right(self.try_get_right())
+            .set_bottom(self.try_get_bottom())
+            .set_left(self.try_get_left());
     }
 }
 
@@ -1863,7 +1872,7 @@ impl StyleApply for Background {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut Style = style.set_background_in_place(self.0);
+        let _: &mut Style = style.set_background_in_place(self.get_value());
     }
 }
 
@@ -1877,7 +1886,7 @@ impl StyleApply for Radius {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut Style = style.set_radius_in_place(self.0);
+        let _: &mut Style = style.set_radius_in_place(self.get_value());
     }
 }
 
@@ -1887,11 +1896,12 @@ impl StyleApply for FocusRing {
     ///
     /// # Arguments
     ///
-    /// - `Self` - Focus ring border wrapper.
+    /// - `Self` - Focus ring width and color wrapper.
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut PaintStyle = style.get_mut_paint().set_focus_ring(Some(self.0));
+        let border: Border = Border::new(self.get_width().max(0.0), self.get_color());
+        let _: &mut PaintStyle = style.get_mut_paint().set_focus_ring(Some(border));
     }
 }
 
@@ -1905,7 +1915,7 @@ impl StyleApply for Opacity {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut Style = style.set_opacity_in_place(self.0);
+        let _: &mut Style = style.set_opacity_in_place(self.get_value());
     }
 }
 
@@ -1919,7 +1929,9 @@ impl StyleApply for StopScrollPropagation {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut PaintStyle = style.get_mut_paint().set_stop_scroll_propagation(self.0);
+        let _: &mut PaintStyle = style
+            .get_mut_paint()
+            .set_stop_scroll_propagation(self.get_value());
     }
 }
 
@@ -1933,7 +1945,9 @@ impl StyleApply for StopEventPropagation {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut PaintStyle = style.get_mut_paint().set_stop_event_propagation(self.0);
+        let _: &mut PaintStyle = style
+            .get_mut_paint()
+            .set_stop_event_propagation(self.get_value());
     }
 }
 
@@ -1947,7 +1961,7 @@ impl StyleApply for TextColor {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut Style = style.set_color_in_place(self.0);
+        let _: &mut Style = style.set_color_in_place(self.get_value());
     }
 }
 
@@ -1961,7 +1975,7 @@ impl StyleApply for FontSize {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut Style = style.set_font_size_in_place(self.0);
+        let _: &mut Style = style.set_font_size_in_place(self.get_value());
     }
 }
 
@@ -1975,7 +1989,9 @@ impl StyleApply for LineHeight {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut TextStyle = style.get_mut_text().set_line_height(self.0.max(0.5));
+        let _: &mut TextStyle = style
+            .get_mut_text()
+            .set_line_height(self.get_value().max(0.5));
     }
 }
 
@@ -1989,7 +2005,7 @@ impl StyleApply for LetterSpacing {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut TextStyle = style.get_mut_text().set_letter_spacing(self.0);
+        let _: &mut TextStyle = style.get_mut_text().set_letter_spacing(self.get_value());
     }
 }
 
@@ -2003,7 +2019,7 @@ impl StyleApply for Italic {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut TextStyle = style.get_mut_text().set_italic(self.0);
+        let _: &mut TextStyle = style.get_mut_text().set_italic(self.get_value());
     }
 }
 
@@ -2017,7 +2033,7 @@ impl StyleApply for Underline {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut TextStyle = style.get_mut_text().set_underline(self.0);
+        let _: &mut TextStyle = style.get_mut_text().set_underline(self.get_value());
     }
 }
 
@@ -2031,7 +2047,7 @@ impl StyleApply for Strikethrough {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut TextStyle = style.get_mut_text().set_strikethrough(self.0);
+        let _: &mut TextStyle = style.get_mut_text().set_strikethrough(self.get_value());
     }
 }
 
@@ -2045,7 +2061,7 @@ impl StyleApply for Selectable {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let mode: TextSelectMode = if self.0 {
+        let mode: TextSelectMode = if self.get_value() {
             TextSelectMode::SelectAndCopy
         } else {
             TextSelectMode::None
@@ -2064,6 +2080,8 @@ impl StyleApply for SelectionColor {
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut TextStyle = style.get_mut_text().set_selection_color(Some(self.0));
+        let _: &mut TextStyle = style
+            .get_mut_text()
+            .set_selection_color(Some(self.get_value()));
     }
 }

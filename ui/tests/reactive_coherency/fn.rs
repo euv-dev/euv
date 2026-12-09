@@ -74,10 +74,10 @@ fn switch_click_thumb_track_and_label_updates_state_layout_and_pixels() {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(20.0))
-            Background(tokens.get_palette().get_background())
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(20.0))
+            Background::new(tokens.get_palette().get_background())
         });
         ctx.append(root, node_id);
         root
@@ -159,28 +159,28 @@ fn switch_inside_scrolled_view_toggles_layout_and_pixels_on_every_click() {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Background(tokens.get_palette().get_background())
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Background::new(tokens.get_palette().get_background())
         });
         let scroll: NodeId = ctx.scroll_view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(12.0))
-            Gap(8.0)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(12.0))
+            Gap::new(8.0)
         });
         let top_spacer: NodeId = ctx.view(style! {
-            Width(Length::Px(260.0))
-            Height(Length::Px(280.0))
-            FlexShrink(0.0)
-            Background(tokens.get_palette().get_card())
+            Width::new(Length::Px(260.0))
+            Height::new(Length::Px(280.0))
+            FlexShrink::new(0.0)
+            Background::new(tokens.get_palette().get_card())
         });
         let bottom_spacer: NodeId = ctx.view(style! {
-            Width(Length::Px(260.0))
-            Height(Length::Px(320.0))
-            FlexShrink(0.0)
-            Background(tokens.get_palette().get_card())
+            Width::new(Length::Px(260.0))
+            Height::new(Length::Px(320.0))
+            FlexShrink::new(0.0)
+            Background::new(tokens.get_palette().get_card())
         });
         ctx.append(scroll, top_spacer);
         ctx.append(scroll, node_id);
@@ -265,18 +265,18 @@ fn switch_after_freeze_route_switch_and_multihop_theme_switch_updates_pixels() {
                     let mut ctx: Context = current_context();
                     let page: NodeId = ctx.view(style! {
                         FlexDirection::Column
-                        Width(Length::Percent(100.0))
-                        Height(Length::Percent(100.0))
-                        Padding(Edges::all(20.0))
-                        Background(tokens_init.get_palette().get_background())
+                        Width::new(Length::Percent(100.0))
+                        Height::new(Length::Percent(100.0))
+                        Padding::new(Edges::all(20.0))
+                        Background::new(tokens_init.get_palette().get_background())
                     });
                     ctx.append(page, node_id);
                     page
                 } else {
                     let column_style: Style = style! {
-                        Width(Length::Percent(100.0))
-                        Height(Length::Percent(100.0))
-                        Padding(Edges::all(20.0))
+                        Width::new(Length::Percent(100.0))
+                        Height::new(Length::Percent(100.0))
+                        Padding::new(Edges::all(20.0))
                     };
                     view! {
                         column {
@@ -357,10 +357,10 @@ fn switch_reentrant_signal_update_during_scene_borrow_updates_pixels_and_keeps_c
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(20.0))
-            Background(tokens.get_palette().get_background())
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(20.0))
+            Background::new(tokens.get_palette().get_background())
         });
         ctx.append(root, node_id);
         root
@@ -477,18 +477,18 @@ fn checkbox_radio_tabs_slider_and_reactive_text_update_pixels_on_interaction() {
         let mut ctx: Context = current_context();
         let status_node: NodeId = ctx.reactive_text(
             style! {
-                FontSize(14.0)
-                TextColor(tokens.get_palette().get_foreground())
+                FontSize::new(14.0)
+                TextColor::new(tokens.get_palette().get_foreground())
             },
             move || status_sig.get(),
         );
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(16.0))
-            Gap(12.0)
-            Background(tokens.get_palette().get_background())
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(16.0))
+            Gap::new(12.0)
+            Background::new(tokens.get_palette().get_background())
         });
         ctx.append(root, node_id);
         ctx.append(root, radio);
@@ -587,10 +587,10 @@ fn checkbox_inside_cached_card_updates_retained_static_checkmark_pixels() {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(16.0))
-            Background(tokens.get_palette().get_background())
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(16.0))
+            Background::new(tokens.get_palette().get_background())
         });
         ctx.append(root, card);
         root

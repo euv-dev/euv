@@ -45,7 +45,7 @@ impl MarkdownStudioPage {
         let box_style: Style = style! {
             AlignItems::Center
             Overflow::Hidden
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
         };
         let on_copy_cb = move |copied_source: &str| {
             let _: usize = copied_source.len();

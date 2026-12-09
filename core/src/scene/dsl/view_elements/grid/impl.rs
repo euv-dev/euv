@@ -2,7 +2,7 @@ use super::*;
 
 /// Zero-cost IDE Go-to-Definition schema anchors for `GridElement`.
 impl GridElement {
-    /// Schema anchor for built-in `view!` element `grid` — Uniform CSS Grid container (configure `GridColumns(...)` inside a named `style!` function).
+    /// Schema anchor for built-in `view!` element `grid` — Uniform CSS Grid container (configure `GridColumns::new(...)` inside a named `style!` function).
     pub const fn element() {}
 
     /// Applies a pre-bound `Style` variable or named `style!` function call to this element.

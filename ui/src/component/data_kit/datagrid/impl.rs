@@ -627,29 +627,29 @@ impl EuvDataGrid {
                 };
                 let chk_cell_style: Style = style! {
                     FlexDirection::Row
-                    Width(Length::Px(DATAGRID_CHECK_COL_WIDTH))
-                    Height(Length::Px(36.0))
-                    MinHeight(Length::Px(36.0))
-                    FlexShrink(0.0)
+                    Width::new(Length::Px(DATAGRID_CHECK_COL_WIDTH))
+                    Height::new(Length::Px(36.0))
+                    MinHeight::new(Length::Px(36.0))
+                    FlexShrink::new(0.0)
                     JustifyContent::Center
                     AlignItems::Center
                     CursorIcon::Pointer
                 };
                 let chk_box_style: Style = style! {
-                    Width(Length::Px(16.0))
-                    Height(Length::Px(16.0))
-                    MinWidth(Length::Px(16.0))
-                    MinHeight(Length::Px(16.0))
+                    Width::new(Length::Px(16.0))
+                    Height::new(Length::Px(16.0))
+                    MinWidth::new(Length::Px(16.0))
+                    MinHeight::new(Length::Px(16.0))
                     JustifyContent::Center
                     AlignItems::Center
-                    Radius(geo.get_radius_sm())
-                    Background(if all_selected { pal.get_primary() } else { pal.get_card() })
+                    Radius::new(geo.get_radius_sm())
+                    Background::new(if all_selected { pal.get_primary() } else { pal.get_card() })
                     Border::new(geo.get_border_width(), if all_selected { pal.get_primary() } else { pal.get_border() })
                 };
                 let chk_icon_style: Style = style! {
-                    Width(Length::Px(10.0))
-                    Height(Length::Px(10.0))
-                    FlexShrink(0.0)
+                    Width::new(Length::Px(10.0))
+                    Height::new(Length::Px(10.0))
+                    FlexShrink::new(0.0)
                 };
                 let check_fg: Color = pal.get_primary_foreground();
                 let paint_header_check = move |bounds: Rect, display_list: &mut DisplayList| {
@@ -706,17 +706,17 @@ impl EuvDataGrid {
                 };
                 let hdr_cell_style: Style = style! {
                     FlexDirection::Row
-                    Width(Length::Px(col_w))
-                    FlexGrow(1.0)
-                    FlexShrink(0.0)
-                    Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                    Width::new(Length::Px(col_w))
+                    FlexGrow::new(1.0)
+                    FlexShrink::new(0.0)
+                    Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
                     AlignItems::Center
                     if can_sort { CursorIcon::Pointer } else { CursorIcon::Default }
                 };
                 let hdr_txt_style: Style = style! {
-                    FontSize(12.5)
+                    FontSize::new(12.5)
                     FontWeight::SemiBold
-                    TextColor(header_surface.get_fg())
+                    TextColor::new(header_surface.get_fg())
                     TextOverflow::Ellipsis
                 };
                 let a11y_col: String =
@@ -737,12 +737,12 @@ impl EuvDataGrid {
             }
             let header_row_style: Style = style! {
                 FlexDirection::Row
-                Width(Length::Percent(100.0))
-                MinWidth(Length::Px(total_w.max(240.0)))
+                Width::new(Length::Percent(100.0))
+                MinWidth::new(Length::Px(total_w.max(240.0)))
                 AlignItems::Center
-                Background(header_surface.get_bg())
+                Background::new(header_surface.get_bg())
                 Border::new(geo.get_border_width(), pal.get_border())
-                ZIndex(Z_INDEX_CONTENT + 1)
+                ZIndex::new(Z_INDEX_CONTENT + 1)
             };
             let header_row: NodeId = view! {
                 row {
@@ -754,21 +754,21 @@ impl EuvDataGrid {
             if page_slice.is_empty() {
                 let empty_box_style: Style = style! {
                     FlexDirection::Column
-                    Width(Length::Percent(100.0))
-                    Padding(Edges::all(SPACE_2XL))
+                    Width::new(Length::Percent(100.0))
+                    Padding::new(Edges::all(SPACE_2XL))
                     AlignItems::Center
                     JustifyContent::Center
-                    Gap(SPACE_XS)
-                    Background(pal.get_card())
+                    Gap::new(SPACE_XS)
+                    Background::new(pal.get_card())
                 };
                 let empty_title_style: Style = style! {
-                    FontSize(14.0)
+                    FontSize::new(14.0)
                     FontWeight::SemiBold
-                    TextColor(pal.get_card_foreground())
+                    TextColor::new(pal.get_card_foreground())
                 };
                 let empty_desc_style: Style = style! {
-                    FontSize(12.5)
-                    TextColor(pal.get_muted_foreground())
+                    FontSize::new(12.5)
+                    TextColor::new(pal.get_muted_foreground())
                 };
                 let empty_row: NodeId = view! {
                     column {
@@ -803,10 +803,10 @@ impl EuvDataGrid {
                             Self::row_colors(live_row.get_palette(), is_selected, is_hov, is_zebra);
                         style! {
                             FlexDirection::Row
-                            Width(Length::Percent(100.0))
-                            MinWidth(Length::Px(total_w.max(240.0)))
+                            Width::new(Length::Percent(100.0))
+                            MinWidth::new(Length::Px(total_w.max(240.0)))
                             AlignItems::Center
-                            Background(surf.get_bg())
+                            Background::new(surf.get_bg())
                             Border::new(live_row.get_geometry().get_border_width(), live_row.get_palette().get_border())
                         }
                     };
@@ -825,29 +825,29 @@ impl EuvDataGrid {
                         };
                         let chk_cell_style: Style = style! {
                             FlexDirection::Row
-                            Width(Length::Px(DATAGRID_CHECK_COL_WIDTH))
-                            Height(Length::Px(36.0))
-                            MinHeight(Length::Px(36.0))
-                            FlexShrink(0.0)
+                            Width::new(Length::Px(DATAGRID_CHECK_COL_WIDTH))
+                            Height::new(Length::Px(36.0))
+                            MinHeight::new(Length::Px(36.0))
+                            FlexShrink::new(0.0)
                             JustifyContent::Center
                             AlignItems::Center
                             CursorIcon::Pointer
                         };
                         let chk_box_style: Style = style! {
-                            Width(Length::Px(16.0))
-                            Height(Length::Px(16.0))
-                            MinWidth(Length::Px(16.0))
-                            MinHeight(Length::Px(16.0))
+                            Width::new(Length::Px(16.0))
+                            Height::new(Length::Px(16.0))
+                            MinWidth::new(Length::Px(16.0))
+                            MinHeight::new(Length::Px(16.0))
                             JustifyContent::Center
                             AlignItems::Center
-                            Radius(geo.get_radius_sm())
-                            Background(if is_selected { pal.get_primary() } else { pal.get_card() })
+                            Radius::new(geo.get_radius_sm())
+                            Background::new(if is_selected { pal.get_primary() } else { pal.get_card() })
                             Border::new(geo.get_border_width(), if is_selected { pal.get_primary() } else { pal.get_border() })
                         };
                         let chk_icon_style: Style = style! {
-                            Width(Length::Px(10.0))
-                            Height(Length::Px(10.0))
-                            FlexShrink(0.0)
+                            Width::new(Length::Px(10.0))
+                            Height::new(Length::Px(10.0))
+                            FlexShrink::new(0.0)
                         };
                         let check_fg: Color = pal.get_primary_foreground();
                         let draw_check = move |bounds: Rect, list: &mut DisplayList| {
@@ -880,15 +880,15 @@ impl EuvDataGrid {
                             .unwrap_or_default();
                         let cell_wrap_style: Style = style! {
                             FlexDirection::Row
-                            Width(Length::Px(col_w))
-                            FlexGrow(1.0)
-                            FlexShrink(0.0)
-                            Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                            Width::new(Length::Px(col_w))
+                            FlexGrow::new(1.0)
+                            FlexShrink::new(0.0)
+                            Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
                             AlignItems::Center
                         };
                         let cell_txt_style: Style = style! {
-                            FontSize(13.0)
-                            TextColor(idle_surf.get_fg())
+                            FontSize::new(13.0)
+                            TextColor::new(idle_surf.get_fg())
                             TextOverflow::Ellipsis
                         };
                         let cell_node: NodeId = view! {
@@ -948,8 +948,8 @@ impl EuvDataGrid {
                 "Showing {start_num}-{end_num} of {total_rows} (Page {cur_page}/{total_pages})"
             );
             let summary_style: Style = style! {
-                FontSize(12.5)
-                TextColor(live.get_palette().get_muted_foreground())
+                FontSize::new(12.5)
+                TextColor::new(live.get_palette().get_muted_foreground())
             };
             let on_prev = move |_: &UiEvent| {
                 let prev: usize = cur_page.saturating_sub(1).max(1);
@@ -962,7 +962,7 @@ impl EuvDataGrid {
             let controls_style: Style = style! {
                 FlexDirection::Row
                 AlignItems::Center
-                Gap(SPACE_XS)
+                Gap::new(SPACE_XS)
             };
             let summary_node: NodeId = view! {
                 text {
@@ -1000,40 +1000,40 @@ impl EuvDataGrid {
             let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
             let st: Style = style! {
                 FlexDirection::Column
-                Width(Length::Percent(100.0))
-                Padding(Edges::all(SPACE_MD))
-                Gap(SPACE_SM)
-                Background(card_s.get_bg())
+                Width::new(Length::Percent(100.0))
+                Padding::new(Edges::all(SPACE_MD))
+                Gap::new(SPACE_SM)
+                Background::new(card_s.get_bg())
                 Border::new(geo.get_border_width(), card_s.get_border())
-                Radius(geo.get_radius_lg())
+                Radius::new(geo.get_radius_lg())
             };
             st.with_overrides(opt_style)
         };
         let toolbar_style: Style = style! {
             FlexDirection::Row
             FlexWrap::Wrap
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             JustifyContent::SpaceBetween
             AlignItems::Center
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
         };
         let search_box_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(180.0))
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(180.0))
         };
         let chips_row_style: Style = style! {
             FlexDirection::Row
             FlexWrap::Wrap
             AlignItems::Center
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let col_lbl_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                FontSize(12.0)
+                FontSize::new(12.0)
                 FontWeight::Medium
-                TextColor(live.get_palette().get_muted_foreground())
+                TextColor::new(live.get_palette().get_muted_foreground())
             }
         };
         let scroll_frame_style = move || -> Style {
@@ -1042,10 +1042,10 @@ impl EuvDataGrid {
             let geo: ThemeGeometry = live.get_geometry();
             style! {
                 FlexDirection::Column
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 Overflow::Scroll
                 Border::new(geo.get_border_width(), pal.get_border())
-                Radius(geo.get_radius_md())
+                Radius::new(geo.get_radius_md())
             }
         };
         let table_col_style = move || -> Style {
@@ -1062,17 +1062,17 @@ impl EuvDataGrid {
                 };
             style! {
                 FlexDirection::Column
-                Width(Length::Percent(100.0))
-                MinWidth(Length::Px(total_w.max(240.0)))
+                Width::new(Length::Percent(100.0))
+                MinWidth::new(Length::Px(total_w.max(240.0)))
             }
         };
         let footer_style: Style = style! {
             FlexDirection::Row
             FlexWrap::Wrap
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             JustifyContent::SpaceBetween
             AlignItems::Center
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
         };
         view! {
             column {

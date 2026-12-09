@@ -411,12 +411,12 @@ impl EuvButton {
             None
         };
         let txt_st: Style = style! {
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            MaxWidth(Length::Percent(100.0))
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            MaxWidth::new(Length::Percent(100.0))
             Overflow::Hidden
-            TextColor(text_color)
-            FontSize(font_sz)
+            TextColor::new(text_color)
+            FontSize::new(font_sz)
             font_wt
             TextAlign::Center
             TextOverflow::Ellipsis

@@ -126,31 +126,31 @@ impl EuvAutocomplete {
         let init_caret: usize = init_val.len();
         let card_surface: SurfaceColors = init_palette.surface(SurfaceRole::Card);
         let root_base_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_XS)
-            if disabled { Opacity(INPUT_DISABLED_OPACITY) } else { Opacity(1.0) }
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_XS)
+            if disabled { Opacity::new(INPUT_DISABLED_OPACITY) } else { Opacity::new(1.0) }
             if disabled { PointerEvents::None } else { PointerEvents::Auto }
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let input_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(init_geometry.get_control_md()))
-            Padding(Edges::symmetric(0.0, SPACE_MD))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(init_geometry.get_control_md()))
+            Padding::new(Edges::symmetric(0.0, SPACE_MD))
             Overflow::Hidden
-            FontSize(13.0)
-            TextColor(card_surface.get_fg())
-            Background(card_surface.get_bg())
+            FontSize::new(13.0)
+            TextColor::new(card_surface.get_fg())
+            Background::new(card_surface.get_bg())
             Border::new(init_geometry.get_border_width(), card_surface.get_border())
-            Radius(init_geometry.get_radius_md())
+            Radius::new(init_geometry.get_radius_md())
         };
         let popover_style: Style = style! {
             Display::None
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(CONTROL_INSET))
-            Gap(CONTROL_INSET)
-            Background(card_surface.get_bg())
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(CONTROL_INSET))
+            Gap::new(CONTROL_INSET)
+            Background::new(card_surface.get_bg())
             Border::new(init_geometry.get_border_width(), card_surface.get_border())
-            Radius(init_geometry.get_radius_lg())
+            Radius::new(init_geometry.get_radius_lg())
             init_geometry.get_shadow_md()
             Overflow::Hidden
         };
@@ -181,10 +181,10 @@ impl EuvAutocomplete {
                 let empty_fg: Color = live_p
                     .readable_foreground_with(live_p.get_muted_foreground(), live_p.get_card());
                 let empty_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    Padding(Edges::all(SPACE_SM))
-                    FontSize(12.0)
-                    TextColor(empty_fg)
+                    Width::new(Length::Percent(100.0))
+                    Padding::new(Edges::all(SPACE_SM))
+                    FontSize::new(12.0)
+                    TextColor::new(empty_fg)
                 };
                 return vec![view! {
                     text {
@@ -201,24 +201,24 @@ impl EuvAutocomplete {
                 let row_colors: SurfaceColors = Self::option_colors(live_p, is_active, false);
                 let row_hover: SurfaceColors = Self::option_colors(live_p, is_active, true);
                 let row_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    Height(Length::Px(live_g.get_control_sm()))
-                    Padding(Edges::symmetric(0.0, SPACE_SM))
+                    Width::new(Length::Percent(100.0))
+                    Height::new(Length::Px(live_g.get_control_sm()))
+                    Padding::new(Edges::symmetric(0.0, SPACE_SM))
                     AlignItems::Center
-                    Background(row_colors.get_bg())
-                    Radius(item_radius)
+                    Background::new(row_colors.get_bg())
+                    Radius::new(item_radius)
                     Overflow::Hidden
                     CursorIcon::Pointer
                 };
                 let normal_txt_style: Style = style! {
-                    FontSize(13.0)
+                    FontSize::new(13.0)
                     FontWeight::Normal
-                    TextColor(row_colors.get_fg())
+                    TextColor::new(row_colors.get_fg())
                 };
                 let match_txt_style: Style = style! {
-                    FontSize(13.0)
+                    FontSize::new(13.0)
                     FontWeight::Bold
-                    TextColor(row_colors.get_fg())
+                    TextColor::new(row_colors.get_fg())
                 };
                 let chosen_text: String = item_text.clone();
                 let cb_click: Option<EuvInputStrCallback> = cb_for_list.clone();
@@ -562,54 +562,54 @@ impl EuvSearchBar {
             .readable_foreground_with(init_palette.get_muted_foreground(), card_surface.get_bg());
         let clear_idle: SurfaceColors = Self::clear_button_colors(init_palette, false);
         let root_base_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(init_geometry.get_control_md()))
-            Padding(Edges::symmetric(0.0, SPACE_MD))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(init_geometry.get_control_md()))
+            Padding::new(Edges::symmetric(0.0, SPACE_MD))
             AlignItems::Center
-            Gap(SPACE_SM)
-            Background(card_surface.get_bg())
+            Gap::new(SPACE_SM)
+            Background::new(card_surface.get_bg())
             Border::new(init_geometry.get_border_width(), card_surface.get_border())
-            Radius(init_geometry.get_radius_md())
+            Radius::new(init_geometry.get_radius_md())
             Overflow::Hidden
-            if disabled { Opacity(INPUT_DISABLED_OPACITY) } else { Opacity(1.0) }
+            if disabled { Opacity::new(INPUT_DISABLED_OPACITY) } else { Opacity::new(1.0) }
             if disabled { PointerEvents::None } else { PointerEvents::Auto }
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let search_icon_style: Style = style! {
-            TextColor(muted_fg)
-            FlexShrink(0.0)
+            TextColor::new(muted_fg)
+            FlexShrink::new(0.0)
         };
         let input_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            Height(Length::Percent(100.0))
-            Background(COLOR_TRANSPARENT)
-            FontSize(13.0)
-            TextColor(card_surface.get_fg())
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            Height::new(Length::Percent(100.0))
+            Background::new(COLOR_TRANSPARENT)
+            FontSize::new(13.0)
+            TextColor::new(card_surface.get_fg())
             Overflow::Hidden
         };
         let spinner_wrap_style: Style = style! {
             if init_loading { Display::Flex } else { Display::None }
             AlignItems::Center
             JustifyContent::Center
-            FlexShrink(0.0)
+            FlexShrink::new(0.0)
         };
         let clear_btn_style: Style = style! {
             if init_val.is_empty() { Display::None } else { Display::Flex }
-            Width(Length::Px(22.0))
-            Height(Length::Px(22.0))
+            Width::new(Length::Px(22.0))
+            Height::new(Length::Px(22.0))
             JustifyContent::Center
             AlignItems::Center
-            FlexShrink(0.0)
-            Background(clear_idle.get_bg())
-            Radius(RADIUS_PILL)
+            FlexShrink::new(0.0)
+            Background::new(clear_idle.get_bg())
+            Radius::new(RADIUS_PILL)
             CursorIcon::Pointer
         };
         let clear_txt_style: Style = style! {
-            FontSize(12.0)
+            FontSize::new(12.0)
             FontWeight::SemiBold
-            TextColor(clear_idle.get_fg())
+            TextColor::new(clear_idle.get_fg())
         };
         let on_input_change = move |ui_event: &UiEvent| {
             if disabled {
@@ -1035,9 +1035,9 @@ impl EuvMentionInput {
         let active_pos_sig: Signal<usize> = Signal::new(0);
         let card_surface: SurfaceColors = init_palette.surface(SurfaceRole::Card);
         let root_base_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_XS)
-            if disabled { Opacity(INPUT_DISABLED_OPACITY) } else { Opacity(1.0) }
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_XS)
+            if disabled { Opacity::new(INPUT_DISABLED_OPACITY) } else { Opacity::new(1.0) }
             if disabled { PointerEvents::None } else { PointerEvents::Auto }
         };
         let root_style: Style = root_base_style.with_overrides(*style);
@@ -1052,24 +1052,24 @@ impl EuvMentionInput {
             Edges::symmetric(0.0, SPACE_MD)
         };
         let input_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(input_height))
-            Padding(input_pad)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(input_height))
+            Padding::new(input_pad)
             Overflow::Hidden
-            FontSize(13.0)
-            TextColor(card_surface.get_fg())
-            Background(card_surface.get_bg())
+            FontSize::new(13.0)
+            TextColor::new(card_surface.get_fg())
+            Background::new(card_surface.get_bg())
             Border::new(init_geometry.get_border_width(), card_surface.get_border())
-            Radius(init_geometry.get_radius_md())
+            Radius::new(init_geometry.get_radius_md())
         };
         let popover_style: Style = style! {
             if init_active { Display::Flex } else { Display::None }
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(CONTROL_INSET))
-            Gap(CONTROL_INSET)
-            Background(card_surface.get_bg())
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(CONTROL_INSET))
+            Gap::new(CONTROL_INSET)
+            Background::new(card_surface.get_bg())
             Border::new(init_geometry.get_border_width(), card_surface.get_border())
-            Radius(init_geometry.get_radius_lg())
+            Radius::new(init_geometry.get_radius_lg())
             init_geometry.get_shadow_md()
             Overflow::Hidden
         };
@@ -1102,10 +1102,10 @@ impl EuvMentionInput {
                 let empty_fg: Color = live_p
                     .readable_foreground_with(live_p.get_muted_foreground(), live_p.get_card());
                 let empty_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    Padding(Edges::all(SPACE_SM))
-                    FontSize(12.0)
-                    TextColor(empty_fg)
+                    Width::new(Length::Percent(100.0))
+                    Padding::new(Edges::all(SPACE_SM))
+                    FontSize::new(12.0)
+                    TextColor::new(empty_fg)
                 };
                 return vec![view! {
                     text {
@@ -1127,30 +1127,30 @@ impl EuvMentionInput {
                     live_p.readable_foreground_with(live_p.get_muted_foreground(), eff_bg)
                 };
                 let row_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    MinHeight(Length::Px(live_g.get_control_sm()))
-                    Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                    Width::new(Length::Percent(100.0))
+                    MinHeight::new(Length::Px(live_g.get_control_sm()))
+                    Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
                     AlignItems::Center
-                    Gap(SPACE_SM)
-                    Background(rc.get_bg())
-                    Radius(item_radius)
+                    Gap::new(SPACE_SM)
+                    Background::new(rc.get_bg())
+                    Radius::new(item_radius)
                     CursorIcon::Pointer
                 };
                 let txt_col_style: Style = style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    MinWidth(Length::Px(0.0))
-                    Gap(2.0)
+                    FlexGrow::new(1.0)
+                    FlexShrink::new(1.0)
+                    MinWidth::new(Length::Px(0.0))
+                    Gap::new(2.0)
                 };
                 let lbl_style: Style = style! {
-                    FontSize(13.0)
+                    FontSize::new(13.0)
                     if is_active { FontWeight::SemiBold } else { FontWeight::Medium }
-                    TextColor(rc.get_fg())
+                    TextColor::new(rc.get_fg())
                     TextOverflow::Ellipsis
                 };
                 let meta_style: Style = style! {
-                    FontSize(11.0)
-                    TextColor(meta_fg)
+                    FontSize::new(11.0)
+                    TextColor::new(meta_fg)
                     TextOverflow::Ellipsis
                 };
                 let handle_owned: String = cand.get_handle().clone();

@@ -333,28 +333,28 @@ pub(crate) fn mount_automation_schema_card(
         TextSelectMode::SelectAndCopy
     };
     let column_eighth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let text_ninth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.5)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.5)
         FontWeight::SemiBold
-        TextColor(palette.get_primary())
+        TextColor::new(palette.get_primary())
     };
     let column_ninth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Padding(Edges::all(SPACE_MD))
-        Background(palette.get_muted())
+        Width::new(Length::Percent(100.0))
+        Padding::new(Edges::all(SPACE_MD))
+        Background::new(palette.get_muted())
         Border::new(geometry.get_border_width(), palette.get_border())
-        Radius(geometry.get_radius_md())
+        Radius::new(geometry.get_radius_md())
         Overflow::Hidden
     };
     let text_tenth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(11.5)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(11.5)
         FontFamily::Monospace
-        TextColor(palette.get_foreground())
+        TextColor::new(palette.get_foreground())
     };
     view! {
         EuvCard {
@@ -440,10 +440,10 @@ pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
             };
             return vec![{
                 let text_eighth_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(12.0)
+                    Width::new(Length::Percent(100.0))
+                    FontSize::new(12.0)
                     FontFamily::Monospace
-                    TextColor(live_p.get_foreground())
+                    TextColor::new(live_p.get_foreground())
                 };
                 view! {
                     text {
@@ -457,10 +457,10 @@ pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
             .into_iter()
             .map(|item: String| {
                 let text_seventh_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(12.0)
+                    Width::new(Length::Percent(100.0))
+                    FontSize::new(12.0)
                     FontFamily::Monospace
-                    TextColor(live_p.get_foreground())
+                    TextColor::new(live_p.get_foreground())
                 };
                 view! {
                     text {
@@ -472,22 +472,22 @@ pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
             .collect()
     };
     let column_sixth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let text_sixth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(13.0)
         FontWeight::SemiBold
-        TextColor(palette.get_card_foreground())
+        TextColor::new(palette.get_card_foreground())
     };
     let column_seventh_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Padding(Edges::all(SPACE_SM))
-        Gap(SPACE_XS)
-        Background(palette.get_muted())
+        Width::new(Length::Percent(100.0))
+        Padding::new(Edges::all(SPACE_SM))
+        Gap::new(SPACE_XS)
+        Background::new(palette.get_muted())
         Border::new(geometry.get_border_width(), palette.get_border())
-        Radius(geometry.get_radius_md())
+        Radius::new(geometry.get_radius_md())
         Overflow::Hidden
     };
     view! {
@@ -541,20 +541,20 @@ pub(crate) fn mount_automation_bridge_card(tokens: ThemeTokens) -> NodeId {
         automation_compat_protocol_label()
     );
     let column_fifth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let row_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexWrap::Wrap
         AlignItems::Center
-        Gap(SPACE_SM)
+        Gap::new(SPACE_SM)
     };
     let text_fifth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
         FontFamily::Monospace
-        TextColor(palette.get_muted_foreground())
+        TextColor::new(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -686,10 +686,10 @@ pub(crate) fn mount_automation_runner_card(
         if items.is_empty() {
             return vec![{
                 let text_quaternary_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(12.0)
+                    Width::new(Length::Percent(100.0))
+                    FontSize::new(12.0)
                     FontFamily::Monospace
-                    TextColor(live_p.get_muted_foreground())
+                    TextColor::new(live_p.get_muted_foreground())
                 };
                 view! {
                     text {
@@ -703,10 +703,10 @@ pub(crate) fn mount_automation_runner_card(
             .into_iter()
             .map(|entry: String| {
                 let text_tertiary_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(11.5)
+                    Width::new(Length::Percent(100.0))
+                    FontSize::new(11.5)
                     FontFamily::Monospace
-                    TextColor(live_p.get_foreground())
+                    TextColor::new(live_p.get_foreground())
                 };
                 view! {
                     text {
@@ -718,28 +718,28 @@ pub(crate) fn mount_automation_runner_card(
             .collect()
     };
     let column_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let text_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
         FontWeight::Medium
-        TextColor(palette.get_primary())
+        TextColor::new(palette.get_primary())
     };
     let text_secondary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
         FontFamily::Monospace
-        TextColor(palette.get_muted_foreground())
+        TextColor::new(palette.get_muted_foreground())
     };
     let column_quaternary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Padding(Edges::all(SPACE_SM))
-        Gap(SPACE_XS)
-        Background(palette.get_muted())
+        Width::new(Length::Percent(100.0))
+        Padding::new(Edges::all(SPACE_SM))
+        Gap::new(SPACE_XS)
+        Background::new(palette.get_muted())
         Border::new(geometry.get_border_width(), palette.get_border())
-        Radius(geometry.get_radius_md())
+        Radius::new(geometry.get_radius_md())
         Overflow::Hidden
     };
     view! {
@@ -817,8 +817,8 @@ pub fn mount_automation_page(state: &ShowcaseState, tokens: ThemeTokens) -> Node
     let bridge_card: NodeId = mount_automation_bridge_card(tokens);
     let runner_card: NodeId = mount_automation_runner_card(state, ai_tick, tokens);
     let column_secondary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
     };
     let main: NodeId = view! {
         column {
@@ -828,8 +828,8 @@ pub fn mount_automation_page(state: &ShowcaseState, tokens: ThemeTokens) -> Node
         }
     };
     let column_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
     };
     let rail: NodeId = view! {
         column {

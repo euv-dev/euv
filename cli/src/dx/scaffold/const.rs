@@ -24,9 +24,9 @@ fn main() {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
         let root_style: Style = style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_LG))
-            Gap(SPACE_MD)
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_LG))
+            Gap::new(SPACE_MD)
         };
         let _: NodeId = app.mount(move || {
             view! {
@@ -54,9 +54,9 @@ pub(crate) const SCAFFOLD_APP_LIB_RS: &str = r#"use {euv::*, euv_ui::*};
 pub fn mount_app_root(tokens: ThemeTokens) -> NodeId {
     let root_style: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
-        Padding(Edges::all(SPACE_LG))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Padding::new(Edges::all(SPACE_LG))
+        Gap::new(SPACE_MD)
     };
     view! {
         column {
@@ -88,9 +88,9 @@ pub fn start_web_app() {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
         let root_style: Style = style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_LG))
-            Gap(SPACE_MD)
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_LG))
+            Gap::new(SPACE_MD)
         };
         let _: NodeId = app.mount(move || {
             view! {

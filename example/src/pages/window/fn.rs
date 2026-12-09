@@ -68,31 +68,31 @@ pub(crate) fn mount_window_viewport_card(
         let _: bool = clip_status.set(format!("Clipboard ({tag}): {} bytes", payload.len()));
     };
     let column_seventh_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let text_eleventh_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.5)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(13.5)
         FontWeight::SemiBold
-        TextColor(palette.get_primary())
+        TextColor::new(palette.get_primary())
     };
     let text_twelfth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.5)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.5)
         FontFamily::Monospace
-        TextColor(palette.get_foreground())
+        TextColor::new(palette.get_foreground())
     };
     let text_thirteenth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.5)
-        TextColor(palette.get_muted_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.5)
+        TextColor::new(palette.get_muted_foreground())
     };
     let text_fourteenth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
         FontFamily::Monospace
-        TextColor(palette.get_card_foreground())
+        TextColor::new(palette.get_card_foreground())
     };
     view! {
         EuvCard {
@@ -168,20 +168,20 @@ pub(crate) fn mount_window_hardware_card(tokens: ThemeTokens) -> NodeId {
         caps.get_accessibility_bridge()
     );
     let column_sixth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let text_ninth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.5)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(13.5)
         FontWeight::SemiBold
-        TextColor(palette.get_foreground())
+        TextColor::new(palette.get_foreground())
     };
     let text_tenth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.5)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.5)
         FontFamily::Monospace
-        TextColor(palette.get_muted_foreground())
+        TextColor::new(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -253,20 +253,20 @@ pub(crate) fn mount_window_fps_card(state: &ShowcaseState, tokens: ThemeTokens) 
         }
     };
     let column_fifth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let text_seventh_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(13.0)
         FontWeight::SemiBold
-        TextColor(palette.get_primary())
+        TextColor::new(palette.get_primary())
     };
     let text_eighth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.5)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.5)
         FontWeight::Medium
-        TextColor(palette.get_muted_foreground())
+        TextColor::new(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -429,24 +429,24 @@ pub(crate) fn mount_window_services_card(
     };
     let mut body_id: NodeId = NodeId::default();
     let column_quaternary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let text_quaternary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(13.0)
         FontWeight::SemiBold
-        TextColor(palette.get_card_foreground())
+        TextColor::new(palette.get_card_foreground())
     };
     let text_fifth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.0)
-        TextColor(palette.get_primary())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(13.0)
+        TextColor::new(palette.get_primary())
     };
     let text_sixth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.5)
-        TextColor(palette.get_muted_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.5)
+        TextColor::new(palette.get_muted_foreground())
     };
     let card: NodeId = view! {
         EuvCard {
@@ -598,8 +598,8 @@ pub(crate) fn mount_window_island_card(state: &ShowcaseState, tokens: ThemeToken
         let _: bool = sys_notifs.set_if_changed(Vec::new());
     };
     let column_secondary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let live_p: ThemePalette = live_tok.get_palette();
@@ -607,18 +607,18 @@ pub(crate) fn mount_window_island_card(state: &ShowcaseState, tokens: ThemeToken
     let media_bg: Color = live_p.get_media_surface();
     let media_fg: Color = live_p.readable_foreground_on(media_bg);
     let column_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Padding(Edges::all(SPACE_MD))
-        Gap(SPACE_XS)
-        Background(media_bg)
-        Radius(live_g.get_radius_xl())
+        Width::new(Length::Percent(100.0))
+        Padding::new(Edges::all(SPACE_MD))
+        Gap::new(SPACE_XS)
+        Background::new(media_bg)
+        Radius::new(live_g.get_radius_xl())
         Overflow::Hidden
     };
     let text_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
         FontWeight::SemiBold
-        TextColor(media_fg)
+        TextColor::new(media_fg)
     };
     view! {
         EuvCard {
@@ -713,9 +713,9 @@ pub(crate) fn mount_window_permissions_card(
     let matrix_grid_style = move || -> Style {
         let cols: u16 = responsive_grid_columns(vp_sig.get().get_width(), 2);
         style! {
-            GridColumns(cols)
-            Width(Length::Percent(100.0))
-            Gap(SPACE_SM)
+            GridColumns::new(cols)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_SM)
         }
     };
     let live: ThemeTokens = live_tokens_untracked(tokens);
@@ -778,25 +778,25 @@ pub(crate) fn mount_window_permissions_card(
                 let _: bool = native_feedback.set(format!("Marked {perm:?} as Denied"));
             };
             let column_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Padding(Edges::all(SPACE_MD))
-                Gap(SPACE_XS)
-                Background(live_p.get_card())
+                Width::new(Length::Percent(100.0))
+                Padding::new(Edges::all(SPACE_MD))
+                Gap::new(SPACE_XS)
+                Background::new(live_p.get_card())
                 Border::new(live_g.get_border_width(), live_p.get_border())
-                Radius(live_g.get_radius_sm())
+                Radius::new(live_g.get_radius_sm())
                 Overflow::Hidden
             };
             let text_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(12.5)
+                Width::new(Length::Percent(100.0))
+                FontSize::new(12.5)
                 FontWeight::SemiBold
-                TextColor(live_p.get_card_foreground())
+                TextColor::new(live_p.get_card_foreground())
             };
             let text_secondary_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(11.5)
+                Width::new(Length::Percent(100.0))
+                FontSize::new(11.5)
                 FontFamily::Monospace
-                TextColor(live_p.get_muted_foreground())
+                TextColor::new(live_p.get_muted_foreground())
             };
             view! {
                 column {
