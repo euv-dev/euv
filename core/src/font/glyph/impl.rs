@@ -208,7 +208,7 @@ impl Hash for GlyphKey {
     }
 }
 
-/// Pixel format inspection helpers for `RasterizedGlyph`.
+/// Pixel format inspection and subpixel advance helpers for `RasterizedGlyph`.
 impl RasterizedGlyph {
     /// Returns `true` when `coverage` stores packed straight RGBA8 color pixels (`width * height * 4` bytes) rather than monochrome alpha8 coverage.
     ///
@@ -219,11 +219,85 @@ impl RasterizedGlyph {
     /// # Returns
     ///
     /// - `bool` - `true` when this glyph carries full-color RGBA8 pixel data.
-    #[inline(always)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     #[must_use]
     pub fn is_color_rgba(&self) -> bool {
         let px_count: usize =
             (self.get_width() as usize).saturating_mul(self.get_height() as usize);
         px_count > 0 && self.get_coverage().len() == px_count.saturating_mul(4)
+    }
+
+    /// Returns the exact fractional horizontal advance width in physical pixels (`advance_q4 / 16.0` when populated, else `advance as f32`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Rasterized glyph bitmap reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Fractional horizontal advance in physical pixels matching text layout.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[must_use]
+    pub fn advance_px(&self) -> f32 {
+        let q4: u32 = self.get_advance_q4();
+        if q4 > 0 {
+            (q4 as f32) * GLYPH_ADVANCE_Q4_INV
+        } else {
+            self.get_advance() as f32
+        }
+    }
+
+    /// Attaches exact Q28.4 subpixel horizontal advance and horizontal `bearing_x` offset to this glyph.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source rasterized glyph.
+    /// - `f32` - Exact horizontal advance in physical pixels.
+    /// - `i16` - Signed horizontal left-side bearing shift in physical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated glyph carrying subpixel advance and bearing metadata.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[must_use]
+    pub fn with_subpixel_metrics(mut self, advance_px: f32, bearing_x: i16) -> Self {
+        let clamped_adv: f32 = if advance_px.is_finite() && advance_px > 0.0 {
+            advance_px
+        } else {
+            0.0
+        };
+        let q4: u32 = (clamped_adv * GLYPH_ADVANCE_Q4_SCALE).round().max(0.0) as u32;
+        let Self {
+            advance_q4: adv_slot,
+            bearing_x: bearing_slot,
+            ..
+        } = &mut self;
+        *adv_slot = q4;
+        *bearing_slot = bearing_x;
+        self
+    }
+
+    /// Attaches pre-encoded Q28.4 subpixel advance and horizontal `bearing_x` offset to this glyph.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source rasterized glyph.
+    /// - `u32` - Horizontal advance encoded in `1/16 px` units.
+    /// - `i16` - Signed horizontal left-side bearing shift in physical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated glyph carrying pre-encoded subpixel advance and bearing metadata.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[must_use]
+    pub fn with_advance_q4_and_bearing(mut self, advance_q4: u32, bearing_x: i16) -> Self {
+        let Self {
+            advance_q4: adv_slot,
+            bearing_x: bearing_slot,
+            ..
+        } = &mut self;
+        *adv_slot = advance_q4;
+        *bearing_slot = bearing_x;
+        self
     }
 }

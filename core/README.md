@@ -31,12 +31,12 @@ cargo add euv-core
 ## Usage
 
 ```rust
-use euv_core::{App, AppConfig, Context, NodeId};
+use euv_core::{App, AppConfig, NodeId, PlatformError};
 
-fn build_app() -> App {
-    App::new(AppConfig::default(), |_context: &mut Context| -> NodeId {
-        NodeId::default()
-    })
+fn build_app() -> Result<App, PlatformError> {
+    let mut app: App = App::new(AppConfig::default())?;
+    let _: NodeId = app.mount(|| -> NodeId { NodeId::default() });
+    Ok(app)
 }
 ```
 

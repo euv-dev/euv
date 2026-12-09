@@ -31,11 +31,19 @@ pub struct RasterizedGlyph {
     /// Bitmap height in physical pixels.
     #[get(type(copy))]
     pub(crate) height: u32,
-    /// Horizontal advance in physical pixels.
+    /// Rounded integer horizontal advance in physical pixels.
     #[get(type(copy))]
     pub(crate) advance: u32,
     /// Alpha coverage values in row-major order (`0..=255`).
     pub(crate) coverage: Vec<u8>,
+    /// Exact fractional horizontal advance encoded in Q28.4 fixed-point physical pixels (`0` falls back to `advance * 16`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) advance_q4: u32,
+    /// Signed horizontal left-side bearing offset in physical pixels applied before blitting this bitmap.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) bearing_x: i16,
 }
 
 /// Resolution-independent Euclidean signed-distance field for crisp gigantic-scale glyph reconstruction (`> 512px`).

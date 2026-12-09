@@ -1026,3 +1026,151 @@ fn v056_pure_component_studios_interact_and_enforce_zero_anomalies() {
     );
     reset_reactive_runtime();
 }
+
+#[test]
+fn all_26_pages_and_mixed_cjk_english_symbols_hidpi_2x_painted_text_zero_overlap() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default())
+            .with_refresh_rate_hz(60.0);
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win_cfg
+        .set_size(1280, 900)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = app_cfg.set_window(win_cfg);
+    let mut app: App = App::with_platform(app_cfg, Box::new(backend)).expect("native 2x app");
+    app.set_exact_physical_viewport(2560, 1800, 2.0);
+    let state: ShowcaseState = ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), false);
+    app.attach_game_host(state.get_game_host().clone());
+    app.attach_game_host(state.get_game3d_host().clone());
+    app.attach_game_host(state.get_water_host().clone());
+    app.attach_game_host(state.get_blender_host().clone());
+    let mount_state: ShowcaseState = state.clone();
+    let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
+    let wid: WindowId = app.get_window_state().get_id();
+    let nav_routes: Vec<String> = ShowcaseState::nav_items()
+        .into_iter()
+        .map(|item: EuvNavItem| item.get_path().clone())
+        .collect();
+    assert_eq!(nav_routes.len(), 26);
+    let viewports: [(u32, u32); 3] = [(390, 844), (820, 900), (1280, 900)];
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let mut overlap_errors: Vec<String> = Vec::new();
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        let _: bool = state.get_theme().get_mode().set_if_changed(mode);
+        for &(vp_w, vp_h) in viewports.iter() {
+            app.queue_window_command(WindowCommand::SetSize(wid, vp_w, vp_h));
+            app.dispatch_window_event(WindowEvent::Resized(wid, vp_w, vp_h, 2.0));
+            app.set_exact_physical_viewport(vp_w * 2, vp_h * 2, 2.0);
+            for route in nav_routes.iter() {
+                let _: bool = state.get_route().set_if_changed(route.clone());
+                let _: FrameStats = settle_route_frames(&mut app);
+                let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+                for finding in report.get_findings().iter() {
+                    if finding.get_rule().code() == "painted_text_overlap" {
+                        overlap_errors.push(format!(
+                            "{route}@{vp_w}x{vp_h}@2x/{mode:?}: {}",
+                            finding.get_message()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        overlap_errors.is_empty(),
+        "expected 0 native 2x PaintedTextOverlap across 26 pages x 3 viewports x 2 modes:\n{}",
+        overlap_errors.join("\n")
+    );
+    reset_reactive_runtime();
+    let mixed_md: &str = "# 中英文混合标题 (Mix) — 25℃ 🚀\n\n支持**中文**、*English*、`code/path-v2`、标点符号：—…【测试】→✓、引用[1]与表情 👨‍💻 ⚠️。\n\n- 列表项 A/B/C：中文与 English 混排不重叠\n- 温度 25℃ / 版权 © 2026 / 商标 ™";
+    let mixed_html: &str = "<h2>HTML 预览 · Preview (25℃)</h2><p>中文与 <strong>English/Mix</strong> 符号：—…【测试】🚀</p><ul><li>条目 A/B</li><li>状态 ✓</li></ul>";
+    for &(vp_w, vp_h) in [(390u32, 844u32), (1280u32, 900u32)].iter() {
+        reset_reactive_runtime();
+        let w_backend: HeadlessPlatform =
+            HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default())
+                .with_refresh_rate_hz(60.0);
+        let mut w_win: WindowConfig = WindowConfig::default();
+        let _: &mut WindowConfig = w_win
+            .set_size(vp_w, vp_h)
+            .set_render(RenderConfig::software());
+        let mut w_cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = w_cfg.set_window(w_win);
+        let mut w_app: App = App::with_platform(w_cfg, Box::new(w_backend)).expect("widget 2x app");
+        w_app.set_exact_physical_viewport(vp_w * 2, vp_h * 2, 2.0);
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+        let stream_sig: Signal<String> = Signal::new(mixed_md.to_string());
+        let _: NodeId = w_app.mount(move || {
+            let root_style: Style = style! {
+                FlexDirection::Column
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Percent(100.0))
+                Padding::new(Edges::all(16.0))
+                Gap::new(12.0)
+                Background::new(tokens.get_palette().get_background())
+            };
+            let row_style: Style = style! {
+                FlexDirection::Row
+                FlexWrap::Wrap
+                Width::new(Length::Percent(100.0))
+                Gap::new(8.0)
+                AlignItems::Center
+            };
+            view! {
+                column {
+                    style: root_style
+                    row {
+                        style: row_style
+                        EuvBadge {
+                            label: "中文Badge/25℃ 🚀".to_string()
+                            tokens: tokens
+                        }
+                        EuvButton {
+                            label: "确认 Submit (A/B)".to_string()
+                            tokens: tokens
+                        }
+                        EuvTag {
+                            label: "标签—Tag·✓".to_string()
+                            tokens: tokens
+                        }
+                    }
+                    EuvMarkdown {
+                        source: mixed_md.to_string()
+                        tokens: tokens
+                    }
+                    EuvStreamingMarkdown {
+                        content: stream_sig
+                        tokens: tokens
+                    }
+                    EuvCodeBlock {
+                        code: mixed_md.to_string()
+                        language: EuvCodeLanguage::Markdown
+                        default_preview: true
+                        tokens: tokens
+                    }
+                    EuvCodeBlock {
+                        code: mixed_html.to_string()
+                        language: EuvCodeLanguage::Html
+                        default_preview: true
+                        tokens: tokens
+                    }
+                }
+            }
+        });
+        let _: FrameStats = w_app.step_frame().expect("step mixed widget frame");
+        let _: FrameStats = w_app.step_frame().expect("settle mixed widget frame");
+        let dl: &DisplayList = w_app.get_renderer().get_display_list();
+        let region: Rect = Rect::new(0.0, 0.0, vp_w as f32, vp_h as f32);
+        let overlaps: Vec<UiAnomalyFinding> =
+            UiAnomalyAuditor::audit_painted_text_overlaps(dl, region, 2.0, 2.0);
+        assert!(
+            overlaps.is_empty(),
+            "mixed CJK+English+symbols widgets @{vp_w}x{vp_h}@2x reported painted text overlaps: {overlaps:?}"
+        );
+    }
+    reset_reactive_runtime();
+}

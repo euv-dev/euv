@@ -93,7 +93,7 @@ Hyperlinks work for [internal relative docs](./getting-started.md), [same-page a
 > Essential architecture rule: inactive pages default to `PageRetention::Freeze`, suspending reactive effects and 3D engines until resumed.
 
 > [!WARNING]
-> Always place each declaration inside `style! { ... }` on its own line without trailing semicolons — multiple rules on one line produce a compile-time error.
+> Always place each declaration inside `style! { ... }` on its own line using `Type::new(...)` for parameterized wrappers and zero trailing semicolons — bare tuple wrappers, legacy `key: value` entries, or multiple rules on one line produce a compile-time error.
 
 > [!CAUTION]
 > Legacy `Mountable` and `Style::empty()` APIs have been removed; migrate all code to `Component`, `Lifecycle`, and `Style::default()`.

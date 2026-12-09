@@ -1215,15 +1215,17 @@ impl Renderer {
             let DisplayList { gpu_scene_pass, .. } = display_list;
             recycle_gpu_scene_pass(gpu_scene_pass.take());
         }
-        PaintPass::build_retained(
-            tree,
-            viewport,
-            scale,
-            clear_color,
-            layout_changed,
-            display_list,
-            paint_fragment_cache,
-        );
+        with_native_text_metrics(*active_platform != PlatformKind::Headless, scale, || {
+            PaintPass::build_retained(
+                tree,
+                viewport,
+                scale,
+                clear_color,
+                layout_changed,
+                display_list,
+                paint_fragment_cache,
+            );
+        });
         if *frame_index == 0 && tree.has_scroll_nodes() {
             display_list.prewarm_scroll_string_pool(24);
         }

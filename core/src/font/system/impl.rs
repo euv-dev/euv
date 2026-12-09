@@ -564,3 +564,117 @@ impl Drop for Win32FontCache {
         *count = 0;
     }
 }
+
+/// Initialization helpers for one cached native glyph advance face slot.
+impl NativeAdvanceFaceSlot {
+    /// Creates an empty native glyph advance face slot for `(style_sig, scale_bits)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Packed `(size_tenths | bold<<16 | monospace<<17 | italic<<18)` signature.
+    /// - `u32` - Quantized DPI scale bits.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Vacant face slot ready for lazy ASCII and non-ASCII advance population.
+    #[must_use]
+    pub(crate) fn empty(style_sig: u32, scale_bits: u32) -> Self {
+        Self {
+            style_sig,
+            scale_bits,
+            referenced: true,
+            ascii_ready: false,
+            ascii_adv: [-1.0; 128],
+            non_ascii: [(0, 0.0); NATIVE_NON_ASCII_CACHE_CAP],
+        }
+    }
+}
+
+/// O(1) lookup and Clock-LRU eviction helpers for `NativeAdvanceCache`.
+impl NativeAdvanceCache {
+    /// Creates an empty, zero-allocation thread-local native glyph advance cache.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty native advance cache.
+    #[must_use]
+    pub(crate) const fn new() -> Self {
+        Self {
+            count: 0,
+            clock_hand: 0,
+            last_slot: 0,
+            slots: Vec::new(),
+            clusters: Vec::new(),
+            cluster_cursor: 0,
+        }
+    }
+
+    /// Resolves or allocates the face slot matching `(style_sig, scale_bits)` using O(1) repeat-slot fast path and Clock-LRU eviction.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable native advance cache.
+    /// - `u32` - Packed physical style signature.
+    /// - `u32` - Quantized DPI scale bits.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Valid index into `self.slots`.
+    pub(crate) fn get_or_alloc_slot(&mut self, style_sig: u32, scale_bits: u32) -> usize {
+        if self.last_slot < self.slots.len() {
+            let candidate: &mut NativeAdvanceFaceSlot = &mut self.slots[self.last_slot];
+            if candidate.style_sig == style_sig && candidate.scale_bits == scale_bits {
+                candidate.referenced = true;
+                return self.last_slot;
+            }
+        }
+        for (idx, slot) in self.slots.iter_mut().enumerate() {
+            if slot.style_sig == style_sig && slot.scale_bits == scale_bits {
+                slot.referenced = true;
+                self.last_slot = idx;
+                return idx;
+            }
+        }
+        if self.slots.len() < NATIVE_ADVANCE_CACHE_SLOTS {
+            let idx: usize = self.slots.len();
+            self.slots
+                .push(NativeAdvanceFaceSlot::empty(style_sig, scale_bits));
+            self.count = self.slots.len();
+            self.last_slot = idx;
+            return idx;
+        }
+        let slot_count: usize = self.slots.len();
+        let victim: usize = loop {
+            let hand: usize = self.clock_hand % slot_count;
+            self.clock_hand = (hand + 1) % slot_count;
+            if !self.slots[hand].referenced {
+                break hand;
+            }
+            self.slots[hand].referenced = false;
+        };
+        self.slots[victim] = NativeAdvanceFaceSlot::empty(style_sig, scale_bits);
+        self.last_slot = victim;
+        victim
+    }
+}
+
+/// Restores the thread-local text metrics override when `NativeTextMetricsGuard` leaves scope or unwinds.
+impl Drop for NativeTextMetricsGuard {
+    /// Restores previous thread-local text metrics mode and DPI scale bits.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Guard being dropped.
+    fn drop(&mut self) {
+        let Self {
+            prev_mode,
+            prev_scale_bits,
+        } = *self;
+        let _: Result<(), _> = THREAD_TEXT_METRICS_MODE.try_with(|cell: &Cell<u8>| {
+            cell.set(prev_mode);
+        });
+        let _: Result<(), _> = THREAD_TEXT_METRICS_SCALE_BITS.try_with(|cell: &Cell<u32>| {
+            cell.set(prev_scale_bits);
+        });
+    }
+}

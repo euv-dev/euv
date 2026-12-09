@@ -317,9 +317,9 @@ pub struct HardwareRenderer {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) retained_batch_hits: u64,
-    /// Reusable per-line glyph placement scratch buffer eliminating per-`TextRun` heap allocations.
+    /// Reusable per-line glyph placement scratch buffer `(slot, advance_px, bearing_x)` eliminating per-`TextRun` heap allocations.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) line_glyphs_scratch: Vec<(LineGlyphSlot, f32)>,
+    pub(crate) line_glyphs_scratch: Vec<(LineGlyphSlot, f32, i16)>,
 }

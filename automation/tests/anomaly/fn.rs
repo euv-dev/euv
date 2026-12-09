@@ -1280,3 +1280,94 @@ fn audit_backdrop_blur_layering_detects_blur_after_chrome_and_accepts_blur_befor
         UiAnomalyAuditor::audit_backdrop_blur_layering(&tree, &good_dl, Size::new(320.0, 240.0));
     assert!(good_findings.is_empty());
 }
+
+#[test]
+fn painted_text_overlap_detector_catches_mixed_cjk_overflow_and_respects_shields_and_layers() {
+    let mut style_regular: TextStyle = TextStyle::default();
+    style_regular
+        .set_font_size(14.0)
+        .set_color(Color::rgb(24, 24, 27))
+        .set_overflow(TextOverflow::Wrap);
+    let region: Rect = Rect::new(0.0, 0.0, 480.0, 320.0);
+    let mut colliding_dl: DisplayList = DisplayList::default();
+    colliding_dl.reset(Size::new(480.0, 320.0), 2.0);
+    colliding_dl.push(DrawCommand::TextRun {
+        rect: Rect::new(16.0, 20.0, 8.0, 22.0),
+        text: "中".to_string(),
+        style: style_regular,
+    });
+    colliding_dl.push(DrawCommand::TextRun {
+        rect: Rect::new(26.0, 20.0, 120.0, 22.0),
+        text: "相邻文本 Adjacent".to_string(),
+        style: style_regular,
+    });
+    let overlap_findings: Vec<UiAnomalyFinding> =
+        UiAnomalyAuditor::audit_painted_text_overlaps(&colliding_dl, region, 2.0, 2.0);
+    assert!(
+        overlap_findings
+            .iter()
+            .any(|item: &UiAnomalyFinding| item.get_rule() == UiAnomalyRule::PaintedTextOverlap),
+        "expected PaintedTextOverlap when mixed CJK+English+symbol TextRun overflows into sibling"
+    );
+    let fit_findings: Vec<UiAnomalyFinding> =
+        UiAnomalyAuditor::audit_text_native_box_fit(&colliding_dl, region, 2.0, 2.0);
+    assert!(
+        !fit_findings.is_empty(),
+        "expected audit_text_native_box_fit to flag overflowing mixed CJK+English+symbol TextRun"
+    );
+    let mut shielded_dl: DisplayList = DisplayList::default();
+    shielded_dl.reset(Size::new(480.0, 320.0), 2.0);
+    shielded_dl.push(DrawCommand::TextRun {
+        rect: Rect::new(16.0, 20.0, 200.0, 22.0),
+        text: "底层页面文本 Base".to_string(),
+        style: style_regular,
+    });
+    shielded_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(10.0, 10.0, 260.0, 60.0),
+        color: Color::rgba(255, 255, 255, 255),
+        radius: CornerRadius::default(),
+        border: Border::default(),
+    });
+    shielded_dl.push(DrawCommand::TextRun {
+        rect: Rect::new(16.0, 20.0, 200.0, 22.0),
+        text: "顶层卡片文本 Card".to_string(),
+        style: style_regular,
+    });
+    let shielded_findings: Vec<UiAnomalyFinding> =
+        UiAnomalyAuditor::audit_painted_text_overlaps(&shielded_dl, region, 2.0, 2.0);
+    assert!(
+        shielded_findings.is_empty(),
+        "opaque fill shield between layers must prevent false PaintedTextOverlap: {shielded_findings:?}"
+    );
+    let mut clean_dl: DisplayList = DisplayList::default();
+    clean_dl.reset(Size::new(480.0, 320.0), 2.0);
+    clean_dl.push(DrawCommand::TextRun {
+        rect: Rect::new(16.0, 20.0, 260.0, 22.0),
+        text: "中文+English(Mix) 100%".to_string(),
+        style: style_regular,
+    });
+    clean_dl.push(DrawCommand::TextRun {
+        rect: Rect::new(16.0, 52.0, 260.0, 22.0),
+        text: "下一行符号：—…→✓".to_string(),
+        style: style_regular,
+    });
+    let clean_overlap: Vec<UiAnomalyFinding> =
+        UiAnomalyAuditor::audit_painted_text_overlaps(&clean_dl, region, 2.0, 2.0);
+    assert!(
+        clean_overlap.is_empty(),
+        "well-spaced mixed CJK+English+symbol rows must report 0 overlaps: {clean_overlap:?}"
+    );
+    let clean_fit: Vec<UiAnomalyFinding> =
+        UiAnomalyAuditor::audit_text_native_box_fit(&clean_dl, region, 2.0, 2.0);
+    assert!(
+        clean_fit.is_empty(),
+        "well-sized mixed CJK+English+symbol boxes must report 0 overflows: {clean_fit:?}"
+    );
+    assert_eq!(
+        UiAnomalyRule::PaintedTextOverlap.code(),
+        "painted_text_overlap"
+    );
+    let cfg_disabled: UiAnomalyAuditConfig =
+        UiAnomalyAuditConfig::default().with_painted_text_overlap(false);
+    assert!(!cfg_disabled.get_check_painted_text_overlap());
+}

@@ -3464,12 +3464,24 @@ impl PaintPass {
                             });
                         }
                     }
+                    let clip_text: bool = text_style.get_overflow() == TextOverflow::Clip;
+                    if clip_text {
+                        display_list.push(DrawCommand::PushClip(Rect::new(
+                            shifted_content.get_x(),
+                            shifted_content.get_y() - 2.0,
+                            shifted_content.get_width() + 0.5,
+                            shifted_content.get_height() + 4.0,
+                        )));
+                    }
                     let pooled_text: String = display_list.alloc_text(text.as_str());
                     display_list.push(DrawCommand::TextRun {
                         rect: text_run_rect,
                         text: pooled_text,
                         style: text_style,
                     });
+                    if clip_text {
+                        display_list.push(DrawCommand::PopClip);
+                    }
                 }
                 NodeKind::Input(input_state) => {
                     let mut text_style: TextStyle = style.text;

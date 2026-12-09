@@ -84,6 +84,25 @@ pub(crate) struct RecordedTextRun {
     pub(crate) flagged: bool,
 }
 
+/// Internal per-line native painted text bounds tracked during `PaintedTextOverlap` analysis.
+#[derive(Clone, Debug)]
+pub(crate) struct PaintedTextLineRecord {
+    /// Display-list layer identifier (`0` base layer, `1` portal overlay layer).
+    pub(crate) layer: usize,
+    /// Display-list command index of the originating `DrawCommand::TextRun`.
+    pub(crate) cmd_index: usize,
+    /// Clipped visible painted ink rectangle of this single wrapped text line.
+    pub(crate) visible_rect: Rect,
+    /// Truncated UTF-8 line preview for diagnostics.
+    pub(crate) text_preview: String,
+    /// Native OS-measured painted line width in logical pixels.
+    pub(crate) native_width: f32,
+    /// Declared layout box width of the `TextRun` in logical pixels.
+    pub(crate) box_width: f32,
+    /// Prevents duplicate error floods for the same colliding painted line.
+    pub(crate) flagged: bool,
+}
+
 /// Single UI logic or visual anomaly finding emitted by `UiAnomalyAuditor`.
 #[derive(Clone, Data, Debug, Deserialize, New, PartialEq, Serialize)]
 pub struct UiAnomalyFinding {
@@ -124,6 +143,9 @@ pub struct UiAnomalyAuditConfig {
     /// Intersection width and height threshold in logical pixels beyond which in-flow siblings are flagged as overlapping.
     #[get(type(copy))]
     pub(crate) sibling_overlap_tolerance: f32,
+    /// Intersection width and height threshold in logical pixels beyond which painted display-list text lines are flagged as overlapping.
+    #[get(type(copy))]
+    pub(crate) painted_text_overlap_tolerance: f32,
     /// Minimum WCAG 2.1 contrast ratio below which `ContrastFloor` emits `UiAnomalySeverity::Error`.
     #[get(type(copy))]
     pub(crate) min_contrast_error: f32,
@@ -160,6 +182,9 @@ pub struct UiAnomalyAuditConfig {
     /// Enables `DualScrollRegion` checks preventing nested same-axis or competing widget scrollbars.
     #[get(type(copy))]
     pub(crate) check_dual_scroll_region: bool,
+    /// Enables `PaintedTextOverlap` display-list checks verifying native-painted text runs never collide visually.
+    #[get(type(copy))]
+    pub(crate) check_painted_text_overlap: bool,
     /// When `true`, `UiAnomalyReport::assert_clean_for` treats warnings as failures as well.
     #[get(type(copy))]
     pub(crate) fail_on_warnings: bool,

@@ -558,11 +558,11 @@ pub struct SoftwareRenderer {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) positioned_glyphs_scratch: Vec<PositionedGlyph>,
-    /// Reusable line buffer for single-lookup `Center`/`Right` text alignment positioning.
+    /// Reusable line buffer `(slot, advance_px, bearing_x, width, height)` for single-lookup text alignment positioning.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
-    pub(crate) line_glyphs_scratch: Vec<(u32, f32, u16, u16)>,
+    pub(crate) line_glyphs_scratch: Vec<(u32, f32, i16, u16, u16)>,
     /// Reusable buffer of pre-computed physical caret rectangles for `DrawCommand::TextCaret`.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]

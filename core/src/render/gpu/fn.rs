@@ -5665,11 +5665,24 @@ pub fn compile_display_list_direct_gpu_batch(
                 }
                 if let Some(atlas) = glyph_atlas.as_deref_mut() {
                     let phys_font_px: f32 = (style.get_font_size() * scale).max(6.0);
-                    let meas: TextLayoutResult = DeterministicTextMeasurer.measure(
-                        text,
-                        *style,
-                        Some(rect.get_width().max(1.0)),
-                    );
+                    let wrap_w: Option<f32> = if matches!(
+                        style.get_overflow(),
+                        TextOverflow::Wrap | TextOverflow::Ellipsis
+                    ) {
+                        Some(rect.get_width().max(1.0))
+                    } else {
+                        None
+                    };
+                    let use_native_metrics: bool = font_provider
+                        .is_some_and(|fp: &NativeSystemFont| !fp.get_deterministic_only());
+                    let (meas, space_adv_phys, tab_adv_phys): (TextLayoutResult, f32, f32) =
+                        with_native_text_metrics(use_native_metrics, scale, || {
+                            (
+                                DeterministicTextMeasurer.measure(text, *style, wrap_w),
+                                measure_effective_glyph_advance_phys(' ', *style, scale),
+                                measure_effective_glyph_advance_phys('\t', *style, scale),
+                            )
+                        });
                     let line_h: f32 = meas.get_line_height_px() * scale;
                     let letter_sp: f32 = style.get_letter_spacing() * scale;
                     let rect_w_px: f32 = rect.get_width() * scale;
@@ -5680,49 +5693,48 @@ pub fn compile_display_list_direct_gpu_batch(
                         0,
                         active_layer_id,
                     );
-                    let mut line_glyphs: Vec<(Option<GlyphKey>, u32, u32, f32)> = Vec::new();
+                    let mut line_glyphs: Vec<(Option<GlyphKey>, u32, u32, f32, i16)> = Vec::new();
                     for (line_idx, line) in meas.get_lines().iter().enumerate() {
                         line_glyphs.clear();
                         let mut line_w_px: f32 = 0.0;
                         for ch in line.get_text().chars() {
                             if ch == ' ' || ch == '\t' {
-                                let sp_adv: f32 = measure_char_advance(ch, *style) * scale;
-                                line_glyphs.push((None, 0, 0, sp_adv));
+                                let sp_adv: f32 = if ch == '\t' {
+                                    tab_adv_phys
+                                } else {
+                                    space_adv_phys
+                                };
+                                line_glyphs.push((None, 0, 0, sp_adv, 0));
                                 line_w_px += sp_adv;
                                 continue;
                             }
                             let key: GlyphKey = GlyphKey::from_text_style(ch, phys_font_px, *style);
-                            let (gw, gh, adv): (u32, u32, f32) = {
+                            let (gw, gh, adv, bearing_x): (u32, u32, f32, i16) = {
                                 let green_val: &RasterizedGlyph = match font_provider {
                                     Some(fp) => atlas.get_or_rasterize_with(key, fp),
                                     None => atlas.get_or_rasterize(key),
                                 };
+                                if green_val.advance_px() <= 0.0 && green_val.get_width() == 0 {
+                                    continue;
+                                }
                                 (
                                     green_val.get_width(),
                                     green_val.get_height(),
-                                    (green_val.get_advance() as f32).max(1.0) + letter_sp,
+                                    green_val.advance_px().max(1.0) + letter_sp,
+                                    green_val.get_bearing_x(),
                                 )
                             };
-                            line_glyphs.push((Some(key), gw, gh, adv));
+                            line_glyphs.push((Some(key), gw, gh, adv, bearing_x));
                             line_w_px += adv;
                         }
-                        let fit_scale: f32 = if style.get_overflow() != TextOverflow::Clip
-                            && rect_w_px > 1.0
-                            && line_w_px > rect_w_px + 1.0
-                        {
-                            (rect_w_px / line_w_px).clamp(0.94, 1.0)
-                        } else {
-                            1.0
-                        };
-                        let fitted_line_w: f32 = line_w_px * fit_scale;
                         let align_offset: f32 = match style.get_align() {
-                            TextAlign::Center => ((rect_w_px - fitted_line_w) * 0.5).max(0.0),
-                            TextAlign::Right => (rect_w_px - fitted_line_w).max(0.0),
+                            TextAlign::Center => ((rect_w_px - line_w_px) * 0.5).max(0.0),
+                            TextAlign::Right => (rect_w_px - line_w_px).max(0.0),
                             TextAlign::Left => 0.0,
                         };
                         let base_y: f32 = rect.get_y() * scale + (line_idx as f32) * line_h;
                         let mut pen_x: f32 = rect.get_x() * scale + align_offset;
-                        for &(key_opt, gw, gh, adv) in line_glyphs.iter() {
+                        for &(key_opt, gw, gh, adv, bearing_x) in line_glyphs.iter() {
                             if let Some(key) = key_opt
                                 && gw > 0
                                 && gh > 0
@@ -5731,7 +5743,7 @@ pub fn compile_display_list_direct_gpu_batch(
                                 let prim_idx: usize = primitives.len();
                                 let prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
                                     rect: [
-                                        pen_x.round(),
+                                        (pen_x + (bearing_x as f32)).round(),
                                         (base_y + y_off).round(),
                                         gw as f32,
                                         gh as f32,
@@ -5754,7 +5766,7 @@ pub fn compile_display_list_direct_gpu_batch(
                                 );
                                 glyph_fixups.push((prim_idx, key));
                             }
-                            pen_x += adv * fit_scale;
+                            pen_x += adv;
                         }
                     }
                 } else {

@@ -31,12 +31,13 @@ cargo add euv-automation
 ## Usage
 
 ```rust
-use euv_automation::{UiAutomator, UiSelector};
+use euv_automation::{AutomationError, UiAutomator, UiSelector};
 
-fn verify_button_visible(automator: &mut UiAutomator<'_>) {
-    automator.step();
-    automator.assert_visible(&UiSelector::test_id("submit-button"));
-    automator.assert_no_horizontal_overflow();
+fn verify_button_visible(automator: &mut UiAutomator<'_>) -> Result<(), AutomationError> {
+    let _ = automator.step()?;
+    automator.assert_visible(&UiSelector::test_id("submit-button"))?;
+    automator.assert_no_horizontal_overflow()?;
+    Ok(())
 }
 ```
 

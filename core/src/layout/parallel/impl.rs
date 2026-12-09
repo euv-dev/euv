@@ -1339,20 +1339,25 @@ impl ParallelLayoutSolver {
             outcomes_len: fork_ctx.child_outcomes.len(),
         };
         *fork_ctx.dispatched_tasks = fork_ctx.dispatched_tasks.saturating_add(tasks.len());
+        let native_metrics_on: bool = native_text_metrics_enabled();
+        let native_metrics_scale: f32 = native_text_metrics_scale();
         pool.parallel_work_steal(
             tasks,
             |task_idx: usize, task: &ParallelChildTask, worker_lane: usize| {
                 // SAFETY: `EngineWorkerPool` guarantees unique `worker_lane` per active thread.
                 let scratch: &mut WorkerLayoutScratch =
                     unsafe { &mut *scratch_bank.lane_ptr(worker_lane) };
-                let (size, dep_flags, min_avail_w): (Size, u8, f32) = Self::solve_node_serial(
-                    soa,
-                    output_view,
-                    scratch,
-                    task.bfs_index,
-                    task.space,
-                    task.mode,
-                );
+                let (size, dep_flags, min_avail_w): (Size, u8, f32) =
+                    with_native_text_metrics(native_metrics_on, native_metrics_scale, || {
+                        Self::solve_node_serial(
+                            soa,
+                            output_view,
+                            scratch,
+                            task.bfs_index,
+                            task.space,
+                            task.mode,
+                        )
+                    });
                 // SAFETY: `task_idx` is claimed uniquely via atomic `fetch_add(1)`.
                 unsafe {
                     outcome_view.write_outcome(

@@ -645,6 +645,67 @@ impl EuvCodeBlock {
         self
     }
 
+    /// Configures whether previewable Markdown or HTML code blocks start in live Preview mode instead of Code mode (`false` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source code block.
+    /// - `bool` - `true` to open directly in live Preview mode for Markdown/HTML blocks.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated code block.
+    #[must_use]
+    pub fn default_preview(mut self, enabled: bool) -> Self {
+        self.set_default_preview(enabled);
+        self
+    }
+
+    /// Controls whether the header `Preview` / `Code` toggle is enabled for Markdown and HTML blocks (`true` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source code block.
+    /// - `bool` - `true` to show the live preview toggle for Markdown/HTML, `false` to disable previewing.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated code block.
+    #[must_use]
+    pub fn allow_preview(mut self, allow: bool) -> Self {
+        self.set_preview_disabled(!allow);
+        self
+    }
+
+    /// Resolves whether this code block supports live native preview (`Markdown` or `Html`) from its language or filename.
+    ///
+    /// # Arguments
+    ///
+    /// - `&EuvCodeLanguage` - Explicit or `Auto` language configuration.
+    /// - `Option<&str>` - Optional header filename used when `language` is `Auto`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<CodePreviewKind>` - Matching preview mode, or `None` for non-previewable languages.
+    #[must_use]
+    pub(crate) fn resolve_preview_kind(
+        language: &EuvCodeLanguage,
+        filename: Option<&str>,
+    ) -> Option<CodePreviewKind> {
+        let effective: EuvCodeLanguage = if language.is_auto() {
+            filename
+                .map(EuvCodeLanguage::from_filename)
+                .unwrap_or(EuvCodeLanguage::Auto)
+        } else {
+            language.clone()
+        };
+        match effective {
+            EuvCodeLanguage::Markdown => Some(CodePreviewKind::Markdown),
+            EuvCodeLanguage::Html => Some(CodePreviewKind::Html),
+            _ => None,
+        }
+    }
+
     /// Sets the interactive text selection and copy mode for code lines (`TextSelectMode::SelectAndCopy` by default).
     ///
     /// # Arguments
@@ -1138,6 +1199,27 @@ impl EuvCodeBlock {
     ///
     /// - `NodeId` - Mounted code block container handle.
     pub(crate) fn mount_in_tree(&self, tree: &mut SceneTree, ctx: &Context) -> NodeId {
+        self.mount_in_tree_with_preview(tree, ctx, None)
+    }
+
+    /// Mounts the code block into `tree` with an optional pre-mounted Markdown preview subtree when `default_preview` is active.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Code block reference.
+    /// - `&mut SceneTree` - Mutable scene tree.
+    /// - `&Context` - Active build context captured by interactive click handlers.
+    /// - `Option<NodeId>` - Optional pre-mounted initial preview content node.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted code block container handle.
+    fn mount_in_tree_with_preview(
+        &self,
+        tree: &mut SceneTree,
+        ctx: &Context,
+        initial_preview: Option<NodeId>,
+    ) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
         let palette: ThemePalette = tokens.get_palette();
@@ -1155,13 +1237,22 @@ impl EuvCodeBlock {
             size_mode,
             fill_height,
             collapsed_by_default,
+            default_preview,
+            preview_disabled,
             text_select,
             on_copy,
             ..
         } = self;
         let fill_parent_height: bool = *fill_height;
         let init_collapsed: bool = *collapsed_by_default;
+        let preview_kind: Option<CodePreviewKind> = if *preview_disabled {
+            None
+        } else {
+            Self::resolve_preview_kind(language, filename.as_deref())
+        };
+        let init_preview: bool = preview_kind.is_some() && *default_preview;
         let collapsed_sig: Signal<bool> = Signal::new(init_collapsed);
+        let preview_sig: Signal<bool> = Signal::new(init_preview);
         let select_mode: TextSelectMode = text_select.unwrap_or(TextSelectMode::SelectAndCopy);
         let active_size_mode: EuvCodeBlockSizeMode = *size_mode;
         let constrain_height: bool = matches!(
@@ -1225,6 +1316,16 @@ impl EuvCodeBlock {
             CornerRadius::new(inner_radius_px, inner_radius_px, 0.0, 0.0)
         };
         let body_display_init: Display = if init_collapsed {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        let code_body_disp_init: Display = if init_collapsed || init_preview {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        let preview_disp_init: Display = if init_collapsed || !init_preview {
             Display::None
         } else {
             Display::Flex
@@ -1357,6 +1458,45 @@ impl EuvCodeBlock {
             .set_overflow(TextOverflow::Clip);
         let toggle_lbl: NodeId = tree.create_text(init_toggle_label.to_string(), toggle_lbl_st);
         tree.append_child(toggle_btn, toggle_lbl);
+        let preview_btn_pair: Option<(NodeId, NodeId)> = preview_kind.map(|_: CodePreviewKind| {
+            let p_btn_st: Style = toolbar_action_button_style(tokens, false, false, false);
+            let p_hover_paint: PaintStyle =
+                toolbar_action_button_style(tokens, false, true, false).get_paint();
+            let init_preview_label: &'static str = if init_preview {
+                CODE_BUTTON_CODE
+            } else {
+                CODE_BUTTON_PREVIEW
+            };
+            let p_btn: NodeId = tree.create_view(p_btn_st);
+            let mut p_lbl_st: Style = Style::default();
+            p_lbl_st
+                .get_mut_text()
+                .set_font_size(11.0)
+                .set_weight(FontWeight::SemiBold)
+                .set_color(action_surface.get_fg())
+                .set_overflow(TextOverflow::Clip);
+            let p_lbl: NodeId = tree.create_text(init_preview_label.to_string(), p_lbl_st);
+            tree.append_child(p_btn, p_lbl);
+            let on_preview_click: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+                let next_preview: bool = !preview_sig.get_untracked();
+                if next_preview && collapsed_sig.get_untracked() {
+                    let _: bool = collapsed_sig.set_if_changed(false);
+                }
+                let _: bool = preview_sig.set_if_changed(next_preview);
+            }));
+            if let Some(p_node) = tree.get_node_mut(p_btn) {
+                p_node
+                    .get_mut_handlers()
+                    .set_on_click(Some(on_preview_click));
+                p_node.get_mut_interaction().set_focusable(true);
+                let _: &mut SceneNode = p_node.set_hover_style(Some(p_hover_paint));
+                *p_node.get_mut_a11y() = Some(A11yProps::new(
+                    A11yRole::Button,
+                    init_preview_label.to_string(),
+                ));
+            }
+            (p_btn, p_lbl)
+        });
         tree.append_children(header_row, &[left_row, right_row]);
         let mut div_st: Style = Style::default();
         div_st
@@ -1372,7 +1512,7 @@ impl EuvCodeBlock {
         let mut scroll_st: Style = Style::default();
         scroll_st
             .get_mut_layout()
-            .set_display(body_display_init)
+            .set_display(code_body_disp_init)
             .set_flex_direction(FlexDirection::Column)
             .set_align_items(AlignItems::Stretch)
             .set_width(Length::Percent(100.0))
@@ -1410,9 +1550,62 @@ impl EuvCodeBlock {
             let _: &mut LayoutStyle = h_scroll_node
                 .get_mut_style()
                 .get_mut_layout()
-                .set_display(body_display_init);
+                .set_display(code_body_disp_init);
         }
         tree.append_child(scroll_node, body_row);
+        let preview_mounted: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let preview_host_opt: Option<NodeId> = preview_kind.map(|pk: CodePreviewKind| {
+            let mut p_host_st: Style = Style::default();
+            p_host_st
+                .get_mut_layout()
+                .set_display(preview_disp_init)
+                .set_flex_direction(FlexDirection::Column)
+                .set_align_items(AlignItems::Stretch)
+                .set_width(Length::Percent(100.0))
+                .set_padding(Edges::all(SPACE_MD));
+            p_host_st
+                .get_mut_paint()
+                .set_background(Some(palette.get_card()))
+                .set_radius(CornerRadius::new(
+                    0.0,
+                    0.0,
+                    inner_radius_px,
+                    inner_radius_px,
+                ));
+            let host_id: NodeId = if fill_parent_height {
+                p_host_st
+                    .get_mut_layout()
+                    .set_flex_grow(1.0)
+                    .set_min_height(Length::Px(0.0))
+                    .set_height(Length::Percent(100.0));
+                tree.create_scroll_view(p_host_st)
+            } else if constrain_height {
+                p_host_st
+                    .get_mut_layout()
+                    .set_max_height(Length::Px(inline_max_h));
+                tree.create_scroll_view(p_host_st)
+            } else {
+                p_host_st.get_mut_layout().set_overflow(Overflow::Hidden);
+                tree.create_view(p_host_st)
+            };
+            if init_preview {
+                match pk {
+                    CodePreviewKind::Html => {
+                        let html_node: NodeId =
+                            render_html_preview_in_tree(tree, code.as_str(), base_tokens);
+                        tree.append_child(host_id, html_node);
+                        preview_mounted.set(true);
+                    }
+                    CodePreviewKind::Markdown => {
+                        if let Some(md_node) = initial_preview {
+                            tree.append_child(host_id, md_node);
+                            preview_mounted.set(true);
+                        }
+                    }
+                }
+            }
+            host_id
+        });
         let mut portal_st: Style = Style::default();
         portal_st
             .get_mut_layout()
@@ -1561,6 +1754,29 @@ impl EuvCodeBlock {
                             (header_row, title_txt, div_node),
                             &[(lang_badge, lang_txt), (toggle_btn, toggle_lbl)],
                         );
+                        if let Some((p_btn, p_lbl)) = preview_btn_pair {
+                            sync_toolbar_header_theme(
+                                scene_tree,
+                                live_tok,
+                                (header_row, title_txt, div_node),
+                                &[(p_btn, p_lbl)],
+                            );
+                            if let Some(pb_node) = scene_tree.get_node_mut(p_btn) {
+                                let next_hover: PaintStyle =
+                                    toolbar_action_button_style(live_tok, false, true, false)
+                                        .get_paint();
+                                let _: &mut SceneNode = pb_node.set_hover_style(Some(next_hover));
+                            }
+                        }
+                        if let Some(p_host) = preview_host_opt
+                            && let Some(host_n) = scene_tree.get_node_mut(p_host)
+                        {
+                            let _: &mut PaintStyle = host_n
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(live_tok.get_palette().get_card()));
+                            scene_tree.mark_dirty(p_host, DIRTY_PAINT);
+                        }
                         if let Some(t_btn) = scene_tree.get_node_mut(toggle_btn) {
                             let next_hover: PaintStyle =
                                 toolbar_action_button_style(live_tok, false, true, false)
@@ -1586,6 +1802,12 @@ impl EuvCodeBlock {
                 div_node,
             ],
         );
+        if let Some((p_btn, p_lbl)) = preview_btn_pair {
+            mark_theme_owned(tree, &[p_btn, p_lbl]);
+        }
+        if let Some(p_host) = preview_host_opt {
+            mark_theme_owned(tree, &[p_host]);
+        }
         tree.attach_scope(header_row, header_scope);
         let modal_hl: Vec<usize> = if highlight_lines.is_empty() {
             Vec::new()
@@ -1828,14 +2050,51 @@ impl EuvCodeBlock {
             ));
         }
         let handle_collapse: SceneHandle = ctx.get_scene().clone();
-        let prev_collapsed: Rc<Cell<bool>> = Rc::new(Cell::new(init_collapsed));
+        let ctx_preview: Context = ctx.clone();
+        let code_for_preview: Rc<str> = Rc::from(code.as_str());
+        let prev_view_state: Rc<Cell<(bool, bool)>> =
+            Rc::new(Cell::new((init_collapsed, init_preview)));
         let (collapse_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let is_collapsed: bool = collapsed_sig.get();
-                if is_collapsed == prev_collapsed.replace(is_collapsed) {
+                let is_preview: bool = preview_sig.get();
+                if (is_collapsed, is_preview) == prev_view_state.replace((is_collapsed, is_preview))
+                {
                     return;
                 }
-                let next_disp: Display = if is_collapsed {
+                let mut newly_mounted_preview: Option<NodeId> = None;
+                if !is_collapsed
+                    && is_preview
+                    && !preview_mounted.get()
+                    && let Some(pk) = preview_kind
+                {
+                    let mounted_node: NodeId = with_context(ctx_preview.clone(), || match pk {
+                        CodePreviewKind::Markdown => {
+                            EuvMarkdown::new(code_for_preview.to_string(), base_tokens)
+                                .allow_code_preview(false)
+                                .text_select(select_mode)
+                                .mount()
+                        }
+                        CodePreviewKind::Html => render_html_preview(
+                            &ctx_preview,
+                            code_for_preview.as_ref(),
+                            base_tokens,
+                        ),
+                    });
+                    newly_mounted_preview = Some(mounted_node);
+                    preview_mounted.set(true);
+                }
+                let div_disp: Display = if is_collapsed {
+                    Display::None
+                } else {
+                    Display::Flex
+                };
+                let code_disp: Display = if is_collapsed || is_preview {
+                    Display::None
+                } else {
+                    Display::Flex
+                };
+                let preview_disp: Display = if is_collapsed || !is_preview {
                     Display::None
                 } else {
                     Display::Flex
@@ -1850,28 +2109,43 @@ impl EuvCodeBlock {
                 } else {
                     CODE_BUTTON_COLLAPSE
                 };
+                let next_preview_lbl: &'static str = if is_preview {
+                    CODE_BUTTON_CODE
+                } else {
+                    CODE_BUTTON_PREVIEW
+                };
                 handle_collapse.with_write(
                     |scene_tree: &mut SceneTree| {
                         let dirty_layout_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                         let dirty_all: u16 = dirty_layout_sub | DIRTY_PAINT;
                         if let Some(div_n) = scene_tree.get_node_mut(div_node) {
-                            let _: &mut LayoutStyle = div_n
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_display(next_disp);
+                            let _: &mut LayoutStyle =
+                                div_n.get_mut_style().get_mut_layout().set_display(div_disp);
                             scene_tree.mark_dirty(div_node, dirty_all);
                         }
                         if let Some(sc_n) = scene_tree.get_node_mut(scroll_node) {
                             let _: &mut LayoutStyle =
-                                sc_n.get_mut_style().get_mut_layout().set_display(next_disp);
+                                sc_n.get_mut_style().get_mut_layout().set_display(code_disp);
                             scene_tree.mark_dirty(scroll_node, dirty_all);
                         }
                         if let Some(h_sc_n) = scene_tree.get_node_mut(code_h_scroll) {
                             let _: &mut LayoutStyle = h_sc_n
                                 .get_mut_style()
                                 .get_mut_layout()
-                                .set_display(next_disp);
+                                .set_display(code_disp);
                             scene_tree.mark_dirty(code_h_scroll, dirty_all);
+                        }
+                        if let Some(p_host) = preview_host_opt {
+                            if let Some(preview_child) = newly_mounted_preview {
+                                scene_tree.append_child(p_host, preview_child);
+                            }
+                            if let Some(ph_n) = scene_tree.get_node_mut(p_host) {
+                                let _: &mut LayoutStyle = ph_n
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(preview_disp);
+                                scene_tree.mark_dirty(p_host, dirty_all);
+                            }
                         }
                         if let Some(hdr_n) = scene_tree.get_node_mut(header_row) {
                             let _: &mut PaintStyle = hdr_n
@@ -1891,6 +2165,20 @@ impl EuvCodeBlock {
                                 t_lbl.set_kind(NodeKind::Text(next_toggle_lbl.to_string()));
                             let dirty_text_layout: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
                             scene_tree.mark_dirty(toggle_lbl, dirty_text_layout | DIRTY_PAINT);
+                        }
+                        if let Some((p_btn, p_lbl)) = preview_btn_pair {
+                            if let Some(pb_n) = scene_tree.get_node_mut(p_btn) {
+                                *pb_n.get_mut_a11y() = Some(A11yProps::new(
+                                    A11yRole::Button,
+                                    next_preview_lbl.to_string(),
+                                ));
+                            }
+                            if let Some(pl_n) = scene_tree.get_node_mut(p_lbl) {
+                                let _: &mut SceneNode =
+                                    pl_n.set_kind(NodeKind::Text(next_preview_lbl.to_string()));
+                                let dirty_text_layout: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
+                                scene_tree.mark_dirty(p_lbl, dirty_text_layout | DIRTY_PAINT);
+                            }
                         }
                         if fill_parent_height
                             && !expand_width_unbounded
@@ -1921,15 +2209,29 @@ impl EuvCodeBlock {
             .a11y_label(CODE_BUTTON_FULLSCREEN)
             .on_click_handler(on_open_fs_handler)
             .mount_in_tree(tree, ctx.get_scene().clone());
-        tree.append_children(right_row, &[lang_badge, toggle_btn, copy_btn, fs_btn]);
-        tree.append_children(root, &[header_row, div_node, scroll_node, fs_portal]);
+        if let Some((p_btn, _)) = preview_btn_pair {
+            tree.append_children(
+                right_row,
+                &[lang_badge, p_btn, toggle_btn, copy_btn, fs_btn],
+            );
+        } else {
+            tree.append_children(right_row, &[lang_badge, toggle_btn, copy_btn, fs_btn]);
+        }
+        if let Some(p_host) = preview_host_opt {
+            tree.append_children(
+                root,
+                &[header_row, div_node, scroll_node, p_host, fs_portal],
+            );
+        } else {
+            tree.append_children(root, &[header_row, div_node, scroll_node, fs_portal]);
+        }
         root
     }
 }
 
 /// Component rendering implementation for [`EuvCodeBlock`].
 impl EuvCodeBlock {
-    /// Renders the syntax-highlighted Eva-themed code block with true H+V scrolling, header chrome, gutter, interactive Copy pill, and Fullscreen modal portal.
+    /// Renders the syntax-highlighted Eva-themed code block with true H+V scrolling, header chrome, optional Markdown/HTML live preview toggle, gutter, interactive Copy pill, and Fullscreen modal portal.
     ///
     /// # Arguments
     ///
@@ -1940,8 +2242,35 @@ impl EuvCodeBlock {
     /// - `NodeId` - Mounted code block container handle.
     pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
+        let Self {
+            code,
+            language,
+            filename,
+            default_preview,
+            preview_disabled,
+            text_select,
+            ..
+        } = self;
+        let preview_kind: Option<CodePreviewKind> = if *preview_disabled {
+            None
+        } else {
+            Self::resolve_preview_kind(language, filename.as_deref())
+        };
+        let initial_preview: Option<NodeId> = if *default_preview
+            && preview_kind == Some(CodePreviewKind::Markdown)
+        {
+            let select_mode: TextSelectMode = text_select.unwrap_or(TextSelectMode::SelectAndCopy);
+            Some(
+                EuvMarkdown::new(code.clone(), self.get_tokens())
+                    .allow_code_preview(false)
+                    .text_select(select_mode)
+                    .mount(),
+            )
+        } else {
+            None
+        };
         ctx.get_scene().with_write(
-            |tree: &mut SceneTree| self.mount_in_tree(tree, &ctx),
+            |tree: &mut SceneTree| self.mount_in_tree_with_preview(tree, &ctx, initial_preview),
             NodeId::default(),
         )
     }
@@ -2136,6 +2465,7 @@ impl EuvMarkdownHeading {
                             chip_st
                                 .get_mut_layout()
                                 .set_flex_direction(FlexDirection::Row)
+                                .set_flex_shrink(0.0)
                                 .set_align_items(AlignItems::Center)
                                 .set_max_width(Length::Percent(100.0))
                                 .set_padding(Edges::symmetric(1.0, 6.0))
@@ -2168,10 +2498,12 @@ impl EuvMarkdownHeading {
                             }
                             computed_style
                                 .get_mut_layout()
+                                .set_flex_shrink(0.0)
                                 .set_max_width(Length::Percent(100.0));
                             computed_style
                                 .get_mut_text()
                                 .set_font_size(size)
+                                .set_line_height(1.3)
                                 .set_weight(FontWeight::Bold)
                                 .set_italic(true)
                                 .set_overflow(inline_word_overflow(blend_factor.as_str()))
@@ -2185,10 +2517,12 @@ impl EuvMarkdownHeading {
                             }
                             element_style
                                 .get_mut_layout()
+                                .set_flex_shrink(0.0)
                                 .set_max_width(Length::Percent(100.0));
                             element_style
                                 .get_mut_text()
                                 .set_font_size(size)
+                                .set_line_height(1.3)
                                 .set_weight(FontWeight::Bold)
                                 .set_strikethrough(true)
                                 .set_overflow(inline_word_overflow(time_step.as_str()))
@@ -2220,10 +2554,12 @@ impl EuvMarkdownHeading {
                                 }
                                 resolved_style
                                     .get_mut_layout()
+                                    .set_flex_shrink(0.0)
                                     .set_max_width(Length::Percent(100.0));
                                 resolved_style
                                     .get_mut_text()
                                     .set_font_size(size)
+                                    .set_line_height(1.3)
                                     .set_weight(FontWeight::Bold)
                                     .set_underline(true)
                                     .set_overflow(inline_word_overflow(piece.as_str()))
@@ -2239,10 +2575,12 @@ impl EuvMarkdownHeading {
                                     }
                                     resolved_style
                                         .get_mut_layout()
+                                        .set_flex_shrink(0.0)
                                         .set_max_width(Length::Percent(100.0));
                                     resolved_style
                                         .get_mut_text()
                                         .set_font_size(size)
+                                        .set_line_height(1.3)
                                         .set_weight(FontWeight::Bold)
                                         .set_underline(true)
                                         .set_overflow(inline_word_overflow(piece.as_str()))
@@ -2270,10 +2608,12 @@ impl EuvMarkdownHeading {
                             }
                             node_style
                                 .get_mut_layout()
+                                .set_flex_shrink(0.0)
                                 .set_max_width(Length::Percent(100.0));
                             node_style
                                 .get_mut_text()
                                 .set_font_size(size)
+                                .set_line_height(1.3)
                                 .set_weight(FontWeight::Bold)
                                 .set_overflow(inline_word_overflow(token_val.as_str()))
                                 .set_color(heading_fg);
@@ -2281,6 +2621,7 @@ impl EuvMarkdownHeading {
                         }
                         EuvMarkdownInline::FootnoteRef(id) => {
                             let mut active_style: Style = Style::default();
+                            active_style.get_mut_layout().set_flex_shrink(0.0);
                             active_style
                                 .get_mut_text()
                                 .set_font_size((size * 0.65).max(10.0))
@@ -2291,9 +2632,11 @@ impl EuvMarkdownHeading {
                         EuvMarkdownInline::Image { alt, .. }
                         | EuvMarkdownInline::LinkedImage { alt, .. } => {
                             let mut state_val: Style = Style::default();
+                            state_val.get_mut_layout().set_flex_shrink(0.0);
                             state_val
                                 .get_mut_text()
                                 .set_font_size(size)
+                                .set_line_height(1.3)
                                 .set_weight(FontWeight::Bold)
                                 .set_color(heading_fg);
                             tree.create_text(alt, state_val)
@@ -2414,6 +2757,7 @@ impl EuvMarkdownInlineCode {
         row_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
+            .set_flex_shrink(0.0)
             .set_width(Length::FitContent)
             .set_max_width(Length::Percent(100.0))
             .set_padding(Edges::symmetric(1.0, SPACE_XS))
@@ -3006,6 +3350,7 @@ impl EuvMarkdownParagraph {
         computed_style
             .get_mut_text()
             .set_font_size(14.0)
+            .set_line_height(1.45)
             .set_color(palette.get_foreground());
         tree.create_text(text.to_string(), computed_style)
     }
@@ -3071,10 +3416,12 @@ impl EuvMarkdownParagraph {
                 let mut computed_style: Style = base_sel_st;
                 computed_style
                     .get_mut_layout()
+                    .set_flex_shrink(0.0)
                     .set_max_width(Length::Percent(100.0));
                 computed_style
                     .get_mut_text()
                     .set_font_size(14.0)
+                    .set_line_height(1.45)
                     .set_overflow(inline_word_overflow(blend_factor.as_str()))
                     .set_color(palette.get_foreground());
                 tree.create_text(blend_factor.clone(), computed_style)
@@ -3083,10 +3430,12 @@ impl EuvMarkdownParagraph {
                 let mut element_style: Style = base_sel_st;
                 element_style
                     .get_mut_layout()
+                    .set_flex_shrink(0.0)
                     .set_max_width(Length::Percent(100.0));
                 element_style
                     .get_mut_text()
                     .set_font_size(14.0)
+                    .set_line_height(1.45)
                     .set_weight(FontWeight::Bold)
                     .set_overflow(inline_word_overflow(time_step.as_str()))
                     .set_color(palette.get_foreground());
@@ -3096,10 +3445,12 @@ impl EuvMarkdownParagraph {
                 let mut resolved_style: Style = base_sel_st;
                 resolved_style
                     .get_mut_layout()
+                    .set_flex_shrink(0.0)
                     .set_max_width(Length::Percent(100.0));
                 resolved_style
                     .get_mut_text()
                     .set_font_size(14.0)
+                    .set_line_height(1.45)
                     .set_italic(true)
                     .set_overflow(inline_word_overflow(token_val.as_str()))
                     .set_color(palette.get_foreground());
@@ -3109,10 +3460,12 @@ impl EuvMarkdownParagraph {
                 let mut node_style: Style = base_sel_st;
                 node_style
                     .get_mut_layout()
+                    .set_flex_shrink(0.0)
                     .set_max_width(Length::Percent(100.0));
                 node_style
                     .get_mut_text()
                     .set_font_size(14.0)
+                    .set_line_height(1.45)
                     .set_weight(FontWeight::Bold)
                     .set_italic(true)
                     .set_overflow(inline_word_overflow(target_val.as_str()))
@@ -3123,10 +3476,12 @@ impl EuvMarkdownParagraph {
                 let mut active_style: Style = base_sel_st;
                 active_style
                     .get_mut_layout()
+                    .set_flex_shrink(0.0)
                     .set_max_width(Length::Percent(100.0));
                 active_style
                     .get_mut_text()
                     .set_font_size(14.0)
+                    .set_line_height(1.45)
                     .set_overflow(inline_word_overflow(blend_factor_primary.as_str()))
                     .set_color(palette.get_muted_foreground())
                     .set_strikethrough(true);
@@ -3137,6 +3492,7 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
+                    .set_flex_shrink(0.0)
                     .set_width(Length::FitContent)
                     .set_justify_content(JustifyContent::Center)
                     .set_align_items(AlignItems::Center)
@@ -3150,10 +3506,12 @@ impl EuvMarkdownParagraph {
                 let mut txt_st: Style = base_sel_st;
                 txt_st
                     .get_mut_layout()
+                    .set_flex_shrink(0.0)
                     .set_max_width(Length::Percent(100.0));
                 txt_st
                     .get_mut_text()
                     .set_font_size(13.5)
+                    .set_line_height(1.45)
                     .set_weight(FontWeight::Medium)
                     .set_align(TextAlign::Center)
                     .set_overflow(inline_word_overflow(blend_factor_secondary.as_str()))
@@ -3168,6 +3526,7 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
+                    .set_flex_shrink(0.0)
                     .set_padding(Edges::new(0.0, 1.0, 6.0, 1.0));
                 let mut txt_st: Style = base_sel_st;
                 txt_st
@@ -3185,6 +3544,7 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
+                    .set_flex_shrink(0.0)
                     .set_padding(Edges::new(6.0, 1.0, 0.0, 1.0));
                 let mut txt_st: Style = base_sel_st;
                 txt_st
@@ -3205,6 +3565,7 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
+                    .set_flex_shrink(0.0)
                     .set_width(Length::FitContent)
                     .set_justify_content(JustifyContent::Center)
                     .set_align_items(AlignItems::Center)
@@ -3219,6 +3580,7 @@ impl EuvMarkdownParagraph {
                 let mut txt_st: Style = base_sel_st;
                 txt_st
                     .get_mut_layout()
+                    .set_flex_shrink(0.0)
                     .set_max_width(Length::Percent(100.0));
                 txt_st
                     .get_mut_text()
@@ -3242,6 +3604,7 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
+                    .set_flex_shrink(0.0)
                     .set_align_self(AlignSelf::Start)
                     .set_justify_content(JustifyContent::Center)
                     .set_align_items(AlignItems::Center)
@@ -3326,6 +3689,7 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
+                    .set_flex_shrink(0.0)
                     .set_width(Length::FitContent)
                     .set_justify_content(JustifyContent::Center)
                     .set_align_items(AlignItems::Center)
@@ -3366,6 +3730,7 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
+                    .set_flex_shrink(0.0)
                     .set_width(Length::FitContent)
                     .set_flex_wrap(FlexWrap::Wrap)
                     .set_align_items(AlignItems::Center)
@@ -3382,10 +3747,12 @@ impl EuvMarkdownParagraph {
                 let mut link_st: Style = base_sel_st;
                 link_st
                     .get_mut_layout()
+                    .set_flex_shrink(0.0)
                     .set_max_width(Length::Percent(100.0));
                 link_st
                     .get_mut_text()
                     .set_font_size(14.0)
+                    .set_line_height(1.45)
                     .set_weight(FontWeight::SemiBold)
                     .set_overflow(inline_word_overflow(label.as_str()))
                     .set_color(eva.get_link())
@@ -3579,6 +3946,7 @@ impl EuvMarkdownParagraph {
             row_st
                 .get_mut_layout()
                 .set_flex_direction(FlexDirection::Row)
+                .set_flex_shrink(0.0)
                 .set_align_self(AlignSelf::Start)
                 .set_align_items(AlignItems::Center)
                 .set_max_width(Length::Percent(100.0))
@@ -3593,10 +3961,12 @@ impl EuvMarkdownParagraph {
             let mut link_st: Style = base_sel_st;
             link_st
                 .get_mut_layout()
+                .set_flex_shrink(0.0)
                 .set_max_width(Length::Percent(100.0));
             link_st
                 .get_mut_text()
                 .set_font_size(14.0)
+                .set_line_height(1.45)
                 .set_weight(FontWeight::SemiBold)
                 .set_overflow(inline_word_overflow(piece.as_str()))
                 .set_color(eva.get_link())
@@ -3726,6 +4096,7 @@ impl EuvMarkdownParagraph {
             row_st
                 .get_mut_layout()
                 .set_flex_direction(FlexDirection::Row)
+                .set_flex_shrink(0.0)
                 .set_align_self(AlignSelf::Start)
                 .set_align_items(AlignItems::Center)
                 .set_max_width(Length::Percent(100.0))
@@ -3738,10 +4109,12 @@ impl EuvMarkdownParagraph {
             let mut txt_st: Style = base_sel_st;
             txt_st
                 .get_mut_layout()
+                .set_flex_shrink(0.0)
                 .set_max_width(Length::Percent(100.0));
             txt_st
                 .get_mut_text()
                 .set_font_size(13.5)
+                .set_line_height(1.45)
                 .set_weight(FontWeight::Medium)
                 .set_overflow(inline_word_overflow(piece.as_str()))
                 .set_color(hl_fg);
@@ -4255,6 +4628,7 @@ impl EuvMarkdownQuote {
             children,
             code_block_size_mode,
             code_blocks_collapsed_by_default,
+            code_preview_disabled,
             text_select,
             asset_base,
             on_link,
@@ -4290,6 +4664,7 @@ impl EuvMarkdownQuote {
                 quote_select,
                 *code_block_size_mode,
                 *code_blocks_collapsed_by_default,
+                !*code_preview_disabled,
                 asset_base.as_str(),
             ),
             (on_link.as_ref(), on_copy.as_ref(), on_toggle_task.as_ref()),
@@ -4549,6 +4924,7 @@ impl EuvMarkdownList {
         chk_box_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
+            .set_flex_shrink(0.0)
             .set_width(Length::Px(28.0))
             .set_height(Length::Px(22.0))
             .set_justify_content(JustifyContent::Center)
@@ -4571,9 +4947,11 @@ impl EuvMarkdownList {
         let mut marker_st: Style = style! {
             TextSelectMode::None
         };
+        marker_st.get_mut_layout().set_flex_shrink(0.0);
         marker_st
             .get_mut_text()
             .set_font_size(14.0)
+            .set_line_height(1.45)
             .set_weight(FontWeight::Bold)
             .set_color(eva.get_keyword());
         let mut row_nodes: Vec<NodeId> = Vec::with_capacity(items.len());
@@ -4715,6 +5093,7 @@ impl EuvMarkdownList {
             items,
             code_block_size_mode,
             code_blocks_collapsed_by_default,
+            code_preview_disabled,
             text_select,
             asset_base,
             on_link,
@@ -4734,6 +5113,7 @@ impl EuvMarkdownList {
                         *text_select,
                         *code_block_size_mode,
                         *code_blocks_collapsed_by_default,
+                        !*code_preview_disabled,
                         asset_base.as_str(),
                     ),
                     (on_link.as_ref(), on_copy.as_ref(), on_toggle_task.as_ref()),
@@ -6245,6 +6625,22 @@ impl EuvMarkdownDetails {
         self
     }
 
+    /// Controls whether fenced Markdown/HTML `EuvCodeBlock` blocks inside this document show the live `Preview` / `Code` toggle (`true` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source Markdown renderer.
+    /// - `bool` - `true` to allow live preview toggles on fenced Markdown/HTML blocks, `false` to disable.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated Markdown renderer.
+    #[must_use]
+    pub fn allow_code_preview(mut self, allow: bool) -> Self {
+        self.set_code_preview_disabled(!allow);
+        self
+    }
+
     /// Sets the interactive text selection and copy mode for `<details>` content (`TextSelectMode::None` by default).
     ///
     /// # Arguments
@@ -6360,6 +6756,7 @@ impl EuvMarkdownDetails {
             asset_base,
             code_block_size_mode,
             code_blocks_collapsed_by_default,
+            code_preview_disabled,
             on_link,
             on_copy,
             on_toggle_task,
@@ -6367,10 +6764,12 @@ impl EuvMarkdownDetails {
         } = self;
         let active_cb_mode: EuvCodeBlockSizeMode = *code_block_size_mode;
         let cb_collapsed: bool = *code_blocks_collapsed_by_default;
+        let allow_cb_preview: bool = !*code_preview_disabled;
         let nested_src: String = body.join("\n");
         let mut inner_md: EuvMarkdown = EuvMarkdown::new(nested_src, tokens)
             .code_block_size_mode(active_cb_mode)
             .code_blocks_collapsed_by_default(cb_collapsed)
+            .allow_code_preview(allow_cb_preview)
             .asset_base(asset_base.as_str());
         if let Some(mode) = *text_select {
             inner_md = inner_md.text_select(mode);
@@ -6466,6 +6865,22 @@ impl EuvMarkdown {
     #[must_use]
     pub fn code_blocks_collapsed_by_default(mut self, collapsed: bool) -> Self {
         self.set_code_blocks_collapsed_by_default(collapsed);
+        self
+    }
+
+    /// Controls whether fenced Markdown/HTML `EuvCodeBlock` blocks inside this document show the live `Preview` / `Code` toggle (`true` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source Markdown renderer.
+    /// - `bool` - `true` to allow live preview toggles on fenced Markdown/HTML blocks, `false` to disable.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated Markdown renderer.
+    #[must_use]
+    pub fn allow_code_preview(mut self, allow: bool) -> Self {
+        self.set_code_preview_disabled(!allow);
         self
     }
 
@@ -6585,6 +7000,7 @@ impl EuvMarkdown {
             asset_base,
             code_block_size_mode,
             code_blocks_collapsed_by_default,
+            code_preview_disabled,
             on_link,
             on_copy,
             on_toggle_task,
@@ -6599,6 +7015,7 @@ impl EuvMarkdown {
         let md_asset_base: &str = asset_base.as_str();
         let active_cb_mode: EuvCodeBlockSizeMode = *code_block_size_mode;
         let cb_collapsed: bool = *code_blocks_collapsed_by_default;
+        let allow_cb_preview: bool = !*code_preview_disabled;
         let blocks: Vec<EuvMarkdownBlock> = parse_markdown_blocks(source);
         let all_pure: bool = blocks.iter().all(|blk: &EuvMarkdownBlock| match blk {
             EuvMarkdownBlock::Heading { .. }
@@ -6675,7 +7092,8 @@ impl EuvMarkdown {
                                     .language(language)
                                     .line_numbers(true)
                                     .size_mode(active_cb_mode)
-                                    .collapsed_by_default(cb_collapsed);
+                                    .collapsed_by_default(cb_collapsed)
+                                    .allow_preview(allow_cb_preview);
                                 if let Some(mode) = md_select {
                                     cb_block = cb_block.text_select(mode);
                                 }
@@ -6755,7 +7173,13 @@ impl EuvMarkdown {
         let children: Vec<NodeId> = Self::mount_block_list(
             blocks,
             tokens,
-            (md_select, active_cb_mode, cb_collapsed, md_asset_base),
+            (
+                md_select,
+                active_cb_mode,
+                cb_collapsed,
+                allow_cb_preview,
+                md_asset_base,
+            ),
             (on_link.as_ref(), on_copy.as_ref(), on_toggle_task.as_ref()),
         );
         ctx.get_scene().with_write(
@@ -6779,7 +7203,7 @@ impl EuvMarkdown {
     ///
     /// - `Vec<EuvMarkdownBlock>` - Ordered block-level Markdown AST nodes.
     /// - `ThemeTokens` - Active design tokens.
-    /// - `MarkdownBlockOptions<'_>` - Tuple of `(text_select, code_block_size_mode, code_blocks_collapsed_by_default, asset_base)`.
+    /// - `MarkdownBlockOptions<'_>` - Tuple of `(text_select, code_block_size_mode, code_blocks_collapsed_by_default, allow_code_preview, asset_base)`.
     /// - `MarkdownBlockCallbacks<'_>` - Optional `(on_link, on_copy, on_toggle_task)` callbacks.
     ///
     /// # Returns
@@ -6791,7 +7215,7 @@ impl EuvMarkdown {
         opts: MarkdownBlockOptions<'_>,
         callbacks: MarkdownBlockCallbacks<'_>,
     ) -> Vec<NodeId> {
-        let (md_select, active_cb_mode, cb_collapsed, md_asset_base): MarkdownBlockOptions<'_> =
+        let (md_select, active_cb_mode, cb_collapsed, allow_cb_preview, md_asset_base): MarkdownBlockOptions<'_> =
             opts;
         let (on_link, on_copy, on_toggle_task): MarkdownBlockCallbacks<'_> = callbacks;
         blocks
@@ -6826,7 +7250,8 @@ impl EuvMarkdown {
                         .language(language)
                         .line_numbers(true)
                         .size_mode(active_cb_mode)
-                        .collapsed_by_default(cb_collapsed);
+                        .collapsed_by_default(cb_collapsed)
+                        .allow_preview(allow_cb_preview);
                     if let Some(mode) = md_select {
                         cb_block = cb_block.text_select(mode);
                     }
@@ -6875,6 +7300,7 @@ impl EuvMarkdown {
                     quote.set_children(children);
                     quote.set_code_block_size_mode(active_cb_mode);
                     quote.set_code_blocks_collapsed_by_default(cb_collapsed);
+                    quote.set_code_preview_disabled(!allow_cb_preview);
                     quote.set_asset_base(md_asset_base.to_string());
                     if let Some(mode) = md_select {
                         quote = quote.text_select(mode);
@@ -6899,6 +7325,7 @@ impl EuvMarkdown {
                         EuvMarkdownList::new(ordered, items, tokens).start(start);
                     list.set_code_block_size_mode(active_cb_mode);
                     list.set_code_blocks_collapsed_by_default(cb_collapsed);
+                    list.set_code_preview_disabled(!allow_cb_preview);
                     list.set_asset_base(md_asset_base.to_string());
                     if let Some(mode) = md_select {
                         list = list.text_select(mode);
@@ -6969,6 +7396,7 @@ impl EuvMarkdown {
                         EuvMarkdownDetails::new(summary, body, open_sig, tokens)
                             .code_block_size_mode(active_cb_mode)
                             .code_blocks_collapsed_by_default(cb_collapsed);
+                    details.set_code_preview_disabled(!allow_cb_preview);
                     details.set_asset_base(md_asset_base.to_string());
                     if let Some(mode) = md_select {
                         details = details.text_select(mode);

@@ -561,7 +561,9 @@ fn probe_ui_consistency_suite(
             for finding in report.get_findings().iter() {
                 if finding.get_severity() == UiAnomalySeverity::Error {
                     match finding.get_rule() {
-                        UiAnomalyRule::SiblingOverlap | UiAnomalyRule::DisplayListZOrder => {
+                        UiAnomalyRule::SiblingOverlap
+                        | UiAnomalyRule::DisplayListZOrder
+                        | UiAnomalyRule::PaintedTextOverlap => {
                             total_overlaps += 1;
                         }
                         UiAnomalyRule::ClippedOrOverflowingContent

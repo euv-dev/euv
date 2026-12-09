@@ -40,7 +40,7 @@ pub struct DocLocaleConfig {
     /// BCP 47 HTML language tag (e.g. `"zh-CN"`, `"en-US"`, `"ja-JP"`, `"ko-KR"`).
     #[serde(default)]
     pub(crate) lang: String,
-    /// Human-readable language switcher label (e.g. `"简体中文"`, `"English"`).
+    /// Human-readable language switcher label (e.g. `"Simplified Chinese"`, `"English"`).
     #[serde(default)]
     pub(crate) label: String,
     /// Optional locale-specific site title override.

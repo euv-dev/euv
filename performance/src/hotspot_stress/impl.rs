@@ -1,5 +1,6 @@
 use super::*;
 
+/// Summary accessors for `HotspotStressReport`.
 impl HotspotStressReport {
     /// Returns the number of hotspot benchmark entries contained in this report.
     ///

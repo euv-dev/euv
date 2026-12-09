@@ -24,7 +24,7 @@ pub struct DocsViewerState {
     /// Quick-search command palette query signal.
     #[get(type(copy))]
     pub(crate) cmd_query: Signal<String>,
-    /// Mobile catalog drawer visibility signal toggled by the bottom navigation `Catalog` (`目录`) tab.
+    /// Mobile catalog drawer visibility signal toggled by the bottom navigation `Catalog` tab.
     #[get(type(copy))]
     pub(crate) catalog_drawer_open: Signal<bool>,
     /// Topbar locale dropdown visibility signal.

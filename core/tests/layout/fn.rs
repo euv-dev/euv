@@ -3319,3 +3319,110 @@ fn style_wrappers_use_derived_new_and_apply_cleanly() {
     );
     assert_eq!(style.get_text().selection_color(), Some(sel_bg));
 }
+
+#[test]
+fn layout_native_text_metrics_allocates_exact_non_overlapping_boxes_for_mixed_inline_runs() {
+    let font: NativeSystemFont = NativeSystemFont::system();
+    let tokens: [(&str, FontWeight, FontFamily); 6] = [
+        ("中文说明：", FontWeight::Normal, FontFamily::Sans),
+        ("Euv(Mix)", FontWeight::Bold, FontFamily::Sans),
+        ("→", FontWeight::Normal, FontFamily::Sans),
+        ("code_fn()", FontWeight::Normal, FontFamily::Monospace),
+        ("©™℃㎡", FontWeight::Normal, FontFamily::Sans),
+        ("🚀完成！", FontWeight::Bold, FontFamily::Sans),
+    ];
+    let scale: f32 = 2.0;
+    with_native_text_metrics(true, scale, || {
+        let mut tree: SceneTree = SceneTree::default();
+        let root: NodeId = tree.get_root();
+        let mut row_style: Style = Style::default().row().width(Length::Px(720.0));
+        row_style.layout.set_flex_wrap(FlexWrap::Wrap);
+        let row: NodeId = tree.create_view(row_style);
+        let mut child_ids: Vec<NodeId> = Vec::with_capacity(tokens.len());
+        for &(label, weight, family) in tokens.iter() {
+            let child: NodeId = tree.create_text(
+                label.to_string(),
+                Style::default()
+                    .font_size(14.0)
+                    .font_weight(weight)
+                    .font_family(family)
+                    .flex_shrink(0.0)
+                    .text_overflow(TextOverflow::Clip),
+            );
+            tree.append_child(row, child);
+            child_ids.push(child);
+        }
+        tree.append_child(root, row);
+        let mut engine: LayoutEngine = LayoutEngine::default();
+        let _: LayoutStats = engine.compute(&mut tree, Size::new(800.0, 400.0));
+        let mut prev_right: f32 = 0.0;
+        for (idx, &cid) in child_ids.iter().enumerate() {
+            let node: &SceneNode = tree.get_node(cid).unwrap();
+            let bounds: Rect = node.get_layout_box().get_bounds();
+            let text_style: TextStyle = *node.style_ref().text_ref();
+            let label: &str = tokens[idx].0;
+            let mut sum_phys: f32 = 0.0;
+            for ch in label.chars() {
+                let key: GlyphKey =
+                    GlyphKey::from_text_style(ch, text_style.get_font_size() * scale, text_style);
+                let glyph: RasterizedGlyph =
+                    font.rasterize(key).unwrap_or_else(|| rasterize_glyph(key));
+                sum_phys += glyph.advance_px();
+            }
+            let expected_logical_w: f32 = sum_phys / scale;
+            assert!(
+                (bounds.get_width() - expected_logical_w).abs() <= 0.6,
+                "token {label:?} box_w={} expected_native_w={expected_logical_w}",
+                bounds.get_width()
+            );
+            if idx > 0 {
+                assert!(
+                    bounds.get_x() + 0.01 >= prev_right,
+                    "token {idx} ({label:?}) overlapped previous token: x={} prev_right={prev_right}",
+                    bounds.get_x()
+                );
+            }
+            prev_right = bounds.right();
+        }
+    });
+}
+
+#[test]
+fn text_size_cache_wrap_epsilon_boundary_never_poisons_narrower_wrap_height() {
+    let sample: &str = "AI Schema v2 live JSON tree preview, DevBridge endpoint status, UiAutomator action runner, and layout anomaly checks.";
+    let style: TextStyle = *TextStyle::default().set_font_size(14.0);
+    let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
+    let unwrapped_w: f32 = measurer.measure_size(sample, style, None).get_width();
+    let epsilon_limit: f32 = unwrapped_w - 0.02;
+    let mut cache: TextSizeCache = TextSizeCache::default();
+    let hashes: (u64, u64) = TextSizeCache::hash_text_128(sample.as_bytes());
+    let text_key: (u64, u64, u32) = (hashes.0, hashes.1, sample.len() as u32);
+    let at_boundary: TextSizeMeasurement = cache.get_or_measure_hashed(
+        sample,
+        text_key,
+        style,
+        Some(epsilon_limit),
+        |raw: &str, text_style: TextStyle, limit: Option<f32>| {
+            measurer.measure_size(raw, text_style, limit)
+        },
+    );
+    assert!(at_boundary.unwrapped);
+    let at_mobile: TextSizeMeasurement = cache.get_or_measure_hashed(
+        sample,
+        text_key,
+        style,
+        Some(374.0),
+        |raw: &str, text_style: TextStyle, limit: Option<f32>| {
+            measurer.measure_size(raw, text_style, limit)
+        },
+    );
+    let expected_mobile: Size = measurer.measure_size(sample, style, Some(374.0));
+    assert!(!at_mobile.unwrapped);
+    assert!(
+        (at_mobile.size.get_height() - expected_mobile.get_height()).abs() <= 0.05,
+        "cached mobile height={} expected={}",
+        at_mobile.size.get_height(),
+        expected_mobile.get_height()
+    );
+    assert!(at_mobile.size.get_height() >= 58.0);
+}

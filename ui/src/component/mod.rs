@@ -11,6 +11,7 @@ mod form;
 mod form_extra;
 mod forms_kit;
 mod fullscreen_btn;
+mod html_preview;
 mod layout;
 mod layout_kit;
 mod markdown;
@@ -37,6 +38,7 @@ pub use {
 };
 
 pub(crate) use {
+    html_preview::{render_html_preview, render_html_preview_in_tree},
     overlay_extra::{
         FLOATING_PORTAL_GAP, FLOATING_PORTAL_MAX_HEIGHT, FloatingPortalAnchor,
         attach_floating_portal_close_keys, bind_floating_portal_effect,
