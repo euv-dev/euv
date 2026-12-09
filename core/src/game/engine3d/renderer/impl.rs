@@ -2444,9 +2444,9 @@ impl Renderer3D {
                     + sd4 * 0.35)
                     .clamp(0.0, 1.0);
                 let cloud_col: Vec3 = if is_sunset {
-                    let base_shadow: Vec3 = Vec3::new(0.34, 0.40, 0.52);
-                    let warm_belly: Vec3 = Vec3::new(1.12, 0.78, 0.52);
-                    let gold_rim: Vec3 = Vec3::new(2.05, 1.48, 0.88);
+                    let base_shadow: Vec3 = Vec3::new(0.11, 0.07, 0.18);
+                    let warm_belly: Vec3 = Vec3::new(1.18, 0.42, 0.34);
+                    let gold_rim: Vec3 = Vec3::new(2.25, 1.28, 0.56);
                     base_shadow
                         .lerp(
                             warm_belly,
@@ -2454,16 +2454,16 @@ impl Renderer3D {
                         )
                         .add(gold_rim.scale(silver_rim * 0.88))
                 } else if is_night {
-                    let storm_core: Vec3 = Vec3::new(0.022, 0.028, 0.044);
-                    let urban_glow: Vec3 = Vec3::new(0.068, 0.062, 0.056).lerp(
-                        Vec3::new(0.048, 0.058, 0.078),
+                    let storm_core: Vec3 = Vec3::new(0.024, 0.036, 0.082);
+                    let neon_glow: Vec3 = Vec3::new(0.24, 0.12, 0.36).lerp(
+                        Vec3::new(0.08, 0.28, 0.42),
                         (dir.get_x() * 0.5 + 0.5).clamp(0.0, 1.0),
                     );
                     storm_core
-                        .lerp(urban_glow, (horizon_band * 0.85 + 0.18).clamp(0.0, 1.0))
+                        .lerp(neon_glow, (horizon_band * 0.85 + 0.18).clamp(0.0, 1.0))
                         .add(sun_col.scale(silver_rim * 0.35))
                 } else {
-                    let cool_base: Vec3 = Vec3::new(0.58, 0.68, 0.82);
+                    let cool_base: Vec3 = Vec3::new(0.42, 0.52, 0.68);
                     let bright_top: Vec3 = Vec3::new(1.38, 1.38, 1.36);
                     cool_base.lerp(bright_top, silver_rim)
                 };
@@ -4905,19 +4905,19 @@ impl Renderer3D {
                 let shop_t: f32 = ((fw_su.max(fw_fy) - 0.08) * (1.0 / 0.14)).clamp(0.0, 1.0);
                 let cell_coh: f32 = 1.0 - shop_t * shop_t * (3.0 - 2.0 * shop_t);
                 let (grad, eff_glow): (f32, Vec3) = if cell_coh <= 0.001 {
-                    (0.84, Vec3::new(0.52, 0.43, 0.31))
+                    (0.84, Vec3::new(0.75, 0.55, 0.52))
                 } else {
                     let shop_h: u32 = ((su_fl as i32).wrapping_mul(73_856_093)) as u32;
                     let raw_grad: f32 = (1.12 - fy * 0.52).clamp(0.45, 1.15);
                     let shop_glow: Vec3 = match shop_h % 5 {
-                        0 | 1 => Vec3::new(0.92, 0.64, 0.34),
-                        2 => Vec3::new(0.76, 0.78, 0.80),
-                        3 => Vec3::new(0.84, 0.54, 0.26),
+                        0 | 1 => Vec3::new(1.18, 0.78, 0.36),
+                        2 => Vec3::new(0.28, 0.88, 1.18),
+                        3 => Vec3::new(1.12, 0.32, 0.68),
                         _ => Vec3::new(0.0, 0.0, 0.0),
                     };
                     (
                         0.84 + (raw_grad - 0.84) * cell_coh,
-                        Vec3::new(0.52, 0.43, 0.31).lerp(shop_glow, cell_coh),
+                        Vec3::new(0.75, 0.55, 0.52).lerp(shop_glow, cell_coh),
                     )
                 };
                 let next_base: Vec3 = frame_col.lerp(base.scale(0.42), pane_w);
@@ -4978,7 +4978,7 @@ impl Renderer3D {
                 let b_coh: f32 = 1.0 - b_ct * b_ct * (3.0 - 2.0 * b_ct);
                 base.scale(0.84 + 0.32 * (0.5 + (b_h - 0.5) * b_coh))
             };
-            brick_t.lerp(Vec3::new(0.26, 0.24, 0.21), mortar * 0.72)
+            brick_t.lerp(Vec3::new(0.46, 0.43, 0.39), mortar * 0.72)
         } else if is_stone {
             let s_row: f32 = (world_y * 1.35).floor();
             let s_u: f32 = u_coord * 0.72 + 0.5 * (s_row * 0.5).fract();
@@ -5002,7 +5002,7 @@ impl Renderer3D {
         let ct: f32 = ((cell_fw - 0.10) * (1.0 / 0.18)).clamp(0.0, 1.0);
         let cell_coh: f32 = 1.0 - ct * ct * (3.0 - 2.0 * ct);
         let (eff_tint, eff_em, eff_refl_add): (f32, Vec3, f32) = if cell_coh <= 0.001 {
-            (0.64, Vec3::new(0.26, 0.22, 0.16), 0.27)
+            (0.64, Vec3::new(0.32, 0.27, 0.24), 0.27)
         } else {
             let cell_x: i32 = su_fl as i32;
             let cell_y: i32 = sy_fl as i32;
@@ -5015,16 +5015,16 @@ impl Renderer3D {
             let blind_grad: f32 = (0.48 + 0.66 * (1.0 - fy_win)).clamp(0.38, 1.14);
             let room_scale: f32 = room_level * (0.78 + (blind_grad - 0.78) * cell_coh);
             let (cell_tint, cell_em, cell_refl_add): (f32, Vec3, f32) = match bucket {
-                0 | 4 => (0.86, Vec3::new(0.96, 0.72, 0.40).scale(room_scale), 0.14),
-                1 => (0.84, Vec3::new(0.78, 0.82, 0.86).scale(room_scale), 0.18),
+                0 | 4 => (0.86, Vec3::new(1.24, 0.86, 0.42).scale(room_scale), 0.14),
+                1 => (0.84, Vec3::new(0.28, 0.86, 1.24).scale(room_scale), 0.18),
                 2 => (
                     0.88,
-                    Vec3::new(0.86, 0.58, 0.30).scale(room_scale * 0.82),
+                    Vec3::new(0.96, 0.94, 0.88).scale(room_scale * 0.82),
                     0.16,
                 ),
                 3 => (
                     0.84,
-                    Vec3::new(0.58, 0.64, 0.68).scale(room_scale * 0.86),
+                    Vec3::new(1.06, 0.34, 0.72).scale(room_scale * 0.86),
                     0.18,
                 ),
                 _ => (
@@ -5034,7 +5034,7 @@ impl Renderer3D {
                 ),
             };
             let avg_tint: f32 = 0.64;
-            let avg_em: Vec3 = Vec3::new(0.26, 0.22, 0.16);
+            let avg_em: Vec3 = Vec3::new(0.32, 0.27, 0.24);
             let avg_refl_add: f32 = 0.27;
             let lintel_t: f32 = ((fy_win - 0.72) * (1.0 / 0.20)).clamp(0.0, 1.0);
             let lintel_ao: f32 = 1.0 - 0.12 * lintel_t * cell_coh * cell_coh;
@@ -5325,9 +5325,9 @@ impl Renderer3D {
                         * (0.5 + (cob_h - 0.5) * (1.0 - cob_ct * cob_ct * (3.0 - 2.0 * cob_ct)))
                 };
                 let plaza_base: Vec3 = if d_spine < 64.0 {
-                    Vec3::new(0.22, 0.21, 0.195)
+                    Vec3::new(0.37, 0.36, 0.34)
                 } else {
-                    Vec3::new(0.17, 0.175, 0.18)
+                    Vec3::new(0.30, 0.31, 0.33)
                 };
                 let c_col: Vec3 =
                     plaza_base.scale(cv * (1.0 - 0.34 * cj) * (1.0 + grain_n * 0.14 * micro_fade));
@@ -5339,9 +5339,9 @@ impl Renderer3D {
             let (grass_col, grass_n2): (Vec3, f32) = if need_grass {
                 let grass_n1: f32 = Self::sky_value_noise(wpx * 0.085 + 3.4, wpz * 0.085 - 1.9);
                 let grass_n2_val: f32 = Self::sky_value_noise(wpx * 0.42 - 7.1, wpz * 0.42 + 4.8);
-                let g_col: Vec3 = Vec3::new(0.026, 0.102, 0.018)
+                let g_col: Vec3 = Vec3::new(0.068, 0.165, 0.056)
                     .lerp(
-                        Vec3::new(0.056, 0.162, 0.030),
+                        Vec3::new(0.145, 0.255, 0.082),
                         grass_n1 * 0.62 + grass_n2_val * 0.38,
                     )
                     .scale(0.92 + 0.16 * grain_n * micro_fade);
@@ -5358,7 +5358,7 @@ impl Renderer3D {
             if peb_mix > 0.002 {
                 let bed_peb: f32 = Self::sky_value_noise(wpx * 2.4, wpz * 2.4) * 0.6
                     + Self::sky_value_noise(wpx * 7.2 + 3.1, wpz * 7.2 - 1.9) * 0.4;
-                let dry_peb: Vec3 = Vec3::new(0.24, 0.22, 0.175).scale(0.76 + 0.44 * bed_peb);
+                let dry_peb: Vec3 = Vec3::new(0.36, 0.33, 0.27).scale(0.76 + 0.44 * bed_peb);
                 let sub_bed: Vec3 = Vec3::new(0.16, 0.18, 0.14)
                     .lerp(
                         Vec3::new(0.06, 0.10, 0.09),
@@ -5369,9 +5369,9 @@ impl Renderer3D {
                 land_col = land_col.lerp(pebble_col, peb_mix);
             }
             if emb_stone_weight > 0.002 {
-                let emb_col: Vec3 = Vec3::new(0.21, 0.21, 0.195)
+                let emb_col: Vec3 = Vec3::new(0.32, 0.33, 0.31)
                     .lerp(
-                        Vec3::new(0.065, 0.105, 0.042),
+                        Vec3::new(0.14, 0.22, 0.12),
                         0.35 * cob_joint + 0.25 * grass_n2,
                     )
                     .scale(1.0 - 0.32 * cob_joint);
@@ -5379,7 +5379,7 @@ impl Renderer3D {
             }
             if bridge_deck > 0.005 {
                 let br_col: Vec3 =
-                    Vec3::new(0.22, 0.215, 0.205).scale(cob_var * (1.0 - 0.28 * cob_joint));
+                    Vec3::new(0.35, 0.34, 0.32).scale(cob_var * (1.0 - 0.28 * cob_joint));
                 land_col = land_col.lerp(br_col, bridge_deck);
             }
             let mtn_h: f32 = mountain_terrain_height(wpx, wpz);
@@ -5393,15 +5393,15 @@ impl Renderer3D {
                 let strata: f32 = 0.5 + 0.5 * Self::fast_sin_cos_3d(mtn_h * 1.15 + rock_n1 * 3.8).0;
                 let veg_t: f32 = ((mtn_h - 10.0) * (1.0 / 18.0)).clamp(0.0, 1.0);
                 let veg_col: Vec3 =
-                    Vec3::new(0.028, 0.100, 0.022).lerp(Vec3::new(0.020, 0.070, 0.020), veg_t);
-                let granite_col: Vec3 = Vec3::new(0.15, 0.155, 0.165)
-                    .lerp(Vec3::new(0.28, 0.27, 0.255), rock_n1 * 0.55 + strata * 0.45)
+                    Vec3::new(0.095, 0.205, 0.072).lerp(Vec3::new(0.075, 0.148, 0.068), veg_t);
+                let granite_col: Vec3 = Vec3::new(0.22, 0.23, 0.25)
+                    .lerp(Vec3::new(0.42, 0.41, 0.39), rock_n1 * 0.55 + strata * 0.45)
                     .scale(0.85 + 0.28 * rock_n2);
                 let rock_w: f32 =
                     ((mtn_h + (rock_n1 - 0.5) * 8.0 - 22.0) * (1.0 / 24.0)).clamp(0.0, 1.0);
                 let mut mtn_col: Vec3 = veg_col.lerp(granite_col, rock_w);
                 let high_t: f32 = ((mtn_h - 46.0) * (1.0 / 14.0)).clamp(0.0, 1.0);
-                mtn_col = mtn_col.lerp(Vec3::new(0.48, 0.49, 0.50), high_t * 0.48);
+                mtn_col = mtn_col.lerp(Vec3::new(0.68, 0.70, 0.72), high_t * 0.48);
                 land_col = land_col.lerp(mtn_col, mtn_w);
             }
             if wpx > 140.0 {
@@ -5418,8 +5418,8 @@ impl Renderer3D {
                     let seawall_lip: f32 = Self::box_band(wpx, 143.65, 144.0, fw_x) * east_mask;
                     let sea_spray: f32 =
                         Self::fast_exp_neg_3d((144.0 - wpx).max(0.0) * 0.65) * east_mask;
-                    let coping_col: Vec3 = Vec3::new(0.27, 0.275, 0.28)
-                        .lerp(Vec3::new(0.14, 0.15, 0.16), seawall_lip)
+                    let coping_col: Vec3 = Vec3::new(0.42, 0.44, 0.46)
+                        .lerp(Vec3::new(0.22, 0.24, 0.27), seawall_lip)
                         .scale(1.0 - 0.28 * sea_spray);
                     land_col = land_col.lerp(coping_col, seawall_coping);
                 }
@@ -5483,13 +5483,13 @@ impl Renderer3D {
             (0.0, 0.0, 0.0)
         };
         let dry_base: Vec3 = Vec3::new(
-            base.get_x().mul_add(0.96, 0.008),
-            base.get_y().mul_add(0.96, 0.0082),
-            base.get_z().mul_add(0.96, 0.0088),
+            base.get_x().mul_add(1.38, 0.036),
+            base.get_y().mul_add(1.38, 0.038),
+            base.get_z().mul_add(1.38, 0.042),
         );
-        let dry_scale: f32 = (1.0 + grain_n * 0.50 * micro_fade)
-            * (1.0 - 0.22 * tire_wear)
-            * (1.0 - 0.24 * gutter_band);
+        let dry_scale: f32 = (1.0 + grain_n * 0.34 * micro_fade)
+            * (1.0 - 0.14 * tire_wear)
+            * (1.0 - 0.22 * gutter_band);
         let mut road_col: Vec3 = dry_base.scale(dry_scale);
         let yellow_w: f32 = if abs_u <= 0.35 + fw_u {
             Self::box_band(abs_u, 0.135, 0.305, fw_u) * om_curb
@@ -5499,7 +5499,7 @@ impl Renderer3D {
         if yellow_w > 0.005 {
             let paint_vis: f32 = 0.94 + grain_n * 0.16 * micro_fade;
             road_col = road_col.lerp(
-                Vec3::new(0.82, 0.50, 0.04).scale(paint_vis),
+                Vec3::new(0.92, 0.65, 0.10).scale(paint_vis),
                 yellow_w * 0.95,
             );
         }
@@ -5548,7 +5548,7 @@ impl Renderer3D {
         let white_w: f32 = shoulder_w.max(lane_w).max(cross_w);
         if white_w > 0.005 {
             let paint_vis: f32 = 0.92 + grain_n * 0.14 * micro_fade;
-            road_col = road_col.lerp(Vec3::new(0.74, 0.74, 0.72).scale(paint_vis), white_w * 0.94);
+            road_col = road_col.lerp(Vec3::new(0.82, 0.85, 0.90).scale(paint_vis), white_w * 0.92);
         }
         let fast_pow_135: fn(f32) -> f32 = |val: f32| -> f32 {
             let clamped: f32 = val.max(1.0e-4);
@@ -5597,7 +5597,7 @@ impl Renderer3D {
             };
             if sy_w > 0.005 {
                 sub_base = sub_base.lerp(
-                    Vec3::new(0.82, 0.50, 0.04).scale(0.92 + grain_n * 0.14 * micro_fade),
+                    Vec3::new(0.92, 0.65, 0.10).scale(0.92 + grain_n * 0.14 * micro_fade),
                     sy_w * 0.95,
                 );
             }
@@ -5633,8 +5633,8 @@ impl Renderer3D {
             let sw_w: f32 = ss_w.max(sl_w).max(sc_w);
             if sw_w > 0.005 {
                 sub_base = sub_base.lerp(
-                    Vec3::new(0.74, 0.74, 0.72).scale(0.90 + grain_n * 0.12 * micro_fade),
-                    sw_w * 0.94,
+                    Vec3::new(0.82, 0.85, 0.90).scale(0.90 + grain_n * 0.12 * micro_fade),
+                    sw_w * 0.92,
                 );
             }
             let meniscus_t: f32 = (water_depth * (1.0 / 0.22)).clamp(0.0, 1.0);
@@ -5667,8 +5667,8 @@ impl Renderer3D {
         }
         let curb_joint: f32 = Self::box_pulse(road_s * 0.833, 0.0, 0.045, fw_s * 0.833);
         let curb_bevel: f32 = Self::box_band(abs_u, 10.22, 10.42, fw_u);
-        let curb_col: Vec3 = Vec3::new(0.22, 0.22, 0.21)
-            .lerp(Vec3::new(0.28, 0.28, 0.27), curb_bevel)
+        let curb_col: Vec3 = Vec3::new(0.42, 0.43, 0.45)
+            .lerp(Vec3::new(0.50, 0.51, 0.52), curb_bevel)
             .scale((1.0 - 0.28 * curb_joint) * (1.0 + grain_n * 0.14 * micro_fade));
         let slab_s: f32 = road_s * 0.50;
         let slab_u: f32 = (abs_u - 10.8) * 0.625;
@@ -5677,14 +5677,14 @@ impl Renderer3D {
         let slab_joint: f32 = (slab_js + slab_ju - slab_js * slab_ju).clamp(0.0, 1.0);
         let slab_h: f32 = Self::sky_hash_2d(slab_s.floor() as i32, slab_u.floor() as i32);
         let tactile_w: f32 = Self::box_band(abs_u, 10.84, 11.16, fw_u);
-        let walk_slab: Vec3 = Vec3::new(0.19, 0.19, 0.185)
+        let walk_slab: Vec3 = Vec3::new(0.32, 0.33, 0.35)
             .scale(
                 (0.92 + 0.16 * slab_h)
                     * (1.0 - 0.34 * slab_joint)
                     * (1.0 + grain_n * 0.16 * micro_fade),
             )
             .lerp(
-                Vec3::new(0.38, 0.30, 0.13).scale(0.90 + 0.18 * grain_n * micro_fade),
+                Vec3::new(0.56, 0.46, 0.24).scale(0.90 + 0.18 * grain_n * micro_fade),
                 tactile_w * 0.58,
             );
         let seam_u: f32 = Self::box_pulse(wpx * 0.45, 0.0, 0.045, fw_x * 0.45);
@@ -5909,8 +5909,8 @@ impl Renderer3D {
         let sky_elev: f32 = (refl_dir.get_y() * 2.4).clamp(0.0, 1.0);
         let sky_fade: f32 = 1.0 - sky_elev * 0.72;
         let marine_refl: Vec3 = Vec3::new(
-            ((0.004 * sky_fade + 0.16 * sun_az_glow) * sun_luma)
-                + sky_raw.get_x().min(1.2) * (0.04 + 0.14 * sun_az_glow),
+            ((0.003 * sky_fade + 0.16 * sun_az_glow) * sun_luma)
+                + sky_raw.get_x().min(1.2) * (0.025 + 0.12 * sun_az_glow),
             ((0.074 * sky_fade + 0.15 * sun_az_glow) * sun_luma)
                 + sky_raw.get_y().min(1.2) * (0.16 + 0.10 * sun_az_glow),
             ((0.152 * sky_fade + 0.11 * sun_az_glow) * sun_luma)
@@ -5992,8 +5992,7 @@ impl Renderer3D {
             }
         }
         if frame_context.fog_on {
-            let eff_ocean_d: f32 = (depth - 60.0).max(0.0);
-            let fog_t: f32 = (1.0 - Self::fast_exp_neg_3d(eff_ocean_d * 0.000_38)).clamp(0.0, 0.16);
+            let fog_t: f32 = (1.0 - Self::fast_exp_neg_3d(depth * 0.000_65)).clamp(0.0, 0.22);
             if fog_t > 0.005 {
                 let horiz_raw: Vec3 = frame_context.sun.get_sky_horizon();
                 let marine_mist: Vec3 = Vec3::new(
@@ -6472,7 +6471,7 @@ impl Renderer3D {
             let mr_r: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
                 core::arch::aarch64::vmulq_f32(
                     core::arch::aarch64::vfmaq_f32(
-                        core::arch::aarch64::vmulq_n_f32(sky_fade, 0.004),
+                        core::arch::aarch64::vmulq_n_f32(sky_fade, 0.003),
                         sun_az_glow,
                         core::arch::aarch64::vdupq_n_f32(0.16),
                     ),
@@ -6480,9 +6479,9 @@ impl Renderer3D {
                 ),
                 sky_r_v,
                 core::arch::aarch64::vfmaq_f32(
-                    core::arch::aarch64::vdupq_n_f32(0.04),
+                    core::arch::aarch64::vdupq_n_f32(0.025),
                     sun_az_glow,
-                    core::arch::aarch64::vdupq_n_f32(0.14),
+                    core::arch::aarch64::vdupq_n_f32(0.12),
                 ),
             );
             let mr_g: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
@@ -6879,22 +6878,18 @@ impl Renderer3D {
                 col_g = core::arch::aarch64::vld1q_f32(cg_a.as_ptr());
                 col_b = core::arch::aarch64::vld1q_f32(cb_a.as_ptr());
             }
-            if frame_context.fog_on && core::arch::aarch64::vmaxvq_f32(dep_v) > 60.0 {
-                let eff_d: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(
-                    core::arch::aarch64::vsubq_f32(dep_v, core::arch::aarch64::vdupq_n_f32(60.0)),
-                    zero,
-                );
+            if frame_context.fog_on {
                 let fog_t: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
                     core::arch::aarch64::vmaxq_f32(
                         core::arch::aarch64::vsubq_f32(
                             one,
                             Self::neon_fast_exp_neg_4x(core::arch::aarch64::vmulq_n_f32(
-                                eff_d, 0.000_38,
+                                dep_v, 0.000_65,
                             )),
                         ),
                         zero,
                     ),
-                    core::arch::aarch64::vdupq_n_f32(0.16),
+                    core::arch::aarch64::vdupq_n_f32(0.22),
                 );
                 let horiz_raw: Vec3 = frame_context.sun.get_sky_horizon();
                 let mist_r: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
@@ -7556,9 +7551,9 @@ impl Renderer3D {
                             ) = if core::arch::aarch64::vmaxvq_f32(cell_coh) <= 0.001 {
                                 (
                                     core::arch::aarch64::vdupq_n_f32(0.64),
-                                    core::arch::aarch64::vdupq_n_f32(0.26),
-                                    core::arch::aarch64::vdupq_n_f32(0.22),
-                                    core::arch::aarch64::vdupq_n_f32(0.16),
+                                    core::arch::aarch64::vdupq_n_f32(0.32),
+                                    core::arch::aarch64::vdupq_n_f32(0.27),
+                                    core::arch::aarch64::vdupq_n_f32(0.24),
                                     core::arch::aarch64::vdupq_n_f32(0.27),
                                 )
                             } else {
@@ -7594,9 +7589,9 @@ impl Renderer3D {
                                 core::arch::aarch64::vst1q_f32(fy_a.as_mut_ptr(), fy_win_v);
                                 core::arch::aarch64::vst1q_f32(coh_a.as_mut_ptr(), cell_coh);
                                 let mut ct_a: [f32; 4] = [0.64; 4];
-                                let mut er_a: [f32; 4] = [0.26; 4];
-                                let mut eg_a: [f32; 4] = [0.22; 4];
-                                let mut eb_a: [f32; 4] = [0.16; 4];
+                                let mut er_a: [f32; 4] = [0.32; 4];
+                                let mut eg_a: [f32; 4] = [0.27; 4];
+                                let mut eb_a: [f32; 4] = [0.24; 4];
                                 let mut ra_a: [f32; 4] = [0.27; 4];
                                 for lane in 0..4usize {
                                     let c_coh: f32 = coh_a[lane];
@@ -7618,30 +7613,30 @@ impl Renderer3D {
                                         ) = match h_bits % 11 {
                                             0 | 4 => (
                                                 0.86,
-                                                0.96 * room_scale,
-                                                0.72 * room_scale,
-                                                0.40 * room_scale,
+                                                1.24 * room_scale,
+                                                0.86 * room_scale,
+                                                0.42 * room_scale,
                                                 0.14,
                                             ),
                                             1 => (
                                                 0.84,
-                                                0.78 * room_scale,
-                                                0.82 * room_scale,
+                                                0.28 * room_scale,
                                                 0.86 * room_scale,
+                                                1.24 * room_scale,
                                                 0.18,
                                             ),
                                             2 => (
                                                 0.88,
-                                                0.86 * 0.82 * room_scale,
-                                                0.58 * 0.82 * room_scale,
-                                                0.30 * 0.82 * room_scale,
+                                                0.96 * 0.82 * room_scale,
+                                                0.94 * 0.82 * room_scale,
+                                                0.88 * 0.82 * room_scale,
                                                 0.16,
                                             ),
                                             3 => (
                                                 0.84,
-                                                0.58 * 0.86 * room_scale,
-                                                0.64 * 0.86 * room_scale,
-                                                0.68 * 0.86 * room_scale,
+                                                1.06 * 0.86 * room_scale,
+                                                0.34 * 0.86 * room_scale,
+                                                0.72 * 0.86 * room_scale,
                                                 0.18,
                                             ),
                                             _ => (
@@ -7656,9 +7651,9 @@ impl Renderer3D {
                                             ((fy_win - 0.72) * (1.0 / 0.20)).clamp(0.0, 1.0);
                                         let lintel_ao: f32 = 1.0 - 0.12 * lintel_t * c_coh * c_coh;
                                         ct_a[lane] = (0.64 + (tint_l - 0.64) * c_coh) * lintel_ao;
-                                        er_a[lane] = 0.26 + (em_r_l - 0.26) * c_coh;
-                                        eg_a[lane] = 0.22 + (em_g_l - 0.22) * c_coh;
-                                        eb_a[lane] = 0.16 + (em_b_l - 0.16) * c_coh;
+                                        er_a[lane] = 0.32 + (em_r_l - 0.32) * c_coh;
+                                        eg_a[lane] = 0.27 + (em_g_l - 0.27) * c_coh;
+                                        eb_a[lane] = 0.24 + (em_b_l - 0.24) * c_coh;
                                         ra_a[lane] = 0.27 + (refl_l - 0.27) * c_coh;
                                     }
                                 }
@@ -8077,18 +8072,18 @@ impl Renderer3D {
                                 let tac_t: core::arch::aarch64::float32x4_t =
                                     core::arch::aarch64::vmulq_n_f32(tactile_w, 0.58);
                                 let ws_r: core::arch::aarch64::float32x4_t = Self::neon_lerp_4x(
-                                    core::arch::aarch64::vmulq_n_f32(base_sc, 0.19),
-                                    core::arch::aarch64::vmulq_n_f32(tac_sc, 0.38),
+                                    core::arch::aarch64::vmulq_n_f32(base_sc, 0.32),
+                                    core::arch::aarch64::vmulq_n_f32(tac_sc, 0.56),
                                     tac_t,
                                 );
                                 let ws_g: core::arch::aarch64::float32x4_t = Self::neon_lerp_4x(
-                                    core::arch::aarch64::vmulq_n_f32(base_sc, 0.19),
-                                    core::arch::aarch64::vmulq_n_f32(tac_sc, 0.30),
+                                    core::arch::aarch64::vmulq_n_f32(base_sc, 0.33),
+                                    core::arch::aarch64::vmulq_n_f32(tac_sc, 0.46),
                                     tac_t,
                                 );
                                 let ws_b: core::arch::aarch64::float32x4_t = Self::neon_lerp_4x(
-                                    core::arch::aarch64::vmulq_n_f32(base_sc, 0.185),
-                                    core::arch::aarch64::vmulq_n_f32(tac_sc, 0.13),
+                                    core::arch::aarch64::vmulq_n_f32(base_sc, 0.35),
+                                    core::arch::aarch64::vmulq_n_f32(tac_sc, 0.24),
                                     tac_t,
                                 );
                                 let seam_u: core::arch::aarch64::float32x4_t =
@@ -8524,36 +8519,36 @@ impl Renderer3D {
                                                     core::arch::aarch64::vfmaq_f32(
                                                         one,
                                                         core::arch::aarch64::vmulq_n_f32(
-                                                            grain_n_v, 0.50,
+                                                            grain_n_v, 0.34,
                                                         ),
                                                         micro_fade_v,
                                                     ),
                                                     core::arch::aarch64::vfmsq_f32(
                                                         one,
                                                         tire_wear_v,
-                                                        core::arch::aarch64::vdupq_n_f32(0.22),
+                                                        core::arch::aarch64::vdupq_n_f32(0.14),
                                                     ),
                                                 ),
                                                 core::arch::aarch64::vfmsq_f32(
                                                     one,
                                                     gutter_v,
-                                                    core::arch::aarch64::vdupq_n_f32(0.24),
+                                                    core::arch::aarch64::vdupq_n_f32(0.22),
                                                 ),
                                             );
                                         let base_r_v: core::arch::aarch64::float32x4_t =
                                             core::arch::aarch64::vmulq_n_f32(
                                                 dry_scale_v,
-                                                tri.mat_base.get_x().mul_add(0.96, 0.008),
+                                                tri.mat_base.get_x().mul_add(1.38, 0.036),
                                             );
                                         let base_g_v: core::arch::aarch64::float32x4_t =
                                             core::arch::aarch64::vmulq_n_f32(
                                                 dry_scale_v,
-                                                tri.mat_base.get_y().mul_add(0.96, 0.0082),
+                                                tri.mat_base.get_y().mul_add(1.38, 0.038),
                                             );
                                         let base_b_v: core::arch::aarch64::float32x4_t =
                                             core::arch::aarch64::vmulq_n_f32(
                                                 dry_scale_v,
-                                                tri.mat_base.get_z().mul_add(0.96, 0.0088),
+                                                tri.mat_base.get_z().mul_add(1.38, 0.042),
                                             );
                                         let mut r_col: core::arch::aarch64::float32x4_t = base_r_v;
                                         let mut g_col: core::arch::aarch64::float32x4_t = base_g_v;
@@ -8608,17 +8603,17 @@ impl Renderer3D {
                                                     );
                                                 r_col = Self::neon_lerp_4x(
                                                     r_col,
-                                                    core::arch::aarch64::vmulq_n_f32(p_vis, 0.82),
+                                                    core::arch::aarch64::vmulq_n_f32(p_vis, 0.92),
                                                     y_t,
                                                 );
                                                 g_col = Self::neon_lerp_4x(
                                                     g_col,
-                                                    core::arch::aarch64::vmulq_n_f32(p_vis, 0.50),
+                                                    core::arch::aarch64::vmulq_n_f32(p_vis, 0.65),
                                                     y_t,
                                                 );
                                                 b_col = Self::neon_lerp_4x(
                                                     b_col,
-                                                    core::arch::aarch64::vmulq_n_f32(p_vis, 0.04),
+                                                    core::arch::aarch64::vmulq_n_f32(p_vis, 0.10),
                                                     y_t,
                                                 );
                                             }
@@ -8741,20 +8736,20 @@ impl Renderer3D {
                                                         core::arch::aarch64::vdupq_n_f32(0.14),
                                                     );
                                                 let w_t: core::arch::aarch64::float32x4_t =
-                                                    core::arch::aarch64::vmulq_n_f32(white_w, 0.94);
+                                                    core::arch::aarch64::vmulq_n_f32(white_w, 0.92);
                                                 r_col = Self::neon_lerp_4x(
                                                     r_col,
-                                                    core::arch::aarch64::vmulq_n_f32(p_vis, 0.74),
+                                                    core::arch::aarch64::vmulq_n_f32(p_vis, 0.82),
                                                     w_t,
                                                 );
                                                 g_col = Self::neon_lerp_4x(
                                                     g_col,
-                                                    core::arch::aarch64::vmulq_n_f32(p_vis, 0.74),
+                                                    core::arch::aarch64::vmulq_n_f32(p_vis, 0.85),
                                                     w_t,
                                                 );
                                                 b_col = Self::neon_lerp_4x(
                                                     b_col,
-                                                    core::arch::aarch64::vmulq_n_f32(p_vis, 0.72),
+                                                    core::arch::aarch64::vmulq_n_f32(p_vis, 0.90),
                                                     w_t,
                                                 );
                                             }
@@ -9493,20 +9488,20 @@ impl Renderer3D {
                                     let p_r: core::arch::aarch64::float32x4_t =
                                         core::arch::aarch64::vbslq_f32(
                                             in_loop,
-                                            core::arch::aarch64::vdupq_n_f32(0.22),
-                                            core::arch::aarch64::vdupq_n_f32(0.17),
+                                            core::arch::aarch64::vdupq_n_f32(0.37),
+                                            core::arch::aarch64::vdupq_n_f32(0.30),
                                         );
                                     let p_g: core::arch::aarch64::float32x4_t =
                                         core::arch::aarch64::vbslq_f32(
                                             in_loop,
-                                            core::arch::aarch64::vdupq_n_f32(0.21),
-                                            core::arch::aarch64::vdupq_n_f32(0.175),
+                                            core::arch::aarch64::vdupq_n_f32(0.36),
+                                            core::arch::aarch64::vdupq_n_f32(0.31),
                                         );
                                     let p_b: core::arch::aarch64::float32x4_t =
                                         core::arch::aarch64::vbslq_f32(
                                             in_loop,
-                                            core::arch::aarch64::vdupq_n_f32(0.195),
-                                            core::arch::aarch64::vdupq_n_f32(0.18),
+                                            core::arch::aarch64::vdupq_n_f32(0.34),
+                                            core::arch::aarch64::vdupq_n_f32(0.33),
                                         );
                                     let rf_den: core::arch::aarch64::float32x4_t =
                                         core::arch::aarch64::vminq_f32(
@@ -9701,18 +9696,18 @@ impl Renderer3D {
                                             core::arch::aarch64::vdupq_n_f32(0.16),
                                         );
                                     let gr_v: core::arch::aarch64::float32x4_t = Self::neon_lerp_4x(
-                                        core::arch::aarch64::vdupq_n_f32(0.026),
-                                        core::arch::aarch64::vdupq_n_f32(0.056),
+                                        core::arch::aarch64::vdupq_n_f32(0.068),
+                                        core::arch::aarch64::vdupq_n_f32(0.145),
                                         g_mix,
                                     );
                                     let gg_v: core::arch::aarch64::float32x4_t = Self::neon_lerp_4x(
-                                        core::arch::aarch64::vdupq_n_f32(0.102),
-                                        core::arch::aarch64::vdupq_n_f32(0.162),
+                                        core::arch::aarch64::vdupq_n_f32(0.165),
+                                        core::arch::aarch64::vdupq_n_f32(0.255),
                                         g_mix,
                                     );
                                     let gb_v: core::arch::aarch64::float32x4_t = Self::neon_lerp_4x(
-                                        core::arch::aarch64::vdupq_n_f32(0.018),
-                                        core::arch::aarch64::vdupq_n_f32(0.030),
+                                        core::arch::aarch64::vdupq_n_f32(0.056),
+                                        core::arch::aarch64::vdupq_n_f32(0.082),
                                         g_mix,
                                     );
                                     let rf_den: core::arch::aarch64::float32x4_t =
@@ -9942,13 +9937,9 @@ impl Renderer3D {
                         )),
                         core::arch::aarch64::vdupq_n_f32(0.32),
                     );
-                    let eff_d_v: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(
-                        core::arch::aarch64::vsubq_f32(d_v, core::arch::aarch64::vdupq_n_f32(38.0)),
-                        zero,
-                    );
                     let fd: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
                         core::arch::aarch64::vmulq_f32(
-                            eff_d_v,
+                            d_v,
                             core::arch::aarch64::vdupq_n_f32(frame_context.inv_fog_distance),
                         ),
                         h_att,
@@ -9961,7 +9952,7 @@ impl Renderer3D {
                             ),
                             zero,
                         ),
-                        core::arch::aarch64::vdupq_n_f32(0.62),
+                        core::arch::aarch64::vdupq_n_f32(0.85),
                     );
                     let sun_align: core::arch::aarch64::float32x4_t =
                         core::arch::aarch64::vmaxq_f32(core::arch::aarch64::vnegq_f32(vdl), zero);
@@ -10530,13 +10521,9 @@ impl Renderer3D {
                         ),
                         core::arch::x86_64::_mm_set1_ps(0.32),
                     );
-                    let eff_d_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_max_ps(
-                        core::arch::x86_64::_mm_sub_ps(d_v, core::arch::x86_64::_mm_set1_ps(38.0)),
-                        zero,
-                    );
                     let fd: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_mul_ps(
                         core::arch::x86_64::_mm_mul_ps(
-                            eff_d_v,
+                            d_v,
                             core::arch::x86_64::_mm_set1_ps(frame_context.inv_fog_distance),
                         ),
                         h_att,
@@ -10549,7 +10536,7 @@ impl Renderer3D {
                             ),
                             zero,
                         ),
-                        core::arch::x86_64::_mm_set1_ps(0.62),
+                        core::arch::x86_64::_mm_set1_ps(0.85),
                     );
                     let sun_align: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_max_ps(
                         core::arch::x86_64::_mm_xor_ps(vdl, abs_mask),
@@ -11057,13 +11044,9 @@ impl Renderer3D {
                         ),
                         core::arch::wasm32::f32x4_splat(0.32),
                     );
-                    let eff_d_v: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_pmax(
-                        core::arch::wasm32::f32x4_sub(d_v, core::arch::wasm32::f32x4_splat(38.0)),
-                        zero,
-                    );
                     let fd: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_mul(
                         core::arch::wasm32::f32x4_mul(
-                            eff_d_v,
+                            d_v,
                             core::arch::wasm32::f32x4_splat(frame_context.inv_fog_distance),
                         ),
                         h_att,
@@ -11076,7 +11059,7 @@ impl Renderer3D {
                             ),
                             zero,
                         ),
-                        core::arch::wasm32::f32x4_splat(0.62),
+                        core::arch::wasm32::f32x4_splat(0.85),
                     );
                     let sun_align: core::arch::wasm32::v128 =
                         core::arch::wasm32::f32x4_pmax(core::arch::wasm32::f32x4_neg(vdl), zero);
@@ -11259,9 +11242,8 @@ impl Renderer3D {
                     } else {
                         1.0
                     };
-                    let eff_depth: f32 = (depth - 38.0).max(0.0);
-                    let fd: f32 = eff_depth * frame_context.inv_fog_distance * height_atten;
-                    let fog_t: f32 = (fd / (1.0 + fd)).clamp(0.0, 0.62);
+                    let fd: f32 = depth * frame_context.inv_fog_distance * height_atten;
+                    let fog_t: f32 = (fd / (1.0 + fd)).clamp(0.0, 0.85);
                     let sun_align: f32 = (-vdl).max(0.0);
                     let sa2: f32 = sun_align * sun_align;
                     let shaft: f32 = sa2 * sa2 * fog_t * (0.35 + 0.65 * run.shadow[s_i]);
@@ -11766,7 +11748,7 @@ impl Renderer3D {
                 let bh: f32 = Self::sky_hash_2d(bu.floor() as i32, row as i32);
                 let mut col: Vec3 = base
                     .scale(0.82 + 0.34 * bh)
-                    .lerp(Vec3::new(0.26, 0.24, 0.21), mortar * 0.75);
+                    .lerp(Vec3::new(0.48, 0.45, 0.40), mortar * 0.75);
                 let mut out_em: Vec3 = emissive;
                 let mut out_refl: f32 = refl * 0.5;
                 if norm.get_y().abs() < 0.35 && world_p.get_y() > 2.4 && m_fade > 0.02 {
@@ -11779,9 +11761,9 @@ impl Renderer3D {
                         (world_p.get_y() * 0.31).floor() as i32,
                     );
                     let apt_em: Vec3 = if wh < 0.38 {
-                        Vec3::new(0.86, 0.60, 0.30)
+                        Vec3::new(1.12, 0.78, 0.38)
                     } else if wh < 0.52 {
-                        Vec3::new(0.68, 0.72, 0.76)
+                        Vec3::new(0.82, 0.86, 0.92)
                     } else {
                         Vec3::zero()
                     };
@@ -11818,7 +11800,7 @@ impl Renderer3D {
                 let moss: f32 = moss_h * moss_n * s_fade;
                 let col: Vec3 = base
                     .scale((0.86 + 0.26 * sh + (sn - 0.5) * 0.14 * s_fade) * (1.0 - 0.36 * joint))
-                    .lerp(Vec3::new(0.065, 0.105, 0.042), moss * 0.45);
+                    .lerp(Vec3::new(0.11, 0.21, 0.08), moss * 0.45);
                 (col, emissive, refl * 0.4)
             }
             SurfaceDetailMode::OrganicFoliage => {
@@ -11838,7 +11820,7 @@ impl Renderer3D {
                 let sss_fol: f32 =
                     back_dot * back_dot * back_dot * (0.35 + 0.65 * sun_dir.get_y().max(0.0));
                 let out_em: Vec3 =
-                    emissive.add(col.mul(frame_context.sun.get_color()).scale(sss_fol * 0.24));
+                    emissive.add(col.mul(frame_context.sun.get_color()).scale(sss_fol * 0.36));
                 (col, out_em, 0.04)
             }
             SurfaceDetailMode::VolumetricCloud => {
@@ -11970,9 +11952,8 @@ impl Renderer3D {
                 } else {
                     1.0
                 };
-                let eff_depth: f32 = (depth - 38.0).max(0.0);
-                let fd: f32 = eff_depth * frame_context.inv_fog_distance * height_atten;
-                let fog_t: f32 = (fd / (1.0 + fd)).clamp(0.0, 0.62);
+                let fd: f32 = depth * frame_context.inv_fog_distance * height_atten;
+                let fog_t: f32 = (fd / (1.0 + fd)).clamp(0.0, 0.85);
                 let v_dot_l: f32 = view_to_cam.dot(sun_dir);
                 let sa: f32 = (-v_dot_l).max(0.0);
                 let sa2: f32 = sa * sa;
@@ -13852,9 +13833,8 @@ impl Renderer3D {
                             } else {
                                 1.0
                             };
-                            let eff_depth: f32 = (depth - 38.0).max(0.0);
-                            let fd: f32 = eff_depth * frame_context.inv_fog_distance * height_atten;
-                            let fog_t: f32 = (fd / (1.0 + fd)).clamp(0.0, 0.62);
+                            let fd: f32 = depth * frame_context.inv_fog_distance * height_atten;
+                            let fog_t: f32 = (fd / (1.0 + fd)).clamp(0.0, 0.85);
                             let sun_align: f32 = (-v_dot_l).max(0.0);
                             let sa2: f32 = sun_align * sun_align;
                             let shaft: f32 = sa2 * sa2 * fog_t * (0.35 + 0.65 * shadow);

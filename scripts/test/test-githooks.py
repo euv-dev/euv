@@ -2,9 +2,11 @@
 """Unit tests verifying euv's .githooks enforce every pre-publish CI gate."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -13,6 +15,8 @@ import unittest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRE_COMMIT_HOOK = REPO_ROOT / ".githooks" / "pre-commit"
 COMMIT_MSG_HOOK = REPO_ROOT / ".githooks" / "commit-msg"
+CI_PARITY_GUARD = REPO_ROOT / "scripts" / "test" / "ci-parity-guard.py"
+E2E_ALL_SCRIPT = REPO_ROOT / "scripts" / "test" / "e2e-all.sh"
 RUST_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "rust.yml"
 
 REQUIRED_TARGETS = (
@@ -53,8 +57,9 @@ class EuvGitHooksTests(unittest.TestCase):
         self.env.pop("EUV_GITHOOKS_SELF_TEST_ACTIVE", None)
         self.env.pop("EUV_SKIP_TESTS", None)
         self.env.pop("CARGO_TARGET_DIR", None)
+        self.env.pop("STUB_COV_JSON", None)
 
-        self._install_stub("crate")
+        self._install_crate_stub()
         self._install_cargo_stub()
         self._install_rustup_stub()
 
@@ -80,6 +85,7 @@ class EuvGitHooksTests(unittest.TestCase):
             "if os.environ.get('FAIL_PATTERN') == 'test-githooks.py':\n"
             "    sys.exit(1)\n",
         )
+        shutil.copy2(CI_PARITY_GUARD, self.repo / "scripts/test/ci-parity-guard.py")
         self.git("add", ".")
         tree = self.git("write-tree")
         commit = self.git(
@@ -93,19 +99,31 @@ class EuvGitHooksTests(unittest.TestCase):
         )
         self.git("update-ref", "HEAD", commit)
 
-    def _install_stub(self, name: str) -> None:
+    def _install_crate_stub(self) -> None:
         script = (
             "#!/usr/bin/env bash\n"
             "set -euo pipefail\n"
-            f"CMD=\"{name} $*\"\n"
+            "CMD=\"crate $*\"\n"
             "printf '%s\\n' \"$CMD\" >> \"$STUB_LOG\"\n"
             "if [[ -n \"${FAIL_PATTERN:-}\" && \"$CMD\" == *\"${FAIL_PATTERN}\"* ]]; then\n"
             "    echo \"stub failure: $CMD\" >&2\n"
             "    exit 1\n"
             "fi\n"
+            "prev=\"\"\n"
+            "for arg in \"$@\"; do\n"
+            "    if [[ \"$prev\" == \"--json-out\" ]]; then\n"
+            "        mkdir -p \"$(dirname \"$arg\")\"\n"
+            "        if [[ -n \"${STUB_COV_JSON:-}\" ]]; then\n"
+            "            printf '%s\\n' \"$STUB_COV_JSON\" > \"$arg\"\n"
+            "        else\n"
+            "            printf '%s\\n' '{\"inc_lines\":{\"covered\":95,\"total\":100,\"percent\":95.0},\"files\":[]}' > \"$arg\"\n"
+            "        fi\n"
+            "    fi\n"
+            "    prev=\"$arg\"\n"
+            "done\n"
             "exit 0\n"
         )
-        make_executable(self.bin_dir / name, script)
+        make_executable(self.bin_dir / "crate", script)
 
     def _install_cargo_stub(self) -> None:
         script = (
@@ -240,6 +258,8 @@ class EuvGitHooksTests(unittest.TestCase):
             "--show-missed",
             "cargo build --profile cli-fast -p euv-cli",
             "euv-cli-fast check --target macos,ios,ios-sim,android,web,windows,linux -p euv-core -p euv -p euv-ui --deny-warnings",
+            "cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-unknown-linux-gnu",
+            "cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-pc-windows-msvc",
             "cargo run -p euv-example -- --headless --software",
             "cargo run -p euv-docs -- --headless",
             "euv-cli-fast doctor",
@@ -271,6 +291,8 @@ class EuvGitHooksTests(unittest.TestCase):
             "cargo test --all-features --workspace",
             "crate coverage",
             "euv-cli-fast check --target macos,ios,ios-sim,android,web,windows,linux",
+            "cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-unknown-linux-gnu",
+            "cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-pc-windows-msvc",
             "cargo run -p euv-example -- --headless --software",
             "cargo run -p euv-docs -- --headless",
             "euv-cli-fast doctor",
@@ -518,6 +540,166 @@ class EuvGitHooksTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_pre_commit_blocks_unguarded_linux_create_window_and_allows_safe_variants(self) -> None:
+        self.write(
+            "core/tests/platform/fn.rs",
+            '#[cfg(target_os = "linux")]\n'
+            "#[test]\n"
+            "fn bad_linux_test() {\n"
+            "    let mut linux = LinuxPlatform::new();\n"
+            "    let _ = linux.create_window(&cfg).expect(\"boom on headless ci\");\n"
+            "}\n",
+        )
+        self.git("add", "core/tests/platform/fn.rs")
+        blocked = self.run_pre_commit()
+        self.assertNotEqual(blocked.returncode, 0, "hook must block unguarded Linux create_window test")
+        self.assertIn("create_window", blocked.stderr + blocked.stdout)
+
+        self.write(
+            "core/tests/platform/fn.rs",
+            '#[cfg(target_os = "linux")]\n'
+            "#[test]\n"
+            "fn safe_linux_test() {\n"
+            '    if env::var_os("DISPLAY").is_none() && env::var_os("WAYLAND_DISPLAY").is_none() {\n'
+            "        return;\n"
+            "    }\n"
+            "    let mut linux = LinuxPlatform::new();\n"
+            "    let _ = linux.create_window(&cfg);\n"
+            "}\n"
+            '#[cfg(target_os = "linux")]\n'
+            "#[test]\n"
+            "fn safe_headless_linux_test() {\n"
+            "    let mut headless = HeadlessPlatform::new();\n"
+            "    let _ = headless.create_window(&cfg);\n"
+            "}\n",
+        )
+        self.git("add", "core/tests/platform/fn.rs")
+        allowed = self.run_pre_commit()
+        self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+
+    def test_pre_commit_blocks_arm64_only_simd_without_x86_64_parity(self) -> None:
+        self.write(
+            "core/src/game/engine3d/renderer/impl.rs",
+            '#[cfg(target_arch = "aarch64")]\n'
+            "unsafe fn shade_fast_4x_neon() {}\n",
+        )
+        self.git("add", "core/src/game/engine3d/renderer/impl.rs")
+        blocked = self.run_pre_commit()
+        self.assertNotEqual(blocked.returncode, 0, "hook must block ARM64-only SIMD without x86_64 parity")
+        self.assertIn("x86_64", blocked.stderr + blocked.stdout)
+
+        self.write(
+            "core/src/game/engine3d/renderer/impl.rs",
+            '#[cfg(target_arch = "aarch64")]\n'
+            "unsafe fn shade_fast_4x_neon() {}\n"
+            '#[cfg(target_arch = "x86_64")]\n'
+            "unsafe fn shade_fast_4x_sse2() {}\n",
+        )
+        self.git("add", "core/src/game/engine3d/renderer/impl.rs")
+        allowed = self.run_pre_commit()
+        self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+
+    def test_ci_parity_guard_blocks_linux_coverage_drift_on_non_linux_host(self) -> None:
+        linux_body = "\n".join(f"fn linux_helper_{i}() -> u32 {{ {i} }}" for i in range(1, 21)) + "\n"
+        self.write("core/src/platform/linux/fn.rs", linux_body)
+        self.git("add", "core/src/platform/linux/fn.rs")
+
+        cov_path = self.root / "cov.json"
+        cov_path.write_text(
+            json.dumps({"inc_lines": {"covered": 91, "total": 100, "percent": 91.0}, "files": []}),
+            encoding="utf-8",
+        )
+        blocked_no_tests = subprocess.run(
+            [
+                "python3",
+                str(CI_PARITY_GUARD),
+                "--repo",
+                str(self.repo),
+                "--base-ref",
+                "HEAD",
+                "--cov-json",
+                str(cov_path),
+                "--host-os",
+                "darwin",
+                "--check",
+                "cross-os-coverage",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(blocked_no_tests.returncode, 0, "must block untested Linux-only logic on macOS")
+        self.assertIn("core/src/platform/linux/", blocked_no_tests.stderr)
+
+        # Add matching Linux tests; projected coverage with 91/100 + 16/20 = 107/120 (89.17%) still < 90% -> blocked!
+        linux_test_body = (
+            '#[cfg(target_os = "linux")]\n'
+            "#[test]\n"
+            "fn linux_helpers_test() {\n"
+            + "\n".join(f"    assert_eq!(linux_helper_{i}(), {i});" for i in range(1, 16))
+            + "\n}\n"
+        )
+        self.write("core/tests/platform/fn.rs", linux_test_body)
+        self.git("add", "core/tests/platform/fn.rs")
+        blocked_low_proj = subprocess.run(
+            [
+                "python3",
+                str(CI_PARITY_GUARD),
+                "--repo",
+                str(self.repo),
+                "--base-ref",
+                "HEAD",
+                "--cov-json",
+                str(cov_path),
+                "--host-os",
+                "darwin",
+                "--check",
+                "cross-os-coverage",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(blocked_low_proj.returncode, 0, "must block when projected Linux inc coverage < 90%")
+        self.assertIn("projected Ubuntu Linux CI", blocked_low_proj.stderr)
+
+        # With higher macOS headroom (188/200 = 94%), projected (188 + 16) / (200 + 20) = 92.7% >= 90% -> PASS!
+        cov_path.write_text(
+            json.dumps({"inc_lines": {"covered": 188, "total": 200, "percent": 94.0}, "files": []}),
+            encoding="utf-8",
+        )
+        allowed = subprocess.run(
+            [
+                "python3",
+                str(CI_PARITY_GUARD),
+                "--repo",
+                str(self.repo),
+                "--base-ref",
+                "HEAD",
+                "--cov-json",
+                str(cov_path),
+                "--host-os",
+                "darwin",
+                "--check",
+                "cross-os-coverage",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+
+    def test_e2e_all_enforces_cross_os_tests_parity_guard_and_stress_matrix(self) -> None:
+        e2e_text = E2E_ALL_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("scripts/test/ci-parity-guard.py", e2e_text)
+        self.assertIn("--all-features --lib --tests --target", e2e_text)
+        self.assertIn("x86_64-unknown-linux-gnu", e2e_text)
+        self.assertIn("x86_64-pc-windows-msvc", e2e_text)
+        self.assertIn("--stress-matrix", e2e_text)
 
 
 if __name__ == "__main__":

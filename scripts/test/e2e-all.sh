@@ -13,14 +13,18 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 log_info "2/6 Running full workspace unit & E2E tests..."
 python3 scripts/test/test-githooks.py
+python3 scripts/test/ci-parity-guard.py --repo "${REPO_ROOT}" --check all
 cargo test --workspace --all-features
 cargo test --workspace --exclude euv-cli --no-default-features
 RUSTFLAGS="-D warnings" cargo test -p euv-automation --release
 RUSTFLAGS="-D warnings" cargo test -p euv-automation --release --all-features
 
-log_info "3/6 Verifying all 8 cross-platform target triples..."
+log_info "3/6 Verifying all 8 cross-platform target triples (including Linux & Windows --tests)..."
 for t in wasm32-unknown-unknown aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim aarch64-linux-android aarch64-unknown-linux-ohos x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
   RUSTFLAGS="-D warnings" cargo check --workspace --exclude euv-cli --target "${t}"
+done
+for cross_target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+  RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv-ui --all-features --lib --tests --target "${cross_target}"
 done
 RUSTFLAGS="-D warnings" cargo check -p euv-cli --all-features
 
@@ -44,6 +48,7 @@ log_info "WASM marker scan: debug_devtools=${WASM_DEV_MATCHES}, release_devtools
 log_info "5/6 Validating Observability Report v1 schema, catalog & fixtures..."
 python3 performance/observability/scripts/validate_report.py --self-test
 
-log_info "6/6 Running release performance benchmark suite..."
+log_info "6/6 Running release performance benchmark & stress-matrix suite..."
 cargo run --release -p euv-performance
+cargo run --release -p euv-performance -- --stress-matrix
 log_info "All E2E checks passed."
