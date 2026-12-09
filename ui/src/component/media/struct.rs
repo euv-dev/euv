@@ -1,6 +1,7 @@
 use super::*;
 
 /// Responsive cross-platform static image component with format badge and optional caption.
+#[component]
 #[derive(Clone, Data, Debug, Props)]
 pub struct EuvImage {
     /// Decoded static image asset.
@@ -19,6 +20,7 @@ pub struct EuvImage {
 }
 
 /// Native vector SVG viewer displaying a parsed and rasterized `SvgDocument`.
+#[component]
 #[derive(Clone, Data, Debug, Props)]
 pub struct EuvSvgView {
     /// Parsed and rasterized SVG document.
@@ -34,6 +36,7 @@ pub struct EuvSvgView {
 }
 
 /// Interactive multi-frame animated GIF player with Play/Pause and single-frame stepping.
+#[component]
 #[derive(Clone, Data, Debug, Props)]
 pub struct EuvGifPlayer {
     /// Reactive GIF animation state signal.
@@ -48,6 +51,7 @@ pub struct EuvGifPlayer {
 }
 
 /// Interactive Apple/Android-style LIVE Photo viewer supporting press-and-hold and button-triggered motion bursts.
+#[component]
 #[derive(Clone, Data, Debug, Props)]
 pub struct EuvLivePhoto {
     /// Reactive LIVE Photo asset signal.
@@ -62,6 +66,7 @@ pub struct EuvLivePhoto {
 }
 
 /// Cross-platform interactive video player with timeline scrubbing, speed, mute, captions, and transport controls.
+#[component]
 #[derive(Clone, Data, Debug, Props)]
 pub struct EuvVideoPlayer {
     /// Reactive video track signal.
@@ -76,6 +81,7 @@ pub struct EuvVideoPlayer {
 }
 
 /// Studio audio player with a 48-bar reactive waveform visualizer, scrub slider, mute, and timecode readout.
+#[component]
 #[derive(Clone, Data, Debug, Props)]
 pub struct EuvAudioPlayer {
     /// Reactive audio track signal.
@@ -87,6 +93,7 @@ pub struct EuvAudioPlayer {
 }
 
 /// Multi-page native PDF document viewer with page navigation and zoom controls.
+#[component]
 #[derive(Clone, Data, Debug, Props)]
 pub struct EuvPdfViewer {
     /// Reactive PDF document signal.
@@ -98,6 +105,7 @@ pub struct EuvPdfViewer {
 }
 
 /// Sanitized native HTML5 renderer compiling parsed `HtmlDocument` blocks directly into `euv` scene nodes.
+#[component]
 #[derive(Clone, CustomDebug, Data, Props)]
 pub struct EuvHtmlView {
     /// Parsed sanitized HTML document.

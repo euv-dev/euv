@@ -1,6 +1,7 @@
 use super::*;
 
 /// O(Δ) incremental streaming Markdown component with frozen committed blocks, live syntax healing, structured LaTeX math, `<think>` cards, clickable `[1]` citation popovers, auto-upgraded diagrams, blinking stream caret, and sticky auto-scroll.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvStreamingMarkdown {
     /// Reactive Markdown source string updated incrementally as chunks stream in.

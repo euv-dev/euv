@@ -1,3 +1,5 @@
+use super::*;
+
 /// Strict Web showcase presentation mode separating true GPU direct draw, WebGL2 CPU upload, and Canvas 2D fallback.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ShowcaseWebPresentationPath {
@@ -28,4 +30,38 @@ pub enum ShowcaseWebTimingSource {
     SubmissionProxy,
     /// Timing unavailable.
     Unobservable,
+}
+
+/// Non-reentrant browser DOM event buffered when `WEB_SHOWCASE_RUNTIME` is already borrowed mid-frame or mid-callback.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WebDeferredEvent {
+    /// Deferred pointer press delivered on the next non-reentrant drain.
+    PointerDown(PointerEvent),
+    /// Deferred pointer release delivered on the next non-reentrant drain.
+    PointerUp(PointerEvent),
+    /// Deferred pointer cancellation (`0` cancels all active pointers).
+    PointerCancel(u64),
+    /// Deferred key down with optional printable text delivery flag.
+    KeyDown {
+        /// DOM `KeyboardEvent.key` string.
+        key: String,
+        /// DOM `KeyboardEvent.code` physical key name.
+        code: String,
+        /// Active keyboard modifier bitset.
+        mods: Modifiers,
+        /// Whether this key event is an auto-repeat.
+        repeat: bool,
+        /// Whether browser IME was active when the key fired.
+        ime_active: bool,
+    },
+    /// Deferred committed text input from IME or clipboard paste.
+    TextInput(String),
+    /// Deferred cross-platform system or lifecycle event.
+    System(SystemEvent),
+    /// Deferred OS/browser appearance mode change.
+    ThemeChanged(ThemeMode),
+    /// Deferred browser fullscreen exit reconciliation.
+    FullscreenExited,
+    /// Deferred full-tree relayout trigger after `document.fonts.ready` resolves.
+    FontsReady,
 }

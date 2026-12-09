@@ -47,6 +47,43 @@ pub(crate) fn web_attach_dark_mode_listener() {
     }
 }
 
+/// Registers one-time `window` (`orientationchange`, `resize`) and `visualViewport` (`resize`) listeners waking demand-driven rendering immediately.
+pub(crate) fn web_attach_viewport_listeners() {
+    let already: bool = WEB_VIEWPORT_LISTENER_ATTACHED.with(Cell::get);
+    if already {
+        return;
+    }
+    let Some(win) = window() else {
+        return;
+    };
+    let on_viewport: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(|_ev: Event| {
+        notify_frame_needed();
+    }) as Box<dyn FnMut(Event)>);
+    let cb: &Function = on_viewport.as_ref().unchecked_ref();
+    let attached_orient: bool = win
+        .add_event_listener_with_callback(WEB_EVENT_ORIENTATION_CHANGE, cb)
+        .is_ok();
+    let attached_resize: bool = win
+        .add_event_listener_with_callback(WEB_EVENT_RESIZE, cb)
+        .is_ok();
+    let mut attached_vv: bool = false;
+    if let Ok(vv) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_VISUAL_VIEWPORT))
+        && !vv.is_null()
+        && !vv.is_undefined()
+        && let Ok(add_val) = Reflect::get(&vv, &JsValue::from_str(WEB_METHOD_ADD_EVENT_LISTENER))
+        && let Ok(add_fn) = add_val.dyn_into::<Function>()
+    {
+        attached_vv = add_fn
+            .call2(&vv, &JsValue::from_str(WEB_EVENT_RESIZE), cb.as_ref())
+            .is_ok();
+    }
+    let attached_window: bool = attached_orient || attached_resize;
+    if attached_window || attached_vv {
+        on_viewport.forget();
+        WEB_VIEWPORT_LISTENER_ATTACHED.with(|flag: &Cell<bool>| flag.set(true));
+    }
+}
+
 /// Reads a UTF-8 string from `window.localStorage` (`None` when unavailable or restricted).
 ///
 /// # Arguments
@@ -534,8 +571,10 @@ pub(crate) fn web_write_clipboard(text: &str) -> bool {
         if let Ok(catch_val) = Reflect::get(&promise_val, &JsValue::from_str(WEB_METHOD_CATCH))
             && let Ok(catch_fn) = catch_val.dyn_into::<Function>()
         {
-            let noop: Function = Function::new_no_args(WEB_JS_NOOP_BODY);
-            drop(catch_fn.call1(&promise_val, &noop));
+            WEB_PROMISE_NOOP_REJECT.with(|noop: &Closure<dyn FnMut(JsValue)>| {
+                let _: Result<JsValue, JsValue> =
+                    catch_fn.call1(&promise_val, noop.as_ref().unchecked_ref());
+            });
         }
     }
     exec_ok || async_ok
@@ -1312,6 +1351,155 @@ fn web_ensure_reset_stylesheet(doc: &Document) {
     }
 }
 
+/// Attaches non-leaking `webglcontextlost` (with `preventDefault()`) and `webglcontextrestored` DOM listeners onto `canvas` so browser GPU resets recover cleanly without blanking or console error storms.
+///
+/// # Arguments
+///
+/// - `&HtmlCanvasElement` - WebGL2-backed canvas element.
+///
+/// # Returns
+///
+/// - `WebGl2ContextListeners` - Shared `(lost, restored)` flags and retained DOM listener handles.
+pub(crate) fn web_attach_gl2_context_listeners(
+    canvas: &HtmlCanvasElement,
+) -> WebGl2ContextListeners {
+    let lost_flag: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let restored_flag: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let lost_on_lost: Rc<Cell<bool>> = Rc::clone(&lost_flag);
+    let restored_on_lost: Rc<Cell<bool>> = Rc::clone(&restored_flag);
+    let on_lost: WebDomEventListener = Rc::new(Closure::wrap(Box::new(move |ui_event: Event| {
+        ui_event.prevent_default();
+        lost_on_lost.set(true);
+        restored_on_lost.set(false);
+        notify_frame_needed();
+    }) as Box<dyn FnMut(Event)>));
+    let lost_on_restored: Rc<Cell<bool>> = Rc::clone(&lost_flag);
+    let restored_on_restored: Rc<Cell<bool>> = Rc::clone(&restored_flag);
+    let on_restored: WebDomEventListener = Rc::new(Closure::wrap(Box::new(move |_ev: Event| {
+        lost_on_restored.set(false);
+        restored_on_restored.set(true);
+        notify_frame_needed();
+    }) as Box<dyn FnMut(Event)>));
+    let lost_attached: bool = canvas
+        .add_event_listener_with_callback(
+            WEB_EVENT_GL_CONTEXT_LOST,
+            on_lost.as_ref().as_ref().unchecked_ref(),
+        )
+        .is_ok();
+    let restored_attached: bool = canvas
+        .add_event_listener_with_callback(
+            WEB_EVENT_GL_CONTEXT_RESTORED,
+            on_restored.as_ref().as_ref().unchecked_ref(),
+        )
+        .is_ok();
+    WebGl2ContextListeners {
+        lost: lost_flag,
+        restored: restored_flag,
+        lost_listener: lost_attached.then_some(on_lost),
+        restored_listener: restored_attached.then_some(on_restored),
+    }
+}
+
+/// Detaches previously attached `webglcontextlost` and `webglcontextrestored` listeners from `canvas` before DOM removal.
+///
+/// # Arguments
+///
+/// - `&HtmlCanvasElement` - Canvas element being torn down.
+/// - `Option<&WebDomEventListener>` - Retained `webglcontextlost` listener handle.
+/// - `Option<&WebDomEventListener>` - Retained `webglcontextrestored` listener handle.
+pub(crate) fn web_detach_gl2_context_listeners(
+    canvas: &HtmlCanvasElement,
+    lost_cb: Option<&WebDomEventListener>,
+    restored_cb: Option<&WebDomEventListener>,
+) {
+    if let Some(cb) = lost_cb {
+        drop(canvas.remove_event_listener_with_callback(
+            WEB_EVENT_GL_CONTEXT_LOST,
+            cb.as_ref().as_ref().unchecked_ref(),
+        ));
+    }
+    if let Some(cb) = restored_cb {
+        drop(canvas.remove_event_listener_with_callback(
+            WEB_EVENT_GL_CONTEXT_RESTORED,
+            cb.as_ref().as_ref().unchecked_ref(),
+        ));
+    }
+}
+
+/// Checks live WebGL2 context health on `rec`, skipping GPU work while lost and rebuilding all WebGL2 shaders, VAOs, VBOs, textures, and atlas revisions cleanly after `webglcontextrestored`.
+///
+/// # Arguments
+///
+/// - `&mut WebWindowRecord` - Active browser window record.
+///
+/// # Returns
+///
+/// - `WebGl2ContextHealth` - `Ready`, `Lost`, or `Restored`.
+pub(crate) fn web_reconcile_gl2_context(rec: &mut WebWindowRecord) -> WebGl2ContextHealth {
+    let Some(gl) = rec.gl2.as_ref().cloned() else {
+        return WebGl2ContextHealth::Ready;
+    };
+    if rec.gl2_context_lost.get() || gl.is_context_lost() {
+        rec.gl2_context_lost.set(true);
+        return WebGl2ContextHealth::Lost;
+    }
+    if !rec.gl2_context_restored.replace(false) {
+        return WebGl2ContextHealth::Ready;
+    }
+    let gl2_instanced: Option<WebGl2InstancedPipeline> = web_init_gl2_instanced_pipeline(&gl);
+    let direct: Option<WebGl2DirectPipeline> = web_init_gl2_direct_pipeline(&gl);
+    let (direct_prog, direct_view, direct_rect, direct_color): (
+        Option<WebGlProgram>,
+        Option<WebGlUniformLocation>,
+        Option<WebGlUniformLocation>,
+        Option<WebGlUniformLocation>,
+    ) = match direct {
+        Some(delta_val) => (
+            Some(delta_val.program),
+            delta_val.view_loc,
+            delta_val.rect_loc,
+            delta_val.color_loc,
+        ),
+        None => (None, None, None, None),
+    };
+    let blit: Option<WebGl2BlitPipeline> = web_init_gl2_blit_pipeline(&gl);
+    let (blit_prog, blit_tex, blit_view, blit_bind, max_tex_dim): (
+        Option<WebGlProgram>,
+        Option<JsValue>,
+        Option<WebGlUniformLocation>,
+        Option<Function>,
+        u32,
+    ) = match blit {
+        Some(point_val) => (
+            Some(point_val.program),
+            point_val.texture,
+            point_val.view_loc,
+            point_val.bind_texture_fn,
+            point_val.max_tex_dim,
+        ),
+        None => (None, None, None, None, web_query_gl2_max_texture_size(&gl)),
+    };
+    rec.gl2_instanced = gl2_instanced;
+    rec.gl2_direct_program = direct_prog;
+    rec.gl2_direct_view_loc = direct_view;
+    rec.gl2_direct_rect_loc = direct_rect;
+    rec.gl2_direct_color_loc = direct_color;
+    rec.gl2_program = blit_prog;
+    rec.gl2_texture = blit_tex;
+    rec.gl2_view_loc = blit_view;
+    rec.gl2_bind_texture_fn = blit_bind;
+    rec.set_gl2_max_tex_dim(max_tex_dim);
+    rec.set_gl2_tex_width(0);
+    rec.set_gl2_tex_height(0);
+    rec.set_cached_glyph_r8_rev(0);
+    rec.set_cached_image_rgba8_rev(0);
+    for tile in rec.tiled_canvases.drain(..) {
+        tile.canvas.remove();
+    }
+    rec.set_active_tile_grid((0, 0));
+    WebGl2ContextHealth::Restored
+}
+
 /// Creates or reuses the mounted `HTMLCanvasElement`, preferring WebGPU / WebGL2 hardware contexts and locking `"2d"` only if GPU contexts fail or `RenderMode::Software` is explicitly requested.
 ///
 /// # Arguments
@@ -1434,6 +1622,12 @@ pub(crate) fn web_create_canvas(
             } else {
                 WebPresentationMode::GpuUpload
             };
+            let WebGl2ContextListeners {
+                lost: gl2_context_lost,
+                restored: gl2_context_restored,
+                lost_listener: gl2_lost_listener,
+                restored_listener: gl2_restored_listener,
+            } = web_attach_gl2_context_listeners(&canvas);
             return Ok(WebCanvasSurface {
                 canvas,
                 context_kind: WebCanvasContextKind::WebGl2,
@@ -1451,6 +1645,10 @@ pub(crate) fn web_create_canvas(
                 gl2_view_loc,
                 gl2_bind_texture_fn,
                 gl2_max_tex_dim,
+                gl2_context_lost,
+                gl2_context_restored,
+                gl2_lost_listener,
+                gl2_restored_listener,
                 ctx2d: None,
             });
         }
@@ -1479,6 +1677,10 @@ pub(crate) fn web_create_canvas(
         gl2_view_loc: None,
         gl2_bind_texture_fn: None,
         gl2_max_tex_dim: WEB_TILED_BLIT_CHUNK_DIM,
+        gl2_context_lost: Rc::new(Cell::new(false)),
+        gl2_context_restored: Rc::new(Cell::new(false)),
+        gl2_lost_listener: None,
+        gl2_restored_listener: None,
         ctx2d: Some(ctx2d),
     })
 }
@@ -1592,6 +1794,12 @@ pub(crate) fn web_create_independent_standby_canvas(
                     ERR_WEB_GL2_DIRECT_MISSING.to_string(),
                 ));
             }
+            let WebGl2ContextListeners {
+                lost: gl2_context_lost,
+                restored: gl2_context_restored,
+                lost_listener: gl2_lost_listener,
+                restored_listener: gl2_restored_listener,
+            } = web_attach_gl2_context_listeners(&canvas);
             Ok(WebCanvasSurface {
                 canvas,
                 context_kind: WebCanvasContextKind::WebGl2,
@@ -1609,6 +1817,10 @@ pub(crate) fn web_create_independent_standby_canvas(
                 gl2_view_loc,
                 gl2_bind_texture_fn,
                 gl2_max_tex_dim,
+                gl2_context_lost,
+                gl2_context_restored,
+                gl2_lost_listener,
+                gl2_restored_listener,
                 ctx2d: None,
             })
         }
@@ -1646,6 +1858,10 @@ pub(crate) fn web_create_independent_standby_canvas(
                 gl2_view_loc: None,
                 gl2_bind_texture_fn: None,
                 gl2_max_tex_dim: WEB_TILED_BLIT_CHUNK_DIM,
+                gl2_context_lost: Rc::new(Cell::new(false)),
+                gl2_context_restored: Rc::new(Cell::new(false)),
+                gl2_lost_listener: None,
+                gl2_restored_listener: None,
                 ctx2d: Some(ctx2d),
             })
         }
@@ -4374,15 +4590,19 @@ fn web_pack_rgba_subrect_into(
 ) {
     let fb_w: usize = framebuffer.get_width() as usize;
     let src: &[u8] = framebuffer.get_pixels().as_slice();
-    let row_bytes: usize = (width as usize) * 4;
-    let needed: usize = row_bytes * (height as usize);
+    let row_bytes: usize = (width as usize).saturating_mul(4);
+    let needed: usize = row_bytes.saturating_mul(height as usize);
     out.clear();
     if out.capacity() < needed {
         out.reserve(needed - out.capacity());
     }
-    for row in y0..(y0 + height) {
-        let start: usize = ((row as usize) * fb_w + (x0 as usize)) * 4;
-        let end: usize = start + row_bytes;
+    let end_y: u32 = y0.saturating_add(height);
+    for row in y0..end_y {
+        let start: usize = (row as usize)
+            .saturating_mul(fb_w)
+            .saturating_add(x0 as usize)
+            .saturating_mul(4);
+        let end: usize = start.saturating_add(row_bytes);
         if end <= src.len() {
             out.extend_from_slice(&src[start..end]);
         }
@@ -4405,6 +4625,11 @@ pub(crate) fn web_present_gl2_region(
     framebuffer: &Framebuffer,
     damage: DamageRegion,
 ) -> Result<Option<u64>, PlatformError> {
+    if web_reconcile_gl2_context(rec) == WebGl2ContextHealth::Lost {
+        return Err(PlatformError::SurfaceError(
+            ERR_WEB_GL2_CONTEXT_LOST.to_string(),
+        ));
+    }
     let WebWindowRecord {
         canvas,
         gl2,
@@ -4577,6 +4802,15 @@ pub(crate) fn web_present_image_data_region(
 ) -> Result<u64, PlatformError> {
     let fb_w: u32 = framebuffer.get_width();
     let fb_h: u32 = framebuffer.get_height();
+    if fb_w == 0 || fb_h == 0 {
+        return Ok(0);
+    }
+    let required_bytes: usize = (fb_w as usize)
+        .saturating_mul(fb_h as usize)
+        .saturating_mul(4);
+    if framebuffer.get_pixels().len() < required_bytes {
+        return Ok(0);
+    }
     let mut backing_resized: bool = false;
     if let Some(el) = canvas {
         if el.width() != fb_w {

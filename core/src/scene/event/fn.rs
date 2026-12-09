@@ -31,17 +31,56 @@ pub(crate) fn node_scroll_metrics(node: &SceneNode) -> ScrollAxisMetrics {
         return ScrollAxisMetrics::default();
     }
     let layout_box: LayoutBox = node.get_layout_box();
-    let view_w: f32 = layout_box.get_content_bounds().get_width().max(0.0);
-    let view_h: f32 = layout_box.get_content_bounds().get_height().max(0.0);
-    let max_x: f32 = (layout_box.get_content_size().get_width() - view_w).max(0.0);
-    let cur_x: f32 = layout_box.get_scroll_offset().get_x().clamp(0.0, max_x);
-    if let Some((vy, total_h)) = node.virtual_scroll_metrics() {
-        let max_y: f32 = (total_h - view_h).max(0.0);
-        let cur_y: f32 = vy.clamp(0.0, max_y);
-        ScrollAxisMetrics::new(true, true, cur_x, max_x, cur_y, max_y, total_h)
+    let raw_vw: f32 = layout_box.get_content_bounds().get_width();
+    let raw_vh: f32 = layout_box.get_content_bounds().get_height();
+    let view_w: f32 = if raw_vw.is_finite() {
+        raw_vw.max(0.0)
     } else {
-        let max_y: f32 = (layout_box.get_content_size().get_height() - view_h).max(0.0);
-        let cur_y: f32 = layout_box.get_scroll_offset().get_y().clamp(0.0, max_y);
+        0.0
+    };
+    let view_h: f32 = if raw_vh.is_finite() {
+        raw_vh.max(0.0)
+    } else {
+        0.0
+    };
+    let raw_cw: f32 = layout_box.get_content_size().get_width();
+    let max_x: f32 = if raw_cw.is_finite() {
+        (raw_cw - view_w).max(0.0)
+    } else {
+        0.0
+    };
+    let raw_sx: f32 = layout_box.get_scroll_offset().get_x();
+    let cur_x: f32 = if raw_sx.is_finite() {
+        raw_sx.clamp(0.0, max_x)
+    } else {
+        0.0
+    };
+    if let Some((vy, total_h)) = node.virtual_scroll_metrics() {
+        let safe_total_h: f32 = if total_h.is_finite() {
+            total_h.max(0.0)
+        } else {
+            0.0
+        };
+        let max_y: f32 = (safe_total_h - view_h).max(0.0);
+        let cur_y: f32 = if vy.is_finite() {
+            vy.clamp(0.0, max_y)
+        } else {
+            0.0
+        };
+        ScrollAxisMetrics::new(true, true, cur_x, max_x, cur_y, max_y, safe_total_h)
+    } else {
+        let raw_ch: f32 = layout_box.get_content_size().get_height();
+        let max_y: f32 = if raw_ch.is_finite() {
+            (raw_ch - view_h).max(0.0)
+        } else {
+            0.0
+        };
+        let raw_sy: f32 = layout_box.get_scroll_offset().get_y();
+        let cur_y: f32 = if raw_sy.is_finite() {
+            raw_sy.clamp(0.0, max_y)
+        } else {
+            0.0
+        };
         ScrollAxisMetrics::new(true, false, cur_x, max_x, cur_y, max_y, 0.0)
     }
 }
@@ -99,10 +138,15 @@ pub(crate) fn node_scroll_metrics_in_tree(tree: &SceneTree, id: NodeId) -> Scrol
 /// - `bool` - Whether this axis can consume at least part of `delta`.
 #[must_use]
 pub(crate) fn axis_can_scroll(cur: f32, max_scroll: f32, delta: f32) -> bool {
-    if max_scroll <= SCROLL_OVERFLOW_EPS || delta.abs() <= SCROLL_DELTA_EPS {
+    if !max_scroll.is_finite()
+        || !delta.is_finite()
+        || max_scroll <= SCROLL_OVERFLOW_EPS
+        || delta.abs() <= SCROLL_DELTA_EPS
+    {
         return false;
     }
-    let clamped: f32 = cur.clamp(0.0, max_scroll);
+    let safe_cur: f32 = if cur.is_finite() { cur } else { 0.0 };
+    let clamped: f32 = safe_cur.clamp(0.0, max_scroll);
     if delta < 0.0 {
         clamped > SCROLL_BOUNDARY_EPS
     } else {
@@ -123,14 +167,26 @@ pub(crate) fn axis_can_scroll(cur: f32, max_scroll: f32, delta: f32) -> bool {
 /// - `(f32, f32, f32)` - Tuple `(next_offset, consumed_delta, remaining_delta)`.
 #[must_use]
 pub(crate) fn consume_scroll_axis(cur: f32, max_scroll: f32, delta: f32) -> (f32, f32, f32) {
-    if max_scroll <= SCROLL_OVERFLOW_EPS || delta.abs() <= SCROLL_DELTA_EPS {
-        return (cur.clamp(0.0, max_scroll), 0.0, delta);
+    let safe_max: f32 = if max_scroll.is_finite() {
+        max_scroll.max(0.0)
+    } else {
+        0.0
+    };
+    let safe_cur: f32 = if cur.is_finite() {
+        cur.clamp(0.0, safe_max)
+    } else {
+        0.0
+    };
+    if !delta.is_finite() {
+        return (safe_cur, 0.0, 0.0);
     }
-    let clamped_cur: f32 = cur.clamp(0.0, max_scroll);
-    let next: f32 = (clamped_cur + delta).clamp(0.0, max_scroll);
-    let consumed: f32 = next - clamped_cur;
+    if safe_max <= SCROLL_OVERFLOW_EPS || delta.abs() <= SCROLL_DELTA_EPS {
+        return (safe_cur, 0.0, delta);
+    }
+    let next: f32 = (safe_cur + delta).clamp(0.0, safe_max);
+    let consumed: f32 = next - safe_cur;
     if consumed.abs() <= SCROLL_DELTA_EPS {
-        (clamped_cur, 0.0, delta)
+        (safe_cur, 0.0, delta)
     } else {
         (next, consumed, delta - consumed)
     }
@@ -549,11 +605,33 @@ pub(crate) fn clamp_tree_scroll_offsets(tree: &mut SceneTree) -> bool {
             {
                 return None;
             }
-            let max_x: f32 = (content_w - view_w).max(0.0);
-            let max_y: f32 = (content_h - view_h).max(0.0) + kb_allowance;
+            let max_x: f32 = if content_w.is_finite() && view_w.is_finite() {
+                (content_w - view_w).max(0.0)
+            } else {
+                0.0
+            };
+            let safe_kb: f32 = if kb_allowance.is_finite() {
+                kb_allowance.max(0.0)
+            } else {
+                0.0
+            };
+            let max_y: f32 = if content_h.is_finite() && view_h.is_finite() {
+                (content_h - view_h).max(0.0) + safe_kb
+            } else {
+                safe_kb
+            };
             let cur: Point = layout_box.get_scroll_offset();
-            let clamped: Point =
-                Point::new(cur.get_x().clamp(0.0, max_x), cur.get_y().clamp(0.0, max_y));
+            let clamped_x: f32 = if cur.get_x().is_finite() {
+                cur.get_x().clamp(0.0, max_x)
+            } else {
+                0.0
+            };
+            let clamped_y: f32 = if cur.get_y().is_finite() {
+                cur.get_y().clamp(0.0, max_y)
+            } else {
+                0.0
+            };
+            let clamped: Point = Point::new(clamped_x, clamped_y);
             if (clamped.get_x() - cur.get_x()).abs() > SCROLL_DELTA_EPS
                 || (clamped.get_y() - cur.get_y()).abs() > SCROLL_DELTA_EPS
             {

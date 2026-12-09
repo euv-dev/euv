@@ -15,9 +15,19 @@ impl DeterministicTextMeasurer {
     #[must_use]
     fn style_metrics(style: TextStyle) -> (bool, f32, f32, f32, f32, f32, f32, f32) {
         let is_mono: bool = style.get_family() == FontFamily::Monospace;
-        let font_size: f32 = style.get_font_size();
+        let raw_font_size: f32 = style.get_font_size();
+        let font_size: f32 = if raw_font_size.is_finite() && raw_font_size > 0.0 {
+            raw_font_size
+        } else {
+            0.0
+        };
         let bold_factor: f32 = text_bold_advance_factor(style);
-        let letter_spacing: f32 = style.get_letter_spacing();
+        let raw_letter_spacing: f32 = style.get_letter_spacing();
+        let letter_spacing: f32 = if raw_letter_spacing.is_finite() {
+            raw_letter_spacing
+        } else {
+            0.0
+        };
         let mono_w: f32 = font_size * MONOSPACE_ADVANCE_RATIO + letter_spacing;
         let wide_w: f32 = font_size * WIDE_CJK_ADVANCE_RATIO + letter_spacing;
         let non_ascii_w: f32 = if is_mono {
@@ -95,6 +105,113 @@ impl DeterministicTextMeasurer {
         }
     }
 
+    /// Decodes the next extended grapheme cluster starting at `byte_idx` with inline zero-call fast paths for plain ASCII and CJK Unified Ideographs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source newline-free line slice.
+    /// - `&[u8]` - Raw UTF-8 byte slice of `raw_line`.
+    /// - `usize` - Starting UTF-8 byte offset (`< bytes.len()`).
+    /// - `(bool, f32, f32, f32, f32, f32, f32, f32)` - Precomputed style metrics tuple.
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, f32, bool, bool)` - Tuple `(next_byte_idx, advance_width, is_space, is_wide)`.
+    #[inline(always)]
+    #[must_use]
+    fn next_cluster_metrics(
+        raw_line: &str,
+        bytes: &[u8],
+        byte_idx: usize,
+        metrics: (bool, f32, f32, f32, f32, f32, f32, f32),
+    ) -> (usize, f32, bool, bool) {
+        let line_len: usize = bytes.len();
+        let first_b: u8 = bytes[byte_idx];
+        let (is_mono, font_size, bold_factor, letter_spacing, mono_w, wide_w, non_ascii_w, _): (
+            bool,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = metrics;
+        if first_b < 0x80 {
+            let next_idx: usize = byte_idx + 1;
+            if first_b != b'\r' && (next_idx >= line_len || bytes[next_idx] < 0x80) {
+                let adv: f32 = Self::ascii_advance(
+                    first_b,
+                    is_mono,
+                    font_size,
+                    bold_factor,
+                    letter_spacing,
+                    mono_w,
+                );
+                return (next_idx, adv, first_b == b' ', false);
+            }
+        } else if (0xE5..=0xE9).contains(&first_b)
+            || (first_b == 0xE4 && byte_idx + 1 < line_len && bytes[byte_idx + 1] >= 0xB8)
+        {
+            let next_idx: usize = byte_idx + 3;
+            if next_idx <= line_len {
+                let clean_follow: bool = if next_idx >= line_len {
+                    true
+                } else {
+                    let nb: u8 = bytes[next_idx];
+                    nb < 0x80
+                        || (0xE5..=0xE9).contains(&nb)
+                        || (nb == 0xE4 && next_idx + 1 < line_len && bytes[next_idx + 1] >= 0xB8)
+                };
+                if clean_follow {
+                    return (next_idx, wide_w, false, true);
+                }
+            }
+        }
+        let ch_end: usize = next_grapheme_boundary(raw_line, byte_idx);
+        let cluster: &str = &raw_line[byte_idx..ch_end];
+        let is_space: bool = cluster == " ";
+        if cluster.len() == 1 {
+            let adv: f32 = Self::ascii_advance(
+                cluster.as_bytes()[0],
+                is_mono,
+                font_size,
+                bold_factor,
+                letter_spacing,
+                mono_w,
+            );
+            return (ch_end, adv, is_space, false);
+        }
+        let is_emoji_cluster: bool = is_emoji_presentation_cluster(cluster);
+        if is_emoji_cluster {
+            let adv: f32 = font_size * WIDE_EMOJI_ADVANCE_RATIO + letter_spacing;
+            return (ch_end, adv, false, true);
+        }
+        let base_ch_opt: Option<char> = cluster
+            .chars()
+            .find(|ch: &char| !is_zero_width_or_combining(*ch));
+        if let Some(ch) = base_ch_opt {
+            let code: u32 = ch as u32;
+            if code < 128 {
+                let adv: f32 = Self::ascii_advance(
+                    code as u8,
+                    is_mono,
+                    font_size,
+                    bold_factor,
+                    letter_spacing,
+                    mono_w,
+                );
+                return (ch_end, adv, false, false);
+            }
+            if is_wide_unicode(ch) {
+                let adv: f32 = Self::wide_advance(ch, font_size, letter_spacing, wide_w);
+                return (ch_end, adv, false, true);
+            }
+            return (ch_end, non_ascii_w, false, false);
+        }
+        (ch_end, 0.0, false, false)
+    }
+
     /// Measures the unwrapped total width of one newline-free line using hoisted style metrics.
     ///
     /// # Arguments
@@ -111,7 +228,7 @@ impl DeterministicTextMeasurer {
         raw_line: &str,
         metrics: (bool, f32, f32, f32, f32, f32, f32, f32),
     ) -> (f32, usize) {
-        let (is_mono, font_size, bold_factor, letter_spacing, mono_w, wide_w, non_ascii_w, _): (
+        let (is_mono, font_size, bold_factor, letter_spacing, mono_w, _, _, _): (
             bool,
             f32,
             f32,
@@ -149,46 +266,11 @@ impl DeterministicTextMeasurer {
         }
         let mut char_count: usize = 0;
         let mut byte_idx: usize = 0;
-        let line_len: usize = raw_line.len();
+        let bytes: &[u8] = raw_line.as_bytes();
+        let line_len: usize = bytes.len();
         while byte_idx < line_len {
-            let next_idx: usize = next_grapheme_boundary(raw_line, byte_idx);
-            let cluster: &str = &raw_line[byte_idx..next_idx];
-            let cluster_w: f32 = if cluster.len() == 1 {
-                let code: u8 = cluster.as_bytes()[0];
-                Self::ascii_advance(
-                    code,
-                    is_mono,
-                    font_size,
-                    bold_factor,
-                    letter_spacing,
-                    mono_w,
-                )
-            } else if is_emoji_presentation_cluster(cluster) {
-                font_size * WIDE_EMOJI_ADVANCE_RATIO + letter_spacing
-            } else {
-                let mut resolved_w: f32 = 0.0;
-                for ch in cluster.chars() {
-                    if !is_zero_width_or_combining(ch) {
-                        let code: u32 = ch as u32;
-                        resolved_w = if code < 128 {
-                            Self::ascii_advance(
-                                code as u8,
-                                is_mono,
-                                font_size,
-                                bold_factor,
-                                letter_spacing,
-                                mono_w,
-                            )
-                        } else if is_wide_unicode(ch) {
-                            Self::wide_advance(ch, font_size, letter_spacing, wide_w)
-                        } else {
-                            non_ascii_w
-                        };
-                        break;
-                    }
-                }
-                resolved_w
-            };
+            let (next_idx, cluster_w, _, _): (usize, f32, bool, bool) =
+                Self::next_cluster_metrics(raw_line, bytes, byte_idx, metrics);
             width += cluster_w;
             char_count += 1;
             byte_idx = next_idx;
@@ -251,23 +333,10 @@ impl DeterministicTextMeasurer {
             let target_w: f32 = (limit - ellipsis_w).max(0.0);
             let mut acc: f32 = 0.0;
             let mut byte_idx: usize = 0;
-            while byte_idx < raw_line.len() {
-                let next_idx: usize = next_grapheme_boundary(raw_line, byte_idx);
-                let cluster: &str = &raw_line[byte_idx..next_idx];
-                let char_width: f32 = if cluster.len() == 1 {
-                    Self::ascii_advance(
-                        cluster.as_bytes()[0],
-                        is_mono,
-                        font_size,
-                        bold_factor,
-                        letter_spacing,
-                        mono_w,
-                    )
-                } else if is_emoji_presentation_cluster(cluster) {
-                    font_size * WIDE_EMOJI_ADVANCE_RATIO + letter_spacing
-                } else {
-                    measure_grapheme_advance(cluster, style)
-                };
+            let bytes: &[u8] = raw_line.as_bytes();
+            while byte_idx < bytes.len() {
+                let (next_idx, char_width, _, _): (usize, f32, bool, bool) =
+                    Self::next_cluster_metrics(raw_line, bytes, byte_idx, metrics);
                 if acc + char_width > target_w {
                     break;
                 }
@@ -451,16 +520,16 @@ impl DeterministicTextMeasurer {
         metrics: (bool, f32, f32, f32, f32, f32, f32, f32),
         lines: &mut Vec<TextLine>,
     ) {
-        let (
-            is_mono,
-            font_size,
-            bold_factor,
-            letter_spacing,
-            mono_w,
-            wide_w,
-            non_ascii_w,
-            space_w,
-        ): (bool, f32, f32, f32, f32, f32, f32, f32) = metrics;
+        let (is_mono, font_size, bold_factor, letter_spacing, mono_w, _, _, space_w): (
+            bool,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = metrics;
         let mut cur_state: (bool, usize, usize, Option<String>, f32, usize, bool) =
             (false, 0, 0, None, 0.0, 0, false);
         let mut word_has_chars: bool = false;
@@ -526,36 +595,10 @@ impl DeterministicTextMeasurer {
             }
         } else {
             let mut byte_idx: usize = 0;
-            while byte_idx < raw_line.len() {
-                let ch_end: usize = next_grapheme_boundary(raw_line, byte_idx);
-                let cluster: &str = &raw_line[byte_idx..ch_end];
-                let is_space: bool = cluster == " ";
-                let is_emoji_cluster: bool = is_emoji_presentation_cluster(cluster);
-                let base_ch_opt: Option<char> = cluster
-                    .chars()
-                    .find(|ch: &char| !is_zero_width_or_combining(*ch));
-                let wide: bool = is_emoji_cluster || base_ch_opt.is_some_and(is_wide_unicode);
-                let char_width: f32 = if is_emoji_cluster {
-                    font_size * WIDE_EMOJI_ADVANCE_RATIO + letter_spacing
-                } else if let Some(ch) = base_ch_opt {
-                    let code: u32 = ch as u32;
-                    if code < 128 {
-                        Self::ascii_advance(
-                            code as u8,
-                            is_mono,
-                            font_size,
-                            bold_factor,
-                            letter_spacing,
-                            mono_w,
-                        )
-                    } else if wide {
-                        Self::wide_advance(ch, font_size, letter_spacing, wide_w)
-                    } else {
-                        non_ascii_w
-                    }
-                } else {
-                    0.0
-                };
+            let bytes: &[u8] = raw_line.as_bytes();
+            while byte_idx < bytes.len() {
+                let (ch_end, char_width, is_space, wide): (usize, f32, bool, bool) =
+                    Self::next_cluster_metrics(raw_line, bytes, byte_idx, metrics);
                 if is_space {
                     if cur_state.0 && cur_state.4 + word_w > limit {
                         Self::flush_wrapped_line(raw_line, space_w, &mut cur_state, lines, true);
@@ -666,16 +709,16 @@ impl DeterministicTextMeasurer {
         line_count: &mut usize,
         max_line_w: &mut f32,
     ) {
-        let (
-            is_mono,
-            font_size,
-            bold_factor,
-            letter_spacing,
-            mono_w,
-            wide_w,
-            non_ascii_w,
-            space_w,
-        ): (bool, f32, f32, f32, f32, f32, f32, f32) = metrics;
+        let (is_mono, font_size, bold_factor, letter_spacing, mono_w, _, _, space_w): (
+            bool,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = metrics;
         let mut cur_state: (bool, f32, usize) = (false, 0.0, 0);
         let mut word_has_chars: bool = false;
         let mut word_w: f32 = 0.0;
@@ -733,36 +776,10 @@ impl DeterministicTextMeasurer {
             }
         } else {
             let mut byte_idx: usize = 0;
-            while byte_idx < raw_line.len() {
-                let ch_end: usize = next_grapheme_boundary(raw_line, byte_idx);
-                let cluster: &str = &raw_line[byte_idx..ch_end];
-                let is_space: bool = cluster == " ";
-                let is_emoji_cluster: bool = is_emoji_presentation_cluster(cluster);
-                let base_ch_opt: Option<char> = cluster
-                    .chars()
-                    .find(|ch: &char| !is_zero_width_or_combining(*ch));
-                let wide: bool = is_emoji_cluster || base_ch_opt.is_some_and(is_wide_unicode);
-                let char_width: f32 = if is_emoji_cluster {
-                    font_size * WIDE_EMOJI_ADVANCE_RATIO + letter_spacing
-                } else if let Some(ch) = base_ch_opt {
-                    let code: u32 = ch as u32;
-                    if code < 128 {
-                        Self::ascii_advance(
-                            code as u8,
-                            is_mono,
-                            font_size,
-                            bold_factor,
-                            letter_spacing,
-                            mono_w,
-                        )
-                    } else if wide {
-                        Self::wide_advance(ch, font_size, letter_spacing, wide_w)
-                    } else {
-                        non_ascii_w
-                    }
-                } else {
-                    0.0
-                };
+            let bytes: &[u8] = raw_line.as_bytes();
+            while byte_idx < bytes.len() {
+                let (ch_end, char_width, is_space, wide): (usize, f32, bool, bool) =
+                    Self::next_cluster_metrics(raw_line, bytes, byte_idx, metrics);
                 if is_space {
                     if cur_state.0 && cur_state.1 + word_w > limit {
                         Self::flush_wrapped_size(
@@ -899,23 +916,10 @@ impl DeterministicTextMeasurer {
                 let mut acc: f32 = 0.0;
                 let mut cut_bytes: usize = 0;
                 let mut byte_idx: usize = 0;
-                while byte_idx < raw_line.len() {
-                    let next_idx: usize = next_grapheme_boundary(raw_line, byte_idx);
-                    let cluster: &str = &raw_line[byte_idx..next_idx];
-                    let char_width: f32 = if cluster.len() == 1 {
-                        Self::ascii_advance(
-                            cluster.as_bytes()[0],
-                            is_mono,
-                            font_size,
-                            bold_factor,
-                            letter_spacing,
-                            mono_w,
-                        )
-                    } else if is_emoji_presentation_cluster(cluster) {
-                        font_size * WIDE_EMOJI_ADVANCE_RATIO + letter_spacing
-                    } else {
-                        measure_grapheme_advance(cluster, style)
-                    };
+                let bytes: &[u8] = raw_line.as_bytes();
+                while byte_idx < bytes.len() {
+                    let (next_idx, char_width, _, _): (usize, f32, bool, bool) =
+                        Self::next_cluster_metrics(raw_line, bytes, byte_idx, metrics);
                     if acc + char_width > target_w {
                         break;
                     }

@@ -67,9 +67,7 @@ impl EuvSceneStudio {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvSceneStudio`.
-#[component]
-/// Inherent implementation of [`EuvSceneStudio`].
+/// Component rendering implementation for [`EuvSceneStudio`].
 impl EuvSceneStudio {
     /// Renders `EuvSceneStudio` by declaratively composing `EuvPageScaffold`, `EuvToolbar`, optional `EuvGameViewportFrame`, `EuvPropertyInspector`, and `EuvDescriptions`.
     ///
@@ -80,7 +78,7 @@ impl EuvSceneStudio {
     /// # Returns
     ///
     /// - `NodeId` - Mounted studio page scaffold root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let viewport_node: NodeId = self.get_viewport();

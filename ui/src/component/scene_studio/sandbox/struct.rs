@@ -1,6 +1,7 @@
 use super::*;
 
 /// Declarative complex-scene studio shell composing `EuvPageScaffold`, `EuvToolbar`, optional `EuvGameViewportFrame`, `EuvPropertyInspector`, and `EuvDescriptions` so developers can assemble rich 3D, raytracing, fluid, lighting, and algorithm studios with zero raw `style!` boilerplate.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvSceneStudio {
     /// Primary page title rendered by `EuvPageScaffold`.

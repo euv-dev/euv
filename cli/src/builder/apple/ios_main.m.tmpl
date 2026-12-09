@@ -23,6 +23,7 @@
 - (BOOL)syncSafeArea;
 - (void)syncThemeTrait;
 - (void)syncViewportScaleAndBounds;
+- (void)syncViewportScaleAndBoundsForSize:(CGSize)targetSize;
 - (BOOL)presentFrameWithDt:(float)dt force:(BOOL)force;
 - (void)openEmbeddedWebViewUrl:(NSString *)urlString title:(NSString *)titleString;
 - (void)updateEmbeddedWebViewFrameX:(CGFloat)x y:(CGFloat)y width:(CGFloat)w height:(CGFloat)h alpha:(CGFloat)alpha;
@@ -376,6 +377,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
             ml.framebufferOnly = YES;
             ml.maximumDrawableCount = 3;
             ml.presentsWithTransaction = NO;
+            ml.contentsGravity = kCAGravityTopLeft;
             ml.contentsScale = scale;
             ml.drawableSize = CGSizeMake(physW, physH);
             directReady = euv_ios_attach_metal_layer(_handle, (__bridge void *)ml);
@@ -391,7 +393,18 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 }
 
 - (void)dealloc {
-    [self shutdownSession];
+    if ([NSThread isMainThread]) {
+        [self shutdownSession];
+    } else {
+        if (gEuvActiveCanvasView == self) {
+            gEuvActiveCanvasView = nil;
+        }
+        if (_handle) {
+            EuvIosHandle *closing = _handle;
+            _handle = NULL;
+            euv_ios_destroy(closing);
+        }
+    }
     if (_colorSpace) {
         CGColorSpaceRelease(_colorSpace);
         _colorSpace = NULL;
@@ -822,36 +835,56 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 }
 
 - (void)syncViewportScaleAndBounds {
+    [self syncViewportScaleAndBoundsForSize:CGSizeZero];
+}
+
+- (void)syncViewportScaleAndBoundsForSize:(CGSize)targetSize {
     if (!_handle) return;
-    if (self.window) {
-        CGRect wb = self.window.bounds;
-        if (wb.size.width > 0 && wb.size.height > 0 && !CGRectEqualToRect(self.frame, wb)) {
-            [super setFrame:wb];
+    CGSize logicalSize = targetSize;
+    if (logicalSize.width <= 0 || logicalSize.height <= 0) {
+        if (self.window) {
+            CGRect wb = self.window.bounds;
+            if (wb.size.width > 0 && wb.size.height > 0 && !CGRectEqualToRect(self.frame, wb)) {
+                [super setFrame:wb];
+            }
+        }
+        logicalSize = self.bounds.size;
+    } else {
+        CGRect nextFrame = CGRectMake(0.0, 0.0, logicalSize.width, logicalSize.height);
+        if (!CGRectEqualToRect(self.frame, nextFrame)) {
+            [super setFrame:nextFrame];
         }
     }
-    if (self.bounds.size.width <= 0 || self.bounds.size.height <= 0) return;
+    if (logicalSize.width <= 0 || logicalSize.height <= 0) return;
     CGFloat rawScale = self.traitCollection.displayScale > 0
         ? self.traitCollection.displayScale
         : (self.window.screen.scale > 0 ? self.window.screen.scale : UIScreen.mainScreen.scale);
     CGFloat scale = fmax(0.25, fmin(16.0, rawScale));
-    uint32_t physW = (uint32_t)llround(self.bounds.size.width * scale);
-    uint32_t physH = (uint32_t)llround(self.bounds.size.height * scale);
+    uint32_t rawPhysW = (uint32_t)llround(logicalSize.width * scale);
+    uint32_t rawPhysH = (uint32_t)llround(logicalSize.height * scale);
+    uint32_t physW = rawPhysW < 1u ? 1u : (rawPhysW > 16384u ? 16384u : rawPhysW);
+    uint32_t physH = rawPhysH < 1u ? 1u : (rawPhysH > 16384u ? 16384u : rawPhysH);
     BOOL geomChanged = (physW != _lastPhysW) || (physH != _lastPhysH) || (fabs(scale - _lastScale) > 0.01);
     if (!geomChanged && _hasPresentedFirstFrame) {
         [self syncSafeArea];
         return;
     }
-    _lastLogicalW = self.bounds.size.width;
-    _lastLogicalH = self.bounds.size.height;
+    _lastLogicalW = logicalSize.width;
+    _lastLogicalH = logicalSize.height;
     _lastScale = scale;
     _lastPhysW = physW;
     _lastPhysH = physH;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
     self.layer.contentsScale = scale;
     if ([self.layer isKindOfClass:[CAMetalLayer class]]) {
         CAMetalLayer *ml = (CAMetalLayer *)self.layer;
+        ml.contentsGravity = kCAGravityTopLeft;
         ml.contentsScale = scale;
+        ml.frame = CGRectMake(0.0, 0.0, logicalSize.width, logicalSize.height);
         ml.drawableSize = CGSizeMake(physW, physH);
     }
+    [CATransaction commit];
     euv_ios_resize(_handle, physW, physH, (float)scale);
     [self syncSafeArea];
     [self wakeDisplayLink];
@@ -921,16 +954,26 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
                            rects:(const EuvIosDirtyRect *)rects
                        rectCount:(size_t)rectCount
                         strategy:(int32_t)strategy {
+    if (!pixels || w == 0 || h == 0 || w > 16384u || h > 16384u) {
+        return NO;
+    }
     if (!_metalDevice || !_metalQueue || !_blitPipeline || ![self.layer isKindOfClass:[CAMetalLayer class]]) {
         return NO;
     }
     CAMetalLayer *ml = (CAMetalLayer *)self.layer;
     if ((uint32_t)llround(ml.drawableSize.width) != w || (uint32_t)llround(ml.drawableSize.height) != h) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
         ml.drawableSize = CGSizeMake(w, h);
+        [CATransaction commit];
     }
     if (_inFlightSemaphore) {
-        dispatch_semaphore_wait(_inFlightSemaphore, DISPATCH_TIME_FOREVER);
+        dispatch_time_t waitTimeout = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(100 * NSEC_PER_MSEC));
+        if (dispatch_semaphore_wait(_inFlightSemaphore, waitTimeout) != 0) {
+            return NO;
+        }
     }
+    @autoreleasepool {
     BOOL resized = (!_uploadTex || _stagingW != w || _stagingH != h);
     if (resized) {
         MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
@@ -940,8 +983,8 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         desc.usage = MTLTextureUsageShaderRead;
         desc.storageMode = MTLStorageModeShared;
         _uploadTex = [_metalDevice newTextureWithDescriptor:desc];
-        _stagingW = w;
-        _stagingH = h;
+        _stagingW = _uploadTex ? w : 0;
+        _stagingH = _uploadTex ? h : 0;
     }
     if (!_uploadTex) {
         if (_inFlightSemaphore) dispatch_semaphore_signal(_inFlightSemaphore);
@@ -1020,6 +1063,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     [cmd presentDrawable:drawable];
     [cmd commit];
     return YES;
+    }
 }
 
 - (BOOL)presentFrameWithDt:(float)dt force:(BOOL)force {
@@ -1552,7 +1596,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
     [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
-        [self.canvasView syncViewportScaleAndBounds];
+        [self.canvasView syncViewportScaleAndBoundsForSize:size];
     } completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
         [self setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
         [self.canvasView syncViewportScaleAndBounds];

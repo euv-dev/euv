@@ -3504,8 +3504,12 @@ impl PaintPass {
                     } else if has_preedit {
                         text_style.set_color(text_style.get_color().multiply_alpha(opacity));
                         let raw_val: &str = input_state.get_value().as_str();
-                        let split_at: usize =
-                            snap_grapheme_boundary(raw_val, input_state.get_caret());
+                        let mut split_at: usize =
+                            snap_grapheme_boundary(raw_val, input_state.get_caret())
+                                .min(raw_val.len());
+                        while split_at > 0 && !raw_val.is_char_boundary(split_at) {
+                            split_at -= 1;
+                        }
                         let (before, after): (&str, &str) = raw_val.split_at(split_at);
                         let char_start: usize = before.chars().count();
                         let char_end: usize = char_start + preedit_str.chars().count();

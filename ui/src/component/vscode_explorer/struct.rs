@@ -174,6 +174,7 @@ pub struct EuvFileTreeNode {
 }
 
 /// Interactive VS Code-style File Explorer component with embedded 1,664-icon SVG rasterization, reactive expand/collapse, live filtering, Git badges, indent guides, and full Light/Dark theme token reactivity.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvFileExplorer {
     /// Root hierarchical file and folder nodes displayed in the Explorer tree.

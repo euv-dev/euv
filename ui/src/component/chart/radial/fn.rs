@@ -33,33 +33,20 @@ fn render_pie_callout_column(
     if items.len() > max_fit {
         items.sort_by(
             |a_item: &PieCalloutCandidate, b_item: &PieCalloutCandidate| {
-                b_item
-                    .pct
-                    .partial_cmp(&a_item.pct)
-                    .unwrap_or(Ordering::Equal)
+                b_item.pct.total_cmp(&a_item.pct)
             },
         );
         items.truncate(max_fit);
     }
     items.sort_by(
         |a_item: &PieCalloutCandidate, b_item: &PieCalloutCandidate| {
-            a_item
-                .natural_y
-                .partial_cmp(&b_item.natural_y)
-                .unwrap_or(Ordering::Equal)
-                .then_with(|| {
-                    if is_right {
-                        a_item
-                            .mid_rad
-                            .partial_cmp(&b_item.mid_rad)
-                            .unwrap_or(Ordering::Equal)
-                    } else {
-                        b_item
-                            .mid_rad
-                            .partial_cmp(&a_item.mid_rad)
-                            .unwrap_or(Ordering::Equal)
-                    }
-                })
+            a_item.natural_y.total_cmp(&b_item.natural_y).then_with(|| {
+                if is_right {
+                    a_item.mid_rad.total_cmp(&b_item.mid_rad)
+                } else {
+                    b_item.mid_rad.total_cmp(&a_item.mid_rad)
+                }
+            })
         },
     );
     let mut slots: Vec<(f32, f32)> = items
@@ -1411,11 +1398,7 @@ pub(crate) fn render_funnel_series(
             ordered.sort_by(
                 |alpha_val: &(usize, &EuvChartFunnelStage),
                  blue_val: &(usize, &EuvChartFunnelStage)| {
-                    blue_val
-                        .1
-                        .get_value()
-                        .partial_cmp(&alpha_val.1.get_value())
-                        .unwrap_or(Ordering::Equal)
+                    blue_val.1.get_value().total_cmp(&alpha_val.1.get_value())
                 },
             );
         }
@@ -1423,11 +1406,7 @@ pub(crate) fn render_funnel_series(
             ordered.sort_by(
                 |first_val: &(usize, &EuvChartFunnelStage),
                  byte_val: &(usize, &EuvChartFunnelStage)| {
-                    first_val
-                        .1
-                        .get_value()
-                        .partial_cmp(&byte_val.1.get_value())
-                        .unwrap_or(Ordering::Equal)
+                    first_val.1.get_value().total_cmp(&byte_val.1.get_value())
                 },
             );
         }

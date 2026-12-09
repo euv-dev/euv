@@ -313,3 +313,65 @@ impl ShowcaseAdaptiveSyncKey {
         }
     }
 }
+
+/// Bounded non-reentrant queue operations for `WebDeferredEventQueue`.
+impl WebDeferredEventQueue {
+    /// Enqueues `event` at the back of the FIFO queue, evicting the oldest entry if the queue reached `WEB_DEFERRED_EVENT_CAP`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WebDeferredEvent` - Browser DOM event to buffer.
+    pub fn push(&mut self, event: WebDeferredEvent) {
+        if self.get_events().len() >= WEB_DEFERRED_EVENT_CAP {
+            let _: Option<WebDeferredEvent> = self.get_mut_events().pop_front();
+            let next_dropped: u64 = self.get_dropped_overflow().saturating_add(1);
+            let _: &mut Self = self.set_dropped_overflow(next_dropped);
+        }
+        self.get_mut_events().push_back(event);
+    }
+
+    /// Drains all currently buffered events in FIFO order into `out` so the queue borrow can be released before dispatching into `App`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Vec<WebDeferredEvent>` - Caller-owned destination vector.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of drained events.
+    pub fn drain_into(&mut self, out: &mut Vec<WebDeferredEvent>) -> usize {
+        let count: usize = self.get_events().len();
+        out.extend(self.get_mut_events().drain(..));
+        count
+    }
+
+    /// Returns the number of currently buffered deferred events.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Buffered event count.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.get_events().len()
+    }
+
+    /// Returns `true` when no deferred events are buffered.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.get_events().is_empty()
+    }
+
+    /// Returns how many oldest events were evicted due to exceeding `WEB_DEFERRED_EVENT_CAP`.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Total overflow evictions.
+    #[must_use]
+    pub fn dropped_overflow_count(&self) -> u64 {
+        self.get_dropped_overflow()
+    }
+}

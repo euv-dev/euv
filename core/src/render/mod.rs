@@ -23,7 +23,7 @@ pub use {
 
 pub(crate) use buffer::{
     FB_HASH_TILE_H, FB_HASH_TILE_W, FNV1A_OFFSET_BASIS, FNV1A_PRIME, LIN_TO_SRGB_Q4_LUT,
-    SRGB_TO_LIN_LUT,
+    SRGB_TO_LIN_LUT, sanitize_physical_dims, sanitize_render_scale,
 };
 
 use super::*;

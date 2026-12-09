@@ -49,9 +49,7 @@ impl EuvSidebarNav {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvSidebarNav`.
-#[component]
-/// Inherent implementation of [`EuvSidebarNav`].
+/// Component rendering implementation for [`EuvSidebarNav`].
 impl EuvSidebarNav {
     /// Renders `EuvSidebarNav` into the ambient framework-managed `Context`.
     ///
@@ -62,7 +60,7 @@ impl EuvSidebarNav {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -355,9 +353,7 @@ impl EuvTabs {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvTabs`.
-#[component]
-/// Inherent implementation of [`EuvTabs`].
+/// Component rendering implementation for [`EuvTabs`].
 impl EuvTabs {
     /// Renders `EuvTabs` into the ambient framework-managed `Context`.
     ///
@@ -368,7 +364,7 @@ impl EuvTabs {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -610,9 +606,7 @@ impl EuvBottomNav {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvBottomNav`.
-#[component]
-/// Inherent implementation of [`EuvBottomNav`].
+/// Component rendering implementation for [`EuvBottomNav`].
 impl EuvBottomNav {
     /// Renders `EuvBottomNav` as a floating dock with equal-inset concentric pills and a smooth monotonic sliding active-tab indicator tracking clicks, route switches, hover feedback, and live swipe drag progress.
     ///
@@ -623,7 +617,7 @@ impl EuvBottomNav {
     /// # Returns
     ///
     /// - `NodeId` - Mounted bottom navigation bar container handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);

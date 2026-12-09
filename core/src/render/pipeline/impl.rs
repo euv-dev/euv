@@ -545,6 +545,25 @@ impl Renderer {
         }
     }
 
+    /// Invalidates cached GPU batch reuse state and forces full glyph and image atlas re-uploads on the next frame after surface or context recreation.
+    pub fn invalidate_gpu_surface_resources(&mut self) {
+        let Self {
+            active_backend_impl,
+            last_hashed_mode,
+            ..
+        } = self;
+        *last_hashed_mode = None;
+        match active_backend_impl {
+            ActiveRenderBackend::Hardware(hw) => {
+                hw.invalidate_gpu_surface_resources();
+            }
+            ActiveRenderBackend::Hybrid(hy) => {
+                hy.invalidate_gpu_surface_resources();
+            }
+            ActiveRenderBackend::Software(_) => {}
+        }
+    }
+
     /// Enables or disables direct GPU rendering without steady-state CPU RGBA readback mirroring.
     ///
     /// # Arguments
@@ -565,8 +584,7 @@ impl Renderer {
             hw.set_per_glyph_atlas(enabled);
             if enabled {
                 hw.get_mut_readback().release_framebuffer();
-                hw.get_mut_gpu_glyph_atlas()
-                    .set_submission_needs_full_upload(true);
+                hw.invalidate_gpu_surface_resources();
             }
         }
         *last_hashed_mode = None;
@@ -1067,20 +1085,17 @@ impl Renderer {
         composite_only: bool,
     ) -> Result<FrameStats, PlatformError> {
         let viewport: Size = params.get_viewport();
-        let scale: f32 = params.get_scale_factor().clamp(0.25, 16.0);
+        let scale: f32 = sanitize_render_scale(params.get_scale_factor());
         let clear_color: Color = params.get_clear_color();
         let layout_stats: LayoutStats = params.get_layout_stats();
         let damage: DamageRegion = params.get_damage();
-        let phys_w: u32 = if params.get_physical_width() > 0 {
-            params.get_physical_width()
-        } else {
-            ((viewport.get_width() * scale).round() as u32).max(1)
-        };
-        let phys_h: u32 = if params.get_physical_height() > 0 {
-            params.get_physical_height()
-        } else {
-            ((viewport.get_height() * scale).round() as u32).max(1)
-        };
+        let explicit_phys: Option<(u32, u32)> =
+            if params.get_physical_width() > 0 && params.get_physical_height() > 0 {
+                Some((params.get_physical_width(), params.get_physical_height()))
+            } else {
+                None
+            };
+        let (phys_w, phys_h): (u32, u32) = sanitize_physical_dims(explicit_phys, viewport, scale);
         let phys_dims: (u32, u32) = (phys_w, phys_h);
         let scale_bits: u32 = scale.to_bits();
         let Self {
@@ -1131,12 +1146,15 @@ impl Renderer {
                         .get_mut_software()
                         .get_mut_glyph_atlas()
                         .invalidate_for_render_params(scale, aa_mode, 0);
+                    hy.get_mut_gpu_glyph_atlas().reset_shelves();
                 }
                 ActiveRenderBackend::Hardware(hw) => {
                     let _: bool = hw
                         .get_mut_readback()
                         .get_mut_glyph_atlas()
                         .invalidate_for_render_params(scale, aa_mode, 0);
+                    hw.get_mut_gpu_glyph_atlas().reset_shelves();
+                    hw.invalidate_gpu_surface_resources();
                 }
             }
             if let Some(fb_sw) = fallback_software.as_mut() {
@@ -1219,7 +1237,7 @@ impl Renderer {
         let (batches, pixels, hash): (usize, usize, u64) = match active_backend_impl {
             ActiveRenderBackend::Software(stroke_width) => {
                 let (blue_val, point_val): (usize, usize) =
-                    stroke_width.render(display_list, damage);
+                    stroke_width.render_with_physical_size(display_list, damage, Some(phys_dims));
                 cpu_mirror_active = true;
                 upload_strategy = UploadStrategy::FullFrame;
                 cpu_rgba_upload_bytes = (phys_w as usize)
@@ -1269,8 +1287,11 @@ impl Renderer {
                                     font_service,
                                     (*config, phys_w, phys_h, *telemetry_enabled),
                                 );
-                            let (sb, sp): (usize, usize) =
-                                source_width.render(display_list, damage);
+                            let (sb, sp): (usize, usize) = source_width.render_with_physical_size(
+                                display_list,
+                                damage,
+                                Some(phys_dims),
+                            );
                             effective_mode = RenderMode::Software;
                             effective_backend = GraphicsBackend::SoftwareCpu;
                             cpu_mirror_active = true;
@@ -1318,7 +1339,11 @@ impl Renderer {
                             font_service,
                             (*config, phys_w, phys_h, *telemetry_enabled),
                         );
-                        let (sb, sp): (usize, usize) = span_width.render(display_list, damage);
+                        let (sb, sp): (usize, usize) = span_width.render_with_physical_size(
+                            display_list,
+                            damage,
+                            Some(phys_dims),
+                        );
                         effective_mode = RenderMode::Software;
                         effective_backend = GraphicsBackend::SoftwareCpu;
                         cpu_mirror_active = true;
@@ -1666,6 +1691,7 @@ impl Renderer {
     ///
     /// - `bool` - `true` when the CPU software fallback framebuffer is ready for immediate presentation.
     pub fn recover_gpu_present_fault(&mut self, damage: DamageRegion) -> bool {
+        self.invalidate_gpu_surface_resources();
         let phys_w: u32 = self.get_surface_width().max(1);
         let phys_h: u32 = self.get_surface_height().max(1);
         let Self {
@@ -1691,7 +1717,8 @@ impl Renderer {
             font_service,
             (*config, phys_w, phys_h, *telemetry_enabled),
         );
-        let _: (usize, usize) = sw.render(display_list, damage);
+        let _: (usize, usize) =
+            sw.render_with_physical_size(display_list, damage, Some((phys_w, phys_h)));
         last_stats.set_active_mode(RenderMode::Software);
         last_stats.set_gpu_direct_draw(false);
         true
@@ -1701,27 +1728,19 @@ impl Renderer {
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable renderer.
     /// - `&SceneTree` - Laid-out scene tree.
     /// - `&FrameRenderParams` - Viewport, DPI, clear color, layout stats, and damage bundle.
     ///
     /// # Returns
     ///
     /// - `Result<FrameStats, PlatformError>` - Frame performance and pixel-hash telemetry.
-    #[inline(always)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     pub fn render_with(
         &mut self,
         tree: &SceneTree,
         params: &FrameRenderParams,
     ) -> Result<FrameStats, PlatformError> {
-        self.render_frame(
-            tree,
-            params.get_viewport(),
-            params.get_scale_factor(),
-            params.get_clear_color(),
-            params.get_layout_stats(),
-            params.get_damage(),
-        )
+        self.render_frame_composite_aware(tree, params, false)
     }
 
     /// Advances the frame counter for an undamaged idle frame without rasterizing or hashing pixels and drops worker spin to `0`.

@@ -589,12 +589,70 @@ pub fn embedded_vscode_icon_theme() -> Arc<VscodeIconTheme> {
     Arc::clone(embedded_vscode_icons_bundle().get_theme())
 }
 
-/// Decodes and rasterizes raw UTF-8 SVG bytes into straight (unpremultiplied) RGBA8 pixels via pure-Rust `resvg` across native and WebAssembly targets.
+/// Resolves the exact DPI-matched physical pixel dimension for a VS Code Explorer SVG icon so 1x, 2x Retina, 2.625x/3x mobile, and 4x displays render 1:1 with zero upscaling blur.
+///
+/// # Arguments
+///
+/// - `f32` - Logical square icon side length in logical pixels (e.g. `16.0`).
+/// - `f32` - Active display DPI scale factor (e.g. `1.0`, `2.0`, `2.625`, `3.0`).
+///
+/// # Returns
+///
+/// - `u32` - Clamped physical square pixel dimension in `16..=128`.
+#[must_use]
+pub fn resolve_vscode_icon_raster_px(logical_size: f32, scale_factor: f32) -> u32 {
+    let clamped_scale: f32 = scale_factor.clamp(1.0, 4.0);
+    let base_side: f32 = logical_size.max(VSCODE_EXPLORER_ICON_SIZE);
+    ((base_side * clamped_scale).round() as u32).clamp(
+        VSCODE_EXPLORER_ICON_MIN_RASTER_PX,
+        VSCODE_EXPLORER_ICON_MAX_RASTER_PX,
+    )
+}
+
+/// Converts a single normalized sRGB channel value in `[0.0, 1.0]` into linear light for gamma-correct 2x2 SSAA icon downsampling.
+///
+/// # Arguments
+///
+/// - `f32` - Normalized sRGB channel in `[0.0, 1.0]`.
+///
+/// # Returns
+///
+/// - `f32` - Linear-light intensity in `[0.0, 1.0]`.
+#[must_use]
+pub(crate) fn vscode_srgb_to_linear(channel: f32) -> f32 {
+    if channel <= 0.04045 {
+        channel / 12.92
+    } else {
+        ((channel + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Converts a single linear-light channel value in `[0.0, 1.0]` back to an 8-bit sRGB byte.
+///
+/// # Arguments
+///
+/// - `f32` - Normalized linear-light intensity in `[0.0, 1.0]`.
+///
+/// # Returns
+///
+/// - `u8` - Quantized sRGB channel byte in `0..=255`.
+#[must_use]
+pub(crate) fn vscode_linear_to_srgb_u8(linear: f32) -> u8 {
+    let clamped: f32 = linear.clamp(0.0, 1.0);
+    let encoded: f32 = if clamped <= 0.003_130_8 {
+        clamped * 12.92
+    } else {
+        1.055 * clamped.powf(1.0 / 2.4) - 0.055
+    };
+    (encoded * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// Decodes and rasterizes raw UTF-8 SVG bytes into straight (unpremultiplied) RGBA8 pixels via pure-Rust `resvg` with 2x2 linear-light supersampled anti-aliasing across native and WebAssembly targets.
 ///
 /// # Arguments
 ///
 /// - `&[u8]` - Raw UTF-8 SVG document bytes.
-/// - `u32` - Target square pixel dimension (e.g. `32` for Retina 2x).
+/// - `u32` - Target square pixel dimension (e.g. `32` for 2x Retina, `48` for 3x Mobile, `64` for 4x HD).
 /// - `bool` - `true` to multiply icon opacity by `VSCODE_EXPLORER_IGNORED_ICON_ALPHA` for `.gitignore`-d entries.
 ///
 /// # Returns
@@ -614,34 +672,94 @@ pub fn rasterize_vscode_svg_bytes(
     let tree: Tree = Tree::from_data(svg_bytes, &options, &resolvers).ok()?;
     let src_w: f32 = tree.size().width().max(1.0);
     let src_h: f32 = tree.size().height().max(1.0);
-    let target_f: f32 = size_px as f32;
-    let scale: f32 = (target_f / src_w).min(target_f / src_h);
-    let tx: f32 = (target_f - src_w * scale) * 0.5;
-    let ty: f32 = (target_f - src_h * scale) * 0.5;
+    let ss_scale: u32 = if size_px.saturating_mul(2) <= VSCODE_EXPLORER_ICON_SSAA_MAX_PX {
+        2
+    } else {
+        1
+    };
+    let render_px: u32 = size_px.saturating_mul(ss_scale);
+    let render_f: f32 = render_px as f32;
+    let scale: f32 = (render_f / src_w).min(render_f / src_h);
+    let tx: f32 = (render_f - src_w * scale) * 0.5;
+    let ty: f32 = (render_f - src_h * scale) * 0.5;
     let transform: Transform = Transform::from_scale(scale, scale).post_translate(tx, ty);
-    let mut pixmap: Pixmap = Pixmap::new(size_px, size_px)?;
+    let mut pixmap: Pixmap = Pixmap::new(render_px, render_px)?;
     render(&tree, transform, &mut pixmap.as_mut());
     let premul: &[u8] = pixmap.data();
-    let mut straight: Vec<u8> = Vec::with_capacity(premul.len());
-    for px in premul.as_chunks::<4>().0 {
-        let pr: u8 = px[0];
-        let pg: u8 = px[1];
-        let pb: u8 = px[2];
-        let pa: u8 = px[3];
-        if pa == 0 {
-            straight.extend_from_slice(&[0, 0, 0, 0]);
-        } else {
-            let pa_u16: u16 = u16::from(pa);
-            let half: u16 = pa_u16 / 2;
-            let red: u8 = ((u16::from(pr) * 255 + half) / pa_u16).min(255) as u8;
-            let green: u8 = ((u16::from(pg) * 255 + half) / pa_u16).min(255) as u8;
-            let blue: u8 = ((u16::from(pb) * 255 + half) / pa_u16).min(255) as u8;
-            let alpha: u8 = if dimmed {
-                ((f32::from(pa) * VSCODE_EXPLORER_IGNORED_ICON_ALPHA).round() as u32).min(255) as u8
+    let out_pixels: usize = (size_px as usize).saturating_mul(size_px as usize);
+    let mut straight: Vec<u8> = Vec::with_capacity(out_pixels.saturating_mul(4));
+    if ss_scale == 2 {
+        let row_stride: usize = (render_px as usize).saturating_mul(4);
+        for dy in 0..(size_px as usize) {
+            let sy0: usize = dy * 2;
+            let row0: usize = sy0 * row_stride;
+            let row1: usize = (sy0 + 1) * row_stride;
+            for dx in 0..(size_px as usize) {
+                let sx_off: usize = dx * 8;
+                let offsets: [usize; 4] = [
+                    row0 + sx_off,
+                    row0 + sx_off + 4,
+                    row1 + sx_off,
+                    row1 + sx_off + 4,
+                ];
+                let mut lin_r: f32 = 0.0;
+                let mut lin_g: f32 = 0.0;
+                let mut lin_b: f32 = 0.0;
+                let mut sum_a: f32 = 0.0;
+                for off in offsets {
+                    let pa_u8: u8 = premul[off + 3];
+                    if pa_u8 == 0 {
+                        continue;
+                    }
+                    let pa: f32 = f32::from(pa_u8) / 255.0;
+                    let inv_a: f32 = 1.0 / pa;
+                    let sr: f32 = (f32::from(premul[off]) / 255.0 * inv_a).min(1.0);
+                    let sg: f32 = (f32::from(premul[off + 1]) / 255.0 * inv_a).min(1.0);
+                    let sb: f32 = (f32::from(premul[off + 2]) / 255.0 * inv_a).min(1.0);
+                    lin_r += vscode_srgb_to_linear(sr) * pa;
+                    lin_g += vscode_srgb_to_linear(sg) * pa;
+                    lin_b += vscode_srgb_to_linear(sb) * pa;
+                    sum_a += pa;
+                }
+                if sum_a <= 1.0e-5 {
+                    straight.extend_from_slice(&[0, 0, 0, 0]);
+                } else {
+                    let red: u8 = vscode_linear_to_srgb_u8(lin_r / sum_a);
+                    let green: u8 = vscode_linear_to_srgb_u8(lin_g / sum_a);
+                    let blue: u8 = vscode_linear_to_srgb_u8(lin_b / sum_a);
+                    let avg_a: f32 = sum_a * 0.25;
+                    let scaled_a: f32 = if dimmed {
+                        avg_a * VSCODE_EXPLORER_IGNORED_ICON_ALPHA
+                    } else {
+                        avg_a
+                    };
+                    let alpha: u8 = (scaled_a * 255.0).round().clamp(0.0, 255.0) as u8;
+                    straight.extend_from_slice(&[red, green, blue, alpha]);
+                }
+            }
+        }
+    } else {
+        for px in premul.as_chunks::<4>().0 {
+            let pr: u8 = px[0];
+            let pg: u8 = px[1];
+            let pb: u8 = px[2];
+            let pa: u8 = px[3];
+            if pa == 0 {
+                straight.extend_from_slice(&[0, 0, 0, 0]);
             } else {
-                pa
-            };
-            straight.extend_from_slice(&[red, green, blue, alpha]);
+                let pa_u16: u16 = u16::from(pa);
+                let half: u16 = pa_u16 / 2;
+                let red: u8 = ((u16::from(pr) * 255 + half) / pa_u16).min(255) as u8;
+                let green: u8 = ((u16::from(pg) * 255 + half) / pa_u16).min(255) as u8;
+                let blue: u8 = ((u16::from(pb) * 255 + half) / pa_u16).min(255) as u8;
+                let alpha: u8 = if dimmed {
+                    ((f32::from(pa) * VSCODE_EXPLORER_IGNORED_ICON_ALPHA).round() as u32).min(255)
+                        as u8
+                } else {
+                    pa
+                };
+                straight.extend_from_slice(&[red, green, blue, alpha]);
+            }
         }
     }
     Some(VscodeRasterIcon {
@@ -670,7 +788,7 @@ pub fn embedded_vscode_file_raster_icon(
 ) -> Option<VscodeRasterIcon> {
     let bundle: &EmbeddedVscodeIconsBundle = embedded_vscode_icons_bundle();
     let svg_path: &PathBuf = bundle.get_theme().resolve_file_icon_path(filename, mode)?;
-    rasterize_vscode_svg_icon(svg_path, VSCODE_EXPLORER_ICON_RASTER_PX, dimmed)
+    rasterize_vscode_svg_icon_for_mode(svg_path, VSCODE_EXPLORER_ICON_RASTER_PX, dimmed, mode)
 }
 
 /// Resolves and rasterizes an embedded official `vscode-icons` SVG for a directory basename with zero disk I/O across native and WebAssembly targets.
@@ -699,7 +817,7 @@ pub fn embedded_vscode_folder_raster_icon(
         bundle
             .get_theme()
             .resolve_folder_icon_path(folder_name, expanded, is_root, mode)?;
-    rasterize_vscode_svg_icon(svg_path, VSCODE_EXPLORER_ICON_RASTER_PX, dimmed)
+    rasterize_vscode_svg_icon_for_mode(svg_path, VSCODE_EXPLORER_ICON_RASTER_PX, dimmed, mode)
 }
 
 /// Rasterizes a VS Code `.svg` icon path into a cached straight-RGBA8 `VscodeRasterIcon` via pure-Rust `resvg`, checking local files on native targets and seamlessly falling back to the compiled-in 1,664-icon `vscode-icons` bundle across native and WebAssembly targets.
@@ -707,7 +825,7 @@ pub fn embedded_vscode_folder_raster_icon(
 /// # Arguments
 ///
 /// - `&Path` - Local filesystem path or embedded virtual path to the `.svg` icon file.
-/// - `u32` - Target square physical pixel size (e.g. `32` for Retina 2x).
+/// - `u32` - Target square physical pixel size (e.g. `32` for Retina 2x, `48` for 3x Mobile, `64` for 4x HD).
 /// - `bool` - `true` to multiply icon opacity by `VSCODE_EXPLORER_IGNORED_ICON_ALPHA` for `.gitignore`-d entries.
 ///
 /// # Returns
@@ -719,10 +837,32 @@ pub fn rasterize_vscode_svg_icon(
     size_px: u32,
     dimmed: bool,
 ) -> Option<VscodeRasterIcon> {
+    rasterize_vscode_svg_icon_for_mode(svg_path, size_px, dimmed, ThemeMode::Dark)
+}
+
+/// Rasterizes a VS Code `.svg` icon path for a specific `ThemeMode` into a mode-isolated HD cache entry, adapting neutral un-overridden dark-mode outlines (`default_file.svg`) for crisp Light-theme legibility.
+///
+/// # Arguments
+///
+/// - `&Path` - Local filesystem path or embedded virtual path to the `.svg` icon file.
+/// - `u32` - Target square physical pixel size.
+/// - `bool` - `true` to multiply icon opacity by `VSCODE_EXPLORER_IGNORED_ICON_ALPHA` for `.gitignore`-d entries.
+/// - `ThemeMode` - Active light or dark theme polarity.
+///
+/// # Returns
+///
+/// - `Option<VscodeRasterIcon>` - Cached HD RGBA8 icon ready for `DrawCommand::SharedImage`, or `None` if unavailable.
+#[must_use]
+pub fn rasterize_vscode_svg_icon_for_mode(
+    svg_path: &Path,
+    size_px: u32,
+    dimmed: bool,
+    mode: ThemeMode,
+) -> Option<VscodeRasterIcon> {
     if size_px == 0 {
         return None;
     }
-    let key: VscodeRasterIconKey = (svg_path.to_path_buf(), size_px, dimmed);
+    let key: VscodeRasterIconKey = (svg_path.to_path_buf(), size_px, dimmed, mode);
     let cached: Option<Option<VscodeRasterIcon>> = VSCODE_SVG_ICON_CACHE
         .try_with(
             |slot: &RefCell<VscodeRasterIconMap>| -> Option<Option<VscodeRasterIcon>> {
@@ -737,7 +877,7 @@ pub fn rasterize_vscode_svg_icon(
         return hit;
     }
     let rasterized: Option<VscodeRasterIcon> =
-        rasterize_svg_path_uncached(svg_path, size_px, dimmed);
+        rasterize_svg_path_uncached(svg_path, size_px, dimmed, mode);
     let _: bool = VSCODE_SVG_ICON_CACHE
         .try_with(|slot: &RefCell<VscodeRasterIconMap>| {
             if let Ok(mut guard) = slot.try_borrow_mut() {
@@ -755,6 +895,7 @@ pub fn rasterize_vscode_svg_icon(
 /// - `&Path` - Local or virtual path to the `.svg` icon file.
 /// - `u32` - Target square pixel dimension.
 /// - `bool` - `true` to dim alpha for `.gitignore`-d entries.
+/// - `ThemeMode` - Active light or dark theme polarity.
 ///
 /// # Returns
 ///
@@ -763,15 +904,52 @@ pub(crate) fn rasterize_svg_path_uncached(
     svg_path: &Path,
     size_px: u32,
     dimmed: bool,
+    mode: ThemeMode,
 ) -> Option<VscodeRasterIcon> {
+    let file_name: Option<&str> = svg_path.file_name().and_then(OsStr::to_str);
+    let needs_light_default_adapt: bool =
+        mode == ThemeMode::Light && file_name == Some(VSCODE_DEFAULT_FILE_SVG_NAME);
     #[cfg(not(target_arch = "wasm32"))]
     if let Ok(disk_bytes) = fs::read(svg_path) {
-        return rasterize_vscode_svg_bytes(&disk_bytes, size_px, dimmed);
+        return rasterize_vscode_svg_bytes_adapted(
+            &disk_bytes,
+            size_px,
+            dimmed,
+            needs_light_default_adapt,
+        );
     }
-    let file_name: &str = svg_path.file_name().and_then(OsStr::to_str)?;
+    let bundle_name: &str = file_name?;
     let bundle: &EmbeddedVscodeIconsBundle = embedded_vscode_icons_bundle();
-    let embedded_bytes: &Vec<u8> = bundle.get_svg_by_name().get(file_name)?;
-    rasterize_vscode_svg_bytes(embedded_bytes, size_px, dimmed)
+    let embedded_bytes: &Vec<u8> = bundle.get_svg_by_name().get(bundle_name)?;
+    rasterize_vscode_svg_bytes_adapted(embedded_bytes, size_px, dimmed, needs_light_default_adapt)
+}
+
+/// Rasterizes raw SVG bytes with optional Light-mode neutral contrast adaptation for `default_file.svg`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw UTF-8 SVG document bytes.
+/// - `u32` - Target square pixel dimension.
+/// - `bool` - `true` to dim opacity for `.gitignore`-d entries.
+/// - `bool` - `true` to adapt `default_file.svg`'s `#c5c5c5` outline to high-contrast Light slate `#5d6673`.
+///
+/// # Returns
+///
+/// - `Option<VscodeRasterIcon>` - Rasterized straight-RGBA8 icon.
+pub(crate) fn rasterize_vscode_svg_bytes_adapted(
+    svg_bytes: &[u8],
+    size_px: u32,
+    dimmed: bool,
+    adapt_light_default: bool,
+) -> Option<VscodeRasterIcon> {
+    if adapt_light_default && let Ok(svg_str) = str::from_utf8(svg_bytes) {
+        let adapted: String = svg_str.replace(
+            VSCODE_DEFAULT_FILE_LIGHT_HEX_SRC,
+            VSCODE_DEFAULT_FILE_LIGHT_HEX_DST,
+        );
+        return rasterize_vscode_svg_bytes(adapted.as_bytes(), size_px, dimmed);
+    }
+    rasterize_vscode_svg_bytes(svg_bytes, size_px, dimmed)
 }
 
 /// Returns the user's home directory path on desktop platforms.
@@ -1242,14 +1420,17 @@ where
                 }
             }
         };
-        let icon_svg_path: Option<&PathBuf> = if is_dir {
-            icon_theme.resolve_folder_icon_path(&display_name, is_expanded, false, mode)
+        let icon_svg_path: Option<PathBuf> = if is_dir {
+            icon_theme
+                .resolve_folder_icon_path(&display_name, is_expanded, false, mode)
+                .cloned()
         } else {
-            icon_theme.resolve_file_icon_path(&display_name, mode)
+            icon_theme
+                .resolve_file_icon_path(&display_name, mode)
+                .cloned()
         };
-        let raster_icon: Option<VscodeRasterIcon> = icon_svg_path.and_then(|path: &PathBuf| {
-            rasterize_vscode_svg_icon(path, VSCODE_EXPLORER_ICON_RASTER_PX, git_status.is_dimmed())
-        });
+        let dimmed_icon: bool = git_status.is_dimmed();
+        let row_icon_cache: RefCell<Option<(u32, Option<VscodeRasterIcon>)>> = RefCell::new(None);
         let icon_style: Style = style! {
             Width(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
             Height(Length::Px(VSCODE_EXPLORER_ICON_SIZE))
@@ -1257,13 +1438,38 @@ where
             FlexShrink(0.0)
             AlignSelf::Center
         };
-        let fallback_icon_fg: Color = if git_status.is_dimmed() {
+        let fallback_icon_fg: Color = if dimmed_icon {
             palette.get_git_ignored()
         } else {
             palette.get_chevron_fg()
         };
         let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
-            if let Some(icon) = &raster_icon {
+            let target_px: u32 = resolve_vscode_icon_raster_px(
+                bounds.get_width().min(bounds.get_height()),
+                dl.get_scale_factor(),
+            );
+            let cached_icon: Option<VscodeRasterIcon> = {
+                let mut hit: Option<Option<VscodeRasterIcon>> = None;
+                if let Ok(guard) = row_icon_cache.try_borrow()
+                    && let Some((cached_px, ref icon_opt)) = *guard
+                    && cached_px == target_px
+                {
+                    hit = Some(icon_opt.clone());
+                }
+                if let Some(found) = hit {
+                    found
+                } else {
+                    let built: Option<VscodeRasterIcon> =
+                        icon_svg_path.as_deref().and_then(|path: &Path| {
+                            rasterize_vscode_svg_icon_for_mode(path, target_px, dimmed_icon, mode)
+                        });
+                    if let Ok(mut guard) = row_icon_cache.try_borrow_mut() {
+                        *guard = Some((target_px, built.clone()));
+                    }
+                    built
+                }
+            };
+            if let Some(icon) = cached_icon {
                 dl.push(DrawCommand::SharedImage {
                     rect: bounds,
                     width: icon.get_width(),

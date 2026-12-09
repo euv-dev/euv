@@ -11,6 +11,7 @@ mod fluid;
 mod fluid_kit;
 mod font;
 mod game;
+mod game_audio;
 mod gpu_compute_render;
 mod gpu_pbr_meshlet;
 mod hidpi_lossless;

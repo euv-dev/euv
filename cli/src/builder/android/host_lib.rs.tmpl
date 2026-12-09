@@ -50,7 +50,9 @@ pub union JValue {
 
 #[repr(C)]
 pub struct JniNativeInterface {
-    _pad0: [*const c_void; 21],
+    _pad0: [*const c_void; 17],
+    exception_clear: unsafe extern "C" fn(JniEnv),
+    _pad0b: [*const c_void; 3],
     new_global_ref: unsafe extern "C" fn(JniEnv, JObject) -> JObject,
     _pad1: *const c_void,
     delete_local_ref: unsafe extern "C" fn(JniEnv, JObject),
@@ -71,7 +73,9 @@ pub struct JniNativeInterface {
     get_byte_array_region: unsafe extern "C" fn(JniEnv, JByteArray, i32, i32, *mut i8),
     _pad6: [*const c_void; 10],
     set_int_array_region: unsafe extern "C" fn(JniEnv, JIntArray, i32, i32, *const i32),
-    _pad7: [*const c_void; 18],
+    _pad7a: [*const c_void; 16],
+    exception_check: unsafe extern "C" fn(JniEnv) -> u8,
+    _pad7b: *const c_void,
     get_direct_buffer_address: unsafe extern "C" fn(JniEnv, JObject) -> *mut c_void,
     get_direct_buffer_capacity: unsafe extern "C" fn(JniEnv, JObject) -> i64,
 }
@@ -111,6 +115,19 @@ pub unsafe extern "C" fn JNI_OnLoad(
     JNI_VERSION_1_6
 }
 
+unsafe fn jni_clear_pending_exception(env: JniEnv) -> bool {
+    if env.is_null() {
+        return false;
+    }
+    let table: &JniNativeInterface = unsafe { &*(*env) };
+    if unsafe { (table.exception_check)(env) } != 0 {
+        unsafe { (table.exception_clear)(env) };
+        true
+    } else {
+        false
+    }
+}
+
 fn android_request_frame_wakeup() {
     let cls_ptr: JClass = BRIDGE_CLASS_REF.load(Ordering::Acquire);
     let mid_ptr: JMethodId = WAKE_METHOD.load(Ordering::Acquire);
@@ -123,6 +140,7 @@ fn android_request_frame_wakeup() {
         unsafe {
             let table: &JniNativeInterface = &*(*env);
             let _: u8 = (table.call_static_boolean_method_a)(env, cls_ptr, mid_ptr, std::ptr::null());
+            let _: bool = jni_clear_pending_exception(env);
         }
         return;
     }
@@ -139,6 +157,7 @@ fn android_request_frame_wakeup() {
             let env: JniEnv = env_out.cast();
             let table: &JniNativeInterface = &*(*env);
             let _: u8 = (table.call_static_boolean_method_a)(env, cls_ptr, mid_ptr, std::ptr::null());
+            let _: bool = jni_clear_pending_exception(env);
         } else if status == JNI_EDETACHED {
             let mut attached_env: JniEnv = std::ptr::null_mut();
             if (invoke.attach_current_thread)(vm, &mut attached_env, std::ptr::null_mut()) == JNI_OK
@@ -151,6 +170,7 @@ fn android_request_frame_wakeup() {
                     mid_ptr,
                     std::ptr::null(),
                 );
+                let _: bool = jni_clear_pending_exception(attached_env);
                 let _: i32 = (invoke.detach_current_thread)(vm);
             }
         }
@@ -192,14 +212,33 @@ fn android_native_action_bridge(kind: &str, arg1: &str, arg2: &str) -> bool {
     unsafe {
         let table: &JniNativeInterface = &*(*env);
         let j_kind: JObject = (table.new_string_utf)(env, c_kind.as_ptr());
+        if jni_clear_pending_exception(env) {
+            return false;
+        }
         let j_a1: JObject = (table.new_string_utf)(env, c_a1.as_ptr());
+        if jni_clear_pending_exception(env) {
+            if !j_kind.is_null() {
+                (table.delete_local_ref)(env, j_kind);
+            }
+            return false;
+        }
         let j_a2: JObject = (table.new_string_utf)(env, c_a2.as_ptr());
+        if jni_clear_pending_exception(env) {
+            if !j_kind.is_null() {
+                (table.delete_local_ref)(env, j_kind);
+            }
+            if !j_a1.is_null() {
+                (table.delete_local_ref)(env, j_a1);
+            }
+            return false;
+        }
         let args: [JValue; 3] = [
             JValue { l: j_kind },
             JValue { l: j_a1 },
             JValue { l: j_a2 },
         ];
         let ok: u8 = (table.call_static_boolean_method_a)(env, cls_ptr, mid_ptr, args.as_ptr());
+        let threw: bool = jni_clear_pending_exception(env);
         if !j_kind.is_null() {
             (table.delete_local_ref)(env, j_kind);
         }
@@ -209,7 +248,7 @@ fn android_native_action_bridge(kind: &str, arg1: &str, arg2: &str) -> bool {
         if !j_a2.is_null() {
             (table.delete_local_ref)(env, j_a2);
         }
-        ok != 0
+        !threw && ok != 0
     }
 }
 
@@ -233,18 +272,25 @@ fn android_jni_rasterize_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
     unsafe {
         let table: &JniNativeInterface = &*(*env);
         let arr: JByteArray = (table.call_static_object_method_a)(env, cls_ptr, mid_ptr, args.as_ptr());
-        if arr.is_null() {
+        if jni_clear_pending_exception(env) || arr.is_null() {
+            if !arr.is_null() {
+                (table.delete_local_ref)(env, arr);
+            }
             return None;
         }
         let len_i32: i32 = (table.get_array_length)(env, arr);
-        if len_i32 < 12 {
+        if jni_clear_pending_exception(env) || len_i32 < 12 {
             (table.delete_local_ref)(env, arr);
             return None;
         }
         let total_len: usize = len_i32 as usize;
         let mut raw: Vec<u8> = vec![0u8; total_len];
         (table.get_byte_array_region)(env, arr, 0, len_i32, raw.as_mut_ptr().cast::<i8>());
+        let region_threw: bool = jni_clear_pending_exception(env);
         (table.delete_local_ref)(env, arr);
+        if region_threw {
+            return None;
+        }
         let out_w: u32 = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
         let out_h: u32 = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
         let advance: u32 = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]);
@@ -350,6 +396,7 @@ struct EglPbrResources {
 
 pub struct EglPresenter {
     display: *mut c_void,
+    config: *mut c_void,
     context: *mut c_void,
     surface: *mut c_void,
     program: u32,
@@ -423,7 +470,11 @@ const EGL_BLUE_SIZE: i32 = 0x3022;
 const EGL_ALPHA_SIZE: i32 = 0x3021;
 const EGL_NONE: i32 = 0x3038;
 const EGL_CONTEXT_CLIENT_VERSION: i32 = 0x3098;
+const EGL_BAD_NATIVE_WINDOW: i32 = 0x300B;
+const EGL_BAD_SURFACE: i32 = 0x300D;
 const EGL_CONTEXT_LOST: i32 = 0x300E;
+const EGL_HEIGHT: i32 = 0x3056;
+const EGL_WIDTH: i32 = 0x3057;
 const CLOCK_MONOTONIC: i32 = 1;
 
 #[repr(C)]
@@ -451,6 +502,7 @@ fn monotonic_time_ns() -> i64 {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EglPresentStatus {
     Presented,
+    SurfaceLost,
     ContextLost,
     Failed,
 }
@@ -551,6 +603,7 @@ unsafe extern "C" {
         ctx: *mut c_void,
     ) -> u32;
     fn eglSwapInterval(dpy: *mut c_void, interval: i32) -> u32;
+    fn eglQuerySurface(dpy: *mut c_void, surface: *mut c_void, attribute: i32, value: *mut i32) -> u32;
     fn eglSwapBuffers(dpy: *mut c_void, surface: *mut c_void) -> u32;
     fn eglDestroySurface(dpy: *mut c_void, surface: *mut c_void) -> u32;
     fn eglDestroyContext(dpy: *mut c_void, ctx: *mut c_void) -> u32;
@@ -2617,6 +2670,7 @@ impl EglPresenter {
                 eglGetProcAddress(c"eglPresentationTimeANDROID".as_ptr());
             Some(Self {
                 display,
+                config,
                 context,
                 surface,
                 program,
@@ -2686,15 +2740,104 @@ impl EglPresenter {
         }
     }
 
+    fn query_surface_size(&self) -> Option<(u32, u32)> {
+        if self.display == EGL_NO_DISPLAY || self.surface == EGL_NO_SURFACE {
+            return None;
+        }
+        unsafe {
+            let mut w: i32 = 0;
+            let mut h: i32 = 0;
+            if eglQuerySurface(self.display, self.surface, EGL_WIDTH, &mut w) != 0
+                && eglQuerySurface(self.display, self.surface, EGL_HEIGHT, &mut h) != 0
+                && w > 0
+                && h > 0
+            {
+                Some((w as u32, h as u32))
+            } else {
+                None
+            }
+        }
+    }
+
+    fn rebind_window_surface(
+        &mut self,
+        win: *mut ANativeWindow,
+        surface_w: u32,
+        surface_h: u32,
+    ) -> bool {
+        if win.is_null()
+            || self.display == EGL_NO_DISPLAY
+            || self.context == EGL_NO_CONTEXT
+            || self.config.is_null()
+        {
+            return false;
+        }
+        unsafe {
+            let _ = eglMakeCurrent(
+                self.display,
+                EGL_NO_SURFACE,
+                EGL_NO_SURFACE,
+                EGL_NO_CONTEXT,
+            );
+            self.context_bound = false;
+            if self.surface != EGL_NO_SURFACE {
+                let _ = eglDestroySurface(self.display, self.surface);
+                self.surface = EGL_NO_SURFACE;
+            }
+            let new_surface: *mut c_void =
+                eglCreateWindowSurface(self.display, self.config, win, std::ptr::null());
+            if new_surface == EGL_NO_SURFACE {
+                return false;
+            }
+            if eglMakeCurrent(self.display, new_surface, new_surface, self.context) == 0 {
+                let _ = eglDestroySurface(self.display, new_surface);
+                return false;
+            }
+            let _ = eglSwapInterval(self.display, 0);
+            self.surface = new_surface;
+            self.context_bound = true;
+            let (live_w, live_h): (u32, u32) =
+                self.query_surface_size().unwrap_or((surface_w.max(1), surface_h.max(1)));
+            self.surface_w = live_w.max(1);
+            self.surface_h = live_h.max(1);
+            true
+        }
+    }
+
+    fn sync_surface_size(
+        &mut self,
+        win: *mut ANativeWindow,
+        target_w: u32,
+        target_h: u32,
+    ) -> bool {
+        let safe_w: u32 = target_w.max(1);
+        let safe_h: u32 = target_h.max(1);
+        self.surface_w = safe_w;
+        self.surface_h = safe_h;
+        if let Some((egl_w, egl_h)) = self.query_surface_size() {
+            if egl_w == safe_w && egl_h == safe_h {
+                return true;
+            }
+        }
+        if !win.is_null() {
+            return self.rebind_window_surface(win, safe_w, safe_h);
+        }
+        false
+    }
+
+    fn classify_egl_error() -> EglPresentStatus {
+        match unsafe { eglGetError() } {
+            EGL_CONTEXT_LOST => EglPresentStatus::ContextLost,
+            EGL_BAD_SURFACE | EGL_BAD_NATIVE_WINDOW => EglPresentStatus::SurfaceLost,
+            _ => EglPresentStatus::Failed,
+        }
+    }
+
     fn ensure_current(&mut self) -> Result<(), EglPresentStatus> {
         unsafe {
             if !self.context_bound {
                 if eglMakeCurrent(self.display, self.surface, self.surface, self.context) == 0 {
-                    return Err(if eglGetError() == EGL_CONTEXT_LOST {
-                        EglPresentStatus::ContextLost
-                    } else {
-                        EglPresentStatus::Failed
-                    });
+                    return Err(Self::classify_egl_error());
                 }
                 self.context_bound = true;
             }
@@ -2735,12 +2878,7 @@ impl EglPresenter {
                 (EglPresentStatus::Presented, reported_ts)
             } else {
                 self.context_bound = false;
-                let st: EglPresentStatus = if eglGetError() == EGL_CONTEXT_LOST {
-                    EglPresentStatus::ContextLost
-                } else {
-                    EglPresentStatus::Failed
-                };
-                (st, None)
+                (Self::classify_egl_error(), None)
             }
         }
     }
@@ -2762,15 +2900,19 @@ impl EglPresenter {
         if let Err(st) = self.ensure_current() {
             return (st, None, 0, 0, 0);
         }
-        let vw: u32 = if self.surface_w > 0 {
-            self.surface_w
-        } else {
-            viewport_w.max(1)
-        };
-        let vh: u32 = if self.surface_h > 0 {
-            self.surface_h
-        } else {
-            viewport_h.max(1)
+        let (vw, vh): (u32, u32) = match self.query_surface_size() {
+            Some((egl_w, egl_h)) => {
+                self.surface_w = egl_w;
+                self.surface_h = egl_h;
+                (egl_w, egl_h)
+            }
+            None => {
+                let fallback_w: u32 = viewport_w.max(1);
+                let fallback_h: u32 = viewport_h.max(1);
+                self.surface_w = fallback_w;
+                self.surface_h = fallback_h;
+                (fallback_w, fallback_h)
+            }
         };
         let mut upload_bytes: u64 = self.sync_glyph_atlas_incremental(glyph_atlas);
         if let Some(img_atlas) = image_atlas {
@@ -2906,8 +3048,8 @@ impl EglPresenter {
                         }
                         let sx0: u32 = scissor.get_x().max(0.0).floor() as u32;
                         let sy0: u32 = scissor.get_y().max(0.0).floor() as u32;
-                        let sx1: u32 = scissor.right().max(0.0).ceil() as u32;
-                        let sy1: u32 = scissor.bottom().max(0.0).ceil() as u32;
+                        let sx1: u32 = (scissor.right().max(0.0).ceil() as u32).min(vw);
+                        let sy1: u32 = (scissor.bottom().max(0.0).ceil() as u32).min(vh);
                         if sx1 <= sx0 || sy1 <= sy0 {
                             continue;
                         }
@@ -3074,6 +3216,18 @@ impl EglPresenter {
         if let Err(st) = self.ensure_current() {
             return (st, None);
         }
+        let (draw_w, draw_h): (u32, u32) = match self.query_surface_size() {
+            Some((egl_w, egl_h)) => {
+                self.surface_w = egl_w;
+                self.surface_h = egl_h;
+                (egl_w, egl_h)
+            }
+            None => {
+                self.surface_w = fb_w;
+                self.surface_h = fb_h;
+                (fb_w, fb_h)
+            }
+        };
         unsafe {
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             glDisable(GL_BLEND);
@@ -3138,14 +3292,16 @@ impl EglPresenter {
                         GL_UNSIGNED_BYTE,
                         pixels.as_ptr().add(byte_off).cast::<c_void>(),
                     );
-                    damage_rects.push(gles3_scissor_from_top_down(self.surface_h, rx, ry, rw, rh));
+                    if draw_w == fb_w && draw_h == fb_h {
+                        damage_rects.push(gles3_scissor_from_top_down(draw_h, rx, ry, rw, rh));
+                    }
                 }
                 glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
             }
-            glViewport(0, 0, self.surface_w as i32, self.surface_h as i32);
+            glViewport(0, 0, draw_w as i32, draw_h as i32);
             glUseProgram(self.program);
             if self.view_loc >= 0 {
-                glUniform2f(self.view_loc, self.surface_w as f32, self.surface_h as f32);
+                glUniform2f(self.view_loc, draw_w as f32, draw_h as f32);
             }
             glBindVertexArray(self.vao);
             glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -3156,130 +3312,136 @@ impl EglPresenter {
     fn destroy(&mut self) {
         unsafe {
             if self.display != EGL_NO_DISPLAY {
-                let _ = eglMakeCurrent(self.display, self.surface, self.surface, self.context);
+                let made_current: bool = self.surface != EGL_NO_SURFACE
+                    && self.context != EGL_NO_CONTEXT
+                    && eglMakeCurrent(self.display, self.surface, self.surface, self.context) != 0;
                 self.context_bound = false;
-                if let Some(mut scene) = self.scene.take() {
-                    for tex in [&mut scene.scene_color_tex, &mut scene.wake_tex] {
-                        if *tex != 0 {
-                            glDeleteTextures(1, tex);
-                            *tex = 0;
-                        }
-                    }
-                    if scene.scene_depth_rbo != 0 {
-                        glDeleteRenderbuffers(1, &scene.scene_depth_rbo);
-                        scene.scene_depth_rbo = 0;
-                    }
-                    if scene.scene_fbo != 0 {
-                        glDeleteFramebuffers(1, &scene.scene_fbo);
-                        scene.scene_fbo = 0;
-                    }
-                    for buf in [
-                        &mut scene.boat_vbo,
-                        &mut scene.mesh3d_vert_vbo,
-                        &mut scene.mesh3d_inst_vbo,
-                    ] {
-                        if *buf != 0 {
-                            glDeleteBuffers(1, buf);
-                            *buf = 0;
-                        }
-                    }
-                    for v in [&mut scene.boat_vao, &mut scene.mesh3d_vao] {
-                        if *v != 0 {
-                            glDeleteVertexArrays(1, v);
-                            *v = 0;
-                        }
-                    }
-                    for prog in [
-                        &mut scene.ocean_program,
-                        &mut scene.boat_program,
-                        &mut scene.sky3d_program,
-                        &mut scene.mesh3d_program,
-                    ] {
-                        if *prog != 0 {
-                            glDeleteProgram(*prog);
-                            *prog = 0;
-                        }
-                    }
-                    if let Some(mut pbr_res) = scene.pbr.take() {
-                        for tex in [
-                            &mut pbr_res.bone_tex,
-                            &mut pbr_res.mat_tex,
-                            &mut pbr_res.light_tex,
-                            &mut pbr_res.morph_tex,
-                            &mut pbr_res.dummy_white_tex,
-                        ] {
+                if made_current {
+                    if let Some(mut scene) = self.scene.take() {
+                        for tex in [&mut scene.scene_color_tex, &mut scene.wake_tex] {
                             if *tex != 0 {
                                 glDeleteTextures(1, tex);
                                 *tex = 0;
                             }
                         }
-                        for (_, entry) in pbr_res.textures.drain() {
-                            if entry.tex_id != 0 {
-                                glDeleteTextures(1, &entry.tex_id);
-                            }
+                        if scene.scene_depth_rbo != 0 {
+                            glDeleteRenderbuffers(1, &scene.scene_depth_rbo);
+                            scene.scene_depth_rbo = 0;
+                        }
+                        if scene.scene_fbo != 0 {
+                            glDeleteFramebuffers(1, &scene.scene_fbo);
+                            scene.scene_fbo = 0;
                         }
                         for buf in [
-                            &mut pbr_res.vert_vbo,
-                            &mut pbr_res.idx_ebo,
-                            &mut pbr_res.skin_vbo,
-                            &mut pbr_res.inst_vbo,
+                            &mut scene.boat_vbo,
+                            &mut scene.mesh3d_vert_vbo,
+                            &mut scene.mesh3d_inst_vbo,
                         ] {
                             if *buf != 0 {
                                 glDeleteBuffers(1, buf);
                                 *buf = 0;
                             }
                         }
-                        if pbr_res.vao != 0 {
-                            glDeleteVertexArrays(1, &pbr_res.vao);
-                            pbr_res.vao = 0;
+                        for v in [&mut scene.boat_vao, &mut scene.mesh3d_vao] {
+                            if *v != 0 {
+                                glDeleteVertexArrays(1, v);
+                                *v = 0;
+                            }
                         }
-                        for prog in [&mut pbr_res.sky_program, &mut pbr_res.scene_program] {
+                        for prog in [
+                            &mut scene.ocean_program,
+                            &mut scene.boat_program,
+                            &mut scene.sky3d_program,
+                            &mut scene.mesh3d_program,
+                        ] {
                             if *prog != 0 {
                                 glDeleteProgram(*prog);
                                 *prog = 0;
                             }
                         }
+                        if let Some(mut pbr_res) = scene.pbr.take() {
+                            for tex in [
+                                &mut pbr_res.bone_tex,
+                                &mut pbr_res.mat_tex,
+                                &mut pbr_res.light_tex,
+                                &mut pbr_res.morph_tex,
+                                &mut pbr_res.dummy_white_tex,
+                            ] {
+                                if *tex != 0 {
+                                    glDeleteTextures(1, tex);
+                                    *tex = 0;
+                                }
+                            }
+                            for (_, entry) in pbr_res.textures.drain() {
+                                if entry.tex_id != 0 {
+                                    glDeleteTextures(1, &entry.tex_id);
+                                }
+                            }
+                            for buf in [
+                                &mut pbr_res.vert_vbo,
+                                &mut pbr_res.idx_ebo,
+                                &mut pbr_res.skin_vbo,
+                                &mut pbr_res.inst_vbo,
+                            ] {
+                                if *buf != 0 {
+                                    glDeleteBuffers(1, buf);
+                                    *buf = 0;
+                                }
+                            }
+                            if pbr_res.vao != 0 {
+                                glDeleteVertexArrays(1, &pbr_res.vao);
+                                pbr_res.vao = 0;
+                            }
+                            for prog in [&mut pbr_res.sky_program, &mut pbr_res.scene_program] {
+                                if *prog != 0 {
+                                    glDeleteProgram(*prog);
+                                    *prog = 0;
+                                }
+                            }
+                        }
                     }
-                }
-                for tex in [
-                    &mut self.texture,
-                    &mut self.glyph_r8_tex,
-                    &mut self.glyph_rgba8_tex,
-                    &mut self.image_tex,
-                    &mut self.external_tex,
-                    &mut self.blur_scene_tex,
-                    &mut self.blur_tex_a,
-                    &mut self.blur_tex_b,
-                    &mut self.blur_full_tex,
-                ] {
-                    if *tex != 0 {
-                        glDeleteTextures(1, tex);
-                        *tex = 0;
+                    for tex in [
+                        &mut self.texture,
+                        &mut self.glyph_r8_tex,
+                        &mut self.glyph_rgba8_tex,
+                        &mut self.image_tex,
+                        &mut self.external_tex,
+                        &mut self.blur_scene_tex,
+                        &mut self.blur_tex_a,
+                        &mut self.blur_tex_b,
+                        &mut self.blur_full_tex,
+                    ] {
+                        if *tex != 0 {
+                            glDeleteTextures(1, tex);
+                            *tex = 0;
+                        }
                     }
-                }
-                for buf in [&mut self.quad_vbo, &mut self.instance_vbo] {
-                    if *buf != 0 {
-                        glDeleteBuffers(1, buf);
-                        *buf = 0;
+                    for buf in [&mut self.quad_vbo, &mut self.instance_vbo] {
+                        if *buf != 0 {
+                            glDeleteBuffers(1, buf);
+                            *buf = 0;
+                        }
                     }
-                }
-                for v in [&mut self.vao, &mut self.direct_vao] {
-                    if *v != 0 {
-                        glDeleteVertexArrays(1, v);
-                        *v = 0;
+                    for v in [&mut self.vao, &mut self.direct_vao] {
+                        if *v != 0 {
+                            glDeleteVertexArrays(1, v);
+                            *v = 0;
+                        }
                     }
-                }
-                for fbo in [&mut self.blur_fbo, &mut self.blur_scene_fbo] {
-                    if *fbo != 0 {
-                        glDeleteFramebuffers(1, fbo);
-                        *fbo = 0;
+                    for fbo in [&mut self.blur_fbo, &mut self.blur_scene_fbo] {
+                        if *fbo != 0 {
+                            glDeleteFramebuffers(1, fbo);
+                            *fbo = 0;
+                        }
                     }
-                }
-                for prog in [&mut self.program, &mut self.direct_program, &mut self.blur_program] {
-                    if *prog != 0 {
-                        glDeleteProgram(*prog);
-                        *prog = 0;
+                    for prog in [&mut self.program, &mut self.direct_program, &mut self.blur_program] {
+                        if *prog != 0 {
+                            glDeleteProgram(*prog);
+                            *prog = 0;
+                        }
                     }
+                } else {
+                    self.scene = None;
                 }
                 let _ = eglMakeCurrent(
                     self.display,
@@ -3316,6 +3478,9 @@ pub struct EuvAndroidHandle {
     target_refresh_hz: f32,
     surface_w: u32,
     surface_h: u32,
+    sw_buf_w: u32,
+    sw_buf_h: u32,
+    last_scale: f32,
     argb: Vec<i32>,
     width: u32,
     height: u32,
@@ -3354,6 +3519,8 @@ const WINDOW_FORMAT_RGBA_8888: i32 = 1;
 unsafe extern "C" {
     fn ANativeWindow_fromSurface(env: JniEnv, surface: JObject) -> *mut ANativeWindow;
     fn ANativeWindow_release(window: *mut ANativeWindow);
+    fn ANativeWindow_getWidth(window: *mut ANativeWindow) -> i32;
+    fn ANativeWindow_getHeight(window: *mut ANativeWindow) -> i32;
     fn ANativeWindow_setBuffersGeometry(
         window: *mut ANativeWindow,
         width: i32,
@@ -3454,24 +3621,28 @@ pub extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeCreate(
             let table: &JniNativeInterface = &*(*env);
             if BRIDGE_CLASS_REF.load(Ordering::Acquire).is_null() {
                 let global_cls: JClass = (table.new_global_ref)(env, cls);
+                let _: bool = jni_clear_pending_exception(env);
                 let act_mid: JMethodId = (table.get_static_method_id)(
                     env,
                     global_cls,
                     c"invokeNativeAction".as_ptr(),
                     c"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z".as_ptr(),
                 );
+                let _: bool = jni_clear_pending_exception(env);
                 let glyph_mid: JMethodId = (table.get_static_method_id)(
                     env,
                     global_cls,
                     c"rasterizeGlyph".as_ptr(),
                     c"(IFI)[B".as_ptr(),
                 );
+                let _: bool = jni_clear_pending_exception(env);
                 let wake_mid: JMethodId = (table.get_static_method_id)(
                     env,
                     global_cls,
                     c"requestFrameWakeup".as_ptr(),
                     c"()Z".as_ptr(),
                 );
+                let _: bool = jni_clear_pending_exception(env);
                 if !global_cls.is_null() {
                     BRIDGE_CLASS_REF.store(global_cls, Ordering::Release);
                     if !act_mid.is_null() {
@@ -3546,6 +3717,9 @@ pub extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeCreate(
         target_refresh_hz: hz,
         surface_w: 0,
         surface_h: 0,
+        sw_buf_w: 0,
+        sw_buf_h: 0,
+        last_scale: s,
         argb: Vec::new(),
         width: 0,
         height: 0,
@@ -3627,21 +3801,67 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeSetSurface(
     let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
     if !surface.is_null() && phys_width > 0 && phys_height > 0 && !h.native_window.is_null() {
         let candidate_win: *mut ANativeWindow = unsafe { ANativeWindow_fromSurface(env, surface) };
+        let _: bool = unsafe { jni_clear_pending_exception(env) };
         if !candidate_win.is_null() {
             let same_surface: bool = candidate_win == h.native_window;
             if same_surface && (h.egl.is_some() || h.egl_fallback_software) {
                 unsafe { ANativeWindow_release(candidate_win) };
-                let pw: u32 = phys_width.max(200) as u32;
-                let ph: u32 = phys_height.max(200) as u32;
+                let live_w: i32 = unsafe { ANativeWindow_getWidth(h.native_window) };
+                let live_h: i32 = unsafe { ANativeWindow_getHeight(h.native_window) };
+                let pw: u32 = if live_w > 0 { live_w as u32 } else { phys_width.max(200) as u32 };
+                let ph: u32 = if live_h > 0 { live_h as u32 } else { phys_height.max(200) as u32 };
                 let s: f32 = scale.clamp(0.25, 16.0);
                 let _: bool =
                     euv::android_set_native_window_frame_rate(h.native_window as usize, h.target_refresh_hz);
-                h.surface_w = pw;
-                h.surface_h = ph;
-                h.app.set_exact_physical_viewport(pw, ph, s);
-                return;
+                let egl_ok: bool = if let Some(egl) = h.egl.as_mut() {
+                    egl.sync_surface_size(h.native_window, pw, ph)
+                } else {
+                    true
+                };
+                if egl_ok {
+                    h.surface_w = pw;
+                    h.surface_h = ph;
+                    h.last_scale = s;
+                    h.app.set_exact_physical_viewport(pw, ph, s);
+                    h.app.notify_surface_recreated();
+                    return;
+                }
+            } else if !same_surface && !h.egl_fallback_software && h.egl.is_some() {
+                let live_w: i32 = unsafe { ANativeWindow_getWidth(candidate_win) };
+                let live_h: i32 = unsafe { ANativeWindow_getHeight(candidate_win) };
+                let pw: u32 = if live_w > 0 { live_w as u32 } else { phys_width.max(200) as u32 };
+                let ph: u32 = if live_h > 0 { live_h as u32 } else { phys_height.max(200) as u32 };
+                let s: f32 = scale.clamp(0.25, 16.0);
+                let rebound: bool = h
+                    .egl
+                    .as_mut()
+                    .map(|egl: &mut EglPresenter| egl.rebind_window_surface(candidate_win, pw, ph))
+                    .unwrap_or(false);
+                if rebound {
+                    unsafe { ANativeWindow_release(h.native_window) };
+                    h.native_window = candidate_win;
+                    h.surface_generation = h.surface_generation.wrapping_add(1);
+                    h.pending_retry_present = false;
+                    h.pending_retry_surface_gen = h.surface_generation;
+                    h.egl_recovery_attempts = 0;
+                    h.surface_w = pw;
+                    h.surface_h = ph;
+                    h.sw_buf_w = 0;
+                    h.sw_buf_h = 0;
+                    h.last_scale = s;
+                    let _: bool = euv::android_set_native_window_frame_rate(
+                        h.native_window as usize,
+                        h.target_refresh_hz,
+                    );
+                    h.failover.set_surface_valid(true);
+                    h.app.set_exact_physical_viewport(pw, ph, s);
+                    h.app.notify_surface_recreated();
+                    return;
+                }
+                unsafe { ANativeWindow_release(candidate_win) };
+            } else {
+                unsafe { ANativeWindow_release(candidate_win) };
             }
-            unsafe { ANativeWindow_release(candidate_win) };
         }
     }
     h.surface_generation = h.surface_generation.wrapping_add(1);
@@ -3656,13 +3876,18 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeSetSurface(
         h.native_window = std::ptr::null_mut();
         h.surface_w = 0;
         h.surface_h = 0;
+        h.sw_buf_w = 0;
+        h.sw_buf_h = 0;
         h.failover.set_surface_valid(false);
     }
     if !surface.is_null() && phys_width > 0 && phys_height > 0 {
         let win: *mut ANativeWindow = unsafe { ANativeWindow_fromSurface(env, surface) };
+        let _: bool = unsafe { jni_clear_pending_exception(env) };
         if !win.is_null() {
-            let pw: u32 = phys_width.max(200) as u32;
-            let ph: u32 = phys_height.max(200) as u32;
+            let live_w: i32 = unsafe { ANativeWindow_getWidth(win) };
+            let live_h: i32 = unsafe { ANativeWindow_getHeight(win) };
+            let pw: u32 = if live_w > 0 { live_w as u32 } else { phys_width.max(200) as u32 };
+            let ph: u32 = if live_h > 0 { live_h as u32 } else { phys_height.max(200) as u32 };
             let s: f32 = scale.clamp(0.25, 16.0);
             let _: bool = euv::android_set_native_window_frame_rate(win as usize, h.target_refresh_hz);
             let sw_only: bool = host_config::HOST_RENDER_MODE == RenderMode::Software;
@@ -3696,11 +3921,18 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeSetSurface(
                         WINDOW_FORMAT_RGBA_8888,
                     );
                 }
+                h.sw_buf_w = pw;
+                h.sw_buf_h = ph;
+            } else {
+                h.sw_buf_w = 0;
+                h.sw_buf_h = 0;
             }
             h.native_window = win;
             h.surface_w = pw;
             h.surface_h = ph;
+            h.last_scale = s;
             h.app.set_exact_physical_viewport(pw, ph, s);
+            h.app.notify_surface_recreated();
         }
     }
 }
@@ -3715,7 +3947,7 @@ fn present_android_software_fallback(
     if h.native_window.is_null() || w == 0 || ht == 0 {
         return false;
     }
-    if h.surface_w != w || h.surface_h != ht {
+    if h.sw_buf_w != w || h.sw_buf_h != ht {
         unsafe {
             let _ = ANativeWindow_setBuffersGeometry(
                 h.native_window,
@@ -3724,6 +3956,8 @@ fn present_android_software_fallback(
                 WINDOW_FORMAT_RGBA_8888,
             );
         }
+        h.sw_buf_w = w;
+        h.sw_buf_h = ht;
         h.surface_w = w;
         h.surface_h = ht;
     }
@@ -3834,6 +4068,29 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeStepSurface
         h.present_telemetry
             .record_choreographer_frame(choreographer_frame_time_ns as u64, h.target_refresh_hz);
     }
+    if !h.native_window.is_null() {
+        let live_w: i32 = unsafe { ANativeWindow_getWidth(h.native_window) };
+        let live_h: i32 = unsafe { ANativeWindow_getHeight(h.native_window) };
+        if live_w > 0 && live_h > 0 {
+            let lw: u32 = live_w as u32;
+            let lh: u32 = live_h as u32;
+            let egl_mismatch: bool = h
+                .egl
+                .as_ref()
+                .and_then(EglPresenter::query_surface_size)
+                .map(|(ew, eh): (u32, u32)| ew != lw || eh != lh)
+                .unwrap_or(false);
+            if lw != h.surface_w || lh != h.surface_h || egl_mismatch {
+                h.surface_w = lw;
+                h.surface_h = lh;
+                if let Some(egl) = h.egl.as_mut() {
+                    let _ = egl.sync_surface_size(h.native_window, lw, lh);
+                }
+                h.app.set_exact_physical_viewport(lw, lh, h.last_scale);
+                h.app.notify_surface_recreated();
+            }
+        }
+    }
     let t_step = std::time::Instant::now();
     let step_res = h.app.step_game_frame(dt.clamp(1.0e-5, 0.05));
     h.last_step_us = t_step.elapsed().as_micros() as u64;
@@ -3913,9 +4170,25 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeStepSurface
         } else {
             let fault: MobileSurfaceFault = if egl_status == EglPresentStatus::ContextLost {
                 MobileSurfaceFault::ContextLost
+            } else if egl_status == EglPresentStatus::SurfaceLost {
+                MobileSurfaceFault::SurfaceLost
             } else {
                 MobileSurfaceFault::SubmitFailed
             };
+            if fault == MobileSurfaceFault::SurfaceLost && !h.native_window.is_null() {
+                let rebound: bool = h
+                    .egl
+                    .as_mut()
+                    .map(|egl: &mut EglPresenter| egl.rebind_window_surface(h.native_window, vw, vh))
+                    .unwrap_or(false);
+                if rebound {
+                    h.app.notify_surface_recreated();
+                    h.pending_retry_present = true;
+                    h.pending_retry_surface_gen = h.surface_generation;
+                    h.last_blit_us = t_blit.elapsed().as_micros() as u64;
+                    return -1;
+                }
+            }
             let action: MobileFailoverAction = h
                 .present_telemetry
                 .record_fault_with_failover(fault, &mut h.failover);
@@ -4208,7 +4481,16 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeResize(
     let pw: u32 = phys_width.max(200) as u32;
     let ph: u32 = phys_height.max(200) as u32;
     let s: f32 = scale.clamp(0.25, 16.0);
+    h.last_scale = s;
+    h.surface_w = pw;
+    h.surface_h = ph;
+    if !h.native_window.is_null() {
+        if let Some(egl) = h.egl.as_mut() {
+            let _ = egl.sync_surface_size(h.native_window, pw, ph);
+        }
+    }
     h.app.set_exact_physical_viewport(pw, ph, s);
+    h.app.notify_surface_recreated();
 }
 
 #[unsafe(no_mangle)]
@@ -4334,6 +4616,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeFlushTouchB
             let table: &JniNativeInterface = &*(*env);
             let raw_ptr: *mut c_void = (table.get_direct_buffer_address)(env, direct_buf);
             let cap: i64 = (table.get_direct_buffer_capacity)(env, direct_buf);
+            let _: bool = jni_clear_pending_exception(env);
             if !raw_ptr.is_null() && cap >= byte_len as i64 {
                 let bytes: &[u8] = std::slice::from_raw_parts(raw_ptr.cast::<u8>(), byte_len);
                 let entries: Vec<euv::AndroidTouchBatchEntry> =
@@ -4445,13 +4728,15 @@ fn read_jni_utf8(env: JniEnv, utf8_bytes: JByteArray) -> Option<String> {
     unsafe {
         let table: &JniNativeInterface = &*(*env);
         let len: i32 = (table.get_array_length)(env, utf8_bytes);
-        if len > 0 {
-            let mut buf: Vec<u8> = vec![0; len as usize];
-            (table.get_byte_array_region)(env, utf8_bytes, 0, len, buf.as_mut_ptr().cast::<i8>());
-            String::from_utf8(buf).ok()
-        } else {
-            None
+        if jni_clear_pending_exception(env) || len <= 0 {
+            return None;
         }
+        let mut buf: Vec<u8> = vec![0; len as usize];
+        (table.get_byte_array_region)(env, utf8_bytes, 0, len, buf.as_mut_ptr().cast::<i8>());
+        if jni_clear_pending_exception(env) {
+            return None;
+        }
+        String::from_utf8(buf).ok()
     }
 }
 

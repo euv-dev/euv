@@ -66,9 +66,7 @@ impl EuvPageScaffold {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvPageScaffold`.
-#[component]
-/// Inherent implementation of [`EuvPageScaffold`].
+/// Component rendering implementation for [`EuvPageScaffold`].
 impl EuvPageScaffold {
     /// Renders `EuvPageScaffold` into the ambient framework-managed `Context`.
     ///
@@ -79,7 +77,7 @@ impl EuvPageScaffold {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root page scaffold node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let bp_sig: Signal<Breakpoint> = use_breakpoint();
@@ -384,9 +382,7 @@ impl EuvSection {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvSection`.
-#[component]
-/// Inherent implementation of [`EuvSection`].
+/// Component rendering implementation for [`EuvSection`].
 impl EuvSection {
     /// Renders `EuvSection` into the ambient framework-managed `Context`.
     ///
@@ -397,7 +393,7 @@ impl EuvSection {
     /// # Returns
     ///
     /// - `NodeId` - Mounted section root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let collapsible: bool = self.get_collapsible();
@@ -651,9 +647,7 @@ impl EuvSettingRow {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvSettingRow`.
-#[component]
-/// Inherent implementation of [`EuvSettingRow`].
+/// Component rendering implementation for [`EuvSettingRow`].
 impl EuvSettingRow {
     /// Renders `EuvSettingRow` into the ambient framework-managed `Context`.
     ///
@@ -664,7 +658,7 @@ impl EuvSettingRow {
     /// # Returns
     ///
     /// - `NodeId` - Mounted setting row root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let control_node: NodeId = self.get_control();
@@ -893,9 +887,7 @@ impl EuvGameViewportFrame {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvGameViewportFrame`.
-#[component]
-/// Inherent implementation of [`EuvGameViewportFrame`].
+/// Component rendering implementation for [`EuvGameViewportFrame`].
 impl EuvGameViewportFrame {
     /// Renders `EuvGameViewportFrame` into the ambient framework-managed `Context`.
     ///
@@ -906,7 +898,7 @@ impl EuvGameViewportFrame {
     /// # Returns
     ///
     /// - `NodeId` - Mounted viewport frame root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();

@@ -26,7 +26,8 @@ impl LayoutEngine {
         if layout_snapshots.capacity() < DIRTY_PAINT_FULL_THRESHOLD {
             layout_snapshots.reserve(DIRTY_PAINT_FULL_THRESHOLD);
         }
-        self.compute_inner(tree, viewport)
+        let safe_viewport: Size = sanitize_layout_viewport(viewport);
+        self.compute_inner(tree, safe_viewport)
     }
 
     /// Computes layout for `tree` while recording pre/post-layout conservative bounds diffs into a tight `LayoutDamageReport`.
@@ -60,7 +61,9 @@ impl LayoutEngine {
             layout_snapshots.clear();
             split_cache.begin_snapshot_pass();
         }
-        let stats: LayoutStats = self.compute_inner(tree, viewport);
+        let safe_viewport: Size = sanitize_layout_viewport(viewport);
+        let safe_scale: f32 = sanitize_layout_scale(scale);
+        let stats: LayoutStats = self.compute_inner(tree, safe_viewport);
         let fallback_after: u8 = {
             let Self {
                 track_damage,
@@ -136,7 +139,7 @@ impl LayoutEngine {
                 );
                 damage.add_rect(SceneTree::scale_logical_to_phys_rect(
                     expanded_old_screen,
-                    scale,
+                    safe_scale,
                 ));
             }
             if new_bounds.get_width() > 0.0 && new_bounds.get_height() > 0.0 {
@@ -150,7 +153,7 @@ impl LayoutEngine {
                         );
                         damage.add_rect(SceneTree::scale_logical_to_phys_rect(
                             expanded_new_screen,
-                            scale,
+                            safe_scale,
                         ));
                     }
                     None => {
@@ -200,7 +203,8 @@ impl LayoutEngine {
         *damage_fallback = LAYOUT_FALLBACK_NONE;
         layout_snapshots.clear();
         let root_id: NodeId = tree.get_root();
-        let space: AvailableSpace = AvailableSpace::root(viewport);
+        let safe_viewport: Size = sanitize_layout_viewport(viewport);
+        let space: AvailableSpace = AvailableSpace::root(safe_viewport);
         {
             let Self {
                 split_cache,
@@ -244,8 +248,9 @@ impl LayoutEngine {
         let root_id: NodeId = tree.get_root();
         let solver: &mut ParallelLayoutSolver =
             parallel_solver.get_or_insert_with(|| Box::new(ParallelLayoutSolver::default()));
+        let safe_viewport: Size = sanitize_layout_viewport(viewport);
         let stats: LayoutStats =
-            solver.compute_synced(tree, layout_soa.as_mut(), split_cache, viewport);
+            solver.compute_synced(tree, layout_soa.as_mut(), split_cache, safe_viewport);
         self.finish_layout_pass(tree, root_id, stats);
         stats
     }
@@ -340,7 +345,8 @@ impl LayoutEngine {
     /// - `LayoutStats` - Computed vs cached subtree counts.
     fn compute_inner(&mut self, tree: &mut SceneTree, viewport: Size) -> LayoutStats {
         let root_id: NodeId = tree.get_root();
-        let space: AvailableSpace = AvailableSpace::root(viewport);
+        let safe_viewport: Size = sanitize_layout_viewport(viewport);
+        let space: AvailableSpace = AvailableSpace::root(safe_viewport);
         {
             let Self {
                 split_cache,
@@ -1295,10 +1301,11 @@ impl LayoutEngine {
                     base_w
                 }
             }
-            (None, false) => content_outer_w,
+            (None, false) => resolved_w.unwrap_or(content_outer_w),
         };
         let mut final_h: f32 = resolved_h.unwrap_or(content_outer_h);
         if let Some(ratio) = aspect_ratio
+            && ratio.is_finite()
             && ratio > 0.0
         {
             if resolved_w.is_some() && resolved_h.is_none() {
@@ -2336,6 +2343,8 @@ impl LayoutEngine {
                                 } else {
                                     item.get_mut_size().set_height(next_main);
                                 }
+                                let next_flags: u16 = item.get_flags() | FLEX_ITEM_MAIN_SHRUNK;
+                                let _: &mut FlexItemRecord = item.set_flags(next_flags);
                                 absorbed += cut;
                                 any_main_resized = true;
                                 line_shrunk = true;
@@ -2351,7 +2360,8 @@ impl LayoutEngine {
             if total_grow > 0.0 || any_main_resized {
                 for item_idx in line_start..line_end {
                     let item: FlexItemRecord = self.get_flex_items_scratch()[item_idx];
-                    let resized_item: bool = item.get_flex_grow() > 0.0 || any_main_resized;
+                    let resized_item: bool = item.get_flex_grow() > 0.0
+                        || (item.get_flags() & FLEX_ITEM_MAIN_SHRUNK) != 0;
                     let auto_cross: bool = resized_item
                         && if is_row {
                             (item.get_flags() & FLEX_ITEM_HEIGHT_AUTO) != 0
@@ -2460,6 +2470,8 @@ impl LayoutEngine {
             let margin: Edges = rec.get_margin();
             let width_auto: bool = (rec.get_flags() & FLEX_ITEM_WIDTH_AUTO) != 0;
             let height_auto: bool = (rec.get_flags() & FLEX_ITEM_HEIGHT_AUTO) != 0;
+            let width_fit_content: bool = (rec.get_flags() & FLEX_ITEM_WIDTH_FIT_CONTENT) != 0;
+            let height_fit_content: bool = (rec.get_flags() & FLEX_ITEM_HEIGHT_FIT_CONTENT) != 0;
             let item_cross: f32 = if is_row {
                 child_size.get_height()
             } else {
@@ -2509,12 +2521,16 @@ impl LayoutEngine {
                     content_origin.get_y() + main_cursor + margin.get_top(),
                 )
             };
+            let item_resized_main: bool =
+                rec.get_flex_grow() > 0.0 || (rec.get_flags() & FLEX_ITEM_MAIN_SHRUNK) != 0;
             let stretch_child_w: bool = !(auto_cross_grow && !is_row)
                 && ((!is_row && align == AlignItems::Stretch && width_auto)
-                    || (is_row && main_resized_item && width_auto));
+                    || (is_row && main_resized_item && width_auto)
+                    || (is_row && item_resized_main && width_fit_content));
             let stretch_child_h: bool = !(auto_cross_grow && is_row)
                 && ((is_row && align == AlignItems::Stretch && height_auto)
-                    || (!is_row && main_resized_item && height_auto));
+                    || (!is_row && main_resized_item && height_auto)
+                    || (!is_row && item_resized_main && height_fit_content));
             let space_w: f32 =
                 if !stretch_child_w && (rec.get_flags() & FLEX_ITEM_WIDTH_PERCENT) != 0 {
                     inner_avail.get_width()

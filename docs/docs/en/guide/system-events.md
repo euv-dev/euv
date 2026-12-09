@@ -57,11 +57,17 @@ Available typed hooks: `on_system_event`, `on_appear`, `on_disappear`, `on_foreg
 
 ## `#[component]` Lifecycle Hooks & `EuvRouterOutlet`
 
-Components annotated with `#[component]` can implement optional system and visibility callbacks directly:
+Components annotated with `#[component(lifecycle)]` can implement optional system and visibility callbacks directly:
 
 ```rust
-#[component(retention = Freeze)]
-impl AnalyticsPage {
+#[component(lifecycle)]
+pub struct AnalyticsPage;
+
+impl Lifecycle for AnalyticsPage {
+    fn retention_policy(&self) -> PageRetention {
+        PageRetention::Freeze
+    }
+
     fn on_appear(&self) {
         // Fires on initial mount, Frozen resume, and OS foreground return
     }
@@ -75,8 +81,10 @@ impl AnalyticsPage {
     }
 
     fn on_system_event(&self, _event: &SystemEvent) {}
+}
 
-    fn render(&self) -> NodeId {
+impl AnalyticsPage {
+    pub fn render(&self) -> NodeId {
         let app_state: Signal<AppState> = use_app_state();
         let status_text = move || -> String { format!("State: {:?}", app_state.get()) };
         view! {

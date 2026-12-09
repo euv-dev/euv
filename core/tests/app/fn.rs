@@ -4456,3 +4456,465 @@ fn retained_layer_restore_never_refocuses_input_node() {
     assert!(restored_btn.is_some());
     assert_eq!(tree.get_focus().focused_node(), Some(button_id));
 }
+
+#[test]
+fn run_frames_survives_transient_surface_error_and_aborts_after_threshold() {
+    #[derive(Clone, Copy)]
+    enum FaultMode {
+        TransientSurface(u32),
+        GpuDeviceLostAndSwSurfaceError(u32),
+        GpuUnpresentedAndSwSurfaceError(u32),
+        PermanentUnsupported,
+    }
+    struct FaultInjectPlatform {
+        inner: HeadlessPlatform,
+        mode: FaultMode,
+        gpu_calls: u32,
+        fb_calls: u32,
+    }
+    impl WindowController for FaultInjectPlatform {
+        fn apply_command(&mut self, command: WindowCommand) -> Result<(), PlatformError> {
+            self.inner.apply_command(command)
+        }
+    }
+    impl PlatformBackend for FaultInjectPlatform {
+        fn kind(&self) -> PlatformKind {
+            PlatformKind::Headless
+        }
+        fn capabilities(&self) -> PlatformCapabilities {
+            self.inner.capabilities()
+        }
+        fn create_window(&mut self, config: &WindowConfig) -> Result<WindowState, PlatformError> {
+            self.inner.create_window(config)
+        }
+        fn window_state(&self, id: WindowId) -> Option<WindowState> {
+            self.inner.window_state(id)
+        }
+        fn raw_window_handle(&self, id: WindowId) -> RawWindowHandle {
+            self.inner.raw_window_handle(id)
+        }
+        fn poll_events(&mut self) -> Vec<WindowEvent> {
+            self.inner.poll_events()
+        }
+        fn present_gpu_frame(
+            &mut self,
+            id: WindowId,
+            submission: &GpuFrameSubmission,
+        ) -> Result<GpuPresentReceipt, PlatformError> {
+            self.gpu_calls = self.gpu_calls.saturating_add(1);
+            match self.mode {
+                FaultMode::GpuDeviceLostAndSwSurfaceError(rem) if rem > 0 => {
+                    Ok(GpuPresentReceipt::new(false, 0, 0, 0, 0, true))
+                }
+                FaultMode::GpuUnpresentedAndSwSurfaceError(rem) if rem > 0 => {
+                    Ok(GpuPresentReceipt::new(false, 0, 0, 0, 0, false))
+                }
+                _ => self.inner.present_gpu_frame(id, submission),
+            }
+        }
+        fn present_framebuffer(
+            &mut self,
+            window_id: WindowId,
+            framebuffer: &Framebuffer,
+        ) -> Result<(), PlatformError> {
+            self.fb_calls = self.fb_calls.saturating_add(1);
+            match &mut self.mode {
+                FaultMode::TransientSurface(rem) if *rem > 0 => {
+                    *rem -= 1;
+                    Err(PlatformError::SurfaceError(String::from(
+                        "transient rotation surface recreated",
+                    )))
+                }
+                FaultMode::GpuDeviceLostAndSwSurfaceError(rem) if *rem > 0 => {
+                    *rem -= 1;
+                    Err(PlatformError::SurfaceError(String::from(
+                        "egl context lost during rotation",
+                    )))
+                }
+                FaultMode::GpuUnpresentedAndSwSurfaceError(rem) if *rem > 0 => {
+                    *rem -= 1;
+                    Err(PlatformError::SurfaceError(String::from(
+                        "unpresented surface busy",
+                    )))
+                }
+                FaultMode::PermanentUnsupported => Err(PlatformError::Unsupported(String::from(
+                    "fatal backend unsupported",
+                ))),
+                _ => self.inner.present_framebuffer(window_id, framebuffer),
+            }
+        }
+        fn read_clipboard(&self) -> Option<String> {
+            self.inner.read_clipboard()
+        }
+        fn write_clipboard(&mut self, text: &str) -> Result<(), PlatformError> {
+            self.inner.write_clipboard(text)
+        }
+        fn system_theme(&self) -> ThemeMode {
+            self.inner.system_theme()
+        }
+    }
+    reset_reactive_runtime();
+    let mut win_sw: WindowConfig = WindowConfig::default();
+    win_sw
+        .set_size(320, 200)
+        .set_render(RenderConfig::software());
+    let mut cfg_sw: AppConfig = AppConfig::default();
+    cfg_sw.set_window(win_sw);
+    let mut app_recover: App = App::with_platform(
+        cfg_sw.clone(),
+        Box::new(FaultInjectPlatform {
+            inner: HeadlessPlatform::default(),
+            mode: FaultMode::TransientSurface(2),
+            gpu_calls: 0,
+            fb_calls: 0,
+        }),
+    )
+    .unwrap();
+    let _: NodeId = app_recover.mount(|| {
+        let mut ctx: Context = current_context();
+        ctx.view(
+            Style::default()
+                .width(Length::Px(120.0))
+                .height(Length::Px(60.0))
+                .background(Color::rgb(59, 130, 246)),
+        )
+    });
+    let recovered_stats: FrameStats = app_recover.run_frames(Some(3)).unwrap();
+    assert_eq!(
+        recovered_stats.get_submit_outcome(),
+        FrameSubmitOutcome::Submitted
+    );
+    let mut app_exceed: App = App::with_platform(
+        cfg_sw.clone(),
+        Box::new(FaultInjectPlatform {
+            inner: HeadlessPlatform::default(),
+            mode: FaultMode::TransientSurface(32),
+            gpu_calls: 0,
+            fb_calls: 0,
+        }),
+    )
+    .unwrap();
+    let _: NodeId = app_exceed.mount(|| {
+        let mut ctx: Context = current_context();
+        ctx.view(
+            Style::default()
+                .width(Length::Px(80.0))
+                .height(Length::Px(40.0))
+                .background(Color::rgb(239, 68, 68)),
+        )
+    });
+    let exceed_res: Result<FrameStats, PlatformError> = app_exceed.run_frames(Some(32));
+    assert!(matches!(exceed_res, Err(PlatformError::SurfaceError(_))));
+    let mut app_fatal: App = App::with_platform(
+        cfg_sw,
+        Box::new(FaultInjectPlatform {
+            inner: HeadlessPlatform::default(),
+            mode: FaultMode::PermanentUnsupported,
+            gpu_calls: 0,
+            fb_calls: 0,
+        }),
+    )
+    .unwrap();
+    let _: NodeId = app_fatal.mount(|| {
+        let mut ctx: Context = current_context();
+        ctx.view(
+            Style::default()
+                .width(Length::Px(80.0))
+                .height(Length::Px(40.0))
+                .background(Color::rgb(34, 197, 94)),
+        )
+    });
+    let fatal_res: Result<FrameStats, PlatformError> = app_fatal.run_frames(Some(4));
+    assert!(matches!(fatal_res, Err(PlatformError::Unsupported(_))));
+    let mut gpu_cfg: RenderConfig = RenderConfig::hardware();
+    gpu_cfg.set_direct_gpu_present(true);
+    let mut win_gpu: WindowConfig = WindowConfig::default();
+    win_gpu.set_size(400, 800).set_render(gpu_cfg);
+    let mut cfg_gpu: AppConfig = AppConfig::default();
+    cfg_gpu.set_window(win_gpu);
+    let mut app_gpu_lost: App = App::with_platform(
+        cfg_gpu.clone(),
+        Box::new(FaultInjectPlatform {
+            inner: HeadlessPlatform::default(),
+            mode: FaultMode::GpuDeviceLostAndSwSurfaceError(1),
+            gpu_calls: 0,
+            fb_calls: 0,
+        }),
+    )
+    .unwrap();
+    let _: NodeId = app_gpu_lost.mount(|| {
+        let mut ctx: Context = current_context();
+        ctx.view(
+            Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0))
+                .background(Color::rgb(15, 23, 42)),
+        )
+    });
+    let lost_first: Result<FrameStats, PlatformError> = app_gpu_lost.step_frame();
+    assert!(matches!(lost_first, Err(PlatformError::SurfaceError(_))));
+    assert_eq!(
+        app_gpu_lost.last_frame_telemetry().get_submit_outcome(),
+        FrameSubmitOutcome::SubmitFailed
+    );
+    assert_eq!(app_gpu_lost.get_last_rendered_viewport(), Size::default());
+    let lost_retry: FrameStats = app_gpu_lost.step_frame().unwrap();
+    assert_eq!(
+        lost_retry.get_submit_outcome(),
+        FrameSubmitOutcome::Submitted
+    );
+    assert_eq!(
+        app_gpu_lost.get_last_rendered_viewport(),
+        Size::new(400.0, 800.0)
+    );
+    let mut app_gpu_unpres: App = App::with_platform(
+        cfg_gpu,
+        Box::new(FaultInjectPlatform {
+            inner: HeadlessPlatform::default(),
+            mode: FaultMode::GpuUnpresentedAndSwSurfaceError(1),
+            gpu_calls: 0,
+            fb_calls: 0,
+        }),
+    )
+    .unwrap();
+    let _: NodeId = app_gpu_unpres.mount(|| {
+        let mut ctx: Context = current_context();
+        ctx.view(
+            Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0))
+                .background(Color::rgb(30, 41, 59)),
+        )
+    });
+    let unpres_first: Result<FrameStats, PlatformError> = app_gpu_unpres.step_frame();
+    assert!(matches!(unpres_first, Err(PlatformError::SurfaceError(_))));
+    let unpres_retry: FrameStats = app_gpu_unpres.step_frame().unwrap();
+    assert_eq!(
+        unpres_retry.get_submit_outcome(),
+        FrameSubmitOutcome::Submitted
+    );
+}
+
+#[test]
+fn notify_surface_recreated_and_resize_sync_orientation_dirty_root_and_wakeup() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(400, 800).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = current_context();
+        ctx.view(
+            Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0))
+                .background(Color::rgb(16, 185, 129)),
+        )
+    });
+    assert_eq!(
+        app.get_context().get_orientation().get_untracked(),
+        ScreenOrientation::Portrait
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!app.has_dirty_scene());
+    app.set_exact_physical_viewport(800, 400, 1.0);
+    assert_eq!(
+        app.get_context().get_orientation().get_untracked(),
+        ScreenOrientation::Landscape
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 420, 840, 1.0));
+    assert_eq!(
+        app.get_context().get_orientation().get_untracked(),
+        ScreenOrientation::Portrait
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_system_event(SystemEvent::Resize {
+        width: 920.0,
+        height: 420.0,
+        scale_factor: 1.0,
+    });
+    assert_eq!(
+        app.get_context().get_orientation().get_untracked(),
+        ScreenOrientation::Landscape
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!app.has_dirty_scene());
+    let lost_gen: u64 = app.notify_surface_lost();
+    let recreated_gen: u64 = app.notify_surface_recreated();
+    assert!(recreated_gen > lost_gen);
+    assert!(app.has_dirty_scene());
+    assert!(app.has_pending_work());
+    assert!(app.get_pending_damage().get_full_damage());
+    assert!(
+        app.get_scene()
+            .with_read(SceneTree::root_has_layout_dirty, false)
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!app.has_dirty_scene());
+    app.dispatch_system_event(SystemEvent::SafeAreaChanged(SafeAreaInsets::new(
+        24.0, 0.0, 16.0, 0.0,
+    )));
+    assert!(app.has_dirty_scene());
+    assert!(app.get_pending_damage().get_full_damage());
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!app.has_dirty_scene());
+    app.dispatch_system_event(SystemEvent::Background);
+    app.dispatch_system_event(SystemEvent::Foreground);
+    assert!(app.has_dirty_scene());
+    assert!(app.get_pending_damage().get_full_damage());
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!app.has_dirty_scene());
+    app.dispatch_system_event(SystemEvent::Disappear);
+    app.dispatch_system_event(SystemEvent::Appear);
+    assert!(app.has_dirty_scene());
+    assert!(app.get_pending_damage().get_full_damage());
+}
+
+#[test]
+fn with_current_context_allows_reentrant_with_context_without_refcell_panic() {
+    let outer_ctx: Context = Context::new(SceneHandle::new_tree(), PlatformKind::Android);
+    let inner_ctx: Context = Context::new(SceneHandle::new_tree(), PlatformKind::Ios);
+    let fallback_kind: PlatformKind = with_current_context(|ctx: &Context| ctx.get_platform());
+    assert_eq!(fallback_kind, PlatformKind::Headless);
+    let observed: (PlatformKind, PlatformKind, PlatformKind) = with_context(outer_ctx, || {
+        with_current_context(|outer: &Context| {
+            let outer_plat: PlatformKind = outer.get_platform();
+            let inner_plat: PlatformKind = with_context(inner_ctx, || {
+                with_current_context(|inner: &Context| inner.get_platform())
+            });
+            let restored_plat: PlatformKind =
+                with_current_context(|restored: &Context| restored.get_platform());
+            (outer_plat, inner_plat, restored_plat)
+        })
+    });
+    assert_eq!(
+        observed,
+        (
+            PlatformKind::Android,
+            PlatformKind::Ios,
+            PlatformKind::Android
+        )
+    );
+}
+
+#[test]
+fn app_handles_non_finite_events_zero_resize_cycle_rejection_stale_teardown_and_panicking_prewarm()
+{
+    let mut cfg: AppConfig = AppConfig::default();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 600);
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let clicked: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let clicked_cb: Rc<Cell<bool>> = Rc::clone(&clicked);
+    let btn_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let btn_slot_mount: Rc<Cell<NodeId>> = Rc::clone(&btn_slot);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let host: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0)),
+        );
+        let btn: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(120.0))
+                .height(Length::Px(44.0)),
+        );
+        btn_slot_mount.set(btn);
+        let scene_cb: SceneHandle = ctx.get_scene().clone();
+        ctx.on_click(btn, move |_: &UiEvent| {
+            clicked_cb.set(true);
+            scene_cb.with_write(
+                |tree: &mut SceneTree| {
+                    tree.dispose_subtree(btn);
+                },
+                (),
+            );
+        });
+        ctx.append(host, btn);
+        host
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let wid: WindowId = app.get_window_state().get_id();
+    for (w, h, scale) in [
+        (0u32, 0u32, f32::NAN),
+        (0u32, 0u32, f32::INFINITY),
+        (320u32, 480u32, -3.0_f32),
+        (320u32, 480u32, 99.0_f32),
+        (400u32, 600u32, 2.0_f32),
+    ]
+    .into_iter()
+    {
+        app.dispatch_window_event(WindowEvent::Resized(wid, w, h, scale));
+        let ws: WindowState = app.get_window_state();
+        assert!(ws.get_scale_factor().is_finite());
+        assert!(ws.get_scale_factor() >= 0.5 && ws.get_scale_factor() <= 16.0);
+        assert!(ws.get_physical_width() >= 1 && ws.get_physical_height() >= 1);
+    }
+    let mut bad_ptr: PointerEvent = PointerEvent::default();
+    let _: &mut PointerEvent = bad_ptr.set_position(Point::new(f32::NAN, f32::INFINITY));
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, bad_ptr));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, bad_ptr));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, bad_ptr));
+    app.dispatch_window_event(WindowEvent::Scroll(
+        wid,
+        Point::new(f32::NAN, f32::NEG_INFINITY),
+    ));
+    let mut press_ptr: PointerEvent = PointerEvent::default();
+    let _: &mut PointerEvent = press_ptr
+        .set_position(Point::new(40.0, 20.0))
+        .set_pressure(1.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, press_ptr));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, press_ptr));
+    let mut release_ptr: PointerEvent = press_ptr;
+    let _: &mut PointerEvent = release_ptr.set_pressure(0.0);
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, release_ptr));
+    assert!(clicked.get());
+    let _: FrameStats = app.step_frame().expect("post self-dispose frame");
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let node_a: NodeId = tree.create_view(Style::default().width(Length::Px(40.0)));
+    let node_b: NodeId = tree.create_view(Style::default().width(Length::Px(40.0)));
+    let node_c: NodeId = tree.create_view(Style::default().width(Length::Px(40.0)));
+    tree.append_child(root, node_a);
+    tree.append_child(node_a, node_b);
+    tree.append_child(node_b, node_c);
+    assert!(tree.is_ancestor_of(node_a, node_c));
+    assert!(!tree.is_ancestor_of(node_c, node_a));
+    tree.append_child(node_c, node_a);
+    tree.append_children(node_c, &[node_a, node_b]);
+    tree.replace_children(node_c, vec![node_a]);
+    assert!(tree.children_vec(node_c).is_empty());
+    assert_eq!(tree.get_node(node_a).unwrap().parent_id(), Some(root));
+    assert!(!axis_can_scroll(f32::NAN, f32::NAN, 10.0));
+    assert!(!axis_can_scroll(0.0, -5.0, 10.0));
+    let (next_neg, cons_neg, _): (f32, f32, f32) = consume_scroll_axis(10.0, -5.0, 20.0);
+    assert_eq!(next_neg, 0.0);
+    assert_eq!(cons_neg, 0.0);
+    let (next_nan, cons_nan, rem_nan): (f32, f32, f32) =
+        consume_scroll_axis(f32::NAN, 100.0, f32::NAN);
+    assert_eq!((next_nan, cons_nan, rem_nan), (0.0, 0.0, 0.0));
+    let ctx: Context = Context::new(SceneHandle::new_tree(), PlatformKind::Headless);
+    let storage: PlatformStorageHandle = ctx.storage_handle();
+    ctx.set_storage(storage);
+    assert!(!has_context());
+    let bound_check: bool = with_context(ctx, || {
+        has_context() && current_context().get_platform() == PlatformKind::Headless
+    });
+    assert!(bound_check);
+    clear_network_image_cache();
+    cache_network_image("https://example.test/ok.png", ImageBuffer::default());
+    assert!(cached_network_image("https://example.test/ok.png").is_some());
+    complete_network_image_load("https://example.test/fail.png", None);
+    clear_network_image_cache();
+    let panicking_task: BackgroundTask<u32> = BackgroundTask::spawn(|| -> u32 {
+        panic!("intentional worker failure for guard verification");
+    });
+    assert_eq!(panicking_task.take_blocking(), None);
+    assert!(panicking_task.is_ready());
+}

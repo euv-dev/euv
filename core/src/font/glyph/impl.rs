@@ -41,8 +41,12 @@ impl GlyphKey {
     /// - `Self` - Quantized cache key.
     #[must_use]
     pub fn from_style(codepoint: char, physical_size: f32, weight: FontWeight) -> Self {
-        let clamped: f32 =
-            physical_size.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_ANALYTIC_MAX_PHYSICAL_PX);
+        let safe_px: f32 = if physical_size.is_finite() {
+            physical_size
+        } else {
+            GLYPH_MIN_PHYSICAL_PX
+        };
+        let clamped: f32 = safe_px.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_ANALYTIC_MAX_PHYSICAL_PX);
         let size_tenths: u16 = (clamped * 10.0 + 0.5) as u16;
         Self::new(codepoint, size_tenths, weight.is_bold())
     }
@@ -60,8 +64,12 @@ impl GlyphKey {
     /// - `Self` - Quantized cache key distinguishing sans, monospace, bold, and italic faces.
     #[must_use]
     pub fn from_text_style(codepoint: char, physical_size: f32, style: TextStyle) -> Self {
-        let clamped: f32 =
-            physical_size.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_ANALYTIC_MAX_PHYSICAL_PX);
+        let safe_px: f32 = if physical_size.is_finite() {
+            physical_size
+        } else {
+            GLYPH_MIN_PHYSICAL_PX
+        };
+        let clamped: f32 = safe_px.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_ANALYTIC_MAX_PHYSICAL_PX);
         let size_tenths: u16 = (clamped * 10.0 + 0.5) as u16;
         Self {
             codepoint,
@@ -112,8 +120,12 @@ impl GlyphKey {
     /// - `Self` - Resized glyph key.
     #[must_use]
     pub fn with_physical_size(&self, target_physical_px: f32) -> Self {
-        let clamped: f32 =
-            target_physical_px.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_ANALYTIC_MAX_PHYSICAL_PX);
+        let safe_px: f32 = if target_physical_px.is_finite() {
+            target_physical_px
+        } else {
+            GLYPH_MIN_PHYSICAL_PX
+        };
+        let clamped: f32 = safe_px.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_ANALYTIC_MAX_PHYSICAL_PX);
         let size_tenths: u16 = (clamped * 10.0 + 0.5) as u16;
         Self {
             codepoint: self.get_codepoint(),

@@ -252,7 +252,7 @@ fn align_flowchart_cross_axis(
                             }
                         })
                         .collect();
-                    coords.sort_by(|a: &f32, b: &f32| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+                    coords.sort_by(|a: &f32, b: &f32| a.total_cmp(b));
                     let mid: usize = coords.len() / 2;
                     let target: f32 = if coords.len() % 2 == 1 {
                         coords[mid]

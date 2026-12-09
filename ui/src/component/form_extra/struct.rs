@@ -1,6 +1,7 @@
 use super::*;
 
 /// Accessible form control label.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvLabel {
     /// Label text.
@@ -14,6 +15,7 @@ pub struct EuvLabel {
 }
 
 /// Structured form wrapper stacking labeled fields with uniform vertical spacing.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvForm {
     /// Ordered form field nodes.
@@ -25,6 +27,7 @@ pub struct EuvForm {
 }
 
 /// Multi-line text input surface bound to `Signal<String>`.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvTextarea {
     /// Bound string signal.
@@ -42,6 +45,7 @@ pub struct EuvTextarea {
 }
 
 /// Numeric stepper input bound to `Signal<i64>` with optional min/max bounds and step size.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvNumberInput {
     /// Bound integer value signal.
@@ -66,6 +70,7 @@ pub struct EuvNumberInput {
 }
 
 /// Mutually exclusive radio button group bound to `Signal<usize>`.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvRadioGroup {
     /// Option labels.
@@ -79,6 +84,7 @@ pub struct EuvRadioGroup {
 }
 
 /// Continuous range slider bound to `Signal<f32>` in `[min, max]`.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvSlider {
     /// Reactive numeric value signal.
@@ -96,6 +102,7 @@ pub struct EuvSlider {
 }
 
 /// Dropdown option selector bound to `Signal<usize>` with reactive menu toggle.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvSelect {
     /// Ordered selectable option labels.
@@ -112,6 +119,7 @@ pub struct EuvSelect {
 }
 
 /// Interactive 1..=N star rating control bound to `Signal<usize>`.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvRating {
     /// Current rating value (`0..=max_stars`).
@@ -126,6 +134,7 @@ pub struct EuvRating {
 }
 
 /// Interactive swatch palette color selector bound to `Signal<Color>`.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvColorPicker {
     /// Bound reactive selected color signal.
@@ -141,6 +150,7 @@ pub struct EuvColorPicker {
 }
 
 /// Interactive 24-hour `HH:MM` time picker with steppers and quick presets bound to `Signal<(u8, u8)>`.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvTimePicker {
     /// Bound reactive `(hour, minute)` tuple signal (`hour` in `0..=23`, `minute` in `0..=59`).
@@ -152,6 +162,7 @@ pub struct EuvTimePicker {
 }
 
 /// Interactive multi-tag chip input supporting live tag addition and removal bound to `Signal<Vec<String>>`.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvTagInput {
     /// Bound reactive list of active tag strings.

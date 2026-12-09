@@ -87,16 +87,14 @@ impl EuvMultiSelect {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMultiSelect`.
-#[component]
-/// Inherent implementation of [`EuvMultiSelect`].
+/// Component rendering implementation for [`EuvMultiSelect`].
 impl EuvMultiSelect {
     /// Renders `EuvMultiSelect` into the ambient framework-managed `Context`.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -757,16 +755,14 @@ impl EuvRichSelect {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvRichSelect`.
-#[component]
-/// Inherent implementation of [`EuvRichSelect`].
+/// Component rendering implementation for [`EuvRichSelect`].
 impl EuvRichSelect {
     /// Renders `EuvRichSelect` into the ambient framework-managed `Context`.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -1373,16 +1369,14 @@ impl EuvCascader {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvCascader`.
-#[component]
-/// Inherent implementation of [`EuvCascader`].
+/// Component rendering implementation for [`EuvCascader`].
 impl EuvCascader {
     /// Renders `EuvCascader` into the ambient framework-managed `Context`.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -1938,16 +1932,14 @@ impl EuvTransfer {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvTransfer`.
-#[component]
-/// Inherent implementation of [`EuvTransfer`].
+/// Component rendering implementation for [`EuvTransfer`].
 impl EuvTransfer {
     /// Renders `EuvTransfer` into the ambient framework-managed `Context`.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);

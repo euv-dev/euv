@@ -383,15 +383,44 @@ pub(crate) const WEB_OPT_PASSIVE: &str = "passive";
 /// Minimum logical pixel viewport contraction treated as an active browser soft keyboard.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEYBOARD_MIN_DELTA_PX: f32 = 80.0;
-/// JS parameter list for attaching a `ResizeObserver` onto the showcase `<canvas>`.
+/// Maximum number of buffered re-entrant Web DOM events retained before dropping the oldest entry.
+pub(crate) const WEB_DEFERRED_EVENT_CAP: usize = 256;
+/// Global JS constructor name for `ResizeObserver`.
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_JS_ATTACH_RESIZE_ARGS: &str = "el,cb";
-/// JS body attaching a retained `ResizeObserver` reporting exact `devicePixelContentBoxSize` and `contentRect` dimensions without synchronous `getBoundingClientRect` reflows.
+pub(crate) const WEB_CTOR_RESIZE_OBSERVER: &str = "ResizeObserver";
+/// DOM `ResizeObserver.observe` method name.
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_JS_ATTACH_RESIZE_OBSERVER: &str = "if(typeof ResizeObserver!=='undefined'){var ro=new ResizeObserver(function(entries){var pw=0,ph=0,cw=0,ch=0;if(entries&&entries.length>0){var e=entries[entries.length-1];var d=e.devicePixelContentBoxSize;if(d&&d.length>0){pw=Math.round(d[0].inlineSize||0);ph=Math.round(d[0].blockSize||0);}if(e.contentRect){cw=e.contentRect.width||0;ch=e.contentRect.height||0;}}cb(pw,ph,cw,ch);});el.__euvRo=ro;try{ro.observe(el,{box:'device-pixel-content-box'});}catch(_){ro.observe(el);}}";
-/// JS parameter list for installing a self-rearming `devicePixelRatio` media-query watcher.
+pub(crate) const WEB_METHOD_OBSERVE: &str = "observe";
+/// DOM `ResizeObserverEntry.devicePixelContentBoxSize` property name.
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_JS_WATCH_DPR_ARGS: &str = "cb";
+pub(crate) const WEB_PROP_DEVICE_PIXEL_CONTENT_BOX: &str = "devicePixelContentBoxSize";
+/// DOM `ResizeObserverSize.inlineSize` property name.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_INLINE_SIZE: &str = "inlineSize";
+/// DOM `ResizeObserverSize.blockSize` property name.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_BLOCK_SIZE: &str = "blockSize";
+/// DOM `ResizeObserverEntry.contentRect` property name.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_CONTENT_RECT: &str = "contentRect";
+/// DOM `ResizeObserverOptions.box` property name.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_BOX: &str = "box";
+/// DOM `ResizeObserverOptions.box` value requesting exact integer device-pixel dimensions.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_BOX_DEVICE_PIXEL_CONTENT: &str = "device-pixel-content-box";
+/// DOM `Document.fonts` property name.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_FONTS: &str = "fonts";
+/// DOM `FontFaceSet.ready` Promise property name.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_READY: &str = "ready";
+/// DOM `webglcontextlost` event name.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_GL_CONTEXT_LOST: &str = "webglcontextlost";
+/// DOM `webglcontextrestored` event name.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_GL_CONTEXT_RESTORED: &str = "webglcontextrestored";
 /// Global JS flag set by non-DOM MiniApp/QuickApp/Wearable shells to suppress browser DOM auto-boot.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const HOST_GLOBAL_MODE_KEY: &str = "__EUV_HOST_MODE";
@@ -433,9 +462,3 @@ pub(crate) const HOST_NET_OFFLINE: &str = "offline";
 /// Default external host vendor label when caller omits a vendor string.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const HOST_DEFAULT_VENDOR: &str = "generic";
-/// JS body listening for `devicePixelRatio` transitions via a pure event-driven `matchMedia` watcher with zero periodic polling timers.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_JS_WATCH_DPR_BODY: &str = "var rearm=function(){if(typeof matchMedia!=='function'){return;}var dpr=window.devicePixelRatio||1;var m=matchMedia('(resolution: '+dpr+'dppx)');window.__euvDprMql=m;var on=function(){if(window.__euvDprMql===m){window.__euvDprMql=null;}cb();rearm();};if(m.addEventListener){m.addEventListener('change',on,{once:true});}else if(m.addListener){m.addListener(on);}};rearm();";
-/// JS body attaching a one-shot `document.fonts.ready` listener that triggers one full repaint once asynchronous WebView fonts finish settling.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_JS_WATCH_FONTS_READY_BODY: &str = "try{if(document&&document.fonts&&document.fonts.ready&&typeof document.fonts.ready.then==='function'){document.fonts.ready.then(function(){cb();});}}catch(_){}";

@@ -10,6 +10,7 @@ impl Default for WebPlatform {
     fn default() -> Self {
         let initial_hidden: bool = web_document_hidden();
         web_attach_dark_mode_listener();
+        web_attach_viewport_listeners();
         Self {
             next_id: 1,
             windows: HashMap::new(),
@@ -232,6 +233,11 @@ impl WebPlatform {
             .get_mut_windows()
             .get_mut(&id)
             .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        if web_reconcile_gl2_context(rec) == WebGl2ContextHealth::Lost {
+            return Err(PlatformError::SurfaceError(
+                ERR_WEB_GL2_CONTEXT_LOST.to_string(),
+            ));
+        }
         let drawn: u32 = {
             let WebWindowRecord {
                 canvas,
@@ -350,6 +356,11 @@ impl WebPlatform {
         };
         let WebWindowRecord { standby_canvas, .. } = rec;
         if let Some(prev) = standby_canvas.take() {
+            web_detach_gl2_context_listeners(
+                &prev.canvas,
+                prev.gl2_lost_listener.as_ref(),
+                prev.gl2_restored_listener.as_ref(),
+            );
             prev.canvas.remove();
         }
         *standby_canvas = Some(WebStandbyCanvasTarget {
@@ -371,6 +382,10 @@ impl WebPlatform {
             gl2_max_tex_dim: standby_surface.gl2_max_tex_dim,
             gl2_tex_width: 0,
             gl2_tex_height: 0,
+            gl2_context_lost: standby_surface.gl2_context_lost,
+            gl2_context_restored: standby_surface.gl2_context_restored,
+            gl2_lost_listener: standby_surface.gl2_lost_listener,
+            gl2_restored_listener: standby_surface.gl2_restored_listener,
             ctx2d: standby_surface.ctx2d,
             ready: false,
             ready_width: 0,
@@ -467,6 +482,10 @@ impl WebPlatform {
                         gl2_max_tex_dim: standby.gl2_max_tex_dim,
                         gl2_tex_width: standby.gl2_tex_width,
                         gl2_tex_height: standby.gl2_tex_height,
+                        gl2_context_lost: Rc::clone(&standby.gl2_context_lost),
+                        gl2_context_restored: Rc::clone(&standby.gl2_context_restored),
+                        gl2_lost_listener: None,
+                        gl2_restored_listener: None,
                         ctx2d: None,
                         standby_canvas: None,
                         last_telemetry: WebPresentTelemetry::default(),
@@ -578,6 +597,11 @@ impl WebPlatform {
         );
         let old_canvas: Option<HtmlCanvasElement> = rec.canvas.replace(standby.canvas);
         if let Some(prev) = old_canvas {
+            web_detach_gl2_context_listeners(
+                &prev,
+                rec.gl2_lost_listener.as_ref(),
+                rec.gl2_restored_listener.as_ref(),
+            );
             drop(prev.set_attribute(WEB_ATTR_STYLE, WEB_STANDBY_CANVAS_STYLE));
             drop(prev.set_attribute(WEB_ATTR_CANVAS_ROLE, WEB_CANVAS_ROLE_STANDBY));
             prev.remove();
@@ -601,6 +625,10 @@ impl WebPlatform {
         rec.set_gl2_max_tex_dim(standby.gl2_max_tex_dim);
         rec.set_gl2_tex_width(standby.gl2_tex_width);
         rec.set_gl2_tex_height(standby.gl2_tex_height);
+        rec.gl2_context_lost = standby.gl2_context_lost;
+        rec.gl2_context_restored = standby.gl2_context_restored;
+        rec.gl2_lost_listener = standby.gl2_lost_listener;
+        rec.gl2_restored_listener = standby.gl2_restored_listener;
         rec.ctx2d = standby.ctx2d;
         for tile_rec in rec.tiled_canvases.drain(..) {
             tile_rec.canvas.remove();
@@ -625,6 +653,11 @@ impl WebPlatform {
         if let Some(rec) = self.get_mut_windows().get_mut(&id) {
             let WebWindowRecord { standby_canvas, .. } = rec;
             if let Some(prev) = standby_canvas.take() {
+                web_detach_gl2_context_listeners(
+                    &prev.canvas,
+                    prev.gl2_lost_listener.as_ref(),
+                    prev.gl2_restored_listener.as_ref(),
+                );
                 prev.canvas.remove();
                 let mut tel: WebPresentTelemetry = rec.get_last_telemetry();
                 tel.set_handoff_aborts(tel.get_handoff_aborts().saturating_add(1));
@@ -909,6 +942,9 @@ impl WindowController for WebPlatform {
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
                 let WebWindowRecord {
                     canvas,
+                    gl2_lost_listener,
+                    gl2_restored_listener,
+                    standby_canvas,
                     resize_observer,
                     tiled_canvases,
                     ..
@@ -916,10 +952,23 @@ impl WindowController for WebPlatform {
                 if let Some(obs) = resize_observer {
                     web_disconnect_resize_observer(&obs);
                 }
+                if let Some(prev_standby) = standby_canvas {
+                    web_detach_gl2_context_listeners(
+                        &prev_standby.canvas,
+                        prev_standby.gl2_lost_listener.as_ref(),
+                        prev_standby.gl2_restored_listener.as_ref(),
+                    );
+                    prev_standby.canvas.remove();
+                }
                 for tile_canvas in tiled_canvases {
                     tile_canvas.canvas.remove();
                 }
                 if let Some(el) = canvas {
+                    web_detach_gl2_context_listeners(
+                        &el,
+                        gl2_lost_listener.as_ref(),
+                        gl2_restored_listener.as_ref(),
+                    );
                     el.remove();
                 }
                 Ok(())
@@ -1057,6 +1106,10 @@ impl PlatformBackend for WebPlatform {
                 gl2_max_tex_dim: surface.gl2_max_tex_dim,
                 gl2_tex_width: 0,
                 gl2_tex_height: 0,
+                gl2_context_lost: surface.gl2_context_lost,
+                gl2_context_restored: surface.gl2_context_restored,
+                gl2_lost_listener: surface.gl2_lost_listener,
+                gl2_restored_listener: surface.gl2_restored_listener,
                 ctx2d: surface.ctx2d,
                 standby_canvas: None,
                 last_telemetry: WebPresentTelemetry {
@@ -1319,28 +1372,32 @@ impl PlatformBackend for WebPlatform {
         id: WindowId,
         submission: &GpuFrameSubmission,
     ) -> Result<GpuPresentReceipt, PlatformError> {
-        if let Some(rec) = self.get_mut_windows().get_mut(&id)
-            && let Some((draw_calls, drawn_primitives)) =
+        if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+            if web_reconcile_gl2_context(rec) == WebGl2ContextHealth::Lost {
+                return Ok(GpuPresentReceipt::new(false, 0, 0, 0, 0, true));
+            }
+            if let Some((draw_calls, drawn_primitives)) =
                 web_draw_gl2_instanced_submission(rec, submission)?
-        {
-            let mut tel: WebPresentTelemetry = rec.get_last_telemetry();
-            tel.set_mode(WebPresentationMode::GpuDirect);
-            tel.set_cpu_mirror_active(false);
-            tel.set_upload_bytes(0);
-            tel.set_primitive_count(drawn_primitives);
-            tel.set_present_timing_source(WebPresentTimingSource::SubmissionProxy);
-            tel.set_active_canvas_generation(rec.get_active_canvas_generation());
-            rec.set_presentation_mode(WebPresentationMode::GpuDirect);
-            rec.set_cpu_mirror_active(false);
-            rec.set_last_telemetry(tel);
-            return Ok(GpuPresentReceipt::new(
-                true,
-                draw_calls.max(1),
-                drawn_primitives as usize,
-                0,
-                0,
-                false,
-            ));
+            {
+                let mut tel: WebPresentTelemetry = rec.get_last_telemetry();
+                tel.set_mode(WebPresentationMode::GpuDirect);
+                tel.set_cpu_mirror_active(false);
+                tel.set_upload_bytes(0);
+                tel.set_primitive_count(drawn_primitives);
+                tel.set_present_timing_source(WebPresentTimingSource::SubmissionProxy);
+                tel.set_active_canvas_generation(rec.get_active_canvas_generation());
+                rec.set_presentation_mode(WebPresentationMode::GpuDirect);
+                rec.set_cpu_mirror_active(false);
+                rec.set_last_telemetry(tel);
+                return Ok(GpuPresentReceipt::new(
+                    true,
+                    draw_calls.max(1),
+                    drawn_primitives as usize,
+                    0,
+                    0,
+                    false,
+                ));
+            }
         }
         let batches: &[GpuBatch] = submission.get_batches().as_slice();
         if !web_batches_support_gl2_direct(batches) {

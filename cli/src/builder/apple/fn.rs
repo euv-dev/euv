@@ -438,7 +438,7 @@ panic = \"abort\"\n"
     convert_png_file_to_apple_app_icon(&watch_icon_path, APPLE_WATCHOS_ICON_SIZE, true)
 }
 
-/// Compiles the iOS Rust staticlib, links Objective-C `main.m` with all 10 frameworks, strips, and signs.
+/// Compiles the iOS Rust staticlib, links Objective-C `main.m` with all 11 frameworks, strips, and signs.
 ///
 /// # Arguments
 ///

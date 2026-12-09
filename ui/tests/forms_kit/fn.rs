@@ -995,3 +995,348 @@ fn range_slider_keyboard_step_and_file_upload_actions_work() {
     assert_eq!(removed_id.borrow().as_str(), "err-1");
     assert!(files_sig.get_untracked().is_empty());
 }
+
+fn dispatch_pointer_on(app: &App, node_id: NodeId, kind: UiEventKind) {
+    let handler: Option<UiEventHandler> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(node_id)
+                .and_then(|node: &SceneNode| node.get_handlers().handler_for(&kind))
+        },
+        None,
+    );
+    let callback: UiEventHandler = handler.expect("expected pointer handler on target node");
+    let ev: UiEvent = UiEvent::new(node_id, kind);
+    (callback.borrow_mut())(&ev);
+}
+
+#[test]
+fn range_slider_overlap_visual_geometry_z_order_cutout_and_zero_width_bar() {
+    let bounds: Rect = Rect::new(10.0, 20.0, 223.0, 40.0);
+    let (track_x, track_w): (f32, f32) = EuvRangeSlider::track_span(bounds);
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        let palette: ThemePalette = ThemeTokens::resolve(DesignScheme::Shadcn, mode).get_palette();
+        let (track_color, fill_color, thumb_fill, thumb_ring): (Color, Color, Color, Color) =
+            EuvRangeSlider::palette_colors(palette);
+        let cutout_bg: Color = palette.get_background();
+        for stacked_val in [0.0_f32, 50.0_f32, 100.0_f32] {
+            let mut dl: DisplayList = DisplayList::default();
+            EuvRangeSlider::paint_slider_commands(
+                &mut dl,
+                bounds,
+                (stacked_val, stacked_val),
+                (0.0, 100.0),
+                (false, false),
+                palette,
+            );
+            let cmds: &[DrawCommand] = dl.get_commands();
+            let has_clip: bool = cmds
+                .iter()
+                .any(|cmd: &DrawCommand| matches!(cmd, DrawCommand::PushRoundedClip { .. }));
+            assert!(!has_clip);
+            let mut full_track_hits: usize = 0;
+            let mut active_bar_hits: usize = 0;
+            let mut ringed_thumbs: Vec<Rect> = Vec::new();
+            let mut grip_ticks: usize = 0;
+            for cmd in cmds {
+                if let DrawCommand::FillRoundedRect {
+                    rect,
+                    color,
+                    border,
+                    ..
+                } = *cmd
+                {
+                    assert!(rect.get_width() > 0.0 && rect.get_height() > 0.0);
+                    assert!(rect.get_x() >= bounds.get_x() - 0.01);
+                    assert!(rect.right() <= bounds.right() + 0.01);
+                    let is_grip: bool = border.get_width() == 0.0
+                        && color == thumb_ring
+                        && (rect.get_width() - 1.5).abs() < 0.05
+                        && (rect.get_height() - 6.0).abs() < 0.05;
+                    if is_grip {
+                        grip_ticks += 1;
+                    } else if (rect.get_height() - 6.0).abs() < 0.05 && color == track_color {
+                        full_track_hits += 1;
+                    } else if (rect.get_height() - 6.0).abs() < 0.05 && color == fill_color {
+                        active_bar_hits += 1;
+                    } else if border.get_width() > 0.0
+                        && border.get_color() == thumb_ring
+                        && color == thumb_fill
+                    {
+                        ringed_thumbs.push(rect);
+                    }
+                }
+            }
+            assert_eq!(full_track_hits, 1);
+            assert_eq!(active_bar_hits, 0);
+            assert_eq!(ringed_thumbs.len(), 1);
+            assert_eq!(grip_ticks, 2);
+            let expected_cx: f32 = track_x + track_w * (stacked_val / 100.0);
+            let actual_cx: f32 = ringed_thumbs[0].get_x() + ringed_thumbs[0].get_width() * 0.5;
+            assert!((actual_cx - expected_cx).abs() < 0.05);
+        }
+        let expected_lo_cx: f32 = track_x + track_w * 0.48;
+        let expected_hi_cx: f32 = track_x + track_w * 0.52;
+        assert!(expected_hi_cx - expected_lo_cx < 18.0);
+        for active_is_high in [false, true] {
+            let mut dl: DisplayList = DisplayList::default();
+            EuvRangeSlider::paint_slider_commands(
+                &mut dl,
+                bounds,
+                (48.0, 52.0),
+                (0.0, 100.0),
+                (active_is_high, true),
+                palette,
+            );
+            let mut thumb_indices: Vec<(usize, f32)> = Vec::new();
+            let mut cutout_indices: Vec<(usize, f32)> = Vec::new();
+            for (idx, cmd) in dl.get_commands().iter().enumerate() {
+                if let DrawCommand::FillRoundedRect {
+                    rect,
+                    color,
+                    border,
+                    ..
+                } = *cmd
+                {
+                    let cx: f32 = rect.get_x() + rect.get_width() * 0.5;
+                    if border.get_width() > 0.0
+                        && border.get_color() == thumb_ring
+                        && color == thumb_fill
+                    {
+                        thumb_indices.push((idx, cx));
+                    } else if border.get_width() == 0.0
+                        && color == cutout_bg
+                        && (rect.get_width() - 21.0).abs() < 0.05
+                    {
+                        cutout_indices.push((idx, cx));
+                    }
+                }
+            }
+            assert_eq!(thumb_indices.len(), 2);
+            assert_eq!(cutout_indices.len(), 1);
+            let (back_idx, back_cx): (usize, f32) = thumb_indices[0];
+            let (front_idx, front_cx): (usize, f32) = thumb_indices[1];
+            let (cut_idx, cut_cx): (usize, f32) = cutout_indices[0];
+            assert!(back_idx < cut_idx && cut_idx < front_idx);
+            let (want_back, want_front): (f32, f32) = if active_is_high {
+                (expected_lo_cx, expected_hi_cx)
+            } else {
+                (expected_hi_cx, expected_lo_cx)
+            };
+            assert!((back_cx - want_back).abs() < 0.05);
+            assert!((front_cx - want_front).abs() < 0.05);
+            assert!((cut_cx - want_front).abs() < 0.05);
+        }
+        let mut sep_dl: DisplayList = DisplayList::default();
+        EuvRangeSlider::paint_slider_commands(
+            &mut sep_dl,
+            bounds,
+            (20.0, 80.0),
+            (0.0, 100.0),
+            (true, false),
+            palette,
+        );
+        let sep_cutouts: usize = sep_dl
+            .get_commands()
+            .iter()
+            .filter(|cmd: &&DrawCommand| {
+                matches!(
+                    **cmd,
+                    DrawCommand::FillRoundedRect {
+                        rect,
+                        color,
+                        border,
+                        ..
+                    } if border.get_width() == 0.0
+                        && color == cutout_bg
+                        && (rect.get_width() - 21.0).abs() < 0.05
+                )
+            })
+            .count();
+        assert_eq!(sep_cutouts, 0);
+        let mut full_dl: DisplayList = DisplayList::default();
+        EuvRangeSlider::paint_slider_commands(
+            &mut full_dl,
+            bounds,
+            (0.0, 100.0),
+            (0.0, 100.0),
+            (false, true),
+            palette,
+        );
+        for cmd in full_dl.get_commands() {
+            if let DrawCommand::FillRoundedRect { rect, .. } = *cmd {
+                assert!(rect.get_x() >= bounds.get_x() - 0.01);
+                assert!(rect.right() <= bounds.right() + 0.01);
+            }
+        }
+    }
+}
+
+#[test]
+fn range_slider_overlap_pointer_and_keyboard_disambiguation_at_min_mid_max() {
+    assert_eq!(
+        EuvRangeSlider::pick_thumb_on_press((0.0, 0.0), (0.0, 100.0), 0.0, 10.0, 10.0),
+        EuvRangeThumbPick::High
+    );
+    assert_eq!(
+        EuvRangeSlider::pick_thumb_on_press((100.0, 100.0), (0.0, 100.0), 100.0, 210.0, 210.0),
+        EuvRangeThumbPick::Low
+    );
+    assert_eq!(
+        EuvRangeSlider::pick_thumb_on_press((50.0, 50.0), (0.0, 100.0), 50.0, 110.0, 110.0),
+        EuvRangeThumbPick::PendingSplit
+    );
+    assert_eq!(
+        EuvRangeSlider::pick_thumb_on_press((50.0, 50.0), (0.0, 100.0), 70.0, 150.0, 110.0),
+        EuvRangeThumbPick::High
+    );
+    assert_eq!(
+        EuvRangeSlider::pick_thumb_on_press((50.0, 50.0), (0.0, 100.0), 30.0, 70.0, 110.0),
+        EuvRangeThumbPick::Low
+    );
+    assert_eq!(EuvRangeSlider::resolve_pending_split(100.0, 100.2), None);
+    assert_eq!(
+        EuvRangeSlider::resolve_pending_split(100.0, 101.0),
+        Some(true)
+    );
+    assert_eq!(
+        EuvRangeSlider::resolve_pending_split(100.0, 99.0),
+        Some(false)
+    );
+    reset_reactive_runtime();
+    let tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let range_sig: Signal<(f32, f32)> = Signal::new((0.0, 0.0));
+    let root_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let root_c: Rc<Cell<NodeId>> = Rc::clone(&root_ref);
+    let mut app: App = headless_test_app();
+    let _: NodeId = app.mount(move || {
+        let slider_node: NodeId = view! {
+            EuvRangeSlider {
+                range: range_sig
+                min: 0.0
+                max: 100.0
+                step: 1.0
+                min_separation: 0.0
+                tokens: tok
+            }
+        };
+        root_c.set(slider_node);
+        let wrap_style: Style = style! {
+            Width(Length::Px(360.0))
+        };
+        view! {
+            column {
+                style: wrap_style
+                { slider_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let slider_root: NodeId = root_ref.get();
+    let (lo_badge_id, slider_track, hi_badge_id): (NodeId, NodeId, NodeId) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let children: Vec<NodeId> = tree.children_vec(slider_root);
+                (children[0], children[1], children[2])
+            },
+            (NodeId::default(), NodeId::default(), NodeId::default()),
+        );
+    let lo_b: Rect = app.get_scene().node_screen_bounds(lo_badge_id).unwrap();
+    let hi_b: Rect = app.get_scene().node_screen_bounds(hi_badge_id).unwrap();
+    assert!(lo_b.right() < hi_b.get_x());
+    let bounds: Rect = app.get_scene().node_screen_bounds(slider_track).unwrap();
+    let (track_x, track_w): (f32, f32) = EuvRangeSlider::track_span(bounds);
+    let mid_y: f32 = bounds.get_y() + bounds.get_height() * 0.5;
+    dispatch_pointer_on(
+        &app,
+        slider_track,
+        UiEventKind::PointerDown(Point::new(track_x, mid_y)),
+    );
+    dispatch_pointer_on(
+        &app,
+        slider_track,
+        UiEventKind::PointerMove(Point::new(track_x + track_w * 0.35, mid_y)),
+    );
+    dispatch_pointer_on(
+        &app,
+        slider_track,
+        UiEventKind::PointerUp(Point::new(track_x + track_w * 0.35, mid_y)),
+    );
+    let (lo_min, hi_min): (f32, f32) = range_sig.get_untracked();
+    assert_eq!(lo_min, 0.0);
+    assert!((hi_min - 35.0).abs() <= 1.0);
+    let _: bool = range_sig.set((100.0, 100.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    dispatch_pointer_on(
+        &app,
+        slider_track,
+        UiEventKind::PointerDown(Point::new(track_x + track_w, mid_y)),
+    );
+    dispatch_pointer_on(
+        &app,
+        slider_track,
+        UiEventKind::PointerMove(Point::new(track_x + track_w * 0.65, mid_y)),
+    );
+    dispatch_pointer_on(
+        &app,
+        slider_track,
+        UiEventKind::PointerUp(Point::new(track_x + track_w * 0.65, mid_y)),
+    );
+    let (lo_max, hi_max): (f32, f32) = range_sig.get_untracked();
+    assert!((lo_max - 65.0).abs() <= 1.0);
+    assert_eq!(hi_max, 100.0);
+    let _: bool = range_sig.set((50.0, 50.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let mid_x: f32 = track_x + track_w * 0.5;
+    dispatch_pointer_on(
+        &app,
+        slider_track,
+        UiEventKind::PointerDown(Point::new(mid_x, mid_y)),
+    );
+    assert_eq!(range_sig.get_untracked(), (50.0, 50.0));
+    dispatch_pointer_on(
+        &app,
+        slider_track,
+        UiEventKind::PointerMove(Point::new(mid_x + track_w * 0.2, mid_y)),
+    );
+    dispatch_pointer_on(
+        &app,
+        slider_track,
+        UiEventKind::PointerUp(Point::new(mid_x + track_w * 0.2, mid_y)),
+    );
+    let (lo_r, hi_r): (f32, f32) = range_sig.get_untracked();
+    assert_eq!(lo_r, 50.0);
+    assert!((hi_r - 70.0).abs() <= 1.0);
+    let _: bool = range_sig.set((50.0, 50.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    dispatch_pointer_on(
+        &app,
+        slider_track,
+        UiEventKind::PointerDown(Point::new(mid_x, mid_y)),
+    );
+    assert_eq!(range_sig.get_untracked(), (50.0, 50.0));
+    dispatch_pointer_on(
+        &app,
+        slider_track,
+        UiEventKind::PointerMove(Point::new(mid_x - track_w * 0.2, mid_y)),
+    );
+    dispatch_pointer_on(
+        &app,
+        slider_track,
+        UiEventKind::PointerUp(Point::new(mid_x - track_w * 0.2, mid_y)),
+    );
+    let (lo_l, hi_l): (f32, f32) = range_sig.get_untracked();
+    assert!((lo_l - 30.0).abs() <= 1.0);
+    assert_eq!(hi_l, 50.0);
+    let _: bool = range_sig.set((0.0, 0.0));
+    trigger_key_on(&app, slider_track, KeyCode::ArrowRight);
+    assert_eq!(range_sig.get_untracked(), (0.0, 1.0));
+    let _: bool = range_sig.set((100.0, 100.0));
+    trigger_key_on(&app, slider_track, KeyCode::ArrowLeft);
+    assert_eq!(range_sig.get_untracked(), (99.0, 100.0));
+    let _: bool = range_sig.set((50.0, 50.0));
+    trigger_key_on(&app, slider_track, KeyCode::ArrowRight);
+    assert_eq!(range_sig.get_untracked(), (50.0, 51.0));
+    let _: bool = range_sig.set((50.0, 50.0));
+    trigger_key_on(&app, slider_track, KeyCode::ArrowLeft);
+    assert_eq!(range_sig.get_untracked(), (49.0, 50.0));
+}

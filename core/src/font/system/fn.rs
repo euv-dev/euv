@@ -161,7 +161,12 @@ pub fn pack_glyph_strip_placements(
 /// - `RasterizedGlyph` - Straight RGBA8 color bitmap (`width * height * 4` bytes) with proportional emoji advance.
 #[must_use]
 pub fn rasterize_emoji_deterministic(cluster: &str, physical_size: f32) -> RasterizedGlyph {
-    let clamped_px: f32 = physical_size.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+    let finite_px: f32 = if physical_size.is_finite() {
+        physical_size
+    } else {
+        GLYPH_MIN_PHYSICAL_PX
+    };
+    let clamped_px: f32 = finite_px.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
     let advance: u32 = (clamped_px * WIDE_EMOJI_ADVANCE_RATIO).round().max(8.0) as u32;
     let out_h: u32 = (clamped_px * 1.04).round().max(10.0) as u32;
     let out_w: u32 = advance.max(out_h);
@@ -3480,108 +3485,155 @@ fn rasterize_freetype_entry_into(
         let adv_px: i32 = (((slot.advance.x + 32) >> 6) as i32).max(1);
         let bmp_w: i32 = slot.bitmap.width as i32;
         let bmp_h: i32 = slot.bitmap.rows as i32;
-        let dst_x0: i32 = slot.bitmap_left.max(0) + 1;
-        let dst_y0: i32 = ascent - slot.bitmap_top + 1;
-        let out_w: u32 = (adv_px.max(dst_x0 + bmp_w) + 3).max(4) as u32;
+        let dst_x0: i32 = slot.bitmap_left.max(0).saturating_add(1);
+        let dst_y0: i32 = ascent.saturating_sub(slot.bitmap_top).saturating_add(1);
+        let out_w: u32 = adv_px
+            .max(dst_x0.saturating_add(bmp_w))
+            .saturating_add(3)
+            .max(4) as u32;
         let advance: u32 = adv_px as u32;
-        let out_w_usize: usize = out_w as usize;
-        let out_h_usize: usize = out_h as usize;
-        if slot.bitmap.pixel_mode == FT_PIXEL_MODE_BGRA {
-            dst.clear();
-            dst.resize(out_w_usize * out_h_usize * 4, 0);
-            if bmp_w > 0 && bmp_h > 0 && !slot.bitmap.buffer.is_null() {
-                let pitch: i32 = slot.bitmap.pitch;
-                let abs_pitch: usize = pitch.unsigned_abs() as usize;
-                let x_clip_start: usize = (-dst_x0).max(0) as usize;
-                let x_clip_end: usize =
-                    (bmp_w as usize).min((out_w as i32 - dst_x0).max(0) as usize);
-                for py in 0..(bmp_h as usize) {
-                    let ty: i32 = dst_y0 + (py as i32);
-                    if ty < 0 || ty >= (out_h as i32) {
-                        continue;
-                    }
-                    let src_row: usize = if pitch >= 0 {
-                        py
-                    } else {
-                        (bmp_h as usize) - 1 - py
-                    };
-                    let row_ptr: *const u8 = slot.bitmap.buffer.add(src_row * abs_pitch);
-                    let dst_row: usize = (ty as usize) * out_w_usize;
-                    for px in x_clip_start..x_clip_end {
-                        let b_val: u8 = *row_ptr.add(px * 4);
-                        let g_val: u8 = *row_ptr.add(px * 4 + 1);
-                        let r_val: u8 = *row_ptr.add(px * 4 + 2);
-                        let a_val: u8 = *row_ptr.add(px * 4 + 3);
-                        let tx: usize = (dst_x0 + (px as i32)) as usize;
-                        let dst_off: usize = (dst_row + tx) * 4;
-                        if a_val == 0 {
-                            continue;
-                        }
-                        if a_val == 255 {
-                            dst[dst_off] = r_val;
-                            dst[dst_off + 1] = g_val;
-                            dst[dst_off + 2] = b_val;
-                            dst[dst_off + 3] = 255;
-                        } else {
-                            let a_u32: u32 = a_val as u32;
-                            let half: u32 = a_u32 >> 1;
-                            dst[dst_off] = (((r_val as u32) * 255 + half) / a_u32).min(255) as u8;
-                            dst[dst_off + 1] =
-                                (((g_val as u32) * 255 + half) / a_u32).min(255) as u8;
-                            dst[dst_off + 2] =
-                                (((b_val as u32) * 255 + half) / a_u32).min(255) as u8;
-                            dst[dst_off + 3] = a_val;
-                        }
-                    }
-                }
-            }
-            return Some((out_w, out_h, advance));
+        let pitch: i32 = slot.bitmap.pitch;
+        let abs_pitch: usize = pitch.unsigned_abs() as usize;
+        let src_slice: &[u8] =
+            if bmp_w > 0 && bmp_h > 0 && abs_pitch > 0 && !slot.bitmap.buffer.is_null() {
+                let total_src_bytes: usize = (bmp_h as usize).saturating_mul(abs_pitch);
+                from_raw_parts(slot.bitmap.buffer, total_src_bytes)
+            } else {
+                &[]
+            };
+        decode_freetype_bitmap_into(
+            src_slice,
+            (
+                bmp_w.max(0) as u32,
+                bmp_h.max(0) as u32,
+                pitch,
+                slot.bitmap.pixel_mode,
+            ),
+            (out_w, out_h, dst_x0, dst_y0),
+            dst,
+        );
+        Some((out_w, out_h, advance))
+    }
+}
+
+/// Decodes a FreeType glyph bitmap into `dst` (RGBA8 for `FT_PIXEL_MODE_BGRA`, alpha8 otherwise) with strict `abs_pitch` row-length clamping across all pixel modes.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Source FreeType bitmap bytes (`rows * abs_pitch`).
+/// - `(u32, u32, i32, u8)` - Source bitmap tuple `(bmp_w, bmp_h, pitch, pixel_mode)`.
+/// - `(u32, u32, i32, i32)` - Destination layout tuple `(out_w, out_h, dst_x0, dst_y0)`.
+/// - `&mut Vec<u8>` - Reusable destination coverage or RGBA8 buffer.
+pub fn decode_freetype_bitmap_into(
+    src: &[u8],
+    src_spec: (u32, u32, i32, u8),
+    dst_spec: (u32, u32, i32, i32),
+    dst: &mut Vec<u8>,
+) {
+    let (bmp_w_u32, bmp_h_u32, pitch, pixel_mode): (u32, u32, i32, u8) = src_spec;
+    let (out_w, out_h, dst_x0, dst_y0): (u32, u32, i32, i32) = dst_spec;
+    let out_w_usize: usize = out_w as usize;
+    let out_h_usize: usize = out_h as usize;
+    let is_bgra: bool = pixel_mode == FT_PIXEL_MODE_BGRA;
+    let out_bytes: usize = out_w_usize
+        .saturating_mul(out_h_usize)
+        .saturating_mul(if is_bgra { 4 } else { 1 });
+    dst.clear();
+    dst.resize(out_bytes, 0);
+    let abs_pitch: usize = pitch.unsigned_abs() as usize;
+    if bmp_w_u32 == 0 || bmp_h_u32 == 0 || abs_pitch == 0 || src.is_empty() {
+        return;
+    }
+    let bmp_w: usize = bmp_w_u32 as usize;
+    let bmp_h: usize = bmp_h_u32 as usize;
+    let x_clip_start: usize = (-dst_x0).max(0) as usize;
+    let dst_avail_x: usize = (out_w as i32).saturating_sub(dst_x0).max(0) as usize;
+    let raw_x_end: usize = bmp_w.min(dst_avail_x);
+    let pitch_x_cap: usize = match pixel_mode {
+        FT_PIXEL_MODE_BGRA => abs_pitch / 4,
+        FT_PIXEL_MODE_MONO => abs_pitch.saturating_mul(8),
+        FT_PIXEL_MODE_GRAY2 => abs_pitch.saturating_mul(4),
+        FT_PIXEL_MODE_GRAY4 => abs_pitch.saturating_mul(2),
+        _ => abs_pitch,
+    };
+    let x_clip_end: usize = raw_x_end.min(pitch_x_cap);
+    if x_clip_start >= x_clip_end {
+        return;
+    }
+    let copy_len: usize = x_clip_end - x_clip_start;
+    for py in 0..bmp_h {
+        let ty: i32 = dst_y0.saturating_add(py as i32);
+        if ty < 0 || ty >= (out_h as i32) {
+            continue;
         }
-        dst.clear();
-        dst.resize(out_w_usize * out_h_usize, 0);
-        if bmp_w > 0 && bmp_h > 0 && !slot.bitmap.buffer.is_null() {
-            let pitch: i32 = slot.bitmap.pitch;
-            let abs_pitch: usize = pitch.unsigned_abs() as usize;
-            let x_clip_start: usize = (-dst_x0).max(0) as usize;
-            let x_clip_end: usize = (bmp_w as usize).min((out_w as i32 - dst_x0).max(0) as usize);
-            let copy_len: usize = x_clip_end.saturating_sub(x_clip_start);
-            for py in 0..(bmp_h as usize) {
-                let ty: i32 = dst_y0 + (py as i32);
-                if ty < 0 || ty >= (out_h as i32) {
+        let src_row: usize = if pitch >= 0 { py } else { bmp_h - 1 - py };
+        let row_start: usize = src_row.saturating_mul(abs_pitch);
+        let row_end: usize = row_start.saturating_add(abs_pitch);
+        let Some(row_slice) = src.get(row_start..row_end) else {
+            continue;
+        };
+        let dst_row: usize = (ty as usize).saturating_mul(out_w_usize);
+        if is_bgra {
+            for px in x_clip_start..x_clip_end {
+                let s_off: usize = px * 4;
+                let b_val: u8 = row_slice[s_off];
+                let g_val: u8 = row_slice[s_off + 1];
+                let r_val: u8 = row_slice[s_off + 2];
+                let a_val: u8 = row_slice[s_off + 3];
+                if a_val == 0 {
                     continue;
                 }
-                let src_row: usize = if pitch >= 0 {
-                    py
+                let tx: usize = (dst_x0 + (px as i32)) as usize;
+                let dst_off: usize = (dst_row + tx) * 4;
+                if a_val == 255 {
+                    dst[dst_off] = r_val;
+                    dst[dst_off + 1] = g_val;
+                    dst[dst_off + 2] = b_val;
+                    dst[dst_off + 3] = 255;
                 } else {
-                    (bmp_h as usize) - 1 - py
-                };
-                let row_ptr: *const u8 = slot.bitmap.buffer.add(src_row * abs_pitch);
-                let dst_row: usize = (ty as usize) * out_w_usize;
-                if slot.bitmap.pixel_mode == FT_PIXEL_MODE_GRAY && copy_len > 0 {
-                    let src_slice: &[u8] = from_raw_parts(row_ptr.add(x_clip_start), copy_len);
-                    let dst_x_start: usize = (dst_x0 + (x_clip_start as i32)) as usize;
-                    dst[dst_row + dst_x_start..dst_row + dst_x_start + copy_len]
-                        .copy_from_slice(src_slice);
-                } else if slot.bitmap.pixel_mode == FT_PIXEL_MODE_MONO {
-                    for px in x_clip_start..x_clip_end {
-                        let byte: u8 = *row_ptr.add(px >> 3);
-                        let alpha: u8 = if (byte & (0x80 >> (px & 7))) != 0 {
-                            255
-                        } else {
-                            0
-                        };
-                        let tx: usize = (dst_x0 + (px as i32)) as usize;
-                        dst[dst_row + tx] = alpha;
-                    }
-                } else if copy_len > 0 {
-                    let src_slice: &[u8] = from_raw_parts(row_ptr.add(x_clip_start), copy_len);
-                    let dst_x_start: usize = (dst_x0 + (x_clip_start as i32)) as usize;
-                    dst[dst_row + dst_x_start..dst_row + dst_x_start + copy_len]
-                        .copy_from_slice(src_slice);
+                    let a_u32: u32 = a_val as u32;
+                    let half: u32 = a_u32 >> 1;
+                    dst[dst_off] = (((r_val as u32) * 255 + half) / a_u32).min(255) as u8;
+                    dst[dst_off + 1] = (((g_val as u32) * 255 + half) / a_u32).min(255) as u8;
+                    dst[dst_off + 2] = (((b_val as u32) * 255 + half) / a_u32).min(255) as u8;
+                    dst[dst_off + 3] = a_val;
                 }
             }
+        } else if pixel_mode == FT_PIXEL_MODE_MONO {
+            for px in x_clip_start..x_clip_end {
+                let byte: u8 = row_slice[px >> 3];
+                let alpha: u8 = if (byte & (0x80 >> (px & 7))) != 0 {
+                    255
+                } else {
+                    0
+                };
+                let tx: usize = (dst_x0 + (px as i32)) as usize;
+                dst[dst_row + tx] = alpha;
+            }
+        } else if pixel_mode == FT_PIXEL_MODE_GRAY2 {
+            for px in x_clip_start..x_clip_end {
+                let byte: u8 = row_slice[px >> 2];
+                let shift: usize = 6 - ((px & 3) * 2);
+                let level: u8 = (byte >> shift) & 0x03;
+                let tx: usize = (dst_x0 + (px as i32)) as usize;
+                dst[dst_row + tx] = level.saturating_mul(85);
+            }
+        } else if pixel_mode == FT_PIXEL_MODE_GRAY4 {
+            for px in x_clip_start..x_clip_end {
+                let byte: u8 = row_slice[px >> 1];
+                let shift: usize = 4 - ((px & 1) * 4);
+                let level: u8 = (byte >> shift) & 0x0F;
+                let tx: usize = (dst_x0 + (px as i32)) as usize;
+                dst[dst_row + tx] = level.saturating_mul(17);
+            }
+        } else {
+            let dst_x_start: usize = (dst_x0 + (x_clip_start as i32)) as usize;
+            let dst_end: usize = dst_row + dst_x_start + copy_len;
+            if dst_end <= dst.len() {
+                dst[dst_row + dst_x_start..dst_end]
+                    .copy_from_slice(&row_slice[x_clip_start..x_clip_end]);
+            }
         }
-        Some((out_w, out_h, advance))
     }
 }
 

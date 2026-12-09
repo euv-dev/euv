@@ -238,9 +238,7 @@ impl EuvChatMessage {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvChatMessage`.
-#[component]
-/// Inherent implementation of [`EuvChatMessage`].
+/// Component rendering implementation for [`EuvChatMessage`].
 impl EuvChatMessage {
     /// Renders `EuvChatMessage` with role avatar, timestamp, tool-call pills, attachments, embedded `EuvStreamingMarkdown`, and hover-invariant action buttons.
     ///
@@ -251,7 +249,7 @@ impl EuvChatMessage {
     /// # Returns
     ///
     /// - `NodeId` - Mounted chat message root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -995,9 +993,7 @@ impl EuvChatThread {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvChatThread`.
-#[component]
-/// Inherent implementation of [`EuvChatThread`].
+/// Component rendering implementation for [`EuvChatThread`].
 impl EuvChatThread {
     /// Renders `EuvChatThread` with sticky auto-scroll, Jump-to-latest pill, and reactive message rendering.
     ///
@@ -1008,7 +1004,7 @@ impl EuvChatThread {
     /// # Returns
     ///
     /// - `NodeId` - Mounted chat thread root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let messages_sig: Signal<Vec<ChatMessageData>> = self.get_messages();
@@ -1475,9 +1471,7 @@ impl EuvChatComposer {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvChatComposer`.
-#[component]
-/// Inherent implementation of [`EuvChatComposer`].
+/// Component rendering implementation for [`EuvChatComposer`].
 impl EuvChatComposer {
     /// Renders `EuvChatComposer` with auto-growing multiline input, Enter-to-send/Shift+Enter newline handling, Send/Stop toggle, model selector, and attachment trigger.
     ///
@@ -1488,7 +1482,7 @@ impl EuvChatComposer {
     /// # Returns
     ///
     /// - `NodeId` - Mounted composer root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);

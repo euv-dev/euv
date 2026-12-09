@@ -198,6 +198,20 @@ impl WindowsPlatform {
         self.present_gpu_direct(id, sync_qpc_time, present_count)
     }
 
+    /// Returns `true` when a DXGI `HRESULT` indicates device removal or reset requiring swapchain recreation.
+    ///
+    /// # Arguments
+    ///
+    /// - `i32` - DXGI `HRESULT` returned by `ResizeBuffers` or `Present`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for `DXGI_ERROR_DEVICE_REMOVED` or `DXGI_ERROR_DEVICE_RESET`.
+    #[must_use]
+    pub fn is_dxgi_device_lost_hr(hr: i32) -> bool {
+        win32_dxgi_hr_is_device_lost(hr)
+    }
+
     /// Presents a complete `GpuFrameSubmission` directly on D3D11 + DXGI 1.6 including `DirectGpuScenePass` (`OceanFluid` + `World3d`), dirty-subrect atlas uploads, and uncapped tearing presentation.
     ///
     /// # Arguments
@@ -492,10 +506,14 @@ impl WindowController for WindowsPlatform {
                 Ok(())
             }
             WindowCommand::Close(id) => {
-                let rec: WindowsWindowRecord = self
+                let mut rec: WindowsWindowRecord = self
                     .get_mut_windows()
                     .remove(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                {
+                    let WindowsWindowRecord { d3d11, .. } = &mut rec;
+                    *d3d11 = None;
+                }
                 win32_destroy(rec.get_hwnd());
                 Ok(())
             }
@@ -889,6 +907,9 @@ impl PlatformBackend for WindowsPlatform {
         if !has_hwnd {
             return Ok(GpuPresentReceipt::default());
         }
+        if submission.get_width() == 0 || submission.get_height() == 0 {
+            return Ok(GpuPresentReceipt::new(true, 0, 0, 0, 0, false));
+        }
         match self.present_direct_gpu_submission(id, submission) {
             Ok((telemetry, draw_calls, uploaded_instances)) => Ok(GpuPresentReceipt::new(
                 true,
@@ -898,6 +919,13 @@ impl PlatformBackend for WindowsPlatform {
                 0,
                 false,
             )),
+            Err(PlatformError::SurfaceError(msg)) if msg == ERR_WIN32_D3D11_DEVICE_LOST => {
+                if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+                    let WindowsWindowRecord { d3d11, .. } = rec;
+                    *d3d11 = None;
+                }
+                Ok(GpuPresentReceipt::new(false, 0, 0, 0, 0, true))
+            }
             Err(PlatformError::SurfaceError(_)) => Ok(GpuPresentReceipt::default()),
             Err(err) => Err(err),
         }

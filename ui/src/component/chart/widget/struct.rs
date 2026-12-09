@@ -1,6 +1,7 @@
 use super::*;
 
 /// Full-featured native vector Apache ECharts component supporting all 20 series types, multi-axis grids, interactive legends, tooltips, DataZoom, VisualMap, and compact icon-only Toolbox.
+#[component]
 #[derive(Clone, CustomDebug, Data, Props)]
 pub struct EuvEChart {
     /// Static declarative chart option document.

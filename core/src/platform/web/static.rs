@@ -23,4 +23,6 @@ thread_local! {
         const { Cell::new(None) };
     /// Guard ensuring the live `matchMedia("(prefers-color-scheme: dark)")` `change` listener is registered once per page.
     pub(crate) static WEB_DARK_MEDIA_LISTENER_ATTACHED: Cell<bool> = const { Cell::new(false) };
+    /// Guard ensuring browser `orientationchange`, `resize`, and `visualViewport.resize` listeners are registered once per page.
+    pub(crate) static WEB_VIEWPORT_LISTENER_ATTACHED: Cell<bool> = const { Cell::new(false) };
 }

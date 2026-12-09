@@ -25,3 +25,14 @@ pub enum EuvUploadStatus {
     /// Transfer failed and may be retried or removed.
     Error,
 }
+
+/// Thumb selection outcome computed when a pointer presses on `EuvRangeSlider`.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum EuvRangeThumbPick {
+    /// Immediately activates and drags the lower endpoint thumb.
+    Low,
+    /// Immediately activates and drags the upper endpoint thumb.
+    High,
+    /// Thumbs are stacked in the interior; wait for horizontal drag direction (`dx`) to split.
+    PendingSplit,
+}

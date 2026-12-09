@@ -136,3 +136,11 @@ pub struct BackgroundTask<ValueType> {
     #[debug(skip)]
     pub(crate) slot: Arc<Mutex<Option<ValueType>>>,
 }
+
+/// Panic-safe RAII guard ensuring `BackgroundTask::ready` is always published even if the worker closure unwinds.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+pub(crate) struct BackgroundReadyGuard {
+    /// Shared readiness atomic flipped to `true` on drop.
+    pub(crate) ready: Arc<AtomicBool>,
+}

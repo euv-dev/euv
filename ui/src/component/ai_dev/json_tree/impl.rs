@@ -73,9 +73,7 @@ impl EuvJsonTree {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvJsonTree`.
-#[component]
-/// Inherent implementation of [`EuvJsonTree`].
+/// Component rendering implementation for [`EuvJsonTree`].
 impl EuvJsonTree {
     /// Renders `EuvJsonTree` aligned with VS Code `Eva Light Bold` / `Eva Dark Bold` Explorer styling, native centered disclosure chevrons, vertical indent guides, and click-to-copy JSONPath/value actions.
     ///
@@ -86,7 +84,7 @@ impl EuvJsonTree {
     /// # Returns
     ///
     /// - `NodeId` - Mounted JSON tree root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);

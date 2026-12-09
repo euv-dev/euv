@@ -13,8 +13,14 @@ pub const VSCODE_EXPLORER_MAX_INDENT_DEPTH: usize = 8;
 /// Disclosure chevron and file/folder SVG icon square size in logical pixels (`16px`).
 pub const VSCODE_EXPLORER_ICON_SIZE: f32 = 16.0;
 
-/// Physical pixel dimension used when rasterizing VS Code SVG icons (`32px` for 2x Retina sharpness).
-pub const VSCODE_EXPLORER_ICON_RASTER_PX: u32 = 32;
+/// Default HD physical pixel dimension used when rasterizing standalone VS Code SVG icons (`64px` 4x Retina HD).
+pub const VSCODE_EXPLORER_ICON_RASTER_PX: u32 = 64;
+
+/// Minimum physical pixel dimension used when rasterizing DPI-matched VS Code Explorer SVG icons (`16px`).
+pub const VSCODE_EXPLORER_ICON_MIN_RASTER_PX: u32 = 16;
+
+/// Maximum physical pixel dimension used when rasterizing DPI-matched VS Code Explorer SVG icons (`128px`).
+pub const VSCODE_EXPLORER_ICON_MAX_RASTER_PX: u32 = 128;
 
 /// VS Code Explorer label font size in logical pixels (`13px`).
 pub const VSCODE_EXPLORER_FONT_SIZE: f32 = 13.0;
@@ -409,8 +415,8 @@ pub(crate) const VSCODE_COL_GIT_CONFLICTING: &str = "gitDecoration.conflictingRe
 /// Color key `gitDecoration.ignoredResourceForeground`.
 pub(crate) const VSCODE_COL_GIT_IGNORED: &str = "gitDecoration.ignoredResourceForeground";
 
-/// Fallback built-in extension-to-VS-Code-languageId mappings when VS Code app bundle is absent.
-pub(crate) const VSCODE_BUILTIN_EXT_LANG_PAIRS: [(&str, &str); 48] = [
+/// Fallback built-in extension-to-VS-Code-languageId mappings aligned with `vscode-icons` 13.0.0 when VS Code app bundle is absent.
+pub(crate) const VSCODE_BUILTIN_EXT_LANG_PAIRS: [(&str, &str); 92] = [
     ("rs", "rust"),
     ("py", "python"),
     ("pyw", "python"),
@@ -419,11 +425,15 @@ pub(crate) const VSCODE_BUILTIN_EXT_LANG_PAIRS: [(&str, &str); 48] = [
     ("bash", "shellscript"),
     ("zsh", "shellscript"),
     ("fish", "shellscript"),
+    ("ps1", "powershell"),
+    ("bat", "bat"),
+    ("cmd", "bat"),
     ("md", "markdown"),
     ("markdown", "markdown"),
     ("toml", "toml"),
     ("json", "json"),
     ("jsonc", "jsonc"),
+    ("json5", "json5"),
     ("yaml", "yaml"),
     ("yml", "yaml"),
     ("ts", "typescript"),
@@ -438,6 +448,7 @@ pub(crate) const VSCODE_BUILTIN_EXT_LANG_PAIRS: [(&str, &str); 48] = [
     ("htm", "html"),
     ("css", "css"),
     ("scss", "scss"),
+    ("sass", "sass"),
     ("less", "less"),
     ("vue", "vue"),
     ("svelte", "svelte"),
@@ -448,6 +459,11 @@ pub(crate) const VSCODE_BUILTIN_EXT_LANG_PAIRS: [(&str, &str); 48] = [
     ("cc", "cpp"),
     ("cxx", "cpp"),
     ("hpp", "cpp"),
+    ("cs", "csharp"),
+    ("fs", "fsharp"),
+    ("ml", "ocaml"),
+    ("m", "objective-c"),
+    ("mm", "objective-cpp"),
     ("java", "java"),
     ("kt", "kotlin"),
     ("kts", "kotlin"),
@@ -455,19 +471,77 @@ pub(crate) const VSCODE_BUILTIN_EXT_LANG_PAIRS: [(&str, &str); 48] = [
     ("dart", "dart"),
     ("php", "php"),
     ("rb", "ruby"),
+    ("scala", "scala"),
+    ("ex", "elixir"),
+    ("exs", "elixir"),
+    ("erl", "erlang"),
+    ("hs", "haskell"),
+    ("pl", "perl"),
+    ("r", "r"),
+    ("jl", "julia"),
+    ("clj", "clojure"),
+    ("groovy", "groovy"),
     ("sql", "sql"),
+    ("graphql", "graphql"),
+    ("gql", "graphql"),
     ("xml", "xml"),
+    ("svg", "svg"),
     ("lua", "lua"),
     ("zig", "zig"),
+    ("ini", "ini"),
+    ("cfg", "ini"),
+    ("conf", "ini"),
+    ("env", "dotenv"),
+    ("diff", "diff"),
+    ("patch", "diff"),
+    ("csv", "csv"),
+    ("log", "log"),
+    ("txt", "plaintext"),
+    ("tf", "terraform"),
+    ("tfvars", "terraform"),
+    ("nix", "nix"),
+    ("prisma", "prisma"),
+    ("proto", "proto3"),
+    ("wgsl", "wgsl"),
+    ("glsl", "glsl"),
+    ("hlsl", "hlsl"),
+    ("metal", "metal"),
+    ("wat", "wat"),
+    ("tex", "tex"),
+    ("cmake", "cmake"),
 ];
 
-/// Fallback built-in filename-to-VS-Code-languageId mappings.
-pub(crate) const VSCODE_BUILTIN_FILE_LANG_PAIRS: [(&str, &str); 4] = [
+/// Fallback built-in filename-to-VS-Code-languageId mappings aligned with `vscode-icons` 13.0.0.
+pub(crate) const VSCODE_BUILTIN_FILE_LANG_PAIRS: [(&str, &str); 10] = [
     ("dockerfile", "dockerfile"),
     ("makefile", "makefile"),
     ("cmakelists.txt", "cmake"),
     ("cargo.toml", "toml"),
+    ("cargo.lock", "toml"),
+    (".env", "dotenv"),
+    (".env.local", "dotenv"),
+    (".env.development", "dotenv"),
+    (".env.production", "dotenv"),
+    (".env.test", "dotenv"),
 ];
+
+/// Maximum supersampled SVG rasterization size (`256px`) used for 2x2 linear-light downsampling.
+pub(crate) const VSCODE_EXPLORER_ICON_SSAA_MAX_PX: u32 = 256;
+
+/// Filename of the neutral `vscode-icons` default file outline SVG whose Light override is empty in the manifest.
+pub(crate) const VSCODE_DEFAULT_FILE_SVG_NAME: &str = "default_file.svg";
+
+/// Original bright gray stroke/fill hex embedded inside `default_file.svg` for Dark Explorer backgrounds.
+pub(crate) const VSCODE_DEFAULT_FILE_LIGHT_HEX_SRC: &str = "#c5c5c5";
+
+/// High-contrast neutral slate hex replacing `#c5c5c5` in `default_file.svg` when rendering on Light themes.
+pub(crate) const VSCODE_DEFAULT_FILE_LIGHT_HEX_DST: &str = "#5d6673";
+
+/// Dotfile prefix matching `.env.*` environment configuration files.
+pub(crate) const VSCODE_DOTENV_PREFIX: &str = ".env.";
+
+/// VS Code `languageIds` key for `.env` / `.env.*` files.
+pub(crate) const VSCODE_LANG_DOTENV: &str = "dotenv";
 
 /// Fixed header byte length of the embedded `vscode-icons` binary bundle (4-byte magic + 4-byte LE version).
 pub(crate) const VSCODE_ICONS_BUNDLE_HEADER_LEN: usize = 8;

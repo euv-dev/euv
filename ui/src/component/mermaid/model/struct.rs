@@ -399,6 +399,7 @@ pub struct MermaidGitGraph {
 }
 
 /// Native vector Mermaid diagram component rendering flowcharts, sequence, state, class, ER, pie, Gantt, timeline, mindmap, XY chart, and gitGraph diagrams onto `euv` `canvas` with H+V scrolling and fullscreen inspection.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvMermaid {
     /// Raw Mermaid diagram source text.

@@ -190,6 +190,7 @@ pub struct EuvRouter {
 }
 
 /// Declarative animated router outlet lazily mounting only the active page and enforcing `PageRetention` (`Destroy` / `Freeze` / `Alive`).
+#[component]
 #[derive(Clone, CustomDebug, Data)]
 pub struct EuvRouterOutlet {
     /// Bound UI router handle.
@@ -215,6 +216,7 @@ pub struct EuvRouterOutlet {
 }
 
 /// Declarative navigation link pushing a target path onto an `EuvRouter` when clicked.
+#[component]
 #[derive(Clone, Data, Debug, Props)]
 pub struct EuvLink {
     /// Target route path (e.g. `"/themes"`).

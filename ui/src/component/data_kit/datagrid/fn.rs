@@ -36,10 +36,8 @@ pub(crate) fn precompute_grid_cell_key(raw: &str, numeric: bool) -> GridCellSort
 /// - `Ordering` - Deterministic total ordering result.
 #[must_use]
 pub(crate) fn compare_grid_cell_keys(lhs: &GridCellSortKey, rhs: &GridCellSortKey) -> Ordering {
-    if let (Some(num_a), Some(num_b)) = (lhs.0, rhs.0)
-        && let Some(ord) = num_a.partial_cmp(&num_b)
-    {
-        return ord;
+    if let (Some(num_a), Some(num_b)) = (lhs.0, rhs.0) {
+        return num_a.total_cmp(&num_b);
     }
     lhs.1.cmp(&rhs.1)
 }

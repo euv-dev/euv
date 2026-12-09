@@ -1,11 +1,15 @@
 /// Active execution driver backing `AudioOutputBackend`.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum AudioDriverKind {
-    /// Deterministic cross-platform pull-mode software PCM mixer (headless, WebAudio worklet, tests).
+    /// Deterministic cross-platform pull-mode software PCM mixer (headless, Android, Linux, Windows, tests).
     #[default]
     PullMixer,
     /// Native macOS CoreAudio AUHAL (`AudioToolbox`) hardware output driver.
     CoreAudioAuhal,
+    /// Native iOS CoreAudio RemoteIO (`AudioToolbox`) hardware output driver.
+    CoreAudioRemoteIo,
+    /// WebAssembly browser Web Audio API gesture-unlocked streaming driver.
+    WebAudio,
 }
 
 /// Lifecycle state of an `AudioOutputBackend` instance.

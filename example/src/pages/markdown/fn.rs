@@ -446,12 +446,13 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let mode: EuvCodeBlockSizeMode = resolve_code_block_size_mode(mode_idx);
         let is_sel: bool = selectable_sig.get_untracked();
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let (src, lang, fname): (&str, &str, &str) = match tab {
-            1 => (MD_SAMPLE_TS, MD_LANG_TS, MD_FILE_TS),
-            2 => (MD_SAMPLE_JSON, MD_LANG_JSON, MD_FILE_JSON),
-            3 => (MD_SAMPLE_DIFF, MD_LANG_DIFF, MD_FILE_DIFF),
-            _ => (MD_SAMPLE_RUST, MD_LANG_RUST, MD_FILE_RUST),
+        let (src, lang, fname): (&str, EuvCodeLanguage, &str) = match tab {
+            1 => (MD_SAMPLE_TS, EuvCodeLanguage::TypeScript, MD_FILE_TS),
+            2 => (MD_SAMPLE_JSON, EuvCodeLanguage::Json, MD_FILE_JSON),
+            3 => (MD_SAMPLE_DIFF, EuvCodeLanguage::Diff, MD_FILE_DIFF),
+            _ => (MD_SAMPLE_RUST, EuvCodeLanguage::Rust, MD_FILE_RUST),
         };
+        let lang_name: String = lang.as_str().to_string();
         let cb_log: Signal<String> = copy_log;
         let block: NodeId = EuvCodeBlock::new(src.to_string(), live_tok)
             .language(lang)
@@ -462,7 +463,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             .text_select(TextSelectMode::SelectAndCopy)
             .on_copy(move |txt: &str| {
                 let _: bool = cb_log.set(format!(
-                    "Copied {} bytes ({lang}) via Eva Bold EuvCodeBlock",
+                    "Copied {} bytes ({lang_name}) via Eva Bold EuvCodeBlock",
                     txt.len()
                 ));
             })

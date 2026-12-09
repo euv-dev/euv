@@ -64,9 +64,7 @@ impl EuvDocToc {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvDocToc`.
-#[component]
-/// Inherent implementation of [`EuvDocToc`].
+/// Component rendering implementation for [`EuvDocToc`].
 impl EuvDocToc {
     /// Renders an interactive hierarchical table-of-contents outline with live active-slug highlighting.
     ///
@@ -77,7 +75,7 @@ impl EuvDocToc {
     /// # Returns
     ///
     /// - `NodeId` - Mounted outline card node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -635,9 +633,7 @@ impl EuvDocPager {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvDocPager`.
-#[component]
-/// Inherent implementation of [`EuvDocPager`].
+/// Component rendering implementation for [`EuvDocPager`].
 impl EuvDocPager {
     /// Renders responsive Previous and Next article navigation cards splitting width 50%/50% on wide viewports (`>= 640px`) and stacking cleanly on narrow screens.
     ///
@@ -648,7 +644,7 @@ impl EuvDocPager {
     /// # Returns
     ///
     /// - `NodeId` - Mounted pager container handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let tokens: ThemeTokens = self.get_tokens();
         let active_route: Signal<String> = self.get_active_route();
@@ -848,9 +844,7 @@ impl EuvDocSectionNav {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvDocSectionNav`.
-#[component]
-/// Inherent implementation of [`EuvDocSectionNav`].
+/// Component rendering implementation for [`EuvDocSectionNav`].
 impl EuvDocSectionNav {
     /// Renders grouped collapsible documentation sections with item count badges and reactive active route indicators.
     ///
@@ -861,7 +855,7 @@ impl EuvDocSectionNav {
     /// # Returns
     ///
     /// - `NodeId` - Mounted sidebar section column handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -1293,9 +1287,7 @@ impl EuvDocMetaBar {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvDocMetaBar`.
-#[component]
-/// Inherent implementation of [`EuvDocMetaBar`].
+/// Component rendering implementation for [`EuvDocMetaBar`].
 impl EuvDocMetaBar {
     /// Renders a wrapping documentation metadata strip composed from `EuvBadge` and `EuvTag`.
     ///
@@ -1306,7 +1298,7 @@ impl EuvDocMetaBar {
     /// # Returns
     ///
     /// - `NodeId` - Mounted metadata bar row handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let mins: usize = self.get_reading_minutes().max(1);
         let words: usize = self.get_word_count();

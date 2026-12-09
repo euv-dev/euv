@@ -18,41 +18,29 @@ pub(crate) const DIFF_GUTTER_ACCENT_WIDTH: f32 = 3.0;
 pub(crate) const DIFF_GUTTER_WIDTH: f32 = 38.0;
 /// Diff sign (`+` / `-`) indicator column width in logical pixels.
 pub(crate) const DIFF_SIGN_WIDTH: f32 = 18.0;
+/// Exact fixed pinned gutter column width in logical pixels for single-column Unified mode (`accent + dual line numbers + padding/gap + sign`).
+pub(crate) const DIFF_UNIFIED_GUTTER_COL_WIDTH: f32 = 109.0;
+/// Exact fixed pinned gutter column width in logical pixels for each Side-by-Side pane (`accent + single line number + padding + sign`).
+pub(crate) const DIFF_SIDE_GUTTER_COL_WIDTH: f32 = 67.0;
 /// Uniform VS Code diff code row minimum height in logical pixels aligned with `EuvCodeBlock`.
 pub(crate) const DIFF_LINE_HEIGHT: f32 = 22.0;
 /// Code line height multiplier aligned with `EuvCodeBlock`.
 pub(crate) const DIFF_CODE_LINE_HEIGHT: f32 = 1.62;
-/// Row tint opacity for added and removed background washes.
+/// Row tint opacity for legacy `diff_line_colors` helper.
 pub(crate) const DIFF_ROW_TINT_ALPHA: u8 = 36;
-/// Gutter tint opacity for added and removed line-number columns in VS Code diff view.
-pub(crate) const DIFF_GUTTER_TINT_ALPHA: u8 = 50;
-/// Inline word highlight tint opacity for changed token spans.
+/// Inline word highlight tint opacity for legacy `diff_line_colors` helper.
 pub(crate) const DIFF_WORD_TINT_ALPHA: u8 = 76;
-/// Subtle blank filler tint opacity for unmatched Side-by-Side diff rows.
-pub(crate) const DIFF_BLANK_TINT_ALPHA: u8 = 38;
-/// File extension suffix for Rust source files.
-pub(crate) const DIFF_EXT_RS: &str = ".rs";
-/// File extension suffix for JSON source files.
-pub(crate) const DIFF_EXT_JSON: &str = ".json";
-/// File extension suffix for TOML configuration files.
-pub(crate) const DIFF_EXT_TOML: &str = ".toml";
-/// File extension suffix for YAML configuration files.
-pub(crate) const DIFF_EXT_YAML: &str = ".yaml";
-/// Short file extension suffix for YAML configuration files.
-pub(crate) const DIFF_EXT_YML: &str = ".yml";
-/// File extension suffix for unified diff files.
-pub(crate) const DIFF_EXT_DIFF: &str = ".diff";
-/// File extension suffix for patch files.
-pub(crate) const DIFF_EXT_PATCH: &str = ".patch";
-/// Canonical display badge for Rust code diffs.
-pub(crate) const DIFF_LANG_RUST_BADGE: &str = "RUST";
-/// Canonical display badge for JSON code diffs.
-pub(crate) const DIFF_LANG_JSON_BADGE: &str = "JSON";
-/// Canonical display badge for TOML code diffs.
-pub(crate) const DIFF_LANG_TOML_BADGE: &str = "TOML";
-/// Canonical display badge for YAML code diffs.
-pub(crate) const DIFF_LANG_YAML_BADGE: &str = "YAML";
-/// Canonical display badge for unified diff text.
-pub(crate) const DIFF_LANG_DIFF_BADGE: &str = "DIFF";
+/// Diagonal hatch spacing in logical pixels for unmatched Side-by-Side diff filler cells (`diffEditor.diagonalFill`).
+pub(crate) const DIFF_DIAGONAL_STEP_PX: f32 = 8.0;
+/// Diagonal hatch stroke width in logical pixels for unmatched Side-by-Side diff filler cells.
+pub(crate) const DIFF_DIAGONAL_STROKE_PX: f32 = 1.0;
+/// Minimum available logical width in pixels required for `DiffViewMode::Auto` to render two-column Side-by-Side layout before collapsing to single-column Unified.
+pub(crate) const DIFF_SIDE_BY_SIDE_MIN_WIDTH: f32 = 760.0;
+/// Inner interactive height in logical pixels for a collapsed unchanged hunk bar.
+pub(crate) const DIFF_COLLAPSE_ROW_HEIGHT: f32 = 28.0;
+/// Total height in logical pixels for a collapsed unchanged hunk bar including its 1px top and bottom borders.
+pub(crate) const DIFF_COLLAPSE_TOTAL_HEIGHT: f32 = 30.0;
+/// Bottom padding reserved below diff code rows so the single pane horizontal scrollbar never overlaps the last line of code.
+pub(crate) const DIFF_HSCROLL_BOTTOM_PAD: f32 = 8.0;
 /// Four-space expansion applied to horizontal tab characters inside rendered diff code spans.
 pub(crate) const DIFF_TAB_SPACES: &str = "    ";

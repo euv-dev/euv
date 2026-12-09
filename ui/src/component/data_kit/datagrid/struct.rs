@@ -36,6 +36,7 @@ pub struct EuvDataGridColumn {
 }
 
 /// Enterprise data grid with multi-column sorting, live search filtering, checkbox selection with select-all, column visibility toggles, zebra/hover rows, pagination, empty-filter state, and horizontal scrolling.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvDataGrid {
     /// Ordered column schema definitions.

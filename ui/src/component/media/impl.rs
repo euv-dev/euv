@@ -41,9 +41,7 @@ impl EuvImage {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvImage`.
-#[component]
-/// Inherent implementation of [`EuvImage`].
+/// Component rendering implementation for [`EuvImage`].
 impl EuvImage {
     /// Renders `EuvImage` into the ambient framework-managed `Context`.
     ///
@@ -54,7 +52,7 @@ impl EuvImage {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
@@ -165,9 +163,7 @@ impl EuvSvgView {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvSvgView`.
-#[component]
-/// Inherent implementation of [`EuvSvgView`].
+/// Component rendering implementation for [`EuvSvgView`].
 impl EuvSvgView {
     /// Renders `EuvSvgView` into the ambient framework-managed `Context`.
     ///
@@ -178,7 +174,7 @@ impl EuvSvgView {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
@@ -325,9 +321,7 @@ impl EuvGifPlayer {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvGifPlayer`.
-#[component]
-/// Inherent implementation of [`EuvGifPlayer`].
+/// Component rendering implementation for [`EuvGifPlayer`].
 impl EuvGifPlayer {
     /// Renders `EuvGifPlayer` into the ambient framework-managed `Context`.
     ///
@@ -338,7 +332,7 @@ impl EuvGifPlayer {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_p: ThemePalette = init_tok.get_palette();
@@ -495,9 +489,7 @@ impl EuvLivePhoto {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvLivePhoto`.
-#[component]
-/// Inherent implementation of [`EuvLivePhoto`].
+/// Component rendering implementation for [`EuvLivePhoto`].
 impl EuvLivePhoto {
     /// Renders `EuvLivePhoto` into the ambient framework-managed `Context`.
     ///
@@ -508,7 +500,7 @@ impl EuvLivePhoto {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -800,9 +792,7 @@ impl EuvVideoPlayer {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvVideoPlayer`.
-#[component]
-/// Inherent implementation of [`EuvVideoPlayer`].
+/// Component rendering implementation for [`EuvVideoPlayer`].
 impl EuvVideoPlayer {
     /// Renders `EuvVideoPlayer` into the ambient framework-managed `Context`.
     ///
@@ -813,7 +803,7 @@ impl EuvVideoPlayer {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_p: ThemePalette = init_tok.get_palette();
@@ -1048,9 +1038,7 @@ impl EuvAudioPlayer {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvAudioPlayer`.
-#[component]
-/// Inherent implementation of [`EuvAudioPlayer`].
+/// Component rendering implementation for [`EuvAudioPlayer`].
 impl EuvAudioPlayer {
     /// Renders `EuvAudioPlayer` into the ambient framework-managed `Context`.
     ///
@@ -1061,7 +1049,7 @@ impl EuvAudioPlayer {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_p: ThemePalette = init_tok.get_palette();
@@ -1290,9 +1278,7 @@ impl EuvPdfViewer {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvPdfViewer`.
-#[component]
-/// Inherent implementation of [`EuvPdfViewer`].
+/// Component rendering implementation for [`EuvPdfViewer`].
 impl EuvPdfViewer {
     /// Renders `EuvPdfViewer` into the ambient framework-managed `Context`.
     ///
@@ -1303,7 +1289,7 @@ impl EuvPdfViewer {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -1600,9 +1586,7 @@ impl EuvHtmlView {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvHtmlView`.
-#[component]
-/// Inherent implementation of [`EuvHtmlView`].
+/// Component rendering implementation for [`EuvHtmlView`].
 impl EuvHtmlView {
     /// Renders `EuvHtmlView` into the ambient framework-managed `Context`.
     ///
@@ -1613,7 +1597,7 @@ impl EuvHtmlView {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();

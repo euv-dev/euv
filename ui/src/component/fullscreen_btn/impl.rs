@@ -515,9 +515,7 @@ impl EuvFullscreenButton {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvFullscreenButton`.
-#[component]
-/// Inherent implementation of [`EuvFullscreenButton`].
+/// Component rendering implementation for [`EuvFullscreenButton`].
 impl EuvFullscreenButton {
     /// Renders `EuvFullscreenButton` into the ambient framework-managed `Context`.
     ///
@@ -528,7 +526,7 @@ impl EuvFullscreenButton {
     /// # Returns
     ///
     /// - `NodeId` - Mounted icon-only fullscreen button root handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let scene: SceneHandle = ctx.get_scene().clone();
         ctx.get_scene().with_write(

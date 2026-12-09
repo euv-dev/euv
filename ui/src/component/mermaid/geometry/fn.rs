@@ -1463,8 +1463,7 @@ pub(crate) fn mermaid_assign_face_port_fractions(
         group.sort_by(|&lhs: &usize, &rhs: &usize| {
             slots[lhs]
                 .get_sort_key()
-                .partial_cmp(&slots[rhs].get_sort_key())
-                .unwrap_or(Ordering::Equal)
+                .total_cmp(&slots[rhs].get_sort_key())
                 .then_with(|| slots[lhs].get_edge_idx().cmp(&slots[rhs].get_edge_idx()))
                 .then_with(|| slots[lhs].get_is_source().cmp(&slots[rhs].get_is_source()))
         });
@@ -2077,20 +2076,16 @@ pub(crate) fn mermaid_order_layer_buckets_bit(
                             .and_then(|sg_id: usize| sg_avg.get(&sg_id).copied())
                             .unwrap_or(rhs.2);
                         lhs_group
-                            .partial_cmp(&rhs_group)
-                            .unwrap_or(Ordering::Equal)
+                            .total_cmp(&rhs_group)
                             .then_with(|| lhs.1.cmp(&rhs.1))
-                            .then_with(|| lhs.2.partial_cmp(&rhs.2).unwrap_or(Ordering::Equal))
+                            .then_with(|| lhs.2.total_cmp(&rhs.2))
                             .then_with(|| lhs.0.cmp(&rhs.0))
                     },
                 );
             } else {
                 bary.sort_by(
                     |lhs: &(usize, Option<usize>, f32), rhs: &(usize, Option<usize>, f32)| {
-                        lhs.2
-                            .partial_cmp(&rhs.2)
-                            .unwrap_or(Ordering::Equal)
-                            .then_with(|| lhs.0.cmp(&rhs.0))
+                        lhs.2.total_cmp(&rhs.2).then_with(|| lhs.0.cmp(&rhs.0))
                     },
                 );
             }
@@ -2347,8 +2342,8 @@ pub(crate) fn mermaid_route_hanan_dijkstra(
         ys.push(rect.get_y() - margin);
         ys.push(rect.bottom() + margin);
     }
-    xs.sort_by(|a: &f32, b: &f32| a.partial_cmp(b).unwrap_or(Ordering::Equal));
-    ys.sort_by(|a: &f32, b: &f32| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+    xs.sort_by(|a: &f32, b: &f32| a.total_cmp(b));
+    ys.sort_by(|a: &f32, b: &f32| a.total_cmp(b));
     let mut ux: Vec<f32> = Vec::with_capacity(xs.len());
     for x in xs.into_iter() {
         if ux.last().is_none_or(|&prev: &f32| (x - prev).abs() > 1.5) {

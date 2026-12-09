@@ -2737,6 +2737,7 @@ fn mermaid_state_cycle_and_markdown_heading_emoji_and_def_list_render_cleanly() 
     }
 }
 
+#[component(lifecycle)]
 #[derive(Clone, Debug, New)]
 struct AppearTrackedPage {
     label: String,
@@ -2744,8 +2745,11 @@ struct AppearTrackedPage {
     disappear_hits: Rc<Cell<u32>>,
 }
 
-#[component(retention = Freeze)]
-impl AppearTrackedPage {
+impl Lifecycle for AppearTrackedPage {
+    fn retention_policy(&self) -> PageRetention {
+        PageRetention::Freeze
+    }
+
     fn on_appear(&self) {
         self.appear_hits.set(self.appear_hits.get() + 1);
     }
@@ -2753,7 +2757,9 @@ impl AppearTrackedPage {
     fn on_disappear(&self) {
         self.disappear_hits.set(self.disappear_hits.get() + 1);
     }
+}
 
+impl AppearTrackedPage {
     fn render(&self) -> NodeId {
         let title: String = self.label.clone();
         let column_group_alpha_style: Style = style! {
@@ -11057,4 +11063,95 @@ fn theme_mode_preference_persistence_across_restart_and_live_system_color_scheme
         theme2.get_mode_preference().get_untracked(),
         ThemeModePreference::Dark
     );
+}
+
+#[test]
+fn ui_panic_free_nan_zoom_inverted_slider_reentrant_vlist_and_nan_chart_sort() {
+    reset_reactive_runtime();
+    let zoom_nan: EuvChartZoomSlice = compute_zoom_slice(100, f32::NAN, f32::NAN);
+    assert!(zoom_nan.get_start_pct().is_finite() && zoom_nan.get_end_pct().is_finite());
+    let dz_nan: EuvChartDataZoom = EuvChartDataZoom::default().range(f32::NAN, f32::NAN);
+    assert!(dz_nan.get_start_pct().is_finite() && dz_nan.get_end_pct().is_finite());
+    let mut chart_state: EuvChartState = EuvChartState::default();
+    chart_state.set_zoom(f32::NAN, f32::NAN, f32::NAN);
+    assert!(chart_state.get_zoom_start_pct().is_finite());
+    assert!(chart_state.get_zoom_end_pct().is_finite());
+    assert!(!chart_state.zoom_by_wheel(f32::NAN, f32::NAN, f32::NAN));
+    let _: bool = chart_state.zoom_by_wheel(-1.0, f32::NAN, f32::NAN);
+    assert!(!chart_state.pan_by_pct(f32::NAN));
+    let mut metrics: ShellViewportMetrics = ShellViewportMetrics::new(
+        200.0,
+        560.0,
+        SafeAreaInsets::new(0.0, 44.0, 0.0, 0.0),
+        true,
+        false,
+        false,
+        true,
+    );
+    let chrome_layout: ResolvedChromeLayout = SideSafeRailStrategy.resolve(&metrics);
+    assert!(chrome_layout.get_dock_left().is_finite());
+    let _: &mut ShellViewportMetrics = metrics.set_viewport_width(0.0).set_viewport_height(0.0);
+    let zero_chrome: ResolvedChromeLayout = SideSafeRailStrategy.resolve(&metrics);
+    assert!(zero_chrome.get_dock_width().is_finite());
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(480, 420).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let tokens: ThemeTokens = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light)
+        .get_tokens()
+        .get();
+    let slider_inv_sig: Signal<f32> = Signal::new(50.0);
+    let slider_nan_sig: Signal<f32> = Signal::new(f32::NAN);
+    let vlist_scroll: Signal<f32> = Signal::new(0.0);
+    let vlist_heights: Rc<RefCell<FenwickHeightTree>> =
+        Rc::new(RefCell::new(FenwickHeightTree::from_heights(vec![
+            24.0, 32.0, 40.0,
+        ])));
+    let mut vlist: EuvVirtualList = EuvVirtualList::new(3, 24.0, vlist_scroll, tokens);
+    let _: &mut EuvVirtualList = vlist.set_variable_heights(Some(Rc::clone(&vlist_heights)));
+    {
+        let _active_borrow: RefMut<'_, FenwickHeightTree> = vlist_heights.borrow_mut();
+        assert_eq!(vlist.max_scroll_y(), 0.0);
+        let _: (usize, usize) = vlist.visible_range();
+    }
+    vlist.scroll_by(f32::NAN);
+    assert!(vlist_scroll.get_untracked().is_finite());
+    let md_sig: Signal<String> = Signal::new("Hello 😀 中文".to_string());
+    let md_sig_mount: Signal<String> = md_sig;
+    let md_stream: Signal<bool> = Signal::new(true);
+    let mut funnel_opt: EuvChartOption = EuvChartOption::default();
+    let _: &mut EuvChartOption = funnel_opt.set_series(vec![EuvChartSeries::new(
+        "Funnel",
+        EuvChartSeriesData::Funnel(
+            EuvChartFunnelSeries::new(vec![
+                EuvChartFunnelStage::new("A", f32::NAN),
+                EuvChartFunnelStage::new("B", 20.0),
+                EuvChartFunnelStage::new("C", 80.0),
+            ])
+            .sort(EuvChartFunnelSort::Descending),
+        ),
+    )]);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root_st: Style = style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Gap(8.0)
+        };
+        let slider_inv: EuvSlider = EuvSlider::new(slider_inv_sig, 100.0, 0.0, tokens);
+        let slider_nan: EuvSlider = EuvSlider::new(slider_nan_sig, f32::NAN, f32::NAN, tokens);
+        let chart_node: NodeId = EuvEChart::new(funnel_opt.clone(), tokens).mount();
+        let md_node: NodeId = EuvStreamingMarkdown::new(md_sig_mount, md_stream, tokens).mount();
+        let root: NodeId = ctx.view(root_st);
+        ctx.append(root, slider_inv.mount());
+        ctx.append(root, slider_nan.mount());
+        ctx.append(root, chart_node);
+        ctx.append(root, md_node);
+        root
+    });
+    let _: FrameStats = app.step_frame().expect("nan and inverted ui frame");
+    let _: bool = md_sig.set("Hello 😀 中文\n\n- item 🚀".to_string());
+    let _: bool = md_stream.set(false);
+    let _: FrameStats = app.step_frame().expect("streaming markdown emoji frame");
 }

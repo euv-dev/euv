@@ -1368,8 +1368,14 @@ impl EuvChartDataZoom {
     /// - `Self` - Updated data-zoom controller.
     #[must_use]
     pub fn range(mut self, start_pct: f32, end_pct: f32) -> Self {
-        let lo: f32 = start_pct.clamp(0.0, 99.0);
-        let hi: f32 = end_pct.clamp(lo + 1.0, 100.0);
+        let safe_start: f32 = if start_pct.is_finite() {
+            start_pct
+        } else {
+            0.0
+        };
+        let safe_end: f32 = if end_pct.is_finite() { end_pct } else { 100.0 };
+        let lo: f32 = safe_start.clamp(0.0, 99.0);
+        let hi: f32 = safe_end.clamp(lo + 1.0, 100.0);
         self.set_start_pct(lo);
         self.set_end_pct(hi);
         self

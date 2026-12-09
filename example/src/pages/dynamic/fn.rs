@@ -1488,8 +1488,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
     let proxy_sig: Signal<String> = Signal::new(init_proxy);
     let detail_sig: Signal<String> = Signal::new(DYNAMIC_PROXY_IDLE_DETAIL.to_string());
     #[cfg(target_arch = "wasm32")]
-    let web_sse_slot: Rc<RefCell<Option<(EventSource, Closure<dyn FnMut(MessageEvent)>)>>> =
-        Rc::new(RefCell::new(None));
+    let web_sse_slot: WebDynamicSseSlot = Rc::new(RefCell::new(None));
     #[cfg(target_arch = "wasm32")]
     {
         let s_persist: Signal<String> = server_sig;
@@ -1656,8 +1655,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
     let ch_slot: String = ch_toggle;
     let cache_slot: Option<PathBuf> = cache_dir_opt;
     #[cfg(target_arch = "wasm32")]
-    let web_sse_btn: Rc<RefCell<Option<(EventSource, Closure<dyn FnMut(MessageEvent)>)>>> =
-        Rc::clone(&web_sse_slot);
+    let web_sse_btn: WebDynamicSseSlot = Rc::clone(&web_sse_slot);
     let connect_btn_slot = move || -> Vec<NodeId> {
         let is_conn: bool = live_status_sig.get().get_connected();
         let label: String = if is_conn {
@@ -1669,8 +1667,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
         let ch_cb: String = ch_slot.clone();
         let cache_cb: Option<PathBuf> = cache_slot.clone();
         #[cfg(target_arch = "wasm32")]
-        let sse_cb: Rc<RefCell<Option<(EventSource, Closure<dyn FnMut(MessageEvent)>)>>> =
-            Rc::clone(&web_sse_btn);
+        let sse_cb: WebDynamicSseSlot = Rc::clone(&web_sse_btn);
         let on_toggle_click = move |_: &UiEvent| {
             if live_status_sig.get_untracked().get_connected() {
                 #[cfg(target_arch = "wasm32")]

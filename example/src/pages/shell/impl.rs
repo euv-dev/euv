@@ -23,10 +23,20 @@ impl ShowcasePage {
     }
 }
 
-/// Declarative `#[component(retention = Freeze)]` generating both `Lifecycle` (Freeze-on-leave + game pause/resume) and `Component` for every showcase route.
-#[component(retention = Freeze)]
-/// Inherent implementation of [`ShowcasePage`].
-impl ShowcasePage {
+/// Lifecycle hooks (`PageRetention::Freeze` + game pause/resume) for [`ShowcasePage`].
+impl Lifecycle for ShowcasePage {
+    /// Declares `PageRetention::Freeze` so departed showcase routes suspend without losing reactive state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Page component reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PageRetention` - Freeze retention strategy.
+    fn retention_policy(&self) -> PageRetention {
+        PageRetention::Freeze
+    }
     /// Records lazy page creation and activates embedded game engines only when their page is displayed.
     ///
     /// # Arguments
@@ -191,7 +201,10 @@ impl ShowcasePage {
             node_style.get_blender_host().freeze();
         }
     }
+}
 
+/// Component rendering implementation for [`ShowcasePage`].
+impl ShowcasePage {
     /// Renders this showcase route lazily inside the ambient framework-managed `Context`.
     ///
     /// # Arguments
@@ -201,7 +214,7 @@ impl ShowcasePage {
     /// # Returns
     ///
     /// - `NodeId` - Mounted page node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         mount_route_by_name(self.get_route(), self.get_state(), self.get_tokens())
     }
 }

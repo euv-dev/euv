@@ -1,6 +1,7 @@
 use super::*;
 
 /// Unified cross-platform icon-only fullscreen enter/exit button matching `EuvEChart` pixel-for-pixel across all 34 themes.
+#[component]
 #[derive(Clone, CustomDebug, Data, Props)]
 pub struct EuvFullscreenButton {
     /// Static visual mode used when `reactive_mode` is `false`.

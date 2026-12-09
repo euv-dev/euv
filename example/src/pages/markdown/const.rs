@@ -25,13 +25,21 @@ pub(crate) const MD_TELEMETRY_CARD_SUB: &str =
     "Real-time copy, hyperlink, checklist, selection, and sizing state.";
 pub(crate) const MD_DOC_CARD_TITLE: &str = "Native GFM, Math & Table Document";
 pub(crate) const MD_DOC_CARD_SUB: &str = "Headings, inline styles, Emoji, LaTeX Math, all 5 GitHub Alerts, Definition Lists, Footnotes, no-ellipsis Fullscreen Tables, Checklists, and Disclosures.";
-pub(crate) const MD_SAMPLE_RUST: &str = r#"#[component(retention = Freeze)]
-impl MarkdownStudioPage {
+pub(crate) const MD_SAMPLE_RUST: &str = r#"#[component(lifecycle)]
+pub struct MarkdownStudioPage;
+
+impl Lifecycle for MarkdownStudioPage {
+    fn retention_policy(&self) -> PageRetention {
+        PageRetention::Freeze
+    }
+
     fn on_freeze(&self, _node: NodeId) {
         emit!(ShowcasePulseEvent { source: "markdown".into(), seq: 1 });
     }
+}
 
-    fn render(&self) -> NodeId {
+impl MarkdownStudioPage {
+    pub fn render(&self) -> NodeId {
         let count: LocalState<i32> = state!(42);
         let long_pipeline_description: &str = "Zero-WebView retained scene graph with coupled 1:1 edge-to-edge route transitions, O(1) clean-subtree caching, and 2D/3D hardware + software rendering";
         let box_style: Style = style! {
@@ -89,7 +97,8 @@ pub(crate) const MD_SAMPLE_DIFF: &str = r##"@@ -1,4 +1,5 @@
 };
 -impl Mountable for MyPage { fn mount(self, ctx: &mut BuildContext) -> NodeId { ... } }
 +#[component(retention = Freeze)]
-+impl MyPage { fn render(&self) -> NodeId { view! { ... } } }"##;
++pub struct MyPage;
++impl MyPage { pub fn render(&self) -> NodeId { view! { ... } } }"##;
 pub(crate) const MD_FULL_DOCUMENT: &str = r##"# Native Rust GFM Markdown & Typography :rocket:
 
 Welcome to **Euv Markdown Studio** :sparkles: — featuring *zero WebView*, ***bold italic typography***, ~~DOM bloat~~, ==highlighted callouts==, exponents 2^16^, chemical H~2~O, exact `Eva Bold` syntax colors, keyboard shortcuts like <kbd>Cmd+K</kbd>, inline math $O(n \log n)$ & $\alpha + \beta = \gamma$, [Documentation Links](https://euv-dev.github.io/euv/), [Reference Links][euv-ref], autolinks <https://euv-dev.github.io/euv/>, and footnotes[^1][^2].
@@ -183,10 +192,6 @@ pub(crate) const MD_TAB_RUST: &str = "Rust";
 pub(crate) const MD_TAB_TS: &str = "TypeScript";
 pub(crate) const MD_TAB_JSON: &str = "JSON";
 pub(crate) const MD_TAB_DIFF: &str = "Diff";
-pub(crate) const MD_LANG_RUST: &str = "rust";
-pub(crate) const MD_LANG_TS: &str = "ts";
-pub(crate) const MD_LANG_JSON: &str = "json";
-pub(crate) const MD_LANG_DIFF: &str = "diff";
 pub(crate) const MD_FILE_RUST: &str = "src/pages/markdown.rs";
 pub(crate) const MD_FILE_TS: &str = "src/pipeline.ts";
 pub(crate) const MD_FILE_JSON: &str = "eva-theme.json";

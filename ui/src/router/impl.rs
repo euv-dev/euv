@@ -1123,9 +1123,7 @@ impl EuvRouterOutlet {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvRouterOutlet` providing lazy page mounting, coupled 1:1 edge-to-edge transitions, per-page scroll preservation across `PageRetention::Freeze`, in-place theme restyling, and automatic OS Back + double-back-to-exit wiring.
-#[component]
-/// Inherent implementation of [`EuvRouterOutlet`].
+/// Component rendering implementation for [`EuvRouterOutlet`].
 impl EuvRouterOutlet {
     /// Renders the lazy lifecycle-managed router outlet into the ambient `Context`.
     ///
@@ -1136,7 +1134,7 @@ impl EuvRouterOutlet {
     /// # Returns
     ///
     /// - `NodeId` - Mounted router outlet container handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         bind_fullscreen_context(&ctx);
         let mut host_style: Style = Style::default();
@@ -2684,9 +2682,7 @@ impl EuvRouterOutlet {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvLink`.
-#[component]
-/// Inherent implementation of [`EuvLink`].
+/// Component rendering implementation for [`EuvLink`].
 impl EuvLink {
     /// Renders a clickable link button that pushes `to` onto `router`.
     ///
@@ -2697,7 +2693,7 @@ impl EuvLink {
     /// # Returns
     ///
     /// - `NodeId` - Mounted link node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let tokens: ThemeTokens = self.get_tokens();
         let to: String = self.get_to().clone();
         let label: String = self.get_label().clone();

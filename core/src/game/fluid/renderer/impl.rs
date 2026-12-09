@@ -1154,8 +1154,8 @@ impl LiquidOpticalRenderer {
         height: u32,
         rgba_out: &mut Vec<u8>,
     ) -> (u32, u32) {
-        let out_w: usize = width.max(32) as usize;
-        let out_h: usize = height.max(32) as usize;
+        let out_w: usize = width.clamp(32, 4096) as usize;
+        let out_h: usize = height.clamp(32, 4096) as usize;
         let needed: usize = out_w * out_h * 4;
         if rgba_out.len() != needed {
             rgba_out.resize(needed, 255);
@@ -1167,8 +1167,10 @@ impl LiquidOpticalRenderer {
         self.ensure_buffers(fw, fh, out_w, out_h);
         let (raw_agitation, fill_shift, has_active_wake, _): (f32, f32, bool, bool) =
             self.build_wake_fields(snapshot);
-        let gx: f32 = snapshot.get_gravity_x();
-        let gy: f32 = snapshot.get_gravity_y();
+        let raw_gx: f32 = snapshot.get_gravity_x();
+        let raw_gy: f32 = snapshot.get_gravity_y();
+        let gx: f32 = if raw_gx.is_finite() { raw_gx } else { 0.0 };
+        let gy: f32 = if raw_gy.is_finite() { raw_gy } else { 9.81 };
         let g_mag: f32 = gx.hypot(gy);
         let raw_roll_rad: f32 = if g_mag > 0.25 { gx.atan2(gy) } else { 0.0 };
         let sun_len: f32 = (OCEAN_SUN_RAW_X * OCEAN_SUN_RAW_X
@@ -1180,7 +1182,12 @@ impl LiquidOpticalRenderer {
             OCEAN_SUN_RAW_Y / sun_len,
             OCEAN_SUN_RAW_Z / sun_len,
         ];
-        let sim_time: f32 = snapshot.get_sim_time_secs();
+        let raw_sim_time: f32 = snapshot.get_sim_time_secs();
+        let sim_time: f32 = if raw_sim_time.is_finite() {
+            raw_sim_time
+        } else {
+            0.0
+        };
         self.ensure_sky_luts(sun_dir, sim_time);
         let mut wave_time_phases: [f32; 8] = [0.0; 8];
         let tau: f32 = PI * 2.0;

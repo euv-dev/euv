@@ -405,8 +405,14 @@ pub(crate) fn build_smooth_value_axis_scale(
 /// - `EuvChartZoomSlice` - Clamped continuous and discrete slice window.
 #[must_use]
 pub fn compute_zoom_slice(total_len: usize, start_pct: f32, end_pct: f32) -> EuvChartZoomSlice {
-    let lo_pct: f32 = start_pct.clamp(0.0, 99.0);
-    let hi_pct: f32 = end_pct.clamp(lo_pct + 1.0, 100.0);
+    let safe_start: f32 = if start_pct.is_finite() {
+        start_pct
+    } else {
+        0.0
+    };
+    let safe_end: f32 = if end_pct.is_finite() { end_pct } else { 100.0 };
+    let lo_pct: f32 = safe_start.clamp(0.0, 99.0);
+    let hi_pct: f32 = safe_end.clamp(lo_pct + 1.0, 100.0);
     if total_len == 0 {
         return EuvChartZoomSlice {
             start_pct: lo_pct,

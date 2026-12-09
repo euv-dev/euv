@@ -1,4 +1,6 @@
 mod r#const;
+#[cfg(target_arch = "wasm32")]
+mod r#enum;
 mod r#fn;
 mod r#impl;
 #[cfg(target_arch = "wasm32")]
@@ -8,8 +10,8 @@ mod r#type;
 
 pub use {r#const::*, r#fn::*, r#struct::*};
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) use r#static::*;
 pub(crate) use r#type::*;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use {r#enum::*, r#static::*};
 
 use super::*;

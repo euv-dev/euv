@@ -48,10 +48,11 @@ pub(crate) fn resolve_viewport_frame_height(
         .get_height()
         .max(safe_min + GAME_VIEWPORT_CHROME_RESERVE);
     let from_aspect: f32 = (vw * 0.72) / safe_aspect;
+    let clamped_min: f32 = safe_min.min(GAME_VIEWPORT_MAX_INLINE_HEIGHT);
     let max_from_vh: f32 = (vh - GAME_VIEWPORT_CHROME_RESERVE)
-        .max(safe_min)
+        .max(clamped_min)
         .min(GAME_VIEWPORT_MAX_INLINE_HEIGHT);
-    from_aspect.clamp(safe_min, max_from_vh)
+    from_aspect.clamp(clamped_min, max_from_vh)
 }
 
 /// Mounts the unified icon-only fullscreen enter/exit button matching `EuvEChart` pixel-for-pixel.

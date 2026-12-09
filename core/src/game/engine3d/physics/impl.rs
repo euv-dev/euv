@@ -311,10 +311,10 @@ impl PhysicsWorld3D {
     ///
     /// - `usize` - Total collisions resolved across all substeps.
     fn step_internal(&mut self, dt: f32, world_opt: Option<&World3D>) -> usize {
-        let total_dt: f32 = dt.clamp(0.0, 0.1);
-        if total_dt <= 0.0 {
+        if !dt.is_finite() || dt <= 0.0 {
             return 0;
         }
+        let total_dt: f32 = dt.clamp(0.0, 0.1);
         let gravity: Vec3 = self.get_gravity();
         let mut max_ratio: f32 = 0.0;
         for body in self.get_bodies().iter() {

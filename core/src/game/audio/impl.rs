@@ -209,3 +209,139 @@ impl SpatialAudioSource3D {
         self
     }
 }
+
+/// Sanitized preset builders and audibility helpers for `ContinuousAudioBed`.
+impl ContinuousAudioBed {
+    /// Returns a completely silent continuous soundscape bed.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - All-zero silent soundscape bed.
+    #[must_use]
+    pub const fn silent() -> Self {
+        Self {
+            engine_active: false,
+            engine_rpm_norm: 0.0,
+            engine_throttle: 0.0,
+            engine_boost: 0.0,
+            engine_cylinders: 12,
+            tire_slip: 0.0,
+            wind_intensity: 0.0,
+            water_ambient: 0.0,
+            water_slosh: 0.0,
+        }
+    }
+
+    /// Constructs a sanitized 3D racing continuous soundscape bed from vehicle telemetry.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Normalized engine RPM in `[0.0, 1.0]`.
+    /// - `f32` - Normalized throttle load in `[0.0, 1.0]`.
+    /// - `f32` - Normalized turbo/nitrous boost spool in `[0.0, 1.0]`.
+    /// - `u8` - Cylinder count (`8` for V8 or `12` for V12).
+    /// - `f32` - Normalized tire slip screech intensity in `[0.0, 1.0]`.
+    /// - `f32` - Normalized aerodynamic wind rush intensity in `[0.0, 1.0]`.
+    /// - `f32` - Optional water hydroplane slosh level in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Sanitized continuous racing audio bed.
+    #[must_use]
+    pub fn racing(
+        rpm_norm: f32,
+        throttle: f32,
+        boost: f32,
+        cylinders: u8,
+        tire_slip: f32,
+        wind: f32,
+        water_slosh: f32,
+    ) -> Self {
+        Self {
+            engine_active: true,
+            engine_rpm_norm: if rpm_norm.is_finite() {
+                rpm_norm.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            engine_throttle: if throttle.is_finite() {
+                throttle.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            engine_boost: if boost.is_finite() {
+                boost.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            engine_cylinders: cylinders.clamp(4, 16),
+            tire_slip: if tire_slip.is_finite() {
+                tire_slip.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            wind_intensity: if wind.is_finite() {
+                wind.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            water_ambient: 0.0,
+            water_slosh: if water_slosh.is_finite() {
+                water_slosh.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+        }
+    }
+
+    /// Constructs a sanitized coastal/vessel liquid water continuous soundscape bed.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Ambient coastal/vessel wave level in `[0.0, 1.0]`.
+    /// - `f32` - Dynamic tilt/stir slosh turbulence level in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Sanitized continuous liquid audio bed.
+    #[must_use]
+    pub fn water(ambient: f32, slosh: f32) -> Self {
+        Self {
+            engine_active: false,
+            engine_rpm_norm: 0.0,
+            engine_throttle: 0.0,
+            engine_boost: 0.0,
+            engine_cylinders: 12,
+            tire_slip: 0.0,
+            wind_intensity: 0.0,
+            water_ambient: if ambient.is_finite() {
+                ambient.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            water_slosh: if slosh.is_finite() {
+                slosh.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+        }
+    }
+
+    /// Returns `true` when any continuous generator layer in this bed has audible energy.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Continuous audio bed reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether mixing this bed produces non-zero audio energy.
+    #[must_use]
+    pub fn is_audible(&self) -> bool {
+        self.get_engine_active()
+            || self.get_tire_slip() > 0.005
+            || self.get_wind_intensity() > 0.005
+            || self.get_water_ambient() > 0.005
+            || self.get_water_slosh() > 0.005
+    }
+}

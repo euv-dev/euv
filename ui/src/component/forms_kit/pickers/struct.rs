@@ -26,6 +26,7 @@ pub struct EuvDateRange {
 }
 
 /// Interactive dual-endpoint calendar range picker with month navigation, hover preview, presets, clear trigger, ESC close, and overlay stack binding.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvDateRangePicker {
     /// Reactive selected date range signal.
@@ -56,6 +57,7 @@ pub struct EuvDateRangePicker {
 }
 
 /// Dual-thumb interactive range slider bound to `Signal<(f32, f32)>` with step snapping, minimum separation guard, pointer + keyboard control, and live value badges.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvRangeSlider {
     /// Reactive `(low, high)` value pair clamped inside `[min, max]`.
@@ -116,6 +118,7 @@ pub struct EuvUploadFileItem {
 }
 
 /// Interactive drag-and-drop / click file upload dropzone paired with a live file queue supporting progress bars, validation, retry, and removal.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvFileUpload {
     /// Reactive list of queued / active / completed upload file items.

@@ -1414,10 +1414,10 @@ impl WeatherPreset3D {
     #[must_use]
     pub const fn base_fog_density(self) -> f32 {
         match self {
-            Self::ClearSunny => 0.0022,
-            Self::PartlyCloudy => 0.0038,
-            Self::MistyFog => 0.0145,
-            Self::Rainstorm => 0.0086,
+            Self::ClearSunny => 0.00045,
+            Self::PartlyCloudy => 0.00095,
+            Self::MistyFog => 0.0068,
+            Self::Rainstorm => 0.0032,
         }
     }
 
@@ -3291,17 +3291,17 @@ impl World3D {
     #[must_use]
     fn curated_skyline_palettes() -> [PbrMaterial; 6] {
         [
-            PbrMaterial::pbr(Color::hex(0xAFA28E), 0.08, 0.62, 0.18)
+            PbrMaterial::pbr(Color::hex(0xC8BCAA), 0.06, 0.60, 0.18)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x3B5368), 0.68, 0.14, 0.76)
+            PbrMaterial::pbr(Color::hex(0x20547A), 0.66, 0.14, 0.76)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x2F3740), 0.74, 0.12, 0.80)
+            PbrMaterial::pbr(Color::hex(0x263B50), 0.72, 0.12, 0.80)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x884A38), 0.04, 0.78, 0.12)
+            PbrMaterial::pbr(Color::hex(0xB44E36), 0.04, 0.76, 0.12)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x2E4D4A), 0.66, 0.15, 0.72)
+            PbrMaterial::pbr(Color::hex(0x1C5A58), 0.64, 0.14, 0.72)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x8D8B86), 0.08, 0.72, 0.16)
+            PbrMaterial::pbr(Color::hex(0xC0BCB4), 0.06, 0.70, 0.16)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
         ]
     }
@@ -3362,10 +3362,10 @@ impl World3D {
     pub fn hero_vehicle_material(style: HeroVehicleStyle) -> PbrMaterial {
         match style {
             HeroVehicleStyle::AventadorV12 => {
-                PbrMaterial::pbr(Color::hex(0xB82518), 0.38, 0.14, 0.52)
+                PbrMaterial::pbr(Color::hex(0xD61B14), 0.28, 0.16, 0.42)
             }
             HeroVehicleStyle::ShelbyCobra => {
-                PbrMaterial::pbr(Color::hex(0x1B3E7A), 0.42, 0.14, 0.52)
+                PbrMaterial::pbr(Color::hex(0x1448A8), 0.30, 0.16, 0.44)
             }
         }
     }
@@ -3677,7 +3677,7 @@ impl World3D {
         let ground_d: f32 = CITY_GROUND_Z_MAX - CITY_GROUND_Z_MIN;
         let ground_cx: f32 = (CITY_GROUND_X_MIN + CITY_GROUND_X_MAX) * 0.5;
         let ground_cz: f32 = (CITY_GROUND_Z_MIN + CITY_GROUND_Z_MAX) * 0.5;
-        let asphalt_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x323437), 0.04, 0.80, 0.14)
+        let asphalt_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x2A2D32), 0.04, 0.82, 0.14)
             .with_surface_detail(SurfaceDetailMode::RoadSurface);
         let road_mesh: usize =
             world.register_mesh(MeshLodChain::from_mesh(build_carved_city_ground_mesh(
@@ -3701,7 +3701,7 @@ impl World3D {
             } = &mut world;
             *road_ground_object_index = Some(road_ground_idx);
         }
-        let ocean_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x164654), 0.05, 0.06, 0.86)
+        let ocean_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0E4E6E), 0.05, 0.06, 0.86)
             .with_surface_detail(SurfaceDetailMode::OceanWater);
         let ocean_mesh: usize =
             world.register_mesh(MeshLodChain::from_mesh(Mesh3D::coastal_ocean_ring(
@@ -3930,7 +3930,7 @@ impl World3D {
             .get_mut_levels()
             .push(Mesh3D::palm_tree_lod1(CITY_PALM_MESH_NAME));
         let palm_mesh: usize = world.register_mesh(palm_chain);
-        let palm_frond_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x435B2E), 0.02, 0.68, 0.05)
+        let palm_frond_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x2E7432), 0.02, 0.66, 0.05)
             .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
         let palm_z_positions: [f32; 6] = [-102.0, -74.0, -46.0, -18.0, 10.0, 38.0];
         for (palm_row, &palm_z) in palm_z_positions.iter().enumerate() {
@@ -4147,8 +4147,8 @@ impl World3D {
                 5.6,
                 -11.5,
                 SculptedVehicleKind::NpcSedan,
-                Color::hex(0xAEB4BC),
-                0.55,
+                Color::hex(0xCFD6DF),
+                0.48,
                 0.18,
             ),
             (
@@ -4156,8 +4156,8 @@ impl World3D {
                 5.6,
                 -11.5,
                 SculptedVehicleKind::NpcCoupe,
-                Color::hex(0x3B4048),
-                0.48,
+                Color::hex(0x1C52A4),
+                0.34,
                 0.16,
             ),
             (
@@ -4165,8 +4165,8 @@ impl World3D {
                 -5.6,
                 13.0,
                 SculptedVehicleKind::NpcSuv,
-                Color::hex(0x1F3D2B),
-                0.36,
+                Color::hex(0x196238),
+                0.28,
                 0.16,
             ),
             (
@@ -4174,8 +4174,8 @@ impl World3D {
                 -5.6,
                 13.0,
                 SculptedVehicleKind::MustangS650,
-                Color::hex(0x7A1E24),
-                0.38,
+                Color::hex(0xC42022),
+                0.26,
                 0.15,
             ),
         ];
@@ -4275,10 +4275,10 @@ impl World3D {
             ),
         ];
         let offroad_finishes: [(Color, f32, f32); 4] = [
-            (Color::hex(0x1E3454), 0.42, 0.16),
-            (Color::hex(0xCFCBC2), 0.18, 0.16),
-            (Color::hex(0x1E2024), 0.32, 0.15),
-            (Color::hex(0x8A7356), 0.46, 0.17),
+            (Color::hex(0x1E4B8E), 0.32, 0.16),
+            (Color::hex(0xE8ECE8), 0.18, 0.16),
+            (Color::hex(0x3A424E), 0.36, 0.15),
+            (Color::hex(0xD48C18), 0.34, 0.16),
         ];
         for (o_idx, &(o_pos, o_yaw, route_id, wp_idx, o_speed, npc_kind)) in
             offroad_specs.iter().enumerate()
@@ -4656,8 +4656,10 @@ impl World3D {
                     * scale,
             cur_elev,
         );
-        let ground_elev: f32 =
+        let center_elev: f32 = city_vehicle_ground_height(pos_east, pos_north, cur_elev);
+        let mean_four_wheel: f32 =
             (front_left_elev + front_right_elev + rear_left_elev + rear_right_elev) * 0.25;
+        let ground_elev: f32 = mean_four_wheel.max(center_elev);
         let wheelbase: f32 =
             ((rear_left_pos.get_z() - front_left_pos.get_z()).abs() * scale).max(1.8);
         let track_width: f32 =
@@ -5407,8 +5409,55 @@ impl World3D {
         if volumetric_fog {
             *weather_fog_density
         } else {
-            (*weather_fog_density * 0.35).max(0.0008)
+            (*weather_fog_density * 0.35).max(0.00018)
         }
+    }
+
+    /// Clamps a camera eye position strictly above the rendered terrain triangle footprint and camera-to-car sightline so hills and ridges can never clip into the lens or near plane.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Player vehicle world position used for boom sightline sampling.
+    /// - `Vec3` - Candidate camera world eye position.
+    /// - `bool` - Whether a stationary/panoramic city camera is active.
+    /// - `f32` - Minimum vertical clearance in meters above the highest nearby terrain sample.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Terrain-safe camera eye position.
+    #[must_use]
+    pub(crate) fn clamp_camera_eye_above_terrain(
+        car_pos: Vec3,
+        mut eye: Vec3,
+        is_city_cam: bool,
+        min_clearance: f32,
+    ) -> Vec3 {
+        let ex: f32 = eye.get_x();
+        let ez: f32 = eye.get_z();
+        let footprint_r: f32 = 0.75;
+        let max_footprint_y: f32 = city_terrain_height(ex, ez)
+            .max(city_terrain_height(ex + footprint_r, ez))
+            .max(city_terrain_height(ex - footprint_r, ez))
+            .max(city_terrain_height(ex, ez + footprint_r))
+            .max(city_terrain_height(ex, ez - footprint_r));
+        if eye.get_y() < max_footprint_y + min_clearance {
+            eye.set_y(max_footprint_y + min_clearance);
+        }
+        if !is_city_cam {
+            let anchor_y: f32 = car_pos.get_y() + 1.65;
+            for frac in [0.25_f32, 0.50_f32, 0.75_f32] {
+                let sample_x: f32 = car_pos.get_x() + (ex - car_pos.get_x()) * frac;
+                let sample_z: f32 = car_pos.get_z() + (ez - car_pos.get_z()) * frac;
+                let sample_y: f32 = anchor_y + (eye.get_y() - anchor_y) * frac;
+                let sample_ground: f32 = city_terrain_height(sample_x, sample_z);
+                let required_y: f32 = sample_ground + 1.15;
+                if sample_y < required_y {
+                    let lift: f32 = (required_y - sample_y) / frac;
+                    eye.set_y(eye.get_y() + lift);
+                }
+            }
+        }
+        eye
     }
 
     /// Returns the human-readable display label for the currently active 3D camera mode.
@@ -5459,39 +5508,39 @@ impl World3D {
             mut neon_scale,
         ): (Vec3, Vec3, Vec3, Vec3, f32, f32, f32, f32, f32, f32, f32) = match tod {
             TimeOfDayPreset3D::MorningSunrise => (
-                Vec3::new(0.68, 0.24, -0.69).normalize(),
-                Vec3::new(2.35, 1.68, 1.12),
-                Vec3::new(0.075, 0.175, 0.42),
-                Vec3::new(0.76, 0.56, 0.38),
+                Vec3::new(0.64, 0.32, -0.70).normalize(),
+                Vec3::new(2.32, 1.78, 1.18),
+                Vec3::new(0.042, 0.168, 0.50),
+                Vec3::new(0.64, 0.44, 0.28),
                 ATMOSPHERE_HOUR_SUNRISE,
-                0.36,
-                1.10,
+                0.34,
+                0.95,
                 0.45,
                 0.65,
                 20.0,
                 0.50,
             ),
             TimeOfDayPreset3D::BrightNoon => (
-                Vec3::new(-0.18, 0.88, -0.44).normalize(),
-                Vec3::new(2.55, 2.46, 2.32),
-                Vec3::new(0.082, 0.245, 0.62),
-                Vec3::new(0.48, 0.66, 0.84),
+                Vec3::new(-0.34, 0.84, -0.42).normalize(),
+                Vec3::new(2.55, 2.48, 2.34),
+                Vec3::new(0.032, 0.185, 0.64),
+                Vec3::new(0.32, 0.60, 0.90),
                 ATMOSPHERE_HOUR_NOON,
-                0.42,
-                1.04,
+                0.36,
+                0.96,
                 0.10,
                 0.28,
                 14.0,
                 0.20,
             ),
             TimeOfDayPreset3D::GoldenSunset => (
-                Vec3::new(-0.16, 0.17, -0.97).normalize(),
-                Vec3::new(2.55, 1.62, 0.92),
-                Vec3::new(0.048, 0.115, 0.285),
-                Vec3::new(0.68, 0.44, 0.26),
+                Vec3::new(-0.56, 0.34, -0.75).normalize(),
+                Vec3::new(2.38, 1.68, 1.02),
+                Vec3::new(0.032, 0.135, 0.48),
+                Vec3::new(0.62, 0.36, 0.19),
                 ATMOSPHERE_HOUR_SUNSET,
                 0.34,
-                1.12,
+                0.95,
                 0.95,
                 1.00,
                 24.0,
@@ -5525,17 +5574,17 @@ impl World3D {
                     base_exposure,
                 ),
                 WeatherPreset3D::PartlyCloudy => (
-                    base_sun_col.scale(0.76),
-                    base_zenith.lerp(Vec3::new(0.32, 0.38, 0.46).scale(sky_luma * 0.85), 0.32),
-                    base_horizon.lerp(Vec3::new(0.62, 0.68, 0.76).scale(sky_luma), 0.26),
-                    base_ambient * 1.08,
+                    base_sun_col.scale(0.84),
+                    base_zenith.lerp(Vec3::new(0.46, 0.58, 0.76).scale(sky_luma * 0.92), 0.18),
+                    base_horizon.lerp(Vec3::new(0.72, 0.80, 0.90).scale(sky_luma), 0.18),
+                    base_ambient * 1.06,
                     base_exposure * 1.02,
                 ),
                 WeatherPreset3D::MistyFog => (
-                    base_sun_col.scale(0.48),
-                    base_zenith.lerp(Vec3::new(0.56, 0.64, 0.72).scale(sky_luma), 0.56),
-                    base_horizon.lerp(Vec3::new(0.74, 0.80, 0.86).scale(sky_luma), 0.62),
-                    base_ambient * 1.18,
+                    base_sun_col.scale(0.56),
+                    base_zenith.lerp(Vec3::new(0.62, 0.72, 0.82).scale(sky_luma), 0.48),
+                    base_horizon.lerp(Vec3::new(0.76, 0.84, 0.92).scale(sky_luma), 0.52),
+                    base_ambient * 1.14,
                     base_exposure * 1.04,
                 ),
                 WeatherPreset3D::Rainstorm => {
@@ -5619,7 +5668,7 @@ impl World3D {
                     PbrMaterial::pbr(Color::hex(0x1E2023), 0.06, 0.44, 0.34)
                         .with_surface_detail(SurfaceDetailMode::RoadSurface)
                 }
-                _ => PbrMaterial::pbr(Color::hex(0x323437), 0.04, 0.80, 0.14)
+                _ => PbrMaterial::pbr(Color::hex(0x2A2D32), 0.04, 0.82, 0.14)
                     .with_surface_detail(SurfaceDetailMode::RoadSurface),
             };
             road_obj.set_material(road_mat);
@@ -8684,6 +8733,7 @@ impl World3D {
         if dt <= 0.0 || !dt.is_finite() {
             return;
         }
+        let dt: f32 = dt.min(0.25);
         self.set_world_time_secs(self.get_world_time_secs() + dt);
         let sim_tick: u64 = self.get_sim_tick().wrapping_add(1);
         self.set_sim_tick(sim_tick);
@@ -9065,8 +9115,8 @@ impl World3D {
                     }
                     self.emit_collision_sparks(wall_contact, wall_normal, imp_norm);
                 }
-                let target_roll: f32 = if post_vlat.abs() > 0.25 {
-                    (-post_vlat * 0.011).clamp(-0.085, 0.085)
+                let target_roll: f32 = if post_vlat.abs() > 0.20 || yaw_rate.abs() > 0.05 {
+                    (-post_vlat * 0.0125 - yaw_rate * post_vfwd * 0.0018).clamp(-0.095, 0.095)
                 } else {
                     0.0
                 };
@@ -9079,13 +9129,10 @@ impl World3D {
                             0.0
                         }
                 } else if boost_active {
-                    0.020 + 0.022 * boost_spool
-                } else if long_accel > 8.0 {
-                    0.018
-                } else if long_accel < -15.0 {
-                    -0.028
+                    (0.020 + 0.022 * boost_spool + (long_accel * 0.0008).clamp(0.0, 0.014))
+                        .clamp(-0.04, 0.05)
                 } else {
-                    0.0
+                    (long_accel * 0.00145).clamp(-0.042, 0.036)
                 };
                 let susp_blend: f32 = 1.0 - (-10.0 * sub_dt).exp();
                 let mut body_roll: f32 = phys.get_body_roll_rad()
@@ -9931,7 +9978,17 @@ impl World3D {
                         .get_position()
                         .add(fwd_c.scale(throttle * 18.0 * dt))
                         .add(right_c.scale(steer * 14.0 * dt));
-                    let eye: Vec3 = Vec3::new(moved.get_x(), moved.get_y().max(1.5), moved.get_z());
+                    let free_floor: f32 = if !self
+                        .get_city_ecosystem()
+                        .get_river_water_objects()
+                        .is_empty()
+                    {
+                        city_terrain_height(moved.get_x(), moved.get_z()) + 1.5
+                    } else {
+                        1.5
+                    };
+                    let eye: Vec3 =
+                        Vec3::new(moved.get_x(), moved.get_y().max(free_floor), moved.get_z());
                     (eye, eye.add(fwd_c.scale(16.0)), CAMERA_BASE_FOV_DEG)
                 }
                 CameraMode3D::CinematicDolly => {
@@ -9978,17 +10035,18 @@ impl World3D {
                     (eye, tgt, 56.0)
                 }
                 CameraMode3D::Chase => {
-                    let chase_dist: f32 = 9.4 + chase_pullback + reverse_blend * 2.4;
+                    let chase_dist: f32 = 9.0 + chase_pullback + reverse_blend * 2.4;
+                    let drift_sway: f32 = phys.get_drift_slip_angle().clamp(-0.35, 0.35) * 1.15;
                     let eye: Vec3 = Vec3::new(
-                        car_pos.get_x() + yaw.sin() * chase_dist,
-                        (car_elev + 4.05 + chase_pullback * 0.12 + reverse_blend * 0.55)
+                        car_pos.get_x() + yaw.sin() * chase_dist + car_right.get_x() * drift_sway,
+                        (car_elev + 3.65 + chase_pullback * 0.10 + reverse_blend * 0.55)
                             .max(water_cam_floor),
-                        car_pos.get_z() + yaw.cos() * chase_dist,
+                        car_pos.get_z() + yaw.cos() * chase_dist + car_right.get_z() * drift_sway,
                     );
                     let tgt: Vec3 = Vec3::new(
-                        car_pos.get_x() - yaw.sin() * 16.0,
-                        car_elev + 2.25 - reverse_blend * 0.65,
-                        car_pos.get_z() - yaw.cos() * 16.0,
+                        car_pos.get_x() - yaw.sin() * 18.0,
+                        car_elev + 2.15 - reverse_blend * 0.65,
+                        car_pos.get_z() - yaw.cos() * 18.0,
                     );
                     (eye, tgt, CAMERA_BASE_FOV_DEG + fov_boost)
                 }
@@ -10018,30 +10076,18 @@ impl World3D {
                     }
                 }
             }
+            let has_terrain: bool = !self
+                .get_city_ecosystem()
+                .get_river_water_objects()
+                .is_empty();
             if !is_interior_cam {
-                let has_terrain: bool = !self
-                    .get_city_ecosystem()
-                    .get_river_water_objects()
-                    .is_empty();
                 if has_terrain {
-                    let eye_ground: f32 =
-                        city_terrain_height(desired_eye.get_x(), desired_eye.get_z());
-                    if desired_eye.get_y() < eye_ground + 1.65 {
-                        desired_eye.set_y(eye_ground + 1.65);
-                    }
-                    if !is_city_cam {
-                        let boom_mid: Vec3 = Vec3::new(
-                            (car_pos.get_x() + desired_eye.get_x()) * 0.5,
-                            (car_pos.get_y() + 1.8 + desired_eye.get_y()) * 0.5,
-                            (car_pos.get_z() + desired_eye.get_z()) * 0.5,
-                        );
-                        let mid_ground: f32 =
-                            city_terrain_height(boom_mid.get_x(), boom_mid.get_z());
-                        if boom_mid.get_y() < mid_ground + 1.25 {
-                            let lift_needed: f32 = (mid_ground + 1.25 - boom_mid.get_y()) * 1.65;
-                            desired_eye.set_y(desired_eye.get_y() + lift_needed);
-                        }
-                    }
+                    desired_eye = Self::clamp_camera_eye_above_terrain(
+                        car_pos,
+                        desired_eye,
+                        is_city_cam,
+                        1.65,
+                    );
                 }
                 let cam_probe: OrientedBox3D = OrientedBox3D::from_bounds(AxisAlignedBox3D::new(
                     desired_eye.sub(Vec3::splat(0.45)),
@@ -10050,6 +10096,14 @@ impl World3D {
                 if let Some(hit) = self.mesh_oriented_box_collision(cam_probe, Some(car_idx)) {
                     desired_eye =
                         desired_eye.add(hit.get_normal().scale(hit.get_penetration() + 0.1));
+                    if has_terrain {
+                        desired_eye = Self::clamp_camera_eye_above_terrain(
+                            car_pos,
+                            desired_eye,
+                            is_city_cam,
+                            1.65,
+                        );
+                    }
                 }
             }
             let prev_cam: Camera3D = self.get_camera();
@@ -10067,8 +10121,13 @@ impl World3D {
                 let follow_rate: f32 = 7.0 + reverse_blend * 5.0;
                 (dt * follow_rate).clamp(0.05, 1.0)
             };
-            cam.set_position(cam.get_position().lerp(desired_eye, smooth));
-            let look_dir: Vec3 = look_target.sub(cam.get_position()).normalize();
+            let mut final_eye: Vec3 = cam.get_position().lerp(desired_eye, smooth);
+            if !is_interior_cam && has_terrain {
+                final_eye =
+                    Self::clamp_camera_eye_above_terrain(car_pos, final_eye, is_city_cam, 1.55);
+            }
+            cam.set_position(final_eye);
+            let look_dir: Vec3 = look_target.sub(final_eye).normalize();
             cam.set_yaw(look_dir.get_z().atan2(look_dir.get_x()));
             cam.set_pitch(look_dir.get_y().clamp(-0.92, 0.92).asin());
             cam.set_fov_deg(desired_fov);

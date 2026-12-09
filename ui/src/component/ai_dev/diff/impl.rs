@@ -40,6 +40,25 @@ impl EuvDiffViewer {
         self
     }
 
+    /// Sets an explicit syntax highlighting language (`EuvCodeLanguage`, built-in variant, or custom string passthrough).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source diff viewer.
+    /// - `LangValue` - Explicit `EuvCodeLanguage` or string tag converted via `Into<EuvCodeLanguage>`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated diff viewer.
+    #[must_use]
+    pub fn language<LangValue>(mut self, language: LangValue) -> Self
+    where
+        LangValue: Into<EuvCodeLanguage>,
+    {
+        let _: &mut Self = self.set_language(language.into());
+        self
+    }
+
     /// Sets the initial layout presentation mode (`Unified` or `SideBySide`).
     ///
     /// # Arguments
@@ -91,14 +110,15 @@ impl EuvDiffViewer {
 
 /// Internal diff row mounting helpers on `EuvDiffViewer`.
 impl EuvDiffViewer {
-    /// Mounts syntax-highlighted inline code spans combining `CodeThemePalette` Eva colors with VS Code word-diff highlights.
+    /// Mounts syntax-highlighted inline code spans combining exact VS Code `Eva Light Bold` / `Eva Dark Bold` colors and font weights with inline word-diff highlights.
     ///
     /// # Arguments
     ///
     /// - `&DiffLine` - Line entry containing text and inline word diff spans.
     /// - `CodeLang` - Pre-resolved code tokenizer language.
-    /// - `(CodeThemePalette, ThemePalette)` - Resolved Eva code palette and active theme palette.
-    /// - `(Color, Color)` - `(row_bg, word_bg)` surfaces for WCAG AA readability guards.
+    /// - `&mut CodeTokenizerState` - Mutable cross-line tokenizer state.
+    /// - `CodeThemePalette` - Resolved Eva code palette.
+    /// - `Color` - Inline changed-word highlight fill (`diffEditor.insertedTextBackground` / `removedTextBackground`).
     ///
     /// # Returns
     ///
@@ -106,15 +126,15 @@ impl EuvDiffViewer {
     fn mount_code_spans(
         line: &DiffLine,
         code_lang: CodeLang,
-        palettes: (CodeThemePalette, ThemePalette),
-        surfaces: (Color, Color),
+        tok_state: &mut CodeTokenizerState,
+        eva: CodeThemePalette,
+        word_bg: Color,
     ) -> Vec<NodeId> {
-        let (eva, palette): (CodeThemePalette, ThemePalette) = palettes;
-        let (row_bg, word_bg): (Color, Color) = surfaces;
-        let segments: Vec<(String, CodeTokenKind, bool)> = intersect_diff_syntax_and_words(
+        let segments: Vec<(String, CodeTokenKind, bool)> = intersect_diff_syntax_and_words_stateful(
             line.get_text().as_str(),
             line.get_word_spans().as_slice(),
             code_lang,
+            tok_state,
         );
         if segments.is_empty() {
             let empty_st: Style = style! {
@@ -142,24 +162,18 @@ impl EuvDiffViewer {
                     } else {
                         seg_text
                     };
-                    let (raw_fg, tok_weight): (Color, FontWeight) = eva.token_style(tok_kind);
-                    let eff_bg: Color = if changed { word_bg } else { row_bg };
-                    let safe_fg: Color = if contrast_ratio(raw_fg, eff_bg) >= CONTRAST_MIN_TEXT {
-                        raw_fg
-                    } else {
-                        palette.readable_foreground_with(raw_fg, eff_bg)
-                    };
+                    let (tok_fg, tok_weight): (Color, FontWeight) = eva.token_style(tok_kind);
                     let mut sp_st: Style = style! {
                         FlexShrink(0.0)
                         FontFamily::Monospace
                         FontSize(CODE_FONT_SIZE)
                         LineHeight(DIFF_CODE_LINE_HEIGHT)
                         tok_weight
-                        TextColor(safe_fg)
+                        TextColor(tok_fg)
                         TextOverflow::Clip
                         TextSelectMode::SelectAndCopy
                     };
-                    if tok_kind == CodeTokenKind::Comment {
+                    if CodeThemePalette::token_is_italic(tok_kind) {
                         let _: &mut TextStyle = sp_st.get_mut_text().set_italic(true);
                     }
                     if changed {
@@ -179,18 +193,24 @@ impl EuvDiffViewer {
             .collect()
     }
 
-    /// Mounts one VS Code-styled unified diff line with gutter accent bar, dual line numbers, vertical divider, `+/-` sign column, and syntax-highlighted word diff spans.
+    /// Mounts one VS Code-styled unified diff line as separate `(gutter_row, code_row)` handles so line numbers stay pinned while all code rows share a single horizontal scroll container.
     ///
     /// # Arguments
     ///
     /// - `&DiffLine` - Line entry to render.
     /// - `CodeLang` - Resolved syntax highlighting language.
+    /// - `&mut CodeTokenizerState` - Mutable cross-line tokenizer state.
     /// - `ThemeTokens` - Active theme tokens.
     ///
     /// # Returns
     ///
-    /// - `NodeId` - Mounted unified diff row handle.
-    fn mount_unified_row(line: &DiffLine, code_lang: CodeLang, tokens: ThemeTokens) -> NodeId {
+    /// - `(NodeId, NodeId)` - Mounted `(gutter_row, code_row)` handles.
+    fn mount_unified_line_parts(
+        line: &DiffLine,
+        code_lang: CodeLang,
+        tok_state: &mut CodeTokenizerState,
+        tokens: ThemeTokens,
+    ) -> (NodeId, NodeId) {
         let mut ctx: Context = current_context();
         let palette: ThemePalette = tokens.get_palette();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
@@ -209,13 +229,13 @@ impl EuvDiffViewer {
             DiffLineKind::Removed => "-",
             DiffLineKind::Context => " ",
         };
-        let row_st: Style = style! {
-            Width(Length::Percent(100.0))
-            MinHeight(Length::Px(DIFF_LINE_HEIGHT))
+        let gutter_row_st: Style = style! {
+            Height(Length::Px(DIFF_LINE_HEIGHT))
+            FlexShrink(0.0)
             FlexDirection::Row
             AlignItems::Stretch
             Background(row_bg)
-            Overflow::Hidden
+            TextSelectMode::None
         };
         let bar_st: Style = style! {
             Width(Length::Px(DIFF_GUTTER_ACCENT_WIDTH))
@@ -232,17 +252,6 @@ impl EuvDiffViewer {
             Background(gutter_bg)
             TextSelectMode::None
         };
-        let gutter_fg: Color =
-            if contrast_ratio(eva.get_line_number(), gutter_bg) >= CONTRAST_MIN_TEXT {
-                eva.get_line_number()
-            } else {
-                palette.readable_foreground_with(eva.get_line_number(), gutter_bg)
-            };
-        let safe_sign_fg: Color = if contrast_ratio(sign_col, row_bg) >= CONTRAST_MIN_TEXT {
-            sign_col
-        } else {
-            palette.readable_foreground_with(sign_col, row_bg)
-        };
         let gutter_st: Style = style! {
             Width(Length::Px(DIFF_GUTTER_WIDTH))
             FlexShrink(0.0)
@@ -251,15 +260,9 @@ impl EuvDiffViewer {
             FontSize(11.5)
             LineHeight(DIFF_CODE_LINE_HEIGHT)
             TextAlign::Right
-            TextColor(gutter_fg)
+            TextColor(eva.get_line_number())
             TextOverflow::Clip
             TextSelectMode::None
-        };
-        let divider_st: Style = style! {
-            Width(Length::Px(1.0))
-            AlignSelf::Stretch
-            FlexShrink(0.0)
-            Background(eva.get_border())
         };
         let sign_st: Style = style! {
             Width(Length::Px(DIFF_SIGN_WIDTH))
@@ -268,26 +271,15 @@ impl EuvDiffViewer {
             FontFamily::Monospace
             FontSize(CODE_FONT_SIZE)
             LineHeight(DIFF_CODE_LINE_HEIGHT)
-            FontWeight::Bold
+            FontWeight::Normal
             TextAlign::Center
-            TextColor(safe_sign_fg)
+            TextColor(sign_col)
             TextOverflow::Clip
             TextSelectMode::None
         };
-        let content_st: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            FlexDirection::Row
-            FlexWrap::NoWrap
-            AlignItems::Center
-            Padding(Edges::new(0.0, SPACE_SM, 0.0, 2.0))
-            Overflow::Scroll
-        };
-        let mut spans_row: NodeId = NodeId::default();
-        let row_node: NodeId = view! {
+        let gutter_row: NodeId = view! {
             row {
-                style: row_st
+                style: gutter_row_st
                 view {
                     style: bar_st
                 }
@@ -302,63 +294,69 @@ impl EuvDiffViewer {
                         { new_str }
                     }
                 }
-                view {
-                    style: divider_st
-                }
                 text {
                     style: sign_st
                     { sign.to_string() }
                 }
-                scroll {
-                    node_ref: spans_row
-                    style: content_st
-                }
+            }
+        };
+        let code_row_st: Style = style! {
+            MinWidth(Length::Percent(100.0))
+            Height(Length::Px(DIFF_LINE_HEIGHT))
+            FlexShrink(0.0)
+            FlexDirection::Row
+            FlexWrap::NoWrap
+            AlignItems::Center
+            Padding(Edges::new(0.0, SPACE_SM, 0.0, 4.0))
+            Background(row_bg)
+        };
+        let mut code_row: NodeId = NodeId::default();
+        let _: NodeId = view! {
+            row {
+                node_ref: code_row
+                style: code_row_st
             }
         };
         let span_nodes: Vec<NodeId> =
-            Self::mount_code_spans(line, code_lang, (eva, palette), (row_bg, word_bg));
+            Self::mount_code_spans(line, code_lang, tok_state, eva, word_bg);
         if !span_nodes.is_empty() {
-            ctx.append_many(spans_row, span_nodes.as_slice());
+            ctx.append_many(code_row, span_nodes.as_slice());
         }
-        row_node
+        (gutter_row, code_row)
     }
 
-    /// Mounts one VS Code-styled half-pane cell inside a Side-by-Side diff row.
+    /// Mounts one VS Code-styled Side-by-Side half-pane line as separate `(gutter_row, code_or_hatch_row)` handles so each pane shares a single horizontal scroll container with zero per-line scrollbars.
     ///
     /// # Arguments
     ///
-    /// - `Option<&DiffLine>` - Optional line occupying this side (`None` renders a VS Code muted blank filler).
-    /// - `bool` - `true` for left (old) column, `false` for right (new) column.
+    /// - `Option<&DiffLine>` - Optional line occupying this side (`None` renders VS Code `diffEditor.diagonalFill` diagonal hatch filler).
+    /// - `bool` - `true` for left (old) pane, `false` for right (new) pane.
     /// - `CodeLang` - Resolved syntax highlighting language.
+    /// - `&mut CodeTokenizerState` - Mutable cross-line tokenizer state.
     /// - `ThemeTokens` - Active theme tokens.
     ///
     /// # Returns
     ///
-    /// - `NodeId` - Mounted half-pane node handle.
-    fn mount_side_cell(
+    /// - `(NodeId, NodeId)` - Mounted `(gutter_row, code_row)` handles for this pane.
+    fn mount_side_line_parts(
         line_opt: Option<&DiffLine>,
         is_left: bool,
         code_lang: CodeLang,
+        tok_state: &mut CodeTokenizerState,
         tokens: ThemeTokens,
-    ) -> NodeId {
+    ) -> (NodeId, NodeId) {
         let mut ctx: Context = current_context();
         let palette: ThemePalette = tokens.get_palette();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let Some(line) = line_opt else {
-            let blank_bg: Color = blend_over(
-                eva.get_border().with_alpha(DIFF_BLANK_TINT_ALPHA),
-                eva.get_header_bg(),
-            );
-            let blank_st: Style = style! {
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                FlexBasis(Length::Px(0.0))
-                MinWidth(Length::Px(0.0))
-                MinHeight(Length::Px(DIFF_LINE_HEIGHT))
+            let diag_color: Color = eva.get_diff_diagonal();
+            let blank_gutter_row_st: Style = style! {
+                Height(Length::Px(DIFF_LINE_HEIGHT))
+                FlexShrink(0.0)
                 FlexDirection::Row
                 AlignItems::Stretch
-                Background(blank_bg)
-                Overflow::Hidden
+                Background(eva.get_background())
+                TextSelectMode::None
             };
             let blank_bar_st: Style = style! {
                 Width(Length::Px(DIFF_GUTTER_ACCENT_WIDTH))
@@ -367,31 +365,62 @@ impl EuvDiffViewer {
                 Background(COLOR_TRANSPARENT)
             };
             let blank_gutter_st: Style = style! {
-                Width(Length::Px(DIFF_GUTTER_WIDTH + SPACE_XS * 2.0))
+                Width(Length::Px(DIFF_GUTTER_WIDTH + SPACE_XS * 2.0 + DIFF_SIGN_WIDTH))
                 AlignSelf::Stretch
                 FlexShrink(0.0)
-                Background(eva.get_header_bg())
+                Background(eva.get_background())
             };
-            let blank_div_st: Style = style! {
-                Width(Length::Px(1.0))
-                AlignSelf::Stretch
-                FlexShrink(0.0)
-                Background(eva.get_border())
-            };
-            return view! {
+            let gutter_row: NodeId = view! {
                 row {
-                    style: blank_st
+                    style: blank_gutter_row_st
                     view {
                         style: blank_bar_st
                     }
                     view {
                         style: blank_gutter_st
                     }
-                    view {
-                        style: blank_div_st
-                    }
                 }
             };
+            let hatch_st: Style = style! {
+                MinWidth(Length::Percent(100.0))
+                Height(Length::Px(DIFF_LINE_HEIGHT))
+                FlexShrink(0.0)
+                AlignSelf::Stretch
+                Background(eva.get_background())
+            };
+            let paint_diagonal = move |bounds: Rect, list: &mut DisplayList| {
+                let w: f32 = bounds.get_width();
+                let h: f32 = bounds.get_height();
+                if w <= 0.0 || h <= 0.0 {
+                    return;
+                }
+                let x0: f32 = bounds.get_x();
+                let y0: f32 = bounds.get_y();
+                let mut offset: f32 = -h;
+                while offset < w + h {
+                    let sx: f32 = (x0 + offset).max(x0);
+                    let sy: f32 = y0 + (sx - (x0 + offset));
+                    let ex: f32 = (x0 + offset + h).min(x0 + w);
+                    let ey: f32 = y0 + (ex - (x0 + offset));
+                    if ex > sx && ey > sy {
+                        list.push(DrawCommand::Line {
+                            from: Point::new(sx, ey),
+                            to: Point::new(ex, sy),
+                            color: diag_color,
+                            width: DIFF_DIAGONAL_STROKE_PX,
+                        });
+                    }
+                    offset += DIFF_DIAGONAL_STEP_PX;
+                }
+            };
+            let hatch_row: NodeId = view! {
+                canvas {
+                    style: hatch_st
+                    caching: CanvasCaching::RetainedStatic
+                    painter: paint_diagonal
+                }
+            };
+            return (gutter_row, hatch_row);
         };
         let (row_bg, gutter_bg, word_bg, sign_col, bar_col): (Color, Color, Color, Color, Color) =
             diff_vscode_line_colors(line.get_kind(), eva, palette);
@@ -407,16 +436,13 @@ impl EuvDiffViewer {
             DiffLineKind::Removed => "-",
             DiffLineKind::Context => " ",
         };
-        let cell_st: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            FlexBasis(Length::Px(0.0))
-            MinWidth(Length::Px(0.0))
-            MinHeight(Length::Px(DIFF_LINE_HEIGHT))
+        let gutter_row_st: Style = style! {
+            Height(Length::Px(DIFF_LINE_HEIGHT))
+            FlexShrink(0.0)
             FlexDirection::Row
             AlignItems::Stretch
             Background(row_bg)
-            Overflow::Hidden
+            TextSelectMode::None
         };
         let bar_st: Style = style! {
             Width(Length::Px(DIFF_GUTTER_ACCENT_WIDTH))
@@ -434,32 +460,15 @@ impl EuvDiffViewer {
             Background(gutter_bg)
             TextSelectMode::None
         };
-        let side_gutter_fg: Color =
-            if contrast_ratio(eva.get_line_number(), gutter_bg) >= CONTRAST_MIN_TEXT {
-                eva.get_line_number()
-            } else {
-                palette.readable_foreground_with(eva.get_line_number(), gutter_bg)
-            };
-        let side_sign_fg: Color = if contrast_ratio(sign_col, row_bg) >= CONTRAST_MIN_TEXT {
-            sign_col
-        } else {
-            palette.readable_foreground_with(sign_col, row_bg)
-        };
         let num_st: Style = style! {
             AlignSelf::Center
             FontFamily::Monospace
             FontSize(11.5)
             LineHeight(DIFF_CODE_LINE_HEIGHT)
             TextAlign::Right
-            TextColor(side_gutter_fg)
+            TextColor(eva.get_line_number())
             TextOverflow::Clip
             TextSelectMode::None
-        };
-        let div_st: Style = style! {
-            Width(Length::Px(1.0))
-            AlignSelf::Stretch
-            FlexShrink(0.0)
-            Background(eva.get_border())
         };
         let sign_st: Style = style! {
             Width(Length::Px(DIFF_SIGN_WIDTH))
@@ -468,26 +477,15 @@ impl EuvDiffViewer {
             FontFamily::Monospace
             FontSize(CODE_FONT_SIZE)
             LineHeight(DIFF_CODE_LINE_HEIGHT)
-            FontWeight::Bold
+            FontWeight::Normal
             TextAlign::Center
-            TextColor(side_sign_fg)
+            TextColor(sign_col)
             TextOverflow::Clip
             TextSelectMode::None
         };
-        let spans_st: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            FlexDirection::Row
-            FlexWrap::NoWrap
-            AlignItems::Center
-            Padding(Edges::new(0.0, SPACE_SM, 0.0, 2.0))
-            Overflow::Scroll
-        };
-        let mut spans_host: NodeId = NodeId::default();
-        let cell_node: NodeId = view! {
+        let gutter_row: NodeId = view! {
             row {
-                style: cell_st
+                style: gutter_row_st
                 view {
                     style: bar_st
                 }
@@ -498,59 +496,537 @@ impl EuvDiffViewer {
                         { num_str }
                     }
                 }
-                view {
-                    style: div_st
-                }
                 text {
                     style: sign_st
                     { sign.to_string() }
                 }
-                scroll {
-                    node_ref: spans_host
-                    style: spans_st
-                }
+            }
+        };
+        let code_row_st: Style = style! {
+            MinWidth(Length::Percent(100.0))
+            Height(Length::Px(DIFF_LINE_HEIGHT))
+            FlexShrink(0.0)
+            FlexDirection::Row
+            FlexWrap::NoWrap
+            AlignItems::Center
+            Padding(Edges::new(0.0, SPACE_SM, 0.0, 4.0))
+            Background(row_bg)
+        };
+        let mut code_row: NodeId = NodeId::default();
+        let _: NodeId = view! {
+            row {
+                node_ref: code_row
+                style: code_row_st
             }
         };
         let span_nodes: Vec<NodeId> =
-            Self::mount_code_spans(line, code_lang, (eva, palette), (row_bg, word_bg));
+            Self::mount_code_spans(line, code_lang, tok_state, eva, word_bg);
         if !span_nodes.is_empty() {
-            ctx.append_many(spans_host, span_nodes.as_slice());
+            ctx.append_many(code_row, span_nodes.as_slice());
         }
-        cell_node
+        (gutter_row, code_row)
     }
 
-    /// Mounts all lines of one visible hunk in either Unified or Side-by-Side VS Code layout.
+    /// Mounts the pinned gutter slice of a collapsed unchanged hunk bar aligned in height with its code-pane counterpart.
     ///
     /// # Arguments
     ///
-    /// - `&[DiffLine]` - Hunk line slice.
-    /// - `DiffViewMode` - Active layout mode.
+    /// - `CodeThemePalette` - Resolved Eva palette.
+    /// - `usize` - Hunk index expanded on click.
+    /// - `Signal<Vec<usize>>` - Expanded hunk index list signal.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted `DIFF_COLLAPSE_TOTAL_HEIGHT` gutter bar handle.
+    fn mount_collapsed_gutter_bar(
+        eva: CodeThemePalette,
+        hunk_index: usize,
+        expanded_hunks_sig: Signal<Vec<usize>>,
+    ) -> NodeId {
+        let wrap_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(DIFF_COLLAPSE_TOTAL_HEIGHT))
+            FlexShrink(0.0)
+            FlexDirection::Column
+            Gap(0.0)
+            CursorIcon::Pointer
+            TextSelectMode::None
+        };
+        let line_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(1.0))
+            FlexShrink(0.0)
+            Background(eva.get_border())
+        };
+        let mid_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(DIFF_COLLAPSE_ROW_HEIGHT))
+            FlexShrink(0.0)
+            Background(eva.get_diff_unchanged_bg())
+        };
+        let on_expand = move |_: &UiEvent| {
+            let mut next: Vec<usize> = expanded_hunks_sig.get_untracked();
+            if !next.contains(&hunk_index) {
+                next.push(hunk_index);
+                let _: bool = expanded_hunks_sig.set(next);
+            }
+        };
+        view! {
+            column {
+                style: wrap_st
+                on_click: on_expand
+                view {
+                    style: line_st
+                }
+                view {
+                    style: mid_st
+                }
+                view {
+                    style: line_st
+                }
+            }
+        }
+    }
+
+    /// Mounts the code-pane slice of a collapsed unchanged hunk bar with disclosure chevron and click-to-expand button.
+    ///
+    /// # Arguments
+    ///
+    /// - `CodeThemePalette` - Resolved Eva palette.
+    /// - `usize` - Number of collapsed unchanged lines.
+    /// - `usize` - Hunk index expanded on click.
+    /// - `Signal<Vec<usize>>` - Expanded hunk index list signal.
+    /// - `bool` - `true` to show the label and disclosure chevron, `false` for a synchronized blank companion bar.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted `DIFF_COLLAPSE_TOTAL_HEIGHT` code-pane bar handle.
+    fn mount_collapsed_code_bar(
+        eva: CodeThemePalette,
+        count: usize,
+        hunk_index: usize,
+        expanded_hunks_sig: Signal<Vec<usize>>,
+        show_label: bool,
+    ) -> NodeId {
+        let btn_lbl: String = format!("Expand {count} unchanged lines");
+        let wrap_st: Style = style! {
+            MinWidth(Length::Percent(100.0))
+            Height(Length::Px(DIFF_COLLAPSE_TOTAL_HEIGHT))
+            FlexShrink(0.0)
+            FlexDirection::Column
+            Gap(0.0)
+        };
+        let line_st: Style = style! {
+            MinWidth(Length::Percent(100.0))
+            Height(Length::Px(1.0))
+            FlexShrink(0.0)
+            Background(eva.get_border())
+        };
+        let row_st: Style = style! {
+            MinWidth(Length::Percent(100.0))
+            Height(Length::Px(DIFF_COLLAPSE_ROW_HEIGHT))
+            FlexShrink(0.0)
+            FlexDirection::Row
+            JustifyContent::Start
+            AlignItems::Center
+            Padding(Edges::symmetric(0.0, SPACE_MD))
+            Gap(SPACE_XS)
+            Background(eva.get_diff_unchanged_bg())
+            CursorIcon::Pointer
+        };
+        let on_expand = move |_: &UiEvent| {
+            let mut next: Vec<usize> = expanded_hunks_sig.get_untracked();
+            if !next.contains(&hunk_index) {
+                next.push(hunk_index);
+                let _: bool = expanded_hunks_sig.set(next);
+            }
+        };
+        if !show_label {
+            return view! {
+                column {
+                    style: wrap_st
+                    view {
+                        style: line_st
+                    }
+                    row {
+                        style: row_st
+                        on_click: on_expand
+                    }
+                    view {
+                        style: line_st
+                    }
+                }
+            };
+        }
+        let chev_st: Style = style! {
+            Width(Length::Px(TREE_CHEVRON_SIZE))
+            Height(Length::Px(TREE_CHEVRON_SIZE))
+            FlexShrink(0.0)
+            AlignSelf::Center
+        };
+        let fold_fg: Color = eva.get_diff_unchanged_fg();
+        let fold_txt_st: Style = style! {
+            AlignSelf::Center
+            FontFamily::Monospace
+            FontSize(11.5)
+            FontWeight::Normal
+            TextColor(fold_fg)
+        };
+        let paint_fold_chev = move |bounds: Rect, list: &mut DisplayList| {
+            draw_disclosure_chevron(false, bounds, list, fold_fg);
+        };
+        view! {
+            column {
+                style: wrap_st
+                view {
+                    style: line_st
+                }
+                row {
+                    style: row_st
+                    role: A11yRole::Button
+                    a11y_label: btn_lbl.clone()
+                    on_click: on_expand
+                    canvas {
+                        style: chev_st
+                        painter: paint_fold_chev
+                    }
+                    text {
+                        style: fold_txt_st
+                        { btn_lbl }
+                    }
+                }
+                view {
+                    style: line_st
+                }
+            }
+        }
+    }
+
+    /// Wraps a pinned gutter row list and a synchronized code row list into one VS Code split pane with a single shared horizontal `ScrollView`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec<NodeId>` - Pinned gutter rows.
+    /// - `Vec<NodeId>` - Horizontally scrollable code rows.
+    /// - `CodeThemePalette` - Resolved Eva palette.
+    /// - `f32` - Exact fixed pinned gutter width in logical pixels.
+    /// - `bool` - `true` when mounted as a 50% flex half-pane inside Side-by-Side mode; `false` for full-width Unified mode.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted split pane handle containing exactly one `ScrollView`.
+    fn mount_split_diff_pane(
+        gutter_rows: Vec<NodeId>,
+        code_rows: Vec<NodeId>,
+        eva: CodeThemePalette,
+        gutter_width: f32,
+        half_width: bool,
+    ) -> NodeId {
+        let mut ctx: Context = current_context();
+        let pane_st: Style = if half_width {
+            style! {
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                FlexBasis(Length::Px(0.0))
+                MinWidth(Length::Px(0.0))
+                FlexDirection::Row
+                AlignItems::Stretch
+                Gap(0.0)
+                Overflow::Hidden
+            }
+        } else {
+            style! {
+                Width(Length::Percent(100.0))
+                MinWidth(Length::Px(0.0))
+                FlexDirection::Row
+                AlignItems::Stretch
+                Gap(0.0)
+                Overflow::Hidden
+            }
+        };
+        let gutter_col_st: Style = style! {
+            Width(Length::Px(gutter_width))
+            MinWidth(Length::Px(gutter_width))
+            MaxWidth(Length::Px(gutter_width))
+            FlexDirection::Column
+            FlexShrink(0.0)
+            Gap(0.0)
+            Padding(Edges::new(0.0, 0.0, DIFF_HSCROLL_BOTTOM_PAD, 0.0))
+            TextSelectMode::None
+        };
+        let divider_st: Style = style! {
+            Width(Length::Px(1.0))
+            AlignSelf::Stretch
+            FlexShrink(0.0)
+            Background(eva.get_border())
+        };
+        let code_h_scroll_st: Style = style! {
+            FlexDirection::Column
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            FlexBasis(Length::Px(0.0))
+            MinWidth(Length::Px(0.0))
+            AlignItems::Start
+            Overflow::Scroll
+            Padding(Edges::new(0.0, 0.0, DIFF_HSCROLL_BOTTOM_PAD, 0.0))
+        };
+        let code_col_st: Style = style! {
+            FlexDirection::Column
+            MinWidth(Length::Percent(100.0))
+            AlignItems::Stretch
+            FlexShrink(0.0)
+            Gap(0.0)
+        };
+        let mut gutter_col: NodeId = NodeId::default();
+        let mut code_col: NodeId = NodeId::default();
+        let pane_node: NodeId = view! {
+            row {
+                style: pane_st
+                column {
+                    node_ref: gutter_col
+                    style: gutter_col_st
+                }
+                view {
+                    style: divider_st
+                }
+                scroll {
+                    style: code_h_scroll_st
+                    column {
+                        node_ref: code_col
+                        style: code_col_st
+                    }
+                }
+            }
+        };
+        if !gutter_rows.is_empty() {
+            ctx.append_many(gutter_col, gutter_rows.as_slice());
+        }
+        if !code_rows.is_empty() {
+            ctx.append_many(code_col, code_rows.as_slice());
+        }
+        pane_node
+    }
+
+    /// Mounts all hunks in single-column Unified mode with one pinned gutter column and one shared horizontal `ScrollView`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[DiffHunk]` - Computed diff hunks.
+    /// - `&[usize]` - Expanded collapsed-hunk indices.
+    /// - `Signal<Vec<usize>>` - Expanded hunk index list signal.
     /// - `CodeLang` - Resolved syntax highlighting language.
     /// - `ThemeTokens` - Active theme tokens.
     ///
     /// # Returns
     ///
-    /// - `Vec<NodeId>` - Mounted row handles.
-    fn mount_hunk_rows(
-        lines: &[DiffLine],
-        mode: DiffViewMode,
+    /// - `NodeId` - Mounted Unified diff body node.
+    fn mount_unified_body(
+        hunks: &[DiffHunk],
+        expanded_list: &[usize],
+        expanded_hunks_sig: Signal<Vec<usize>>,
         code_lang: CodeLang,
         tokens: ThemeTokens,
-    ) -> Vec<NodeId> {
-        if mode == DiffViewMode::Unified {
-            return lines
-                .iter()
-                .map(|ln: &DiffLine| Self::mount_unified_row(ln, code_lang, tokens))
-                .collect();
-        }
+    ) -> NodeId {
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
-        let mut rows: Vec<NodeId> = Vec::new();
-        let mut idx: usize = 0;
-        let pair_row_st: Style = style! {
+        let mut gutter_rows: Vec<NodeId> = Vec::new();
+        let mut code_rows: Vec<NodeId> = Vec::new();
+        for (hunk_index, hunk) in hunks.iter().enumerate() {
+            let is_collapsed: bool =
+                hunk.get_collapsed_unchanged() > 0 && !expanded_list.contains(&hunk_index);
+            if is_collapsed {
+                let count: usize = hunk.get_collapsed_unchanged();
+                gutter_rows.push(Self::mount_collapsed_gutter_bar(
+                    eva,
+                    hunk_index,
+                    expanded_hunks_sig,
+                ));
+                code_rows.push(Self::mount_collapsed_code_bar(
+                    eva,
+                    count,
+                    hunk_index,
+                    expanded_hunks_sig,
+                    true,
+                ));
+                continue;
+            }
+            let mut left_state: CodeTokenizerState = CodeTokenizerState::default();
+            let mut right_state: CodeTokenizerState = CodeTokenizerState::default();
+            for ln in hunk.get_lines().iter() {
+                let active_state: &mut CodeTokenizerState = match ln.get_kind() {
+                    DiffLineKind::Removed => &mut left_state,
+                    DiffLineKind::Added => &mut right_state,
+                    DiffLineKind::Context => {
+                        let _: Vec<CodeSpan> = tokenize_code_line_stateful(
+                            ln.get_text().as_str(),
+                            code_lang,
+                            &mut left_state,
+                        );
+                        &mut right_state
+                    }
+                };
+                let (g_row, c_row): (NodeId, NodeId) =
+                    Self::mount_unified_line_parts(ln, code_lang, active_state, tokens);
+                gutter_rows.push(g_row);
+                code_rows.push(c_row);
+            }
+        }
+        Self::mount_split_diff_pane(
+            gutter_rows,
+            code_rows,
+            eva,
+            DIFF_UNIFIED_GUTTER_COL_WIDTH,
+            false,
+        )
+    }
+
+    /// Mounts all hunks in two-column Side-by-Side mode with one pinned gutter and one horizontal `ScrollView` per pane.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[DiffHunk]` - Computed diff hunks.
+    /// - `&[usize]` - Expanded collapsed-hunk indices.
+    /// - `Signal<Vec<usize>>` - Expanded hunk index list signal.
+    /// - `CodeLang` - Resolved syntax highlighting language.
+    /// - `ThemeTokens` - Active theme tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted Side-by-Side split row node.
+    fn mount_side_by_side_body(
+        hunks: &[DiffHunk],
+        expanded_list: &[usize],
+        expanded_hunks_sig: Signal<Vec<usize>>,
+        code_lang: CodeLang,
+        tokens: ThemeTokens,
+    ) -> NodeId {
+        let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
+        let mut left_gutters: Vec<NodeId> = Vec::new();
+        let mut left_codes: Vec<NodeId> = Vec::new();
+        let mut right_gutters: Vec<NodeId> = Vec::new();
+        let mut right_codes: Vec<NodeId> = Vec::new();
+        for (hunk_index, hunk) in hunks.iter().enumerate() {
+            let is_collapsed: bool =
+                hunk.get_collapsed_unchanged() > 0 && !expanded_list.contains(&hunk_index);
+            if is_collapsed {
+                let count: usize = hunk.get_collapsed_unchanged();
+                left_gutters.push(Self::mount_collapsed_gutter_bar(
+                    eva,
+                    hunk_index,
+                    expanded_hunks_sig,
+                ));
+                left_codes.push(Self::mount_collapsed_code_bar(
+                    eva,
+                    count,
+                    hunk_index,
+                    expanded_hunks_sig,
+                    true,
+                ));
+                right_gutters.push(Self::mount_collapsed_gutter_bar(
+                    eva,
+                    hunk_index,
+                    expanded_hunks_sig,
+                ));
+                right_codes.push(Self::mount_collapsed_code_bar(
+                    eva,
+                    count,
+                    hunk_index,
+                    expanded_hunks_sig,
+                    false,
+                ));
+                continue;
+            }
+            let lines: &[DiffLine] = hunk.get_lines().as_slice();
+            let mut left_state: CodeTokenizerState = CodeTokenizerState::default();
+            let mut right_state: CodeTokenizerState = CodeTokenizerState::default();
+            let mut idx: usize = 0;
+            while idx < lines.len() {
+                if lines[idx].get_kind() == DiffLineKind::Context {
+                    let (lg, lc): (NodeId, NodeId) = Self::mount_side_line_parts(
+                        Some(&lines[idx]),
+                        true,
+                        code_lang,
+                        &mut left_state,
+                        tokens,
+                    );
+                    let (rg, rc): (NodeId, NodeId) = Self::mount_side_line_parts(
+                        Some(&lines[idx]),
+                        false,
+                        code_lang,
+                        &mut right_state,
+                        tokens,
+                    );
+                    left_gutters.push(lg);
+                    left_codes.push(lc);
+                    right_gutters.push(rg);
+                    right_codes.push(rc);
+                    idx += 1;
+                    continue;
+                }
+                let rem_start: usize = idx;
+                while idx < lines.len() && lines[idx].get_kind() == DiffLineKind::Removed {
+                    idx += 1;
+                }
+                let rem_end: usize = idx;
+                let add_start: usize = idx;
+                while idx < lines.len() && lines[idx].get_kind() == DiffLineKind::Added {
+                    idx += 1;
+                }
+                let add_end: usize = idx;
+                let max_pair: usize = (rem_end - rem_start).max(add_end - add_start);
+                let mut pair_index: usize = 0;
+                while pair_index < max_pair {
+                    let left_opt: Option<&DiffLine> = if rem_start + pair_index < rem_end {
+                        Some(&lines[rem_start + pair_index])
+                    } else {
+                        None
+                    };
+                    let right_opt: Option<&DiffLine> = if add_start + pair_index < add_end {
+                        Some(&lines[add_start + pair_index])
+                    } else {
+                        None
+                    };
+                    let (lg, lc): (NodeId, NodeId) = Self::mount_side_line_parts(
+                        left_opt,
+                        true,
+                        code_lang,
+                        &mut left_state,
+                        tokens,
+                    );
+                    let (rg, rc): (NodeId, NodeId) = Self::mount_side_line_parts(
+                        right_opt,
+                        false,
+                        code_lang,
+                        &mut right_state,
+                        tokens,
+                    );
+                    left_gutters.push(lg);
+                    left_codes.push(lc);
+                    right_gutters.push(rg);
+                    right_codes.push(rc);
+                    pair_index += 1;
+                }
+            }
+        }
+        let left_pane: NodeId = Self::mount_split_diff_pane(
+            left_gutters,
+            left_codes,
+            eva,
+            DIFF_SIDE_GUTTER_COL_WIDTH,
+            true,
+        );
+        let right_pane: NodeId = Self::mount_split_diff_pane(
+            right_gutters,
+            right_codes,
+            eva,
+            DIFF_SIDE_GUTTER_COL_WIDTH,
+            true,
+        );
+        let split_row_st: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Row
             AlignItems::Stretch
             Gap(0.0)
+            Overflow::Hidden
         };
         let split_div_st: Style = style! {
             Width(Length::Px(1.0))
@@ -558,70 +1034,20 @@ impl EuvDiffViewer {
             FlexShrink(0.0)
             Background(eva.get_border())
         };
-        while idx < lines.len() {
-            if lines[idx].get_kind() == DiffLineKind::Context {
-                let left_cell: NodeId =
-                    Self::mount_side_cell(Some(&lines[idx]), true, code_lang, tokens);
-                let right_cell: NodeId =
-                    Self::mount_side_cell(Some(&lines[idx]), false, code_lang, tokens);
-                rows.push(view! {
-                    row {
-                        style: pair_row_st
-                        { left_cell }
-                        view {
-                            style: split_div_st
-                        }
-                        { right_cell }
-                    }
-                });
-                idx += 1;
-                continue;
-            }
-            let rem_start: usize = idx;
-            while idx < lines.len() && lines[idx].get_kind() == DiffLineKind::Removed {
-                idx += 1;
-            }
-            let rem_end: usize = idx;
-            let add_start: usize = idx;
-            while idx < lines.len() && lines[idx].get_kind() == DiffLineKind::Added {
-                idx += 1;
-            }
-            let add_end: usize = idx;
-            let max_pair: usize = (rem_end - rem_start).max(add_end - add_start);
-            let mut pair_index: usize = 0;
-            while pair_index < max_pair {
-                let left_opt: Option<&DiffLine> = if rem_start + pair_index < rem_end {
-                    Some(&lines[rem_start + pair_index])
-                } else {
-                    None
-                };
-                let right_opt: Option<&DiffLine> = if add_start + pair_index < add_end {
-                    Some(&lines[add_start + pair_index])
-                } else {
-                    None
-                };
-                let left_cell: NodeId = Self::mount_side_cell(left_opt, true, code_lang, tokens);
-                let right_cell: NodeId = Self::mount_side_cell(right_opt, false, code_lang, tokens);
-                rows.push(view! {
-                    row {
-                        style: pair_row_st
-                        { left_cell }
-                        view {
-                            style: split_div_st
-                        }
-                        { right_cell }
-                    }
-                });
-                pair_index += 1;
+        view! {
+            row {
+                style: split_row_st
+                { left_pane }
+                view {
+                    style: split_div_st
+                }
+                { right_pane }
             }
         }
-        rows
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvDiffViewer`.
-#[component]
-/// Inherent implementation of [`EuvDiffViewer`].
+/// Component rendering implementation for [`EuvDiffViewer`].
 impl EuvDiffViewer {
     /// Renders `EuvDiffViewer` using `EuvCodeBlock`'s VS Code `Eva Light Bold` / `Eva Dark Bold` chrome, syntax highlighting, Unified/Side-by-Side diff layout, inline word highlights, and collapsible unchanged blocks.
     ///
@@ -632,7 +1058,7 @@ impl EuvDiffViewer {
     /// # Returns
     ///
     /// - `NodeId` - Mounted diff viewer root handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -653,6 +1079,7 @@ impl EuvDiffViewer {
             new_text,
             old_title,
             new_title,
+            language,
             style,
             ..
         } = self;
@@ -672,8 +1099,12 @@ impl EuvDiffViewer {
         } else {
             new_text.as_str()
         };
-        let (lang_badge_lbl, code_lang): (String, CodeLang) =
-            resolve_diff_code_lang(left_title.as_str(), right_title.as_str(), sample_src);
+        let (lang_badge_lbl, code_lang): (String, CodeLang) = resolve_diff_code_lang(
+            language,
+            left_title.as_str(),
+            right_title.as_str(),
+            sample_src,
+        );
         let lines: Vec<DiffLine> = compute_line_diff(old_text.as_str(), new_text.as_str());
         let summary: DiffSummary = summarize_diff(lines.as_slice());
         let hunks: Rc<Vec<DiffHunk>> = Rc::new(if collapse_unchanged {
@@ -688,10 +1119,14 @@ impl EuvDiffViewer {
                 0,
             )]
         });
+        let style_override: Option<Style> = *style;
+        let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let mode_sig: Signal<DiffViewMode> = Signal::new(init_mode);
         let expanded_hunks_sig: Signal<Vec<usize>> = Signal::new(Vec::new());
         let root_st: Style = style! {
             Width(Length::Percent(100.0))
+            MaxWidth(Length::Percent(100.0))
+            MinWidth(Length::Px(0.0))
             FlexDirection::Column
             Gap(0.0)
             Padding(Edges::all(0.0))
@@ -700,7 +1135,7 @@ impl EuvDiffViewer {
             Radius(outer_rad)
             Overflow::Hidden
         }
-        .with_overrides(*style);
+        .with_overrides(style_override);
         let mut header_st: Style = style! {
             Width(Length::Percent(100.0))
             FlexDirection::Row
@@ -814,8 +1249,8 @@ impl EuvDiffViewer {
             MinHeight(Length::Px(0.0))
             FlexDirection::Column
             Gap(0.0)
-            Padding(Edges::symmetric(SPACE_XS, 0.0))
-            Overflow::Scroll
+            Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
+            Overflow::Hidden
         };
         let added_label: String = format!("+{}", summary.get_added());
         let removed_label: String = format!("-{}", summary.get_removed());
@@ -913,7 +1348,10 @@ impl EuvDiffViewer {
         let right_title_rc: Rc<str> = Rc::from(right_title.as_str());
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect = Effect::new(move || {
-                let cur_mode: DiffViewMode = mode_sig.get();
+                let raw_mode: DiffViewMode = mode_sig.get();
+                let vp_w: f32 = vp_sig.get().get_width();
+                let avail_w: f32 = resolve_diff_available_width(vp_w, style_override);
+                let cur_mode: DiffViewMode = resolve_effective_diff_mode(raw_mode, avail_w);
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
                 let btns: Vec<NodeId> = with_context(ctx_mode.clone(), || {
                     let unified_btn: NodeId = if cur_mode == DiffViewMode::Unified {
@@ -953,7 +1391,10 @@ impl EuvDiffViewer {
                 handle_mode.replace_children_safe(mode_host, btns);
             });
             Effect::new(move || {
-                let cur_mode: DiffViewMode = mode_sig.get();
+                let raw_mode: DiffViewMode = mode_sig.get();
+                let vp_w: f32 = vp_sig.get().get_width();
+                let avail_w: f32 = resolve_diff_available_width(vp_w, style_override);
+                let cur_mode: DiffViewMode = resolve_effective_diff_mode(raw_mode, avail_w);
                 let expanded_list: Vec<usize> = expanded_hunks_sig.get();
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
                 let live_pal: ThemePalette = tok.get_palette();
@@ -1140,102 +1581,21 @@ impl EuvDiffViewer {
                                 }
                             }
                         });
-                    }
-                    for (hunk_index, hunk) in hunks.iter().enumerate() {
-                        let is_collapsed: bool = hunk.get_collapsed_unchanged() > 0
-                            && !expanded_list.contains(&hunk_index);
-                        if is_collapsed {
-                            let count: usize = hunk.get_collapsed_unchanged();
-                            let btn_lbl: String = format!("Expand {count} unchanged lines");
-                            let collapse_wrap_st: Style = style! {
-                                Width(Length::Percent(100.0))
-                                FlexDirection::Column
-                                Gap(0.0)
-                            };
-                            let collapse_line_st: Style = style! {
-                                Width(Length::Percent(100.0))
-                                Height(Length::Px(1.0))
-                                Background(eva.get_border())
-                            };
-                            let collapse_row_st: Style = style! {
-                                Width(Length::Percent(100.0))
-                                Height(Length::Px(28.0))
-                                FlexDirection::Row
-                                JustifyContent::Center
-                                AlignItems::Center
-                                Gap(SPACE_XS)
-                                Background(eva.get_header_bg())
-                                CursorIcon::Pointer
-                            };
-                            let chev_st: Style = style! {
-                                Width(Length::Px(TREE_CHEVRON_SIZE))
-                                Height(Length::Px(TREE_CHEVRON_SIZE))
-                                FlexShrink(0.0)
-                                AlignSelf::Center
-                            };
-                            let safe_fold_fg: Color =
-                                if contrast_ratio(eva.get_function(), eva.get_header_bg())
-                                    >= CONTRAST_MIN_TEXT
-                                {
-                                    eva.get_function()
-                                } else {
-                                    live_pal.readable_foreground_with(
-                                        eva.get_function(),
-                                        eva.get_header_bg(),
-                                    )
-                                };
-                            let fold_txt_st: Style = style! {
-                                AlignSelf::Center
-                                FontFamily::Monospace
-                                FontSize(11.5)
-                                FontWeight::Medium
-                                TextColor(safe_fold_fg)
-                            };
-                            let chev_col: Color = safe_fold_fg;
-                            let paint_fold_chev = move |bounds: Rect, list: &mut DisplayList| {
-                                draw_disclosure_chevron(false, bounds, list, chev_col);
-                            };
-                            let on_expand = move |_: &UiEvent| {
-                                let mut next: Vec<usize> = expanded_hunks_sig.get_untracked();
-                                if !next.contains(&hunk_index) {
-                                    next.push(hunk_index);
-                                    let _: bool = expanded_hunks_sig.set(next);
-                                }
-                            };
-                            built.push(view! {
-                                column {
-                                    style: collapse_wrap_st
-                                    view {
-                                        style: collapse_line_st
-                                    }
-                                    row {
-                                        style: collapse_row_st
-                                        role: A11yRole::Button
-                                        a11y_label: btn_lbl.clone()
-                                        on_click: on_expand
-                                        canvas {
-                                            style: chev_st
-                                            painter: paint_fold_chev
-                                        }
-                                        text {
-                                            style: fold_txt_st
-                                            { btn_lbl }
-                                        }
-                                    }
-                                    view {
-                                        style: collapse_line_st
-                                    }
-                                }
-                            });
-                        } else {
-                            let hunk_rows: Vec<NodeId> = Self::mount_hunk_rows(
-                                hunk.get_lines().as_slice(),
-                                cur_mode,
-                                code_lang,
-                                tok,
-                            );
-                            built.extend(hunk_rows);
-                        }
+                        built.push(Self::mount_side_by_side_body(
+                            hunks.as_slice(),
+                            expanded_list.as_slice(),
+                            expanded_hunks_sig,
+                            code_lang,
+                            tok,
+                        ));
+                    } else {
+                        built.push(Self::mount_unified_body(
+                            hunks.as_slice(),
+                            expanded_list.as_slice(),
+                            expanded_hunks_sig,
+                            code_lang,
+                            tok,
+                        ));
                     }
                     built
                 });

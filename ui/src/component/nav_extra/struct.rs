@@ -1,6 +1,7 @@
 use super::*;
 
 /// Horizontal breadcrumb trail separated by `/` with optional reactive active segment selection.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvBreadcrumb {
     /// Ordered trail labels.
@@ -16,6 +17,7 @@ pub struct EuvBreadcrumb {
 }
 
 /// Interactive page navigation bar bound to `Signal<usize>`.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvPagination {
     /// Current 1-based page number signal.
@@ -30,6 +32,7 @@ pub struct EuvPagination {
 }
 
 /// Multi-step progress indicator bound to `Signal<usize>`.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvSteps {
     /// Step titles.
@@ -52,6 +55,7 @@ pub struct EuvAccordionItem {
 }
 
 /// Reactive accordion expanding one active section at a time.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvAccordion {
     /// Accordion entries.
@@ -65,6 +69,7 @@ pub struct EuvAccordion {
 }
 
 /// Table-of-contents outline panel with active anchor selection.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvToc {
     /// Ordered section heading labels.

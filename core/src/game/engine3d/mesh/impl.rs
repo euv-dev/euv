@@ -501,18 +501,40 @@ impl Mesh3D {
         indices: Vec<[u32; 3]>,
         material: PbrMaterial,
     ) -> Self {
+        let vert_count: usize = vertices.len();
         let mut bounds: AxisAlignedBox3D = AxisAlignedBox3D::empty();
+        let mut expanded_any: bool = false;
         for item_val in vertices.iter() {
-            bounds.expand_point(item_val.get_position());
+            let pos: Vec3 = item_val.get_position();
+            if pos.get_x().is_finite() && pos.get_y().is_finite() && pos.get_z().is_finite() {
+                bounds.expand_point(pos);
+                expanded_any = true;
+            }
         }
-        if vertices.is_empty() {
+        if !expanded_any {
             bounds = AxisAlignedBox3D::new(Vec3::zero(), Vec3::zero());
         }
-        let meshlets: Vec<Meshlet3D> = Self::build_meshlets_from_parts(&vertices, &indices);
+        let clean_indices: Vec<[u32; 3]> = if indices.iter().all(|tri: &[u32; 3]| {
+            (tri[0] as usize) < vert_count
+                && (tri[1] as usize) < vert_count
+                && (tri[2] as usize) < vert_count
+        }) {
+            indices
+        } else {
+            indices
+                .into_iter()
+                .filter(|tri: &[u32; 3]| {
+                    (tri[0] as usize) < vert_count
+                        && (tri[1] as usize) < vert_count
+                        && (tri[2] as usize) < vert_count
+                })
+                .collect()
+        };
+        let meshlets: Vec<Meshlet3D> = Self::build_meshlets_from_parts(&vertices, &clean_indices);
         Self {
             name,
             vertices,
-            indices,
+            indices: clean_indices,
             bounds,
             material,
             sub_materials: Vec::new(),
@@ -1457,9 +1479,9 @@ impl Mesh3D {
     #[must_use]
     pub fn building_art_deco_tower(name: &str, material: PbrMaterial) -> Self {
         let sub_materials: Vec<PbrMaterial> = Self::building_sub_materials(
-            Color::hex(0xA69882),
-            Color::hex(0x8F764F),
-            Color::hex(0xE6B87A),
+            Color::hex(0xC8B9A0),
+            Color::hex(0xA8844A),
+            Color::hex(0xF0C47C),
         );
         let slot_facade: u16 = 0;
         let slot_stone: u16 = 1;
@@ -1598,9 +1620,9 @@ impl Mesh3D {
     #[must_use]
     pub fn building_chamfered_glass_tower(name: &str, material: PbrMaterial) -> Self {
         let sub_materials: Vec<PbrMaterial> = Self::building_sub_materials(
-            Color::hex(0x7E8082),
-            Color::hex(0x9BA0A6),
-            Color::hex(0xE8DEC8),
+            Color::hex(0x8C96A0),
+            Color::hex(0xB4BDC6),
+            Color::hex(0xEDE2CC),
         );
         let slot_facade: u16 = 0;
         let slot_slab: u16 = 1;
@@ -1705,9 +1727,9 @@ impl Mesh3D {
     #[must_use]
     pub fn building_twisted_spire_tower(name: &str, material: PbrMaterial) -> Self {
         let sub_materials: Vec<PbrMaterial> = Self::building_sub_materials(
-            Color::hex(0x3E4044),
-            Color::hex(0xB6B8BC),
-            Color::hex(0xDCE2E8),
+            Color::hex(0x3B4C5E),
+            Color::hex(0xC6CDD6),
+            Color::hex(0xE2ECF4),
         );
         let slot_facade: u16 = 0;
         let slot_base: u16 = 1;
@@ -1811,9 +1833,9 @@ impl Mesh3D {
     #[must_use]
     pub fn building_cantilever_tech_tower(name: &str, material: PbrMaterial) -> Self {
         let sub_materials: Vec<PbrMaterial> = Self::building_sub_materials(
-            Color::hex(0x56585C),
-            Color::hex(0xA8ACB0),
-            Color::hex(0xE2BA78),
+            Color::hex(0x4E5C6C),
+            Color::hex(0xBEC4CC),
+            Color::hex(0xECC278),
         );
         let slot_facade: u16 = 0;
         let slot_frame: u16 = 1;
@@ -1920,9 +1942,9 @@ impl Mesh3D {
     #[must_use]
     pub fn building_cylindrical_landmark(name: &str, material: PbrMaterial) -> Self {
         let sub_materials: Vec<PbrMaterial> = Self::building_sub_materials(
-            Color::hex(0xB4ADA2),
-            Color::hex(0xC0C2C4),
-            Color::hex(0xE4D8C0),
+            Color::hex(0xCBC2B4),
+            Color::hex(0xCED2D8),
+            Color::hex(0xECE0C8),
         );
         let slot_facade: u16 = 0;
         let slot_stone: u16 = 1;
@@ -2040,9 +2062,9 @@ impl Mesh3D {
     #[must_use]
     pub fn building_boutique_podium_block(name: &str, material: PbrMaterial) -> Self {
         let sub_materials: Vec<PbrMaterial> = Self::building_sub_materials(
-            Color::hex(0xA4947E),
-            Color::hex(0x7D6544),
-            Color::hex(0xE6C284),
+            Color::hex(0xC6B498),
+            Color::hex(0x967648),
+            Color::hex(0xF0CA86),
         );
         let slot_facade: u16 = 0;
         let slot_stone: u16 = 1;
@@ -2364,13 +2386,13 @@ impl Mesh3D {
     /// - `Self` - Multi-material palm tree mesh (`slot 0` warm bark trunk, `slot 1` emerald tropical fronds).
     #[must_use]
     pub fn palm_tree(name: &str) -> Self {
-        let bark_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x5E4E40), 0.90);
-        let frond_top_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x435B2E), 0.02, 0.68, 0.05)
+        let bark_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x6E5640), 0.90);
+        let frond_top_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x2E7432), 0.02, 0.66, 0.05)
             .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
-        let frond_under_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x2E4220), 0.02, 0.74, 0.04)
+        let frond_under_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x1E5824), 0.02, 0.72, 0.04)
             .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
-        let crownshaft_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x526438), 0.76);
-        let coconut_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x5A4028), 0.80);
+        let crownshaft_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x427A34), 0.74);
+        let coconut_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x644428), 0.80);
         let sub_materials: Vec<PbrMaterial> =
             vec![bark_mat, frond_under_mat, crownshaft_mat, coconut_mat];
         let mut vertices: Vec<Vertex3D> = Vec::with_capacity(2200);
@@ -2649,12 +2671,12 @@ impl Mesh3D {
     /// - `Self` - Sculpted `LOD1` multi-material coastal palm mesh.
     #[must_use]
     pub fn palm_tree_lod1(name: &str) -> Self {
-        let bark_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x645446), 0.90);
-        let frond_sun_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x4A6233), 0.68)
+        let bark_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x6E5640), 0.90);
+        let frond_sun_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x327834), 0.66)
             .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
-        let frond_shade_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x334824), 0.74)
+        let frond_shade_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x205C26), 0.72)
             .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
-        let crown_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x56683B), 0.76);
+        let crown_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x447C36), 0.74);
         let sub_materials: Vec<PbrMaterial> = vec![bark_mat, frond_shade_mat, crown_mat];
         let mut vertices: Vec<Vertex3D> = Vec::with_capacity(280);
         let mut indices: Vec<[u32; 3]> = Vec::with_capacity(240);

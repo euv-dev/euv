@@ -46,6 +46,20 @@ impl Default for MacOsPlatform {
 
 /// AppKit system event injection and deferred-reveal helpers for `MacOsPlatform`.
 impl MacOsPlatform {
+    /// Clamps a physical Metal drawable or texture dimension into `[1, MACOS_METAL_MAX_TEXTURE_DIM]` so Metal never aborts on zero or oversized dimensions.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Requested physical dimension in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Safe Metal dimension in `[1, 16384]`.
+    #[must_use]
+    pub fn clamp_metal_drawable_dimension(dim: u32) -> u32 {
+        dim.clamp(1, MACOS_METAL_MAX_TEXTURE_DIM)
+    }
+
     /// Enqueues a normalized macOS `SystemEvent` to be drained on the next `poll_events()` tick.
     ///
     /// # Arguments
@@ -698,10 +712,14 @@ impl WindowController for MacOsPlatform {
                 Ok(())
             }
             WindowCommand::Close(id) => {
-                let record: MacOsWindowRecord = self
+                let mut record: MacOsWindowRecord = self
                     .get_mut_windows()
                     .remove(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                {
+                    let MacOsWindowRecord { metal_driver, .. } = &mut record;
+                    *metal_driver = None;
+                }
                 if record.get_ns_view() != 0
                     && MACOS_PRIMARY_CONTENT_VIEW.load(Ordering::Acquire) as usize
                         == record.get_ns_view()
@@ -1392,6 +1410,9 @@ impl PlatformBackend for MacOsPlatform {
         id: WindowId,
         submission: &GpuFrameSubmission,
     ) -> Result<GpuPresentReceipt, PlatformError> {
+        if submission.get_width() == 0 || submission.get_height() == 0 {
+            return Ok(GpuPresentReceipt::new(true, 0, 0, 0, 0, false));
+        }
         let needs_attach: bool = {
             let rec: &MacOsWindowRecord = self
                 .get_windows()

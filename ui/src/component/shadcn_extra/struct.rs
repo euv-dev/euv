@@ -1,6 +1,7 @@
 use super::*;
 
 /// Modal confirmation dialog aligned with shadcn/ui `AlertDialog`.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvAlertDialog {
     /// Reactive dialog open state.
@@ -27,6 +28,7 @@ pub struct EuvAlertDialog {
 }
 
 /// Interactive collapsible disclosure panel aligned with shadcn/ui `Collapsible`.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvCollapsible {
     /// Reactive expanded state.
@@ -43,6 +45,7 @@ pub struct EuvCollapsible {
 }
 
 /// Wrapping multi-option toggle button group aligned with shadcn/ui `ToggleGroup`.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvToggleGroup {
     /// Ordered toggle item labels.
@@ -56,6 +59,7 @@ pub struct EuvToggleGroup {
 }
 
 /// Segmented one-time passcode input aligned with shadcn/ui `InputOTP`.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvInputOtp {
     /// Reactive passcode string value.
@@ -70,6 +74,7 @@ pub struct EuvInputOtp {
 }
 
 /// Searchable command palette aligned with shadcn/ui `Command`.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvCommand {
     /// Optional controlled reactive search query string (creates internal state when omitted).
@@ -97,6 +102,7 @@ pub struct EuvCommand {
 }
 
 /// Interactive preview card aligned with shadcn/ui `HoverCard`.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvHoverCard {
     /// Optional controlled reactive preview card visibility flag (creates internal state when omitted).
@@ -118,6 +124,7 @@ pub struct EuvHoverCard {
 }
 
 /// Interactive 7-column monthly calendar picker aligned with shadcn/ui `Calendar`.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvCalendar {
     /// Month and year display heading (e.g. `"November 2026"`).
@@ -134,6 +141,7 @@ pub struct EuvCalendar {
 }
 
 /// Aspect-ratio constrained media container aligned with shadcn/ui `AspectRatio`.
+#[component]
 #[derive(Clone, Copy, Data, Debug, New, Props)]
 pub struct EuvAspectRatio {
     /// Target width-to-height ratio (e.g. `16.0 / 9.0`).
@@ -148,6 +156,7 @@ pub struct EuvAspectRatio {
 }
 
 /// Responsive horizontal menubar aligned with shadcn/ui `Menubar`.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvMenubar {
     /// Top-level menu item labels.
@@ -161,6 +170,7 @@ pub struct EuvMenubar {
 }
 
 /// Responsive slide carousel aligned with shadcn/ui `Carousel`.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvCarousel {
     /// Slide content titles or summaries.

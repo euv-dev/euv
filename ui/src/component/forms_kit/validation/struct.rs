@@ -32,6 +32,7 @@ pub struct EuvFormValidator {
 }
 
 /// Unified accessible form field wrapper pairing label, required indicator, controls, hint, and reactive error feedback.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvFormField {
     /// Human-readable field label displayed above the controls.

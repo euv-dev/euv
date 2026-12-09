@@ -239,9 +239,7 @@ impl EuvLogViewer {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvLogViewer`.
-#[component]
-/// Inherent implementation of [`EuvLogViewer`].
+/// Component rendering implementation for [`EuvLogViewer`].
 impl EuvLogViewer {
     /// Renders `EuvLogViewer` with level filter chips, substring search, follow-tail toggle, cached filtering, and sub-pixel smooth O(1) sliding-window virtualization.
     ///
@@ -252,7 +250,7 @@ impl EuvLogViewer {
     /// # Returns
     ///
     /// - `NodeId` - Mounted log viewer root handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);

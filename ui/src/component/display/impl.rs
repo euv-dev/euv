@@ -46,9 +46,7 @@ impl EuvBadge {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvBadge`.
-#[component]
-/// Inherent implementation of [`EuvBadge`].
+/// Component rendering implementation for [`EuvBadge`].
 impl EuvBadge {
     /// Renders `EuvBadge` into the ambient framework-managed `Context`.
     ///
@@ -59,7 +57,7 @@ impl EuvBadge {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let theme_palette: ThemePalette = tokens.get_palette();
@@ -70,8 +68,10 @@ impl EuvBadge {
         row_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
-            .set_flex_shrink(0.0)
+            .set_flex_shrink(1.0)
             .set_width(Length::FitContent)
+            .set_min_width(Length::Px(0.0))
+            .set_max_width(Length::Percent(100.0))
             .set_height(Length::Px(24.0))
             .set_justify_content(JustifyContent::Center)
             .set_align_items(AlignItems::Center)
@@ -86,6 +86,12 @@ impl EuvBadge {
             ))
             .set_radius(CornerRadius::all(RADIUS_PILL));
         let mut txt_st: Style = Style::default();
+        txt_st
+            .get_mut_layout()
+            .set_flex_shrink(1.0)
+            .set_min_width(Length::Px(0.0))
+            .set_max_width(Length::Percent(100.0))
+            .set_overflow(Overflow::Hidden);
         txt_st
             .get_mut_text()
             .set_font_size(11.0)
@@ -105,9 +111,7 @@ impl EuvBadge {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvAlert`.
-#[component]
-/// Inherent implementation of [`EuvAlert`].
+/// Component rendering implementation for [`EuvAlert`].
 impl EuvAlert {
     /// Renders `EuvAlert` into the ambient framework-managed `Context`.
     ///
@@ -118,7 +122,7 @@ impl EuvAlert {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let theme_palette: ThemePalette = tokens.get_palette();
@@ -179,9 +183,7 @@ impl EuvAlert {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvProgress`.
-#[component]
-/// Inherent implementation of [`EuvProgress`].
+/// Component rendering implementation for [`EuvProgress`].
 impl EuvProgress {
     /// Renders `EuvProgress` into the ambient framework-managed `Context`.
     ///
@@ -196,7 +198,7 @@ impl EuvProgress {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let mut track_st: Style = style! {
             Width(Length::Percent(100.0))
@@ -578,11 +580,21 @@ impl EuvVirtualList {
     #[must_use]
     pub fn max_scroll_y(&self) -> f32 {
         let total_h: f32 = if let Some(var_tree) = self.try_get_variable_heights().as_ref() {
-            var_tree.borrow().total_height()
+            var_tree
+                .try_borrow()
+                .map(|tree: Ref<'_, FenwickHeightTree>| tree.total_height())
+                .unwrap_or(0.0)
         } else {
             (self.get_total_items() as f32) * self.get_item_height().max(1.0)
         };
-        (total_h - self.resolved_viewport_height().max(1.0)).max(0.0)
+        let safe_total: f32 = if total_h.is_finite() { total_h } else { 0.0 };
+        let safe_view: f32 = self.resolved_viewport_height();
+        let clamped_view: f32 = if safe_view.is_finite() {
+            safe_view.max(1.0)
+        } else {
+            1.0
+        };
+        (safe_total - clamped_view).max(0.0)
     }
 
     /// Advances the reactive scroll offset by `delta_y`, clamped to `[0.0, max_scroll_y()]`.
@@ -593,7 +605,13 @@ impl EuvVirtualList {
     /// - `f32` - Incremental vertical scroll delta in logical pixels.
     pub fn scroll_by(&self, delta_y: f32) {
         let max_y: f32 = self.max_scroll_y();
-        let next: f32 = (self.get_scroll_y().get_untracked() + delta_y).clamp(0.0, max_y);
+        let base_scroll: f32 = self.get_scroll_y().get_untracked();
+        let raw_next: f32 = if base_scroll.is_finite() && delta_y.is_finite() {
+            base_scroll + delta_y
+        } else {
+            0.0
+        };
+        let next: f32 = raw_next.clamp(0.0, max_y);
         let _: bool = self.get_scroll_y().set_if_changed(next);
     }
 
@@ -623,8 +641,10 @@ impl EuvVirtualList {
         } else {
             self.get_overscan()
         };
-        if let Some(var_tree) = self.try_get_variable_heights().as_ref() {
-            return var_tree.borrow().visible_range(scroll_y, view_h, overscan);
+        if let Some(var_tree) = self.try_get_variable_heights().as_ref()
+            && let Ok(tree_ref) = var_tree.try_borrow()
+        {
+            return tree_ref.visible_range(scroll_y, view_h, overscan);
         }
         let first_vis: usize = (scroll_y / item_h).floor() as usize;
         let vis_count: usize = (view_h / item_h).ceil() as usize;
@@ -671,7 +691,10 @@ impl EuvVirtualList {
         let var_heights: Option<Rc<RefCell<FenwickHeightTree>>> =
             self.try_get_variable_heights().clone();
         let total_h: f32 = if let Some(ref tree_rc) = var_heights {
-            tree_rc.borrow().total_height()
+            tree_rc
+                .try_borrow()
+                .map(|tree: Ref<'_, FenwickHeightTree>| tree.total_height())
+                .unwrap_or(0.0)
         } else {
             (total_items as f32) * item_h
         };
@@ -736,9 +759,10 @@ impl EuvVirtualList {
                 let cur_scroll: f32 = raw_scroll.clamp(0.0, max_scroll);
                 let (new_start, new_end, start_offset): (usize, usize, f32) = if total_items == 0 {
                     (0, 0, 0.0)
-                } else if let Some(ref tree_rc) = var_heights_effect {
+                } else if let Some(ref tree_rc) = var_heights_effect
+                    && let Ok(tree_ref) = tree_rc.try_borrow()
+                {
                     let clamped_for_range: f32 = raw_scroll.clamp(0.0, max_scroll_range);
-                    let tree_ref: Ref<'_, FenwickHeightTree> = tree_rc.borrow();
                     let (start, end): (usize, usize) =
                         tree_ref.visible_range(clamped_for_range, view_h, overscan);
                     let offset: f32 = tree_ref.offset_of(start);
@@ -978,10 +1002,10 @@ impl EuvVirtualList {
             Rc::new(RefCell::new(Vec::with_capacity(max_pool_slots)));
         untracked(|| {
             with_context(ctx.clone(), || {
-                let mut pool_guard: RefMut<'_, Vec<(NodeId, TextValue)>> =
-                    spare_pool_rc.borrow_mut();
-                for _ in 0..max_pool_slots {
-                    pool_guard.push(create_row());
+                if let Ok(mut pool_guard) = spare_pool_rc.try_borrow_mut() {
+                    for _ in 0..max_pool_slots {
+                        pool_guard.push(create_row());
+                    }
                 }
             });
         });
@@ -990,7 +1014,12 @@ impl EuvVirtualList {
         let spare_for_cleanup: Rc<RefCell<Vec<(NodeId, TextValue)>>> = Rc::clone(&spare_pool_rc);
         let (vlist_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             on_cleanup(move || {
-                let detached: Vec<(NodeId, TextValue)> = take(&mut *spare_for_cleanup.borrow_mut());
+                let detached: Vec<(NodeId, TextValue)> =
+                    if let Ok(mut guard) = spare_for_cleanup.try_borrow_mut() {
+                        take(&mut *guard)
+                    } else {
+                        Vec::new()
+                    };
                 if !detached.is_empty() {
                     scene_for_cleanup.with_write(
                         |tree: &mut SceneTree| {
@@ -1604,9 +1633,7 @@ impl EuvTable {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvTable`.
-#[component]
-/// Inherent implementation of [`EuvTable`].
+/// Component rendering implementation for [`EuvTable`].
 impl EuvTable {
     /// Renders `EuvTable` into the ambient framework-managed `Context` with dynamic unclipped column widths, 2D scrolling, and a fullscreen modal view.
     ///
@@ -1617,7 +1644,7 @@ impl EuvTable {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let tokens: ThemeTokens = live_tokens_untracked(base_tokens);

@@ -73,3 +73,10 @@ pub(crate) const IDLE_SETTLE_MS: u64 = 350;
 /// Error message emitted when direct GPU presentation reports unpresented and no software fallback framebuffer is ready.
 pub(crate) const ERR_GPU_PRESENT_NO_FRAME: &str =
     "direct GPU present returned unpresented without software fallback";
+
+/// Maximum consecutive transient `PlatformError::SurfaceError` frames tolerated by `App::run_frames` before aborting.
+pub(crate) const RUNNER_MAX_CONSECUTIVE_SURFACE_ERRORS: u32 = 16;
+
+/// Short event-wait backoff in milliseconds used by `App::run_frames` between transient `SurfaceError` retries.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RUNNER_SURFACE_RETRY_BACKOFF_MS: u32 = 16;

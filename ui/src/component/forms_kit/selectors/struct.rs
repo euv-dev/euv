@@ -1,6 +1,7 @@
 use super::*;
 
 /// Searchable multi-value selector displaying removable selected chips inside its trigger, `+N` overflow collapse, Select All / Clear All actions, and keyboard navigation.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvMultiSelect {
     /// Ordered selectable option labels.
@@ -60,6 +61,7 @@ pub struct EuvRichSelectOption {
 }
 
 /// Rich option dropdown selector with color swatches, icons, avatars, subtitles, active checkmarks, keyboard ESC/Arrow navigation, and live 34-theme synchronization.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvRichSelect {
     /// Ordered rich option descriptors.
@@ -112,6 +114,7 @@ pub struct EuvCascaderOption {
 }
 
 /// Multi-column hierarchical tree selector displaying breadcrumb paths (`Country / Region / City`), leaf or any-level selection, clear trigger, and ESC dismissal.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvCascader {
     /// Root-level hierarchical options.
@@ -159,6 +162,7 @@ pub struct EuvTransferItem {
 }
 
 /// Dual-pane source <-> target list transfer widget with per-pane search filters, select-all toggles, move buttons, and live counters.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvTransfer {
     /// Master ordered catalog of transferable items.

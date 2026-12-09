@@ -201,6 +201,7 @@ pub(crate) fn mount_window_hardware_card(tokens: ThemeTokens) -> NodeId {
                 EuvCodeBlock {
                     code: CODE_WINDOW_SNIPPET.to_string()
                     tokens: tokens
+                    language: EuvCodeLanguage::Rust
                 }
             }
         }

@@ -142,6 +142,125 @@ impl Drop for UntrackedGuard {
     }
 }
 
+/// Panic-safe batch-depth guard helpers for `batch(...)`.
+impl BatchGuard {
+    /// Increments `ReactiveRuntime::batch_depth` and returns an armed unwind guard.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Armed batch depth guard.
+    #[must_use]
+    #[inline]
+    pub(crate) fn enter() -> Self {
+        with_runtime(
+            |runtime_ref: &mut ReactiveRuntime| {
+                let next_depth: u32 = runtime_ref.get_batch_depth().saturating_add(1);
+                runtime_ref.set_batch_depth(next_depth);
+            },
+            (),
+        );
+        Self { active: true }
+    }
+
+    /// Disarms the guard on normal exit, decrements `batch_depth`, and reports whether an outer flush is needed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable armed batch guard.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `batch_depth` reached zero.
+    #[inline]
+    pub(crate) fn finish(&mut self) -> bool {
+        let Self { active } = self;
+        if !*active {
+            return false;
+        }
+        *active = false;
+        with_runtime(
+            |render_target: &mut ReactiveRuntime| {
+                let next_depth: u32 = render_target.get_batch_depth().saturating_sub(1);
+                render_target.set_batch_depth(next_depth);
+                next_depth == 0
+            },
+            false,
+        )
+    }
+}
+
+/// Decrements `ReactiveRuntime::batch_depth` if a `batch(...)` closure unwinds before normal exit.
+impl Drop for BatchGuard {
+    /// Releases the incremented batch depth on panic unwind.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable batch guard being dropped.
+    #[inline]
+    fn drop(&mut self) {
+        let Self { active } = self;
+        if !*active {
+            return;
+        }
+        *active = false;
+        with_runtime(
+            |render_target: &mut ReactiveRuntime| {
+                let next_depth: u32 = render_target.get_batch_depth().saturating_sub(1);
+                render_target.set_batch_depth(next_depth);
+            },
+            (),
+        );
+    }
+}
+
+/// Panic-safe effect flush guard helpers for `flush_effects()`.
+impl FlushGuard {
+    /// Creates an armed flush guard paired with `ReactiveRuntime::set_flushing(true)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Armed flush guard.
+    #[must_use]
+    #[inline]
+    pub(crate) const fn new() -> Self {
+        Self { active: true }
+    }
+
+    /// Disarms the guard once `flush_effects` has already cleared `flushing`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable flush guard.
+    #[inline]
+    pub(crate) fn disarm(&mut self) {
+        let Self { active } = self;
+        *active = false;
+    }
+}
+
+/// Resets `ReactiveRuntime::flushing` if an effect panics during `flush_effects()`.
+impl Drop for FlushGuard {
+    /// Clears `ReactiveRuntime::flushing` on panic unwind so future flushes remain unblocked.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable flush guard being dropped.
+    #[inline]
+    fn drop(&mut self) {
+        let Self { active } = self;
+        if !*active {
+            return;
+        }
+        *active = false;
+        with_runtime(
+            |runtime_ref: &mut ReactiveRuntime| {
+                runtime_ref.set_flushing(false);
+            },
+            (),
+        );
+    }
+}
+
 /// Default initialization for `ReactiveRuntime`.
 impl Default for ReactiveRuntime {
     /// Creates an empty reactive runtime with slim 32-slot (~12 KiB) cold-start arena preallocation.

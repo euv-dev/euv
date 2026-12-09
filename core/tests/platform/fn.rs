@@ -1221,7 +1221,7 @@ fn gpu_ocean_shaders_enforce_slope_aware_horizon_aa_far_early_out_and_ign_dither
         );
         assert!(
             src.contains("euv_horizon_sky_col")
-                && src.contains("smoothstep(d_ry * 1.0, d_ry * 2.65, neg_ry_true)")
+                && src.contains("smoothstep(d_ry * 0.5, d_ry * 3.2, neg_ry_true)")
                 && src.contains("if (atm_w >= 0.995)")
                 && !src.contains("neg_ry_true <= d_ry * 1.10"),
             "{label} ocean shader must use C1-continuous horizon AA and early-out only at atm_w >= 0.995 without luminance pop"
@@ -1230,9 +1230,11 @@ fn gpu_ocean_shaders_enforce_slope_aware_horizon_aa_far_early_out_and_ign_dither
             src.contains("refl_cloud_w")
                 && src.contains("cs_fade")
                 && src.contains("cap_curv")
-                && src.contains("0.0018 + eff_nvar * 0.68")
+                && src.contains("toksvig_var")
+                && src.contains("horizon_flat")
+                && src.contains("freq * min_span >= 1.15")
                 && src.contains("neg_ry_true < 0.098"),
-            "{label} ocean shader must smoothly fade cloud reflections/shadows, damp capillary GGX fireflies, and cull far reflections"
+            "{label} ocean shader must smoothly fade cloud reflections/shadows, apply exact-zero Nyquist and Toksvig GGX AA, and cull far reflections"
         );
         assert!(
             src.contains("cap_span") && src.contains("52.9829189"),
@@ -1256,11 +1258,12 @@ fn gpu_ocean_shaders_enforce_slope_aware_horizon_aa_far_early_out_and_ign_dither
     {
         assert!(
             src.contains("1.08, 0.76, 0.42")
-                && src.contains("0.028, 0.029, 0.030")
-                && src.contains("0.034, 0.068, 0.022")
+                && src.contains("0.008, 0.0085, 0.009")
+                && src.contains("0.026, 0.102, 0.018")
+                && src.contains("0.90 + 0.10 * sat_roll")
                 && !src.contains("0.36, 0.88, 1.18")
                 && !src.contains("1.12, 0.32, 0.68"),
-            "{label} 3D racing shader must use photorealistic warm architectural lighting and natural PBR asphalt/foliage without neon cyan/pink"
+            "{label} 3D racing shader must use photorealistic warm architectural lighting and vivid charcoal asphalt/foliage without neon cyan/pink"
         );
     }
     assert!(
@@ -3104,4 +3107,65 @@ fn platform_backends_persist_preferences_and_emit_system_dark_mode_changes() {
         let _: bool = mac.system_prefers_dark();
         let _: PlatformStorageHandle = mac.persistent_storage();
     }
+}
+
+#[test]
+fn gpu_present_receipt_distinguishes_minimize_skip_from_device_lost() {
+    let minimize_skip: GpuPresentReceipt = GpuPresentReceipt::new(true, 0, 0, 0, 0, false);
+    assert!(minimize_skip.get_presented());
+    assert!(!minimize_skip.get_device_lost());
+    assert_eq!(minimize_skip.get_draw_calls(), 0);
+    let device_lost: GpuPresentReceipt = GpuPresentReceipt::new(false, 0, 0, 0, 0, true);
+    assert!(!device_lost.get_presented());
+    assert!(device_lost.get_device_lost());
+    let fallback: GpuPresentReceipt = GpuPresentReceipt::default();
+    assert!(!fallback.get_presented());
+    assert!(!fallback.get_device_lost());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_egl_error_classification_detects_surface_and_context_loss() {
+    assert!(LinuxPlatform::is_egl_device_lost_error(0x300E));
+    assert!(LinuxPlatform::is_egl_device_lost_error(0x300D));
+    assert!(LinuxPlatform::is_egl_device_lost_error(0x300B));
+    assert!(!LinuxPlatform::is_egl_device_lost_error(0x3000));
+    assert!(!LinuxPlatform::is_egl_device_lost_error(0x3001));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_metal_drawable_clamping_and_zero_dimension_submission_guard() {
+    assert_eq!(MacOsPlatform::clamp_metal_drawable_dimension(0), 1);
+    assert_eq!(MacOsPlatform::clamp_metal_drawable_dimension(1), 1);
+    assert_eq!(MacOsPlatform::clamp_metal_drawable_dimension(2560), 2560);
+    assert_eq!(
+        MacOsPlatform::clamp_metal_drawable_dimension(16_384),
+        16_384
+    );
+    assert_eq!(
+        MacOsPlatform::clamp_metal_drawable_dimension(65_535),
+        16_384
+    );
+    let mut mac: MacOsPlatform = MacOsPlatform::default();
+    let submission: GpuFrameSubmission = GpuFrameSubmission::default();
+    let receipt: GpuPresentReceipt = mac
+        .present_gpu_frame(WindowId::new(1), &submission)
+        .expect("0x0 submission skips cleanly");
+    assert!(receipt.get_presented());
+    assert!(!receipt.get_device_lost());
+    assert_eq!(receipt.get_draw_calls(), 0);
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn win32_dxgi_hr_classification_detects_device_removed_and_reset() {
+    assert!(WindowsPlatform::is_dxgi_device_lost_hr(
+        0x887A_0005_u32 as i32
+    ));
+    assert!(WindowsPlatform::is_dxgi_device_lost_hr(
+        0x887A_0007_u32 as i32
+    ));
+    assert!(!WindowsPlatform::is_dxgi_device_lost_hr(0));
+    assert!(!WindowsPlatform::is_dxgi_device_lost_hr(-1));
 }

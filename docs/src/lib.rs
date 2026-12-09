@@ -25,6 +25,8 @@ pub(crate) use parser::{
     should_skip_dir, slugify,
 };
 
+#[cfg(target_arch = "wasm32")]
+use std::collections::VecDeque;
 #[cfg(any(target_arch = "wasm32", test))]
 use std::str::SplitN;
 #[cfg(test)]

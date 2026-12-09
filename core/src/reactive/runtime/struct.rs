@@ -530,3 +530,17 @@ pub(crate) struct UntrackedGuard {
     /// Whether a `None` sentinel frame was pushed onto `observer_stack`.
     pub(crate) pushed_frame: bool,
 }
+
+/// Panic-safe RAII guard ensuring `ReactiveRuntime::batch_depth` always decrements even on unwind.
+#[derive(Debug)]
+pub(crate) struct BatchGuard {
+    /// Whether the guard still owns the incremented batch depth (disarmed on normal exit before flush).
+    pub(crate) active: bool,
+}
+
+/// Panic-safe RAII guard ensuring `ReactiveRuntime::flushing` always resets to `false` even if an effect unwinds.
+#[derive(Debug)]
+pub(crate) struct FlushGuard {
+    /// Whether the guard still owns the active `flushing` flag.
+    pub(crate) active: bool,
+}

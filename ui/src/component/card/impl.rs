@@ -35,9 +35,7 @@ impl EuvCard {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvCard`.
-#[component]
-/// Inherent implementation of [`EuvCard`].
+/// Component rendering implementation for [`EuvCard`].
 impl EuvCard {
     /// Renders `EuvCard` into the ambient framework-managed `Context`.
     ///
@@ -48,7 +46,7 @@ impl EuvCard {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let theme_palette: ThemePalette = tokens.get_palette();
@@ -105,9 +103,7 @@ impl EuvCard {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvHeader`.
-#[component]
-/// Inherent implementation of [`EuvHeader`].
+/// Component rendering implementation for [`EuvHeader`].
 impl EuvHeader {
     /// Renders `EuvHeader` into the ambient framework-managed `Context`.
     ///
@@ -118,7 +114,7 @@ impl EuvHeader {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let theme_palette: ThemePalette = tokens.get_palette();
@@ -220,9 +216,7 @@ impl EuvStatCard {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvStatCard`.
-#[component]
-/// Inherent implementation of [`EuvStatCard`].
+/// Component rendering implementation for [`EuvStatCard`].
 impl EuvStatCard {
     /// Renders `EuvStatCard` into the ambient framework-managed `Context`.
     ///
@@ -233,7 +227,7 @@ impl EuvStatCard {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);

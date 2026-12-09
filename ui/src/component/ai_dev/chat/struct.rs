@@ -58,6 +58,7 @@ pub struct ChatMessageData {
 }
 
 /// Single AI chat message card with role avatar, timestamp, embedded `EuvStreamingMarkdown`, tool-call status pills, attachments, and copy/regenerate/feedback actions.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvChatMessage {
     /// Participant role (`User`, `Assistant`, `System`).
@@ -143,6 +144,7 @@ pub struct EuvChatMessage {
 }
 
 /// Scrollable reactive AI chat conversation thread with sticky auto-scroll, Jump-to-latest pill, and empty state.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvChatThread {
     /// Reactive ordered list of conversation messages.
@@ -211,6 +213,7 @@ pub struct EuvChatThread {
 }
 
 /// Multi-line auto-growing AI chat composer supporting Enter-to-send, Shift+Enter newlines, Send/Stop streaming toggle, model/mode selector slot, and attachment trigger.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvChatComposer {
     /// Bound reactive draft input text signal.

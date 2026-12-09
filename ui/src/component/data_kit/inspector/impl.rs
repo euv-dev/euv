@@ -338,9 +338,7 @@ impl EuvPropertyInspector {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvPropertyInspector`.
-#[component]
-/// Inherent implementation of [`EuvPropertyInspector`].
+/// Component rendering implementation for [`EuvPropertyInspector`].
 impl EuvPropertyInspector {
     /// Renders `EuvPropertyInspector` into the ambient framework-managed `Context`.
     ///
@@ -351,7 +349,7 @@ impl EuvPropertyInspector {
     /// # Returns
     ///
     /// - `NodeId` - Mounted property inspector root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let Self { title, groups, .. } = self;

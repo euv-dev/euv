@@ -137,7 +137,7 @@ impl Vec3 {
     #[must_use]
     pub fn normalize(self) -> Self {
         let len: f32 = self.length();
-        if len > 1e-6 {
+        if len.is_finite() && len > 1e-6 {
             self.scale(1.0 / len)
         } else {
             Self::new(0.0, 1.0, 0.0)
@@ -761,11 +761,31 @@ impl Mat4 {
     /// - `Self` - Perspective projection matrix.
     #[must_use]
     pub fn perspective(fov_rad: f32, aspect: f32, near: f32, far: f32) -> Self {
-        let factor_val: f32 = 1.0 / (fov_rad * 0.5).tan().max(1e-4);
-        let nf: f32 = 1.0 / (near - far);
+        let safe_fov: f32 = if fov_rad.is_finite() {
+            fov_rad.clamp(0.05, 3.05)
+        } else {
+            60.0_f32.to_radians()
+        };
+        let safe_aspect: f32 = if aspect.is_finite() {
+            aspect.max(0.01)
+        } else {
+            1.0
+        };
+        let safe_near: f32 = if near.is_finite() {
+            near.max(1e-4)
+        } else {
+            0.1
+        };
+        let safe_far: f32 = if far.is_finite() {
+            far.max(safe_near + 1e-3)
+        } else {
+            safe_near + 500.0
+        };
+        let factor_val: f32 = 1.0 / (safe_fov * 0.5).tan().max(1e-4);
+        let nf: f32 = 1.0 / (safe_near - safe_far);
         Self {
             elements: [
-                factor_val / aspect.max(0.01),
+                factor_val / safe_aspect,
                 0.0,
                 0.0,
                 0.0,
@@ -775,11 +795,11 @@ impl Mat4 {
                 0.0,
                 0.0,
                 0.0,
-                (far + near) * nf,
+                (safe_far + safe_near) * nf,
                 -1.0,
                 0.0,
                 0.0,
-                2.0 * far * near * nf,
+                2.0 * safe_far * safe_near * nf,
                 0.0,
             ],
         }
@@ -1803,15 +1823,47 @@ impl Camera3D {
     /// - `Mat4` - View-projection matrix.
     #[must_use]
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
-        let pos: Vec3 = self.get_position();
-        let view: Mat4 = Mat4::look_at(pos, pos.add(self.forward()), Vec3::new(0.0, 1.0, 0.0));
-        let eff_fov_rad: f32 = Self::effective_vertical_fov_rad(self.get_fov_deg(), aspect);
-        let proj: Mat4 = Mat4::perspective(
-            eff_fov_rad,
-            aspect.max(0.1),
-            self.get_near().max(0.05),
-            self.get_far().max(10.0),
+        let raw_pos: Vec3 = self.get_position();
+        let pos: Vec3 = Vec3::new(
+            if raw_pos.get_x().is_finite() {
+                raw_pos.get_x()
+            } else {
+                0.0
+            },
+            if raw_pos.get_y().is_finite() {
+                raw_pos.get_y()
+            } else {
+                0.0
+            },
+            if raw_pos.get_z().is_finite() {
+                raw_pos.get_z()
+            } else {
+                0.0
+            },
         );
+        let safe_aspect: f32 = if aspect.is_finite() {
+            aspect.max(0.1)
+        } else {
+            16.0 / 9.0
+        };
+        let safe_fov_deg: f32 = if self.get_fov_deg().is_finite() {
+            self.get_fov_deg()
+        } else {
+            60.0
+        };
+        let safe_near: f32 = if self.get_near().is_finite() {
+            self.get_near().max(0.05)
+        } else {
+            0.3
+        };
+        let safe_far: f32 = if self.get_far().is_finite() {
+            self.get_far().max(safe_near + 1.0).max(10.0)
+        } else {
+            560.0
+        };
+        let view: Mat4 = Mat4::look_at(pos, pos.add(self.forward()), Vec3::new(0.0, 1.0, 0.0));
+        let eff_fov_rad: f32 = Self::effective_vertical_fov_rad(safe_fov_deg, safe_aspect);
+        let proj: Mat4 = Mat4::perspective(eff_fov_rad, safe_aspect, safe_near, safe_far);
         proj.mul(view)
     }
 }
@@ -2170,7 +2222,7 @@ impl Quat {
     #[must_use]
     pub fn normalize(self) -> Self {
         let len_sq: f32 = self.dot(self);
-        if len_sq > 1e-12 {
+        if len_sq.is_finite() && len_sq > 1e-12 {
             let inv: f32 = 1.0 / len_sq.sqrt();
             Self::from_xyzw(
                 self.get_x() * inv,
@@ -2257,6 +2309,9 @@ impl Quat {
     /// - `Self` - Unit axis-angle quaternion.
     #[must_use]
     pub fn from_axis_angle(axis: Vec3, angle_rad: f32) -> Self {
+        if !angle_rad.is_finite() {
+            return Self::identity();
+        }
         let unit: Vec3 = axis.normalize();
         let half: f32 = angle_rad * 0.5;
         let sin_h: f32 = half.sin();

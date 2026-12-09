@@ -1,8 +1,6 @@
 use super::*;
 
-/// Declarative `#[component]` implementation for `EuvModal`.
-#[component]
-/// Inherent implementation of [`EuvModal`].
+/// Component rendering implementation for [`EuvModal`].
 impl EuvModal {
     /// Renders `EuvModal` into the ambient framework-managed `Context`.
     ///
@@ -13,7 +11,7 @@ impl EuvModal {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -344,9 +342,7 @@ impl EuvToast {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvToast`.
-#[component]
-/// Inherent implementation of [`EuvToast`].
+/// Component rendering implementation for [`EuvToast`].
 impl EuvToast {
     /// Renders `EuvToast` into the ambient framework-managed `Context`.
     ///
@@ -357,7 +353,7 @@ impl EuvToast {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);

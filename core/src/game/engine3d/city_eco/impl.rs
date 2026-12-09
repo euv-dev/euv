@@ -358,3 +358,88 @@ impl CityOccupancyTracker3D {
         self.get_mut_occupied_boxes().push(bounds);
     }
 }
+
+/// Exact barycentric surface-height evaluation matching `build_carved_city_ground_mesh`.
+impl CityGroundSurfaceGrid3D {
+    /// Builds the process-wide cached ground surface grid for the open-world city bounds.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Precomputed vertex coordinate axes and elevations matching the rendered ground mesh.
+    #[must_use]
+    pub(crate) fn build_default() -> Self {
+        let (east_samples, north_samples): (Vec<f32>, Vec<f32>) = city_ground_grid_axes(
+            (CITY_GROUND_X_MIN, CITY_GROUND_X_MAX),
+            (CITY_GROUND_Z_MIN, CITY_GROUND_Z_MAX),
+        );
+        let col_count: usize = east_samples.len();
+        let row_count: usize = north_samples.len();
+        let mut elevations: Vec<f32> = Vec::with_capacity(col_count * row_count);
+        for &world_north in north_samples.iter() {
+            for &world_east in east_samples.iter() {
+                elevations.push(
+                    river_bed_height(world_east, world_north)
+                        + mountain_terrain_height(world_east, world_north),
+                );
+            }
+        }
+        Self {
+            east_samples,
+            north_samples,
+            elevations,
+        }
+    }
+
+    /// Evaluates the exact barycentric triangle elevation of the rendered `city_ground` mesh at `(world_east, world_north)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Cached terrain surface grid.
+    /// - `f32` - World-space East (X) coordinate in meters.
+    /// - `f32` - World-space North (Z) coordinate in meters.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Exact rendered terrain triangle height in meters.
+    #[must_use]
+    pub(crate) fn sample_surface_height(&self, world_east: f32, world_north: f32) -> f32 {
+        let xs: &[f32] = self.get_east_samples().as_slice();
+        let zs: &[f32] = self.get_north_samples().as_slice();
+        let elevs: &[f32] = self.get_elevations().as_slice();
+        let cols: usize = xs.len();
+        let rows: usize = zs.len();
+        if cols < 2 || rows < 2 {
+            return river_bed_height(world_east, world_north)
+                + mountain_terrain_height(world_east, world_north);
+        }
+        let x_clamped: f32 = world_east.clamp(xs[0], xs[cols - 1]);
+        let z_clamped: f32 = world_north.clamp(zs[0], zs[rows - 1]);
+        let col_hi: usize = xs
+            .partition_point(|&coord: &f32| coord < x_clamped)
+            .clamp(1, cols - 1);
+        let row_hi: usize = zs
+            .partition_point(|&coord: &f32| coord < z_clamped)
+            .clamp(1, rows - 1);
+        let col_lo: usize = col_hi - 1;
+        let row_lo: usize = row_hi - 1;
+        let x0: f32 = xs[col_lo];
+        let x1: f32 = xs[col_hi];
+        let z0: f32 = zs[row_lo];
+        let z1: f32 = zs[row_hi];
+        let u_frac: f32 = ((x_clamped - x0) / (x1 - x0).max(1.0e-5)).clamp(0.0, 1.0);
+        let v_frac: f32 = ((z_clamped - z0) / (z1 - z0).max(1.0e-5)).clamp(0.0, 1.0);
+        let idx_bl: usize = row_lo * cols + col_lo;
+        let idx_br: usize = idx_bl + 1;
+        let idx_tl: usize = row_hi * cols + col_lo;
+        let idx_tr: usize = idx_tl + 1;
+        let h_bl: f32 = elevs[idx_bl];
+        let h_br: f32 = elevs[idx_br];
+        let h_tl: f32 = elevs[idx_tl];
+        let h_tr: f32 = elevs[idx_tr];
+        if u_frac + v_frac <= 1.0 {
+            h_bl + u_frac * (h_br - h_bl) + v_frac * (h_tl - h_bl)
+        } else {
+            h_tr + (1.0 - u_frac) * (h_tl - h_tr) + (1.0 - v_frac) * (h_br - h_tr)
+        }
+    }
+}

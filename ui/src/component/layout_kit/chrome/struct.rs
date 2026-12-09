@@ -1,6 +1,7 @@
 use super::*;
 
 /// Standardized horizontal toolbar with left, center, and right slots, responsive compact wrapping, and optional sticky surface chrome.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvToolbar {
     /// Leading (left-aligned) toolbar item nodes.
@@ -36,6 +37,7 @@ pub struct EuvToolbar {
 }
 
 /// Standardized horizontal action and filter bar separating leading summary/filter controls from trailing primary actions.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvActionBar {
     /// Leading filter or metadata nodes.
@@ -64,6 +66,7 @@ pub struct EuvActionBar {
 }
 
 /// Floating scroll-to-top button reacting to vertical scroll offset and jumping smoothly back to the top on activation.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvBackToTop {
     /// Reactive vertical scroll offset signal in logical pixels.
@@ -105,6 +108,7 @@ pub struct EuvAnchorItem {
 }
 
 /// Active-section vertical anchor navigation rail with left accent indicator bar and click-to-jump callback.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvAnchorNav {
     /// Ordered anchor items.
@@ -131,6 +135,7 @@ pub struct EuvAnchorNav {
 }
 
 /// Offset-pinned container preserving sticky chrome elevation and pinned state reactivity without layout shift.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvAffix {
     /// Top pin threshold offset in logical pixels.
@@ -165,6 +170,7 @@ pub struct EuvAffix {
 }
 
 /// Non-interactive (`PointerEvents::None`) tiled diagonal canvas watermark overlay with configurable text, angle, opacity, spacing, and theme-aware alpha.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvWatermark {
     /// Repeating watermark label text.

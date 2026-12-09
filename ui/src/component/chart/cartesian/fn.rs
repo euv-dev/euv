@@ -233,22 +233,24 @@ pub(crate) fn compute_visible_plot_clip(
                 .map(|pos: EuvChartPosition| pos == EuvChartPosition::Right)
                 .unwrap_or(idx > 0)
         });
+    let safe_x1: f32 = x1.max(x0);
     let vis_left: f32 = if has_left_y {
-        (visible_viewport.get_x() + left_axis_w).clamp(x0, x1)
+        (visible_viewport.get_x() + left_axis_w).clamp(x0, safe_x1)
     } else {
-        visible_viewport.get_x().clamp(x0, x1)
+        visible_viewport.get_x().clamp(x0, safe_x1)
     };
     let vis_right: f32 = if has_right_y {
-        (visible_viewport.right() - right_axis_w).clamp(vis_left, x1)
+        (visible_viewport.right() - right_axis_w).clamp(vis_left, safe_x1)
     } else {
-        visible_viewport.right().clamp(vis_left, x1)
+        visible_viewport.right().clamp(vis_left, safe_x1)
     };
     let top_floor: f32 = top_headroom_y.min(plot.get_y());
+    let safe_bot: f32 = plot.bottom().max(top_floor);
     let vis_top: f32 = visible_viewport
         .get_y()
         .max(top_floor)
-        .clamp(top_floor, plot.bottom());
-    let vis_bot: f32 = visible_viewport.bottom().clamp(vis_top, plot.bottom());
+        .clamp(top_floor, safe_bot);
+    let vis_bot: f32 = visible_viewport.bottom().clamp(vis_top, safe_bot);
     Rect::new(
         vis_left,
         vis_top,
@@ -2478,9 +2480,7 @@ pub(crate) fn render_themeriver_series(
             themes.push(sample_point.get_theme().clone());
         }
     }
-    times.sort_by(|alpha_val: &f32, blue_val: &f32| {
-        alpha_val.partial_cmp(blue_val).unwrap_or(Ordering::Equal)
-    });
+    times.sort_by(|alpha_val: &f32, blue_val: &f32| alpha_val.total_cmp(blue_val));
     if times.len() < 2 || themes.is_empty() {
         return;
     }

@@ -375,9 +375,7 @@ impl EuvButton {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvButton`.
-#[component]
-/// Inherent implementation of [`EuvButton`].
+/// Component rendering implementation for [`EuvButton`].
 impl EuvButton {
     /// Renders `EuvButton` into the ambient framework-managed `Context`.
     ///
@@ -392,7 +390,7 @@ impl EuvButton {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);

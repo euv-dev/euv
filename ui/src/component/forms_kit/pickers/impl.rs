@@ -352,16 +352,14 @@ impl EuvDateRangePicker {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvDateRangePicker`.
-#[component]
-/// Inherent implementation of [`EuvDateRangePicker`].
+/// Component rendering implementation for [`EuvDateRangePicker`].
 impl EuvDateRangePicker {
     /// Renders `EuvDateRangePicker` into the ambient framework-managed `Context`.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -1175,18 +1173,276 @@ impl EuvRangeSlider {
         let thumb_fill: Color = primary_surface.get_fg();
         (track_color, fill_color, thumb_fill, thumb_ring)
     }
+
+    /// Computes horizontal `(track_x, track_w)` inside `bounds` leaving full clearance for thumbs and outer rings.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Canvas bounds rectangle in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32)` - Left track origin `track_x` and clamped track width `track_w`.
+    #[must_use]
+    pub fn track_span(bounds: Rect) -> (f32, f32) {
+        let pad_x: f32 = RANGE_SLIDER_THUMB_RADIUS + RANGE_SLIDER_HALO_RADIUS_PAD;
+        let track_w: f32 = (bounds.get_width() - pad_x * 2.0).max(8.0);
+        let track_x: f32 = bounds.get_x() + pad_x;
+        (track_x, track_w)
+    }
+
+    /// Resolves which thumb a pointer press should grab, preventing lock-in when `low == high` at `min`, `mid`, or `max`.
+    ///
+    /// # Arguments
+    ///
+    /// - `(f32, f32)` - Current `(low, high)` range values.
+    /// - `(f32, f32)` - Domain `(min, max)` bounds.
+    /// - `f32` - Pointer-mapped candidate value inside `[min, max]`.
+    /// - `f32` - Pointer horizontal coordinate in logical pixels.
+    /// - `f32` - Pixel X center of the stacked thumbs when `low == high`.
+    ///
+    /// # Returns
+    ///
+    /// - `EuvRangeThumbPick` - Selected thumb (`Low`, `High`) or `PendingSplit` for interior stacked drag disambiguation.
+    #[must_use]
+    pub fn pick_thumb_on_press(
+        range: (f32, f32),
+        domain: (f32, f32),
+        target_val: f32,
+        pointer_x: f32,
+        anchor_x: f32,
+    ) -> EuvRangeThumbPick {
+        let (cur_lo, cur_hi): (f32, f32) = range;
+        let (min_v, max_v): (f32, f32) = domain;
+        let span: f32 = (max_v - min_v).max(0.001);
+        let eps: f32 = span * RANGE_SLIDER_PCT_EPS;
+        if (cur_hi - cur_lo).abs() <= eps {
+            if cur_hi >= max_v - eps {
+                return EuvRangeThumbPick::Low;
+            }
+            if cur_lo <= min_v + eps {
+                return EuvRangeThumbPick::High;
+            }
+            if pointer_x > anchor_x + RANGE_SLIDER_SPLIT_CLICK_PX {
+                return EuvRangeThumbPick::High;
+            }
+            if pointer_x < anchor_x - RANGE_SLIDER_SPLIT_CLICK_PX {
+                return EuvRangeThumbPick::Low;
+            }
+            return EuvRangeThumbPick::PendingSplit;
+        }
+        if (target_val - cur_hi).abs() < (target_val - cur_lo).abs() {
+            EuvRangeThumbPick::High
+        } else {
+            EuvRangeThumbPick::Low
+        }
+    }
+
+    /// Resolves a deferred interior stacked-thumb split from horizontal pointer movement.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Pointer X coordinate captured on pointer down.
+    /// - `f32` - Current pointer X coordinate during pointer move.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - `Some(true)` for high thumb (`dx > 0`), `Some(false)` for low thumb (`dx < 0`), or `None` while within deadband.
+    #[must_use]
+    pub fn resolve_pending_split(press_x: f32, current_x: f32) -> Option<bool> {
+        let dx: f32 = current_x - press_x;
+        if dx >= RANGE_SLIDER_DRAG_DISAMBIG_PX {
+            Some(true)
+        } else if dx <= -RANGE_SLIDER_DRAG_DISAMBIG_PX {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// Emits display-list draw commands for the range slider track, zero-sliver active fill bar, overlap separation cutout, active z-order thumbs, and unified stacked-dual-thumb indicator.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut DisplayList` - Target display list receiving draw commands.
+    /// - `Rect` - Slider canvas bounds in logical pixels.
+    /// - `(f32, f32)` - Active `(low, high)` values.
+    /// - `(f32, f32)` - Domain `(min, max)` bounds.
+    /// - `(bool, bool)` - `(active_is_high, is_dragging)` interaction flags controlling top z-order and focus halo.
+    /// - `ThemePalette` - Live theme palette for Light and Dark mode rendering.
+    pub fn paint_slider_commands(
+        display_list: &mut DisplayList,
+        bounds: Rect,
+        range: (f32, f32),
+        domain: (f32, f32),
+        thumb_state: (bool, bool),
+        palette: ThemePalette,
+    ) {
+        let (track_color, fill_color, thumb_fill, thumb_ring): (Color, Color, Color, Color) =
+            Self::palette_colors(palette);
+        let cutout_bg: Color = palette.get_background();
+        let (min_v, max_v): (f32, f32) = domain;
+        let span: f32 = (max_v - min_v).max(0.001);
+        let lo_pct: f32 = ((range.0 - min_v) / span).clamp(0.0, 1.0);
+        let hi_pct: f32 = ((range.1 - min_v) / span).clamp(lo_pct, 1.0);
+        let (active_is_high, is_dragging): (bool, bool) = thumb_state;
+        let track_h: f32 = RANGE_SLIDER_TRACK_HEIGHT;
+        let track_y: f32 = bounds.get_y() + (bounds.get_height() - track_h) * 0.5;
+        let (track_x, track_w): (f32, f32) = Self::track_span(bounds);
+        let track_rect: Rect = Rect::new(track_x, track_y, track_w, track_h);
+        let pill_radius: CornerRadius = CornerRadius::all(RADIUS_PILL);
+        let lo_cx: f32 = (track_x + track_w * lo_pct).clamp(track_x, track_rect.right());
+        let hi_cx: f32 = (track_x + track_w * hi_pct).clamp(lo_cx, track_rect.right());
+        let thumb_cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
+        let active_px_w: f32 = (hi_cx - lo_cx).max(0.0);
+        if hi_pct - lo_pct <= RANGE_SLIDER_PCT_EPS || active_px_w <= RANGE_SLIDER_ACTIVE_BAR_MIN_PX
+        {
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: track_rect,
+                color: track_color,
+                radius: pill_radius,
+                border: Border::default(),
+            });
+        } else if lo_pct <= RANGE_SLIDER_PCT_EPS && hi_pct >= 1.0 - RANGE_SLIDER_PCT_EPS {
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: track_rect,
+                color: fill_color,
+                radius: pill_radius,
+                border: Border::default(),
+            });
+        } else {
+            let left_w: f32 = (lo_cx - track_x).max(0.0);
+            let right_w: f32 = (track_rect.right() - hi_cx).max(0.0);
+            display_list.push(DrawCommand::PushRoundedClip {
+                rect: track_rect,
+                radius: pill_radius,
+            });
+            if left_w > 0.0 {
+                display_list.push(DrawCommand::FillRoundedRect {
+                    rect: Rect::new(track_x, track_y, left_w, track_h),
+                    color: track_color,
+                    radius: CornerRadius::all(0.0),
+                    border: Border::default(),
+                });
+            }
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(lo_cx, track_y, active_px_w, track_h),
+                color: fill_color,
+                radius: CornerRadius::all(0.0),
+                border: Border::default(),
+            });
+            if right_w > 0.0 {
+                display_list.push(DrawCommand::FillRoundedRect {
+                    rect: Rect::new(hi_cx, track_y, right_w, track_h),
+                    color: track_color,
+                    radius: CornerRadius::all(0.0),
+                    border: Border::default(),
+                });
+            }
+            display_list.push(DrawCommand::PopClip);
+        }
+        let thumb_r: f32 = RANGE_SLIDER_THUMB_RADIUS;
+        let thumb_d: f32 = thumb_r * 2.0;
+        let is_coincident: bool = active_px_w <= RANGE_SLIDER_COINCIDENT_PX_EPS;
+        let is_overlapping: bool =
+            !is_coincident && active_px_w < thumb_d + RANGE_SLIDER_OVERLAP_CUTOUT_PAD * 2.0;
+        if is_coincident {
+            let stack_cx: f32 = (lo_cx + hi_cx) * 0.5;
+            let halo_r: f32 = thumb_r + RANGE_SLIDER_HALO_RADIUS_PAD;
+            let halo_alpha: f32 = if is_dragging { 0.30 } else { 0.18 };
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(
+                    stack_cx - halo_r,
+                    thumb_cy - halo_r,
+                    halo_r * 2.0,
+                    halo_r * 2.0,
+                ),
+                color: fill_color.multiply_alpha(halo_alpha),
+                radius: pill_radius,
+                border: Border::default(),
+            });
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(stack_cx - thumb_r, thumb_cy - thumb_r, thumb_d, thumb_d),
+                color: thumb_fill,
+                radius: pill_radius,
+                border: Border::new(RANGE_SLIDER_THUMB_RING_WIDTH, thumb_ring),
+            });
+            let grip_radius: CornerRadius = CornerRadius::all(RANGE_SLIDER_STACKED_GRIP_W * 0.5);
+            let grip_y: f32 = thumb_cy - RANGE_SLIDER_STACKED_GRIP_H * 0.5;
+            for offset_x in [
+                -RANGE_SLIDER_STACKED_GRIP_OFFSET_X,
+                RANGE_SLIDER_STACKED_GRIP_OFFSET_X,
+            ] {
+                display_list.push(DrawCommand::FillRoundedRect {
+                    rect: Rect::new(
+                        stack_cx + offset_x - RANGE_SLIDER_STACKED_GRIP_W * 0.5,
+                        grip_y,
+                        RANGE_SLIDER_STACKED_GRIP_W,
+                        RANGE_SLIDER_STACKED_GRIP_H,
+                    ),
+                    color: thumb_ring,
+                    radius: grip_radius,
+                    border: Border::default(),
+                });
+            }
+        } else {
+            let (back_cx, front_cx): (f32, f32) = if active_is_high {
+                (lo_cx, hi_cx)
+            } else {
+                (hi_cx, lo_cx)
+            };
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(back_cx - thumb_r, thumb_cy - thumb_r, thumb_d, thumb_d),
+                color: thumb_fill,
+                radius: pill_radius,
+                border: Border::new(RANGE_SLIDER_THUMB_RING_WIDTH, thumb_ring),
+            });
+            if is_dragging {
+                let halo_r: f32 = thumb_r + RANGE_SLIDER_HALO_RADIUS_PAD;
+                display_list.push(DrawCommand::FillRoundedRect {
+                    rect: Rect::new(
+                        front_cx - halo_r,
+                        thumb_cy - halo_r,
+                        halo_r * 2.0,
+                        halo_r * 2.0,
+                    ),
+                    color: fill_color.multiply_alpha(0.24),
+                    radius: pill_radius,
+                    border: Border::default(),
+                });
+            }
+            if is_overlapping {
+                let cutout_r: f32 = thumb_r + RANGE_SLIDER_OVERLAP_CUTOUT_PAD;
+                display_list.push(DrawCommand::FillRoundedRect {
+                    rect: Rect::new(
+                        front_cx - cutout_r,
+                        thumb_cy - cutout_r,
+                        cutout_r * 2.0,
+                        cutout_r * 2.0,
+                    ),
+                    color: cutout_bg,
+                    radius: pill_radius,
+                    border: Border::default(),
+                });
+            }
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(front_cx - thumb_r, thumb_cy - thumb_r, thumb_d, thumb_d),
+                color: thumb_fill,
+                radius: pill_radius,
+                border: Border::new(RANGE_SLIDER_THUMB_RING_WIDTH, thumb_ring),
+            });
+        }
+    }
 }
 
-/// Declarative `#[component]` implementation for `EuvRangeSlider`.
-#[component]
-/// Inherent implementation of [`EuvRangeSlider`].
+/// Component rendering implementation for [`EuvRangeSlider`].
 impl EuvRangeSlider {
     /// Renders `EuvRangeSlider` into the ambient framework-managed `Context`.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -1206,85 +1462,19 @@ impl EuvRangeSlider {
         let _: bool = range_sig.set_if_changed(init_pair);
         let active_thumb_high: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let dragging: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let pending_split: Rc<Cell<Option<f32>>> = Rc::new(Cell::new(None));
+        let active_paint: Rc<Cell<bool>> = Rc::clone(&active_thumb_high);
+        let drag_paint: Rc<Cell<bool>> = Rc::clone(&dragging);
         let paint_range_slider = move |bounds: Rect, display_list: &mut DisplayList| {
             let live_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
-            let (track_color, fill_color, thumb_fill, thumb_ring): (Color, Color, Color, Color) =
-                Self::palette_colors(live_p);
-            let (lo, hi): (f32, f32) = range_sig.get_untracked();
-            let lo_pct: f32 = ((lo - min_v) / span).clamp(0.0, 1.0);
-            let hi_pct: f32 = ((hi - min_v) / span).clamp(lo_pct, 1.0);
-            let track_h: f32 = RANGE_SLIDER_TRACK_HEIGHT;
-            let track_y: f32 = bounds.get_y() + (bounds.get_height() - track_h) * 0.5;
-            let pad_x: f32 = RANGE_SLIDER_THUMB_RADIUS;
-            let track_w: f32 = (bounds.get_width() - pad_x * 2.0).max(8.0);
-            let track_x: f32 = bounds.get_x() + pad_x;
-            let track_rect: Rect = Rect::new(track_x, track_y, track_w, track_h);
-            let pill_radius: CornerRadius = CornerRadius::all(RADIUS_PILL);
-            let lo_cx: f32 = track_x + track_w * lo_pct;
-            let hi_cx: f32 = track_x + track_w * hi_pct;
-            let thumb_cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
-            if hi_pct - lo_pct <= RANGE_SLIDER_PCT_EPS {
-                display_list.push(DrawCommand::FillRoundedRect {
-                    rect: track_rect,
-                    color: track_color,
-                    radius: pill_radius,
-                    border: Border::default(),
-                });
-            } else if lo_pct <= RANGE_SLIDER_PCT_EPS && hi_pct >= 1.0 - RANGE_SLIDER_PCT_EPS {
-                display_list.push(DrawCommand::FillRoundedRect {
-                    rect: track_rect,
-                    color: fill_color,
-                    radius: pill_radius,
-                    border: Border::default(),
-                });
-            } else {
-                let left_w: f32 = (lo_cx - track_x).max(0.0);
-                let mid_w: f32 = (hi_cx - lo_cx).max(0.0);
-                let right_w: f32 = (track_rect.right() - hi_cx).max(0.0);
-                display_list.push(DrawCommand::PushRoundedClip {
-                    rect: track_rect,
-                    radius: pill_radius,
-                });
-                if left_w > 0.0 {
-                    display_list.push(DrawCommand::FillRoundedRect {
-                        rect: Rect::new(track_x, track_y, left_w, track_h),
-                        color: track_color,
-                        radius: CornerRadius::all(0.0),
-                        border: Border::default(),
-                    });
-                }
-                if mid_w > 0.0 {
-                    display_list.push(DrawCommand::FillRoundedRect {
-                        rect: Rect::new(lo_cx, track_y, mid_w, track_h),
-                        color: fill_color,
-                        radius: CornerRadius::all(0.0),
-                        border: Border::default(),
-                    });
-                }
-                if right_w > 0.0 {
-                    display_list.push(DrawCommand::FillRoundedRect {
-                        rect: Rect::new(hi_cx, track_y, right_w, track_h),
-                        color: track_color,
-                        radius: CornerRadius::all(0.0),
-                        border: Border::default(),
-                    });
-                }
-                display_list.push(DrawCommand::PopClip);
-            }
-            let thumb_d: f32 = RANGE_SLIDER_THUMB_RADIUS * 2.0;
-            for cx in [lo_cx, hi_cx] {
-                display_list.push(DrawCommand::FillRoundedRect {
-                    rect: Rect::new(
-                        cx - RANGE_SLIDER_THUMB_RADIUS,
-                        thumb_cy - RANGE_SLIDER_THUMB_RADIUS,
-                        thumb_d,
-                        thumb_d,
-                    ),
-                    color: thumb_fill,
-                    radius: pill_radius,
-                    border: Border::new(RANGE_SLIDER_THUMB_RING_WIDTH, thumb_ring),
-                });
-            }
+            Self::paint_slider_commands(
+                display_list,
+                bounds,
+                range_sig.get_untracked(),
+                (min_v, max_v),
+                (active_paint.get(), drag_paint.get()),
+                live_p,
+            );
         };
         let badge_surface: SurfaceColors = init_palette.surface(SurfaceRole::Secondary);
         let root_base_style: Style = style! {
@@ -1356,33 +1546,60 @@ impl EuvRangeSlider {
         let scene_down: SceneHandle = ctx.get_scene().clone();
         let drag_down: Rc<Cell<bool>> = Rc::clone(&dragging);
         let thumb_down: Rc<Cell<bool>> = Rc::clone(&active_thumb_high);
+        let split_down: Rc<Cell<Option<f32>>> = Rc::clone(&pending_split);
         ctx.on_pointer_down(track_node, move |ui_event: &UiEvent| {
             if disabled {
                 return;
             }
             drag_down.set(true);
+            split_down.set(None);
             if let UiEventKind::PointerDown(pos) = ui_event.get_kind()
                 && let Some(bounds) = scene_down.node_screen_bounds(track_node)
             {
-                let pad_x: f32 = RANGE_SLIDER_THUMB_RADIUS;
-                let track_w: f32 = (bounds.get_width() - pad_x * 2.0).max(1.0);
-                let frac: f32 =
-                    ((pos.get_x() - (bounds.get_x() + pad_x)) / track_w).clamp(0.0, 1.0);
+                let (track_x, track_w): (f32, f32) = Self::track_span(bounds);
+                let frac: f32 = ((pos.get_x() - track_x) / track_w).clamp(0.0, 1.0);
                 let target_val: f32 = min_v + frac * span;
                 let (cur_lo, cur_hi): (f32, f32) = range_sig.get_untracked();
-                let pick_high: bool = (target_val - cur_hi).abs() < (target_val - cur_lo).abs();
-                thumb_down.set(pick_high);
-                let next_pair: (f32, f32) = if pick_high {
-                    Self::clamp_and_snap(cur_lo, target_val, min_v, max_v, step_v, min_sep, true)
-                } else {
-                    Self::clamp_and_snap(target_val, cur_hi, min_v, max_v, step_v, min_sep, false)
-                };
-                let _: bool = range_sig.set_if_changed(next_pair);
+                let anchor_pct: f32 = ((cur_lo - min_v) / span).clamp(0.0, 1.0);
+                let anchor_x: f32 = track_x + track_w * anchor_pct;
+                let pick: EuvRangeThumbPick = Self::pick_thumb_on_press(
+                    (cur_lo, cur_hi),
+                    (min_v, max_v),
+                    target_val,
+                    pos.get_x(),
+                    anchor_x,
+                );
+                match pick {
+                    EuvRangeThumbPick::High => {
+                        thumb_down.set(true);
+                        let next_pair: (f32, f32) = Self::clamp_and_snap(
+                            cur_lo, target_val, min_v, max_v, step_v, min_sep, true,
+                        );
+                        let _: bool = range_sig.set_if_changed(next_pair);
+                    }
+                    EuvRangeThumbPick::Low => {
+                        thumb_down.set(false);
+                        let next_pair: (f32, f32) = Self::clamp_and_snap(
+                            target_val, cur_hi, min_v, max_v, step_v, min_sep, false,
+                        );
+                        let _: bool = range_sig.set_if_changed(next_pair);
+                    }
+                    EuvRangeThumbPick::PendingSplit => {
+                        split_down.set(Some(pos.get_x()));
+                    }
+                }
+                scene_down.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.mark_dirty(track_node, DIRTY_PAINT);
+                    },
+                    (),
+                );
             }
         });
         let scene_move: SceneHandle = ctx.get_scene().clone();
         let drag_move: Rc<Cell<bool>> = Rc::clone(&dragging);
         let thumb_move: Rc<Cell<bool>> = Rc::clone(&active_thumb_high);
+        let split_move: Rc<Cell<Option<f32>>> = Rc::clone(&pending_split);
         ctx.on_pointer_move(track_node, move |ui_event: &UiEvent| {
             if disabled || !drag_move.get() {
                 return;
@@ -1390,11 +1607,17 @@ impl EuvRangeSlider {
             if let UiEventKind::PointerMove(pos) = ui_event.get_kind()
                 && let Some(bounds) = scene_move.node_screen_bounds(track_node)
             {
-                let pad_x: f32 = RANGE_SLIDER_THUMB_RADIUS;
-                let track_w: f32 = (bounds.get_width() - pad_x * 2.0).max(1.0);
-                let frac: f32 =
-                    ((pos.get_x() - (bounds.get_x() + pad_x)) / track_w).clamp(0.0, 1.0);
+                let (track_x, track_w): (f32, f32) = Self::track_span(bounds);
+                let frac: f32 = ((pos.get_x() - track_x) / track_w).clamp(0.0, 1.0);
                 let target_val: f32 = min_v + frac * span;
+                if let Some(press_x) = split_move.get() {
+                    let Some(resolved_high) = Self::resolve_pending_split(press_x, pos.get_x())
+                    else {
+                        return;
+                    };
+                    split_move.set(None);
+                    thumb_move.set(resolved_high);
+                }
                 let (cur_lo, cur_hi): (f32, f32) = range_sig.get_untracked();
                 let is_high: bool = thumb_move.get();
                 let next_pair: (f32, f32) = if is_high {
@@ -1403,16 +1626,41 @@ impl EuvRangeSlider {
                     Self::clamp_and_snap(target_val, cur_hi, min_v, max_v, step_v, min_sep, false)
                 };
                 let _: bool = range_sig.set_if_changed(next_pair);
+                scene_move.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.mark_dirty(track_node, DIRTY_PAINT);
+                    },
+                    (),
+                );
             }
         });
+        let scene_up: SceneHandle = ctx.get_scene().clone();
         let drag_up: Rc<Cell<bool>> = Rc::clone(&dragging);
+        let split_up: Rc<Cell<Option<f32>>> = Rc::clone(&pending_split);
         ctx.on_pointer_up(track_node, move |_: &UiEvent| {
             drag_up.set(false);
+            split_up.set(None);
+            scene_up.with_write(
+                |tree: &mut SceneTree| {
+                    tree.mark_dirty(track_node, DIRTY_PAINT);
+                },
+                (),
+            );
         });
+        let scene_cancel: SceneHandle = ctx.get_scene().clone();
         let drag_cancel: Rc<Cell<bool>> = Rc::clone(&dragging);
+        let split_cancel: Rc<Cell<Option<f32>>> = Rc::clone(&pending_split);
         ctx.on_pointer_cancel(track_node, move |_: &UiEvent| {
             drag_cancel.set(false);
+            split_cancel.set(None);
+            scene_cancel.with_write(
+                |tree: &mut SceneTree| {
+                    tree.mark_dirty(track_node, DIRTY_PAINT);
+                },
+                (),
+            );
         });
+        let scene_key: SceneHandle = ctx.get_scene().clone();
         let thumb_key: Rc<Cell<bool>> = Rc::clone(&active_thumb_high);
         ctx.on_key(track_node, move |ui_event: &UiEvent| {
             if disabled {
@@ -1423,67 +1671,95 @@ impl EuvRangeSlider {
             };
             let delta: f32 = if step_v > 0.0 { step_v } else { span * 0.05 };
             let (cur_lo, cur_hi): (f32, f32) = range_sig.get_untracked();
-            let is_high: bool = thumb_key.get();
+            let eps: f32 = span * RANGE_SLIDER_PCT_EPS;
+            let coincident: bool = (cur_hi - cur_lo).abs() <= eps;
+            let mut is_high: bool = thumb_key.get();
             let next_pair: Option<(f32, f32)> = match code {
-                KeyCode::ArrowLeft | KeyCode::ArrowDown => Some(if is_high {
-                    Self::clamp_and_snap(
-                        cur_lo,
-                        cur_hi - delta,
-                        min_v,
-                        max_v,
-                        step_v,
-                        min_sep,
-                        true,
-                    )
-                } else {
-                    Self::clamp_and_snap(
-                        cur_lo - delta,
-                        cur_hi,
-                        min_v,
-                        max_v,
-                        step_v,
-                        min_sep,
-                        false,
-                    )
-                }),
-                KeyCode::ArrowRight | KeyCode::ArrowUp => Some(if is_high {
-                    Self::clamp_and_snap(
-                        cur_lo,
-                        cur_hi + delta,
-                        min_v,
-                        max_v,
-                        step_v,
-                        min_sep,
-                        true,
-                    )
-                } else {
-                    Self::clamp_and_snap(
-                        cur_lo + delta,
-                        cur_hi,
-                        min_v,
-                        max_v,
-                        step_v,
-                        min_sep,
-                        false,
-                    )
-                }),
+                KeyCode::ArrowLeft | KeyCode::ArrowDown => {
+                    if coincident && cur_lo > min_v + eps {
+                        is_high = false;
+                        thumb_key.set(false);
+                    }
+                    Some(if is_high {
+                        Self::clamp_and_snap(
+                            cur_lo,
+                            cur_hi - delta,
+                            min_v,
+                            max_v,
+                            step_v,
+                            min_sep,
+                            true,
+                        )
+                    } else {
+                        Self::clamp_and_snap(
+                            cur_lo - delta,
+                            cur_hi,
+                            min_v,
+                            max_v,
+                            step_v,
+                            min_sep,
+                            false,
+                        )
+                    })
+                }
+                KeyCode::ArrowRight | KeyCode::ArrowUp => {
+                    if coincident && cur_hi < max_v - eps {
+                        is_high = true;
+                        thumb_key.set(true);
+                    }
+                    Some(if is_high {
+                        Self::clamp_and_snap(
+                            cur_lo,
+                            cur_hi + delta,
+                            min_v,
+                            max_v,
+                            step_v,
+                            min_sep,
+                            true,
+                        )
+                    } else {
+                        Self::clamp_and_snap(
+                            cur_lo + delta,
+                            cur_hi,
+                            min_v,
+                            max_v,
+                            step_v,
+                            min_sep,
+                            false,
+                        )
+                    })
+                }
                 KeyCode::Tab => {
                     thumb_key.set(!is_high);
+                    scene_key.with_write(
+                        |tree: &mut SceneTree| {
+                            tree.mark_dirty(track_node, DIRTY_PAINT);
+                        },
+                        (),
+                    );
                     None
                 }
                 _ => None,
             };
             if let Some(pair) = next_pair {
                 let _: bool = range_sig.set_if_changed(pair);
+                scene_key.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.mark_dirty(track_node, DIRTY_PAINT);
+                    },
+                    (),
+                );
             }
         });
         let drag_bg: Rc<Cell<bool>> = Rc::clone(&dragging);
+        let split_bg: Rc<Cell<Option<f32>>> = Rc::clone(&pending_split);
         let app_state_sig: Signal<AppState> = ctx.get_app_state();
         let scene_watch: SceneHandle = ctx.get_scene().clone();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect = Effect::new(move || {
                 if app_state_sig.get() != AppState::Active {
                     drag_bg.set(false);
+                    split_bg.set(None);
                 }
             });
             Effect::new(move || {
@@ -1825,16 +2101,14 @@ impl EuvFileUpload {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvFileUpload`.
-#[component]
-/// Inherent implementation of [`EuvFileUpload`].
+/// Component rendering implementation for [`EuvFileUpload`].
 impl EuvFileUpload {
     /// Renders `EuvFileUpload` into the ambient framework-managed `Context`.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);

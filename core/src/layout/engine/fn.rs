@@ -951,6 +951,63 @@ pub(crate) fn layout_is_viewport_length(length: Length) -> bool {
     matches!(length, Length::ViewportWidth(_) | Length::ViewportHeight(_))
 }
 
+/// Sanitizes an arbitrary finite or non-finite layout scalar into a non-negative finite value bounded by `LAYOUT_MAX_DIMENSION`.
+///
+/// # Arguments
+///
+/// - `f32` - Candidate scalar value.
+/// - `f32` - Fallback value when `value` is `NaN` or infinite.
+///
+/// # Returns
+///
+/// - `f32` - Finite non-negative value within `[0.0, LAYOUT_MAX_DIMENSION]`.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+pub(crate) fn sanitize_non_negative_finite(value: f32, fallback: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, LAYOUT_MAX_DIMENSION)
+    } else {
+        fallback
+    }
+}
+
+/// Sanitizes an incoming logical viewport size so `NaN`, `Inf`, and negative dimensions never poison layout passes.
+///
+/// # Arguments
+///
+/// - `Size` - Incoming logical viewport size from host or caller.
+///
+/// # Returns
+///
+/// - `Size` - Finite non-negative logical viewport bounded by `LAYOUT_MAX_DIMENSION`.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+pub(crate) fn sanitize_layout_viewport(viewport: Size) -> Size {
+    Size::new(
+        sanitize_non_negative_finite(viewport.get_width(), 0.0),
+        sanitize_non_negative_finite(viewport.get_height(), 0.0),
+    )
+}
+
+/// Sanitizes an incoming display scale factor into a safe positive finite multiplier.
+///
+/// # Arguments
+///
+/// - `f32` - Incoming display scale factor.
+///
+/// # Returns
+///
+/// - `f32` - Finite display scale factor clamped to `[LAYOUT_MIN_SCALE, LAYOUT_MAX_SCALE]`, or `1.0` when invalid.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+pub(crate) fn sanitize_layout_scale(scale: f32) -> f32 {
+    if scale.is_finite() && scale > 0.0 {
+        scale.clamp(LAYOUT_MIN_SCALE, LAYOUT_MAX_SCALE)
+    } else {
+        1.0
+    }
+}
+
 /// Resolves outer sizing, min/max clamping, aspect ratio, chrome insets, and inner available space for one node.
 ///
 /// # Arguments
@@ -996,62 +1053,93 @@ pub(crate) fn resolve_node_constraints(
     {
         own_deps |= LAYOUT_DEP_VIEWPORT;
     }
+    let safe_border_w: f32 = sanitize_non_negative_finite(border_w, 0.0);
     let padding: Edges = layout_style.get_padding();
-    let chrome_h: f32 = padding.horizontal() + border_w * 2.0;
-    let chrome_v: f32 = padding.vertical() + border_w * 2.0;
-    let explicit_w: Option<f32> = w_len.resolve(space.get_width(), space.get_viewport());
-    let explicit_h: Option<f32> = h_len.resolve(space.get_height(), space.get_viewport());
+    let pad_left: f32 = sanitize_non_negative_finite(padding.get_left(), 0.0);
+    let pad_right: f32 = sanitize_non_negative_finite(padding.get_right(), 0.0);
+    let pad_top: f32 = sanitize_non_negative_finite(padding.get_top(), 0.0);
+    let pad_bottom: f32 = sanitize_non_negative_finite(padding.get_bottom(), 0.0);
+    let chrome_h: f32 = (pad_left + pad_right + safe_border_w * 2.0).min(LAYOUT_MAX_DIMENSION);
+    let chrome_v: f32 = (pad_top + pad_bottom + safe_border_w * 2.0).min(LAYOUT_MAX_DIMENSION);
+    let safe_space_w: f32 = sanitize_non_negative_finite(space.get_width(), 0.0);
+    let safe_space_h: f32 = sanitize_non_negative_finite(space.get_height(), 0.0);
+    let safe_viewport: Size = sanitize_layout_viewport(space.get_viewport());
+    let explicit_w: Option<f32> = w_len
+        .resolve(safe_space_w, safe_viewport)
+        .filter(|val: &f32| val.is_finite())
+        .map(|val: f32| val.clamp(0.0, LAYOUT_MAX_DIMENSION));
+    let explicit_h: Option<f32> = h_len
+        .resolve(safe_space_h, safe_viewport)
+        .filter(|val: &f32| val.is_finite())
+        .map(|val: f32| val.clamp(0.0, LAYOUT_MAX_DIMENSION));
     let mut resolved_w: Option<f32> = explicit_w;
     let mut resolved_h: Option<f32> = explicit_h;
     let stretched_w: bool = resolved_w.is_none() && space.get_stretch_width();
     let stretched_h: bool = resolved_h.is_none() && space.get_stretch_height();
     if stretched_w {
-        resolved_w = Some(space.get_width());
+        resolved_w = Some(safe_space_w);
         own_deps |= LAYOUT_DEP_AVAIL_W;
     }
     if stretched_h {
-        resolved_h = Some(space.get_height());
+        resolved_h = Some(safe_space_h);
         own_deps |= LAYOUT_DEP_AVAIL_H;
     }
     let min_w: f32 = min_w_len
-        .resolve(space.get_width(), space.get_viewport())
-        .unwrap_or(0.0);
+        .resolve(safe_space_w, safe_viewport)
+        .map_or(0.0, |val: f32| sanitize_non_negative_finite(val, 0.0));
     let min_h: f32 = min_h_len
-        .resolve(space.get_height(), space.get_viewport())
-        .unwrap_or(0.0);
+        .resolve(safe_space_h, safe_viewport)
+        .map_or(0.0, |val: f32| sanitize_non_negative_finite(val, 0.0));
     let max_w: f32 = max_w_len
-        .resolve(space.get_width(), space.get_viewport())
-        .unwrap_or(f32::INFINITY)
+        .resolve(safe_space_w, safe_viewport)
+        .filter(|val: &f32| val.is_finite())
+        .map_or(f32::INFINITY, |val: f32| {
+            val.clamp(0.0, LAYOUT_MAX_DIMENSION)
+        })
         .max(min_w);
     let max_h: f32 = max_h_len
-        .resolve(space.get_height(), space.get_viewport())
-        .unwrap_or(f32::INFINITY)
+        .resolve(safe_space_h, safe_viewport)
+        .filter(|val: &f32| val.is_finite())
+        .map_or(f32::INFINITY, |val: f32| {
+            val.clamp(0.0, LAYOUT_MAX_DIMENSION)
+        })
         .max(min_h);
     if let Some(ratio) = layout_style.aspect_ratio_value()
+        && ratio.is_finite()
         && ratio > 0.0
     {
         if let Some(width_val) = resolved_w
             && resolved_h.is_none()
         {
-            resolved_h = Some(width_val.clamp(min_w, max_w) / ratio);
+            let derived_h: f32 = width_val.clamp(min_w, max_w) / ratio;
+            if derived_h.is_finite() {
+                resolved_h = Some(derived_h.clamp(0.0, LAYOUT_MAX_DIMENSION));
+            }
         } else if let Some(height_val) = resolved_h
             && resolved_w.is_none()
         {
-            resolved_w = Some(height_val.clamp(min_h, max_h) * ratio);
+            let derived_w: f32 = height_val.clamp(min_h, max_h) * ratio;
+            if derived_w.is_finite() {
+                resolved_w = Some(derived_w.clamp(0.0, LAYOUT_MAX_DIMENSION));
+            }
         }
     }
-    let avail_w_outer: f32 = resolved_w
-        .unwrap_or(space.get_width())
-        .max(min_w)
-        .min(max_w);
-    let avail_h_outer: f32 = resolved_h
-        .unwrap_or(space.get_height())
-        .max(min_h)
-        .min(max_h);
+    let avail_w_outer: f32 = resolved_w.unwrap_or(safe_space_w).clamp(min_w, max_w);
+    let avail_h_outer: f32 = resolved_h.unwrap_or(safe_space_h).clamp(min_h, max_h);
     let inner_avail_w: f32 = (avail_w_outer - chrome_h).max(0.0);
     let inner_avail_h: f32 = (avail_h_outer - chrome_v).max(0.0);
-    let content_origin_x: f32 = space.get_origin_x() + padding.get_left() + border_w;
-    let content_origin_y: f32 = space.get_origin_y() + padding.get_top() + border_w;
+    let safe_origin_x: f32 = if space.get_origin_x().is_finite() {
+        space.get_origin_x()
+    } else {
+        0.0
+    };
+    let safe_origin_y: f32 = if space.get_origin_y().is_finite() {
+        space.get_origin_y()
+    } else {
+        0.0
+    };
+    let content_origin_x: f32 = safe_origin_x + pad_left + safe_border_w;
+    let content_origin_y: f32 = safe_origin_y + pad_top + safe_border_w;
     ResolvedNodeConstraints {
         own_deps,
         resolved_w,
@@ -1164,6 +1252,12 @@ pub(crate) fn prepare_flex_item_meta(
     }
     if height_auto {
         flags |= FLEX_ITEM_HEIGHT_AUTO;
+    }
+    if width_len == Length::FitContent {
+        flags |= FLEX_ITEM_WIDTH_FIT_CONTENT;
+    }
+    if height_len == Length::FitContent {
+        flags |= FLEX_ITEM_HEIGHT_FIT_CONTENT;
     }
     if matches!(width_len, Length::Percent(_))
         || matches!(child_layout.get_min_width(), Length::Percent(_))
@@ -1623,18 +1717,24 @@ pub(crate) fn build_flex_pass2_reprobe_space(
         } else {
             frame.get_definite_width()
         };
-    let stretch_pw: bool =
-        (is_row && (flags & FLEX_ITEM_WIDTH_AUTO) != 0) || (!is_row && stretched_definite_cross);
-    let stretch_ph: bool =
-        (!is_row && (flags & FLEX_ITEM_HEIGHT_AUTO) != 0) || (is_row && stretched_definite_cross);
-    let probe_w: f32 = if is_row {
+    let stretch_pw: bool = (is_row
+        && (flags & (FLEX_ITEM_WIDTH_AUTO | FLEX_ITEM_WIDTH_FIT_CONTENT)) != 0)
+        || (!is_row && stretched_definite_cross);
+    let stretch_ph: bool = (!is_row
+        && (flags & (FLEX_ITEM_HEIGHT_AUTO | FLEX_ITEM_HEIGHT_FIT_CONTENT)) != 0)
+        || (is_row && stretched_definite_cross);
+    let probe_w: f32 = if !stretch_pw && (flags & FLEX_ITEM_WIDTH_PERCENT) != 0 {
+        frame.get_inner_avail().get_width()
+    } else if is_row {
         item_size.get_width()
     } else if stretched_definite_cross {
         (cross_avail - margin.horizontal()).max(0.0)
     } else {
         cross_avail
     };
-    let probe_h: f32 = if is_row {
+    let probe_h: f32 = if !stretch_ph && (flags & FLEX_ITEM_HEIGHT_PERCENT) != 0 {
+        frame.get_inner_avail().get_height()
+    } else if is_row {
         if stretched_definite_cross {
             (cross_avail - margin.vertical()).max(0.0)
         } else {

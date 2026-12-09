@@ -19,6 +19,7 @@ pub struct EuvPropertyGroup {
 }
 
 /// Collapsible categorized property editor panel designed for 3D, shader, scene, and complex configuration studios.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvPropertyInspector {
     /// Optional inspector panel heading (`"Property Inspector"` when empty).

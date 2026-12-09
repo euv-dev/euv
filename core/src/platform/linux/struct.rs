@@ -51,6 +51,8 @@ pub(crate) struct LinuxX11Syms {
     pub(crate) resource_manager_string: usize,
     /// `XConnectionNumber` symbol address returning the display socket fd for `poll()`.
     pub(crate) connection_number: usize,
+    /// `XSetErrorHandler` symbol address installing a non-fatal protocol error callback.
+    pub(crate) set_error_handler: usize,
 }
 
 /// Cached `libXrandr.so.2` function pointer table resolved once per process.
@@ -190,6 +192,9 @@ pub(crate) struct LinuxEglGlesSyms {
     /// `eglSwapBuffers` address.
     #[get(type(copy))]
     pub(crate) egl_swap_buffers: usize,
+    /// `eglGetError` address.
+    #[get(type(copy))]
+    pub(crate) egl_get_error: usize,
     /// `eglDestroySurface` address.
     #[get(type(copy))]
     pub(crate) egl_destroy_surface: usize,

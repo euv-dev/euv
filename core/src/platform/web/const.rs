@@ -334,6 +334,15 @@ pub(crate) const WEB_DARK_MEDIA_QUERY: &str = "(prefers-color-scheme: dark)";
 /// DOM `MediaQueryList` event name fired when OS/browser color scheme changes.
 pub(crate) const WEB_EVENT_CHANGE: &str = "change";
 
+/// DOM `window` event name fired when mobile browser orientation rotates between portrait and landscape.
+pub(crate) const WEB_EVENT_ORIENTATION_CHANGE: &str = "orientationchange";
+
+/// DOM `window` and `visualViewport` event name fired when viewport dimensions change.
+pub(crate) const WEB_EVENT_RESIZE: &str = "resize";
+
+/// DOM `EventTarget.addEventListener` method name used for `window.visualViewport` resize notifications.
+pub(crate) const WEB_METHOD_ADD_EVENT_LISTENER: &str = "addEventListener";
+
 /// Browser `window.localStorage` property name.
 pub(crate) const WEB_PROP_LOCAL_STORAGE: &str = "localStorage";
 
@@ -593,8 +602,14 @@ pub(crate) const WEB_CMD_COPY: &str = "copy";
 /// `Promise.catch` method name suppressing unhandled clipboard permission rejection logs.
 pub(crate) const WEB_METHOD_CATCH: &str = "catch";
 
-/// Empty JS no-op function body used as a `Promise.catch` handler.
-pub(crate) const WEB_JS_NOOP_BODY: &str = "";
+/// DOM WebGL2 context loss event name fired on `<canvas>` when the GPU or browser reclaims the context.
+pub(crate) const WEB_EVENT_GL_CONTEXT_LOST: &str = "webglcontextlost";
+
+/// DOM WebGL2 context restore event name fired on `<canvas>` once the browser recreates the GPU context.
+pub(crate) const WEB_EVENT_GL_CONTEXT_RESTORED: &str = "webglcontextrestored";
+
+/// Surface error message reported while a WebGL2 context is temporarily lost pending browser restoration.
+pub(crate) const ERR_WEB_GL2_CONTEXT_LOST: &str = "WebGL2 rendering context lost";
 
 /// HTML `<iframe>` tag name used for embedded bottom-sheet WebView hosting on WebAssembly.
 pub(crate) const WEB_TAG_IFRAME: &str = "iframe";

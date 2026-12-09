@@ -1059,7 +1059,7 @@ fn rich_text_toolbar_formats_markdown_and_keeps_hover_invariant_buttons_across_3
 #[test]
 fn diff_viewer_uses_eva_code_theme_and_vscode_syntax_word_intersection() {
     let (badge, lang): (String, CodeLang) =
-        resolve_diff_code_lang("old.rs", "new.rs", "let x = 1;");
+        resolve_diff_code_lang(&EuvCodeLanguage::Auto, "old.rs", "new.rs", "let x = 1;");
     assert_eq!(badge, "RUST");
     assert_eq!(lang, CodeLang::Rust);
     let (_, new_words): (Vec<DiffWordSpan>, Vec<DiffWordSpan>) =
@@ -1086,9 +1086,37 @@ fn diff_viewer_uses_eva_code_theme_and_vscode_syntax_word_intersection() {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, mode);
         let pal: ThemePalette = tokens.get_palette();
         for kind in [DiffLineKind::Added, DiffLineKind::Removed] {
-            let (_, gutter_bg, _, sign_fg, _): (Color, Color, Color, Color, Color) =
-                diff_vscode_line_colors(kind, eva, pal);
-            assert!(contrast_ratio(sign_fg, gutter_bg) >= CONTRAST_MIN_TEXT);
+            let (row_bg, gutter_bg, word_bg, sign_fg, bar_col): (
+                Color,
+                Color,
+                Color,
+                Color,
+                Color,
+            ) = diff_vscode_line_colors(kind, eva, pal);
+            assert_eq!(gutter_bg, row_bg);
+            if kind == DiffLineKind::Added {
+                assert_eq!(
+                    row_bg,
+                    blend_over(eva.get_diff_add_line(), eva.get_background())
+                );
+                assert_eq!(
+                    word_bg,
+                    blend_over(eva.get_diff_add_text(), eva.get_background())
+                );
+                assert_eq!(sign_fg, eva.get_diff_add());
+                assert_eq!(bar_col, eva.get_diff_gutter_add());
+            } else {
+                assert_eq!(
+                    row_bg,
+                    blend_over(eva.get_diff_del_line(), eva.get_background())
+                );
+                assert_eq!(
+                    word_bg,
+                    blend_over(eva.get_diff_del_text(), eva.get_background())
+                );
+                assert_eq!(sign_fg, eva.get_diff_del());
+                assert_eq!(bar_col, eva.get_diff_del());
+            }
         }
         reset_reactive_runtime();
         let mut config: AppConfig = AppConfig::default();

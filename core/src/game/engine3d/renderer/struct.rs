@@ -635,6 +635,8 @@ pub(crate) struct DeferredFrameContext {
     pub(crate) probe_frame_generation: u64,
     /// Monotonic world simulation time in seconds driving animated 3D ocean waves, caustics, and shoreline foam.
     pub(crate) world_time_secs: f32,
+    /// Player vehicle ground contact shadow and wet-taillight reflection descriptor `[car_x, car_z, car_y, fwd_x, fwd_z, tail_strength]`.
+    pub(crate) car_contact: [f32; 6],
 }
 
 /// Per-chunk reusable scratch buffers eliminating heap allocations in the 8-way parallel geometry front-end.

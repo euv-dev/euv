@@ -12,7 +12,7 @@ thread_local! {
     /// Tracks whether the hidden browser IME proxy input is currently focused.
     pub(crate) static WEB_IME_ACTIVE: Cell<bool> = const { Cell::new(false) };
     /// Retained browser `requestAnimationFrame` callback cancelled on background and restarted on foreground.
-    pub(crate) static WEB_RAF_CALLBACK: RefCell<Option<Closure<dyn FnMut(f64)>>> = const { RefCell::new(None) };
+    pub(crate) static WEB_RAF_CALLBACK: WebRafCallback = const { RefCell::new(None) };
     /// Active browser `requestAnimationFrame` handle (`None` while idle or background-frozen so 0 frames fire).
     pub(crate) static WEB_RAF_ID: Cell<Option<i32>> = const { Cell::new(None) };
     /// Retained one-shot browser `setTimeout` callback transitioning the FPS pill to `Idle` once the scene settles.
@@ -61,4 +61,12 @@ thread_local! {
     pub(crate) static HOST_CANVAS_RUNTIME: RefCell<Option<HostCanvasRuntime>> = const { RefCell::new(None) };
     /// Outbound JSON host command queue drained by Mini-Program, QuickApp, and WASM Wearable JS bridges.
     pub(crate) static HOST_OUTBOUND_COMMANDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// Bounded non-reentrant FIFO queue preserving DOM events fired while `WEB_SHOWCASE_RUNTIME` is borrowed.
+    pub(crate) static WEB_DEFERRED_EVENTS: RefCell<WebDeferredEventQueue> = RefCell::new(WebDeferredEventQueue::default());
+    /// Retained browser `ResizeObserver` object watching the showcase canvas without `new Function` / `eval`.
+    pub(crate) static WEB_RESIZE_OBSERVER: RefCell<Option<JsValue>> = const { RefCell::new(None) };
+    /// Retained active DPR `MediaQueryList` + change listener replaced atomically on DPR transitions.
+    pub(crate) static WEB_DPR_WATCHER: WebDprWatcher = const { RefCell::new(None) };
+    /// Reusable no-op Promise rejection handler preventing unhandled rejection logs under strict CSP.
+    pub(crate) static WEB_NOOP_PROMISE_CATCH: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(|_: JsValue| {}) as Box<dyn FnMut(JsValue)>);
 }

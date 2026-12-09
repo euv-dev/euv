@@ -302,9 +302,7 @@ impl EuvEChart {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvEChart`.
-#[component]
-/// Inherent implementation of [`EuvEChart`].
+/// Component rendering implementation for [`EuvEChart`].
 impl EuvEChart {
     /// Mounts `EuvEChart` with cached vector canvas rendering, pointer tooltip/legend/DataZoom handling, compact icon-only Toolbox, DataView table, and Fullscreen portal modal.
     ///
@@ -315,7 +313,7 @@ impl EuvEChart {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         bind_fullscreen_context(&ctx);
         let base_tokens: ThemeTokens = self.get_tokens();

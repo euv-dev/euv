@@ -127,16 +127,11 @@ fn intersect_rects(rect_bounds: Rect, clip_bounds: Rect) -> Rect {
 }
 
 fn is_eva_code_or_markdown_alert_bg(bg: Color) -> bool {
+    if CodeThemePalette::is_eva_editor_surface(bg) {
+        return true;
+    }
     let rgb: (u8, u8, u8) = (bg.get_red(), bg.get_green(), bg.get_blue());
-    matches!(
-        rgb,
-        (235, 238, 245)
-            | (40, 44, 52)
-            | (229, 232, 239)
-            | (237, 244, 254)
-            | (236, 249, 236)
-            | (251, 241, 230)
-    )
+    matches!(rgb, (237, 244, 254) | (236, 249, 236) | (251, 241, 230))
 }
 
 fn walk_contrast_subtree(

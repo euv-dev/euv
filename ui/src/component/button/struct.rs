@@ -1,6 +1,7 @@
 use super::*;
 
 /// Cross-platform interactive button component styled exclusively via `ThemeTokens`.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvButton {
     /// Visible label string.

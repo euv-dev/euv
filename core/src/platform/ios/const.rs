@@ -1,3 +1,6 @@
+/// Maximum 2D Metal texture and `CAMetalLayer.drawableSize` dimension supported safely on Apple GPUs.
+pub(crate) const IOS_METAL_MAX_TEXTURE_DIM: u32 = 16_384;
+
 /// Objective-C class name for `UIDevice`.
 pub(crate) const UIKIT_CLS_UI_DEVICE: &str = "UIDevice\0";
 

@@ -153,13 +153,21 @@ pub struct PulseEvent {
     pub(crate) seq: u32,
 }
 
-#[component(retention = Freeze)]
-impl DemoPage {
+#[component(lifecycle)]
+pub struct DemoPage;
+
+impl Lifecycle for DemoPage {
+    fn retention_policy(&self) -> PageRetention {
+        PageRetention::Freeze
+    }
+
     fn on_freeze(&self, _node: NodeId) {
         emit!(PulseEvent { source: "demo".to_string(), seq: 1 });
     }
+}
 
-    fn render(&self) -> NodeId {
+impl DemoPage {
+    pub fn render(&self) -> NodeId {
         let count: LocalState<i32> = state!(42);
         let card_style: Style = style! {
             AlignItems::Center
@@ -216,7 +224,8 @@ export function createPipeline(fps: number): RenderPipeline {
 +};
 -impl Mountable for MyPage { fn mount(self, ctx: &mut BuildContext) -> NodeId { ... } }
 +#[component(retention = Freeze)]
-+impl MyPage { fn render(&self) -> NodeId { view! { ... } } }
++pub struct MyPage;
++impl MyPage { pub fn render(&self) -> NodeId { view! { ... } } }
 ```
 
 ### Shell & YAML

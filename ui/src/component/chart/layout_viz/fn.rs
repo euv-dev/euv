@@ -76,10 +76,7 @@ fn render_treemap_level(
         return;
     }
     indexed.sort_by(|alpha_val: &(usize, f32), blue_val: &(usize, f32)| {
-        blue_val
-            .1
-            .partial_cmp(&alpha_val.1)
-            .unwrap_or(Ordering::Equal)
+        blue_val.1.total_cmp(&alpha_val.1)
     });
     let rects: Vec<(usize, Rect)> = squarify_rects(&indexed, bounds);
     let pal_len: usize = palette.len().max(1);
@@ -582,7 +579,7 @@ pub(crate) fn render_sankey_series(
         let ya: f32 = boxes[ta].rect.get_y() + boxes[ta].rect.get_height() * 0.5;
         let yb: f32 = boxes[tb].rect.get_y() + boxes[tb].rect.get_height() * 0.5;
         sa.cmp(&sb)
-            .then_with(|| ya.partial_cmp(&yb).unwrap_or(Ordering::Equal))
+            .then_with(|| ya.total_cmp(&yb))
             .then_with(|| a_idx.cmp(&b_idx))
     });
     for &l_idx in out_order.iter() {
@@ -601,7 +598,7 @@ pub(crate) fn render_sankey_series(
         let ya: f32 = boxes[sa].rect.get_y() + boxes[sa].rect.get_height() * 0.5;
         let yb: f32 = boxes[sb].rect.get_y() + boxes[sb].rect.get_height() * 0.5;
         ta.cmp(&tb)
-            .then_with(|| ya.partial_cmp(&yb).unwrap_or(Ordering::Equal))
+            .then_with(|| ya.total_cmp(&yb))
             .then_with(|| a_idx.cmp(&b_idx))
     });
     for &l_idx in in_order.iter() {
@@ -683,7 +680,7 @@ pub(crate) fn render_sankey_series(
         col_nodes.sort_by(|&a_i: &usize, &b_i: &usize| {
             let ay: f32 = boxes[a_i].rect.get_y() + boxes[a_i].rect.get_height() * 0.5;
             let by: f32 = boxes[b_i].rect.get_y() + boxes[b_i].rect.get_height() * 0.5;
-            ay.partial_cmp(&by).unwrap_or(Ordering::Equal)
+            ay.total_cmp(&by)
         });
         let mut slots: Vec<(f32, f32)> = col_nodes
             .iter()

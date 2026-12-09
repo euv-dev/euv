@@ -52,6 +52,7 @@ pub(crate) struct FluidViewportRuntime {
 }
 
 /// Interactive multi-solver fluid & ocean simulation viewport powered by `euv-core`'s `fluid_kit` (`OceanSurface3D` + `BuoyantHull3D` + `WaveHeightfield2D`, `SphLiquidSolver3D`, and `MacFluidGrid2D`) with pointer splash/stir, keyboard controls (`1/2/3`, `Space`, `R`, `F`/`Esc`), and single-button fullscreen framing via `EuvGameViewportFrame`.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvFluidViewport {
     /// Initial fluid solver mode (`OceanBuoyancy`, `SphLiquid`, or `MacDye`).

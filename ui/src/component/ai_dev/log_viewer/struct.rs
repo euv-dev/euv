@@ -18,6 +18,7 @@ pub struct LogEntry {
 }
 
 /// Windowed/virtualized streaming log console supporting level filter chips, substring search, pause/follow-tail, clear, copy, and smooth 10,000+ entry scrolling.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvLogViewer {
     /// Reactive stream of structured log entries.

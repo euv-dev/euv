@@ -698,3 +698,105 @@ fn mobile_builders_emit_crisp_light_studio_icons_across_ios_watchos_android_and_
     );
     let _: io::Result<()> = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn mobile_templates_harden_rotation_surface_rebind_and_crash_guards() {
+    let root: PathBuf = create_temp_workspace("rotation-hardening", "1.2.3");
+    let icon_cb = |path: &Path, _size_px: u32| -> io::Result<()> { fs::write(path, b"PNG") };
+    let mut android_cfg: AndroidBuildConfig = AndroidBuildConfig::default();
+    let _: &mut AndroidBuildConfig = android_cfg
+        .set_workspace_root(root.clone())
+        .set_target_kind(AndroidTargetKind::Phone)
+        .set_render_mode(RenderArg::Hardware)
+        .set_shell_only(true);
+    let android_report: AndroidBuildReport =
+        build_android_apk(&android_cfg, Some(&icon_cb)).unwrap();
+    let host_lib_rs: String =
+        fs::read_to_string(android_report.get_build_dir().join("rust/src/lib.rs")).unwrap();
+    assert!(host_lib_rs.contains("exception_clear"));
+    assert!(host_lib_rs.contains("exception_check"));
+    assert!(host_lib_rs.contains("fn jni_clear_pending_exception"));
+    assert!(host_lib_rs.contains("eglQuerySurface"));
+    assert!(host_lib_rs.contains("ANativeWindow_getWidth"));
+    assert!(host_lib_rs.contains("ANativeWindow_getHeight"));
+    assert!(host_lib_rs.contains("fn rebind_window_surface"));
+    assert!(host_lib_rs.contains("fn sync_surface_size"));
+    assert!(host_lib_rs.contains("EglPresentStatus::SurfaceLost"));
+    assert!(host_lib_rs.contains("notify_surface_recreated"));
+    assert!(host_lib_rs.contains("sw_buf_w"));
+    assert!(host_lib_rs.contains("let made_current: bool ="));
+    let activity_java: String = fs::read_to_string(
+        android_report
+            .get_build_dir()
+            .join("java/dev/euv/showcase/EuvActivity.java"),
+    )
+    .unwrap();
+    assert!(activity_java.contains("private volatile long handle"));
+    assert!(activity_java.contains("private volatile boolean surfaceReady"));
+    assert!(activity_java.contains("private volatile int surfaceW"));
+    assert!(activity_java.contains("private volatile int surfaceH"));
+    assert!(activity_java.contains("surface.isValid()"));
+    assert!(activity_java.contains("3000L, TimeUnit.MILLISECONDS"));
+    assert!(activity_java.contains("isAttachedToWindow()"));
+    assert!(activity_java.contains("getWindowToken()"));
+    let bridge_java: String = fs::read_to_string(
+        android_report
+            .get_build_dir()
+            .join("java/dev/euv/showcase/EuvNativeBridge.java"),
+    )
+    .unwrap();
+    assert!(bridge_java.contains("Character.isValidCodePoint(codepoint)"));
+    assert!(bridge_java.contains("catch (Throwable"));
+    let mut ios_cfg: AppleBuildConfig = AppleBuildConfig::default();
+    let _: &mut AppleBuildConfig = ios_cfg
+        .set_workspace_root(root.clone())
+        .set_target_kind(AppleTargetKind::IosSim)
+        .set_shell_only(true)
+        .set_no_launch(true);
+    let ios_report: AppleBuildReport = build_apple_bundle(&ios_cfg, Some(&icon_cb)).unwrap();
+    let ios_main_m: String = fs::read_to_string(ios_report.get_build_dir().join("main.m")).unwrap();
+    assert!(ios_main_m.contains("syncViewportScaleAndBoundsForSize:"));
+    assert!(ios_main_m.contains("[self.canvasView syncViewportScaleAndBoundsForSize:size]"));
+    assert!(ios_main_m.contains("[CATransaction begin]"));
+    assert!(ios_main_m.contains("[CATransaction setDisableActions:YES]"));
+    assert!(ios_main_m.contains("kCAGravityTopLeft"));
+    assert!(ios_main_m.contains("w > 16384u || h > 16384u"));
+    assert!(ios_main_m.contains("100 * NSEC_PER_MSEC"));
+    assert!(ios_main_m.contains("@autoreleasepool"));
+    assert!(ios_main_m.contains("if ([NSThread isMainThread])"));
+    let mut harmony_cfg: HarmonyBuildConfig = HarmonyBuildConfig::default();
+    let _: &mut HarmonyBuildConfig = harmony_cfg
+        .set_workspace_root(root.clone())
+        .set_device_kind(HarmonyDeviceKind::Phone)
+        .set_shell_only(true);
+    let harmony_report: HarmonyBuildReport =
+        build_harmony_app(&harmony_cfg, Some(&icon_cb)).unwrap();
+    let harmony_cpp: String = fs::read_to_string(
+        harmony_report
+            .get_out_dir()
+            .join("entry/src/main/cpp/napi_init.cpp"),
+    )
+    .unwrap();
+    assert!(harmony_cpp.contains("rebindEglSurfaceLocked"));
+    assert!(harmony_cpp.contains("eglQuerySurface"));
+    assert!(harmony_cpp.contains("bool made_current = false;"));
+    assert!(harmony_cpp.contains("EGL_CONTEXT_LOST"));
+    assert!(harmony_cpp.contains("if (x1 <= x0 || y1 <= y0) continue;"));
+    assert!(harmony_cpp.contains("clearPendingNapiException"));
+    assert!(harmony_cpp.contains("clampHarmonyDim"));
+    assert!(harmony_cpp.contains("sanitizeHarmonyScale"));
+    assert!(harmony_cpp.contains("OH_NATIVEXCOMPONENT_RESULT_SUCCESS"));
+    let web_html: String = render_zero_js_web_html(
+        "Euv Test",
+        "./",
+        "app.wasm",
+        "",
+        "data:image/png;base64,AA==",
+        1024,
+    );
+    assert!(web_html.contains("let __euvBooting=false;"));
+    assert!(web_html.contains("if(__euvBooting)return;"));
+    assert!(web_html.contains("finally{\n    __euvBooting=false;"));
+    assert!(web_html.contains("if(!resp.ok)throw new Error('HTTP '+resp.status)"));
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+}

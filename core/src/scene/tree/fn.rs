@@ -37,13 +37,16 @@ pub fn with_context<CallbackFn, ReturnValue>(ctx: Context, operation: CallbackFn
 where
     CallbackFn: FnOnce() -> ReturnValue,
 {
-    let previous: Option<Context> =
-        ACTIVE_CONTEXT.with(|slot: &RefCell<Option<Context>>| slot.borrow_mut().replace(ctx));
+    let previous: Option<Context> = ACTIVE_CONTEXT.with(|slot: &RefCell<Option<Context>>| {
+        slot.try_borrow_mut()
+            .ok()
+            .and_then(|mut borrowed: RefMut<'_, Option<Context>>| borrowed.replace(ctx))
+    });
     let _guard: ContextGuard = ContextGuard::new(previous);
     operation()
 }
 
-/// Borrows the active ambient `Context` without cloning its 216-byte struct or bumping its `Rc` handles.
+/// Invokes `operation` with a reference to the active ambient `Context` without holding the thread-local `RefCell` borrow across re-entrant `with_context` calls.
 ///
 /// # Arguments
 ///
@@ -56,16 +59,17 @@ pub fn with_current_context<CallbackFn, ReturnValue>(operation: CallbackFn) -> R
 where
     CallbackFn: FnOnce(&Context) -> ReturnValue,
 {
-    ACTIVE_CONTEXT.with(|slot: &RefCell<Option<Context>>| {
-        let borrowed: Ref<'_, Option<Context>> = slot.borrow();
-        if let Some(ctx) = borrowed.as_ref() {
-            operation(ctx)
-        } else {
-            drop(borrowed);
-            let fallback: Context = Context::new(SceneHandle::new_tree(), PlatformKind::Headless);
-            operation(&fallback)
-        }
-    })
+    let active: Option<Context> = ACTIVE_CONTEXT.with(|slot: &RefCell<Option<Context>>| {
+        slot.try_borrow()
+            .ok()
+            .and_then(|borrowed: Ref<'_, Option<Context>>| borrowed.clone())
+    });
+    if let Some(ctx) = active {
+        operation(&ctx)
+    } else {
+        let fallback: Context = Context::new(SceneHandle::new_tree(), PlatformKind::Headless);
+        operation(&fallback)
+    }
 }
 
 /// Returns a cloned handle to the active ambient `Context`.
@@ -76,8 +80,9 @@ where
 #[must_use]
 pub fn current_context() -> Context {
     ACTIVE_CONTEXT.with(|slot: &RefCell<Option<Context>>| {
-        slot.borrow()
-            .clone()
+        slot.try_borrow()
+            .ok()
+            .and_then(|borrowed: Ref<'_, Option<Context>>| borrowed.clone())
             .unwrap_or_else(|| Context::new(SceneHandle::new_tree(), PlatformKind::Headless))
     })
 }
@@ -89,7 +94,11 @@ pub fn current_context() -> Context {
 /// - `bool` - Whether `with_context` or `App::mount` is active.
 #[must_use]
 pub fn has_context() -> bool {
-    ACTIVE_CONTEXT.with(|slot: &RefCell<Option<Context>>| slot.borrow().is_some())
+    ACTIVE_CONTEXT.with(|slot: &RefCell<Option<Context>>| {
+        slot.try_borrow()
+            .map(|borrowed: Ref<'_, Option<Context>>| borrowed.is_some())
+            .unwrap_or(false)
+    })
 }
 
 /// Returns the active `PlatformKind` from the ambient `Context`.
@@ -316,7 +325,9 @@ pub(crate) fn reset_scene_borrow_state() {
 pub fn cache_network_image(url: &str, buffer: ImageBuffer) {
     let _: Result<(), _> =
         NETWORK_IMAGE_CACHE.try_with(|slot: &RefCell<HashMap<String, ImageBuffer>>| {
-            let _: Option<ImageBuffer> = slot.borrow_mut().insert(url.to_string(), buffer);
+            if let Ok(mut map) = slot.try_borrow_mut() {
+                let _: Option<ImageBuffer> = map.insert(url.to_string(), buffer);
+            }
         });
 }
 
@@ -332,7 +343,11 @@ pub fn cache_network_image(url: &str, buffer: ImageBuffer) {
 #[must_use]
 pub fn cached_network_image(url: &str) -> Option<ImageBuffer> {
     NETWORK_IMAGE_CACHE
-        .try_with(|slot: &RefCell<HashMap<String, ImageBuffer>>| slot.borrow().get(url).cloned())
+        .try_with(|slot: &RefCell<HashMap<String, ImageBuffer>>| {
+            slot.try_borrow()
+                .ok()
+                .and_then(|map: Ref<'_, HashMap<String, ImageBuffer>>| map.get(url).cloned())
+        })
         .ok()
         .flatten()
 }
@@ -341,11 +356,15 @@ pub fn cached_network_image(url: &str) -> Option<ImageBuffer> {
 pub fn clear_network_image_cache() {
     let _: Result<(), _> =
         NETWORK_IMAGE_CACHE.try_with(|slot: &RefCell<HashMap<String, ImageBuffer>>| {
-            slot.borrow_mut().clear();
+            if let Ok(mut map) = slot.try_borrow_mut() {
+                map.clear();
+            }
         });
     let _: Result<(), _> = NETWORK_IMAGE_WAITERS.try_with(
         |slot: &RefCell<HashMap<String, Vec<NetworkImageCallback>>>| {
-            slot.borrow_mut().clear();
+            if let Ok(mut map) = slot.try_borrow_mut() {
+                map.clear();
+            }
         },
     );
 }
@@ -363,7 +382,14 @@ pub fn complete_network_image_load(url: &str, result: Option<ImageBuffer>) {
     let waiters: Vec<NetworkImageCallback> = NETWORK_IMAGE_WAITERS
         .try_with(
             |slot: &RefCell<HashMap<String, Vec<NetworkImageCallback>>>| {
-                slot.borrow_mut().remove(url).unwrap_or_default()
+                slot.try_borrow_mut()
+                    .ok()
+                    .and_then(
+                        |mut map: RefMut<'_, HashMap<String, Vec<NetworkImageCallback>>>| {
+                            map.remove(url)
+                        },
+                    )
+                    .unwrap_or_default()
             },
         )
         .unwrap_or_default();
@@ -394,8 +420,9 @@ pub fn request_network_image(url: &str, on_ready: NetworkImageCallback) {
         let should_fetch: bool = NETWORK_IMAGE_WAITERS
             .try_with(
                 |slot: &RefCell<HashMap<String, Vec<NetworkImageCallback>>>| {
-                    let mut map: RefMut<'_, HashMap<String, Vec<NetworkImageCallback>>> =
-                        slot.borrow_mut();
+                    let Ok(mut map) = slot.try_borrow_mut() else {
+                        return false;
+                    };
                     if let Some(list) = map.get_mut(trimmed) {
                         list.push(on_ready.clone());
                         false

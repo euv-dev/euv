@@ -1258,3 +1258,137 @@ fn datagrid_clear_outline_vector_check_badge_centering_and_split_pane_auto_heigh
         "Horizontal EuvSplitPane must size compactly to short content height: got {split_height:.1}px"
     );
 }
+
+#[test]
+fn adaptive_split_pane_and_masonry_tightly_hug_content_height_across_breakpoints() {
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    for (viewport_w, viewport_h) in
+        [(390_u32, 844_u32), (820_u32, 900_u32), (1280_u32, 900_u32)].into_iter()
+    {
+        reset_reactive_runtime();
+        let ratio_sig: Signal<f32> = Signal::new(0.5);
+        let split_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let left_card_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let right_card_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let masonry_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let split_ref: Rc<Cell<NodeId>> = Rc::clone(&split_cell);
+        let left_ref: Rc<Cell<NodeId>> = Rc::clone(&left_card_cell);
+        let right_ref: Rc<Cell<NodeId>> = Rc::clone(&right_card_cell);
+        let masonry_ref: Rc<Cell<NodeId>> = Rc::clone(&masonry_cell);
+        let mut win: WindowConfig = WindowConfig::default();
+        win.set_size(viewport_w, viewport_h)
+            .set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        cfg.set_window(win);
+        let mut app: App = App::headless(cfg).unwrap();
+        let _: NodeId = app.mount(move || {
+            let left_card: NodeId = view! {
+                EuvCard {
+                    title: "Primary Pane".to_string()
+                    tokens: tokens
+                    text { "Drag the center handle or press arrow keys to resize. Double-click resets." }
+                }
+            };
+            let right_card: NodeId = view! {
+                EuvCard {
+                    title: "Secondary Pane".to_string()
+                    tokens: tokens
+                    text { "Responsive split ratio stays clamped within min/max bounds." }
+                }
+            };
+            left_ref.set(left_card);
+            right_ref.set(right_card);
+            let split_node: NodeId = view! {
+                EuvSplitPane {
+                    ratio: ratio_sig
+                    min_ratio: 0.25
+                    max_ratio: 0.75
+                    orientation: EuvSplitOrientation::Horizontal
+                    first: left_card
+                    second: right_card
+                    tokens: tokens
+                }
+            };
+            split_ref.set(split_node);
+            let masonry_node: NodeId = view! {
+                EuvMasonry {
+                    cols_compact: 1
+                    cols_medium: 2
+                    cols_expanded: 3
+                    tokens: tokens
+                    EuvCard {
+                        title: "Masonry A".to_string()
+                        tokens: tokens
+                        text { "Short card body." }
+                    }
+                    EuvCard {
+                        title: "Masonry B".to_string()
+                        tokens: tokens
+                        text { "Medium card body with extra descriptive detail." }
+                    }
+                    EuvCard {
+                        title: "Masonry C".to_string()
+                        tokens: tokens
+                        text { "Third card in adaptive masonry." }
+                    }
+                }
+            };
+            masonry_ref.set(masonry_node);
+            let page_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Padding(Edges::all(SPACE_MD))
+                Gap(SPACE_MD)
+            };
+            view! {
+                column {
+                    style: page_style
+                    { split_node }
+                    { masonry_node }
+                }
+            }
+        });
+        let _: FrameStats = app.step_frame().unwrap();
+        let (split_h, left_h, right_h, masonry_h, max_lane_h): (f32, f32, f32, f32, f32) =
+            app.get_context().get_scene().with_read(
+                |tree: &SceneTree| {
+                    let sh: f32 = tree
+                        .node_screen_bounds(split_cell.get())
+                        .map(|rect: Rect| rect.get_height())
+                        .unwrap_or(0.0);
+                    let lh: f32 = tree
+                        .node_screen_bounds(left_card_cell.get())
+                        .map(|rect: Rect| rect.get_height())
+                        .unwrap_or(0.0);
+                    let rh: f32 = tree
+                        .node_screen_bounds(right_card_cell.get())
+                        .map(|rect: Rect| rect.get_height())
+                        .unwrap_or(0.0);
+                    let mh: f32 = tree
+                        .node_screen_bounds(masonry_cell.get())
+                        .map(|rect: Rect| rect.get_height())
+                        .unwrap_or(0.0);
+                    let mut tallest_lane: f32 = 0.0;
+                    for lane_id in tree.children_iter(masonry_cell.get()) {
+                        let lane_h: f32 = tree
+                            .node_screen_bounds(lane_id)
+                            .map(|rect: Rect| rect.get_height())
+                            .unwrap_or(0.0);
+                        if lane_h > tallest_lane {
+                            tallest_lane = lane_h;
+                        }
+                    }
+                    (sh, lh, rh, mh, tallest_lane)
+                },
+                (0.0, 0.0, 0.0, 0.0, 0.0),
+            );
+        let expected_split_h: f32 = left_h.max(right_h) + SPACE_SM * 2.0 + 2.0;
+        assert!(
+            split_h > 40.0 && (split_h - expected_split_h).abs() <= 4.0,
+            "EuvSplitPane height must tightly hug content at {viewport_w}x{viewport_h}: split={split_h:.1}px expected={expected_split_h:.1}px (left={left_h:.1}, right={right_h:.1})"
+        );
+        assert!(
+            masonry_h > 40.0 && (masonry_h - max_lane_h).abs() <= 4.0,
+            "EuvMasonry height must tightly hug tallest lane at {viewport_w}x{viewport_h}: masonry={masonry_h:.1}px tallest_lane={max_lane_h:.1}px"
+        );
+    }
+}

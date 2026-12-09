@@ -7853,3 +7853,514 @@ fn game_engine3d_racing_world_photorealistic_pbr_albedo_and_lighting_calibration
         "rendered photorealistic racing frame must have balanced exposure and contrast (mean={mean_luma:.1}, std={std_luma:.1})"
     );
 }
+
+#[test]
+fn game_engine3d_terrain_mesh_zero_seam_clipping_and_camera_anti_underground() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let ground_obj: &SceneObject3D = world
+        .get_objects()
+        .iter()
+        .find(|obj: &&SceneObject3D| obj.get_name().as_str() == "city_ground")
+        .unwrap();
+    let ground_tr: Transform3D = ground_obj.get_transform();
+    let ground_mesh: &Mesh3D = &world.get_mesh_library()[ground_obj.get_mesh_id()].get_levels()[0];
+    let g_verts: &[Vertex3D] = ground_mesh.get_vertices().as_slice();
+    let mut ground_tris: Vec<[Vec3; 3]> = Vec::with_capacity(ground_mesh.get_indices().len());
+    for &[i0, i1, i2] in ground_mesh.get_indices().iter() {
+        ground_tris.push([
+            ground_tr.transform_point(g_verts[i0 as usize].get_position()),
+            ground_tr.transform_point(g_verts[i1 as usize].get_position()),
+            ground_tr.transform_point(g_verts[i2 as usize].get_position()),
+        ]);
+    }
+    let sample_mesh_y: fn(&[[Vec3; 3]], f32, f32) -> Option<f32> =
+        |tris: &[[Vec3; 3]], wx: f32, wz: f32| -> Option<f32> {
+            for tri in tris.iter() {
+                let (ax, az): (f32, f32) = (tri[0].get_x(), tri[0].get_z());
+                let (bx, bz): (f32, f32) = (tri[1].get_x(), tri[1].get_z());
+                let (cx, cz): (f32, f32) = (tri[2].get_x(), tri[2].get_z());
+                let denom: f32 = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+                if denom.abs() < 1.0e-7 {
+                    continue;
+                }
+                let w0: f32 = ((bz - cz) * (wx - cx) + (cx - bx) * (wz - cz)) / denom;
+                let w1: f32 = ((cz - az) * (wx - cx) + (ax - cx) * (wz - cz)) / denom;
+                let w2: f32 = 1.0 - w0 - w1;
+                if w0 >= -1.0e-4 && w1 >= -1.0e-4 && w2 >= -1.0e-4 {
+                    return Some(w0 * tri[0].get_y() + w1 * tri[1].get_y() + w2 * tri[2].get_y());
+                }
+            }
+            None
+        };
+    for &(wx, wz) in &[
+        (-146.0_f32, 0.0_f32),
+        (-147.5_f32, 120.0_f32),
+        (-144.0_f32, -200.0_f32),
+        (0.0_f32, -300.0_f32),
+        (0.0_f32, 300.0_f32),
+        (-40.0_f32, 298.0_f32),
+    ] {
+        let gy: f32 = sample_mesh_y(&ground_tris, wx, wz).unwrap();
+        assert!(
+            gy.abs() < 1.0e-4,
+            "flat city near mountain seam must stay exactly flat at y=0 (wx={wx:.1}, wz={wz:.1}, gy={gy:.4})"
+        );
+    }
+    for &(wx, wz) in &[
+        (-156.0_f32, 12.0_f32),
+        (-188.0_f32, -45.0_f32),
+        (-245.0_f32, 80.0_f32),
+        (-315.0_f32, -160.0_f32),
+        (-80.0_f32, -335.0_f32),
+        (-65.0_f32, 360.0_f32),
+    ] {
+        let mesh_y: f32 = sample_mesh_y(&ground_tris, wx, wz).unwrap();
+        let grid_y: f32 = city_ground_mesh_surface_height(wx, wz);
+        assert!(
+            (mesh_y - grid_y).abs() < 1.0e-3,
+            "city_ground_mesh_surface_height must match rendered triangle surface at ({wx:.1}, {wz:.1}): mesh={mesh_y:.4}, grid={grid_y:.4}"
+        );
+    }
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let actions: ActionMap = ActionMap::default();
+    let wid: WindowId = WindowId::new(1);
+    let mut drive_input: InputState = InputState::new();
+    drive_input.ingest(&WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    assert!(world.teleport_object(
+        car_idx,
+        Transform3D::new(Vec3::new(-140.0, 0.0, 14.0), FRAC_PI_2, Vec3::splat(1.1)),
+    ));
+    let low_cam: Camera3D = Camera3D {
+        position: Vec3::new(-185.0, 0.2, 14.0),
+        yaw: -FRAC_PI_2,
+        pitch: 0.0,
+        fov_deg: 60.0,
+        near: 0.3,
+        far: 560.0,
+    };
+    world.set_camera(low_cam);
+    for mode in [
+        CameraMode3D::Chase,
+        CameraMode3D::Orbit,
+        CameraMode3D::CinematicDolly,
+        CameraMode3D::Aerial,
+    ] {
+        world.set_camera_mode_enum(mode);
+        for _ in 0..45usize {
+            world.step_simulation(1.0 / 60.0, &drive_input, &actions);
+            let car_pos: Vec3 = world.get_objects()[car_idx].get_transform().get_position();
+            let car_mesh_y: f32 = city_ground_mesh_surface_height(car_pos.get_x(), car_pos.get_z());
+            assert!(
+                car_pos.get_y() >= car_mesh_y - 0.02,
+                "car chassis must never clip below rendered terrain surface (mode={mode:?}, car_y={:.3}, mesh_y={car_mesh_y:.3})",
+                car_pos.get_y()
+            );
+            let cam_pos: Vec3 = world.get_camera().get_position();
+            let cam_floor: f32 = city_terrain_height(cam_pos.get_x(), cam_pos.get_z())
+                .max(city_terrain_height(cam_pos.get_x() + 0.75, cam_pos.get_z()))
+                .max(city_terrain_height(cam_pos.get_x() - 0.75, cam_pos.get_z()))
+                .max(city_terrain_height(cam_pos.get_x(), cam_pos.get_z() + 0.75))
+                .max(city_terrain_height(cam_pos.get_x(), cam_pos.get_z() - 0.75));
+            assert!(
+                cam_pos.get_y() >= cam_floor + 1.45,
+                "camera must stay strictly above rendered terrain footprint after lerp (mode={mode:?}, cam_y={:.3}, floor={cam_floor:.3})",
+                cam_pos.get_y()
+            );
+        }
+    }
+}
+
+#[test]
+fn game_engine3d_clear_sunlit_air_low_fog_and_coastal_water_ripple_contrast() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let clear_fog: f32 = world.effective_fog_density(true);
+    assert!(
+        clear_fog <= 0.0006,
+        "ClearSunny fog density must stay crisp and clear-air (<= 0.0006), got {clear_fog:.6}"
+    );
+    let sunset_sun: DirectionalLight3D = world.get_sun();
+    let sunset_zenith: Vec3 = sunset_sun.get_sky_zenith();
+    assert!(
+        sunset_zenith.get_z() > sunset_zenith.get_x() * 3.0 && sunset_zenith.get_z() >= 0.45,
+        "GoldenSunset upper sky must be clear sunlit cobalt-azure, got ({:.3}, {:.3}, {:.3})",
+        sunset_zenith.get_x(),
+        sunset_zenith.get_y(),
+        sunset_zenith.get_z()
+    );
+    let _: f32 = world.set_time_of_day_preset(TimeOfDayPreset3D::BrightNoon);
+    let noon_sun: DirectionalLight3D = world.get_sun();
+    let noon_hor: Vec3 = noon_sun.get_sky_horizon();
+    assert!(
+        noon_hor.get_z() > noon_hor.get_x() * 1.4 && noon_hor.get_z() >= 0.85,
+        "BrightNoon horizon must be crisp light-blue daylight air, got ({:.3}, {:.3}, {:.3})",
+        noon_hor.get_x(),
+        noon_hor.get_y(),
+        noon_hor.get_z()
+    );
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
+    let frame_noon: ImageBuffer = renderer.render_world(&mut world, 240, 135, &quality);
+    let pixels: &[u8] = frame_noon.get_pixels();
+    let px_count: f64 =
+        ((frame_noon.get_width() as usize) * (frame_noon.get_height() as usize)).max(1) as f64;
+    let mut sum_luma: f64 = 0.0;
+    let mut sum_sq: f64 = 0.0;
+    for chunk in pixels.as_chunks::<4>().0 {
+        let luma: f64 =
+            0.2126 * (chunk[0] as f64) + 0.7152 * (chunk[1] as f64) + 0.0722 * (chunk[2] as f64);
+        sum_luma += luma;
+        sum_sq += luma * luma;
+    }
+    let mean_luma: f64 = sum_luma / px_count;
+    let std_luma: f64 = (sum_sq / px_count - mean_luma * mean_luma).max(0.0).sqrt();
+    assert!(
+        (45.0..=210.0).contains(&mean_luma) && std_luma > 22.0,
+        "BrightNoon clear-air frame must have crisp contrast without murky haze washout (mean={mean_luma:.1}, std={std_luma:.1})"
+    );
+    let mut bay_cam: Camera3D = world.get_camera();
+    bay_cam.set_position(Vec3::new(146.0, 5.0, 10.0));
+    bay_cam.set_yaw(0.0);
+    bay_cam.set_pitch(-0.24);
+    world.set_camera(bay_cam);
+    let water_t0: ImageBuffer = renderer.render_world(&mut world, 200, 112, &quality);
+    world.set_world_time_secs(world.get_world_time_secs() + 1.1);
+    let water_t1: ImageBuffer = renderer.render_world(&mut world, 200, 112, &quality);
+    let mut diff_px: usize = 0;
+    for (p0, p1) in water_t0
+        .get_pixels()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(water_t1.get_pixels().as_chunks::<4>().0.iter())
+    {
+        let delta: i32 = (p0[0] as i32 - p1[0] as i32).abs()
+            + (p0[1] as i32 - p1[1] as i32).abs()
+            + (p0[2] as i32 - p1[2] as i32).abs();
+        if delta >= 4 {
+            diff_px += 1;
+        }
+    }
+    assert!(
+        diff_px >= 600,
+        "coastal bay water must animate crisp surface ripples over time (diff_px={diff_px})"
+    );
+}
+
+#[test]
+fn game_math_mesh_physics_and_renderers_survive_nan_oob_and_degenerate_inputs() {
+    let inf_vec: Vec3 = Vec3::new(f32::INFINITY, 0.0, 0.0).normalize();
+    let nan_vec: Vec3 = Vec3::splat(f32::NAN).normalize();
+    assert!(
+        inf_vec.get_x().is_finite()
+            && inf_vec.get_y().is_finite()
+            && inf_vec.get_z().is_finite()
+            && (inf_vec.length() - 1.0).abs() < 1e-4,
+        "Vec3::normalize must guard Infinity into finite unit fallback, got {:?}",
+        inf_vec
+    );
+    assert!(
+        nan_vec.get_x().is_finite()
+            && nan_vec.get_y().is_finite()
+            && nan_vec.get_z().is_finite()
+            && (nan_vec.length() - 1.0).abs() < 1e-4,
+        "Vec3::normalize must guard NaN into finite unit fallback, got {:?}",
+        nan_vec
+    );
+    let inf_q: Quat = Quat::from_xyzw(f32::INFINITY, 0.0, 0.0, 1.0).normalize();
+    let nan_q: Quat = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), f32::NAN);
+    assert_eq!(inf_q, Quat::identity());
+    assert_eq!(nan_q, Quat::identity());
+    let deg_proj: Mat4 = Mat4::perspective(f32::NAN, 0.0, 5.0, 5.0);
+    for elem in deg_proj.get_elements() {
+        assert!(
+            elem.is_finite(),
+            "Mat4::perspective must produce finite elements"
+        );
+    }
+    let mut bad_cam: Camera3D = Camera3D::default();
+    bad_cam.set_position(Vec3::splat(f32::NAN));
+    bad_cam.set_fov_deg(f32::INFINITY);
+    bad_cam.set_near(10.0);
+    bad_cam.set_far(2.0);
+    let bad_vp: Mat4 = bad_cam.view_projection(f32::NAN);
+    for elem in bad_vp.get_elements() {
+        assert!(
+            elem.is_finite(),
+            "Camera3D::view_projection must never emit NaN/Inf"
+        );
+    }
+    let dirty_verts: Vec<Vertex3D> = vec![
+        Vertex3D::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)),
+        Vertex3D::new(Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)),
+        Vertex3D::new(Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 1.0, 0.0)),
+        Vertex3D::new(Vec3::new(f32::NAN, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)),
+    ];
+    let dirty_indices: Vec<[u32; 3]> = vec![[0, 1, 2], [0, 1, 999], [500, 501, 502]];
+    let safe_mesh: Mesh3D = Mesh3D::from_parts(
+        String::from("dirty_test"),
+        dirty_verts,
+        dirty_indices,
+        PbrMaterial::default(),
+    );
+    assert_eq!(
+        safe_mesh.get_indices().len(),
+        1,
+        "Mesh3D::from_parts must filter out-of-bounds triangles at construction"
+    );
+    assert!(safe_mesh.get_bounds().get_min().get_x().is_finite());
+    assert!(safe_mesh.get_bounds().get_max().get_z().is_finite());
+    let mut phys3d: PhysicsWorld3D = PhysicsWorld3D::default();
+    let b3d: usize = phys3d.add_body(RigidBody3D::dynamic_box(
+        Vec3::new(0.0, 2.0, 0.0),
+        Vec3::splat(0.5),
+        1.0,
+    ));
+    assert_eq!(phys3d.step(f32::NAN), 0);
+    assert_eq!(phys3d.step(-0.25), 0);
+    assert!(phys3d.get_bodies()[b3d].get_position().get_y().is_finite());
+    assert!(phys3d.get_bodies()[b3d].get_velocity().get_y().is_finite());
+    let mut world2d: GameWorld = GameWorld::default();
+    let e2d: EntityId = world2d.spawn(EntityTag::Player, Point::new(40.0, 40.0));
+    if let Some(ent) = world2d.get_entity_mut(e2d) {
+        ent.set_velocity(Velocity2D::new(100.0, 0.0, 0.0));
+        ent.set_body(Some(RigidBody2D::dynamic(1.0, 1.0, 0.0)));
+        ent.set_collider(Some(Collider2D::circle(
+            10.0,
+            COLLISION_LAYER_PLAYER,
+            COLLISION_LAYER_ALL,
+            false,
+        )));
+    }
+    let mut phys2d: PhysicsWorld2D = PhysicsWorld2D::default();
+    assert!(phys2d.step(&mut world2d, f32::NAN).is_empty());
+    assert!(phys2d.step(&mut world2d, -1.0).is_empty());
+    let _: Vec<CollisionEvent> = phys2d.step(&mut world2d, 100.0);
+    let pos2d: Point = world2d
+        .get_entity(e2d)
+        .unwrap()
+        .get_transform()
+        .get_position();
+    assert!(
+        pos2d.get_x().is_finite() && pos2d.get_x() <= 70.0,
+        "PhysicsWorld2D must cap huge dt spikes (got x={:.2})",
+        pos2d.get_x()
+    );
+    let mut city: World3D = World3D::create_open_world_city();
+    let car_idx: usize = city.vehicle_index().unwrap();
+    let start_pos: Vec3 = city.get_objects()[car_idx].get_transform().get_position();
+    let input: InputState = InputState::default();
+    let actions: ActionMap = ActionMap::default();
+    city.step_simulation(f32::NAN, &input, &actions);
+    city.step_simulation(25.0, &input, &actions);
+    let after_pos: Vec3 = city.get_objects()[car_idx].get_transform().get_position();
+    assert!(
+        after_pos.get_x().is_finite()
+            && after_pos.get_y().is_finite()
+            && after_pos.get_z().is_finite()
+            && after_pos.sub(start_pos).length() < 30.0,
+        "World3D::step_simulation must survive NaN and huge background-resume dt spikes"
+    );
+    let mut renderer3d: Renderer3D = Renderer3D::default();
+    let mut bad_quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Low);
+    bad_quality.set_resolution_scale(f32::NAN);
+    let tiny_frame: ImageBuffer = renderer3d.render_world(&mut city, 0, 0, &bad_quality);
+    assert!(tiny_frame.get_width() >= 1 && tiny_frame.get_height() >= 1);
+    let mut fluid_renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
+    let mut bad_snap: FluidSimSnapshot = FluidSimSnapshot::default();
+    bad_snap.set_gravity_x(f32::NAN);
+    bad_snap.set_gravity_y(f32::INFINITY);
+    bad_snap.set_sim_time_secs(f32::NAN);
+    let mut rgba_buf: Vec<u8> = Vec::new();
+    let (fw, fh): (u32, u32) =
+        fluid_renderer.render_snapshot_into_vec(&bad_snap, 0, 0, &mut rgba_buf);
+    assert_eq!((fw, fh), (32, 32));
+    assert_eq!(rgba_buf.len(), 32 * 32 * 4);
+}
+
+#[test]
+fn game_engine3d_grounded_car_contact_shadow_wet_taillight_and_facade_depth() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let _: f32 = world.set_time_of_day_preset(TimeOfDayPreset3D::BrightNoon);
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
+    let sunny_frame: ImageBuffer = renderer.render_world(&mut world, 240, 135, &quality);
+    let w: usize = sunny_frame.get_width() as usize;
+    let h: usize = sunny_frame.get_height() as usize;
+    let px_sunny: &[u8] = sunny_frame.get_pixels();
+    let mut under_car_luma: f64 = 0.0;
+    let mut under_car_n: usize = 0;
+    let mut side_road_luma: f64 = 0.0;
+    let mut side_road_n: usize = 0;
+    for py in ((h * 68) / 100)..((h * 84) / 100) {
+        for px in ((w * 42) / 100)..((w * 58) / 100) {
+            let idx: usize = (py * w + px) * 4;
+            let luma: f64 = 0.2126 * (px_sunny[idx] as f64)
+                + 0.7152 * (px_sunny[idx + 1] as f64)
+                + 0.0722 * (px_sunny[idx + 2] as f64);
+            under_car_luma += luma;
+            under_car_n += 1;
+        }
+        for px in ((w * 18) / 100)..((w * 30) / 100) {
+            let idx: usize = (py * w + px) * 4;
+            let luma: f64 = 0.2126 * (px_sunny[idx] as f64)
+                + 0.7152 * (px_sunny[idx + 1] as f64)
+                + 0.0722 * (px_sunny[idx + 2] as f64);
+            side_road_luma += luma;
+            side_road_n += 1;
+        }
+    }
+    let avg_under: f64 = under_car_luma / (under_car_n.max(1) as f64);
+    let avg_side: f64 = side_road_luma / (side_road_n.max(1) as f64);
+    assert!(
+        avg_under < avg_side,
+        "grounded car contact shadow must darken the vehicle footprint relative to open adjacent asphalt (under={avg_under:.1}, side={avg_side:.1})"
+    );
+    let _: WeatherPreset3D = world.cycle_weather_preset();
+    let _: WeatherPreset3D = world.cycle_weather_preset();
+    let _: WeatherPreset3D = world.cycle_weather_preset();
+    assert_eq!(world.weather_preset(), WeatherPreset3D::Rainstorm);
+    let rain_frame: ImageBuffer = renderer.render_world(&mut world, 240, 135, &quality);
+    let px_rain: &[u8] = rain_frame.get_pixels();
+    let mut rear_red_bias: f64 = 0.0;
+    let mut rear_n: usize = 0;
+    for py in ((h * 76) / 100)..((h * 92) / 100) {
+        for px in ((w * 42) / 100)..((w * 58) / 100) {
+            let idx: usize = (py * w + px) * 4;
+            rear_red_bias += (px_rain[idx] as f64) - (px_rain[idx + 2] as f64);
+            rear_n += 1;
+        }
+    }
+    let avg_rear_rb: f64 = rear_red_bias / (rear_n.max(1) as f64);
+    assert!(
+        avg_rear_rb > -18.0 && avg_rear_rb < 140.0,
+        "wet-asphalt taillight reflection must remain physically balanced without clipping (rear R-B={avg_rear_rb:.2})"
+    );
+}
+
+#[test]
+fn game_engine3d_photorealistic_simulation_color_saturation_and_hue_fidelity() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
+    let sunset_frame: ImageBuffer = renderer.render_world(&mut world, 320, 180, &quality);
+    let w: usize = sunset_frame.get_width() as usize;
+    let h: usize = sunset_frame.get_height() as usize;
+    let px: &[u8] = sunset_frame.get_pixels();
+    let mut sky_sat_sum: f64 = 0.0;
+    let mut sky_luma_sum: f64 = 0.0;
+    let mut sky_n: usize = 0;
+    for py in ((h * 4) / 100)..((h * 22) / 100) {
+        for pxx in ((w * 35) / 100)..((w * 65) / 100) {
+            let idx: usize = (py * w + pxx) * 4;
+            let r: f64 = (px[idx] as f64) / 255.0;
+            let g: f64 = (px[idx + 1] as f64) / 255.0;
+            let b: f64 = (px[idx + 2] as f64) / 255.0;
+            let mx: f64 = r.max(g).max(b);
+            let mn: f64 = r.min(g).min(b);
+            sky_sat_sum += if mx > 1.0e-4 { (mx - mn) / mx } else { 0.0 };
+            sky_luma_sum += (0.2126 * r + 0.7152 * g + 0.0722 * b) * 255.0;
+            sky_n += 1;
+        }
+    }
+    let sky_mean_sat: f64 = sky_sat_sum / (sky_n.max(1) as f64);
+    let sky_mean_luma: f64 = sky_luma_sum / (sky_n.max(1) as f64);
+    assert!(
+        sky_mean_sat > 0.14 && sky_mean_luma < 228.0,
+        "GoldenSunset sky must retain rich non-clipped color saturation rather than flat white washout (sat={sky_mean_sat:.3}, luma={sky_mean_luma:.1})"
+    );
+    let mut red_car_px: usize = 0;
+    for py in ((h * 56) / 100)..((h * 88) / 100) {
+        for pxx in ((w * 38) / 100)..((w * 62) / 100) {
+            let idx: usize = (py * w + pxx) * 4;
+            let r: f64 = px[idx] as f64;
+            let g: f64 = px[idx + 1] as f64;
+            let b: f64 = px[idx + 2] as f64;
+            if r > 85.0 && r > g * 1.45 && r > b * 1.55 {
+                red_car_px += 1;
+            }
+        }
+    }
+    assert!(
+        red_car_px >= 120,
+        "Aventador Rosso Corsa bodywork must render vivid crimson red without pink/gray washout (red_car_px={red_car_px})"
+    );
+    let mut road_luma_sum: f64 = 0.0;
+    let mut road_n: usize = 0;
+    for py in ((h * 70) / 100)..((h * 90) / 100) {
+        for pxx in ((w * 16) / 100)..((w * 32) / 100) {
+            let idx: usize = (py * w + pxx) * 4;
+            road_luma_sum += 0.2126 * (px[idx] as f64)
+                + 0.7152 * (px[idx + 1] as f64)
+                + 0.0722 * (px[idx + 2] as f64);
+            road_n += 1;
+        }
+    }
+    let road_mean_luma: f64 = road_luma_sum / (road_n.max(1) as f64);
+    assert!(
+        road_mean_luma < 148.0,
+        "weathered charcoal asphalt must stay grounded dark charcoal rather than washed-out gray (road_luma={road_mean_luma:.1})"
+    );
+    assert!(world.set_hero_vehicle_style(HeroVehicleStyle::ShelbyCobra));
+    let _: f32 = world.set_time_of_day_preset(TimeOfDayPreset3D::BrightNoon);
+    let cobra_frame: ImageBuffer = renderer.render_world(&mut world, 320, 180, &quality);
+    let px_cobra: &[u8] = cobra_frame.get_pixels();
+    let mut blue_car_px: usize = 0;
+    for py in ((h * 56) / 100)..((h * 88) / 100) {
+        for pxx in ((w * 38) / 100)..((w * 62) / 100) {
+            let idx: usize = (py * w + pxx) * 4;
+            let r: f64 = px_cobra[idx] as f64;
+            let g: f64 = px_cobra[idx + 1] as f64;
+            let b: f64 = px_cobra[idx + 2] as f64;
+            if b > 75.0 && b > r * 1.35 && b > g * 1.05 {
+                blue_car_px += 1;
+            }
+        }
+    }
+    assert!(
+        blue_car_px >= 120,
+        "Shelby Cobra Guardsman Blue bodywork must render vivid metallic sapphire blue (blue_car_px={blue_car_px})"
+    );
+    let mut park_cam: Camera3D = world.get_camera();
+    park_cam.set_position(Vec3::new(-74.0, 5.5, 16.0));
+    park_cam.set_yaw(-FRAC_PI_2);
+    park_cam.set_pitch(-0.34);
+    world.set_camera(park_cam);
+    let park_frame: ImageBuffer = renderer.render_world(&mut world, 240, 135, &quality);
+    let pw: usize = park_frame.get_width() as usize;
+    let ph: usize = park_frame.get_height() as usize;
+    let px_park: &[u8] = park_frame.get_pixels();
+    let mut green_px: usize = 0;
+    for py in ((ph * 50) / 100)..((ph * 95) / 100) {
+        for pxx in ((pw * 10) / 100)..((pw * 90) / 100) {
+            let idx: usize = (py * pw + pxx) * 4;
+            let r: f64 = px_park[idx] as f64;
+            let g: f64 = px_park[idx + 1] as f64;
+            let b: f64 = px_park[idx + 2] as f64;
+            if g > 48.0 && g > r * 1.12 && g > b * 1.20 {
+                green_px += 1;
+            }
+        }
+    }
+    assert!(
+        green_px >= 900,
+        "coastal park turf and botanical foliage must render lush sunlit green rather than dead khaki/brown (green_px={green_px})"
+    );
+    let mut chromatic_traffic: usize = 0;
+    for obj in world.get_objects().iter() {
+        if obj.get_name().starts_with("ai_traffic_") {
+            let rgb: Vec3 = obj.get_material().get_base_color();
+            let hi: f32 = rgb.get_x().max(rgb.get_y()).max(rgb.get_z());
+            let lo: f32 = rgb.get_x().min(rgb.get_y()).min(rgb.get_z());
+            if hi - lo >= 0.08 {
+                chromatic_traffic += 1;
+            }
+        }
+    }
+    assert!(
+        chromatic_traffic >= 4,
+        "AI traffic fleet must preserve realistic OEM color diversity (chromatic_traffic={chromatic_traffic})"
+    );
+}

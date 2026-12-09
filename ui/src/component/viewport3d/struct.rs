@@ -309,6 +309,7 @@ pub(crate) struct Viewport3DInspectorSpec {
 }
 
 /// Reusable cross-platform 3D viewport component supporting native hardware GPU `DirectGpuScenePass::PbrScene` with automatic CPU fallback, raycast click-to-pick, orbit/pan/zoom/pinch/keyboard controls, edge-to-edge fullscreen, and optional Blender Studio inspector hooks.
+#[component]
 #[derive(Clone, CustomDebug, Data, Props)]
 pub struct EuvViewport3D {
     /// Accessible title and Studio viewport label.

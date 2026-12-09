@@ -1953,6 +1953,7 @@ fn render_highlighted_code_html_with_meta(
     out.push_str(HTML_CODE_HEAD_MID);
     push_escaped_html(out, language);
     out.push_str(HTML_LINK_MID);
+    let mut tok_state: CodeTokenizerState = CodeTokenizerState::default();
     for (idx, line) in code.split('\n').enumerate() {
         let line_no: usize = idx + 1;
         let is_hl: bool =
@@ -1964,24 +1965,34 @@ fn render_highlighted_code_html_with_meta(
         }
         let _: fmt::Result = write!(out, "{line_no}");
         out.push_str(HTML_CODE_LINE_MID);
-        let spans: Vec<CodeSpan> = tokenize_code_line_with_lang(line, resolved_lang);
+        let spans: Vec<CodeSpan> = tokenize_code_line_stateful(line, resolved_lang, &mut tok_state);
         for span in spans.iter() {
             let class_opt: Option<&str> = match span.get_kind() {
                 CodeTokenKind::Keyword => Some(TOK_CLASS_KW),
                 CodeTokenKind::Control => Some(TOK_CLASS_CTRL),
+                CodeTokenKind::SelfKeyword => Some(TOK_CLASS_SELF),
                 CodeTokenKind::Operator => Some(TOK_CLASS_OP),
+                CodeTokenKind::AssignOperator => Some(TOK_CLASS_ASSIGN),
                 CodeTokenKind::Function => Some(TOK_CLASS_FN),
                 CodeTokenKind::Type => Some(TOK_CLASS_TY),
                 CodeTokenKind::PrimitiveType => Some(TOK_CLASS_PRIM),
+                CodeTokenKind::Parameter => Some(TOK_CLASS_PARAM),
                 CodeTokenKind::String => Some(TOK_CLASS_STR),
+                CodeTokenKind::Escape => Some(TOK_CLASS_ESC),
                 CodeTokenKind::Number => Some(TOK_CLASS_NUM),
                 CodeTokenKind::Comment => Some(TOK_CLASS_CMT),
                 CodeTokenKind::Macro => Some(TOK_CLASS_MAC),
+                CodeTokenKind::LifetimePunct => Some(TOK_CLASS_LT),
                 CodeTokenKind::Property => Some(TOK_CLASS_PROP),
                 CodeTokenKind::Constant => Some(TOK_CLASS_CONST),
                 CodeTokenKind::Punctuation => Some(TOK_CLASS_PUNC),
+                CodeTokenKind::Colon => Some(TOK_CLASS_COL),
+                CodeTokenKind::Terminator => Some(TOK_CLASS_SEMI),
+                CodeTokenKind::AccessorDot => Some(TOK_CLASS_DOT),
+                CodeTokenKind::Bracket(slot) => Some(TOK_CLASS_BRACKETS[(slot as usize) % 6]),
                 CodeTokenKind::DiffAdd => Some(TOK_CLASS_ADD),
                 CodeTokenKind::DiffDel => Some(TOK_CLASS_DEL),
+                CodeTokenKind::DiffHeader => Some(TOK_CLASS_DHDR),
                 CodeTokenKind::Plain => None,
             };
             if let Some(cls) = class_opt {

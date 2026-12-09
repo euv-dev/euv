@@ -427,6 +427,7 @@ impl App {
                 surface_generation: next_gen,
             },
         );
+        self.get_mut_renderer().invalidate_gpu_surface_resources();
         next_gen
     }
 
@@ -446,7 +447,18 @@ impl App {
                 surface_generation: next_gen,
             },
         );
+        self.get_mut_renderer().invalidate_gpu_surface_resources();
+        let scene: SceneHandle = self.get_scene().clone();
+        scene.with_write(
+            |tree: &mut SceneTree| {
+                let root: NodeId = tree.get_root();
+                let layout_bits: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                tree.mark_dirty(root, layout_bits | DIRTY_PAINT);
+            },
+            (),
+        );
         self.set_pending_full_damage(FullRedrawReason::Forced);
+        notify_frame_needed();
         next_gen
     }
 
@@ -2155,6 +2167,8 @@ impl App {
                     }
                     let breakpoint_tier: Breakpoint = self.get_window_state().breakpoint();
                     let logical_size: Size = Size::new(*width, *height);
+                    let next_orientation: ScreenOrientation =
+                        ScreenOrientation::from_size(*width, *height);
                     batch(|| {
                         let _: bool = self
                             .get_context()
@@ -2164,6 +2178,10 @@ impl App {
                             .get_context()
                             .get_viewport_size()
                             .set_if_changed(logical_size);
+                        let _: bool = self
+                            .get_context()
+                            .get_orientation()
+                            .set_if_changed(next_orientation);
                     });
                     let differs_from_rendered: bool = self.get_last_rendered_scale() > 0.0
                         && (self.get_last_rendered_scale().to_bits() != safe_scale.to_bits()
@@ -2212,6 +2230,7 @@ impl App {
                             (),
                         );
                         self.set_pending_full_damage(FullRedrawReason::Forced);
+                        notify_frame_needed();
                     }
                 }
                 SystemEvent::OrientationChanged(orient) => {
@@ -2348,12 +2367,14 @@ impl App {
                 }
                 SystemEvent::Appear => {
                     self.set_pending_full_damage(FullRedrawReason::Forced);
+                    notify_frame_needed();
                 }
                 SystemEvent::Foreground => {
                     let _: usize = self
                         .get_mut_page_lifecycle()
                         .apply_boundary_event(LifecycleBoundaryEvent::OsForeground);
                     self.set_pending_full_damage(FullRedrawReason::Forced);
+                    notify_frame_needed();
                 }
                 SystemEvent::MemoryWarning(pressure) => {
                     let now_ms: u64 = self.get_monotonic_clock_ns() / 1_000_000;
@@ -2945,6 +2966,7 @@ impl App {
         self.get_mut_window_state().set_physical_height(ph);
         let breakpoint_tier: Breakpoint = self.get_window_state().breakpoint();
         let next_size: Size = self.get_window_state().logical_size();
+        let next_orientation: ScreenOrientation = ScreenOrientation::from_size(lw, lh);
         batch(|| {
             let _: bool = self
                 .get_context()
@@ -2954,6 +2976,10 @@ impl App {
                 .get_context()
                 .get_viewport_size()
                 .set_if_changed(next_size);
+            let _: bool = self
+                .get_context()
+                .get_orientation()
+                .set_if_changed(next_orientation);
         });
         self.flush_reactive_and_scene_updates();
         let scene: SceneHandle = self.get_scene().clone();
@@ -3134,7 +3160,11 @@ impl App {
         match event {
             WindowEvent::Resized(wid, width, height, scale) => {
                 let previous_window: WindowState = self.get_window_state();
-                let safe_scale: f32 = scale.max(0.5);
+                let safe_scale: f32 = if scale.is_finite() && scale > 0.0 {
+                    scale.clamp(0.5, 16.0)
+                } else {
+                    1.0
+                };
                 let exact_plat: Option<(u32, u32)> = {
                     let Self { platform, .. } = self;
                     platform
@@ -3186,6 +3216,8 @@ impl App {
                             .set_physical_height(next_physical_height);
                         let breakpoint_tier: Breakpoint = self.get_window_state().breakpoint();
                         let next_size: Size = self.get_window_state().logical_size();
+                        let next_orientation: ScreenOrientation =
+                            ScreenOrientation::from_size(next_logical_width, next_logical_height);
                         batch(|| {
                             let _: bool = self
                                 .get_context()
@@ -3195,6 +3227,10 @@ impl App {
                                 .get_context()
                                 .get_viewport_size()
                                 .set_if_changed(next_size);
+                            let _: bool = self
+                                .get_context()
+                                .get_orientation()
+                                .set_if_changed(next_orientation);
                         });
                         self.flush_reactive_and_scene_updates();
                         let scene: SceneHandle = self.get_scene().clone();
@@ -3308,6 +3344,11 @@ impl App {
                 self.set_running(false);
             }
             WindowEvent::PointerMove(_, ptr) => {
+                let ptr_pos: Point = ptr.get_position();
+                if !ptr_pos.get_x().is_finite() || !ptr_pos.get_y().is_finite() {
+                    self.handle_pointer_leave_event();
+                    return;
+                }
                 let rev_before: u64 = if self.get_idle_badge_paint_pending() {
                     self.get_scene().with_read(SceneTree::get_revision, 0)
                 } else {
@@ -3322,9 +3363,17 @@ impl App {
                 }
             }
             WindowEvent::PointerDown(_, ptr) => {
+                let ptr_pos: Point = ptr.get_position();
+                if !ptr_pos.get_x().is_finite() || !ptr_pos.get_y().is_finite() {
+                    return;
+                }
                 self.handle_pointer_down_event(ptr);
             }
             WindowEvent::PointerUp(_, ptr) => {
+                let ptr_pos: Point = ptr.get_position();
+                if !ptr_pos.get_x().is_finite() || !ptr_pos.get_y().is_finite() {
+                    return;
+                }
                 self.handle_pointer_up_event(ptr);
             }
             WindowEvent::PointerLeave(_) => {
@@ -3342,6 +3391,9 @@ impl App {
                 }
             }
             WindowEvent::Scroll(_, delta) => {
+                if !delta.get_x().is_finite() || !delta.get_y().is_finite() {
+                    return;
+                }
                 self.handle_scroll(delta);
             }
             WindowEvent::KeyDown(_, key) => {
@@ -4547,6 +4599,7 @@ impl App {
                             Ok(())
                         }
                         Ok(receipt) if receipt.get_device_lost() => {
+                            renderer.invalidate_gpu_surface_resources();
                             let _: bool = renderer.recover_gpu_present_fault(DamageRegion::full());
                             frame_stats.set_active_mode(RenderMode::Software);
                             frame_stats.set_gpu_direct_draw(false);
@@ -4557,10 +4610,13 @@ impl App {
                                     DamageRegion::full(),
                                 )
                             } else {
-                                Ok(())
+                                Err(PlatformError::SurfaceError(
+                                    ERR_GPU_PRESENT_NO_FRAME.to_string(),
+                                ))
                             }
                         }
                         Ok(_) => {
+                            renderer.invalidate_gpu_surface_resources();
                             if let Some(fb) = renderer.framebuffer() {
                                 platform.present_framebuffer_region(window_id, fb, damage)
                             } else {
@@ -4580,7 +4636,8 @@ impl App {
                                 }
                             }
                         }
-                        Err(PlatformError::SurfaceError(_)) => {
+                        Err(PlatformError::SurfaceError(msg)) => {
+                            renderer.invalidate_gpu_surface_resources();
                             let _: bool = renderer.recover_gpu_present_fault(DamageRegion::full());
                             frame_stats.set_active_mode(RenderMode::Software);
                             frame_stats.set_gpu_direct_draw(false);
@@ -4591,7 +4648,7 @@ impl App {
                                     DamageRegion::full(),
                                 )
                             } else {
-                                Ok(())
+                                Err(PlatformError::SurfaceError(msg))
                             }
                         }
                         Err(other_err) => Err(other_err),
@@ -4599,20 +4656,28 @@ impl App {
                 } else if let Some(frame_pixels) = renderer.framebuffer() {
                     platform.present_framebuffer_region(window_id, frame_pixels, damage)
                 } else {
-                    Ok(())
+                    renderer.invalidate_gpu_surface_resources();
+                    Err(PlatformError::SurfaceError(
+                        ERR_GPU_PRESENT_NO_FRAME.to_string(),
+                    ))
                 }
             } else if let Some(frame_pixels) = renderer.framebuffer() {
                 platform.present_framebuffer_region(window_id, frame_pixels, damage)
             } else {
-                Ok(())
+                renderer.invalidate_gpu_surface_resources();
+                Err(PlatformError::SurfaceError(
+                    ERR_GPU_PRESENT_NO_FRAME.to_string(),
+                ))
             }
         };
         let present_us: u64 = Self::phase_lap_us(&mut phase_mark);
         let layout_telemetry: LayoutTelemetry = self.get_layout_engine().layout_telemetry();
         let dirty_area_ratio: f32 = Self::compute_dirty_area_ratio(damage, phys_w, phys_h);
         if let Err(err) = present_res {
+            self.get_mut_renderer().invalidate_gpu_surface_resources();
             self.get_mut_surface_present().record_submit_failed();
-            self.set_pending_damage(DamageRegion::full());
+            self.set_pending_full_damage(FullRedrawReason::Forced);
+            notify_frame_needed();
             frame_stats.set_submit_outcome(FrameSubmitOutcome::SubmitFailed);
             self.set_last_frame_telemetry(FrameTelemetry {
                 frame_id: frame_stats.get_frame_index(),
@@ -4898,6 +4963,7 @@ impl App {
         let mut idle_pump_paused: bool = false;
         let mut last_stats: FrameStats = FrameStats::default();
         let mut rendered: u64 = 0;
+        let mut consecutive_surface_errors: u32 = 0;
         let mut loop_err: Option<PlatformError> = None;
         #[cfg(not(target_arch = "wasm32"))]
         let mut prev_instant: Instant = Instant::now();
@@ -5008,7 +5074,25 @@ impl App {
             let step_res: Result<FrameStats, PlatformError> = self.step_frame();
             self.set_in_step_frame(false);
             match step_res {
-                Ok(stats) => last_stats = stats,
+                Ok(stats) => {
+                    consecutive_surface_errors = 0;
+                    last_stats = stats;
+                }
+                Err(PlatformError::SurfaceError(msg)) => {
+                    consecutive_surface_errors = consecutive_surface_errors.saturating_add(1);
+                    self.set_pending_full_damage(FullRedrawReason::Forced);
+                    notify_frame_needed();
+                    if consecutive_surface_errors >= RUNNER_MAX_CONSECUTIVE_SURFACE_ERRORS {
+                        loop_err = Some(PlatformError::SurfaceError(msg));
+                        break;
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if max_frames.is_none() {
+                        let _: bool = self
+                            .wait_idle_events_timeout(RUNNER_SURFACE_RETRY_BACKOFF_MS)
+                            .unwrap_or(false);
+                    }
+                }
                 Err(err) => {
                     loop_err = Some(err);
                     break;
@@ -5873,13 +5957,14 @@ impl App {
     ///
     /// - `(f32, f32)` - Tuple of `(step_delta, next_velocity)`.
     fn advance_smooth_scroll_axis(remaining: f32, velocity: f32, dt_secs: f32) -> (f32, f32) {
-        if remaining.abs() <= 1.0e-5 {
+        if !remaining.is_finite() || !dt_secs.is_finite() || remaining.abs() <= 1.0e-5 {
             return (0.0, 0.0);
         }
+        let safe_vel: f32 = if velocity.is_finite() { velocity } else { 0.0 };
         let omega: f32 = SMOOTH_SCROLL_SPRING_OMEGA;
-        let same_dir_vel: f32 = if remaining * velocity > 0.0 {
+        let same_dir_vel: f32 = if remaining * safe_vel > 0.0 {
             let max_v: f32 = omega * remaining.abs();
-            velocity.clamp(-max_v, max_v)
+            safe_vel.clamp(-max_v, max_v)
         } else {
             0.0
         };
@@ -5924,9 +6009,24 @@ impl App {
         } else {
             (cur_pending.get_y(), cur_vel.get_y())
         };
-        let limit: f32 = max_pending.max(SMOOTH_SCROLL_MAX_PENDING_DP);
-        let next_x: f32 = (base_x + delta.get_x()).clamp(-limit, limit);
-        let next_y: f32 = (base_y + delta.get_y()).clamp(-limit, limit);
+        let safe_max_pending: f32 = if max_pending.is_finite() {
+            max_pending
+        } else {
+            SMOOTH_SCROLL_MAX_PENDING_DP
+        };
+        let limit: f32 = safe_max_pending.max(SMOOTH_SCROLL_MAX_PENDING_DP);
+        let dx: f32 = if delta.get_x().is_finite() {
+            delta.get_x()
+        } else {
+            0.0
+        };
+        let dy: f32 = if delta.get_y().is_finite() {
+            delta.get_y()
+        } else {
+            0.0
+        };
+        let next_x: f32 = (base_x + dx).clamp(-limit, limit);
+        let next_y: f32 = (base_y + dy).clamp(-limit, limit);
         self.set_smooth_scroll_pending(Point::new(next_x, next_y));
         self.set_smooth_scroll_velocity(Point::new(keep_vx, keep_vy));
         self.set_smooth_scroll_pos(pos);

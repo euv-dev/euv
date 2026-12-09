@@ -65,6 +65,11 @@ impl HybridRenderer {
         }
     }
 
+    /// Marks the persistent GPU glyph atlas for full re-upload on the next frame after surface or context recreation.
+    pub fn invalidate_gpu_surface_resources(&mut self) {
+        self.get_mut_gpu_glyph_atlas().mark_full_upload();
+    }
+
     /// Partitions `display_list` into GPU-native primitives versus sparse CPU-only effect regions without rasterizing the full frame.
     ///
     /// # Arguments
@@ -267,8 +272,8 @@ impl HybridRenderer {
             || self.get_software().get_framebuffer().get_height() != phys_h
         {
             let software_ref: &mut SoftwareRenderer = self.get_mut_software();
-            if let Some(frame_pixels) = software_ref.framebuffer.as_mut() {
-                frame_pixels.resize(phys_w, phys_h);
+            if software_ref.framebuffer_opt().is_some() {
+                let _: bool = software_ref.resize_framebuffer_and_invalidate(phys_w, phys_h);
             }
         }
         let full_rect: Rect = Rect::new(0.0, 0.0, phys_w as f32, phys_h as f32);
@@ -768,8 +773,9 @@ impl HybridRenderer {
                 }
                 let mut sparse_damage: DamageRegion = DamageRegion::default();
                 sparse_damage.add_rect(tight_rect);
-                let (tiles, pixels): (usize, usize) =
-                    self.get_mut_software().render(&prefix_dl, sparse_damage);
+                let (tiles, pixels): (usize, usize) = self
+                    .get_mut_software()
+                    .render_with_physical_size(&prefix_dl, sparse_damage, Some((phys_w, phys_h)));
                 cpu_tiles = cpu_tiles.saturating_add(tiles);
                 cpu_pixels = cpu_pixels.saturating_add(pixels);
                 let Self {

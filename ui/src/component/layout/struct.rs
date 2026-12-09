@@ -1,6 +1,7 @@
 use super::*;
 
 /// Dual-mode responsive application shell (Desktop / PC `>= 960px`: full-width topbar + permanent left sidebar + zero bottom nav; Mobile `< 960px`: compact topbar + overlay drawer + mobile-only bottom nav).
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvAppShell {
     /// Application brand title shown in sidebar or mobile top bar.
@@ -246,6 +247,7 @@ pub(crate) struct ShellChromePreRevealTargets {
 }
 
 /// Hairline horizontal or vertical structural divider.
+#[component]
 #[derive(Clone, Copy, Data, Debug, New, Props)]
 pub struct EuvDivider {
     /// True for vertical divider; false for horizontal.
@@ -258,6 +260,7 @@ pub struct EuvDivider {
 }
 
 /// Zero-boilerplate standardized page wrapper combining `EuvHeader` and uniform vertical section spacing.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvPage {
     /// Page title text.
@@ -278,6 +281,7 @@ pub struct EuvPage {
 }
 
 /// Standardized wrapping horizontal action bar aligning buttons and controls on one center baseline.
+#[component]
 #[derive(Clone, Data, Debug, Default, New, Props)]
 pub struct EuvActionRow {
     /// Pre-mounted child controls inside the action row.
@@ -286,6 +290,7 @@ pub struct EuvActionRow {
 }
 
 /// Responsive 1/2/3-column KPI stat grid synchronized with the active viewport breakpoint.
+#[component]
 #[derive(Clone, Data, Debug, Default, New, Props)]
 pub struct EuvStatGrid {
     /// Pre-mounted stat card children.

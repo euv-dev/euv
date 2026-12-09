@@ -1,5 +1,211 @@
 use super::*;
 
+/// Extensible programming and markup language identifier for `EuvCodeBlock` and `EuvDiffViewer`, covering common languages with lossless `Custom(String)` passthrough for any unmaintained language tag.
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
+pub enum EuvCodeLanguage {
+    /// Automatically infer the language from source content or filename when omitted.
+    #[default]
+    Auto,
+    /// Unhighlighted plain text (`"text"`).
+    PlainText,
+    /// Rust (`"rust"`).
+    Rust,
+    /// TypeScript (`"typescript"`).
+    TypeScript,
+    /// TypeScript JSX (`"tsx"`).
+    Tsx,
+    /// JavaScript (`"javascript"`).
+    JavaScript,
+    /// JavaScript JSX (`"jsx"`).
+    Jsx,
+    /// Python (`"python"`).
+    Python,
+    /// Go (`"go"`).
+    Go,
+    /// Java (`"java"`).
+    Java,
+    /// Kotlin (`"kotlin"`).
+    Kotlin,
+    /// Swift (`"swift"`).
+    Swift,
+    /// Objective-C (`"objective-c"`).
+    ObjectiveC,
+    /// C (`"c"`).
+    C,
+    /// C++ (`"cpp"`).
+    Cpp,
+    /// C# (`"csharp"`).
+    CSharp,
+    /// Zig (`"zig"`).
+    Zig,
+    /// Ruby (`"ruby"`).
+    Ruby,
+    /// PHP (`"php"`).
+    Php,
+    /// Dart (`"dart"`).
+    Dart,
+    /// Scala (`"scala"`).
+    Scala,
+    /// Elixir (`"elixir"`).
+    Elixir,
+    /// Erlang (`"erlang"`).
+    Erlang,
+    /// Haskell (`"haskell"`).
+    Haskell,
+    /// Lua (`"lua"`).
+    Lua,
+    /// Perl (`"perl"`).
+    Perl,
+    /// R (`"r"`).
+    R,
+    /// Julia (`"julia"`).
+    Julia,
+    /// OCaml (`"ocaml"`).
+    OCaml,
+    /// F# (`"fsharp"`).
+    FSharp,
+    /// Clojure (`"clojure"`).
+    Clojure,
+    /// Groovy (`"groovy"`).
+    Groovy,
+    /// Elm (`"elm"`).
+    Elm,
+    /// Lisp / Scheme (`"lisp"`).
+    Lisp,
+    /// Prolog (`"prolog"`).
+    Prolog,
+    /// V language (`"v"`).
+    V,
+    /// Nim (`"nim"`).
+    Nim,
+    /// Odin (`"odin"`).
+    Odin,
+    /// D language (`"d"`).
+    D,
+    /// Fortran (`"fortran"`).
+    Fortran,
+    /// CoffeeScript (`"coffeescript"`).
+    CoffeeScript,
+    /// POSIX Shell (`"shell"`).
+    Shell,
+    /// GNU Bash (`"bash"`).
+    Bash,
+    /// Zsh (`"zsh"`).
+    Zsh,
+    /// Fish shell (`"fish"`).
+    Fish,
+    /// PowerShell (`"powershell"`).
+    PowerShell,
+    /// Windows Batch (`"batch"`).
+    Batch,
+    /// SQL (`"sql"`).
+    Sql,
+    /// GraphQL (`"graphql"`).
+    GraphQl,
+    /// Prisma schema (`"prisma"`).
+    Prisma,
+    /// HTML (`"html"`).
+    Html,
+    /// XML (`"xml"`).
+    Xml,
+    /// SVG (`"svg"`).
+    Svg,
+    /// CSS (`"css"`).
+    Css,
+    /// SCSS (`"scss"`).
+    Scss,
+    /// Sass (`"sass"`).
+    Sass,
+    /// Less (`"less"`).
+    Less,
+    /// Stylus (`"stylus"`).
+    Stylus,
+    /// Vue SFC (`"vue"`).
+    Vue,
+    /// Svelte (`"svelte"`).
+    Svelte,
+    /// Astro (`"astro"`).
+    Astro,
+    /// JSON (`"json"`).
+    Json,
+    /// JSON with Comments (`"jsonc"`).
+    Jsonc,
+    /// JSON5 (`"json5"`).
+    Json5,
+    /// YAML (`"yaml"`).
+    Yaml,
+    /// TOML (`"toml"`).
+    Toml,
+    /// INI / config (`"ini"`).
+    Ini,
+    /// Dotenv (`"env"`).
+    Env,
+    /// Java `.properties` (`"properties"`).
+    Properties,
+    /// Markdown (`"markdown"`).
+    Markdown,
+    /// Unified diff / patch (`"diff"`).
+    Diff,
+    /// Dockerfile (`"dockerfile"`).
+    Dockerfile,
+    /// Makefile (`"makefile"`).
+    Makefile,
+    /// CMake (`"cmake"`).
+    CMake,
+    /// Nginx configuration (`"nginx"`).
+    Nginx,
+    /// Apache configuration (`"apache"`).
+    Apache,
+    /// Protocol Buffers (`"protobuf"`).
+    Protobuf,
+    /// Apache Thrift (`"thrift"`).
+    Thrift,
+    /// Cap'n Proto (`"capnp"`).
+    CapnProto,
+    /// Solidity (`"solidity"`).
+    Solidity,
+    /// Move (`"move"`).
+    Move,
+    /// Cairo (`"cairo"`).
+    Cairo,
+    /// WebGPU Shading Language (`"wgsl"`).
+    Wgsl,
+    /// OpenGL Shading Language (`"glsl"`).
+    Glsl,
+    /// High-Level Shading Language (`"hlsl"`).
+    Hlsl,
+    /// Metal Shading Language (`"metal"`).
+    Metal,
+    /// Assembly (`"asm"`).
+    Asm,
+    /// WebAssembly binary tag (`"wasm"`).
+    Wasm,
+    /// WebAssembly Text Format (`"wat"`).
+    Wat,
+    /// LaTeX (`"latex"`).
+    Latex,
+    /// Regular expression (`"regex"`).
+    Regex,
+    /// HTTP message (`"http"`).
+    Http,
+    /// CSV / TSV (`"csv"`).
+    Csv,
+    /// Log output (`"log"`).
+    Log,
+    /// Nix (`"nix"`).
+    Nix,
+    /// Terraform / HCL (`"terraform"`).
+    Terraform,
+    /// Azure Bicep (`"bicep"`).
+    Bicep,
+    /// Jenkinsfile (`"jenkinsfile"`).
+    Jenkinsfile,
+    /// Mermaid diagram (`"mermaid"`).
+    Mermaid,
+    /// Lossless passthrough for any custom or unmaintained language identifier.
+    Custom(String),
+}
+
 /// Pre-resolved syntax language used by the Eva code tokenizer without per-line string allocations.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum CodeLang {
@@ -35,39 +241,59 @@ pub enum EuvCodeBlockSizeMode {
 /// Syntax token classification mapped directly to VS Code `Eva Light Bold` / `Eva Dark Bold` TextMate scopes.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum CodeTokenKind {
-    /// Default editor foreground text.
+    /// Default editor foreground text (`#5D5D5F` / `#B0B7C3`).
     #[default]
     Plain,
-    /// Storage keyword or modifier (`fn`, `let`, `mut`, `pub`, `struct`; `#7C4DFF` / `#A78CFA` bold).
+    /// Storage, modifier, import keyword, or skinny arrow `->` (`fn`, `let`, `mut`, `pub`, `struct`, `use`, `where`, `await`; `#7C4DFF` / `#A78CFA` bold).
     Keyword,
-    /// Control-flow or module keyword (`if`, `match`, `return`, `use`, `where`; `#C838C6` / `#CF68E1` bold).
+    /// Control-flow, export keyword, or comparison/logical operator (`if`, `match`, `return`, `==`, `&&`, `!`; `#C838C6` / `#CF68E1` bold).
     Control,
-    /// Symbolic operator (`=`, `->`, `=>`, `&`, `+`, `-`; `#00BEC4` / `#56B7C3`).
+    /// Language self/this/super variable (`self`, `this`, `super`; `#FA278E` / `#F02B77` bold).
+    SelfKeyword,
+    /// Symbolic arithmetic/bitwise/namespace/Rust-assign operator (`+`, `-`, `*`, `&`, `::`; `#00BEC4` / `#56B7C3`).
     Operator,
-    /// User type, struct, enum, or trait identifier (`#00BEC4` / `#56B7C3`).
+    /// Non-Rust assignment operator (`=`; `#5D5D5FD8` / `#838FA7`).
+    AssignOperator,
+    /// User type, struct, or trait identifier (`#00BEC4` / `#56B7C3`).
     Type,
     /// Built-in primitive or numeric type (`u32`, `f32`, `bool`, `str`; `#EF8ED8` / `#FF6AB3`).
     PrimitiveType,
-    /// Function or method name (`#437AED` / `#6495EE` bold).
+    /// Function/method name or fat arrow `=>` (`#437AED` / `#6495EE` bold).
     Function,
-    /// Macro invocation, attribute, or lifetime (`#437AED` / `#6495EE` bold).
+    /// Macro invocation, attribute name, or lifetime name (`#437AED` / `#6495EE` bold).
     Macro,
+    /// Rust lifetime apostrophe punctuation (`'`; `#437AED` / `#6495EE` normal).
+    LifetimePunct,
     /// Quoted string or character literal (`#53A053` / `#98C379`).
     String,
-    /// Numeric literal (`#FF6D12` / `#FF9070`).
+    /// String escape sequence (`\n`, `\"`, `\\`; `#888888` / `#8A97C3`).
+    Escape,
+    /// Numeric literal or ALL-CAPS constant (`#FF6D12` / `#FF9070`).
     Number,
     /// Language constant (`true`, `false`, `None`, `Some`; `#C838C6` / `#CF68E1` bold).
     Constant,
+    /// Function parameter identifier (`#F0AA0B` / `#E4BF7F`).
+    Parameter,
     /// Line or block comment (`#A9A9AA` / `#676E95` italic).
     Comment,
-    /// Property key, field, or `Result`/`Option` type (`#CD6069` / `#E06C75`).
+    /// Property key, field, namespace segment, or `Result`/`Option` type (`#CD6069` / `#E06C75`).
     Property,
-    /// Punctuation or delimiter (`#A0A1A7` / `#79859D`).
+    /// Comma or generic delimiter punctuation (`#A0A1A7F2` / `#79859D`).
     Punctuation,
+    /// Colon separator (`:`; `#8E8E90` / `#8E99B1`).
+    Colon,
+    /// Statement terminator (`;`; `#A9A9AA` / `#676E95`).
+    Terminator,
+    /// Member access dot (`.`; `#5D5D5FD8` / `#838FA7` bold).
+    AccessorDot,
+    /// Bracket pair colorization token (`0..=5` indexing `editorBracketHighlight.foreground1..6`).
+    Bracket(u8),
     /// Diff insertion line (`+...`, `#44C145` / `#4EC150`).
     DiffAdd,
     /// Diff deletion line (`-...`, `#F14C4C`).
     DiffDel,
+    /// Unified diff hunk range or file header (`@@ ... @@`, `---`, `+++`; `#9277E6` / `#A78CFA`).
+    DiffHeader,
 }
 
 /// Semantic variant for `EuvMarkdownQuote` supporting plain blockquotes and GitHub-flavored Alerts.

@@ -719,7 +719,17 @@ impl GlyphAtlas {
     #[inline(always)]
     #[must_use]
     pub fn get_glyph_by_slot(&self, slot: u32) -> Option<&RasterizedGlyph> {
-        let Self { entries, .. } = self;
+        let Self {
+            entries,
+            cluster_entries,
+            ..
+        } = self;
+        if (slot & CLUSTER_GLYPH_SLOT_BIT) != 0 {
+            let idx: usize = (slot & !CLUSTER_GLYPH_SLOT_BIT) as usize;
+            return cluster_entries
+                .get(idx)
+                .map(|entry: &(String, u32, RasterizedGlyph)| &entry.2);
+        }
         entries
             .get(slot as usize)
             .map(|entry: &(GlyphKey, RasterizedGlyph)| &entry.1)
@@ -1268,8 +1278,12 @@ impl GlyphAtlas {
         style: TextStyle,
         provider: &dyn SystemFontProvider,
     ) -> u32 {
-        let clamped: f32 =
-            physical_size.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_ANALYTIC_MAX_PHYSICAL_PX);
+        let finite_px: f32 = if physical_size.is_finite() {
+            physical_size
+        } else {
+            GLYPH_MIN_PHYSICAL_PX
+        };
+        let clamped: f32 = finite_px.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_ANALYTIC_MAX_PHYSICAL_PX);
         let size_tenths: u16 = (clamped * 10.0 + 0.5) as u16;
         let style_sig: u32 = Self::pack_style_sig(
             size_tenths,
@@ -1436,6 +1450,11 @@ impl GlyphAtlas {
             let mut dst_off: usize = ((ry as usize) * atlas_w + (rx as usize)) * 4;
             let copy_bytes: usize = gw * 4;
             for _ in 0..gh {
+                if src_off.saturating_add(copy_bytes) > cov.len()
+                    || dst_off.saturating_add(copy_bytes) > pixels.len()
+                {
+                    break;
+                }
                 pixels[dst_off..dst_off + copy_bytes]
                     .copy_from_slice(&cov[src_off..src_off + copy_bytes]);
                 src_off += copy_bytes;
@@ -1446,6 +1465,11 @@ impl GlyphAtlas {
         let mut src_off: usize = 0;
         let mut dst_off: usize = ((ry as usize) * atlas_w + (rx as usize)) * 4;
         for _ in 0..gh {
+            if src_off.saturating_add(gw) > cov.len()
+                || dst_off.saturating_add(gw * 4) > pixels.len()
+            {
+                break;
+            }
             let src_row: &[u8] = &cov[src_off..src_off + gw];
             let dst_row: &mut [u8] = &mut pixels[dst_off..dst_off + gw * 4];
             let (src_quads, src_rem): (&[[u8; 4]], &[u8]) = src_row.as_chunks::<4>();
@@ -1503,6 +1527,11 @@ impl GlyphAtlas {
             let copy_bytes: usize = gw * 4;
             let full_row_bytes: usize = full_w * 4;
             for _ in 0..gh {
+                if src_off.saturating_add(copy_bytes) > cov.len()
+                    || dst_off.saturating_add(copy_bytes) > pixels.len()
+                {
+                    break;
+                }
                 pixels[dst_off..dst_off + copy_bytes]
                     .copy_from_slice(&cov[src_off..src_off + copy_bytes]);
                 src_off += full_row_bytes;
@@ -1513,6 +1542,11 @@ impl GlyphAtlas {
         let mut src_off: usize = 0;
         let mut dst_off: usize = ((ry as usize) * atlas_w + (rx as usize)) * 4;
         for _ in 0..gh {
+            if src_off.saturating_add(gw) > cov.len()
+                || dst_off.saturating_add(gw * 4) > pixels.len()
+            {
+                break;
+            }
             let src_row: &[u8] = &cov[src_off..src_off + gw];
             let dst_row: &mut [u8] = &mut pixels[dst_off..dst_off + gw * 4];
             let (src_quads, src_rem): (&[[u8; 4]], &[u8]) = src_row.as_chunks::<4>();

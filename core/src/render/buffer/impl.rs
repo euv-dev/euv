@@ -14,8 +14,7 @@ impl Framebuffer {
     /// - `Self` - Allocated framebuffer.
     #[must_use]
     pub fn allocate(width: u32, height: u32) -> Self {
-        let width_val: u32 = width.max(1);
-        let height_val: u32 = height.max(1);
+        let (width_val, height_val): (u32, u32) = sanitize_framebuffer_dims(width, height);
         let byte_len: usize = (width_val as usize)
             .saturating_mul(height_val as usize)
             .saturating_mul(4);
@@ -52,8 +51,7 @@ impl Framebuffer {
     ///
     /// - `bool` - True if dimensions changed and buffer was resized.
     pub fn resize(&mut self, width: u32, height: u32) -> bool {
-        let width_val: u32 = width.max(1);
-        let height_val: u32 = height.max(1);
+        let (width_val, height_val): (u32, u32) = sanitize_framebuffer_dims(width, height);
         if self.get_width() == width_val && self.get_height() == height_val {
             return false;
         }
@@ -703,8 +701,8 @@ impl<'a> PixelBand<'a> {
             height,
             pixels,
         } = self;
-        let y_end: u32 = *y_offset + *height;
-        if y_a >= y_b || y_a < *y_offset || y_b >= y_end {
+        let y_end: u32 = y_offset.saturating_add(*height);
+        if *width == 0 || y_a >= y_b || y_a < *y_offset || y_b >= y_end {
             return None;
         }
         let stride: usize = (*width as usize) * 4;
@@ -736,8 +734,8 @@ impl<'a> PixelBand<'a> {
             height,
             pixels,
         } = self;
-        let y_end: u32 = *y_offset + *height;
-        if y0 >= y1 || y0 < *y_offset || y1 > y_end {
+        let y_end: u32 = y_offset.saturating_add(*height);
+        if *width == 0 || y0 >= y1 || y0 < *y_offset || y1 > y_end {
             return None;
         }
         let stride: usize = (*width as usize) * 4;

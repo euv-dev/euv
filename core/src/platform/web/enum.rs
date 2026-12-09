@@ -31,3 +31,15 @@ pub enum WebPresentTimingSource {
     /// Presentation timing could not be observed.
     Unobservable,
 }
+
+/// Live WebGL2 context lifecycle state observed before issuing GPU commands.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub(crate) enum WebGl2ContextHealth {
+    /// WebGL2 context is active and its compiled GPU pipelines are valid.
+    #[default]
+    Ready,
+    /// WebGL2 context is currently lost; callers must skip GL commands and report `device_lost = true`.
+    Lost,
+    /// WebGL2 context was restored by the browser and all pipelines/atlases were rebuilt cleanly.
+    Restored,
+}

@@ -26,3 +26,15 @@ pub(crate) const IGN_Y_STEP_U32: u32 = 25_070_371;
 
 /// 6.26 fixed-point IGN hash multiplier `round(52.982918 * 2^26)` producing exact 4-bit dither values via `(phase * mul) >> 54`.
 pub(crate) const IGN_MUL_Q26: u64 = 3_555_623_499;
+
+/// Maximum safe single-axis physical render surface dimension (`16384 px`, matching Metal/Vulkan/D3D12 2D limits).
+pub(crate) const RENDER_MAX_SURFACE_DIM: u32 = 16_384;
+
+/// Maximum safe physical render surface pixel count (`64M` pixels = `256 MiB` RGBA8, exceeding 8K UHD while preventing runaway OOM aborts).
+pub(crate) const RENDER_MAX_SURFACE_PIXELS: usize = 67_108_864;
+
+/// Minimum supported physical DPI scale factor enforced at the renderer boundary.
+pub(crate) const RENDER_MIN_SCALE_FACTOR: f32 = 0.25;
+
+/// Maximum supported physical DPI scale factor enforced at the renderer boundary.
+pub(crate) const RENDER_MAX_SCALE_FACTOR: f32 = 16.0;

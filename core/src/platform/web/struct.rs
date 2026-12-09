@@ -295,6 +295,18 @@ pub(crate) struct WebGl2DirectPipeline {
     pub(crate) color_loc: Option<WebGlUniformLocation>,
 }
 
+/// Shared WebGL2 context loss/restore flags and retained DOM listener handles for a `<canvas>`.
+pub(crate) struct WebGl2ContextListeners {
+    /// Shared flag set to `true` while WebGL2 context is lost.
+    pub(crate) lost: Rc<Cell<bool>>,
+    /// Shared flag set to `true` after `webglcontextrestored` fires until pipelines are rebuilt.
+    pub(crate) restored: Rc<Cell<bool>>,
+    /// Retained `webglcontextlost` DOM listener handle.
+    pub(crate) lost_listener: Option<WebDomEventListener>,
+    /// Retained `webglcontextrestored` DOM listener handle.
+    pub(crate) restored_listener: Option<WebDomEventListener>,
+}
+
 /// Compiled WebGL2 fullscreen blit pipeline handles returned by `web_init_gl2_blit_pipeline`.
 pub(crate) struct WebGl2BlitPipeline {
     /// Compiled fullscreen blit `WebGlProgram`.
@@ -343,6 +355,14 @@ pub(crate) struct WebCanvasSurface {
     pub(crate) gl2_bind_texture_fn: Option<Function>,
     /// Cached `GL_MAX_TEXTURE_SIZE` for the active WebGL2 context.
     pub(crate) gl2_max_tex_dim: u32,
+    /// Shared flag set on `webglcontextlost` and cleared on `webglcontextrestored`.
+    pub(crate) gl2_context_lost: Rc<Cell<bool>>,
+    /// Shared flag raised on `webglcontextrestored` so the next frame rebuilds all GPU pipelines and atlases.
+    pub(crate) gl2_context_restored: Rc<Cell<bool>>,
+    /// Retained `webglcontextlost` DOM listener handle detached cleanly on canvas teardown.
+    pub(crate) gl2_lost_listener: Option<WebDomEventListener>,
+    /// Retained `webglcontextrestored` DOM listener handle detached cleanly on canvas teardown.
+    pub(crate) gl2_restored_listener: Option<WebDomEventListener>,
     /// Optional last-resort `CanvasRenderingContext2d`.
     pub(crate) ctx2d: Option<CanvasRenderingContext2d>,
 }
@@ -450,6 +470,30 @@ pub(crate) struct WebStandbyCanvasTarget {
     /// Allocated standby texture height in pixels.
     #[get(type(copy))]
     pub(crate) gl2_tex_height: u32,
+    /// Shared flag set on standby `webglcontextlost`.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) gl2_context_lost: Rc<Cell<bool>>,
+    /// Shared flag raised on standby `webglcontextrestored`.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) gl2_context_restored: Rc<Cell<bool>>,
+    /// Retained standby `webglcontextlost` listener handle.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) gl2_lost_listener: Option<WebDomEventListener>,
+    /// Retained standby `webglcontextrestored` listener handle.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) gl2_restored_listener: Option<WebDomEventListener>,
     /// Optional 2D context on this standby canvas.
     #[debug(skip)]
     #[get(skip)]
@@ -553,6 +597,30 @@ pub struct WebWindowRecord {
     /// Allocated WebGL2 texture height in pixels.
     #[get(type(copy))]
     pub(crate) gl2_tex_height: u32,
+    /// Shared flag set on `webglcontextlost` and cleared on `webglcontextrestored`.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) gl2_context_lost: Rc<Cell<bool>>,
+    /// Shared flag raised on `webglcontextrestored` so the next frame rebuilds all GPU pipelines and atlases.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) gl2_context_restored: Rc<Cell<bool>>,
+    /// Retained `webglcontextlost` DOM listener handle detached cleanly on window close or canvas swap.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) gl2_lost_listener: Option<WebDomEventListener>,
+    /// Retained `webglcontextrestored` DOM listener handle detached cleanly on window close or canvas swap.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) gl2_restored_listener: Option<WebDomEventListener>,
     /// Last-resort 2D software blit context (only acquired when WebGPU & WebGL2 are unavailable).
     #[debug(skip)]
     #[get(skip)]

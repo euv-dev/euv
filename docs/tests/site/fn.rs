@@ -546,4 +546,11 @@ fn docs_wasm_boot_shim_watches_dpr_and_guards_pinch_zoom() {
     assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("resp.body.getReader"));
     assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("Compiling WebAssembly"));
     assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("__euvLoader.remove()"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("__euvBooting"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("__euvBooted"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("function safeDpr()"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("webglcontextlost"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("webglcontextrestored"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("finally{inFrame=false;}"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("Number.isFinite"));
 }

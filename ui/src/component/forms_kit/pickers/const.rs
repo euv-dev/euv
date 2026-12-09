@@ -80,6 +80,33 @@ pub(crate) const RANGE_SLIDER_THUMB_RADIUS: f32 = 9.0;
 /// Range slider thumb border ring stroke width in logical pixels.
 pub(crate) const RANGE_SLIDER_THUMB_RING_WIDTH: f32 = 2.0;
 
+/// Extra outer halo radius around the active or stacked range slider thumb in logical pixels.
+pub(crate) const RANGE_SLIDER_HALO_RADIUS_PAD: f32 = 2.5;
+
+/// Background separation cutout radius padding around the foreground thumb when thumbs overlap.
+pub(crate) const RANGE_SLIDER_OVERLAP_CUTOUT_PAD: f32 = 1.5;
+
+/// Horizontal pixel delta below which two thumbs render as a unified stacked dual thumb.
+pub(crate) const RANGE_SLIDER_COINCIDENT_PX_EPS: f32 = 0.5;
+
+/// Minimum active fill bar width in logical pixels below which the bar collapses completely.
+pub(crate) const RANGE_SLIDER_ACTIVE_BAR_MIN_PX: f32 = 0.5;
+
+/// Pointer distance from a stacked thumb center inside which drag direction disambiguates the split.
+pub(crate) const RANGE_SLIDER_SPLIT_CLICK_PX: f32 = 4.0;
+
+/// Minimum signed pointer travel in logical pixels required to lock a stacked thumb drag direction.
+pub(crate) const RANGE_SLIDER_DRAG_DISAMBIG_PX: f32 = 0.5;
+
+/// Width of each vertical split-grip hairline rendered inside a stacked dual thumb.
+pub(crate) const RANGE_SLIDER_STACKED_GRIP_W: f32 = 1.5;
+
+/// Height of each vertical split-grip hairline rendered inside a stacked dual thumb.
+pub(crate) const RANGE_SLIDER_STACKED_GRIP_H: f32 = 6.0;
+
+/// Horizontal center offset of each twin vertical split-grip hairline inside a stacked dual thumb.
+pub(crate) const RANGE_SLIDER_STACKED_GRIP_OFFSET_X: f32 = 2.0;
+
 /// Epsilon threshold for clean full-track or empty-track range rendering.
 pub(crate) const RANGE_SLIDER_PCT_EPS: f32 = 0.0005;
 

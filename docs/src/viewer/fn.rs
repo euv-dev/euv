@@ -8540,6 +8540,59 @@ fn web_docs_doc_is_fullscreen(doc: &Document) -> bool {
     .unwrap_or(false)
 }
 
+/// Buffers a browser DOM event into the non-reentrant FIFO queue and wakes rAF so callbacks firing while `WEB_DOCS_RUNTIME` is borrowed are never dropped and never call `step_frame` off-rAF.
+///
+/// # Arguments
+///
+/// - `WebDocsDeferredEvent` - Event to enqueue.
+#[cfg(target_arch = "wasm32")]
+fn web_docs_push_deferred_event(event: WebDocsDeferredEvent) {
+    WEB_DOCS_DEFERRED_EVENTS.with(|queue: &RefCell<VecDeque<WebDocsDeferredEvent>>| {
+        if let Ok(mut q) = queue.try_borrow_mut() {
+            if q.len() >= WEB_DOCS_DEFERRED_EVENT_CAP {
+                let _: Option<WebDocsDeferredEvent> = q.pop_front();
+            }
+            q.push_back(event);
+        }
+    });
+    WEB_DOCS_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+    web_docs_wake_raf();
+}
+
+/// Maps a DOM `KeyboardEvent.key` string into a normalized `KeyCode`.
+///
+/// # Arguments
+///
+/// - `&str` - DOM `KeyboardEvent.key` value.
+///
+/// # Returns
+///
+/// - `KeyCode` - Normalized key code.
+#[cfg(target_arch = "wasm32")]
+fn web_docs_map_key_code(key: &str) -> KeyCode {
+    match key {
+        WEB_KEY_ENTER => KeyCode::Enter,
+        WEB_KEY_BACKSPACE => KeyCode::Backspace,
+        WEB_KEY_DELETE => KeyCode::Delete,
+        WEB_KEY_ESCAPE => KeyCode::Escape,
+        WEB_KEY_TAB => KeyCode::Tab,
+        WEB_KEY_SPACE => KeyCode::Space,
+        WEB_KEY_ARROW_LEFT => KeyCode::ArrowLeft,
+        WEB_KEY_ARROW_RIGHT => KeyCode::ArrowRight,
+        WEB_KEY_ARROW_UP => KeyCode::ArrowUp,
+        WEB_KEY_ARROW_DOWN => KeyCode::ArrowDown,
+        WEB_KEY_PAGE_UP => KeyCode::PageUp,
+        WEB_KEY_PAGE_DOWN => KeyCode::PageDown,
+        WEB_KEY_HOME => KeyCode::Home,
+        WEB_KEY_END => KeyCode::End,
+        other => other
+            .chars()
+            .next()
+            .map(KeyCode::Character)
+            .unwrap_or(KeyCode::Unknown),
+    }
+}
+
 /// Attaches browser `popstate`, `hashchange`, `pageshow`, `blur`, `touchcancel`, `paste`, `fullscreenchange`, and color-scheme listeners once for the docs viewer.
 ///
 /// # Arguments
@@ -8572,14 +8625,13 @@ fn web_docs_attach_browser_listeners(win: &Window) {
     on_history.forget();
     let on_cancel: Closure<dyn FnMut(web_sys::Event)> =
         Closure::wrap(Box::new(move |_: web_sys::Event| {
-            WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
-                if let Ok(mut borrow) = slot.try_borrow_mut()
-                    && let Some((app, _)) = borrow.as_mut()
-                {
-                    let wid: WindowId = app.get_window_state().get_id();
-                    app.dispatch_window_event(WindowEvent::PointerCancel(wid, 0));
-                    let _: Result<FrameStats, PlatformError> = app.step_frame();
-                }
+            web_docs_push_deferred_event(WebDocsDeferredEvent::Pointer {
+                kind: 3,
+                pointer_id: 0,
+                is_touch: false,
+                pos_x: 0.0,
+                pos_y: 0.0,
+                pressure: 0.0,
             });
         }) as Box<dyn FnMut(web_sys::Event)>);
     drop(win.add_event_listener_with_callback(WEB_EVENT_BLUR, on_cancel.as_ref().unchecked_ref()));
@@ -8592,15 +8644,7 @@ fn web_docs_attach_browser_listeners(win: &Window) {
         Closure::wrap(Box::new(move |ui_event: web_sys::Event| {
             if let Some(pasted) = web_docs_extract_paste_text(&ui_event) {
                 ui_event.prevent_default();
-                WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
-                    if let Ok(mut borrow) = slot.try_borrow_mut()
-                        && let Some((app, _)) = borrow.as_mut()
-                    {
-                        let wid: WindowId = app.get_window_state().get_id();
-                        app.dispatch_window_event(WindowEvent::TextInput(wid, pasted));
-                        let _: Result<FrameStats, PlatformError> = app.step_frame();
-                    }
-                });
+                web_docs_push_deferred_event(WebDocsDeferredEvent::TextInput(pasted));
             }
         }) as Box<dyn FnMut(web_sys::Event)>);
     drop(win.add_event_listener_with_callback(WEB_EVENT_PASTE, on_paste.as_ref().unchecked_ref()));
@@ -8610,21 +8654,7 @@ fn web_docs_attach_browser_listeners(win: &Window) {
         let on_fs: Closure<dyn FnMut(web_sys::Event)> =
             Closure::wrap(Box::new(move |_: web_sys::Event| {
                 if !web_docs_doc_is_fullscreen(&doc_fs) {
-                    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
-                        if let Ok(mut borrow) = slot.try_borrow_mut()
-                            && let Some((app, _)) = borrow.as_mut()
-                            && (app.is_immersive_fullscreen()
-                                || is_fullscreen_active()
-                                || EuvOverlayStack::has_fullscreen())
-                        {
-                            let _: usize = sync_external_fullscreen_exit();
-                            app.set_immersive_fullscreen(false);
-                            let wid: WindowId = app.get_window_state().get_id();
-                            let measured: SafeAreaInsets = web_query_safe_area_insets();
-                            app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, measured));
-                            web_docs_wake_raf();
-                        }
-                    });
+                    web_docs_push_deferred_event(WebDocsDeferredEvent::FullscreenExited);
                 }
             }) as Box<dyn FnMut(web_sys::Event)>);
         drop(doc.add_event_listener_with_callback(
@@ -8646,15 +8676,7 @@ fn web_docs_attach_browser_listeners(win: &Window) {
                 } else {
                     ThemeMode::Light
                 };
-                WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
-                    if let Ok(mut borrow) = slot.try_borrow_mut()
-                        && let Some((app, _)) = borrow.as_mut()
-                    {
-                        let wid: WindowId = app.get_window_state().get_id();
-                        app.dispatch_window_event(WindowEvent::ThemeChanged(wid, next_theme));
-                        web_docs_wake_raf();
-                    }
-                });
+                web_docs_push_deferred_event(WebDocsDeferredEvent::ThemeChanged(next_theme));
             }) as Box<dyn FnMut(web_sys::Event)>);
         drop(
             mql.add_event_listener_with_callback(
@@ -8917,6 +8939,83 @@ fn web_docs_last_frame_hash() -> u64 {
 #[cfg(target_arch = "wasm32")]
 fn web_docs_flush_pending_inputs(app: &mut App, state: &DocsViewerState) -> bool {
     let mut applied: bool = false;
+    let mut deferred_batch: Vec<WebDocsDeferredEvent> = Vec::new();
+    WEB_DOCS_DEFERRED_EVENTS.with(|queue: &RefCell<VecDeque<WebDocsDeferredEvent>>| {
+        if let Ok(mut q) = queue.try_borrow_mut() {
+            deferred_batch.extend(q.drain(..));
+        }
+    });
+    if !deferred_batch.is_empty() {
+        let wid: WindowId = app.get_window_state().get_id();
+        for item in deferred_batch.into_iter() {
+            match item {
+                WebDocsDeferredEvent::Pointer {
+                    kind,
+                    pointer_id,
+                    is_touch,
+                    pos_x,
+                    pos_y,
+                    pressure,
+                } => {
+                    let pid: u64 = u64::from(pointer_id);
+                    let device: PointerDevice = if is_touch {
+                        PointerDevice::Touch
+                    } else {
+                        PointerDevice::Mouse
+                    };
+                    let ptr: PointerEvent = PointerEvent::new(
+                        pid,
+                        device,
+                        Point::new(pos_x, pos_y),
+                        PointerButton::Primary,
+                        pressure.clamp(0.0, 1.0),
+                        Modifiers::default(),
+                    );
+                    match kind {
+                        1 => app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr)),
+                        2 => app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr)),
+                        3 => app.dispatch_window_event(WindowEvent::PointerCancel(wid, pid)),
+                        _ => app.dispatch_window_event(WindowEvent::PointerMove(wid, ptr)),
+                    }
+                }
+                WebDocsDeferredEvent::KeyDown {
+                    key,
+                    ctrl,
+                    shift,
+                    alt,
+                    meta,
+                } => {
+                    let code: KeyCode = web_docs_map_key_code(&key);
+                    let mods: Modifiers = Modifiers::new(shift, ctrl, alt, meta);
+                    app.dispatch_window_event(WindowEvent::KeyDown(
+                        wid,
+                        KeyEvent::new(code, mods, false),
+                    ));
+                    if !ctrl && !alt && !meta && key.chars().count() == 1 {
+                        app.dispatch_window_event(WindowEvent::TextInput(wid, key));
+                    }
+                }
+                WebDocsDeferredEvent::TextInput(text) => {
+                    app.dispatch_window_event(WindowEvent::TextInput(wid, text));
+                }
+                WebDocsDeferredEvent::FullscreenExited => {
+                    if app.is_immersive_fullscreen()
+                        || is_fullscreen_active()
+                        || EuvOverlayStack::has_fullscreen()
+                    {
+                        let _: usize = sync_external_fullscreen_exit();
+                        app.set_immersive_fullscreen(false);
+                        let measured: SafeAreaInsets = web_query_safe_area_insets();
+                        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, measured));
+                    }
+                }
+                WebDocsDeferredEvent::ThemeChanged(next_theme) => {
+                    app.dispatch_window_event(WindowEvent::ThemeChanged(wid, next_theme));
+                }
+            }
+            applied = true;
+        }
+    }
     let pending_resize: Option<(u32, u32, f32)> =
         WEB_DOCS_PENDING_RESIZE.with(|cell: &Cell<Option<(u32, u32, f32)>>| cell.take());
     if let Some((phys_w, phys_h, dpr)) = pending_resize {
@@ -8959,7 +9058,7 @@ fn web_docs_flush_pending_inputs(app: &mut App, state: &DocsViewerState) -> bool
         applied = true;
     }
     let pending_move: Option<(u32, bool, f32, f32, f32)> =
-        WEB_DOCS_PENDING_MOVE.with(|cell: &Cell<Option<(u32, bool, f32, f32, f32)>>| cell.take());
+        WEB_DOCS_PENDING_MOVE.with(|cell: &Cell<Option<WebDocsPendingMove>>| cell.take());
     if let Some((pointer_id, is_touch, pos_x, pos_y, pressure)) = pending_move {
         let wid: WindowId = app.get_window_state().get_id();
         let mods: Modifiers = app.get_input_state().get_modifiers();
@@ -9013,7 +9112,7 @@ fn web_docs_flush_pending_inputs(app: &mut App, state: &DocsViewerState) -> bool
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_pointer_move(pos_x: f32, pos_y: f32) -> u64 {
-    WEB_DOCS_PENDING_MOVE.with(|cell: &Cell<Option<(u32, bool, f32, f32, f32)>>| {
+    WEB_DOCS_PENDING_MOVE.with(|cell: &Cell<Option<WebDocsPendingMove>>| {
         cell.set(Some((1, false, pos_x, pos_y, 0.0)));
     });
     web_docs_wake_raf();
@@ -9032,6 +9131,7 @@ pub fn wasm_docs_pointer_move(pos_x: f32, pos_y: f32) -> u64 {
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_pointer_down(pos_x: f32, pos_y: f32) -> u64 {
+    let mut handled: bool = false;
     let hash: u64 = WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
@@ -9046,8 +9146,20 @@ pub fn wasm_docs_pointer_down(pos_x: f32, pos_y: f32) -> u64 {
             wid,
             PointerEvent::mouse(pos_x, pos_y),
         ));
+        handled = true;
         app.get_renderer().get_last_stats().get_frame_hash()
     });
+    if !handled {
+        web_docs_push_deferred_event(WebDocsDeferredEvent::Pointer {
+            kind: 1,
+            pointer_id: 1,
+            is_touch: false,
+            pos_x,
+            pos_y,
+            pressure: 1.0,
+        });
+        return web_docs_last_frame_hash();
+    }
     web_docs_wake_raf();
     hash
 }
@@ -9064,6 +9176,7 @@ pub fn wasm_docs_pointer_down(pos_x: f32, pos_y: f32) -> u64 {
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_pointer_up(pos_x: f32, pos_y: f32) -> u64 {
+    let mut handled: bool = false;
     let hash: u64 = WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
@@ -9078,8 +9191,20 @@ pub fn wasm_docs_pointer_up(pos_x: f32, pos_y: f32) -> u64 {
             wid,
             PointerEvent::mouse(pos_x, pos_y),
         ));
+        handled = true;
         app.get_renderer().get_last_stats().get_frame_hash()
     });
+    if !handled {
+        web_docs_push_deferred_event(WebDocsDeferredEvent::Pointer {
+            kind: 2,
+            pointer_id: 1,
+            is_touch: false,
+            pos_x,
+            pos_y,
+            pressure: 0.0,
+        });
+        return web_docs_last_frame_hash();
+    }
     web_docs_wake_raf();
     hash
 }
@@ -9108,12 +9233,13 @@ pub fn wasm_docs_pointer_event(
     pressure: f32,
 ) -> u64 {
     if kind == 0 {
-        WEB_DOCS_PENDING_MOVE.with(|cell: &Cell<Option<(u32, bool, f32, f32, f32)>>| {
+        WEB_DOCS_PENDING_MOVE.with(|cell: &Cell<Option<WebDocsPendingMove>>| {
             cell.set(Some((pointer_id, is_touch, pos_x, pos_y, pressure)));
         });
         web_docs_wake_raf();
         return web_docs_last_frame_hash();
     }
+    let mut handled: bool = false;
     let hash: u64 = WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
@@ -9144,8 +9270,20 @@ pub fn wasm_docs_pointer_event(
             3 => app.dispatch_window_event(WindowEvent::PointerCancel(wid, pid)),
             _ => app.dispatch_window_event(WindowEvent::PointerMove(wid, ptr)),
         }
+        handled = true;
         app.get_renderer().get_last_stats().get_frame_hash()
     });
+    if !handled {
+        web_docs_push_deferred_event(WebDocsDeferredEvent::Pointer {
+            kind,
+            pointer_id,
+            is_touch,
+            pos_x,
+            pos_y,
+            pressure,
+        });
+        return web_docs_last_frame_hash();
+    }
     web_docs_wake_raf();
     hash
 }
@@ -9279,6 +9417,7 @@ pub fn wasm_docs_sync_safe_area() -> u64 {
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_key_down_mods(key: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> u64 {
+    let mut handled: bool = false;
     let hash: u64 = WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
@@ -9289,34 +9428,25 @@ pub fn wasm_docs_key_down_mods(key: &str, ctrl: bool, shift: bool, alt: bool, me
         };
         let _: bool = web_docs_flush_pending_inputs(app, state);
         let wid: WindowId = app.get_window_state().get_id();
-        let code: KeyCode = match key {
-            WEB_KEY_ENTER => KeyCode::Enter,
-            WEB_KEY_BACKSPACE => KeyCode::Backspace,
-            WEB_KEY_DELETE => KeyCode::Delete,
-            WEB_KEY_ESCAPE => KeyCode::Escape,
-            WEB_KEY_TAB => KeyCode::Tab,
-            WEB_KEY_SPACE => KeyCode::Space,
-            WEB_KEY_ARROW_LEFT => KeyCode::ArrowLeft,
-            WEB_KEY_ARROW_RIGHT => KeyCode::ArrowRight,
-            WEB_KEY_ARROW_UP => KeyCode::ArrowUp,
-            WEB_KEY_ARROW_DOWN => KeyCode::ArrowDown,
-            WEB_KEY_PAGE_UP => KeyCode::PageUp,
-            WEB_KEY_PAGE_DOWN => KeyCode::PageDown,
-            WEB_KEY_HOME => KeyCode::Home,
-            WEB_KEY_END => KeyCode::End,
-            other => other
-                .chars()
-                .next()
-                .map(KeyCode::Character)
-                .unwrap_or(KeyCode::Unknown),
-        };
+        let code: KeyCode = web_docs_map_key_code(key);
         let mods: Modifiers = Modifiers::new(shift, ctrl, alt, meta);
         app.dispatch_window_event(WindowEvent::KeyDown(wid, KeyEvent::new(code, mods, false)));
         if !ctrl && !alt && !meta && key.chars().count() == 1 {
             app.dispatch_window_event(WindowEvent::TextInput(wid, key.to_string()));
         }
+        handled = true;
         app.get_renderer().get_last_stats().get_frame_hash()
     });
+    if !handled {
+        web_docs_push_deferred_event(WebDocsDeferredEvent::KeyDown {
+            key: key.to_string(),
+            ctrl,
+            shift,
+            alt,
+            meta,
+        });
+        return web_docs_last_frame_hash();
+    }
     web_docs_wake_raf();
     hash
 }
@@ -9356,6 +9486,7 @@ pub fn wasm_docs_text_input(text: &str) -> u64 {
     if text.is_empty() {
         return 0;
     }
+    let mut handled: bool = false;
     let hash: u64 = WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
@@ -9366,8 +9497,13 @@ pub fn wasm_docs_text_input(text: &str) -> u64 {
         };
         let wid: WindowId = app.get_window_state().get_id();
         app.dispatch_window_event(WindowEvent::TextInput(wid, text.to_string()));
+        handled = true;
         app.get_renderer().get_last_stats().get_frame_hash()
     });
+    if !handled {
+        web_docs_push_deferred_event(WebDocsDeferredEvent::TextInput(text.to_string()));
+        return web_docs_last_frame_hash();
+    }
     web_docs_wake_raf();
     hash
 }
@@ -9439,7 +9575,7 @@ fn web_docs_now_ms() -> f64 {
 pub fn wasm_docs_needs_frame() -> bool {
     let pending_flag: bool = WEB_DOCS_NEEDS_FRAME.with(Cell::get)
         || WEB_DOCS_PENDING_MOVE
-            .with(|cell: &Cell<Option<(u32, bool, f32, f32, f32)>>| cell.get().is_some())
+            .with(|cell: &Cell<Option<WebDocsPendingMove>>| cell.get().is_some())
         || WEB_DOCS_PENDING_SCROLL
             .with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| cell.get().is_some())
         || WEB_DOCS_PENDING_RESIZE

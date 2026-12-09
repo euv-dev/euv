@@ -80,9 +80,7 @@ impl EuvStack {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvStack`.
-#[component]
-/// Inherent implementation of [`EuvStack`].
+/// Component rendering implementation for [`EuvStack`].
 impl EuvStack {
     /// Renders `EuvStack` into the ambient framework-managed `Context`.
     ///
@@ -93,7 +91,7 @@ impl EuvStack {
     /// # Returns
     ///
     /// - `NodeId` - Mounted stack root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let align_val: AlignItems = self.get_align();
@@ -245,9 +243,7 @@ impl EuvResponsiveGrid {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvResponsiveGrid`.
-#[component]
-/// Inherent implementation of [`EuvResponsiveGrid`].
+/// Component rendering implementation for [`EuvResponsiveGrid`].
 impl EuvResponsiveGrid {
     /// Renders `EuvResponsiveGrid` into the ambient framework-managed `Context`.
     ///
@@ -258,7 +254,7 @@ impl EuvResponsiveGrid {
     /// # Returns
     ///
     /// - `NodeId` - Mounted responsive grid root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let bp_sig: Signal<Breakpoint> = use_breakpoint();
@@ -403,9 +399,7 @@ impl EuvMasonry {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMasonry`.
-#[component]
-/// Inherent implementation of [`EuvMasonry`].
+/// Component rendering implementation for [`EuvMasonry`].
 impl EuvMasonry {
     /// Renders `EuvMasonry` into the ambient framework-managed `Context`.
     ///
@@ -416,7 +410,7 @@ impl EuvMasonry {
     /// # Returns
     ///
     /// - `NodeId` - Mounted masonry container root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
@@ -650,9 +644,7 @@ impl EuvSplitPane {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvSplitPane`.
-#[component]
-/// Inherent implementation of [`EuvSplitPane`].
+/// Component rendering implementation for [`EuvSplitPane`].
 impl EuvSplitPane {
     /// Renders `EuvSplitPane` into the ambient framework-managed `Context`.
     ///
@@ -663,7 +655,7 @@ impl EuvSplitPane {
     /// # Returns
     ///
     /// - `NodeId` - Mounted split pane root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();

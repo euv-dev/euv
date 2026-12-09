@@ -72,3 +72,35 @@ pub struct SpatialAudioSource3D {
     #[get(type(copy))]
     pub(crate) max_distance: f32,
 }
+
+/// Real-time continuous procedural soundscape parameters mixed smoothly without voice-trigger clicks.
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct ContinuousAudioBed {
+    /// Enables continuous harmonic combustion engine synthesis when `true`.
+    #[get(type(copy))]
+    pub(crate) engine_active: bool,
+    /// Normalized engine RPM in `[0.0, 1.0]` (`0.0` idle, `1.0` redline).
+    #[get(type(copy))]
+    pub(crate) engine_rpm_norm: f32,
+    /// Normalized throttle load in `[0.0, 1.0]` controlling harmonic saturation and exhaust bark.
+    #[get(type(copy))]
+    pub(crate) engine_throttle: f32,
+    /// Normalized turbo/nitrous boost spool in `[0.0, 1.0]` driving turbine whine and jet roar.
+    #[get(type(copy))]
+    pub(crate) engine_boost: f32,
+    /// Cylinder count (`8` for V8 rumble, `12` for V12 scream) shaping harmonic overtone spacing.
+    #[get(type(copy))]
+    pub(crate) engine_cylinders: u8,
+    /// Normalized lateral tire drift slip in `[0.0, 1.0]` driving resonant screech bandpass noise.
+    #[get(type(copy))]
+    pub(crate) tire_slip: f32,
+    /// Normalized aerodynamic wind rush intensity in `[0.0, 1.0]` proportional to vehicle speed.
+    #[get(type(copy))]
+    pub(crate) wind_intensity: f32,
+    /// Normalized ambient coastal/vessel water bed level in `[0.0, 1.0]`.
+    #[get(type(copy))]
+    pub(crate) water_ambient: f32,
+    /// Normalized dynamic liquid slosh turbulence in `[0.0, 1.0]` driven by tilt or pointer agitation.
+    #[get(type(copy))]
+    pub(crate) water_slosh: f32,
+}

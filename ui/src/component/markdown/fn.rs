@@ -46,6 +46,51 @@ fn prev_non_ws_byte(bytes: &[u8], before: usize) -> Option<u8> {
     None
 }
 
+/// Returns whether `word` is an ALL-CAPS constant identifier (`MAX_LEN`, `EVA_LIGHT_BG`).
+///
+/// # Arguments
+///
+/// - `&str` - Candidate identifier slice.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `word` has length >= 2, contains an ASCII uppercase letter, and contains no lowercase letters.
+#[inline(always)]
+fn is_all_caps_constant(word: &str) -> bool {
+    if word.len() < 2 {
+        return false;
+    }
+    let mut has_upper: bool = false;
+    for &b in word.as_bytes() {
+        if b.is_ascii_lowercase() {
+            return false;
+        }
+        if b.is_ascii_uppercase() {
+            has_upper = true;
+        }
+    }
+    has_upper
+}
+
+/// Returns whether the bytes immediately after `end` (skipping spaces) start with `::`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Full line UTF-8 bytes.
+/// - `usize` - Exclusive identifier end offset.
+///
+/// # Returns
+///
+/// - `bool` - `true` when followed by `::`.
+#[inline(always)]
+fn followed_by_double_colon(bytes: &[u8], end: usize) -> bool {
+    let mut idx: usize = end;
+    while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+        idx += 1;
+    }
+    idx + 1 < bytes.len() && bytes[idx] == CODE_BYTE_COLON && bytes[idx + 1] == CODE_BYTE_COLON
+}
+
 /// Classifies a non-empty identifier slice into its exact Eva Bold `CodeTokenKind` in O(1) via jump-table matching.
 ///
 /// # Arguments
@@ -55,6 +100,7 @@ fn prev_non_ws_byte(bytes: &[u8], before: usize) -> Option<u8> {
 /// - `usize` - Identifier start byte offset in `bytes`.
 /// - `usize` - Identifier exclusive end byte offset in `bytes`.
 /// - `CodeLang` - Pre-resolved language hint.
+/// - `bool` - Whether scanning inside a function parameter list `fn name(...)`.
 ///
 /// # Returns
 ///
@@ -66,6 +112,7 @@ fn classify_code_ident(
     start: usize,
     end: usize,
     lang: CodeLang,
+    in_param_list: bool,
 ) -> CodeTokenKind {
     let first_byte: u8 = bytes[start];
     if first_byte.is_ascii_uppercase() {
@@ -75,27 +122,28 @@ fn classify_code_ident(
             KW_CONST_ERR | KW_CONST_NAN | KW_CONST_INFINITY => CodeTokenKind::Constant,
             KW_CONST_TRUE_PY | KW_CONST_FALSE_PY => CodeTokenKind::Constant,
             KW_RES_RESULT | KW_RES_OPTION => CodeTokenKind::Property,
+            _ if is_all_caps_constant(word) => CodeTokenKind::Number,
             _ => CodeTokenKind::Type,
         };
     }
     let word_len: usize = word.len();
     if (2..=9).contains(&word_len) && first_byte != CODE_BYTE_UNDERSCORE {
         let matched: Option<CodeTokenKind> = match word {
+            KW_CTRL_SELF | KW_SELF_THIS | KW_CTRL_SUPER => Some(CodeTokenKind::SelfKeyword),
             KW_FN | KW_LET | KW_MUT | KW_PUB | KW_MOD => Some(CodeTokenKind::Keyword),
             KW_STRUCT | KW_ENUM | KW_TRAIT | KW_IMPL => Some(CodeTokenKind::Keyword),
             KW_CONST | KW_STATIC | KW_TYPE | KW_REF => Some(CodeTokenKind::Keyword),
             KW_ASYNC | KW_FUNCTION | KW_CLASS => Some(CodeTokenKind::Keyword),
             KW_INTERFACE | KW_VAR | KW_DEF | KW_LAMBDA => Some(CodeTokenKind::Keyword),
             KW_LOCAL | KW_TABLE | KW_CREATE => Some(CodeTokenKind::Keyword),
-            KW_CTRL_USE | KW_CTRL_FOR | KW_CTRL_IN => Some(CodeTokenKind::Control),
-            KW_CTRL_WHILE | KW_CTRL_LOOP | KW_CTRL_IF => Some(CodeTokenKind::Control),
-            KW_CTRL_ELSE | KW_CTRL_MATCH | KW_CTRL_RETURN => Some(CodeTokenKind::Control),
-            KW_CTRL_BREAK | KW_CTRL_CONTINUE => Some(CodeTokenKind::Control),
-            KW_CTRL_WHERE | KW_CTRL_AS | KW_CTRL_MOVE => Some(CodeTokenKind::Control),
-            KW_CTRL_AWAIT | KW_CTRL_UNSAFE => Some(CodeTokenKind::Control),
-            KW_CTRL_EXTERN | KW_CTRL_CRATE | KW_CTRL_SUPER => Some(CodeTokenKind::Control),
-            KW_CTRL_SELF | KW_CTRL_DYN | KW_CTRL_EXPORT => Some(CodeTokenKind::Control),
-            KW_CTRL_IMPORT | KW_CTRL_FROM => Some(CodeTokenKind::Control),
+            KW_CTRL_USE | KW_CTRL_IMPORT | KW_CTRL_FROM => Some(CodeTokenKind::Keyword),
+            KW_CTRL_WHERE | KW_CTRL_AWAIT | KW_CTRL_CRATE => Some(CodeTokenKind::Keyword),
+            KW_CTRL_EXTERN | KW_CTRL_DYN => Some(CodeTokenKind::Keyword),
+            KW_CTRL_FOR | KW_CTRL_IN | KW_CTRL_WHILE => Some(CodeTokenKind::Control),
+            KW_CTRL_LOOP | KW_CTRL_IF | KW_CTRL_ELSE => Some(CodeTokenKind::Control),
+            KW_CTRL_MATCH | KW_CTRL_RETURN | KW_CTRL_BREAK => Some(CodeTokenKind::Control),
+            KW_CTRL_CONTINUE | KW_CTRL_AS | KW_CTRL_MOVE => Some(CodeTokenKind::Control),
+            KW_CTRL_UNSAFE | KW_CTRL_EXPORT => Some(CodeTokenKind::Control),
             KW_CTRL_DEFAULT | KW_CTRL_NEW | KW_CTRL_TRY => Some(CodeTokenKind::Control),
             KW_CTRL_CATCH | KW_CTRL_THROW => Some(CodeTokenKind::Control),
             KW_CTRL_FINALLY | KW_CTRL_SWITCH => Some(CodeTokenKind::Control),
@@ -124,6 +172,12 @@ fn classify_code_ident(
     let next_non_ws: Option<u8> = next_non_ws_byte(bytes, end);
     if next_non_ws == Some(CODE_BYTE_LPAREN) {
         return CodeTokenKind::Function;
+    }
+    if followed_by_double_colon(bytes, end) {
+        return CodeTokenKind::Property;
+    }
+    if in_param_list && next_non_ws == Some(CODE_BYTE_COLON) {
+        return CodeTokenKind::Parameter;
     }
     if prev_non_ws_byte(bytes, start) == Some(CODE_BYTE_DOT)
         || (next_non_ws == Some(CODE_BYTE_COLON) && matches!(lang, CodeLang::Toml | CodeLang::Yaml))
@@ -162,49 +216,100 @@ fn push_merged_code_span(
     *pending = Some((start, end, kind));
 }
 
-/// Scans a non-empty source-code line into contiguous `(start, end, CodeTokenKind)` byte ranges without heap allocation.
+/// Scans a non-empty source-code line into contiguous `(start, end, CodeTokenKind)` byte ranges with cross-line state for block comments and independent per-bracket-type colorization.
 ///
 /// # Arguments
 ///
 /// - `&str` - Non-empty source line to scan.
 /// - `CodeLang` - Pre-resolved language hint.
+/// - `&mut CodeTokenizerState` - Mutable cross-line block comment and bracket nesting state.
 /// - `CallbackFn` - Visitor invoked with `(start, end, kind)` for each contiguous token range.
 #[inline(always)]
-fn scan_code_line_ranges<CallbackFn>(line: &str, lang: CodeLang, mut emit: CallbackFn)
-where
+fn scan_code_line_ranges_stateful<CallbackFn>(
+    line: &str,
+    lang: CodeLang,
+    state: &mut CodeTokenizerState,
+    mut emit: CallbackFn,
+) where
     CallbackFn: FnMut(usize, usize, CodeTokenKind),
 {
     let len: usize = line.len();
     if lang == CodeLang::Diff {
-        if line.starts_with('+') && !line.starts_with("+++") {
+        if line.starts_with(CODE_DIFF_HEADER_HUNK)
+            || line.starts_with(CODE_DIFF_HEADER_OLD)
+            || line.starts_with(CODE_DIFF_HEADER_NEW)
+        {
+            emit(0, len, CodeTokenKind::DiffHeader);
+            return;
+        }
+        if line.starts_with('+') {
             emit(0, len, CodeTokenKind::DiffAdd);
             return;
         }
-        if line.starts_with('-') && !line.starts_with("---") {
+        if line.starts_with('-') {
             emit(0, len, CodeTokenKind::DiffDel);
             return;
         }
     }
-    let trimmed: &str = line.trim_start();
-    if trimmed.starts_with("//")
-        || trimmed.starts_with("--")
-        || (trimmed.starts_with('#') && !trimmed.starts_with("#[") && !trimmed.starts_with("#!["))
+    let bytes: &[u8] = line.as_bytes();
+    let mut item_index: usize = 0;
+    if state.get_in_block_comment() {
+        if let Some(close_rel) = line.find(CODE_BLOCK_COMMENT_CLOSE) {
+            let close_end: usize = close_rel + 2;
+            emit(0, close_end, CodeTokenKind::Comment);
+            let _: &mut CodeTokenizerState = state.set_in_block_comment(false);
+            item_index = close_end;
+        } else {
+            emit(0, len, CodeTokenKind::Comment);
+            return;
+        }
+    }
+    let trimmed: &str = line[item_index..].trim_start();
+    if item_index == 0
+        && (trimmed.starts_with("//")
+            || trimmed.starts_with("--")
+            || (trimmed.starts_with('#')
+                && !trimmed.starts_with("#[")
+                && !trimmed.starts_with("#![")))
     {
         emit(0, len, CodeTokenKind::Comment);
         return;
     }
-    if trimmed.starts_with("#[") || trimmed.starts_with("#![") {
-        emit(0, len, CodeTokenKind::Macro);
-        return;
-    }
-    let bytes: &[u8] = line.as_bytes();
-    let mut item_index: usize = 0;
+    let mut saw_fn_decl: bool = false;
+    let mut in_param_list: bool = false;
+    let mut param_paren_depth: usize = 0;
     while item_index < len {
         let ch: u8 = bytes[item_index];
         if ch == CODE_BYTE_SLASH && item_index + 1 < len && bytes[item_index + 1] == CODE_BYTE_SLASH
         {
             emit(item_index, len, CodeTokenKind::Comment);
             break;
+        }
+        if ch == CODE_BYTE_SLASH && item_index + 1 < len && bytes[item_index + 1] == MD_BYTE_STAR {
+            if let Some(close_rel) = line[item_index + 2..].find(CODE_BLOCK_COMMENT_CLOSE) {
+                let close_end: usize = item_index + 2 + close_rel + 2;
+                emit(item_index, close_end, CodeTokenKind::Comment);
+                item_index = close_end;
+                continue;
+            }
+            emit(item_index, len, CodeTokenKind::Comment);
+            let _: &mut CodeTokenizerState = state.set_in_block_comment(true);
+            break;
+        }
+        if ch == CODE_BYTE_HASH
+            && ((item_index + 1 < len && bytes[item_index + 1] == MD_BYTE_LBRACKET)
+                || (item_index + 2 < len
+                    && bytes[item_index + 1] == CODE_BYTE_BANG
+                    && bytes[item_index + 2] == MD_BYTE_LBRACKET))
+        {
+            let attr_prefix_end: usize = if bytes[item_index + 1] == CODE_BYTE_BANG {
+                item_index + 2
+            } else {
+                item_index + 1
+            };
+            emit(item_index, attr_prefix_end, CodeTokenKind::Macro);
+            item_index = attr_prefix_end;
+            continue;
         }
         if ch == CODE_BYTE_SQUOTE
             && lang == CodeLang::Rust
@@ -213,7 +318,8 @@ where
                 || bytes[item_index + 1] == CODE_BYTE_UNDERSCORE)
             && (item_index + 2 >= len || bytes[item_index + 2] != CODE_BYTE_SQUOTE)
         {
-            let start: usize = item_index;
+            emit(item_index, item_index + 1, CodeTokenKind::LifetimePunct);
+            let name_start: usize = item_index + 1;
             item_index += 2;
             while item_index < len
                 && (bytes[item_index].is_ascii_alphanumeric()
@@ -221,36 +327,36 @@ where
             {
                 item_index += 1;
             }
-            emit(start, item_index, CodeTokenKind::Macro);
+            emit(name_start, item_index, CodeTokenKind::Macro);
             continue;
         }
         if ch == CODE_BYTE_DQUOTE || ch == CODE_BYTE_SQUOTE || ch == CODE_BYTE_BACKTICK {
             let quote: u8 = ch;
             let start: usize = item_index;
-            item_index += 1;
-            while item_index < len {
-                if bytes[item_index] == CODE_BYTE_BACKSLASH && item_index + 1 < len {
-                    let esc_len: usize = line[item_index + 1..]
+            let mut end_scan: usize = item_index + 1;
+            while end_scan < len {
+                if bytes[end_scan] == CODE_BYTE_BACKSLASH && end_scan + 1 < len {
+                    let esc_len: usize = line[end_scan + 1..]
                         .chars()
                         .next()
                         .map(char::len_utf8)
                         .unwrap_or(1);
-                    item_index += 1 + esc_len;
+                    end_scan += 1 + esc_len;
                     continue;
                 }
-                if bytes[item_index] == quote {
-                    item_index += 1;
+                if bytes[end_scan] == quote {
+                    end_scan += 1;
                     break;
                 }
-                let step: usize = line[item_index..]
+                let step: usize = line[end_scan..]
                     .chars()
                     .next()
                     .map(char::len_utf8)
                     .unwrap_or(1);
-                item_index += step;
+                end_scan += step;
             }
             let kind: CodeTokenKind = if lang == CodeLang::Json {
-                let mut look: usize = item_index;
+                let mut look: usize = end_scan;
                 while look < len && bytes[look] == CODE_BYTE_SPACE {
                     look += 1;
                 }
@@ -262,7 +368,40 @@ where
             } else {
                 CodeTokenKind::String
             };
-            emit(start, item_index, kind);
+            if kind == CodeTokenKind::String {
+                let mut seg_start: usize = start;
+                let mut scan_i: usize = start + 1;
+                let body_end: usize = end_scan.saturating_sub(1).max(start + 1);
+                while scan_i < body_end {
+                    if bytes[scan_i] == CODE_BYTE_BACKSLASH && scan_i + 1 < body_end {
+                        if scan_i > seg_start {
+                            emit(seg_start, scan_i, CodeTokenKind::String);
+                        }
+                        let esc_len: usize = line[scan_i + 1..]
+                            .chars()
+                            .next()
+                            .map(char::len_utf8)
+                            .unwrap_or(1);
+                        let esc_end: usize = (scan_i + 1 + esc_len).min(body_end);
+                        emit(scan_i, esc_end, CodeTokenKind::Escape);
+                        scan_i = esc_end;
+                        seg_start = esc_end;
+                        continue;
+                    }
+                    let step: usize = line[scan_i..]
+                        .chars()
+                        .next()
+                        .map(char::len_utf8)
+                        .unwrap_or(1);
+                    scan_i += step;
+                }
+                if seg_start < end_scan {
+                    emit(seg_start, end_scan, CodeTokenKind::String);
+                }
+            } else {
+                emit(start, end_scan, kind);
+            }
+            item_index = end_scan;
             continue;
         }
         if ch.is_ascii_digit() {
@@ -293,7 +432,11 @@ where
                 continue;
             }
             let word: &str = &line[start..item_index];
-            let kind: CodeTokenKind = classify_code_ident(word, bytes, start, item_index, lang);
+            if word == KW_FN || word == KW_FUNCTION || word == KW_DEF {
+                saw_fn_decl = true;
+            }
+            let kind: CodeTokenKind =
+                classify_code_ident(word, bytes, start, item_index, lang, in_param_list);
             emit(start, item_index, kind);
             continue;
         }
@@ -307,6 +450,128 @@ where
             continue;
         }
         let start: usize = item_index;
+        if ch == CODE_BYTE_LPAREN {
+            let slot: u8 = state.get_paren_depth() % 6;
+            let _: &mut CodeTokenizerState =
+                state.set_paren_depth(state.get_paren_depth().wrapping_add(1));
+            if saw_fn_decl && !in_param_list {
+                in_param_list = true;
+                param_paren_depth = 1;
+            } else if in_param_list {
+                param_paren_depth = param_paren_depth.saturating_add(1);
+            }
+            item_index += 1;
+            emit(start, item_index, CodeTokenKind::Bracket(slot));
+            continue;
+        }
+        if ch == CODE_BYTE_RPAREN {
+            let next_depth: u8 = state.get_paren_depth().saturating_sub(1);
+            let _: &mut CodeTokenizerState = state.set_paren_depth(next_depth);
+            if in_param_list {
+                param_paren_depth = param_paren_depth.saturating_sub(1);
+                if param_paren_depth == 0 {
+                    in_param_list = false;
+                    saw_fn_decl = false;
+                }
+            }
+            item_index += 1;
+            emit(start, item_index, CodeTokenKind::Bracket(next_depth % 6));
+            continue;
+        }
+        if ch == MD_BYTE_LBRACKET {
+            let slot: u8 = state.get_bracket_depth() % 6;
+            let _: &mut CodeTokenizerState =
+                state.set_bracket_depth(state.get_bracket_depth().wrapping_add(1));
+            item_index += 1;
+            emit(start, item_index, CodeTokenKind::Bracket(slot));
+            continue;
+        }
+        if ch == MD_BYTE_RBRACKET {
+            let next_depth: u8 = state.get_bracket_depth().saturating_sub(1);
+            let _: &mut CodeTokenizerState = state.set_bracket_depth(next_depth);
+            item_index += 1;
+            emit(start, item_index, CodeTokenKind::Bracket(next_depth % 6));
+            continue;
+        }
+        if ch == CODE_BYTE_LBRACE {
+            let slot: u8 = state.get_brace_depth() % 6;
+            let _: &mut CodeTokenizerState =
+                state.set_brace_depth(state.get_brace_depth().wrapping_add(1));
+            saw_fn_decl = false;
+            in_param_list = false;
+            item_index += 1;
+            emit(start, item_index, CodeTokenKind::Bracket(slot));
+            continue;
+        }
+        if ch == CODE_BYTE_RBRACE {
+            let next_depth: u8 = state.get_brace_depth().saturating_sub(1);
+            let _: &mut CodeTokenizerState = state.set_brace_depth(next_depth);
+            item_index += 1;
+            emit(start, item_index, CodeTokenKind::Bracket(next_depth % 6));
+            continue;
+        }
+        if ch == MD_BYTE_EQ && item_index + 1 < len && bytes[item_index + 1] == CODE_BYTE_GT {
+            item_index += 2;
+            emit(start, item_index, CodeTokenKind::Function);
+            continue;
+        }
+        if ch == MD_BYTE_DASH && item_index + 1 < len && bytes[item_index + 1] == CODE_BYTE_GT {
+            item_index += 2;
+            emit(start, item_index, CodeTokenKind::Keyword);
+            continue;
+        }
+        if (ch == MD_BYTE_EQ && item_index + 1 < len && bytes[item_index + 1] == MD_BYTE_EQ)
+            || (ch == CODE_BYTE_BANG && item_index + 1 < len && bytes[item_index + 1] == MD_BYTE_EQ)
+            || (ch == MD_BYTE_LT && item_index + 1 < len && bytes[item_index + 1] == MD_BYTE_EQ)
+            || (ch == CODE_BYTE_GT && item_index + 1 < len && bytes[item_index + 1] == MD_BYTE_EQ)
+            || (ch == MD_BYTE_AMP && item_index + 1 < len && bytes[item_index + 1] == MD_BYTE_AMP)
+            || (ch == MD_BYTE_PIPE && item_index + 1 < len && bytes[item_index + 1] == MD_BYTE_PIPE)
+        {
+            item_index += 2;
+            emit(start, item_index, CodeTokenKind::Control);
+            continue;
+        }
+        if ch == CODE_BYTE_COLON && item_index + 1 < len && bytes[item_index + 1] == CODE_BYTE_COLON
+        {
+            item_index += 2;
+            emit(start, item_index, CodeTokenKind::Operator);
+            continue;
+        }
+        if ch == CODE_BYTE_DOT {
+            item_index += 1;
+            emit(start, item_index, CodeTokenKind::AccessorDot);
+            continue;
+        }
+        if ch == CODE_BYTE_SEMI {
+            item_index += 1;
+            emit(start, item_index, CodeTokenKind::Terminator);
+            continue;
+        }
+        if ch == CODE_BYTE_COLON {
+            item_index += 1;
+            emit(start, item_index, CodeTokenKind::Colon);
+            continue;
+        }
+        if ch == CODE_BYTE_COMMA {
+            item_index += 1;
+            emit(start, item_index, CodeTokenKind::Punctuation);
+            continue;
+        }
+        if ch == CODE_BYTE_BANG {
+            item_index += 1;
+            emit(start, item_index, CodeTokenKind::Control);
+            continue;
+        }
+        if ch == MD_BYTE_EQ {
+            item_index += 1;
+            let assign_kind: CodeTokenKind = if lang == CodeLang::Rust {
+                CodeTokenKind::Operator
+            } else {
+                CodeTokenKind::AssignOperator
+            };
+            emit(start, item_index, assign_kind);
+            continue;
+        }
         let kind: CodeTokenKind = if ch < 0x80 {
             item_index += 1;
             if CODE_PUNCT_BYTES.contains(&ch) {
@@ -329,6 +594,42 @@ where
     }
 }
 
+/// Tokenizes a single source-code line using caller-supplied cross-line `CodeTokenizerState` for multi-line block comments and independent per-bracket-type colorization.
+///
+/// # Arguments
+///
+/// - `&str` - Source line to tokenize.
+/// - `CodeLang` - Pre-resolved language hint.
+/// - `&mut CodeTokenizerState` - Mutable cross-line tokenizer state.
+///
+/// # Returns
+///
+/// - `Vec<CodeSpan>` - Contiguous coalesced syntax-classified spans covering the full line.
+#[must_use]
+pub fn tokenize_code_line_stateful(
+    line: &str,
+    lang: CodeLang,
+    state: &mut CodeTokenizerState,
+) -> Vec<CodeSpan> {
+    if line.is_empty() {
+        return vec![CodeSpan::new(" ".to_string(), CodeTokenKind::Plain)];
+    }
+    let mut out: Vec<CodeSpan> = Vec::with_capacity((line.len() / 8).clamp(2, 16));
+    let mut pending: Option<(usize, usize, CodeTokenKind)> = None;
+    scan_code_line_ranges_stateful(
+        line,
+        lang,
+        state,
+        |start: usize, end: usize, kind: CodeTokenKind| {
+            push_merged_code_span(&mut out, &mut pending, line, start, end, kind);
+        },
+    );
+    if let Some((p_start, p_end, p_kind)) = pending {
+        out.push(CodeSpan::new(line[p_start..p_end].to_string(), p_kind));
+    }
+    out
+}
+
 /// Tokenizes a single source-code line into coalesced syntax-highlighted `CodeSpan` runs using a pre-resolved `CodeLang`.
 ///
 /// # Arguments
@@ -341,22 +642,8 @@ where
 /// - `Vec<CodeSpan>` - Contiguous coalesced syntax-classified spans covering the full line.
 #[must_use]
 pub fn tokenize_code_line_with_lang(line: &str, lang: CodeLang) -> Vec<CodeSpan> {
-    if line.is_empty() {
-        return vec![CodeSpan::new(" ".to_string(), CodeTokenKind::Plain)];
-    }
-    let mut out: Vec<CodeSpan> = Vec::with_capacity((line.len() / 8).clamp(2, 16));
-    let mut pending: Option<(usize, usize, CodeTokenKind)> = None;
-    scan_code_line_ranges(
-        line,
-        lang,
-        |start: usize, end: usize, kind: CodeTokenKind| {
-            push_merged_code_span(&mut out, &mut pending, line, start, end, kind);
-        },
-    );
-    if let Some((p_start, p_end, p_kind)) = pending {
-        out.push(CodeSpan::new(line[p_start..p_end].to_string(), p_kind));
-    }
-    out
+    let mut state: CodeTokenizerState = CodeTokenizerState::default();
+    tokenize_code_line_stateful(line, lang, &mut state)
 }
 
 /// Tokenizes a single source-code line into syntax-highlighted `CodeSpan` runs for VS Code Eva theming.
@@ -511,6 +798,7 @@ pub(crate) fn build_code_split_nodes_in_tree(
     };
     let mut code_nodes: Vec<NodeId> = Vec::with_capacity(est_lines);
     let mut span_nodes: Vec<NodeId> = Vec::with_capacity(16);
+    let mut tok_state: CodeTokenizerState = CodeTokenizerState::default();
     let mut line_no: usize = 0;
     for line_text in code.lines().chain(code.is_empty().then_some("")) {
         line_no += 1;
@@ -544,12 +832,13 @@ pub(crate) fn build_code_split_nodes_in_tree(
             span_nodes.push(tree.create_node(NodeKind::Text(" ".to_string()), sp_style));
         } else {
             let mut pending: Option<(usize, usize, Color, FontWeight, bool)> = None;
-            scan_code_line_ranges(
+            scan_code_line_ranges_stateful(
                 trimmed_line,
                 code_lang,
+                &mut tok_state,
                 |start: usize, end: usize, kind: CodeTokenKind| {
                     let (fg, weight): (Color, FontWeight) = eva.token_style(kind);
-                    let is_italic: bool = kind == CodeTokenKind::Comment;
+                    let is_italic: bool = CodeThemePalette::token_is_italic(kind);
                     if let Some((p_start, p_end, p_fg, p_weight, p_italic)) = pending {
                         if p_fg == fg
                             && p_weight == weight

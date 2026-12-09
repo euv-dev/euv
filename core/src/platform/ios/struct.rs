@@ -12,6 +12,13 @@ pub(crate) struct CaFrameRateRange {
     pub(crate) preferred: f32,
 }
 
+/// RAII guard draining an Objective-C autorelease pool created via `objc_autoreleasePoolPush`.
+#[derive(Debug)]
+pub(crate) struct IosAutoreleasePoolGuard {
+    /// Opaque pool token returned by `objc_autoreleasePoolPush`.
+    pub(crate) pool: *mut c_void,
+}
+
 /// CoreGraphics `CGSize` 2D extent ABI struct passed to `CAMetalLayer.setDrawableSize:`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]

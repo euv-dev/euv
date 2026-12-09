@@ -2094,11 +2094,42 @@ impl SoftwareRenderer {
         ((x1 - x0) as usize).saturating_mul((y1 - y0) as usize)
     }
 
+    /// Invalidates cached portal backdrop and incremental framebuffer tile-hash state after a framebuffer resize or orientation swap.
+    pub(crate) fn invalidate_resize_caches(&mut self) {
+        self.set_base_cache_hash(0);
+        self.set_prev_base_hash(0);
+        self.set_base_cache_width(0);
+        self.set_base_cache_height(0);
+        self.set_prev_portal_bounds(None);
+        self.set_prev_portal_scrim(None);
+        let Self {
+            hash_tiles_valid, ..
+        } = self;
+        *hash_tiles_valid = false;
+    }
+
+    /// Ensures the internal RGBA8 framebuffer matches `width x height` and invalidates resize-sensitive caches when dimensions change.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Required physical width in pixels.
+    /// - `u32` - Required physical height in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the framebuffer was allocated or resized.
+    pub(crate) fn resize_framebuffer_and_invalidate(&mut self, width: u32, height: u32) -> bool {
+        let (_, resized): (&mut Framebuffer, bool) = self.ensure_framebuffer(width, height);
+        if resized {
+            self.invalidate_resize_caches();
+        }
+        resized
+    }
+
     /// Rasterizes `display_list` into the internal `Framebuffer` clipped to `damage` using multi-core parallel horizontal bands and dirty-rect scoped portal backdrop caching.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable software renderer.
     /// - `&DisplayList` - Backend-agnostic draw command stream.
     /// - `DamageRegion` - Optional dirty damage region for partial rasterization.
     ///
@@ -2106,23 +2137,30 @@ impl SoftwareRenderer {
     ///
     /// - `(usize, usize)` - Tuple of `(tiles_updated, pixels_shaded)`.
     pub fn render(&mut self, display_list: &DisplayList, damage: DamageRegion) -> (usize, usize) {
-        let scale: f32 = display_list.get_scale_factor().max(0.5);
-        let phys_w: u32 = ((display_list.get_viewport().get_width() * scale).round() as u32).max(1);
-        let phys_h: u32 =
-            ((display_list.get_viewport().get_height() * scale).round() as u32).max(1);
-        let (_, resized): (&mut Framebuffer, bool) = self.ensure_framebuffer(phys_w, phys_h);
-        if resized {
-            self.set_base_cache_hash(0);
-            self.set_prev_base_hash(0);
-            self.set_base_cache_width(0);
-            self.set_base_cache_height(0);
-            self.set_prev_portal_bounds(None);
-            self.set_prev_portal_scrim(None);
-            let Self {
-                hash_tiles_valid, ..
-            } = self;
-            *hash_tiles_valid = false;
-        }
+        self.render_with_physical_size(display_list, damage, None)
+    }
+
+    /// Rasterizes `display_list` into the internal `Framebuffer` using authoritative physical backing dimensions when provided.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DisplayList` - Backend-agnostic draw command stream.
+    /// - `DamageRegion` - Optional dirty damage region for partial rasterization.
+    /// - `Option<(u32, u32)>` - Authoritative `(physical_width, physical_height)` preventing `(logical * scale).round()` drift.
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, usize)` - Tuple of `(tiles_updated, pixels_shaded)`.
+    pub fn render_with_physical_size(
+        &mut self,
+        display_list: &DisplayList,
+        damage: DamageRegion,
+        physical_size: Option<(u32, u32)>,
+    ) -> (usize, usize) {
+        let scale: f32 = sanitize_render_scale(display_list.get_scale_factor()).max(0.5);
+        let (phys_w, phys_h): (u32, u32) =
+            sanitize_physical_dims(physical_size, display_list.get_viewport(), scale);
+        let resized: bool = self.resize_framebuffer_and_invalidate(phys_w, phys_h);
         let effective_damage: DamageRegion = if resized {
             DamageRegion::full()
         } else {
@@ -4344,6 +4382,9 @@ impl SoftwareRenderer {
         blur_radius: f32,
         clip: Rect,
     ) -> usize {
+        if !blur_radius.is_finite() || blur_radius <= 0.0 {
+            return 0;
+        }
         let Some(vis) = rect.intersect(clip) else {
             return 0;
         };
@@ -6308,6 +6349,13 @@ impl SoftwareRenderer {
         clip: Rect,
         aa: AntialiasingMode,
     ) -> usize {
+        if !rect.get_x().is_finite()
+            || !rect.get_y().is_finite()
+            || !rect.get_width().is_finite()
+            || !rect.get_height().is_finite()
+        {
+            return 0;
+        }
         let Some(vis) = rect.intersect(clip) else {
             return 0;
         };

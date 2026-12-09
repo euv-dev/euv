@@ -1,5 +1,208 @@
 use super::*;
 
+/// Resolution, display, and conversion methods for `EuvCodeLanguage`.
+impl EuvCodeLanguage {
+    /// Returns the canonical lowercase identifier for built-in variants or the trimmed raw string for `Custom`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Code language reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Canonical language identifier (`""` for `Auto`).
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Auto => CODE_LANG_AUTO_ID,
+            Self::Custom(raw) => raw.as_str(),
+            other => {
+                for (variant, canonical, _, _) in CODE_LANGUAGE_ENTRIES.iter() {
+                    if variant == other {
+                        return canonical;
+                    }
+                }
+                CODE_DEFAULT_LANG
+            }
+        }
+    }
+
+    /// Returns the human-readable display name for built-in variants or the raw passthrough string for `Custom`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Code language reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Human-readable language display name.
+    #[must_use]
+    pub fn display_name(&self) -> &str {
+        match self {
+            Self::Auto => CODE_LANG_AUTO_DISPLAY,
+            Self::Custom(raw) => raw.as_str(),
+            other => {
+                for (variant, _, display, _) in CODE_LANGUAGE_ENTRIES.iter() {
+                    if variant == other {
+                        return display;
+                    }
+                }
+                CODE_DEFAULT_LANG
+            }
+        }
+    }
+
+    /// Returns `true` when this language is `EuvCodeLanguage::Auto`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Code language reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for `Auto`.
+    #[inline(always)]
+    #[must_use]
+    pub fn is_auto(&self) -> bool {
+        matches!(self, Self::Auto)
+    }
+
+    /// Returns `true` when this language is a `Custom(...)` passthrough value.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Code language reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for `Custom`.
+    #[inline(always)]
+    #[must_use]
+    pub fn is_custom(&self) -> bool {
+        matches!(self, Self::Custom(_))
+    }
+
+    /// Maps this `EuvCodeLanguage` onto the Eva Bold tokenizer's pre-resolved `CodeLang`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Code language reference.
+    ///
+    /// # Returns
+    ///
+    /// - `CodeLang` - Pre-resolved syntax tokenizer language.
+    #[inline(always)]
+    #[must_use]
+    pub fn to_code_lang(&self) -> CodeLang {
+        match self {
+            Self::Rust => CodeLang::Rust,
+            Self::Diff => CodeLang::Diff,
+            Self::Json | Self::Jsonc | Self::Json5 => CodeLang::Json,
+            Self::Toml | Self::Ini | Self::Env | Self::Properties => CodeLang::Toml,
+            Self::Yaml => CodeLang::Yaml,
+            _ => CodeLang::Generic,
+        }
+    }
+
+    /// Resolves a filename or path (such as `"src/main.rs"`, `"Dockerfile"`, or `"Cargo.toml"`) into a matching `EuvCodeLanguage`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Filename or file path.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Matched built-in language, or `Self::Auto` when unrecognized.
+    #[must_use]
+    pub fn from_filename(filename: &str) -> Self {
+        let trimmed: &str = filename.trim().trim_end_matches([')', ']', '>']).trim();
+        let base: &str = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+        if base.eq_ignore_ascii_case(CODE_FILE_DOCKERFILE) {
+            return Self::Dockerfile;
+        }
+        if base.eq_ignore_ascii_case(CODE_FILE_MAKEFILE) {
+            return Self::Makefile;
+        }
+        if base.eq_ignore_ascii_case(CODE_FILE_CMAKELISTS) {
+            return Self::CMake;
+        }
+        if base.eq_ignore_ascii_case(CODE_FILE_JENKINSFILE) {
+            return Self::Jenkinsfile;
+        }
+        if let Some((_, ext)) = base.rsplit_once('.')
+            && !ext.is_empty()
+        {
+            let resolved: Self = Self::from(ext);
+            if !resolved.is_custom() {
+                return resolved;
+            }
+        }
+        Self::Auto
+    }
+}
+
+/// Case-insensitive string parser into `EuvCodeLanguage` with lossless `Custom(String)` passthrough.
+impl From<&str> for EuvCodeLanguage {
+    /// Parses `raw` into a known built-in `EuvCodeLanguage` variant (matching canonical names and aliases case-insensitively), `Auto` when blank, or `Custom(trimmed)` for unmaintained languages.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw language identifier or alias.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Resolved `EuvCodeLanguage`.
+    fn from(raw: &str) -> Self {
+        let trimmed: &str = raw.trim();
+        if trimmed.is_empty() {
+            return Self::Auto;
+        }
+        for (variant, canonical, _, aliases) in CODE_LANGUAGE_ENTRIES.iter() {
+            if trimmed.eq_ignore_ascii_case(canonical)
+                || aliases
+                    .iter()
+                    .any(|alias: &&str| trimmed.eq_ignore_ascii_case(alias))
+            {
+                return variant.clone();
+            }
+        }
+        Self::Custom(trimmed.to_string())
+    }
+}
+
+/// Owned `String` conversion into `EuvCodeLanguage` preserving unmaintained tags in `Custom(String)`.
+impl From<String> for EuvCodeLanguage {
+    /// Converts an owned `String` into a built-in `EuvCodeLanguage` variant or lossless `Custom(String)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Owned language identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Resolved `EuvCodeLanguage`.
+    fn from(raw: String) -> Self {
+        Self::from(raw.as_str())
+    }
+}
+
+/// `fmt::Display` formatting for `EuvCodeLanguage` using `as_str()`.
+impl fmt::Display for EuvCodeLanguage {
+    /// Writes the canonical or custom language identifier to `formatter`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Code language reference.
+    /// - `&mut fmt::Formatter<'_>` - Output formatter.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting result.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
 /// Zero-allocation language resolver for `CodeLang`.
 impl CodeLang {
     /// Resolves a raw language hint string into its `CodeLang` variant without heap allocation.
@@ -15,15 +218,27 @@ impl CodeLang {
     #[must_use]
     pub fn from_name(language: &str) -> Self {
         let trimmed: &str = language.trim();
-        if trimmed.eq_ignore_ascii_case(CODE_LANG_RUST) {
+        if trimmed.eq_ignore_ascii_case(CODE_LANG_RUST)
+            || trimmed.eq_ignore_ascii_case(CODE_LANG_RS)
+        {
             Self::Rust
-        } else if trimmed.eq_ignore_ascii_case(CODE_LANG_DIFF) {
+        } else if trimmed.eq_ignore_ascii_case(CODE_LANG_DIFF)
+            || trimmed.eq_ignore_ascii_case(CODE_LANG_PATCH)
+        {
             Self::Diff
-        } else if trimmed.eq_ignore_ascii_case(CODE_LANG_JSON) {
+        } else if trimmed.eq_ignore_ascii_case(CODE_LANG_JSON)
+            || trimmed.eq_ignore_ascii_case(CODE_LANG_JSONC)
+            || trimmed.eq_ignore_ascii_case(CODE_LANG_JSON5)
+        {
             Self::Json
-        } else if trimmed.eq_ignore_ascii_case(CODE_LANG_TOML) {
+        } else if trimmed.eq_ignore_ascii_case(CODE_LANG_TOML)
+            || trimmed.eq_ignore_ascii_case("ini")
+            || trimmed.eq_ignore_ascii_case("env")
+        {
             Self::Toml
-        } else if trimmed.eq_ignore_ascii_case(CODE_LANG_YAML) {
+        } else if trimmed.eq_ignore_ascii_case(CODE_LANG_YAML)
+            || trimmed.eq_ignore_ascii_case("yml")
+        {
             Self::Yaml
         } else {
             Self::Generic
@@ -53,26 +268,54 @@ impl CodeThemePalette {
                 border: Color::hex(EVA_LIGHT_BORDER),
                 foreground: Color::hex(EVA_LIGHT_FG),
                 line_number: Color::hex(EVA_LIGHT_LINE_NUM),
+                line_number_active: Color::hex(EVA_LIGHT_LINE_NUM_ACTIVE),
                 line_highlight: Color::hex(EVA_LIGHT_LINE_HL),
                 comment: Color::hex(EVA_LIGHT_COMMENT),
                 keyword: Color::hex(EVA_LIGHT_KEYWORD),
                 control: Color::hex(EVA_LIGHT_CONTROL),
+                self_keyword: Color::hex(EVA_LIGHT_SELF),
                 operator: Color::hex(EVA_LIGHT_OPERATOR),
                 string: Color::hex(EVA_LIGHT_STRING),
+                escape: Color::hex(EVA_LIGHT_ESCAPE),
                 number: Color::hex(EVA_LIGHT_NUMBER),
                 constant: Color::hex(EVA_LIGHT_CONSTANT),
                 function: Color::hex(EVA_LIGHT_FUNCTION),
                 ty: Color::hex(EVA_LIGHT_TYPE),
                 primitive: Color::hex(EVA_LIGHT_PRIMITIVE),
+                parameter: Color::hex(EVA_LIGHT_PARAM),
                 property: Color::hex(EVA_LIGHT_PROPERTY),
-                punctuation: Color::hex(EVA_LIGHT_PUNCT),
+                punctuation: Color::hex(EVA_LIGHT_PUNCT).with_alpha(EVA_LIGHT_PUNCT_ALPHA),
+                punct_colon: Color::hex(EVA_LIGHT_PUNCT_COLON),
+                punct_semi: Color::hex(EVA_LIGHT_PUNCT_SEMI),
+                punct_dot: Color::hex(EVA_LIGHT_PUNCT_DOT).with_alpha(EVA_LIGHT_PUNCT_DOT_ALPHA),
                 inline_code_bg: Color::hex(EVA_LIGHT_INLINE_CODE_BG),
                 inline_code_fg: Color::hex(EVA_LIGHT_INLINE_CODE_FG),
                 quote_bg: Color::hex(EVA_LIGHT_QUOTE_BG),
                 quote_border: Color::hex(EVA_LIGHT_QUOTE_BORDER),
                 link: Color::hex(EVA_LIGHT_LINK),
                 diff_add: Color::hex(EVA_LIGHT_DIFF_ADD),
+                diff_gutter_add: Color::hex(EVA_LIGHT_DIFF_ADD),
                 diff_del: Color::hex(EVA_LIGHT_DIFF_DEL),
+                diff_header: Color::hex(EVA_LIGHT_DIFF_HEADER),
+                diff_add_line: Color::hex(EVA_LIGHT_DIFF_ADD)
+                    .with_alpha(EVA_LIGHT_DIFF_ADD_LINE_ALPHA),
+                diff_add_text: Color::hex(EVA_LIGHT_DIFF_ADD)
+                    .with_alpha(EVA_LIGHT_DIFF_ADD_TEXT_ALPHA),
+                diff_del_line: Color::hex(EVA_LIGHT_DIFF_DEL)
+                    .with_alpha(EVA_LIGHT_DIFF_DEL_LINE_ALPHA),
+                diff_del_text: Color::hex(EVA_LIGHT_DIFF_DEL)
+                    .with_alpha(EVA_LIGHT_DIFF_DEL_TEXT_ALPHA),
+                diff_diagonal: Color::hex(EVA_LIGHT_DIFF_DIAGONAL),
+                diff_unchanged_bg: Color::hex(EVA_LIGHT_DIFF_UNCHANGED_BG),
+                diff_unchanged_fg: Color::hex(EVA_LIGHT_DIFF_UNCHANGED_FG),
+                brackets: [
+                    Color::hex(EVA_LIGHT_BRACKETS_RGB[0]).with_alpha(EVA_LIGHT_PUNCT_DOT_ALPHA),
+                    Color::hex(EVA_LIGHT_BRACKETS_RGB[1]),
+                    Color::hex(EVA_LIGHT_BRACKETS_RGB[2]),
+                    Color::hex(EVA_LIGHT_BRACKETS_RGB[3]),
+                    Color::hex(EVA_LIGHT_BRACKETS_RGB[4]),
+                    Color::hex(EVA_LIGHT_BRACKETS_RGB[5]),
+                ],
             },
             ThemeMode::Dark => Self {
                 theme_name: CODE_THEME_LABEL_DARK,
@@ -81,28 +324,125 @@ impl CodeThemePalette {
                 border: Color::hex(EVA_DARK_BORDER),
                 foreground: Color::hex(EVA_DARK_FG),
                 line_number: Color::hex(EVA_DARK_LINE_NUM),
+                line_number_active: Color::hex(EVA_DARK_LINE_NUM_ACTIVE),
                 line_highlight: Color::hex(EVA_DARK_LINE_HL),
                 comment: Color::hex(EVA_DARK_COMMENT),
                 keyword: Color::hex(EVA_DARK_KEYWORD),
                 control: Color::hex(EVA_DARK_CONTROL),
+                self_keyword: Color::hex(EVA_DARK_SELF),
                 operator: Color::hex(EVA_DARK_OPERATOR),
                 string: Color::hex(EVA_DARK_STRING),
+                escape: Color::hex(EVA_DARK_ESCAPE),
                 number: Color::hex(EVA_DARK_NUMBER),
                 constant: Color::hex(EVA_DARK_CONSTANT),
                 function: Color::hex(EVA_DARK_FUNCTION),
                 ty: Color::hex(EVA_DARK_TYPE),
                 primitive: Color::hex(EVA_DARK_PRIMITIVE),
+                parameter: Color::hex(EVA_DARK_PARAM),
                 property: Color::hex(EVA_DARK_PROPERTY),
                 punctuation: Color::hex(EVA_DARK_PUNCT),
+                punct_colon: Color::hex(EVA_DARK_PUNCT_COLON),
+                punct_semi: Color::hex(EVA_DARK_PUNCT_SEMI),
+                punct_dot: Color::hex(EVA_DARK_PUNCT_DOT),
                 inline_code_bg: Color::hex(EVA_DARK_INLINE_CODE_BG),
                 inline_code_fg: Color::hex(EVA_DARK_INLINE_CODE_FG),
                 quote_bg: Color::hex(EVA_DARK_QUOTE_BG),
                 quote_border: Color::hex(EVA_DARK_QUOTE_BORDER),
                 link: Color::hex(EVA_DARK_LINK),
                 diff_add: Color::hex(EVA_DARK_DIFF_ADD),
+                diff_gutter_add: Color::hex(EVA_DARK_DIFF_GUTTER_ADD),
                 diff_del: Color::hex(EVA_DARK_DIFF_DEL),
+                diff_header: Color::hex(EVA_DARK_DIFF_HEADER),
+                diff_add_line: Color::hex(EVA_DARK_DIFF_ADD)
+                    .with_alpha(EVA_DARK_DIFF_ADD_LINE_ALPHA),
+                diff_add_text: Color::hex(EVA_DARK_DIFF_ADD)
+                    .with_alpha(EVA_DARK_DIFF_ADD_TEXT_ALPHA),
+                diff_del_line: Color::hex(EVA_DARK_DIFF_DEL)
+                    .with_alpha(EVA_DARK_DIFF_DEL_LINE_ALPHA),
+                diff_del_text: Color::hex(EVA_DARK_DIFF_DEL)
+                    .with_alpha(EVA_DARK_DIFF_DEL_TEXT_ALPHA),
+                diff_diagonal: Color::hex(EVA_DARK_DIFF_DIAGONAL),
+                diff_unchanged_bg: Color::hex(EVA_DARK_DIFF_UNCHANGED_BG),
+                diff_unchanged_fg: Color::hex(EVA_DARK_DIFF_UNCHANGED_FG),
+                brackets: [
+                    Color::hex(EVA_DARK_BRACKETS_RGB[0]),
+                    Color::hex(EVA_DARK_BRACKETS_RGB[1]),
+                    Color::hex(EVA_DARK_BRACKETS_RGB[2]),
+                    Color::hex(EVA_DARK_BRACKETS_RGB[3]),
+                    Color::hex(EVA_DARK_BRACKETS_RGB[4]),
+                    Color::hex(EVA_DARK_BRACKETS_RGB[5]),
+                ],
             },
         }
+    }
+
+    /// Returns the exact bracket pair color for nesting slot `slot % 6`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Resolved Eva palette reference.
+    /// - `u8` - Zero-based nesting depth slot.
+    ///
+    /// # Returns
+    ///
+    /// - `Color` - Exact `editorBracketHighlight.foreground1..6` color.
+    #[inline(always)]
+    #[must_use]
+    pub fn bracket_color(&self, slot: u8) -> Color {
+        self.get_brackets()[(slot as usize) % 6]
+    }
+
+    /// Returns whether `kind` renders in italic style in VS Code `Eva Light Bold` / `Eva Dark Bold`.
+    ///
+    /// # Arguments
+    ///
+    /// - `CodeTokenKind` - Token classification.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when italic (`CodeTokenKind::Comment`).
+    #[inline(always)]
+    #[must_use]
+    pub const fn token_is_italic(kind: CodeTokenKind) -> bool {
+        matches!(kind, CodeTokenKind::Comment)
+    }
+
+    /// Returns whether opaque background `bg` is one of the authentic VS Code `Eva Light Bold` / `Eva Dark Bold` code or diff editor surfaces.
+    ///
+    /// # Arguments
+    ///
+    /// - `Color` - Effective composited opaque background color.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `bg` matches an Eva Light/Dark Bold code editor, inline code, or diff row/word tint surface.
+    #[must_use]
+    pub fn is_eva_editor_surface(bg: Color) -> bool {
+        let rgb: (u8, u8, u8) = (bg.get_red(), bg.get_green(), bg.get_blue());
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let eva: Self = Self::resolve(mode);
+            let base: Color = eva.get_background();
+            let surfaces: [Color; 9] = [
+                base,
+                eva.get_header_bg(),
+                eva.get_line_highlight(),
+                eva.get_inline_code_bg(),
+                eva.get_diff_unchanged_bg(),
+                blend_over(eva.get_diff_add_line(), base),
+                blend_over(eva.get_diff_add_text(), base),
+                blend_over(eva.get_diff_del_line(), base),
+                blend_over(eva.get_diff_del_text(), base),
+            ];
+            for candidate in surfaces.into_iter() {
+                if rgb.0.abs_diff(candidate.get_red()) <= 1
+                    && rgb.1.abs_diff(candidate.get_green()) <= 1
+                    && rgb.2.abs_diff(candidate.get_blue()) <= 1
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Returns `(Color, FontWeight)` matching the exact VS Code `Eva Light Bold` / `Eva Dark Bold` TextMate rule for `kind`.
@@ -124,19 +464,29 @@ impl CodeThemePalette {
             CodeTokenKind::Control | CodeTokenKind::Constant => {
                 (self.get_control(), FontWeight::Bold)
             }
+            CodeTokenKind::SelfKeyword => (self.get_self_keyword(), FontWeight::Bold),
             CodeTokenKind::Operator => (self.get_operator(), FontWeight::Normal),
+            CodeTokenKind::AssignOperator => (self.get_punct_dot(), FontWeight::Normal),
             CodeTokenKind::Type => (self.get_ty(), FontWeight::Normal),
             CodeTokenKind::PrimitiveType => (self.get_primitive(), FontWeight::Normal),
             CodeTokenKind::Function | CodeTokenKind::Macro => {
                 (self.get_function(), FontWeight::Bold)
             }
+            CodeTokenKind::LifetimePunct => (self.get_function(), FontWeight::Normal),
             CodeTokenKind::String => (self.get_string(), FontWeight::Normal),
+            CodeTokenKind::Escape => (self.get_escape(), FontWeight::Normal),
             CodeTokenKind::Number => (self.get_number(), FontWeight::Normal),
+            CodeTokenKind::Parameter => (self.get_parameter(), FontWeight::Normal),
             CodeTokenKind::Comment => (self.get_comment(), FontWeight::Normal),
             CodeTokenKind::Property => (self.get_property(), FontWeight::Normal),
             CodeTokenKind::Punctuation => (self.get_punctuation(), FontWeight::Normal),
+            CodeTokenKind::Colon => (self.get_punct_colon(), FontWeight::Normal),
+            CodeTokenKind::Terminator => (self.get_punct_semi(), FontWeight::Normal),
+            CodeTokenKind::AccessorDot => (self.get_punct_dot(), FontWeight::Bold),
+            CodeTokenKind::Bracket(slot) => (self.bracket_color(slot), FontWeight::Normal),
             CodeTokenKind::DiffAdd => (self.get_diff_add(), FontWeight::Normal),
             CodeTokenKind::DiffDel => (self.get_diff_del(), FontWeight::Normal),
+            CodeTokenKind::DiffHeader => (self.get_diff_header(), FontWeight::Normal),
         }
     }
 }
@@ -161,20 +511,20 @@ impl EuvMarkdownListItem {
 
 /// Fluent builder helpers for `EuvCodeBlock`.
 impl EuvCodeBlock {
-    /// Sets the syntax-highlighting language tag (e.g. `"rust"`, `"typescript"`, `"json"`, `"diff"`).
+    /// Sets the syntax-highlighting language using `EuvCodeLanguage` (e.g. `EuvCodeLanguage::Rust`, `EuvCodeLanguage::Custom("my-dsl".into())`, or any string convertible via `Into<EuvCodeLanguage>`).
     ///
     /// # Arguments
     ///
     /// - `Self` - Source code block.
-    /// - `TextValue` - Language hint convertible into `String`.
+    /// - `LangValue` - Language value convertible into `EuvCodeLanguage`.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated code block.
     #[must_use]
-    pub fn language<TextValue>(mut self, lang: TextValue) -> Self
+    pub fn language<LangValue>(mut self, lang: LangValue) -> Self
     where
-        TextValue: Into<String>,
+        LangValue: Into<EuvCodeLanguage>,
     {
         self.set_language(lang.into());
         self
@@ -825,14 +1175,13 @@ impl EuvCodeBlock {
         } else {
             CODE_DEFAULT_MAX_HEIGHT
         };
-        let raw_lang: &str = language.trim();
-        let resolved_lang: &str = if raw_lang.is_empty() {
-            infer_code_language(code)
+        let (resolved_lang, code_lang): (&str, CodeLang) = if language.is_auto() {
+            let inferred: &str = infer_code_language(code);
+            (inferred, CodeLang::from_name(inferred))
         } else {
-            raw_lang
+            (language.as_str(), language.to_code_lang())
         };
         let display_lang_rc: Rc<str> = Rc::from(resolved_lang.to_ascii_uppercase());
-        let code_lang: CodeLang = CodeLang::from_name(resolved_lang);
         let header_title_str: &str = filename
             .as_deref()
             .map(str::trim)
@@ -1578,9 +1927,7 @@ impl EuvCodeBlock {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvCodeBlock`.
-#[component]
-/// Inherent implementation of [`EuvCodeBlock`].
+/// Component rendering implementation for [`EuvCodeBlock`].
 impl EuvCodeBlock {
     /// Renders the syntax-highlighted Eva-themed code block with true H+V scrolling, header chrome, gutter, interactive Copy pill, and Fullscreen modal portal.
     ///
@@ -1591,7 +1938,7 @@ impl EuvCodeBlock {
     /// # Returns
     ///
     /// - `NodeId` - Mounted code block container handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| self.mount_in_tree(tree, &ctx),
@@ -2022,9 +2369,7 @@ impl EuvMarkdownHeading {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMarkdownHeading`.
-#[component]
-/// Inherent implementation of [`EuvMarkdownHeading`].
+/// Component rendering implementation for [`EuvMarkdownHeading`].
 impl EuvMarkdownHeading {
     /// Renders a Markdown heading (`H1`–`H6`) with crisp scale and subtle bottom rule for `H1`/`H2`.
     ///
@@ -2035,7 +2380,7 @@ impl EuvMarkdownHeading {
     /// # Returns
     ///
     /// - `NodeId` - Mounted heading node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| self.mount_in_tree(tree),
@@ -2100,9 +2445,7 @@ impl EuvMarkdownInlineCode {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMarkdownInlineCode`.
-#[component]
-/// Inherent implementation of [`EuvMarkdownInlineCode`].
+/// Component rendering implementation for [`EuvMarkdownInlineCode`].
 impl EuvMarkdownInlineCode {
     /// Renders an inline monospace code pill styled with exact VS Code Eva inline-code colors.
     ///
@@ -2113,7 +2456,7 @@ impl EuvMarkdownInlineCode {
     /// # Returns
     ///
     /// - `NodeId` - Mounted inline code pill handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         bind_fullscreen_context(&ctx);
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
@@ -2165,9 +2508,7 @@ impl EuvMarkdownMath {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMarkdownMath`.
-#[component]
-/// Inherent implementation of [`EuvMarkdownMath`].
+/// Component rendering implementation for [`EuvMarkdownMath`].
 impl EuvMarkdownMath {
     /// Renders a display LaTeX/math formula card formatted with crisp Unicode mathematical typography.
     ///
@@ -2178,7 +2519,7 @@ impl EuvMarkdownMath {
     /// # Returns
     ///
     /// - `NodeId` - Mounted display math card handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
@@ -3639,9 +3980,7 @@ impl EuvMarkdownParagraph {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMarkdownParagraph`.
-#[component]
-/// Inherent implementation of [`EuvMarkdownParagraph`].
+/// Component rendering implementation for [`EuvMarkdownParagraph`].
 impl EuvMarkdownParagraph {
     /// Renders rich inline Markdown spans (bold, italic, bold-italic, strike, highlight, sup/sub, inline code, math, footnotes, images, links, hard breaks, `<kbd>`).
     ///
@@ -3652,7 +3991,7 @@ impl EuvMarkdownParagraph {
     /// # Returns
     ///
     /// - `NodeId` - Mounted paragraph container handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| self.mount_in_tree(tree),
@@ -3892,9 +4231,7 @@ impl EuvMarkdownQuote {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMarkdownQuote`.
-#[component]
-/// Inherent implementation of [`EuvMarkdownQuote`].
+/// Component rendering implementation for [`EuvMarkdownQuote`].
 impl EuvMarkdownQuote {
     /// Renders a Markdown blockquote (including nested `> >` quotes) or GitHub/container Alert callout card with full recursive child block support (`EuvCodeBlock`, lists, tables, images, and nested callouts).
     ///
@@ -3905,7 +4242,7 @@ impl EuvMarkdownQuote {
     /// # Returns
     ///
     /// - `NodeId` - Mounted callout node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = tokens.get_palette();
@@ -4349,9 +4686,7 @@ impl EuvMarkdownList {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMarkdownList`.
-#[component]
-/// Inherent implementation of [`EuvMarkdownList`].
+/// Component rendering implementation for [`EuvMarkdownList`].
 impl EuvMarkdownList {
     /// Renders unordered, ordered, nested, or interactive task-checklist Markdown items, including recursively nested child blocks (`EuvCodeBlock`, nested callouts, etc.).
     ///
@@ -4362,7 +4697,7 @@ impl EuvMarkdownList {
     /// # Returns
     ///
     /// - `NodeId` - Mounted list column handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let scene: SceneHandle = ctx.get_scene().clone();
         let has_children: bool = self
@@ -5228,9 +5563,7 @@ impl EuvMarkdownTable {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMarkdownTable`.
-#[component]
-/// Inherent implementation of [`EuvMarkdownTable`].
+/// Component rendering implementation for [`EuvMarkdownTable`].
 impl EuvMarkdownTable {
     /// Renders a GFM aligned Markdown table with crisp hairline borders, rich cell inlines, dynamic unclipped column widths, 2D scrolling, fullscreen modal, and zebra row tint.
     ///
@@ -5241,7 +5574,7 @@ impl EuvMarkdownTable {
     /// # Returns
     ///
     /// - `NodeId` - Mounted table container handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| self.mount_in_tree(tree, &ctx),
@@ -5308,9 +5641,7 @@ impl EuvMarkdownDefList {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMarkdownDefList`.
-#[component]
-/// Inherent implementation of [`EuvMarkdownDefList`].
+/// Component rendering implementation for [`EuvMarkdownDefList`].
 impl EuvMarkdownDefList {
     /// Renders an extended Markdown definition list with bold term headers and indented descriptions.
     ///
@@ -5321,7 +5652,7 @@ impl EuvMarkdownDefList {
     /// # Returns
     ///
     /// - `NodeId` - Mounted definition list column handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = tokens.get_palette();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
@@ -5497,9 +5828,7 @@ impl EuvMarkdownFootnotes {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMarkdownFootnotes`.
-#[component]
-/// Inherent implementation of [`EuvMarkdownFootnotes`].
+/// Component rendering implementation for [`EuvMarkdownFootnotes`].
 impl EuvMarkdownFootnotes {
     /// Renders the bottom Markdown footnotes list separated by a subtle hairline rule.
     ///
@@ -5510,7 +5839,7 @@ impl EuvMarkdownFootnotes {
     /// # Returns
     ///
     /// - `NodeId` - Mounted footnotes section handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
@@ -5652,9 +5981,7 @@ impl EuvMarkdownDivider {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMarkdownDivider`.
-#[component]
-/// Inherent implementation of [`EuvMarkdownDivider`].
+/// Component rendering implementation for [`EuvMarkdownDivider`].
 impl EuvMarkdownDivider {
     /// Renders a subtle thematic break across the full container width.
     ///
@@ -5665,7 +5992,7 @@ impl EuvMarkdownDivider {
     /// # Returns
     ///
     /// - `NodeId` - Mounted divider handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| self.mount_in_tree(tree),
@@ -5766,9 +6093,7 @@ impl EuvMarkdownImage {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMarkdownImage`.
-#[component]
-/// Inherent implementation of [`EuvMarkdownImage`].
+/// Component rendering implementation for [`EuvMarkdownImage`].
 impl EuvMarkdownImage {
     /// Loads and renders a Markdown image figure natively as decoded RGBA8 pixels with aspect-ratio scaling, click-to-preview lightbox, and optional alt caption.
     ///
@@ -5779,7 +6104,7 @@ impl EuvMarkdownImage {
     /// # Returns
     ///
     /// - `NodeId` - Mounted image figure container handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = tokens.get_palette();
@@ -6014,9 +6339,7 @@ impl EuvMarkdownDetails {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMarkdownDetails`.
-#[component]
-/// Inherent implementation of [`EuvMarkdownDetails`].
+/// Component rendering implementation for [`EuvMarkdownDetails`].
 impl EuvMarkdownDetails {
     /// Renders an interactive collapsible `<details><summary>` disclosure block supporting rich nested Markdown.
     ///
@@ -6027,7 +6350,7 @@ impl EuvMarkdownDetails {
     /// # Returns
     ///
     /// - `NodeId` - Mounted disclosure container handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let open: Signal<bool> = self.get_open();
         let Self {
@@ -6240,9 +6563,7 @@ impl EuvMarkdown {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMarkdown`.
-#[component]
-/// Inherent implementation of [`EuvMarkdown`].
+/// Component rendering implementation for [`EuvMarkdown`].
 impl EuvMarkdown {
     /// Parses and mounts a full GitHub-Flavored & Extended Markdown document natively using `view!`, including native vector Mermaid diagrams and Unicode LaTeX math.
     ///
@@ -6253,7 +6574,7 @@ impl EuvMarkdown {
     /// # Returns
     ///
     /// - `NodeId` - Mounted Markdown document column handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         bind_fullscreen_context(&ctx);
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());

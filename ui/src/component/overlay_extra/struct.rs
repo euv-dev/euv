@@ -1,6 +1,7 @@
 use super::*;
 
 /// Side slide-over drawer portal controlled by `Signal<bool>`.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvDrawer {
     /// Reactive open state.
@@ -17,6 +18,7 @@ pub struct EuvDrawer {
 }
 
 /// Bottom sheet portal ideal for iOS / Android / iPadOS action flows.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvSheet {
     /// Reactive open state.
@@ -33,6 +35,7 @@ pub struct EuvSheet {
 }
 
 /// Anchored popover surface toggled by `Signal<bool>`.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvPopover {
     /// Reactive open state.
@@ -50,6 +53,7 @@ pub struct EuvPopover {
 }
 
 /// Compact floating tooltip label attached to a trigger node.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvTooltip {
     /// Tooltip help text.
@@ -68,6 +72,7 @@ pub struct EuvTooltip {
 }
 
 /// Click-triggered dropdown action menu.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvDropdown {
     /// Trigger button label.
@@ -89,6 +94,7 @@ pub struct EuvDropdown {
 }
 
 /// Rich corner notification card with title, message, and semantic tone.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvNotification {
     /// Reactive visibility signal.
@@ -109,6 +115,7 @@ pub struct EuvNotification {
 }
 
 /// Full-surface loading indicator overlay with spinner and caption.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvLoading {
     /// Reactive active loading state.
@@ -122,6 +129,7 @@ pub struct EuvLoading {
 }
 
 /// Bottom half-sheet embedded WebView drawer controlled by reactive `open` and `url` signals.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvWebViewSheet {
     /// Reactive sheet open state.
@@ -138,6 +146,7 @@ pub struct EuvWebViewSheet {
 }
 
 /// Interactive external hyperlink component launching validated URLs in the system default browser.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvExternalLink {
     /// Visible hyperlink button/chip label.

@@ -49,14 +49,14 @@ Define pre-bound `style!` variables and handlers outside `view!`, then compose d
 ```rust
 use {euv::*, euv_ui::*};
 
+#[component(retention = Freeze)]
 #[derive(Clone)]
 pub struct CounterCard {
     tokens: ThemeTokens,
 }
 
-#[component(retention = Freeze)]
 impl CounterCard {
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let count: LocalState<i32> = state!(0);
         let tokens: ThemeTokens = self.tokens;
         let palette: ThemePalette = tokens.get_palette();

@@ -1,4 +1,5 @@
 mod ai_dynamic;
+mod badge_overflow;
 mod brand;
 mod chart;
 mod chart_layout;

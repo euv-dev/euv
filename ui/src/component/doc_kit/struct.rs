@@ -13,6 +13,7 @@ pub struct EuvDocTocItem {
 }
 
 /// Interactive hierarchical table-of-contents outline with active heading highlight and click callback.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvDocToc {
     /// Ordered table-of-contents heading entries.
@@ -47,6 +48,7 @@ pub struct EuvDocPagerLink {
 }
 
 /// Responsive Previous / Next documentation article navigation card pair.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvDocPager {
     /// Optional previous article destination.
@@ -91,6 +93,7 @@ pub struct EuvDocSectionGroup {
 }
 
 /// Grouped collapsible documentation sidebar navigation with active route indicator and section item counts.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvDocSectionNav {
     /// Ordered collapsible documentation section groups.
@@ -110,6 +113,7 @@ pub struct EuvDocSectionNav {
 }
 
 /// Compact article metadata strip showing section badge, reading time, word count, and optional source or update tags.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvDocMetaBar {
     /// Primary documentation section label.

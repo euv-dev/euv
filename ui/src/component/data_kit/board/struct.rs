@@ -39,6 +39,7 @@ pub struct EuvKanbanColumn {
 }
 
 /// Multi-column interactive Kanban board with WIP limit indicators, priority & assignee badges, left/right card move actions, selection callbacks, and narrow-screen horizontal scrolling.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvKanbanBoard {
     /// Reactive list of workflow columns and their cards.
