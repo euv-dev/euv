@@ -7620,8 +7620,9 @@ fn game_engine3d_racing_world_photorealistic_pbr_albedo_and_lighting_calibration
     let sunset_sun: DirectionalLight3D = world.get_sun();
     let sunset_hor: Vec3 = sunset_sun.get_sky_horizon();
     assert!(
-        sunset_hor.get_x() > sunset_hor.get_y() && sunset_hor.get_y() > sunset_hor.get_z() * 1.15,
-        "GoldenSunset horizon must be warm amber-gold (R > G > B), got ({:.3}, {:.3}, {:.3})",
+        sunset_hor.get_x() > sunset_hor.get_y() * 1.5
+            && sunset_hor.get_x() > sunset_hor.get_z() * 1.5,
+        "GoldenSunset horizon must be warm sunset coral-amber (R >> G, B), got ({:.3}, {:.3}, {:.3})",
         sunset_hor.get_x(),
         sunset_hor.get_y(),
         sunset_hor.get_z()
@@ -7629,8 +7630,8 @@ fn game_engine3d_racing_world_photorealistic_pbr_albedo_and_lighting_calibration
     let _: TimeOfDayPreset3D = world.cycle_time_of_day_preset();
     let midnight_hor: Vec3 = world.get_sun().get_sky_horizon();
     assert!(
-        midnight_hor.get_x() < 0.08 && midnight_hor.get_z() < 0.12,
-        "Midnight horizon must be realistic urban night sky rather than neon magenta, got ({:.3}, {:.3}, {:.3})",
+        midnight_hor.get_z() > midnight_hor.get_x() && midnight_hor.get_z() < 0.30,
+        "Midnight horizon must be dramatic twilight indigo sky, got ({:.3}, {:.3}, {:.3})",
         midnight_hor.get_x(),
         midnight_hor.get_y(),
         midnight_hor.get_z()
@@ -7652,20 +7653,14 @@ fn game_engine3d_racing_world_photorealistic_pbr_albedo_and_lighting_calibration
         if name == "city_ground" {
             checked_road = true;
             assert!(
-                (0.010..=0.045).contains(&luma),
-                "asphalt base linear luminance must be dark charcoal [0.010, 0.045], got {luma:.4}"
+                (0.040..=0.110).contains(&luma),
+                "wet boulevard asphalt base linear luminance must match restored v0.61.0 [0.040, 0.110], got {luma:.4}"
             );
             assert!(
-                chroma_of(rgb) < 0.012,
-                "asphalt must be neutral charcoal without blue tint, got ({:.4}, {:.4}, {:.4})",
-                rgb.get_x(),
-                rgb.get_y(),
-                rgb.get_z()
-            );
-            assert!(
-                mat.get_roughness() >= 0.70,
-                "dry asphalt roughness must be matte >= 0.70, got {:.3}",
-                mat.get_roughness()
+                mat.get_roughness() <= 0.35 && mat.get_reflectivity() >= 0.50,
+                "boulevard asphalt must preserve glossy wet-puddle reflection sheen, got r={:.3} refl={:.3}",
+                mat.get_roughness(),
+                mat.get_reflectivity()
             );
         } else if name.starts_with("ai_traffic_") {
             checked_traffic += 1;
@@ -7978,14 +7973,14 @@ fn game_engine3d_clear_sunlit_air_low_fog_and_coastal_water_ripple_contrast() {
     let mut world: World3D = World3D::create_open_world_city();
     let clear_fog: f32 = world.effective_fog_density(true);
     assert!(
-        clear_fog <= 0.0006,
-        "ClearSunny fog density must stay crisp and clear-air (<= 0.0006), got {clear_fog:.6}"
+        clear_fog <= 0.0030,
+        "ClearSunny atmospheric fog density must match restored v0.61.0 (<= 0.0030), got {clear_fog:.6}"
     );
     let sunset_sun: DirectionalLight3D = world.get_sun();
     let sunset_zenith: Vec3 = sunset_sun.get_sky_zenith();
     assert!(
-        sunset_zenith.get_z() > sunset_zenith.get_x() * 3.0 && sunset_zenith.get_z() >= 0.45,
-        "GoldenSunset upper sky must be clear sunlit cobalt-azure, got ({:.3}, {:.3}, {:.3})",
+        sunset_zenith.get_z() > sunset_zenith.get_x() * 3.0 && sunset_zenith.get_z() >= 0.12,
+        "GoldenSunset upper sky must be deep twilight cobalt-indigo, got ({:.3}, {:.3}, {:.3})",
         sunset_zenith.get_x(),
         sunset_zenith.get_y(),
         sunset_zenith.get_z()
@@ -8046,6 +8041,31 @@ fn game_engine3d_clear_sunlit_air_low_fog_and_coastal_water_ripple_contrast() {
     assert!(
         diff_px >= 600,
         "coastal bay water must animate crisp surface ripples over time (diff_px={diff_px})"
+    );
+    let bw: usize = water_t0.get_width() as usize;
+    let bh: usize = water_t0.get_height() as usize;
+    let bpx: &[u8] = water_t0.get_pixels();
+    let mut sea_r: f64 = 0.0;
+    let mut sea_g: f64 = 0.0;
+    let mut sea_b: f64 = 0.0;
+    let mut sea_n: usize = 0;
+    for py in ((bh * 55) / 100)..((bh * 92) / 100) {
+        for pxx in ((bw * 15) / 100)..((bw * 85) / 100) {
+            let idx: usize = (py * bw + pxx) * 4;
+            sea_r += bpx[idx] as f64;
+            sea_g += bpx[idx + 1] as f64;
+            sea_b += bpx[idx + 2] as f64;
+            sea_n += 1;
+        }
+    }
+    let sea_d: f64 = sea_n.max(1) as f64;
+    let avg_sea_r: f64 = sea_r / sea_d;
+    let avg_sea_g: f64 = sea_g / sea_d;
+    let avg_sea_b: f64 = sea_b / sea_d;
+    let avg_sea_luma: f64 = 0.2126 * avg_sea_r + 0.7152 * avg_sea_g + 0.0722 * avg_sea_b;
+    assert!(
+        avg_sea_luma > 68.0 && avg_sea_b > 95.0 && avg_sea_g > 75.0 && avg_sea_b > avg_sea_r * 1.25,
+        "coastal bay sea surface must be luminous turquoise-blue rather than dark/black (luma={avg_sea_luma:.1}, rgb=({avg_sea_r:.1},{avg_sea_g:.1},{avg_sea_b:.1}))"
     );
 }
 

@@ -1414,10 +1414,10 @@ impl WeatherPreset3D {
     #[must_use]
     pub const fn base_fog_density(self) -> f32 {
         match self {
-            Self::ClearSunny => 0.00045,
-            Self::PartlyCloudy => 0.00095,
-            Self::MistyFog => 0.0068,
-            Self::Rainstorm => 0.0032,
+            Self::ClearSunny => 0.0022,
+            Self::PartlyCloudy => 0.0038,
+            Self::MistyFog => 0.0145,
+            Self::Rainstorm => 0.0086,
         }
     }
 
@@ -3677,7 +3677,7 @@ impl World3D {
         let ground_d: f32 = CITY_GROUND_Z_MAX - CITY_GROUND_Z_MIN;
         let ground_cx: f32 = (CITY_GROUND_X_MIN + CITY_GROUND_X_MAX) * 0.5;
         let ground_cz: f32 = (CITY_GROUND_Z_MIN + CITY_GROUND_Z_MAX) * 0.5;
-        let asphalt_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x2A2D32), 0.04, 0.82, 0.14)
+        let asphalt_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x424D5C), 0.08, 0.24, 0.62)
             .with_surface_detail(SurfaceDetailMode::RoadSurface);
         let road_mesh: usize =
             world.register_mesh(MeshLodChain::from_mesh(build_carved_city_ground_mesh(
@@ -3701,7 +3701,7 @@ impl World3D {
             } = &mut world;
             *road_ground_object_index = Some(road_ground_idx);
         }
-        let ocean_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0E4E6E), 0.05, 0.06, 0.86)
+        let ocean_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x2E808E), 0.05, 0.06, 0.86)
             .with_surface_detail(SurfaceDetailMode::OceanWater);
         let ocean_mesh: usize =
             world.register_mesh(MeshLodChain::from_mesh(Mesh3D::coastal_ocean_ring(
@@ -3889,7 +3889,7 @@ impl World3D {
                 rim_serial += 1;
             }
         }
-        let seawall_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x75736E), 0.04, 0.84, 0.08);
+        let seawall_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x64788E), 0.10, 0.60, 0.20);
         let mut wall_serial: usize = 0;
         let _: usize = world.spawn_object(
             &format!("{CITY_SEAWALL_MESH_NAME}_{wall_serial}"),
@@ -5409,7 +5409,7 @@ impl World3D {
         if volumetric_fog {
             *weather_fog_density
         } else {
-            (*weather_fog_density * 0.35).max(0.00018)
+            (*weather_fog_density * 0.35).max(0.0008)
         }
     }
 
@@ -5508,56 +5508,56 @@ impl World3D {
             mut neon_scale,
         ): (Vec3, Vec3, Vec3, Vec3, f32, f32, f32, f32, f32, f32, f32) = match tod {
             TimeOfDayPreset3D::MorningSunrise => (
-                Vec3::new(0.64, 0.32, -0.70).normalize(),
-                Vec3::new(2.32, 1.78, 1.18),
-                Vec3::new(0.042, 0.168, 0.50),
-                Vec3::new(0.64, 0.44, 0.28),
+                Vec3::new(0.68, 0.24, -0.69).normalize(),
+                Vec3::new(2.48, 1.58, 0.96),
+                Vec3::new(0.085, 0.165, 0.46),
+                Vec3::new(0.80, 0.49, 0.36),
                 ATMOSPHERE_HOUR_SUNRISE,
-                0.34,
-                0.95,
+                0.36,
+                1.12,
                 0.45,
                 0.65,
                 20.0,
-                0.50,
+                0.55,
             ),
             TimeOfDayPreset3D::BrightNoon => (
-                Vec3::new(-0.34, 0.84, -0.42).normalize(),
-                Vec3::new(2.55, 2.48, 2.34),
-                Vec3::new(0.032, 0.185, 0.64),
-                Vec3::new(0.32, 0.60, 0.90),
+                Vec3::new(-0.18, 0.88, -0.44).normalize(),
+                Vec3::new(2.60, 2.48, 2.28),
+                Vec3::new(0.075, 0.26, 0.72),
+                Vec3::new(0.50, 0.72, 0.94),
                 ATMOSPHERE_HOUR_NOON,
-                0.36,
-                0.96,
-                0.10,
-                0.28,
+                0.44,
+                1.04,
+                0.12,
+                0.30,
                 14.0,
-                0.20,
+                0.25,
             ),
             TimeOfDayPreset3D::GoldenSunset => (
-                Vec3::new(-0.56, 0.34, -0.75).normalize(),
-                Vec3::new(2.38, 1.68, 1.02),
-                Vec3::new(0.032, 0.135, 0.48),
-                Vec3::new(0.62, 0.36, 0.19),
+                Vec3::new(-0.16, 0.17, -0.97).normalize(),
+                Vec3::new(2.85, 1.42, 0.66),
+                Vec3::new(0.028, 0.038, 0.155),
+                Vec3::new(0.62, 0.24, 0.22),
                 ATMOSPHERE_HOUR_SUNSET,
                 0.34,
-                0.95,
-                0.95,
+                1.15,
+                1.00,
                 1.00,
                 24.0,
-                0.85,
+                1.00,
             ),
             TimeOfDayPreset3D::NeonMidnight => (
                 Vec3::new(-0.40, 0.60, -0.69).normalize(),
-                Vec3::new(0.32, 0.40, 0.58),
-                Vec3::new(0.008, 0.014, 0.032),
-                Vec3::new(0.045, 0.052, 0.078),
+                Vec3::new(0.40, 0.44, 0.98),
+                Vec3::new(0.008, 0.008, 0.032),
+                Vec3::new(0.115, 0.048, 0.215),
                 ATMOSPHERE_HOUR_MIDNIGHT,
-                0.24,
-                1.22,
-                1.85,
+                0.26,
+                1.24,
+                1.90,
                 2.25,
                 38.0,
-                1.60,
+                1.85,
             ),
         };
         let sky_luma: f32 = (base_horizon.get_x() * 0.30
@@ -5574,17 +5574,17 @@ impl World3D {
                     base_exposure,
                 ),
                 WeatherPreset3D::PartlyCloudy => (
-                    base_sun_col.scale(0.84),
-                    base_zenith.lerp(Vec3::new(0.46, 0.58, 0.76).scale(sky_luma * 0.92), 0.18),
-                    base_horizon.lerp(Vec3::new(0.72, 0.80, 0.90).scale(sky_luma), 0.18),
-                    base_ambient * 1.06,
+                    base_sun_col.scale(0.76),
+                    base_zenith.lerp(Vec3::new(0.32, 0.38, 0.46).scale(sky_luma * 0.85), 0.32),
+                    base_horizon.lerp(Vec3::new(0.62, 0.68, 0.76).scale(sky_luma), 0.26),
+                    base_ambient * 1.08,
                     base_exposure * 1.02,
                 ),
                 WeatherPreset3D::MistyFog => (
-                    base_sun_col.scale(0.56),
-                    base_zenith.lerp(Vec3::new(0.62, 0.72, 0.82).scale(sky_luma), 0.48),
-                    base_horizon.lerp(Vec3::new(0.76, 0.84, 0.92).scale(sky_luma), 0.52),
-                    base_ambient * 1.14,
+                    base_sun_col.scale(0.48),
+                    base_zenith.lerp(Vec3::new(0.56, 0.64, 0.72).scale(sky_luma), 0.56),
+                    base_horizon.lerp(Vec3::new(0.74, 0.80, 0.86).scale(sky_luma), 0.62),
+                    base_ambient * 1.18,
                     base_exposure * 1.04,
                 ),
                 WeatherPreset3D::Rainstorm => {
@@ -5661,14 +5661,14 @@ impl World3D {
         {
             let road_mat: PbrMaterial = match weather {
                 WeatherPreset3D::Rainstorm => {
-                    PbrMaterial::pbr(Color::hex(0x16181B), 0.10, 0.16, 0.72)
+                    PbrMaterial::pbr(Color::hex(0x2E3B4B), 0.24, 0.08, 0.88)
                         .with_surface_detail(SurfaceDetailMode::RoadSurface)
                 }
                 WeatherPreset3D::MistyFog => {
-                    PbrMaterial::pbr(Color::hex(0x1E2023), 0.06, 0.44, 0.34)
+                    PbrMaterial::pbr(Color::hex(0x3A4756), 0.14, 0.16, 0.74)
                         .with_surface_detail(SurfaceDetailMode::RoadSurface)
                 }
-                _ => PbrMaterial::pbr(Color::hex(0x2A2D32), 0.04, 0.82, 0.14)
+                _ => PbrMaterial::pbr(Color::hex(0x424D5C), 0.08, 0.24, 0.62)
                     .with_surface_detail(SurfaceDetailMode::RoadSurface),
             };
             road_obj.set_material(road_mat);
@@ -5691,44 +5691,44 @@ impl World3D {
         }
         let (base_cloud_rgb, base_cloud_em, base_river_rgb): (Vec3, Vec3, Vec3) = match tod {
             TimeOfDayPreset3D::MorningSunrise => (
-                Vec3::new(0.82, 0.68, 0.56),
-                Vec3::new(0.14, 0.09, 0.06),
-                Vec3::new(0.032, 0.155, 0.205),
+                Vec3::new(0.99, 0.89, 0.82),
+                Vec3::new(0.18, 0.11, 0.07),
+                Vec3::new(0.10, 0.42, 0.56),
             ),
             TimeOfDayPreset3D::BrightNoon => (
-                Vec3::new(0.78, 0.79, 0.80),
-                Vec3::new(0.11, 0.12, 0.13),
-                Vec3::new(0.025, 0.165, 0.210),
+                Vec3::new(0.97, 0.98, 0.99),
+                Vec3::new(0.14, 0.15, 0.17),
+                Vec3::new(0.06, 0.46, 0.57),
             ),
             TimeOfDayPreset3D::GoldenSunset => (
-                Vec3::new(0.80, 0.58, 0.42),
-                Vec3::new(0.16, 0.09, 0.05),
-                Vec3::new(0.048, 0.138, 0.175),
+                Vec3::new(0.97, 0.77, 0.63),
+                Vec3::new(0.22, 0.10, 0.06),
+                Vec3::new(0.16, 0.34, 0.45),
             ),
             TimeOfDayPreset3D::NeonMidnight => (
-                Vec3::new(0.06, 0.08, 0.12),
-                Vec3::new(0.015, 0.020, 0.035),
-                Vec3::new(0.010, 0.035, 0.068),
+                Vec3::new(0.20, 0.25, 0.36),
+                Vec3::new(0.03, 0.04, 0.09),
+                Vec3::new(0.04, 0.14, 0.26),
             ),
         };
         let (cloud_rgb, cloud_em, river_rgb, river_rough): (Vec3, Vec3, Vec3, f32) = match weather {
             WeatherPreset3D::ClearSunny => (base_cloud_rgb, base_cloud_em, base_river_rgb, 0.08),
             WeatherPreset3D::PartlyCloudy => (
-                base_cloud_rgb.lerp(Vec3::new(0.54, 0.58, 0.62), 0.28),
+                base_cloud_rgb.lerp(Vec3::new(0.76, 0.81, 0.87), 0.28),
                 base_cloud_em.scale(0.72),
-                base_river_rgb.lerp(Vec3::new(0.028, 0.115, 0.155), 0.22),
+                base_river_rgb.lerp(Vec3::new(0.10, 0.36, 0.48), 0.22),
                 0.10,
             ),
             WeatherPreset3D::MistyFog => (
-                base_cloud_rgb.lerp(Vec3::new(0.48, 0.52, 0.56), 0.48),
+                base_cloud_rgb.lerp(Vec3::new(0.72, 0.78, 0.84), 0.48),
                 base_cloud_em.scale(0.45),
-                base_river_rgb.lerp(Vec3::new(0.042, 0.095, 0.120), 0.38),
+                base_river_rgb.lerp(Vec3::new(0.14, 0.32, 0.40), 0.38),
                 0.07,
             ),
             WeatherPreset3D::Rainstorm => (
-                base_cloud_rgb.lerp(Vec3::new(0.10, 0.12, 0.16), 0.72),
+                base_cloud_rgb.lerp(Vec3::new(0.16, 0.21, 0.29), 0.66),
                 base_cloud_em.scale(0.22),
-                base_river_rgb.lerp(Vec3::new(0.010, 0.036, 0.058), 0.65),
+                base_river_rgb.lerp(Vec3::new(0.04, 0.14, 0.22), 0.58),
                 0.045,
             ),
         };
@@ -5737,7 +5737,7 @@ impl World3D {
         cloud_mat.set_base_color(cloud_rgb);
         cloud_mat.set_emissive(cloud_em);
         let mut river_mat: PbrMaterial =
-            PbrMaterial::pbr(Color::hex(0x1E5A68), 0.08, river_rough, 0.86)
+            PbrMaterial::pbr(Color::hex(0x40AEBE), 0.08, river_rough, 0.86)
                 .with_surface_detail(SurfaceDetailMode::RiverWater);
         river_mat.set_base_color(river_rgb);
         {

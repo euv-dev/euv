@@ -130,12 +130,36 @@ crate fmt --check
 cargo run -p euv-cli -- fmt --check
 cargo fmt --all -- --check
 
+# Resolve coverage/diff base ref once for both parity guards and coverage gate
+if git rev-parse --verify origin/master >/dev/null 2>&1; then
+    BASE_REF="origin/master"
+elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+    BASE_REF="HEAD~1"
+else
+    BASE_REF="HEAD"
+fi
+
 # 2. Git hook unit test suite (guard against recursive re-entry and inherited GIT_* env leaks)
 if [[ "${EUV_GITHOOKS_SELF_TEST_ACTIVE:-0}" != "1" && -f "$REPO_ROOT/scripts/test/test-githooks.py" ]]; then
     echo "pre-commit (.githooks/euv): [hooks] running scripts/test/test-githooks.py ..."
     env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY \
         -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX \
         EUV_GITHOOKS_SELF_TEST_ACTIVE=1 python3 "$REPO_ROOT/scripts/test/test-githooks.py"
+fi
+
+# 2b. Fast local-vs-CI parity static guards (headless Linux tests & x86_64/aarch64 SIMD symmetry)
+if [[ -f "$REPO_ROOT/scripts/test/ci-parity-guard.py" ]]; then
+    echo "pre-commit (.githooks/euv): [CI parity] checking headless Linux tests & SIMD parity ..."
+    python3 "$REPO_ROOT/scripts/test/ci-parity-guard.py" \
+        --repo "$REPO_ROOT" \
+        --base-ref "$BASE_REF" \
+        --staged \
+        --check headless-linux-tests
+    python3 "$REPO_ROOT/scripts/test/ci-parity-guard.py" \
+        --repo "$REPO_ROOT" \
+        --base-ref "$BASE_REF" \
+        --staged \
+        --check simd-parity
 fi
 
 # 3. CI `clippy` job: strict lint check with warnings denied
@@ -149,13 +173,6 @@ echo "pre-commit (.githooks/euv): [CI tests] running workspace tests ..."
 cargo test --all-features --workspace
 
 # 5. CI `coverage` job: full + incremental line and branch coverage via crate-cli
-if git rev-parse --verify origin/master >/dev/null 2>&1; then
-    BASE_REF="origin/master"
-elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
-    BASE_REF="HEAD~1"
-else
-    BASE_REF="HEAD"
-fi
 echo "pre-commit (.githooks/euv): [CI coverage] running crate coverage (base: $BASE_REF) ..."
 COV_TARGET_ARGS=()
 if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
@@ -171,6 +188,15 @@ crate coverage \
     ${COV_TARGET_ARGS[@]+"${COV_TARGET_ARGS[@]}"} \
     --json-out "$TMP_HOOK_DIR/euv-cov-report.json" \
     --show-missed
+if [[ -f "$REPO_ROOT/scripts/test/ci-parity-guard.py" ]]; then
+    echo "pre-commit (.githooks/euv): [CI coverage parity] checking cross-OS incremental coverage drift ..."
+    python3 "$REPO_ROOT/scripts/test/ci-parity-guard.py" \
+        --repo "$REPO_ROOT" \
+        --base-ref "$BASE_REF" \
+        --cov-json "$TMP_HOOK_DIR/euv-cov-report.json" \
+        --inc-line-threshold 90 \
+        --check cross-os-coverage
+fi
 
 # 6. CI `build` job: 7-platform target checks (-D warnings), headless smoke, CLI verification, and stress benchmarks
 echo "pre-commit (.githooks/euv): [CI build] checking 7 platform targets (-D warnings) ..."
@@ -197,6 +223,10 @@ EUV_CLI_BIN="$TARGET_DIR/cli-fast/euv"
     --target macos,ios,ios-sim,android,web,windows,linux \
     -p euv-core -p euv -p euv-ui \
     --deny-warnings
+echo "pre-commit (.githooks/euv): [CI build] checking Linux & Windows --tests targets (-D warnings) ..."
+for cross_target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+    RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv-ui --all-features --lib --tests --target "$cross_target"
+done
 
 echo "pre-commit (.githooks/euv): [CI build] running headless smoke, CLI checks, and stress benchmarks ..."
 cargo run -p euv-example -- --headless --software

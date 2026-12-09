@@ -676,7 +676,7 @@ pub(crate) struct LinuxEglBlurPipeline {
 }
 
 /// Live dynamic EGL + GLES3 instanced uber-shader presentation surface over Wayland (`wl_egl_window`) or X11 (`Window`).
-#[derive(Data, Debug)]
+#[derive(Data, Debug, Default)]
 pub(crate) struct LinuxEglGlesSurface {
     /// Active `EGLDisplay` handle stored as `usize`.
     #[get(type(copy))]

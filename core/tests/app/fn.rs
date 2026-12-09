@@ -4918,3 +4918,142 @@ fn app_handles_non_finite_events_zero_resize_cycle_rejection_stale_teardown_and_
     assert_eq!(panicking_task.take_blocking(), None);
     assert!(panicking_task.is_ready());
 }
+
+#[test]
+fn gpu_present_fault_recovery_and_scene_nan_text_hit_test_branches_stay_safe() {
+    #[derive(Clone, Copy)]
+    enum GpuFaultKind {
+        UnpresentedOnce,
+        SurfaceErrOnce,
+        FatalUnsupported,
+    }
+    struct GpuFaultPlatform {
+        inner: HeadlessPlatform,
+        kind: GpuFaultKind,
+        fired: bool,
+    }
+    impl WindowController for GpuFaultPlatform {
+        fn apply_command(&mut self, command: WindowCommand) -> Result<(), PlatformError> {
+            self.inner.apply_command(command)
+        }
+    }
+    impl PlatformBackend for GpuFaultPlatform {
+        fn kind(&self) -> PlatformKind {
+            PlatformKind::Headless
+        }
+        fn capabilities(&self) -> PlatformCapabilities {
+            PlatformCapabilities {
+                hardware_gpu: true,
+                ..self.inner.capabilities()
+            }
+        }
+        fn create_window(&mut self, config: &WindowConfig) -> Result<WindowState, PlatformError> {
+            self.inner.create_window(config)
+        }
+        fn window_state(&self, id: WindowId) -> Option<WindowState> {
+            self.inner.window_state(id)
+        }
+        fn raw_window_handle(&self, id: WindowId) -> RawWindowHandle {
+            self.inner.raw_window_handle(id)
+        }
+        fn poll_events(&mut self) -> Vec<WindowEvent> {
+            self.inner.poll_events()
+        }
+        fn present_gpu_frame(
+            &mut self,
+            id: WindowId,
+            submission: &GpuFrameSubmission,
+        ) -> Result<GpuPresentReceipt, PlatformError> {
+            match self.kind {
+                GpuFaultKind::UnpresentedOnce if !self.fired => {
+                    self.fired = true;
+                    Ok(GpuPresentReceipt::new(false, 0, 0, 0, 0, false))
+                }
+                GpuFaultKind::SurfaceErrOnce if !self.fired => {
+                    self.fired = true;
+                    Err(PlatformError::SurfaceError(String::from(
+                        "direct gpu present surface lost",
+                    )))
+                }
+                GpuFaultKind::FatalUnsupported => Err(PlatformError::Unsupported(String::from(
+                    "direct gpu unsupported",
+                ))),
+                _ => self.inner.present_gpu_frame(id, submission),
+            }
+        }
+        fn present_framebuffer(
+            &mut self,
+            window_id: WindowId,
+            framebuffer: &Framebuffer,
+        ) -> Result<(), PlatformError> {
+            self.inner.present_framebuffer(window_id, framebuffer)
+        }
+        fn read_clipboard(&self) -> Option<String> {
+            self.inner.read_clipboard()
+        }
+        fn write_clipboard(&mut self, text: &str) -> Result<(), PlatformError> {
+            self.inner.write_clipboard(text)
+        }
+        fn system_theme(&self) -> ThemeMode {
+            self.inner.system_theme()
+        }
+    }
+    for (fault_kind, expect_ok) in [
+        (GpuFaultKind::UnpresentedOnce, true),
+        (GpuFaultKind::SurfaceErrOnce, true),
+        (GpuFaultKind::FatalUnsupported, false),
+    ]
+    .into_iter()
+    {
+        reset_reactive_runtime();
+        let mut gpu_cfg: RenderConfig = RenderConfig::hardware();
+        let _: &mut RenderConfig = gpu_cfg.set_direct_gpu_present(true);
+        let mut win: WindowConfig = WindowConfig::default();
+        let _: &mut WindowConfig = win.set_size(240, 160).set_render(gpu_cfg);
+        let mut cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = cfg.set_window(win);
+        let mut app: App = App::with_platform(
+            cfg,
+            Box::new(GpuFaultPlatform {
+                inner: HeadlessPlatform::default(),
+                kind: fault_kind,
+                fired: false,
+            }),
+        )
+        .expect("gpu fault platform app");
+        let _: NodeId = app.mount(|| {
+            let mut ctx: Context = current_context();
+            ctx.view(
+                Style::default()
+                    .width(Length::Percent(100.0))
+                    .height(Length::Percent(100.0))
+                    .background(Color::rgb(30, 64, 175)),
+            )
+        });
+        let step_res: Result<FrameStats, PlatformError> = app.step_frame();
+        assert_eq!(step_res.is_ok(), expect_ok);
+    }
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let txt_style: Style = Style::default()
+        .font_size(14.0)
+        .text_select(TextSelectMode::SelectAndCopy);
+    let txt_id: NodeId = tree.create_text("Selectable Coverage Text".to_string(), txt_style);
+    tree.append_child(root, txt_id);
+    assert!(tree.is_ancestor_of(root, root));
+    assert!(tree.is_ancestor_of(txt_id, txt_id));
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = engine.compute_serial(&mut tree, Size::new(320.0, 120.0));
+    assert!(
+        tree.hit_test_selectable_scope(txt_id, Point::new(f32::NAN, 10.0))
+            .is_none()
+    );
+    assert!(
+        tree.hit_test_selectable_scope(txt_id, Point::new(f32::INFINITY, 10.0))
+            .is_none()
+    );
+    assert!(
+        tree.hit_test_selectable_scope(txt_id, Point::new(12.0, 10.0))
+            .is_some()
+    );
+}

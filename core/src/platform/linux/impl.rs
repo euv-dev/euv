@@ -1101,6 +1101,42 @@ impl LinuxPlatform {
         linux_egl_error_is_device_lost(err)
     }
 
+    /// Translates a direct EGL submission result into a `GpuPresentReceipt`, releasing stale `egl_gles` handles on device loss.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target Linux window handle.
+    /// - `Result<(LinuxPresentTelemetry, usize, usize), PlatformError>` - Direct EGL submission outcome.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<GpuPresentReceipt, PlatformError>` - Receipt signaling success, fallback, or device-lost recovery.
+    pub(crate) fn map_gpu_present_result(
+        &mut self,
+        id: WindowId,
+        res: Result<(LinuxPresentTelemetry, usize, usize), PlatformError>,
+    ) -> Result<GpuPresentReceipt, PlatformError> {
+        match res {
+            Ok((_, draw_calls, uploaded_instances)) => Ok(GpuPresentReceipt::new(
+                true,
+                draw_calls,
+                uploaded_instances,
+                0,
+                0,
+                false,
+            )),
+            Err(PlatformError::SurfaceError(msg)) if msg == ERR_LINUX_EGL_DEVICE_LOST => {
+                if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+                    let LinuxWindowRecord { egl_gles, .. } = rec;
+                    *egl_gles = None;
+                }
+                Ok(GpuPresentReceipt::new(false, 0, 0, 0, 0, true))
+            }
+            Err(PlatformError::SurfaceError(_)) => Ok(GpuPresentReceipt::default()),
+            Err(err) => Err(err),
+        }
+    }
+
     /// Presents a complete `GpuFrameSubmission` directly via Linux EGL/GLES3 including `DirectGpuScenePass` (`OceanFluid` + `World3d`) and dirty-subrect atlas uploads.
     ///
     /// # Arguments
@@ -1671,31 +1707,15 @@ impl PlatformBackend for LinuxPlatform {
             .ok_or(PlatformError::WindowNotFound(id.get_value()))?
             .get_display()
             != 0;
-        if !has_display {
-            return Ok(GpuPresentReceipt::default());
-        }
         if submission.get_width() == 0 || submission.get_height() == 0 {
             return Ok(GpuPresentReceipt::new(true, 0, 0, 0, 0, false));
         }
-        match self.present_direct_gpu_submission(id, submission) {
-            Ok((_, draw_calls, uploaded_instances)) => Ok(GpuPresentReceipt::new(
-                true,
-                draw_calls,
-                uploaded_instances,
-                0,
-                0,
-                false,
-            )),
-            Err(PlatformError::SurfaceError(msg)) if msg == ERR_LINUX_EGL_DEVICE_LOST => {
-                if let Some(rec) = self.get_mut_windows().get_mut(&id) {
-                    let LinuxWindowRecord { egl_gles, .. } = rec;
-                    *egl_gles = None;
-                }
-                Ok(GpuPresentReceipt::new(false, 0, 0, 0, 0, true))
-            }
-            Err(PlatformError::SurfaceError(_)) => Ok(GpuPresentReceipt::default()),
-            Err(err) => Err(err),
+        if !has_display {
+            return Ok(GpuPresentReceipt::default());
         }
+        let res: Result<(LinuxPresentTelemetry, usize, usize), PlatformError> =
+            self.present_direct_gpu_submission(id, submission);
+        self.map_gpu_present_result(id, res)
     }
 
     /// Reads cached clipboard text.

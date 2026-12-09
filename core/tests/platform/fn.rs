@@ -1221,7 +1221,7 @@ fn gpu_ocean_shaders_enforce_slope_aware_horizon_aa_far_early_out_and_ign_dither
         );
         assert!(
             src.contains("euv_horizon_sky_col")
-                && src.contains("smoothstep(d_ry * 0.5, d_ry * 3.2, neg_ry_true)")
+                && src.contains("smoothstep(d_ry * 1.0, d_ry * 2.65, neg_ry_true)")
                 && src.contains("if (atm_w >= 0.995)")
                 && !src.contains("neg_ry_true <= d_ry * 1.10"),
             "{label} ocean shader must use C1-continuous horizon AA and early-out only at atm_w >= 0.995 without luminance pop"
@@ -1230,11 +1230,9 @@ fn gpu_ocean_shaders_enforce_slope_aware_horizon_aa_far_early_out_and_ign_dither
             src.contains("refl_cloud_w")
                 && src.contains("cs_fade")
                 && src.contains("cap_curv")
-                && src.contains("toksvig_var")
-                && src.contains("horizon_flat")
-                && src.contains("freq * min_span >= 1.15")
+                && src.contains("0.0018 + eff_nvar * 0.68")
                 && src.contains("neg_ry_true < 0.098"),
-            "{label} ocean shader must smoothly fade cloud reflections/shadows, apply exact-zero Nyquist and Toksvig GGX AA, and cull far reflections"
+            "{label} ocean shader must smoothly fade cloud reflections/shadows, damp capillary GGX fireflies, and cull far reflections"
         );
         assert!(
             src.contains("cap_span") && src.contains("52.9829189"),
@@ -1257,13 +1255,12 @@ fn gpu_ocean_shaders_enforce_slope_aware_horizon_aa_far_early_out_and_ign_dither
     .iter()
     {
         assert!(
-            src.contains("1.08, 0.76, 0.42")
-                && src.contains("0.008, 0.0085, 0.009")
-                && src.contains("0.026, 0.102, 0.018")
-                && src.contains("0.90 + 0.10 * sat_roll")
-                && !src.contains("0.36, 0.88, 1.18")
-                && !src.contains("1.12, 0.32, 0.68"),
-            "{label} 3D racing shader must use photorealistic warm architectural lighting and vivid charcoal asphalt/foliage without neon cyan/pink"
+            src.contains("1.15, 0.78, 0.34")
+                && src.contains("0.036, 0.038, 0.042")
+                && src.contains("0.92, 0.65, 0.10")
+                && src.contains("0.068, 0.165, 0.056")
+                && src.contains("1.0 / (1.0 + fw_xz * 0.42)"),
+            "{label} 3D racing shader must restore rich v0.61.0 road texture, sunlit foliage, vibrant lighting, and lively ocean ripples"
         );
     }
     assert!(
@@ -3124,6 +3121,35 @@ fn gpu_present_receipt_distinguishes_minimize_skip_from_device_lost() {
 }
 
 #[cfg(target_os = "linux")]
+unsafe extern "C" fn test_linux_egl_err_context_lost() -> u32 {
+    0x300E
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn test_linux_egl_err_bad_surface() -> u32 {
+    0x300D
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn test_linux_egl_err_success() -> u32 {
+    0x3000
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn test_linux_wl_egl_resize_spy(
+    win: *mut c_void,
+    w: i32,
+    h: i32,
+    _dx: i32,
+    _dy: i32,
+) {
+    if !win.is_null() {
+        let slot: &mut (i32, i32) = unsafe { &mut *(win as *mut (i32, i32)) };
+        *slot = (w, h);
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn linux_egl_error_classification_detects_surface_and_context_loss() {
     assert!(LinuxPlatform::is_egl_device_lost_error(0x300E));
@@ -3131,6 +3157,106 @@ fn linux_egl_error_classification_detects_surface_and_context_loss() {
     assert!(LinuxPlatform::is_egl_device_lost_error(0x300B));
     assert!(!LinuxPlatform::is_egl_device_lost_error(0x3000));
     assert!(!LinuxPlatform::is_egl_device_lost_error(0x3001));
+    let x11_rc: i32 = unsafe { linux_x11_nonfatal_error_handler(null_mut(), null_mut()) };
+    assert_eq!(x11_rc, 0);
+    let _: usize = linux_x11_syms().lib;
+    let _: bool = linux_egl_gles_syms().get_ready();
+    assert!(linux_egl_create_surface(false, 1, 1, 0, 100).is_none());
+    assert!(linux_egl_create_surface(false, 1, 1, 100, 0).is_none());
+    let mut syms: LinuxEglGlesSyms = LinuxEglGlesSyms::default();
+    let err_no_fn: PlatformError = unsafe { linux_egl_failure_error(&syms) };
+    assert!(matches!(err_no_fn, PlatformError::SurfaceError(_)));
+    syms.egl_get_error = test_linux_egl_err_context_lost as *const () as usize;
+    let err_lost: PlatformError = unsafe { linux_egl_failure_error(&syms) };
+    assert!(matches!(err_lost, PlatformError::SurfaceError(ref msg) if msg.contains("lost")));
+    syms.egl_get_error = test_linux_egl_err_bad_surface as *const () as usize;
+    let err_bad_surf: PlatformError = unsafe { linux_egl_failure_error(&syms) };
+    assert!(matches!(err_bad_surf, PlatformError::SurfaceError(ref msg) if msg.contains("lost")));
+    syms.egl_get_error = test_linux_egl_err_success as *const () as usize;
+    let err_ok: PlatformError = unsafe { linux_egl_failure_error(&syms) };
+    assert!(matches!(err_ok, PlatformError::SurfaceError(ref msg) if !msg.contains("lost")));
+    let mut observed: (i32, i32) = (0, 0);
+    syms.wl_egl_window_resize = test_linux_wl_egl_resize_spy as *const () as usize;
+    let mut surf: LinuxEglGlesSurface = LinuxEglGlesSurface::default();
+    surf.set_is_wayland(true);
+    surf.set_wl_egl_window((&mut observed as *mut (i32, i32)) as usize);
+    let (w1, h1): (u32, u32) = unsafe { linux_egl_sync_surface_size(&syms, &mut surf, 0, 32_768) };
+    assert_eq!((w1, h1), (1, 16_384));
+    assert_eq!(observed, (1, 16_384));
+    assert_eq!((surf.get_width(), surf.get_height()), (1, 16_384));
+    let (w2, h2): (u32, u32) = unsafe { linux_egl_sync_surface_size(&syms, &mut surf, 1, 16_384) };
+    assert_eq!((w2, h2), (1, 16_384));
+    surf.set_is_wayland(false);
+    let (w3, h3): (u32, u32) = unsafe { linux_egl_sync_surface_size(&syms, &mut surf, 1280, 720) };
+    assert_eq!((w3, h3), (1280, 720));
+    assert_eq!((surf.get_width(), surf.get_height()), (1280, 720));
+    let mut linux: LinuxPlatform = LinuxPlatform::default();
+    let wid: WindowId = WindowId::new(1);
+    let cfg: WindowConfig = WindowConfig::default();
+    let state: WindowState = WindowState::from_config(wid, &cfg, 1.0);
+    let rec: LinuxWindowRecord = LinuxWindowRecord {
+        config: cfg,
+        state,
+        is_wayland: false,
+        display: 0,
+        window: 0,
+        gc: 0,
+        visual: 0,
+        depth: 24,
+        wm_delete_atom: 0,
+        revealed: false,
+        mit_shm_available: false,
+        wayland_vulkan_wsi: false,
+        xlib_vulkan_wsi: false,
+        wl_compositor: 0,
+        wl_shm: 0,
+        wl_surface_version: 0,
+        wayland_output_refresh_milli_hz: 0,
+        wayland_presentation_time_ns: 0,
+        wayland_frame_callback_pending: false,
+        presentation_mode: LinuxPresentationMode::GpuDirect,
+        cpu_mirror_active: false,
+        last_telemetry: LinuxPresentTelemetry::default(),
+        wayland_shm: None,
+        egl_gles: Some(Arc::new(Mutex::new(LinuxEglGlesSurface::default()))),
+        xdg_wm_base: 0,
+        xdg_surface: 0,
+        xdg_toplevel: 0,
+        xdg_state: None,
+    };
+    let _: Option<LinuxWindowRecord> = linux.get_mut_windows().insert(wid, rec);
+    let zero_sub: GpuFrameSubmission = GpuFrameSubmission::default();
+    let skip_receipt: GpuPresentReceipt = linux
+        .present_gpu_frame(wid, &zero_sub)
+        .expect("0x0 submission skips cleanly");
+    assert!(skip_receipt.get_presented());
+    assert!(!skip_receipt.get_device_lost());
+    let ok_receipt: GpuPresentReceipt = linux
+        .map_gpu_present_result(wid, Ok((LinuxPresentTelemetry::default(), 3, 12)))
+        .expect("ok receipt");
+    assert!(ok_receipt.get_presented());
+    assert_eq!(ok_receipt.get_draw_calls(), 3);
+    assert_eq!(ok_receipt.get_uploaded_instances(), 12);
+    let lost_receipt: GpuPresentReceipt = linux
+        .map_gpu_present_result(wid, Err(err_lost))
+        .expect("device lost receipt");
+    assert!(!lost_receipt.get_presented());
+    assert!(lost_receipt.get_device_lost());
+    assert!(
+        linux
+            .get_windows()
+            .get(&wid)
+            .is_some_and(|w: &LinuxWindowRecord| w.egl_gles.is_none())
+    );
+    let fallback_receipt: GpuPresentReceipt = linux
+        .map_gpu_present_result(wid, Err(err_ok))
+        .expect("fallback receipt");
+    assert!(!fallback_receipt.get_presented());
+    assert!(!fallback_receipt.get_device_lost());
+    let prop_err: Result<GpuPresentReceipt, PlatformError> =
+        linux.map_gpu_present_result(wid, Err(PlatformError::WindowNotFound(wid.get_value())));
+    assert!(prop_err.is_err());
+    assert!(linux.apply_command(WindowCommand::Close(wid)).is_ok());
 }
 
 #[cfg(target_os = "macos")]

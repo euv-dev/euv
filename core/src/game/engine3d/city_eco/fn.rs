@@ -3019,7 +3019,7 @@ fn build_road_bridge_deck_mesh() -> Mesh3D {
             1,
         );
     }
-    let road_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x2A2D32), 0.04, 0.80, 0.14)
+    let road_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x424D5C), 0.08, 0.24, 0.62)
         .with_surface_detail(SurfaceDetailMode::RoadSurface);
     let sub_mats: Vec<PbrMaterial> = vec![
         PbrMaterial::dielectric(Color::hex(0x8C8880), 0.78)
@@ -3085,7 +3085,7 @@ fn build_river_water_strip_mesh(name: &str, north_start: f32, north_end: f32) ->
         tri_mats.push(0);
         tri_mats.push(0);
     }
-    let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x146278), 0.08, 0.08, 0.84)
+    let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x40AEBE), 0.08, 0.08, 0.84)
         .with_surface_detail(SurfaceDetailMode::RiverWater);
     finalize_eco_mesh(name, verts, tris, tri_mats, river_mat, Vec::new(), false)
 }
@@ -3191,7 +3191,7 @@ fn build_river_elbow_water_mesh(
             tri_mats.push(0);
         }
     }
-    let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x146278), 0.08, 0.08, 0.84)
+    let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x40AEBE), 0.08, 0.08, 0.84)
         .with_surface_detail(SurfaceDetailMode::RiverWater);
     let mesh: Mesh3D = finalize_eco_mesh(name, verts, tris, tri_mats, river_mat, Vec::new(), false);
     (mesh, origin)
@@ -3256,7 +3256,7 @@ fn build_estuary_water_strip_mesh(
         tri_mats.push(0);
         tri_mats.push(0);
     }
-    let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x146278), 0.08, 0.08, 0.84)
+    let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x40AEBE), 0.08, 0.08, 0.84)
         .with_surface_detail(SurfaceDetailMode::RiverWater);
     finalize_eco_mesh(name, verts, tris, tri_mats, river_mat, Vec::new(), false)
 }
@@ -6251,7 +6251,7 @@ fn populate_river_and_bridges(
     let mut struct_count: usize = 0;
     for (b_idx, &bz) in RIVER_ROAD_BRIDGE_Z.iter().enumerate() {
         let rcx: f32 = river_center_x(bz);
-        let deck_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x2A2D32), 0.04, 0.80, 0.14)
+        let deck_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x424D5C), 0.08, 0.24, 0.62)
             .with_surface_detail(SurfaceDetailMode::RoadSurface);
         let _: usize = world.spawn_object(
             &format!("{ECO_PREFIX_BRIDGE_DECK}_{b_idx}"),
@@ -6327,7 +6327,7 @@ fn populate_river_and_bridges(
     eco_state
         .get_mut_summary()
         .set_river_structure_count(struct_count);
-    let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x146278), 0.08, 0.08, 0.84)
+    let river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x40AEBE), 0.08, 0.08, 0.84)
         .with_surface_detail(SurfaceDetailMode::RiverWater);
     let strip_count: usize = 22;
     let strip_north_min: f32 = -250.0;
