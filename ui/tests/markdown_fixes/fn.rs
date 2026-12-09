@@ -4161,3 +4161,85 @@ fn diff_viewer_responsive_columns_and_single_scrollbar_per_pane() {
         "Resizing viewport back to 1024px must restore Auto diff live to 2-column Side-by-Side"
     );
 }
+
+#[test]
+fn markdown_code_tokenizer_covers_comments_inner_attrs_nested_params_diff_header_and_auto_lang() {
+    reset_reactive_runtime();
+    assert_eq!(EuvCodeLanguage::Auto.as_str(), "");
+    assert_eq!(EuvCodeLanguage::Auto.display_name(), "Auto");
+    assert_eq!(
+        EuvCodeLanguage::from_filename("archive.unknown_custom_ext"),
+        EuvCodeLanguage::Auto
+    );
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let rust_code: String = concat!(
+        "#![deny(missing_docs)]\n",
+        "/* block start\n",
+        "   middle block line\n",
+        "   block end */\n",
+        "extern \"C\" fn invoke(cb: &dyn Fn(i32)) {\n",
+        "    let val: i32 = /* inline */ 42;\n",
+        "    let msg: &str = \"hi\\nworld\";\n",
+        "    cb(val);\n",
+        "}\n"
+    )
+    .to_string();
+    let diff_code: String = concat!(
+        "--- a/src/main.rs\n",
+        "+++ b/src/main.rs\n",
+        "@@ -1,2 +1,2 @@\n",
+        "-let old = 1;\n",
+        "+let next = 2;\n"
+    )
+    .to_string();
+    let mut wcfg: WindowConfig = WindowConfig::default();
+    wcfg.set_size(900, 640).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(wcfg);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let _: NodeId = app.mount(move || {
+        let rust_block: NodeId = EuvCodeBlock::new(rust_code.clone(), tokens)
+            .language(EuvCodeLanguage::Rust)
+            .mount();
+        let diff_block: NodeId = EuvCodeBlock::new(diff_code.clone(), tokens)
+            .language(EuvCodeLanguage::Diff)
+            .mount();
+        let col_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_MD)
+        };
+        view! {
+            column {
+                style: col_st
+                { rust_block }
+                { diff_block }
+            }
+        }
+    });
+    let stats: FrameStats = app.step_frame().expect("code block render frame");
+    assert_ne!(stats.get_frame_hash(), 0);
+    assert!(stats.get_draw_commands() > 0);
+    let rendered_texts: Vec<String> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<String> = Vec::new();
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if let NodeKind::Text(content) = node.get_kind() {
+                        out.push(content.clone());
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            out
+        },
+        Vec::new(),
+    );
+    let joined: String = rendered_texts.join("");
+    assert!(joined.contains("middle block line"));
+    assert!(joined.contains("/* inline */"));
+    assert!(joined.contains("extern"));
+    assert!(joined.contains("dyn"));
+    assert!(joined.contains("@@ -1,2 +1,2 @@"));
+    reset_reactive_runtime();
+}

@@ -41,9 +41,11 @@ pub use {
 pub(crate) use backend::pack_bgra_subrect;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use linux::{
-    linux_drain_wayland_xdg_events, linux_wayland_destroy_xdg_proxies, linux_wayland_set_title,
-    linux_xdg_surface_configure, linux_xdg_toplevel_close, linux_xdg_toplevel_configure,
-    linux_xdg_wm_base_ping,
+    LinuxEglGlesSurface, LinuxEglGlesSyms, linux_drain_wayland_xdg_events,
+    linux_egl_create_surface, linux_egl_failure_error, linux_egl_gles_syms,
+    linux_egl_sync_surface_size, linux_wayland_destroy_xdg_proxies, linux_wayland_set_title,
+    linux_x11_nonfatal_error_handler, linux_x11_syms, linux_xdg_surface_configure,
+    linux_xdg_toplevel_close, linux_xdg_toplevel_configure, linux_xdg_wm_base_ping,
 };
 
 use super::*;

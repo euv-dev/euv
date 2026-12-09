@@ -650,3 +650,108 @@ fn all_game_pages_have_only_single_fullscreen_button_screen_keyboard_and_max_def
         water_frame_after.get_frame_hash()
     );
 }
+
+#[test]
+fn game_audio_all_three_scenes_triggers_mute_toggle_and_route_leave_silence() {
+    reset_reactive_runtime();
+    let water_audio: GameAudioSession = GameAudioSession::with_headless(true);
+    let scene_cell: Rc<RefCell<Option<GyroLiquidGameScene>>> = Rc::new(RefCell::new(None));
+    let signals_cell: Rc<Cell<Option<WaterSignals>>> = Rc::new(Cell::new(None));
+    let motion_cell: Rc<Cell<Option<Signal<DeviceMotionSample>>>> = Rc::new(Cell::new(None));
+    let mut lazy_water: LazyWaterScene = LazyWaterScene::create_hydrated(
+        LazyWaterScene::max_quality_config(),
+        scene_cell,
+        signals_cell,
+        motion_cell,
+        water_audio.clone(),
+    );
+    let ev_wid: WindowId = WindowId::new(1);
+    let mut key_q: InputState = InputState::new();
+    key_q.ingest(&WindowEvent::KeyDown(
+        ev_wid,
+        KeyEvent::new(KeyCode::Character('q'), Modifiers::default(), false),
+    ));
+    lazy_water.fixed_update(1.0 / 60.0, &key_q);
+    let mut key_e: InputState = InputState::new();
+    key_e.ingest(&WindowEvent::KeyDown(
+        ev_wid,
+        KeyEvent::new(KeyCode::Character('e'), Modifiers::default(), false),
+    ));
+    lazy_water.fixed_update(1.0 / 60.0, &key_e);
+    let mut key_space: InputState = InputState::new();
+    key_space.ingest(&WindowEvent::KeyDown(
+        ev_wid,
+        KeyEvent::new(KeyCode::Space, Modifiers::default(), false),
+    ));
+    lazy_water.fixed_update(1.0 / 60.0, &key_space);
+    let mut ptr_press: InputState = InputState::new();
+    ptr_press.ingest(&WindowEvent::PointerMove(
+        ev_wid,
+        PointerEvent::mouse(100.0, 100.0),
+    ));
+    ptr_press.ingest(&WindowEvent::PointerDown(
+        ev_wid,
+        PointerEvent::mouse(100.0, 100.0),
+    ));
+    lazy_water.fixed_update(1.0 / 60.0, &ptr_press);
+    let mut ptr_drag: InputState = ptr_press;
+    ptr_drag.begin_frame();
+    ptr_drag.ingest(&WindowEvent::PointerMove(
+        ev_wid,
+        PointerEvent::mouse(260.0, 140.0),
+    ));
+    lazy_water.fixed_update(1.0 / 60.0, &ptr_drag);
+    let mut water_pcm: Vec<f32> = vec![0.0; 1_024 * 2];
+    let _: usize = water_audio.pull_interleaved_f32(water_pcm.as_mut_slice());
+    assert!(
+        water_pcm.iter().any(|sample: &f32| sample.abs() > 0.005),
+        "water scene SFX and continuous bed must synthesize non-zero PCM"
+    );
+    let fs_cell: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
+    let mut lazy_2d: DemoPhysicsScene =
+        DemoPhysicsScene::create_lazy_arena_with_fullscreen(fs_cell);
+    let arena_audio: GameAudioSession = GameAudioSession::with_headless(true);
+    lazy_2d.set_game_audio(arena_audio.clone());
+    let mut dash_in: InputState = InputState::new();
+    dash_in.ingest(&WindowEvent::KeyDown(
+        ev_wid,
+        KeyEvent::new(KeyCode::Character('e'), Modifiers::default(), false),
+    ));
+    lazy_2d.fixed_update(1.0 / 60.0, &dash_in);
+    assert!(lazy_2d.get_initialized());
+    let mut pause_in: InputState = InputState::new();
+    pause_in.ingest(&WindowEvent::KeyDown(
+        ev_wid,
+        KeyEvent::new(KeyCode::Character('p'), Modifiers::default(), false),
+    ));
+    lazy_2d.fixed_update(1.0 / 60.0, &pause_in);
+    assert!(lazy_2d.get_paused());
+    lazy_2d.fixed_update(1.0 / 60.0, &InputState::new());
+    lazy_2d.fixed_update(1.0 / 60.0, &pause_in);
+    assert!(!lazy_2d.get_paused());
+    let mut reset_in: InputState = InputState::new();
+    reset_in.ingest(&WindowEvent::KeyDown(
+        ev_wid,
+        KeyEvent::new(KeyCode::Character('r'), Modifiers::default(), false),
+    ));
+    lazy_2d.fixed_update(1.0 / 60.0, &reset_in);
+    assert_eq!(lazy_2d.get_wave(), 1);
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: bool = state.get_route().set_if_changed(ROUTE_GAME_3D.to_string());
+    let _: FrameStats = step_water_frames(&mut app, 8);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('m'), Modifiers::default(), false),
+    ));
+    let _: FrameStats = step_water_frames(&mut app, 2);
+    state.freeze_for_background();
+    state.restore_from_foreground();
+    let _: bool = state.get_route().set_if_changed(ROUTE_OVERVIEW.to_string());
+    let _: FrameStats = step_water_frames(&mut app, 4);
+    assert_eq!(
+        state.get_game_audio().metrics().get_state(),
+        AudioOutputState::Paused
+    );
+}

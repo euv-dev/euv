@@ -3124,6 +3124,35 @@ fn gpu_present_receipt_distinguishes_minimize_skip_from_device_lost() {
 }
 
 #[cfg(target_os = "linux")]
+unsafe extern "C" fn test_linux_egl_err_context_lost() -> u32 {
+    0x300E
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn test_linux_egl_err_bad_surface() -> u32 {
+    0x300D
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn test_linux_egl_err_success() -> u32 {
+    0x3000
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn test_linux_wl_egl_resize_spy(
+    win: *mut c_void,
+    w: i32,
+    h: i32,
+    _dx: i32,
+    _dy: i32,
+) {
+    if !win.is_null() {
+        let slot: &mut (i32, i32) = unsafe { &mut *(win as *mut (i32, i32)) };
+        *slot = (w, h);
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn linux_egl_error_classification_detects_surface_and_context_loss() {
     assert!(LinuxPlatform::is_egl_device_lost_error(0x300E));
@@ -3131,6 +3160,69 @@ fn linux_egl_error_classification_detects_surface_and_context_loss() {
     assert!(LinuxPlatform::is_egl_device_lost_error(0x300B));
     assert!(!LinuxPlatform::is_egl_device_lost_error(0x3000));
     assert!(!LinuxPlatform::is_egl_device_lost_error(0x3001));
+    let x11_rc: i32 = unsafe { linux_x11_nonfatal_error_handler(null_mut(), null_mut()) };
+    assert_eq!(x11_rc, 0);
+    let _: usize = linux_x11_syms().lib;
+    let _: bool = linux_egl_gles_syms().get_ready();
+    assert!(linux_egl_create_surface(false, 1, 1, 0, 100).is_none());
+    assert!(linux_egl_create_surface(false, 1, 1, 100, 0).is_none());
+    let mut syms: LinuxEglGlesSyms = LinuxEglGlesSyms::default();
+    let err_no_fn: PlatformError = unsafe { linux_egl_failure_error(&syms) };
+    assert!(matches!(err_no_fn, PlatformError::SurfaceError(_)));
+    syms.egl_get_error = test_linux_egl_err_context_lost as *const () as usize;
+    let err_lost: PlatformError = unsafe { linux_egl_failure_error(&syms) };
+    assert!(matches!(err_lost, PlatformError::SurfaceError(ref msg) if msg.contains("lost")));
+    syms.egl_get_error = test_linux_egl_err_bad_surface as *const () as usize;
+    let err_bad_surf: PlatformError = unsafe { linux_egl_failure_error(&syms) };
+    assert!(matches!(err_bad_surf, PlatformError::SurfaceError(ref msg) if msg.contains("lost")));
+    syms.egl_get_error = test_linux_egl_err_success as *const () as usize;
+    let err_ok: PlatformError = unsafe { linux_egl_failure_error(&syms) };
+    assert!(matches!(err_ok, PlatformError::SurfaceError(ref msg) if !msg.contains("lost")));
+    let mut observed: (i32, i32) = (0, 0);
+    syms.wl_egl_window_resize = test_linux_wl_egl_resize_spy as *const () as usize;
+    let mut surf: LinuxEglGlesSurface = LinuxEglGlesSurface::default();
+    surf.set_is_wayland(true);
+    surf.set_wl_egl_window((&mut observed as *mut (i32, i32)) as usize);
+    let (w1, h1): (u32, u32) = unsafe { linux_egl_sync_surface_size(&syms, &mut surf, 0, 32_768) };
+    assert_eq!((w1, h1), (1, 16_384));
+    assert_eq!(observed, (1, 16_384));
+    assert_eq!((surf.get_width(), surf.get_height()), (1, 16_384));
+    let (w2, h2): (u32, u32) = unsafe { linux_egl_sync_surface_size(&syms, &mut surf, 1, 16_384) };
+    assert_eq!((w2, h2), (1, 16_384));
+    surf.set_is_wayland(false);
+    let (w3, h3): (u32, u32) = unsafe { linux_egl_sync_surface_size(&syms, &mut surf, 1280, 720) };
+    assert_eq!((w3, h3), (1280, 720));
+    assert_eq!((surf.get_width(), surf.get_height()), (1280, 720));
+    let mut linux: LinuxPlatform = LinuxPlatform::default();
+    let cfg: WindowConfig = WindowConfig::default();
+    let state: WindowState = linux.create_window(&cfg).expect("linux window");
+    let wid: WindowId = state.get_id();
+    let zero_sub: GpuFrameSubmission = GpuFrameSubmission::default();
+    let skip_receipt: GpuPresentReceipt = linux
+        .present_gpu_frame(wid, &zero_sub)
+        .expect("0x0 submission skips cleanly");
+    assert!(skip_receipt.get_presented());
+    assert!(!skip_receipt.get_device_lost());
+    let ok_receipt: GpuPresentReceipt = linux
+        .map_gpu_present_result(wid, Ok((LinuxPresentTelemetry::default(), 3, 12)))
+        .expect("ok receipt");
+    assert!(ok_receipt.get_presented());
+    assert_eq!(ok_receipt.get_draw_calls(), 3);
+    assert_eq!(ok_receipt.get_uploaded_instances(), 12);
+    let lost_receipt: GpuPresentReceipt = linux
+        .map_gpu_present_result(wid, Err(err_lost))
+        .expect("device lost receipt");
+    assert!(!lost_receipt.get_presented());
+    assert!(lost_receipt.get_device_lost());
+    let fallback_receipt: GpuPresentReceipt = linux
+        .map_gpu_present_result(wid, Err(err_ok))
+        .expect("fallback receipt");
+    assert!(!fallback_receipt.get_presented());
+    assert!(!fallback_receipt.get_device_lost());
+    let prop_err: Result<GpuPresentReceipt, PlatformError> =
+        linux.map_gpu_present_result(wid, Err(PlatformError::WindowNotFound(wid.get_value())));
+    assert!(prop_err.is_err());
+    assert!(linux.apply_command(WindowCommand::Close(wid)).is_ok());
 }
 
 #[cfg(target_os = "macos")]

@@ -182,7 +182,7 @@ pub(crate) fn linux_dlsym(handle: *mut c_void, sym: &'static str) -> *mut c_void
 /// # Returns
 ///
 /// - `i32` - Always `0` to continue execution safely.
-unsafe extern "C" fn linux_x11_nonfatal_error_handler(
+pub(crate) unsafe extern "C" fn linux_x11_nonfatal_error_handler(
     _display: *mut c_void,
     _event: *mut c_void,
 ) -> i32 {
@@ -786,14 +786,14 @@ pub(crate) fn linux_egl_create_surface(
     width: u32,
     height: u32,
 ) -> Option<LinuxEglGlesSurface> {
+    if width == 0 || height == 0 {
+        return None;
+    }
     let syms: &LinuxEglGlesSyms = linux_egl_gles_syms();
     if display == 0 || window == 0 || !syms.get_ready() {
         return None;
     }
     if is_wayland && !syms.get_wayland_egl_ready() {
-        return None;
-    }
-    if width == 0 || height == 0 {
         return None;
     }
     let w: u32 = width.clamp(1, LINUX_GLES_MAX_TEXTURE_DIM);
@@ -1175,32 +1175,14 @@ pub(crate) fn linux_egl_present_batch(
             ERR_LINUX_EGL_UNAVAILABLE.to_string(),
         ));
     }
-    let vw: u32 = batch
-        .get_viewport_width()
-        .clamp(1, LINUX_GLES_MAX_TEXTURE_DIM);
-    let vh: u32 = batch
-        .get_viewport_height()
-        .clamp(1, LINUX_GLES_MAX_TEXTURE_DIM);
     // SAFETY: Dynamically invokes bound EGL + GLES 3.0 functions on the active surface context.
     unsafe {
-        if vw != surface.get_width() || vh != surface.get_height() {
-            if surface.get_is_wayland()
-                && surface.get_wl_egl_window() != 0
-                && syms.get_wl_egl_window_resize() != 0
-            {
-                let resize_wl_egl: unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32) =
-                    transmute(syms.get_wl_egl_window_resize() as *const c_void);
-                resize_wl_egl(
-                    surface.get_wl_egl_window() as *mut c_void,
-                    vw as i32,
-                    vh as i32,
-                    0,
-                    0,
-                );
-            }
-            surface.set_width(vw);
-            surface.set_height(vh);
-        }
+        let (vw, vh): (u32, u32) = linux_egl_sync_surface_size(
+            syms,
+            surface,
+            batch.get_viewport_width(),
+            batch.get_viewport_height(),
+        );
         let egl_make_current: unsafe extern "C" fn(
             *mut c_void,
             *mut c_void,
@@ -1516,6 +1498,50 @@ pub(crate) fn linux_egl_error_is_device_lost(err: u32) -> bool {
     err == EGL_BAD_NATIVE_WINDOW
 }
 
+/// Clamps requested viewport dimensions to `[1, LINUX_GLES_MAX_TEXTURE_DIM]` and resizes Wayland `wl_egl_window` + cached surface geometry when changed.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved EGL/GLES3 symbol table.
+/// - `&mut LinuxEglGlesSurface` - Active Linux EGL surface record.
+/// - `u32` - Requested viewport width in pixels.
+/// - `u32` - Requested viewport height in pixels.
+///
+/// # Returns
+///
+/// - `(u32, u32)` - Clamped `(vw, vh)` viewport dimensions in `[1, 16384]`.
+pub(crate) unsafe fn linux_egl_sync_surface_size(
+    syms: &LinuxEglGlesSyms,
+    surface: &mut LinuxEglGlesSurface,
+    raw_w: u32,
+    raw_h: u32,
+) -> (u32, u32) {
+    let vw: u32 = raw_w.clamp(1, LINUX_GLES_MAX_TEXTURE_DIM);
+    let vh: u32 = raw_h.clamp(1, LINUX_GLES_MAX_TEXTURE_DIM);
+    if vw != surface.get_width() || vh != surface.get_height() {
+        if surface.get_is_wayland()
+            && surface.get_wl_egl_window() != 0
+            && syms.get_wl_egl_window_resize() != 0
+        {
+            // SAFETY: Invokes validated `wl_egl_window_resize` function pointer with clamped positive dimensions.
+            let resize_wl_egl: unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32) =
+                unsafe { transmute(syms.get_wl_egl_window_resize() as *const c_void) };
+            unsafe {
+                resize_wl_egl(
+                    surface.get_wl_egl_window() as *mut c_void,
+                    vw as i32,
+                    vh as i32,
+                    0,
+                    0,
+                );
+            }
+        }
+        surface.set_width(vw);
+        surface.set_height(vh);
+    }
+    (vw, vh)
+}
+
 /// Queries `eglGetError` when available and classifies the failure as device-lost or generic EGL unavailability.
 ///
 /// # Arguments
@@ -1525,7 +1551,7 @@ pub(crate) fn linux_egl_error_is_device_lost(err: u32) -> bool {
 /// # Returns
 ///
 /// - `PlatformError` - `SurfaceError` tagged with `ERR_LINUX_EGL_DEVICE_LOST` when the EGL surface/context was lost.
-unsafe fn linux_egl_failure_error(syms: &LinuxEglGlesSyms) -> PlatformError {
+pub(crate) unsafe fn linux_egl_failure_error(syms: &LinuxEglGlesSyms) -> PlatformError {
     if syms.get_egl_get_error() != 0 {
         // SAFETY: `eglGetError` takes no parameters and returns the last EGL error code for the current thread.
         let get_error: unsafe extern "C" fn() -> u32 =
@@ -4002,28 +4028,14 @@ pub(crate) fn linux_egl_present_submission(
             ERR_LINUX_EGL_UNAVAILABLE.to_string(),
         ));
     }
-    let vw: u32 = submission.get_width().clamp(1, LINUX_GLES_MAX_TEXTURE_DIM);
-    let vh: u32 = submission.get_height().clamp(1, LINUX_GLES_MAX_TEXTURE_DIM);
     // SAFETY: Dynamically invokes bound EGL + GLES 3.0 functions on the active surface context.
     unsafe {
-        if vw != surface.get_width() || vh != surface.get_height() {
-            if surface.get_is_wayland()
-                && surface.get_wl_egl_window() != 0
-                && syms.get_wl_egl_window_resize() != 0
-            {
-                let resize_wl_egl: unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32) =
-                    transmute(syms.get_wl_egl_window_resize() as *const c_void);
-                resize_wl_egl(
-                    surface.get_wl_egl_window() as *mut c_void,
-                    vw as i32,
-                    vh as i32,
-                    0,
-                    0,
-                );
-            }
-            surface.set_width(vw);
-            surface.set_height(vh);
-        }
+        let (vw, vh): (u32, u32) = linux_egl_sync_surface_size(
+            syms,
+            surface,
+            submission.get_width(),
+            submission.get_height(),
+        );
         let egl_make_current: unsafe extern "C" fn(
             *mut c_void,
             *mut c_void,

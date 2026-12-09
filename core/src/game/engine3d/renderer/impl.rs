@@ -4532,25 +4532,10 @@ impl Renderer3D {
     /// # Returns
     ///
     /// - `[f32; 4]` - Four reciprocals.
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     #[must_use]
     fn recip_4x(item_val: [f32; 4]) -> [f32; 4] {
-        #[cfg(target_arch = "x86_64")]
-        {
-            let mut out: [f32; 4] = [0.0; 4];
-            // SAFETY: Stack `[f32; 4]` arrays are valid 16-byte values; SSE2 is mandatory on `x86_64`.
-            unsafe {
-                let coord_x: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_max_ps(
-                    core::arch::x86_64::_mm_loadu_ps(item_val.as_ptr()),
-                    core::arch::x86_64::_mm_set1_ps(1e-6),
-                );
-                let inv: core::arch::x86_64::__m128 =
-                    core::arch::x86_64::_mm_div_ps(core::arch::x86_64::_mm_set1_ps(1.0), coord_x);
-                core::arch::x86_64::_mm_storeu_ps(out.as_mut_ptr(), inv);
-            }
-            out
-        }
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         {
             let mut out: [f32; 4] = [0.0; 4];
@@ -6962,6 +6947,30 @@ impl Renderer3D {
             core::arch::aarch64::vst1q_f32(out_g.as_mut_ptr(), col_g);
             core::arch::aarch64::vst1q_f32(out_b.as_mut_ptr(), col_b);
             (out_r, out_g, out_b)
+        }
+    }
+
+    /// Computes 4-lane reciprocal `1 / v` in baseline `x86_64` SSE2 with one Newton-Raphson refinement.
+    ///
+    /// # Arguments
+    ///
+    /// - `core::arch::x86_64::__m128` - Positive 4-lane denominator vector.
+    ///
+    /// # Returns
+    ///
+    /// - `core::arch::x86_64::__m128` - Refined 4-lane reciprocal vector.
+    #[cfg(target_arch = "x86_64")]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[must_use]
+    unsafe fn sse2_rcp_4x(val: core::arch::x86_64::__m128) -> core::arch::x86_64::__m128 {
+        // SAFETY: SSE2 is mandatory on `x86_64` and operates purely on value registers.
+        unsafe {
+            let est: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_rcp_ps(val);
+            let two: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(2.0);
+            core::arch::x86_64::_mm_mul_ps(
+                est,
+                core::arch::x86_64::_mm_sub_ps(two, core::arch::x86_64::_mm_mul_ps(val, est)),
+            )
         }
     }
 
@@ -10311,9 +10320,6 @@ impl Renderer3D {
                         let mut ng_a: [f32; 4] = [tri.mat_base.get_y(); 4];
                         let mut nb_a: [f32; 4] = [tri.mat_base.get_z(); 4];
                         let mut rf_a: [f32; 4] = [tri.mat_refl; 4];
-                        let mut er_a: [f32; 4] = [tri.mat_emissive.get_x(); 4];
-                        let mut eg_a: [f32; 4] = [tri.mat_emissive.get_y(); 4];
-                        let mut eb_a: [f32; 4] = [tri.mat_emissive.get_z(); 4];
                         for lane in 0..4usize {
                             if (m_mask & (1 << lane)) != 0 {
                                 let (sb, rf): (Vec3, f32) = Self::eval_road_detail(
@@ -10326,29 +10332,71 @@ impl Renderer3D {
                                     ),
                                     tri.mat_base,
                                 );
-                                let (mc, te): (Vec3, Vec3) = Self::apply_car_ground_contact(
-                                    x_a[lane],
-                                    z_a[lane],
-                                    frame_context.car_contact,
-                                    sb,
-                                    rf,
-                                );
-                                nr_a[lane] = mc.get_x();
-                                ng_a[lane] = mc.get_y();
-                                nb_a[lane] = mc.get_z();
+                                nr_a[lane] = sb.get_x();
+                                ng_a[lane] = sb.get_y();
+                                nb_a[lane] = sb.get_z();
                                 rf_a[lane] = rf;
-                                er_a[lane] += te.get_x();
-                                eg_a[lane] += te.get_y();
-                                eb_a[lane] += te.get_z();
+                            }
+                        }
+                        if frame_context.car_contact[5] > 0.0 {
+                            let lim_c: core::arch::x86_64::__m128 =
+                                core::arch::x86_64::_mm_set1_ps(7.8);
+                            let dx_c: core::arch::x86_64::__m128 =
+                                core::arch::x86_64::_mm_andnot_ps(
+                                    abs_mask,
+                                    core::arch::x86_64::_mm_sub_ps(
+                                        wpx_v,
+                                        core::arch::x86_64::_mm_set1_ps(
+                                            frame_context.car_contact[0],
+                                        ),
+                                    ),
+                                );
+                            let dz_c: core::arch::x86_64::__m128 =
+                                core::arch::x86_64::_mm_andnot_ps(
+                                    abs_mask,
+                                    core::arch::x86_64::_mm_sub_ps(
+                                        wpz_v,
+                                        core::arch::x86_64::_mm_set1_ps(
+                                            frame_context.car_contact[1],
+                                        ),
+                                    ),
+                                );
+                            let near_m: i32 = core::arch::x86_64::_mm_movemask_ps(
+                                core::arch::x86_64::_mm_and_ps(
+                                    core::arch::x86_64::_mm_cmplt_ps(dx_c, lim_c),
+                                    core::arch::x86_64::_mm_cmplt_ps(dz_c, lim_c),
+                                ),
+                            ) & m_mask;
+                            if near_m != 0 {
+                                let mut er_a: [f32; 4] = [tri.mat_emissive.get_x(); 4];
+                                let mut eg_a: [f32; 4] = [tri.mat_emissive.get_y(); 4];
+                                let mut eb_a: [f32; 4] = [tri.mat_emissive.get_z(); 4];
+                                for lane in 0..4usize {
+                                    if (near_m & (1 << lane)) != 0 {
+                                        let (mc, te): (Vec3, Vec3) = Self::apply_car_ground_contact(
+                                            x_a[lane],
+                                            z_a[lane],
+                                            frame_context.car_contact,
+                                            Vec3::new(nr_a[lane], ng_a[lane], nb_a[lane]),
+                                            rf_a[lane],
+                                        );
+                                        nr_a[lane] = mc.get_x();
+                                        ng_a[lane] = mc.get_y();
+                                        nb_a[lane] = mc.get_z();
+                                        er_a[lane] += te.get_x();
+                                        eg_a[lane] += te.get_y();
+                                        eb_a[lane] += te.get_z();
+                                    }
+                                }
+                                em_r = core::arch::x86_64::_mm_loadu_ps(er_a.as_ptr());
+                                em_g = core::arch::x86_64::_mm_loadu_ps(eg_a.as_ptr());
+                                em_b = core::arch::x86_64::_mm_loadu_ps(eb_a.as_ptr());
                             }
                         }
                         sb_r = core::arch::x86_64::_mm_loadu_ps(nr_a.as_ptr());
                         sb_g = core::arch::x86_64::_mm_loadu_ps(ng_a.as_ptr());
                         sb_b = core::arch::x86_64::_mm_loadu_ps(nb_a.as_ptr());
                         s_refl = core::arch::x86_64::_mm_loadu_ps(rf_a.as_ptr());
-                        em_r = core::arch::x86_64::_mm_loadu_ps(er_a.as_ptr());
-                        em_g = core::arch::x86_64::_mm_loadu_ps(eg_a.as_ptr());
-                        em_b = core::arch::x86_64::_mm_loadu_ps(eb_a.as_ptr());
                     }
                 }
                 let kd_scale: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_max_ps(
@@ -12035,7 +12083,40 @@ impl Renderer3D {
                 }
             }
         }
-        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(target_arch = "x86_64")]
+        {
+            let max_px: usize = width_val.min(g_row.len()).min(d_row.len());
+            // SAFETY: Every load at `px..px + 4` is guarded by `px + 4 <= max_px <= g_row.len(), d_row.len()`, and `run_len + 4 <= 32 == run.depths.len()`.
+            unsafe {
+                let tid_v: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_set1_epi32(tid as i32);
+                let eps_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(1.0e-6);
+                let g_ptr: *const u32 = g_row.as_ptr();
+                let d_ptr: *const f32 = d_row.as_ptr();
+                let out_ptr: *mut f32 = run.depths.as_mut_ptr();
+                while run_len < 32 {
+                    let px: usize = px_start + run_len;
+                    if px + 4 > max_px {
+                        break;
+                    }
+                    let g_v: core::arch::x86_64::__m128i =
+                        core::arch::x86_64::_mm_loadu_si128(g_ptr.add(px).cast());
+                    if core::arch::x86_64::_mm_movemask_epi8(core::arch::x86_64::_mm_cmpeq_epi32(
+                        g_v, tid_v,
+                    )) != 0xFFFF
+                    {
+                        break;
+                    }
+                    let d_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_max_ps(
+                        core::arch::x86_64::_mm_loadu_ps(d_ptr.add(px)),
+                        eps_v,
+                    );
+                    core::arch::x86_64::_mm_storeu_ps(out_ptr.add(run_len), Self::sse2_rcp_4x(d_v));
+                    run_len += 4;
+                }
+            }
+        }
+        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
         while run_len < 32 {
             let px: usize = px_start + run_len;
             if px + 4 > width_val
@@ -13000,7 +13081,360 @@ impl Renderer3D {
                                 continue;
                             }
                         }
-                        #[cfg(not(target_arch = "aarch64"))]
+                        #[cfg(target_arch = "x86_64")]
+                        if px + 4 <= width_val && inputs.sky_lut.len() >= SKY3D_LUT_W * SKY3D_LUT_H
+                        {
+                            let exp_scale: f32 = frame_context.exposure_scale;
+                            let max_x: usize = SKY3D_LUT_W - 1;
+                            let max_y: usize = SKY3D_LUT_H - 1;
+                            let sky_ptr: *const [f32; 3] = inputs.sky_lut.as_ptr();
+                            let g_ptr: *const u32 = g_row.as_ptr();
+                            let c_ptr: *mut u8 = c_row.as_mut_ptr();
+                            let l_ptr: *mut u8 = l_row.as_mut_ptr();
+                            let mut sky_quads: usize = 0;
+                            // SAFETY: `px + 4 <= width_val <= g_row.len(), l_row.len()`, `c_row.len() >= width_val * 4`, and `sky_lut.len() >= SKY3D_LUT_W * SKY3D_LUT_H`.
+                            unsafe {
+                                let lane_idx: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_setr_ps(0.0, 1.0, 2.0, 3.0);
+                                let zero_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_setzero_ps();
+                                let one_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(1.0);
+                                let half_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(0.5);
+                                let eps_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(1.0e-5);
+                                let sign_mask: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(-0.0);
+                                let max_x_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(max_x as f32);
+                                let max_y_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(max_y as f32);
+                                let exp_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(exp_scale);
+                                let sun_x_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(sun_dir.get_x());
+                                let sun_y_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(sun_dir.get_y());
+                                let sun_z_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(sun_dir.get_z());
+                                let sun_cos2_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(0.94 * 0.94);
+                                let all_ff: core::arch::x86_64::__m128i =
+                                    core::arch::x86_64::_mm_set1_epi32(-1);
+                                let step4_x: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(ray_dx.get_x() * 4.0);
+                                let step4_y: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(ray_dx.get_y() * 4.0);
+                                let step4_z: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(ray_dx.get_z() * 4.0);
+                                let mut rx_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_add_ps(
+                                        core::arch::x86_64::_mm_set1_ps(raw_ray.get_x()),
+                                        core::arch::x86_64::_mm_mul_ps(
+                                            core::arch::x86_64::_mm_set1_ps(ray_dx.get_x()),
+                                            lane_idx,
+                                        ),
+                                    );
+                                let mut ry_raw_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_add_ps(
+                                        core::arch::x86_64::_mm_set1_ps(raw_ray.get_y()),
+                                        core::arch::x86_64::_mm_mul_ps(
+                                            core::arch::x86_64::_mm_set1_ps(ray_dx.get_y()),
+                                            lane_idx,
+                                        ),
+                                    );
+                                let mut rz_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_add_ps(
+                                        core::arch::x86_64::_mm_set1_ps(raw_ray.get_z()),
+                                        core::arch::x86_64::_mm_mul_ps(
+                                            core::arch::x86_64::_mm_set1_ps(ray_dx.get_z()),
+                                            lane_idx,
+                                        ),
+                                    );
+                                while px + 4 <= width_val {
+                                    let g_v: core::arch::x86_64::__m128i =
+                                        core::arch::x86_64::_mm_loadu_si128(g_ptr.add(px).cast());
+                                    if core::arch::x86_64::_mm_movemask_epi8(
+                                        core::arch::x86_64::_mm_cmpeq_epi32(g_v, all_ff),
+                                    ) != 0xFFFF
+                                    {
+                                        break;
+                                    }
+                                    let ry_v: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_max_ps(ry_raw_v, zero_v);
+                                    let l1_v: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_max_ps(
+                                            core::arch::x86_64::_mm_add_ps(
+                                                core::arch::x86_64::_mm_add_ps(
+                                                    core::arch::x86_64::_mm_andnot_ps(
+                                                        sign_mask, rx_v,
+                                                    ),
+                                                    ry_v,
+                                                ),
+                                                core::arch::x86_64::_mm_andnot_ps(sign_mask, rz_v),
+                                            ),
+                                            eps_v,
+                                        );
+                                    let inv_l1_v: core::arch::x86_64::__m128 =
+                                        Self::sse2_rcp_4x(l1_v);
+                                    let oct_px: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_mul_ps(rx_v, inv_l1_v);
+                                    let oct_pz: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_mul_ps(rz_v, inv_l1_v);
+                                    let lu_v: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_min_ps(
+                                            core::arch::x86_64::_mm_max_ps(
+                                                core::arch::x86_64::_mm_mul_ps(
+                                                    core::arch::x86_64::_mm_add_ps(
+                                                        half_v,
+                                                        core::arch::x86_64::_mm_mul_ps(
+                                                            half_v,
+                                                            core::arch::x86_64::_mm_add_ps(
+                                                                oct_px, oct_pz,
+                                                            ),
+                                                        ),
+                                                    ),
+                                                    max_x_v,
+                                                ),
+                                                zero_v,
+                                            ),
+                                            max_x_v,
+                                        );
+                                    let lv_v: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_min_ps(
+                                            core::arch::x86_64::_mm_max_ps(
+                                                core::arch::x86_64::_mm_mul_ps(
+                                                    core::arch::x86_64::_mm_add_ps(
+                                                        half_v,
+                                                        core::arch::x86_64::_mm_mul_ps(
+                                                            half_v,
+                                                            core::arch::x86_64::_mm_sub_ps(
+                                                                oct_px, oct_pz,
+                                                            ),
+                                                        ),
+                                                    ),
+                                                    max_y_v,
+                                                ),
+                                                zero_v,
+                                            ),
+                                            max_y_v,
+                                        );
+                                    let dot_v: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_add_ps(
+                                            core::arch::x86_64::_mm_add_ps(
+                                                core::arch::x86_64::_mm_mul_ps(rx_v, sun_x_v),
+                                                core::arch::x86_64::_mm_mul_ps(ry_raw_v, sun_y_v),
+                                            ),
+                                            core::arch::x86_64::_mm_mul_ps(rz_v, sun_z_v),
+                                        );
+                                    let near_sun: bool = if core::arch::x86_64::_mm_movemask_ps(
+                                        core::arch::x86_64::_mm_cmpgt_ps(dot_v, zero_v),
+                                    ) != 0
+                                    {
+                                        let len_sq_v: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_add_ps(
+                                                core::arch::x86_64::_mm_add_ps(
+                                                    core::arch::x86_64::_mm_mul_ps(rx_v, rx_v),
+                                                    core::arch::x86_64::_mm_mul_ps(
+                                                        ry_raw_v, ry_raw_v,
+                                                    ),
+                                                ),
+                                                core::arch::x86_64::_mm_mul_ps(rz_v, rz_v),
+                                            );
+                                        core::arch::x86_64::_mm_movemask_ps(
+                                            core::arch::x86_64::_mm_cmpgt_ps(
+                                                core::arch::x86_64::_mm_mul_ps(dot_v, dot_v),
+                                                core::arch::x86_64::_mm_mul_ps(
+                                                    len_sq_v, sun_cos2_v,
+                                                ),
+                                            ),
+                                        ) != 0
+                                    } else {
+                                        false
+                                    };
+                                    let mut lu_a: [f32; 4] = [0.0; 4];
+                                    let mut lv_a: [f32; 4] = [0.0; 4];
+                                    core::arch::x86_64::_mm_storeu_ps(lu_a.as_mut_ptr(), lu_v);
+                                    core::arch::x86_64::_mm_storeu_ps(lv_a.as_mut_ptr(), lv_v);
+                                    let x0_0: usize = (lu_a[0] as usize).min(max_x);
+                                    let y0_0: usize = (lv_a[0] as usize).min(max_y);
+                                    let same_cell: bool = !near_sun
+                                        && (lu_a[1] as usize).min(max_x) == x0_0
+                                        && (lu_a[2] as usize).min(max_x) == x0_0
+                                        && (lu_a[3] as usize).min(max_x) == x0_0
+                                        && (lv_a[1] as usize).min(max_y) == y0_0
+                                        && (lv_a[2] as usize).min(max_y) == y0_0
+                                        && (lv_a[3] as usize).min(max_y) == y0_0;
+                                    let mut exp_r4: [f32; 4] = [0.0; 4];
+                                    let mut exp_g4: [f32; 4] = [0.0; 4];
+                                    let mut exp_b4: [f32; 4] = [0.0; 4];
+                                    if same_cell {
+                                        let x1: usize = (x0_0 + 1).min(max_x);
+                                        let y1: usize = (y0_0 + 1).min(max_y);
+                                        let r0: usize = y0_0 * SKY3D_LUT_W;
+                                        let r1: usize = y1 * SKY3D_LUT_W;
+                                        let c00: [f32; 3] = *sky_ptr.add(r0 + x0_0);
+                                        let c10: [f32; 3] = *sky_ptr.add(r0 + x1);
+                                        let c01: [f32; 3] = *sky_ptr.add(r1 + x0_0);
+                                        let c11: [f32; 3] = *sky_ptr.add(r1 + x1);
+                                        let tx_v: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_sub_ps(
+                                                lu_v,
+                                                core::arch::x86_64::_mm_set1_ps(x0_0 as f32),
+                                            );
+                                        let ty_v: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_sub_ps(
+                                                lv_v,
+                                                core::arch::x86_64::_mm_set1_ps(y0_0 as f32),
+                                            );
+                                        let om_tx: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_sub_ps(one_v, tx_v);
+                                        let om_ty: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_sub_ps(one_v, ty_v);
+                                        let w00: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_mul_ps(om_tx, om_ty);
+                                        let w10: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_mul_ps(tx_v, om_ty);
+                                        let w01: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_mul_ps(om_tx, ty_v);
+                                        let w11: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_mul_ps(tx_v, ty_v);
+                                        let cr_v: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_add_ps(
+                                                core::arch::x86_64::_mm_add_ps(
+                                                    core::arch::x86_64::_mm_mul_ps(
+                                                        w00,
+                                                        core::arch::x86_64::_mm_set1_ps(c00[0]),
+                                                    ),
+                                                    core::arch::x86_64::_mm_mul_ps(
+                                                        w10,
+                                                        core::arch::x86_64::_mm_set1_ps(c10[0]),
+                                                    ),
+                                                ),
+                                                core::arch::x86_64::_mm_add_ps(
+                                                    core::arch::x86_64::_mm_mul_ps(
+                                                        w01,
+                                                        core::arch::x86_64::_mm_set1_ps(c01[0]),
+                                                    ),
+                                                    core::arch::x86_64::_mm_mul_ps(
+                                                        w11,
+                                                        core::arch::x86_64::_mm_set1_ps(c11[0]),
+                                                    ),
+                                                ),
+                                            );
+                                        let cg_v: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_add_ps(
+                                                core::arch::x86_64::_mm_add_ps(
+                                                    core::arch::x86_64::_mm_mul_ps(
+                                                        w00,
+                                                        core::arch::x86_64::_mm_set1_ps(c00[1]),
+                                                    ),
+                                                    core::arch::x86_64::_mm_mul_ps(
+                                                        w10,
+                                                        core::arch::x86_64::_mm_set1_ps(c10[1]),
+                                                    ),
+                                                ),
+                                                core::arch::x86_64::_mm_add_ps(
+                                                    core::arch::x86_64::_mm_mul_ps(
+                                                        w01,
+                                                        core::arch::x86_64::_mm_set1_ps(c01[1]),
+                                                    ),
+                                                    core::arch::x86_64::_mm_mul_ps(
+                                                        w11,
+                                                        core::arch::x86_64::_mm_set1_ps(c11[1]),
+                                                    ),
+                                                ),
+                                            );
+                                        let cb_v: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_add_ps(
+                                                core::arch::x86_64::_mm_add_ps(
+                                                    core::arch::x86_64::_mm_mul_ps(
+                                                        w00,
+                                                        core::arch::x86_64::_mm_set1_ps(c00[2]),
+                                                    ),
+                                                    core::arch::x86_64::_mm_mul_ps(
+                                                        w10,
+                                                        core::arch::x86_64::_mm_set1_ps(c10[2]),
+                                                    ),
+                                                ),
+                                                core::arch::x86_64::_mm_add_ps(
+                                                    core::arch::x86_64::_mm_mul_ps(
+                                                        w01,
+                                                        core::arch::x86_64::_mm_set1_ps(c01[2]),
+                                                    ),
+                                                    core::arch::x86_64::_mm_mul_ps(
+                                                        w11,
+                                                        core::arch::x86_64::_mm_set1_ps(c11[2]),
+                                                    ),
+                                                ),
+                                            );
+                                        core::arch::x86_64::_mm_storeu_ps(
+                                            exp_r4.as_mut_ptr(),
+                                            core::arch::x86_64::_mm_mul_ps(cr_v, exp_v),
+                                        );
+                                        core::arch::x86_64::_mm_storeu_ps(
+                                            exp_g4.as_mut_ptr(),
+                                            core::arch::x86_64::_mm_mul_ps(cg_v, exp_v),
+                                        );
+                                        core::arch::x86_64::_mm_storeu_ps(
+                                            exp_b4.as_mut_ptr(),
+                                            core::arch::x86_64::_mm_mul_ps(cb_v, exp_v),
+                                        );
+                                    } else {
+                                        let mut cur_r: Vec3 =
+                                            raw_ray.add(ray_dx.scale((sky_quads * 4) as f32));
+                                        for lane in 0..4usize {
+                                            let sky_hdr: Vec3 = Self::sample_sky_lut(
+                                                inputs.sky_lut,
+                                                cur_r,
+                                                &frame_context.sun,
+                                            );
+                                            exp_r4[lane] = sky_hdr.get_x() * exp_scale;
+                                            exp_g4[lane] = sky_hdr.get_y() * exp_scale;
+                                            exp_b4[lane] = sky_hdr.get_z() * exp_scale;
+                                            cur_r = cur_r.add(ray_dx);
+                                        }
+                                    }
+                                    let (rgba_4, luma_4): ([[u8; 4]; 4], [u8; 4]) =
+                                        Vec3::aces_rgba8_luma_4x(exp_r4, exp_g4, exp_b4);
+                                    c_ptr
+                                        .add(px * 4)
+                                        .copy_from_nonoverlapping(rgba_4.as_ptr().cast::<u8>(), 16);
+                                    l_ptr.add(px).copy_from_nonoverlapping(luma_4.as_ptr(), 4);
+                                    if write_bloom_row {
+                                        let b_lane: usize = (4 - (px & 3)) & 3;
+                                        let bidx: usize = bloom_row_off + ((px + b_lane) >> 2);
+                                        if bidx < bloom_band.len() {
+                                            let er: f32 = (exp_r4[b_lane] - 1.15).max(0.0);
+                                            let eg: f32 = (exp_g4[b_lane] - 1.15).max(0.0);
+                                            let eb: f32 = (exp_b4[b_lane] - 1.15).max(0.0);
+                                            bloom_band[bidx] = [er, eg, eb, 0.0];
+                                            if er + eg + eb > 0.0 {
+                                                bloom_emitted = true;
+                                                row_bloom_hit = true;
+                                            }
+                                        }
+                                    }
+                                    rx_v = core::arch::x86_64::_mm_add_ps(rx_v, step4_x);
+                                    ry_raw_v = core::arch::x86_64::_mm_add_ps(ry_raw_v, step4_y);
+                                    rz_v = core::arch::x86_64::_mm_add_ps(rz_v, step4_z);
+                                    px += 4;
+                                    sky_quads += 1;
+                                }
+                            }
+                            if sky_quads > 0 {
+                                let sky_px: usize = sky_quads * 4;
+                                raw_ray = raw_ray.add(ray_dx.scale(sky_px as f32));
+                                sub_x += (sky_px as i32) * 2;
+                                while sub_x >= step2_i32 {
+                                    sub_x -= step2_i32;
+                                    gx_cur += 1;
+                                }
+                                continue;
+                            }
+                        }
+                        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
                         if px + 4 <= width_val
                             && g_row[px + 1] == u32::MAX
                             && g_row[px + 2] == u32::MAX
@@ -13645,6 +14079,104 @@ impl Renderer3D {
                 }
             }
         }
+        #[cfg(target_arch = "x86_64")]
+        if vig_x + 4 <= x_end {
+            // SAFETY: Caller guarantees `row_ptr` covers `x_end * 4` writable bytes and `vig_x + 4 <= x_end`.
+            unsafe {
+                let lane_off: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_setr_ps(0.0, 1.0, 2.0, 3.0);
+                let half_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(0.5);
+                let inv_wf_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(inv_wf);
+                let v_sq_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(v_sq);
+                let zero_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_setzero_ps();
+                let zero_i: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_setzero_si128();
+                let one_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(1.0);
+                let c_016: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(0.16);
+                let c_044: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(0.44);
+                let c_082: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(0.82);
+                let c_256: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(256.0);
+                while vig_x + 4 <= x_end {
+                    let x_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
+                        core::arch::x86_64::_mm_set1_ps((vig_x as f32) + 0.5),
+                        lane_off,
+                    );
+                    let u_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_sub_ps(
+                        core::arch::x86_64::_mm_mul_ps(x_v, inv_wf_v),
+                        half_v,
+                    );
+                    let r2_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
+                        v_sq_v,
+                        core::arch::x86_64::_mm_mul_ps(u_v, u_v),
+                    );
+                    if core::arch::x86_64::_mm_movemask_ps(core::arch::x86_64::_mm_cmpgt_ps(
+                        r2_v, c_016,
+                    )) != 0
+                    {
+                        let exc_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_max_ps(
+                            core::arch::x86_64::_mm_sub_ps(r2_v, c_016),
+                            zero_v,
+                        );
+                        let vig_f: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_mul_ps(
+                            core::arch::x86_64::_mm_max_ps(
+                                core::arch::x86_64::_mm_sub_ps(
+                                    one_v,
+                                    core::arch::x86_64::_mm_mul_ps(exc_v, c_044),
+                                ),
+                                c_082,
+                            ),
+                            c_256,
+                        );
+                        let mut q_a: [i32; 4] = [256; 4];
+                        core::arch::x86_64::_mm_storeu_si128(
+                            q_a.as_mut_ptr().cast(),
+                            core::arch::x86_64::_mm_cvttps_epi32(vig_f),
+                        );
+                        let lo_w: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_setr_epi16(
+                            q_a[0] as i16,
+                            q_a[0] as i16,
+                            q_a[0] as i16,
+                            256,
+                            q_a[1] as i16,
+                            q_a[1] as i16,
+                            q_a[1] as i16,
+                            256,
+                        );
+                        let hi_w: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_setr_epi16(
+                            q_a[2] as i16,
+                            q_a[2] as i16,
+                            q_a[2] as i16,
+                            256,
+                            q_a[3] as i16,
+                            q_a[3] as i16,
+                            q_a[3] as i16,
+                            256,
+                        );
+                        let p_ptr: *mut u8 = row_ptr.add(vig_x * 4);
+                        let px_v: core::arch::x86_64::__m128i =
+                            core::arch::x86_64::_mm_loadu_si128(p_ptr.cast());
+                        let lo_u16: core::arch::x86_64::__m128i =
+                            core::arch::x86_64::_mm_srli_epi16::<8>(
+                                core::arch::x86_64::_mm_mullo_epi16(
+                                    core::arch::x86_64::_mm_unpacklo_epi8(px_v, zero_i),
+                                    lo_w,
+                                ),
+                            );
+                        let hi_u16: core::arch::x86_64::__m128i =
+                            core::arch::x86_64::_mm_srli_epi16::<8>(
+                                core::arch::x86_64::_mm_mullo_epi16(
+                                    core::arch::x86_64::_mm_unpackhi_epi8(px_v, zero_i),
+                                    hi_w,
+                                ),
+                            );
+                        core::arch::x86_64::_mm_storeu_si128(
+                            p_ptr.cast(),
+                            core::arch::x86_64::_mm_packus_epi16(lo_u16, hi_u16),
+                        );
+                    }
+                    vig_x += 4;
+                }
+            }
+        }
         while vig_x < x_end {
             let u_norm: f32 = (((vig_x as f32) + 0.5) * inv_wf) - 0.5;
             let r2: f32 = u_norm * u_norm + v_sq;
@@ -13884,7 +14416,99 @@ impl Renderer3D {
                 } else {
                     false
                 };
-                #[cfg(not(target_arch = "aarch64"))]
+                #[cfg(target_arch = "x86_64")]
+                let neon_walk_done: bool = if MLAA_MAX_WALK_STEPS == 8
+                    && coord_x >= 8
+                    && coord_x + 8 < width_val
+                {
+                    // SAFETY: `coord_x >= 8` and `coord_x + 9 <= width_val`, so 8-byte loads `[coord_x-8..coord_x)` and `[coord_x+1..coord_x+9)` lie inside `luma_c` and `luma_perp`.
+                    unsafe {
+                        let lc_p: *const u8 = luma_c.as_ptr();
+                        let lp_p: *const u8 = luma_perp.as_ptr();
+                        let zero_i: core::arch::x86_64::__m128i =
+                            core::arch::x86_64::_mm_setzero_si128();
+                        let avg_v: core::arch::x86_64::__m128i =
+                            core::arch::x86_64::_mm_set1_epi16(edge_avg_2 as i16);
+                        let thr_m1: core::arch::x86_64::__m128i =
+                            core::arch::x86_64::_mm_set1_epi16((grad_thresh_2 - 1) as i16);
+                        if need_neg {
+                            let lc_neg: core::arch::x86_64::__m128i =
+                                core::arch::x86_64::_mm_unpacklo_epi8(
+                                    core::arch::x86_64::_mm_loadl_epi64(
+                                        lc_p.add(coord_x - 8).cast(),
+                                    ),
+                                    zero_i,
+                                );
+                            let lp_neg: core::arch::x86_64::__m128i =
+                                core::arch::x86_64::_mm_unpacklo_epi8(
+                                    core::arch::x86_64::_mm_loadl_epi64(
+                                        lp_p.add(coord_x - 8).cast(),
+                                    ),
+                                    zero_i,
+                                );
+                            let d_neg: core::arch::x86_64::__m128i =
+                                core::arch::x86_64::_mm_sub_epi16(
+                                    core::arch::x86_64::_mm_add_epi16(lc_neg, lp_neg),
+                                    avg_v,
+                                );
+                            let abs_neg: core::arch::x86_64::__m128i =
+                                core::arch::x86_64::_mm_max_epi16(
+                                    d_neg,
+                                    core::arch::x86_64::_mm_sub_epi16(zero_i, d_neg),
+                                );
+                            let hit_neg: u32 = core::arch::x86_64::_mm_movemask_epi8(
+                                core::arch::x86_64::_mm_cmpgt_epi16(abs_neg, thr_m1),
+                            ) as u32;
+                            if hit_neg != 0 {
+                                let step0: usize = ((hit_neg << 16).leading_zeros() >> 1) as usize;
+                                let sx_u: usize = coord_x - 1 - step0;
+                                dist_neg = (step0 + 1) as i32;
+                                end_neg_delta = (*lc_p.add(sx_u) as i32) + (*lp_p.add(sx_u) as i32)
+                                    - edge_avg_2;
+                            }
+                        }
+                        if need_pos {
+                            let lc_pos: core::arch::x86_64::__m128i =
+                                core::arch::x86_64::_mm_unpacklo_epi8(
+                                    core::arch::x86_64::_mm_loadl_epi64(
+                                        lc_p.add(coord_x + 1).cast(),
+                                    ),
+                                    zero_i,
+                                );
+                            let lp_pos: core::arch::x86_64::__m128i =
+                                core::arch::x86_64::_mm_unpacklo_epi8(
+                                    core::arch::x86_64::_mm_loadl_epi64(
+                                        lp_p.add(coord_x + 1).cast(),
+                                    ),
+                                    zero_i,
+                                );
+                            let d_pos: core::arch::x86_64::__m128i =
+                                core::arch::x86_64::_mm_sub_epi16(
+                                    core::arch::x86_64::_mm_add_epi16(lc_pos, lp_pos),
+                                    avg_v,
+                                );
+                            let abs_pos: core::arch::x86_64::__m128i =
+                                core::arch::x86_64::_mm_max_epi16(
+                                    d_pos,
+                                    core::arch::x86_64::_mm_sub_epi16(zero_i, d_pos),
+                                );
+                            let hit_pos: u32 = core::arch::x86_64::_mm_movemask_epi8(
+                                core::arch::x86_64::_mm_cmpgt_epi16(abs_pos, thr_m1),
+                            ) as u32;
+                            if hit_pos != 0 {
+                                let lane: usize = (hit_pos.trailing_zeros() >> 1) as usize;
+                                let sx_u: usize = coord_x + 1 + lane;
+                                dist_pos = (lane + 1) as i32;
+                                end_pos_delta = (*lc_p.add(sx_u) as i32) + (*lp_p.add(sx_u) as i32)
+                                    - edge_avg_2;
+                            }
+                        }
+                    }
+                    true
+                } else {
+                    false
+                };
+                #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
                 let neon_walk_done: bool = false;
                 if !neon_walk_done {
                     if need_neg {

@@ -340,6 +340,125 @@ impl TsrUpscaler {
         }
     }
 
+    /// Blends two 4-pixel RGBA quads with fixed-point weight `weight / 256` using baseline `x86_64` SSE2.
+    ///
+    /// # Arguments
+    ///
+    /// - `core::arch::x86_64::__m128i` - First 4-pixel RGBA quad.
+    /// - `core::arch::x86_64::__m128i` - Second 4-pixel RGBA quad.
+    /// - `u8` - Blend weight in `0..=255`.
+    ///
+    /// # Returns
+    ///
+    /// - `core::arch::x86_64::__m128i` - Fixed-point linearly interpolated 4-pixel RGBA quad.
+    #[cfg(target_arch = "x86_64")]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[must_use]
+    unsafe fn sse2_lerp_u8x16(
+        quad_a: core::arch::x86_64::__m128i,
+        quad_b: core::arch::x86_64::__m128i,
+        weight: u8,
+    ) -> core::arch::x86_64::__m128i {
+        // SAFETY: SSE2 is mandatory on `x86_64` and operates purely on value registers.
+        unsafe {
+            let zero: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_setzero_si128();
+            let w_v: core::arch::x86_64::__m128i =
+                core::arch::x86_64::_mm_set1_epi16(weight as i16);
+            let inv_v: core::arch::x86_64::__m128i =
+                core::arch::x86_64::_mm_set1_epi16(256 - (weight as i16));
+            let rnd: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_set1_epi16(128);
+            let lo_a: core::arch::x86_64::__m128i =
+                core::arch::x86_64::_mm_unpacklo_epi8(quad_a, zero);
+            let hi_a: core::arch::x86_64::__m128i =
+                core::arch::x86_64::_mm_unpackhi_epi8(quad_a, zero);
+            let lo_b: core::arch::x86_64::__m128i =
+                core::arch::x86_64::_mm_unpacklo_epi8(quad_b, zero);
+            let hi_b: core::arch::x86_64::__m128i =
+                core::arch::x86_64::_mm_unpackhi_epi8(quad_b, zero);
+            let sum_lo: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_add_epi16(
+                core::arch::x86_64::_mm_add_epi16(
+                    core::arch::x86_64::_mm_mullo_epi16(lo_a, inv_v),
+                    core::arch::x86_64::_mm_mullo_epi16(lo_b, w_v),
+                ),
+                rnd,
+            );
+            let sum_hi: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_add_epi16(
+                core::arch::x86_64::_mm_add_epi16(
+                    core::arch::x86_64::_mm_mullo_epi16(hi_a, inv_v),
+                    core::arch::x86_64::_mm_mullo_epi16(hi_b, w_v),
+                ),
+                rnd,
+            );
+            core::arch::x86_64::_mm_packus_epi16(
+                core::arch::x86_64::_mm_srli_epi16::<8>(sum_lo),
+                core::arch::x86_64::_mm_srli_epi16::<8>(sum_hi),
+            )
+        }
+    }
+
+    /// Computes exact `(sum + 2) / 5` for 8 `u16` lanes in `0..=1275` via SSE2 unsigned high multiply `((sum + 2) * 13108) >> 16`.
+    ///
+    /// # Arguments
+    ///
+    /// - `core::arch::x86_64::__m128i` - Sum of 5 `u8` pixels per lane (`0..=1275`).
+    ///
+    /// # Returns
+    ///
+    /// - `core::arch::x86_64::__m128i` - Rounded integer average per lane in `0..=255`.
+    #[cfg(target_arch = "x86_64")]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[must_use]
+    unsafe fn sse2_div5_round_u16x8(
+        sum_v: core::arch::x86_64::__m128i,
+    ) -> core::arch::x86_64::__m128i {
+        // SAFETY: SSE2 is mandatory on `x86_64` and `((x) * 13108) >> 16 == x / 5` for all `0 <= x <= 1277`.
+        unsafe {
+            let plus2: core::arch::x86_64::__m128i =
+                core::arch::x86_64::_mm_add_epi16(sum_v, core::arch::x86_64::_mm_set1_epi16(2));
+            core::arch::x86_64::_mm_mulhi_epu16(plus2, core::arch::x86_64::_mm_set1_epi16(13_108))
+        }
+    }
+
+    /// Samples 4 consecutive interior RGBA pixels on a 1:1 row with constant fixed-point bilinear weights using baseline `x86_64` SSE2.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const u8` - Base pointer to source RGBA8 image.
+    /// - `(usize, usize, u64)` - `(src_row0_bytes, src_row1_bytes, wy_256)`.
+    /// - `(usize, u64)` - `(x0_bytes, wx_256)` where `x0_bytes + 20 <= row_bytes`.
+    ///
+    /// # Returns
+    ///
+    /// - `core::arch::x86_64::__m128i` - Four bilinearly sampled RGBA8 pixels.
+    #[cfg(target_arch = "x86_64")]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[must_use]
+    unsafe fn sse2_sample_quad_1to1(
+        src_ptr: *const u8,
+        row_info: (usize, usize, u64),
+        col_info: (usize, u64),
+    ) -> core::arch::x86_64::__m128i {
+        let (row0, row1, wy): (usize, usize, u64) = row_info;
+        let (x0_b, wx): (usize, u64) = col_info;
+        // SAFETY: Caller guarantees `row0/row1 + x0_b + 20 <= src_rgba.len()`.
+        unsafe {
+            let p00: core::arch::x86_64::__m128i =
+                core::arch::x86_64::_mm_loadu_si128(src_ptr.add(row0 + x0_b).cast());
+            if wx == 0 && wy == 0 {
+                return p00;
+            }
+            let p10: core::arch::x86_64::__m128i =
+                core::arch::x86_64::_mm_loadu_si128(src_ptr.add(row0 + x0_b + 4).cast());
+            let top: core::arch::x86_64::__m128i = Self::sse2_lerp_u8x16(p00, p10, wx as u8);
+            let p01: core::arch::x86_64::__m128i =
+                core::arch::x86_64::_mm_loadu_si128(src_ptr.add(row1 + x0_b).cast());
+            let p11: core::arch::x86_64::__m128i =
+                core::arch::x86_64::_mm_loadu_si128(src_ptr.add(row1 + x0_b + 4).cast());
+            let bot: core::arch::x86_64::__m128i = Self::sse2_lerp_u8x16(p01, p11, wx as u8);
+            Self::sse2_lerp_u8x16(top, bot, wy as u8)
+        }
+    }
+
     /// Samples an RGBA8 image bilinearly at fractional pixel coordinates `(fx, fy)` via 64-bit SWAR fixed-point arithmetic.
     ///
     /// # Arguments
@@ -537,13 +656,13 @@ impl TsrUpscaler {
                     let row_dn: usize = (iy + 1).min(src_h_max) * src_w;
                     let mut sx_f: f32 = 0.5 * scale_x - 0.5 - jit_x;
                     let mut dst_x: usize = 0;
-                    #[cfg(target_arch = "aarch64")]
+                    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
                     let is_1to1_row: bool = src_w == dst_w
                         && src_h == dst_h
                         && dst_w >= 8
                         && dst_h >= 3
                         && jit_x.abs() <= 0.501;
-                    #[cfg(target_arch = "aarch64")]
+                    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
                     if is_1to1_row {
                         let src_ptr: *const u8 = src_rgba.as_ptr();
                         let depth_ptr: *const f32 = src_depth.as_ptr();
@@ -699,6 +818,7 @@ impl TsrUpscaler {
                                 [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255];
                             // SAFETY: For all `dst_x <= x_fast_end`, `sx0 >= 1`, `sx0 + 5 <= src_w`,
                             // `ix >= 1`, and `ix + 5 <= src_w`; row slices are disjoint across workers.
+                            #[cfg(target_arch = "aarch64")]
                             unsafe {
                                 let lane_v: core::arch::aarch64::float32x4_t =
                                     core::arch::aarch64::vld1q_f32(lane_offsets.as_ptr());
@@ -1122,6 +1242,462 @@ impl TsrUpscaler {
                                     dst_x += 4;
                                 }
                             }
+                            #[cfg(target_arch = "x86_64")]
+                            // SAFETY: For all `dst_x <= x_fast_end`, `sx0 >= 1`, `sx0 + 5 <= src_w`,
+                            // `ix >= 1`, and `ix + 5 <= src_w`; row slices are disjoint across workers.
+                            unsafe {
+                                let lane_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_loadu_ps(lane_offsets.as_ptr());
+                                let alpha_ff: core::arch::x86_64::__m128i =
+                                    core::arch::x86_64::_mm_loadu_si128(
+                                        alpha_mask_bytes.as_ptr().cast(),
+                                    );
+                                let zero_i: core::arch::x86_64::__m128i =
+                                    core::arch::x86_64::_mm_setzero_si128();
+                                let step_sx_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_mul_ps(
+                                        lane_v,
+                                        core::arch::x86_64::_mm_set1_ps(step_sc[0]),
+                                    );
+                                let step_sy_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_mul_ps(
+                                        lane_v,
+                                        core::arch::x86_64::_mm_set1_ps(step_sc[1]),
+                                    );
+                                let step_cw_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_mul_ps(
+                                        lane_v,
+                                        core::arch::x86_64::_mm_set1_ps(step_sc[2]),
+                                    );
+                                let cam_sx_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(cam_sc[0]);
+                                let cam_sy_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(cam_sc[1]);
+                                let cam_cw_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(cam_sc[2]);
+                                let eps_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(1.0e-6);
+                                let cw_min_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(0.15);
+                                let ones_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_set1_ps(1.0);
+                                let sharp_v: core::arch::x86_64::__m128i =
+                                    core::arch::x86_64::_mm_set1_epi16(sharp_i32 as i16);
+                                while dst_x <= x_fast_end {
+                                    let sx0: usize = ((dst_x as isize) + sx0_offset) as usize;
+                                    let ix: usize = ((dst_x as isize) + ix_offset) as usize;
+                                    let dc: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_loadu_ps(
+                                            depth_ptr.add(row_iy + ix),
+                                        );
+                                    let du: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_loadu_ps(
+                                            depth_ptr.add(row_up + ix),
+                                        );
+                                    let dd: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_loadu_ps(
+                                            depth_ptr.add(row_dn + ix),
+                                        );
+                                    let dl: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_loadu_ps(
+                                            depth_ptr.add(row_iy + ix - 1),
+                                        );
+                                    let dr: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_loadu_ps(
+                                            depth_ptr.add(row_iy + ix + 1),
+                                        );
+                                    let dil_v: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_max_ps(
+                                            core::arch::x86_64::_mm_max_ps(
+                                                core::arch::x86_64::_mm_max_ps(dc, du),
+                                                core::arch::x86_64::_mm_max_ps(dd, dl),
+                                            ),
+                                            dr,
+                                        );
+                                    let mut out_v: core::arch::x86_64::__m128i =
+                                        Self::sse2_sample_quad_1to1(
+                                            src_ptr,
+                                            (src_row0_b, src_row1_b, wy_src),
+                                            (sx0 * 4, wx_row),
+                                        );
+                                    let out_off: usize = dst_x * 4;
+                                    let geom_mask_ps: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_cmpgt_ps(dil_v, eps_v);
+                                    if core::arch::x86_64::_mm_movemask_ps(geom_mask_ps) == 0 {
+                                        let packed_v: core::arch::x86_64::__m128i =
+                                            core::arch::x86_64::_mm_or_si128(out_v, alpha_ff);
+                                        core::arch::x86_64::_mm_storeu_si128(
+                                            out_row_ptr.add(out_off).cast(),
+                                            packed_v,
+                                        );
+                                        core::arch::x86_64::_mm_storeu_si128(
+                                            next_hist_row_ptr.add(out_off).cast(),
+                                            packed_v,
+                                        );
+                                        core::arch::x86_64::_mm_storeu_ps(
+                                            next_depth_row_ptr.add(dst_x),
+                                            dil_v,
+                                        );
+                                        ray_sx += step_sx4;
+                                        ray_sy += step_sy4;
+                                        ray_cw += step_cw4;
+                                        sx_f += 4.0;
+                                        dst_x += 4;
+                                        continue;
+                                    }
+                                    let c_b: usize = (row_iy + ix) * 4;
+                                    let u_b: usize = (row_up + ix) * 4;
+                                    let d_b: usize = (row_dn + ix) * 4;
+                                    let c_v: core::arch::x86_64::__m128i =
+                                        core::arch::x86_64::_mm_loadu_si128(
+                                            src_ptr.add(c_b).cast(),
+                                        );
+                                    let u_v: core::arch::x86_64::__m128i =
+                                        core::arch::x86_64::_mm_loadu_si128(
+                                            src_ptr.add(u_b).cast(),
+                                        );
+                                    let d_v: core::arch::x86_64::__m128i =
+                                        core::arch::x86_64::_mm_loadu_si128(
+                                            src_ptr.add(d_b).cast(),
+                                        );
+                                    let l_v: core::arch::x86_64::__m128i =
+                                        core::arch::x86_64::_mm_loadu_si128(
+                                            src_ptr.add(c_b - 4).cast(),
+                                        );
+                                    let r_v: core::arch::x86_64::__m128i =
+                                        core::arch::x86_64::_mm_loadu_si128(
+                                            src_ptr.add(c_b + 4).cast(),
+                                        );
+                                    let min_v: core::arch::x86_64::__m128i =
+                                        core::arch::x86_64::_mm_min_epu8(
+                                            core::arch::x86_64::_mm_min_epu8(
+                                                core::arch::x86_64::_mm_min_epu8(c_v, u_v),
+                                                core::arch::x86_64::_mm_min_epu8(d_v, l_v),
+                                            ),
+                                            r_v,
+                                        );
+                                    let max_v: core::arch::x86_64::__m128i =
+                                        core::arch::x86_64::_mm_max_epu8(
+                                            core::arch::x86_64::_mm_max_epu8(
+                                                core::arch::x86_64::_mm_max_epu8(c_v, u_v),
+                                                core::arch::x86_64::_mm_max_epu8(d_v, l_v),
+                                            ),
+                                            r_v,
+                                        );
+                                    if has_hist {
+                                        let rsx_v: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_add_ps(
+                                                core::arch::x86_64::_mm_set1_ps(ray_sx),
+                                                step_sx_v,
+                                            );
+                                        let rsy_v: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_add_ps(
+                                                core::arch::x86_64::_mm_set1_ps(ray_sy),
+                                                step_sy_v,
+                                            );
+                                        let rcw_v: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_add_ps(
+                                                core::arch::x86_64::_mm_set1_ps(ray_cw),
+                                                step_cw_v,
+                                            );
+                                        let cw_v: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_add_ps(
+                                                rcw_v,
+                                                core::arch::x86_64::_mm_mul_ps(cam_cw_v, dil_v),
+                                            );
+                                        let cw_ok: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_and_ps(
+                                                geom_mask_ps,
+                                                core::arch::x86_64::_mm_cmpgt_ps(
+                                                    cw_v,
+                                                    core::arch::x86_64::_mm_mul_ps(dil_v, cw_min_v),
+                                                ),
+                                            );
+                                        let ok_bits: i32 =
+                                            core::arch::x86_64::_mm_movemask_ps(cw_ok);
+                                        if ok_bits != 0 {
+                                            let safe_cw: core::arch::x86_64::__m128 =
+                                                core::arch::x86_64::_mm_or_ps(
+                                                    core::arch::x86_64::_mm_and_ps(cw_ok, cw_v),
+                                                    core::arch::x86_64::_mm_andnot_ps(
+                                                        cw_ok, ones_v,
+                                                    ),
+                                                );
+                                            let inv_cw_v: core::arch::x86_64::__m128 =
+                                                core::arch::x86_64::_mm_div_ps(ones_v, safe_cw);
+                                            let pox_v: core::arch::x86_64::__m128 =
+                                                core::arch::x86_64::_mm_mul_ps(
+                                                    core::arch::x86_64::_mm_add_ps(
+                                                        rsx_v,
+                                                        core::arch::x86_64::_mm_mul_ps(
+                                                            cam_sx_v, dil_v,
+                                                        ),
+                                                    ),
+                                                    inv_cw_v,
+                                                );
+                                            let poy_v: core::arch::x86_64::__m128 =
+                                                core::arch::x86_64::_mm_mul_ps(
+                                                    core::arch::x86_64::_mm_add_ps(
+                                                        rsy_v,
+                                                        core::arch::x86_64::_mm_mul_ps(
+                                                            cam_sy_v, dil_v,
+                                                        ),
+                                                    ),
+                                                    inv_cw_v,
+                                                );
+                                            let mut dil_arr: [f32; 4] = [0.0; 4];
+                                            let mut pox_arr: [f32; 4] = [0.0; 4];
+                                            let mut poy_arr: [f32; 4] = [0.0; 4];
+                                            let mut out_arr: [u8; 16] = [0; 16];
+                                            let mut min_arr: [u8; 16] = [0; 16];
+                                            let mut max_arr: [u8; 16] = [0; 16];
+                                            core::arch::x86_64::_mm_storeu_ps(
+                                                dil_arr.as_mut_ptr(),
+                                                dil_v,
+                                            );
+                                            core::arch::x86_64::_mm_storeu_ps(
+                                                pox_arr.as_mut_ptr(),
+                                                pox_v,
+                                            );
+                                            core::arch::x86_64::_mm_storeu_ps(
+                                                poy_arr.as_mut_ptr(),
+                                                poy_v,
+                                            );
+                                            core::arch::x86_64::_mm_storeu_si128(
+                                                out_arr.as_mut_ptr().cast(),
+                                                out_v,
+                                            );
+                                            core::arch::x86_64::_mm_storeu_si128(
+                                                min_arr.as_mut_ptr().cast(),
+                                                min_v,
+                                            );
+                                            core::arch::x86_64::_mm_storeu_si128(
+                                                max_arr.as_mut_ptr().cast(),
+                                                max_v,
+                                            );
+                                            for lane in 0..4 {
+                                                if (ok_bits & (1 << lane)) == 0 {
+                                                    continue;
+                                                }
+                                                let prev_ox: f32 = pox_arr[lane];
+                                                let prev_oy: f32 = poy_arr[lane];
+                                                if !((-0.5..=max_ox).contains(&prev_ox)
+                                                    && (-0.5..=max_oy).contains(&prev_oy))
+                                                {
+                                                    continue;
+                                                }
+                                                let px_i: usize = ((prev_ox + 0.5).max(0.0)
+                                                    as usize)
+                                                    .min(dst_w_max);
+                                                let py_i: usize = ((prev_oy + 0.5).max(0.0)
+                                                    as usize)
+                                                    .min(dst_h_max);
+                                                let prev_stored_inv_w: f32 =
+                                                    *hist_depth_ptr.add(py_i * dst_w + px_i);
+                                                let d_cur: f32 = dil_arr[lane];
+                                                if prev_stored_inv_w > 1.0e-6
+                                                    && (d_cur - prev_stored_inv_w).abs()
+                                                        <= d_cur.max(prev_stored_inv_w)
+                                                            * TSR_DISOCCLUSION_REL_DEPTH
+                                                {
+                                                    let cx: f32 =
+                                                        prev_ox.clamp(0.0, dst_w_max as f32);
+                                                    let cy: f32 =
+                                                        prev_oy.clamp(0.0, dst_h_max as f32);
+                                                    let hx0: usize = cx as usize;
+                                                    let hy0: usize = cy as usize;
+                                                    let hx1: usize = (hx0 + 1).min(dst_w_max);
+                                                    let hy1: usize = (hy0 + 1).min(dst_h_max);
+                                                    let hwx: u64 =
+                                                        ((cx - (hx0 as f32)) * 256.0) as u64;
+                                                    let hwy: u64 =
+                                                        ((cy - (hy0 as f32)) * 256.0) as u64;
+                                                    let (hr, hg, hb): (u32, u32, u32) =
+                                                        Self::sample_swar_rows_ptr(
+                                                            hist_ptr,
+                                                            (
+                                                                hy0 * dst_row_bytes,
+                                                                hy1 * dst_row_bytes,
+                                                                hwy,
+                                                            ),
+                                                            (hx0 * 4, hx1 * 4, hwx),
+                                                        );
+                                                    let lb: usize = lane * 4;
+                                                    let clamped_r: u32 = hr.clamp(
+                                                        min_arr[lb] as u32,
+                                                        max_arr[lb] as u32,
+                                                    );
+                                                    let clamped_g: u32 = hg.clamp(
+                                                        min_arr[lb + 1] as u32,
+                                                        max_arr[lb + 1] as u32,
+                                                    );
+                                                    let clamped_b: u32 = hb.clamp(
+                                                        min_arr[lb + 2] as u32,
+                                                        max_arr[lb + 2] as u32,
+                                                    );
+                                                    let motion_px: f32 = (prev_ox
+                                                        - ((dst_x + lane) as f32))
+                                                        .abs()
+                                                        .max((prev_oy - (dst_y as f32)).abs());
+                                                    let motion_t: f32 =
+                                                        (motion_px * 0.12).clamp(0.0, 1.0);
+                                                    let hw: u32 = delta_hist_w
+                                                        .mul_add(motion_t, base_hist_w)
+                                                        as u32;
+                                                    let cw_i: u32 = 256 - hw;
+                                                    out_arr[lb] = (((out_arr[lb] as u32) * cw_i
+                                                        + clamped_r * hw
+                                                        + 128)
+                                                        >> 8)
+                                                        as u8;
+                                                    out_arr[lb + 1] = (((out_arr[lb + 1] as u32)
+                                                        * cw_i
+                                                        + clamped_g * hw
+                                                        + 128)
+                                                        >> 8)
+                                                        as u8;
+                                                    out_arr[lb + 2] = (((out_arr[lb + 2] as u32)
+                                                        * cw_i
+                                                        + clamped_b * hw
+                                                        + 128)
+                                                        >> 8)
+                                                        as u8;
+                                                }
+                                            }
+                                            out_v = core::arch::x86_64::_mm_loadu_si128(
+                                                out_arr.as_ptr().cast(),
+                                            );
+                                        }
+                                    }
+                                    if sharp_i32 > 1 {
+                                        let sum_lo: core::arch::x86_64::__m128i =
+                                            core::arch::x86_64::_mm_add_epi16(
+                                                core::arch::x86_64::_mm_add_epi16(
+                                                    core::arch::x86_64::_mm_add_epi16(
+                                                        core::arch::x86_64::_mm_unpacklo_epi8(
+                                                            c_v, zero_i,
+                                                        ),
+                                                        core::arch::x86_64::_mm_unpacklo_epi8(
+                                                            u_v, zero_i,
+                                                        ),
+                                                    ),
+                                                    core::arch::x86_64::_mm_add_epi16(
+                                                        core::arch::x86_64::_mm_unpacklo_epi8(
+                                                            d_v, zero_i,
+                                                        ),
+                                                        core::arch::x86_64::_mm_unpacklo_epi8(
+                                                            l_v, zero_i,
+                                                        ),
+                                                    ),
+                                                ),
+                                                core::arch::x86_64::_mm_unpacklo_epi8(r_v, zero_i),
+                                            );
+                                        let sum_hi: core::arch::x86_64::__m128i =
+                                            core::arch::x86_64::_mm_add_epi16(
+                                                core::arch::x86_64::_mm_add_epi16(
+                                                    core::arch::x86_64::_mm_add_epi16(
+                                                        core::arch::x86_64::_mm_unpackhi_epi8(
+                                                            c_v, zero_i,
+                                                        ),
+                                                        core::arch::x86_64::_mm_unpackhi_epi8(
+                                                            u_v, zero_i,
+                                                        ),
+                                                    ),
+                                                    core::arch::x86_64::_mm_add_epi16(
+                                                        core::arch::x86_64::_mm_unpackhi_epi8(
+                                                            d_v, zero_i,
+                                                        ),
+                                                        core::arch::x86_64::_mm_unpackhi_epi8(
+                                                            l_v, zero_i,
+                                                        ),
+                                                    ),
+                                                ),
+                                                core::arch::x86_64::_mm_unpackhi_epi8(r_v, zero_i),
+                                            );
+                                        let avg_lo: core::arch::x86_64::__m128i =
+                                            Self::sse2_div5_round_u16x8(sum_lo);
+                                        let avg_hi: core::arch::x86_64::__m128i =
+                                            Self::sse2_div5_round_u16x8(sum_hi);
+                                        let out_lo: core::arch::x86_64::__m128i =
+                                            core::arch::x86_64::_mm_unpacklo_epi8(out_v, zero_i);
+                                        let out_hi: core::arch::x86_64::__m128i =
+                                            core::arch::x86_64::_mm_unpackhi_epi8(out_v, zero_i);
+                                        let diff_lo: core::arch::x86_64::__m128i =
+                                            core::arch::x86_64::_mm_srai_epi16::<8>(
+                                                core::arch::x86_64::_mm_mullo_epi16(
+                                                    core::arch::x86_64::_mm_sub_epi16(
+                                                        out_lo, avg_lo,
+                                                    ),
+                                                    sharp_v,
+                                                ),
+                                            );
+                                        let diff_hi: core::arch::x86_64::__m128i =
+                                            core::arch::x86_64::_mm_srai_epi16::<8>(
+                                                core::arch::x86_64::_mm_mullo_epi16(
+                                                    core::arch::x86_64::_mm_sub_epi16(
+                                                        out_hi, avg_hi,
+                                                    ),
+                                                    sharp_v,
+                                                ),
+                                            );
+                                        let min_lo: core::arch::x86_64::__m128i =
+                                            core::arch::x86_64::_mm_unpacklo_epi8(min_v, zero_i);
+                                        let min_hi: core::arch::x86_64::__m128i =
+                                            core::arch::x86_64::_mm_unpackhi_epi8(min_v, zero_i);
+                                        let max_lo: core::arch::x86_64::__m128i =
+                                            core::arch::x86_64::_mm_unpacklo_epi8(max_v, zero_i);
+                                        let max_hi: core::arch::x86_64::__m128i =
+                                            core::arch::x86_64::_mm_unpackhi_epi8(max_v, zero_i);
+                                        let sh_lo: core::arch::x86_64::__m128i =
+                                            core::arch::x86_64::_mm_min_epi16(
+                                                core::arch::x86_64::_mm_max_epi16(
+                                                    core::arch::x86_64::_mm_add_epi16(
+                                                        out_lo, diff_lo,
+                                                    ),
+                                                    min_lo,
+                                                ),
+                                                max_lo,
+                                            );
+                                        let sh_hi: core::arch::x86_64::__m128i =
+                                            core::arch::x86_64::_mm_min_epi16(
+                                                core::arch::x86_64::_mm_max_epi16(
+                                                    core::arch::x86_64::_mm_add_epi16(
+                                                        out_hi, diff_hi,
+                                                    ),
+                                                    min_hi,
+                                                ),
+                                                max_hi,
+                                            );
+                                        let sharp_u8: core::arch::x86_64::__m128i =
+                                            core::arch::x86_64::_mm_packus_epi16(sh_lo, sh_hi);
+                                        let geom_i: core::arch::x86_64::__m128i =
+                                            core::arch::x86_64::_mm_castps_si128(geom_mask_ps);
+                                        out_v = core::arch::x86_64::_mm_or_si128(
+                                            core::arch::x86_64::_mm_and_si128(geom_i, sharp_u8),
+                                            core::arch::x86_64::_mm_andnot_si128(geom_i, out_v),
+                                        );
+                                    }
+                                    let packed_v: core::arch::x86_64::__m128i =
+                                        core::arch::x86_64::_mm_or_si128(out_v, alpha_ff);
+                                    core::arch::x86_64::_mm_storeu_si128(
+                                        out_row_ptr.add(out_off).cast(),
+                                        packed_v,
+                                    );
+                                    core::arch::x86_64::_mm_storeu_si128(
+                                        next_hist_row_ptr.add(out_off).cast(),
+                                        packed_v,
+                                    );
+                                    core::arch::x86_64::_mm_storeu_ps(
+                                        next_depth_row_ptr.add(dst_x),
+                                        dil_v,
+                                    );
+                                    ray_sx += step_sx4;
+                                    ray_sy += step_sy4;
+                                    ray_cw += step_cw4;
+                                    sx_f += 4.0;
+                                    dst_x += 4;
+                                }
+                            }
                         }
                     } else if dst_w >= 8 && dst_h >= 3 {
                         let src_ptr: *const u8 = src_rgba.as_ptr();
@@ -1141,6 +1717,7 @@ impl TsrUpscaler {
                         let scale_x4: f32 = scale_x * 4.0;
                         // SAFETY: All source indices are clamped to `0..=src_w_max`, history indices are
                         // clamped to `0..=dst_w_max`/`0..=dst_h_max`, and row output slices are disjoint.
+                        #[cfg(target_arch = "aarch64")]
                         unsafe {
                             let lane_v: core::arch::aarch64::float32x4_t =
                                 core::arch::aarch64::vld1q_f32(lane_offsets.as_ptr());
@@ -1452,6 +2029,349 @@ impl TsrUpscaler {
                                     packed_v,
                                 );
                                 core::arch::aarch64::vst1q_f32(
+                                    next_depth_row_ptr.add(dst_x),
+                                    dil_v,
+                                );
+                                ray_sx += step_sx4;
+                                ray_sy += step_sy4;
+                                ray_cw += step_cw4;
+                                sx_f += scale_x4;
+                                dst_x += 4;
+                            }
+                        }
+                        #[cfg(target_arch = "x86_64")]
+                        // SAFETY: All source indices are clamped to `0..=src_w_max`, history indices are
+                        // clamped to `0..=dst_w_max`/`0..=dst_h_max`, and row output slices are disjoint.
+                        unsafe {
+                            let lane_v: core::arch::x86_64::__m128 =
+                                core::arch::x86_64::_mm_loadu_ps(lane_offsets.as_ptr());
+                            let step_sx_v: core::arch::x86_64::__m128 =
+                                core::arch::x86_64::_mm_mul_ps(
+                                    lane_v,
+                                    core::arch::x86_64::_mm_set1_ps(step_sc[0]),
+                                );
+                            let step_sy_v: core::arch::x86_64::__m128 =
+                                core::arch::x86_64::_mm_mul_ps(
+                                    lane_v,
+                                    core::arch::x86_64::_mm_set1_ps(step_sc[1]),
+                                );
+                            let step_cw_v: core::arch::x86_64::__m128 =
+                                core::arch::x86_64::_mm_mul_ps(
+                                    lane_v,
+                                    core::arch::x86_64::_mm_set1_ps(step_sc[2]),
+                                );
+                            let cam_sx_v: core::arch::x86_64::__m128 =
+                                core::arch::x86_64::_mm_set1_ps(cam_sc[0]);
+                            let cam_sy_v: core::arch::x86_64::__m128 =
+                                core::arch::x86_64::_mm_set1_ps(cam_sc[1]);
+                            let cam_cw_v: core::arch::x86_64::__m128 =
+                                core::arch::x86_64::_mm_set1_ps(cam_sc[2]);
+                            let eps_v: core::arch::x86_64::__m128 =
+                                core::arch::x86_64::_mm_set1_ps(1.0e-6);
+                            let cw_min_v: core::arch::x86_64::__m128 =
+                                core::arch::x86_64::_mm_set1_ps(0.15);
+                            let ones_v: core::arch::x86_64::__m128 =
+                                core::arch::x86_64::_mm_set1_ps(1.0);
+                            while dst_x + 4 <= dst_w {
+                                let mut dil_arr: [f32; 4] = [0.0; 4];
+                                let mut ix_arr: [usize; 4] = [0; 4];
+                                let mut out_r4: [u32; 4] = [0; 4];
+                                let mut out_g4: [u32; 4] = [0; 4];
+                                let mut out_b4: [u32; 4] = [0; 4];
+                                let mut lane_sx: f32 = sx_f;
+                                for lane in 0..4 {
+                                    let csx: f32 = lane_sx.clamp(0.0, src_w_max_f);
+                                    let sx0: usize = csx as usize;
+                                    let sx1: usize = (sx0 + 1).min(src_w_max);
+                                    let wx_s: u64 = ((csx - (sx0 as f32)) * 256.0) as u64;
+                                    let (sr, sg, sb): (u32, u32, u32) = Self::sample_swar_rows_ptr(
+                                        src_ptr,
+                                        (src_row0_b, src_row1_b, wy_src),
+                                        (sx0 * 4, sx1 * 4, wx_s),
+                                    );
+                                    out_r4[lane] = sr;
+                                    out_g4[lane] = sg;
+                                    out_b4[lane] = sb;
+                                    let ix: usize = ((csx + 0.5) as usize).min(src_w_max);
+                                    ix_arr[lane] = ix;
+                                    let lt_ix: usize = ix.saturating_sub(1);
+                                    let rt_ix: usize = (ix + 1).min(src_w_max);
+                                    dil_arr[lane] = (*depth_ptr.add(row_iy + ix))
+                                        .max(*depth_ptr.add(row_up + ix))
+                                        .max(*depth_ptr.add(row_dn + ix))
+                                        .max(*depth_ptr.add(row_iy + lt_ix))
+                                        .max(*depth_ptr.add(row_iy + rt_ix));
+                                    lane_sx += scale_x;
+                                }
+                                let dil_v: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_loadu_ps(dil_arr.as_ptr());
+                                let geom_mask: core::arch::x86_64::__m128 =
+                                    core::arch::x86_64::_mm_cmpgt_ps(dil_v, eps_v);
+                                if core::arch::x86_64::_mm_movemask_ps(geom_mask) == 0 {
+                                    let quad_bytes: [u8; 16] = [
+                                        out_r4[0] as u8,
+                                        out_g4[0] as u8,
+                                        out_b4[0] as u8,
+                                        255,
+                                        out_r4[1] as u8,
+                                        out_g4[1] as u8,
+                                        out_b4[1] as u8,
+                                        255,
+                                        out_r4[2] as u8,
+                                        out_g4[2] as u8,
+                                        out_b4[2] as u8,
+                                        255,
+                                        out_r4[3] as u8,
+                                        out_g4[3] as u8,
+                                        out_b4[3] as u8,
+                                        255,
+                                    ];
+                                    let packed_v: core::arch::x86_64::__m128i =
+                                        core::arch::x86_64::_mm_loadu_si128(
+                                            quad_bytes.as_ptr().cast(),
+                                        );
+                                    core::arch::x86_64::_mm_storeu_si128(
+                                        out_row_ptr.add(dst_x * 4).cast(),
+                                        packed_v,
+                                    );
+                                    core::arch::x86_64::_mm_storeu_si128(
+                                        next_hist_row_ptr.add(dst_x * 4).cast(),
+                                        packed_v,
+                                    );
+                                    core::arch::x86_64::_mm_storeu_ps(
+                                        next_depth_row_ptr.add(dst_x),
+                                        dil_v,
+                                    );
+                                    ray_sx += step_sx4;
+                                    ray_sy += step_sy4;
+                                    ray_cw += step_cw4;
+                                    sx_f += scale_x4;
+                                    dst_x += 4;
+                                    continue;
+                                }
+                                let mut ok_bits: i32 = 0;
+                                let mut pox_arr: [f32; 4] = [0.0; 4];
+                                let mut poy_arr: [f32; 4] = [0.0; 4];
+                                if has_hist {
+                                    let rsx_v: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_add_ps(
+                                            core::arch::x86_64::_mm_set1_ps(ray_sx),
+                                            step_sx_v,
+                                        );
+                                    let rsy_v: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_add_ps(
+                                            core::arch::x86_64::_mm_set1_ps(ray_sy),
+                                            step_sy_v,
+                                        );
+                                    let rcw_v: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_add_ps(
+                                            core::arch::x86_64::_mm_set1_ps(ray_cw),
+                                            step_cw_v,
+                                        );
+                                    let cw_v: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_add_ps(
+                                            rcw_v,
+                                            core::arch::x86_64::_mm_mul_ps(cam_cw_v, dil_v),
+                                        );
+                                    let cw_ok: core::arch::x86_64::__m128 =
+                                        core::arch::x86_64::_mm_and_ps(
+                                            geom_mask,
+                                            core::arch::x86_64::_mm_cmpgt_ps(
+                                                cw_v,
+                                                core::arch::x86_64::_mm_mul_ps(dil_v, cw_min_v),
+                                            ),
+                                        );
+                                    ok_bits = core::arch::x86_64::_mm_movemask_ps(cw_ok);
+                                    if ok_bits != 0 {
+                                        let safe_cw: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_or_ps(
+                                                core::arch::x86_64::_mm_and_ps(cw_ok, cw_v),
+                                                core::arch::x86_64::_mm_andnot_ps(cw_ok, ones_v),
+                                            );
+                                        let inv_cw_v: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_div_ps(ones_v, safe_cw);
+                                        let pox_v: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_mul_ps(
+                                                core::arch::x86_64::_mm_add_ps(
+                                                    rsx_v,
+                                                    core::arch::x86_64::_mm_mul_ps(cam_sx_v, dil_v),
+                                                ),
+                                                inv_cw_v,
+                                            );
+                                        let poy_v: core::arch::x86_64::__m128 =
+                                            core::arch::x86_64::_mm_mul_ps(
+                                                core::arch::x86_64::_mm_add_ps(
+                                                    rsy_v,
+                                                    core::arch::x86_64::_mm_mul_ps(cam_sy_v, dil_v),
+                                                ),
+                                                inv_cw_v,
+                                            );
+                                        core::arch::x86_64::_mm_storeu_ps(
+                                            pox_arr.as_mut_ptr(),
+                                            pox_v,
+                                        );
+                                        core::arch::x86_64::_mm_storeu_ps(
+                                            poy_arr.as_mut_ptr(),
+                                            poy_v,
+                                        );
+                                    }
+                                }
+                                let mut quad_bytes: [u8; 16] = [255; 16];
+                                for lane in 0..4 {
+                                    let mut out_r: u32 = out_r4[lane];
+                                    let mut out_g: u32 = out_g4[lane];
+                                    let mut out_b: u32 = out_b4[lane];
+                                    let d_cur: f32 = dil_arr[lane];
+                                    if d_cur > 1.0e-6 {
+                                        let ix: usize = ix_arr[lane];
+                                        let lt_ix: usize = ix.saturating_sub(1);
+                                        let rt_ix: usize = (ix + 1).min(src_w_max);
+                                        let p0: u32 = src_ptr
+                                            .add((row_iy + ix) * 4)
+                                            .cast::<u32>()
+                                            .read_unaligned()
+                                            .to_le();
+                                        let p1: u32 = src_ptr
+                                            .add((row_up + ix) * 4)
+                                            .cast::<u32>()
+                                            .read_unaligned()
+                                            .to_le();
+                                        let p2: u32 = src_ptr
+                                            .add((row_dn + ix) * 4)
+                                            .cast::<u32>()
+                                            .read_unaligned()
+                                            .to_le();
+                                        let p3: u32 = src_ptr
+                                            .add((row_iy + lt_ix) * 4)
+                                            .cast::<u32>()
+                                            .read_unaligned()
+                                            .to_le();
+                                        let p4: u32 = src_ptr
+                                            .add((row_iy + rt_ix) * 4)
+                                            .cast::<u32>()
+                                            .read_unaligned()
+                                            .to_le();
+                                        let r0: u32 = p0 & 0xFF;
+                                        let r1: u32 = p1 & 0xFF;
+                                        let r2: u32 = p2 & 0xFF;
+                                        let r3: u32 = p3 & 0xFF;
+                                        let r4: u32 = p4 & 0xFF;
+                                        let g0: u32 = (p0 >> 8) & 0xFF;
+                                        let g1: u32 = (p1 >> 8) & 0xFF;
+                                        let g2: u32 = (p2 >> 8) & 0xFF;
+                                        let g3: u32 = (p3 >> 8) & 0xFF;
+                                        let g4: u32 = (p4 >> 8) & 0xFF;
+                                        let b0: u32 = (p0 >> 16) & 0xFF;
+                                        let b1: u32 = (p1 >> 16) & 0xFF;
+                                        let b2: u32 = (p2 >> 16) & 0xFF;
+                                        let b3: u32 = (p3 >> 16) & 0xFF;
+                                        let b4: u32 = (p4 >> 16) & 0xFF;
+                                        let min_r: u32 = r0.min(r1).min(r2).min(r3).min(r4);
+                                        let max_r: u32 = r0.max(r1).max(r2).max(r3).max(r4);
+                                        let min_g: u32 = g0.min(g1).min(g2).min(g3).min(g4);
+                                        let max_g: u32 = g0.max(g1).max(g2).max(g3).max(g4);
+                                        let min_b: u32 = b0.min(b1).min(b2).min(b3).min(b4);
+                                        let max_b: u32 = b0.max(b1).max(b2).max(b3).max(b4);
+                                        if (ok_bits & (1 << lane)) != 0 {
+                                            let prev_ox: f32 = pox_arr[lane];
+                                            let prev_oy: f32 = poy_arr[lane];
+                                            if (-0.5..=max_ox).contains(&prev_ox)
+                                                && (-0.5..=max_oy).contains(&prev_oy)
+                                            {
+                                                let px_i: usize = ((prev_ox + 0.5).max(0.0)
+                                                    as usize)
+                                                    .min(dst_w_max);
+                                                let py_i: usize = ((prev_oy + 0.5).max(0.0)
+                                                    as usize)
+                                                    .min(dst_h_max);
+                                                let prev_stored_inv_w: f32 =
+                                                    *hist_depth_ptr.add(py_i * dst_w + px_i);
+                                                if prev_stored_inv_w > 1.0e-6
+                                                    && (d_cur - prev_stored_inv_w).abs()
+                                                        <= d_cur.max(prev_stored_inv_w)
+                                                            * TSR_DISOCCLUSION_REL_DEPTH
+                                                {
+                                                    let cx: f32 =
+                                                        prev_ox.clamp(0.0, dst_w_max as f32);
+                                                    let cy: f32 =
+                                                        prev_oy.clamp(0.0, dst_h_max as f32);
+                                                    let hx0: usize = cx as usize;
+                                                    let hy0: usize = cy as usize;
+                                                    let hx1: usize = (hx0 + 1).min(dst_w_max);
+                                                    let hy1: usize = (hy0 + 1).min(dst_h_max);
+                                                    let hwx: u64 =
+                                                        ((cx - (hx0 as f32)) * 256.0) as u64;
+                                                    let hwy: u64 =
+                                                        ((cy - (hy0 as f32)) * 256.0) as u64;
+                                                    let (hr, hg, hb): (u32, u32, u32) =
+                                                        Self::sample_swar_rows_ptr(
+                                                            hist_ptr,
+                                                            (
+                                                                hy0 * dst_row_bytes,
+                                                                hy1 * dst_row_bytes,
+                                                                hwy,
+                                                            ),
+                                                            (hx0 * 4, hx1 * 4, hwx),
+                                                        );
+                                                    let clamped_r: u32 = hr.clamp(min_r, max_r);
+                                                    let clamped_g: u32 = hg.clamp(min_g, max_g);
+                                                    let clamped_b: u32 = hb.clamp(min_b, max_b);
+                                                    let motion_px: f32 = (prev_ox
+                                                        - ((dst_x + lane) as f32))
+                                                        .abs()
+                                                        .max((prev_oy - (dst_y as f32)).abs());
+                                                    let motion_t: f32 =
+                                                        (motion_px * 0.12).clamp(0.0, 1.0);
+                                                    let hw: u32 = delta_hist_w
+                                                        .mul_add(motion_t, base_hist_w)
+                                                        as u32;
+                                                    let cw_i: u32 = 256 - hw;
+                                                    out_r =
+                                                        (out_r * cw_i + clamped_r * hw + 128) >> 8;
+                                                    out_g =
+                                                        (out_g * cw_i + clamped_g * hw + 128) >> 8;
+                                                    out_b =
+                                                        (out_b * cw_i + clamped_b * hw + 128) >> 8;
+                                                }
+                                            }
+                                        }
+                                        if sharp_i32 > 1 {
+                                            let avg_r: i32 =
+                                                (((r0 + r1 + r2 + r3 + r4 + 2) * 52_429) >> 18)
+                                                    as i32;
+                                            let avg_g: i32 =
+                                                (((g0 + g1 + g2 + g3 + g4 + 2) * 52_429) >> 18)
+                                                    as i32;
+                                            let avg_b: i32 =
+                                                (((b0 + b1 + b2 + b3 + b4 + 2) * 52_429) >> 18)
+                                                    as i32;
+                                            let sr: i32 = (out_r as i32)
+                                                + ((((out_r as i32) - avg_r) * sharp_i32) >> 8);
+                                            let sg: i32 = (out_g as i32)
+                                                + ((((out_g as i32) - avg_g) * sharp_i32) >> 8);
+                                            let sb: i32 = (out_b as i32)
+                                                + ((((out_b as i32) - avg_b) * sharp_i32) >> 8);
+                                            out_r = sr.clamp(min_r as i32, max_r as i32) as u32;
+                                            out_g = sg.clamp(min_g as i32, max_g as i32) as u32;
+                                            out_b = sb.clamp(min_b as i32, max_b as i32) as u32;
+                                        }
+                                    }
+                                    let lb: usize = lane * 4;
+                                    quad_bytes[lb] = out_r as u8;
+                                    quad_bytes[lb + 1] = out_g as u8;
+                                    quad_bytes[lb + 2] = out_b as u8;
+                                }
+                                let packed_v: core::arch::x86_64::__m128i =
+                                    core::arch::x86_64::_mm_loadu_si128(quad_bytes.as_ptr().cast());
+                                core::arch::x86_64::_mm_storeu_si128(
+                                    out_row_ptr.add(dst_x * 4).cast(),
+                                    packed_v,
+                                );
+                                core::arch::x86_64::_mm_storeu_si128(
+                                    next_hist_row_ptr.add(dst_x * 4).cast(),
+                                    packed_v,
+                                );
+                                core::arch::x86_64::_mm_storeu_ps(
                                     next_depth_row_ptr.add(dst_x),
                                     dil_v,
                                 );
