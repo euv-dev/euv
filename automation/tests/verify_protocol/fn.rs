@@ -236,17 +236,17 @@ fn universal_ai_protocol_dispatcher_serves_all_six_operations() {
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(12.0))
-            Background::new(COLOR_WHITE)
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(12.0))
+            Paint::Background(COLOR_WHITE)
         });
         let label: NodeId = ctx.text(
             "Protocol Host".to_string(),
             style! {
-                FontSize::new(14.0)
-                TextColor::new(Color::hex(0x18181B))
+                Text::Size(14.0)
+                Text::Color(Color::hex(0x18181B))
             },
         );
         ctx.append(root, label);
@@ -313,16 +313,16 @@ fn dev_automation_bridge_exposes_all_five_verify_protocol_http_endpoints() {
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Background::new(COLOR_WHITE)
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Paint::Background(COLOR_WHITE)
         });
         let label: NodeId = ctx.text(
             "Bridge Check".to_string(),
             style! {
-                FontSize::new(14.0)
-                TextColor::new(Color::hex(0x18181B))
+                Text::Size(14.0)
+                Text::Color(Color::hex(0x18181B))
             },
         );
         ctx.append(root, label);

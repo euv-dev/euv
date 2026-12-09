@@ -93,7 +93,7 @@ Hyperlinks work for [internal relative docs](./getting-started.md), [same-page a
 > Essential architecture rule: inactive pages default to `PageRetention::Freeze`, suspending reactive effects and 3D engines until resumed.
 
 > [!WARNING]
-> Always place each declaration inside `style! { ... }` on its own line without trailing semicolons — multiple rules on one line produce a compile-time error.
+> Always place each declaration inside `style! { ... }` on its own line using the 7 typed domain enums (`Flex`, `Layout`, `Size`, `Space`, `Paint`, `Text`, `Interact`) with zero trailing semicolons — legacy bare enums, legacy wrappers, legacy `key: value` entries, or multiple rules on one line produce a compile-time error.
 
 > [!CAUTION]
 > Legacy `Mountable` and `Style::empty()` APIs have been removed; migrate all code to `Component`, `Lifecycle`, and `Style::default()`.
@@ -170,9 +170,9 @@ impl DemoPage {
     pub fn render(&self) -> NodeId {
         let count: LocalState<i32> = state!(42);
         let card_style: Style = style! {
-            AlignItems::Center
-            Overflow::Hidden
-            Width::new(Length::Percent(100.0))
+            Flex::AlignItems(Center)
+            Layout::Overflow(Hidden)
+            Size::Width(Length::Percent(100.0))
         };
         let label_text = move || -> String { format!("Count: {}", count.get()) };
         view! {

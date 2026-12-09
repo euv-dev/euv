@@ -388,107 +388,107 @@ impl EuvDateRangePicker {
         let trigger_idle: SurfaceColors = Self::trigger_colors(init_palette, false);
         let card_surface: SurfaceColors = init_palette.surface(SurfaceRole::Card);
         let root_base_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_XS)
-            if disabled { Opacity::new(PICKER_DISABLED_OPACITY) } else { Opacity::new(1.0) }
-            if disabled { PointerEvents::None } else { PointerEvents::Auto }
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_XS)
+            if disabled { Paint::Opacity(PICKER_DISABLED_OPACITY) } else { Paint::Opacity(1.0) }
+            Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let trigger_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(init_geometry.get_control_md()))
-            Padding::new(Edges::symmetric(0.0, SPACE_MD))
-            JustifyContent::SpaceBetween
-            AlignItems::Center
-            Gap::new(SPACE_SM)
-            Background::new(trigger_idle.get_bg())
-            Border::new(init_geometry.get_border_width(), trigger_idle.get_border())
-            Radius::new(init_geometry.get_radius_md())
-            Overflow::Hidden
-            CursorIcon::Pointer
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(init_geometry.get_control_md()))
+            Space::Padding(Edges::symmetric(0.0, SPACE_MD))
+            Flex::JustifyContent(SpaceBetween)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
+            Paint::Background(trigger_idle.get_bg())
+            Paint::Border(Border::new(init_geometry.get_border_width(), trigger_idle.get_border()))
+            Paint::Radius(init_geometry.get_radius_md())
+            Layout::Overflow(Hidden)
+            Interact::Cursor(Pointer)
         };
         let trigger_text_style: Style = style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            FontSize::new(13.0)
-            TextColor::new(trigger_idle.get_fg())
-            TextOverflow::Ellipsis
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Text::Size(13.0)
+            Text::Color(trigger_idle.get_fg())
+            Text::Overflow(Ellipsis)
         };
         let clear_btn_idle: SurfaceColors =
             init_palette.interaction_colors(InteractionRole::GhostSurface, false, false, false);
         let clear_btn_style: Style = style! {
-            if init_range.is_empty() { Display::None } else { Display::Flex }
-            Width::new(Length::Px(22.0))
-            Height::new(Length::Px(22.0))
-            JustifyContent::Center
-            AlignItems::Center
-            Background::new(clear_btn_idle.get_bg())
-            Radius::new(RADIUS_PILL)
-            CursorIcon::Pointer
-            StopEventPropagation::new(true)
+            Layout::Display(if init_range.is_empty() { Display::None } else { Display::Flex })
+            Size::Width(Length::Number(22.0))
+            Size::Height(Length::Number(22.0))
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
+            Paint::Background(clear_btn_idle.get_bg())
+            Paint::Radius(RADIUS_PILL)
+            Interact::Cursor(Pointer)
+            Interact::StopEvent(true)
         };
         let clear_text_style: Style = style! {
-            FontSize::new(12.0)
-            FontWeight::SemiBold
-            TextColor::new(clear_btn_idle.get_fg())
+            Text::Size(12.0)
+            Text::Weight(SemiBold)
+            Text::Color(clear_btn_idle.get_fg())
         };
         let chevron_style: Style = style! {
-            Width::new(Length::Px(12.0))
-            Height::new(Length::Px(12.0))
-            FlexShrink::new(0.0)
+            Size::Width(Length::Number(12.0))
+            Size::Height(Length::Number(12.0))
+            Flex::Shrink(0.0)
         };
         let popover_style: Style = style! {
-            if init_open { Display::Flex } else { Display::None }
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_SM)
-            Background::new(card_surface.get_bg())
-            Border::new(init_geometry.get_border_width(), card_surface.get_border())
-            Radius::new(init_geometry.get_radius_lg())
-            init_geometry.get_shadow_md()
-            Overflow::Hidden
+            Layout::Display(if init_open { Display::Flex } else { Display::None })
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_SM)
+            Paint::Background(card_surface.get_bg())
+            Paint::Border(Border::new(init_geometry.get_border_width(), card_surface.get_border()))
+            Paint::Radius(init_geometry.get_radius_lg())
+            Paint::Shadow(init_geometry.get_shadow_md())
+            Layout::Overflow(Hidden)
         };
         let presets_row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexWrap::Wrap
-            Gap::new(SPACE_XS)
+            Size::Width(Length::Percent(100.0))
+            Flex::Wrap(Wrap)
+            Space::Gap(SPACE_XS)
         };
         let nav_row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            JustifyContent::SpaceBetween
-            AlignItems::Center
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Percent(100.0))
+            Flex::JustifyContent(SpaceBetween)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
         };
         let nav_btn_idle: SurfaceColors =
             init_palette.interaction_colors(InteractionRole::OutlineSurface, false, false, false);
         let nav_btn_style: Style = style! {
-            Width::new(Length::Px(28.0))
-            Height::new(Length::Px(28.0))
-            JustifyContent::Center
-            AlignItems::Center
-            Background::new(nav_btn_idle.get_bg())
-            Border::new(init_geometry.get_border_width(), nav_btn_idle.get_border())
-            Radius::new(init_geometry.get_radius_md())
-            CursorIcon::Pointer
+            Size::Width(Length::Number(28.0))
+            Size::Height(Length::Number(28.0))
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
+            Paint::Background(nav_btn_idle.get_bg())
+            Paint::Border(Border::new(init_geometry.get_border_width(), nav_btn_idle.get_border()))
+            Paint::Radius(init_geometry.get_radius_md())
+            Interact::Cursor(Pointer)
         };
         let nav_btn_text_style: Style = style! {
-            FontSize::new(13.0)
-            FontWeight::SemiBold
-            TextColor::new(nav_btn_idle.get_fg())
+            Text::Size(13.0)
+            Text::Weight(SemiBold)
+            Text::Color(nav_btn_idle.get_fg())
         };
         let month_title_style: Style = style! {
-            FontSize::new(13.0)
-            FontWeight::SemiBold
-            TextColor::new(card_surface.get_fg())
+            Text::Size(13.0)
+            Text::Weight(SemiBold)
+            Text::Color(card_surface.get_fg())
         };
         let weekday_row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(CONTROL_INSET)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(CONTROL_INSET)
         };
         let grid_col_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(CONTROL_INSET)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(CONTROL_INSET)
         };
         let placeholder_for_label: String = resolved_placeholder;
         let trigger_label_fn = move || -> String {
@@ -504,21 +504,21 @@ impl EuvDateRangePicker {
             let (yr, mo): (i32, u8) = view_ym.get();
             format!("{} {yr}", EuvCalendarDate::month_name(mo))
         };
-        let on_toggle_open = move |_: &UiEvent| {
+        let on_toggle_open = move |_: &Event| {
             if !disabled {
                 let _: bool = open_sig.set(!open_sig.get_untracked());
             }
         };
-        let on_clear = move |_: &UiEvent| {
+        let on_clear = move |_: &Event| {
             let _: bool = range_sig.set_if_changed(EuvDateRange::default());
             let _: bool = hovered_day.set_if_changed(None);
         };
-        let on_prev_month = move |_: &UiEvent| {
+        let on_prev_month = move |_: &Event| {
             let (yr, mo): (i32, u8) = view_ym.get_untracked();
             let prev: EuvCalendarDate = EuvCalendarDate::new(yr, mo, 1).prev_month();
             let _: bool = view_ym.set_if_changed((prev.get_year(), prev.get_month()));
         };
-        let on_next_month = move |_: &UiEvent| {
+        let on_next_month = move |_: &Event| {
             let (yr, mo): (i32, u8) = view_ym.get_untracked();
             let next: EuvCalendarDate = EuvCalendarDate::new(yr, mo, 1).next_month();
             let _: bool = view_ym.set_if_changed((next.get_year(), next.get_month()));
@@ -557,21 +557,21 @@ impl EuvDateRangePicker {
         for preset in presets.into_iter() {
             let mut p_txt: NodeId = NodeId::default();
             let p_style: Style = style! {
-                Height::new(Length::Px(26.0))
-                Padding::new(Edges::symmetric(0.0, SPACE_SM))
-                JustifyContent::Center
-                AlignItems::Center
-                Background::new(preset_idle.get_bg())
-                Border::new(init_geometry.get_border_width(), preset_idle.get_border())
-                Radius::new(init_geometry.get_radius_sm())
-                CursorIcon::Pointer
+                Size::Height(Length::Number(26.0))
+                Space::Padding(Edges::symmetric(0.0, SPACE_SM))
+                Flex::JustifyContent(Center)
+                Flex::AlignItems(Center)
+                Paint::Background(preset_idle.get_bg())
+                Paint::Border(Border::new(init_geometry.get_border_width(), preset_idle.get_border()))
+                Paint::Radius(init_geometry.get_radius_sm())
+                Interact::Cursor(Pointer)
             };
             let p_txt_style: Style = style! {
-                FontSize::new(11.0)
-                FontWeight::Medium
-                TextColor::new(preset_idle.get_fg())
+                Text::Size(11.0)
+                Text::Weight(Medium)
+                Text::Color(preset_idle.get_fg())
             };
-            let on_preset = move |_: &UiEvent| {
+            let on_preset = move |_: &Event| {
                 let resolved: EuvDateRange = preset.resolve(anchor_today);
                 let _: bool = range_sig.set_if_changed(resolved);
                 if let Some(s) = resolved.start_date() {
@@ -614,16 +614,16 @@ impl EuvDateRangePicker {
         for wd in DATE_RANGE_WEEKDAYS.into_iter() {
             let mut wd_txt: NodeId = NodeId::default();
             let wd_cell_style: Style = style! {
-                FlexGrow::new(1.0)
-                FlexBasis::new(Length::Px(0.0))
-                Height::new(Length::Px(22.0))
-                JustifyContent::Center
-                AlignItems::Center
+                Flex::Grow(1.0)
+                Flex::Basis(Length::Number(0.0))
+                Size::Height(Length::Number(22.0))
+                Flex::JustifyContent(Center)
+                Flex::AlignItems(Center)
             };
             let wd_txt_style: Style = style! {
-                FontSize::new(11.0)
-                FontWeight::Medium
-                TextColor::new(weekday_fg)
+                Text::Size(11.0)
+                Text::Weight(Medium)
+                Text::Color(weekday_fg)
             };
             let wd_node: NodeId = view! {
                 row {
@@ -656,9 +656,9 @@ impl EuvDateRangePicker {
                     let slot: usize = week_idx * 7 + col_idx;
                     if slot < leading || slot >= total_slots {
                         let empty_cell_style: Style = style! {
-                            FlexGrow::new(1.0)
-                            FlexBasis::new(Length::Px(0.0))
-                            Height::new(Length::Px(DATE_CELL_HEIGHT))
+                            Flex::Grow(1.0)
+                            Flex::Basis(Length::Number(0.0))
+                            Size::Height(Length::Number(DATE_CELL_HEIGHT))
                         };
                         let empty_node: NodeId = view! {
                             view {
@@ -676,21 +676,21 @@ impl EuvDateRangePicker {
                     let cell_colors: SurfaceColors =
                         Self::day_cell_colors(live_p, is_ep, in_span, is_hov);
                     let cell_style: Style = style! {
-                        FlexGrow::new(1.0)
-                        FlexBasis::new(Length::Px(0.0))
-                        Height::new(Length::Px(DATE_CELL_HEIGHT))
-                        JustifyContent::Center
-                        AlignItems::Center
-                        Background::new(cell_colors.get_bg())
-                        Radius::new(live_g.get_radius_sm())
-                        CursorIcon::Pointer
+                        Flex::Grow(1.0)
+                        Flex::Basis(Length::Number(0.0))
+                        Size::Height(Length::Number(DATE_CELL_HEIGHT))
+                        Flex::JustifyContent(Center)
+                        Flex::AlignItems(Center)
+                        Paint::Background(cell_colors.get_bg())
+                        Paint::Radius(live_g.get_radius_sm())
+                        Interact::Cursor(Pointer)
                     };
                     let cell_txt_style: Style = style! {
-                        FontSize::new(12.0)
-                        if is_ep { FontWeight::SemiBold } else { FontWeight::Normal }
-                        TextColor::new(cell_colors.get_fg())
+                        Text::Size(12.0)
+                        Text::Weight(if is_ep { FontWeight::SemiBold } else { FontWeight::Normal })
+                        Text::Color(cell_colors.get_fg())
                     };
-                    let on_day_click = move |_: &UiEvent| {
+                    let on_day_click = move |_: &Event| {
                         let prev_r: EuvDateRange = range_sig.get_untracked();
                         let next_r: EuvDateRange = prev_r.apply_click(cell_date);
                         let _: bool = range_sig.set_if_changed(next_r);
@@ -713,11 +713,11 @@ impl EuvDateRangePicker {
                         }
                     };
                     let mut inner_ctx: Context = current_context();
-                    inner_ctx.on_hover(cell_node, move |ev: &UiEvent| match ev.get_kind() {
-                        UiEventKind::PointerEnter => {
+                    inner_ctx.on_hover(cell_node, move |ev: &Event| match ev.get_kind() {
+                        EventKind::PointerEnter => {
                             let _: bool = hovered_day.set_if_changed(Some(cell_date));
                         }
-                        UiEventKind::PointerLeave
+                        EventKind::PointerLeave
                             if hovered_day.get_untracked() == Some(cell_date) =>
                         {
                             let _: bool = hovered_day.set_if_changed(None);
@@ -727,8 +727,8 @@ impl EuvDateRangePicker {
                     cells.push(cell_node);
                 }
                 let week_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Gap::new(CONTROL_INSET)
+                    Size::Width(Length::Percent(100.0))
+                    Space::Gap(CONTROL_INSET)
                 };
                 let week_node: NodeId = view! {
                     row {
@@ -841,10 +841,10 @@ impl EuvDateRangePicker {
                 }
             }
         };
-        let on_key_close = move |ui_event: &UiEvent| {
+        let on_key_close = move |ui_event: &Event| {
             if matches!(
                 ui_event.get_kind(),
-                UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+                EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
             ) {
                 let _: bool = open_sig.set_if_changed(false);
             }
@@ -1478,35 +1478,35 @@ impl EuvRangeSlider {
         };
         let badge_surface: SurfaceColors = init_palette.surface(SurfaceRole::Secondary);
         let root_base_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(40.0))
-            AlignItems::Center
-            Gap::new(SPACE_SM)
-            StopEventPropagation::new(true)
-            if disabled { Opacity::new(PICKER_DISABLED_OPACITY) } else { Opacity::new(1.0) }
-            if disabled { PointerEvents::None } else { PointerEvents::Auto }
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(40.0))
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
+            Interact::StopEvent(true)
+            if disabled { Paint::Opacity(PICKER_DISABLED_OPACITY) } else { Paint::Opacity(1.0) }
+            Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let badge_style: Style = style! {
-            MinWidth::new(Length::Px(44.0))
-            Height::new(Length::Px(24.0))
-            Padding::new(Edges::symmetric(0.0, SPACE_XS))
-            JustifyContent::Center
-            AlignItems::Center
-            Background::new(badge_surface.get_bg())
-            Border::new(init_geometry.get_border_width(), badge_surface.get_border())
-            Radius::new(init_geometry.get_radius_sm())
+            Size::MinWidth(Length::Number(44.0))
+            Size::Height(Length::Number(24.0))
+            Space::Padding(Edges::symmetric(0.0, SPACE_XS))
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
+            Paint::Background(badge_surface.get_bg())
+            Paint::Border(Border::new(init_geometry.get_border_width(), badge_surface.get_border()))
+            Paint::Radius(init_geometry.get_radius_sm())
         };
         let badge_text_style: Style = style! {
-            FontSize::new(11.0)
-            FontWeight::Medium
-            TextColor::new(badge_surface.get_fg())
+            Text::Size(11.0)
+            Text::Weight(Medium)
+            Text::Color(badge_surface.get_fg())
         };
         let canvas_style: Style = style! {
-            FlexGrow::new(1.0)
-            Height::new(Length::Px(40.0))
-            StopEventPropagation::new(true)
-            CursorIcon::Pointer
+            Flex::Grow(1.0)
+            Size::Height(Length::Number(40.0))
+            Interact::StopEvent(true)
+            Interact::Cursor(Pointer)
         };
         let low_text = move || -> String { format!("{:.1}", range_sig.get().0) };
         let high_text = move || -> String { format!("{:.1}", range_sig.get().1) };
@@ -1547,13 +1547,13 @@ impl EuvRangeSlider {
         let drag_down: Rc<Cell<bool>> = Rc::clone(&dragging);
         let thumb_down: Rc<Cell<bool>> = Rc::clone(&active_thumb_high);
         let split_down: Rc<Cell<Option<f32>>> = Rc::clone(&pending_split);
-        ctx.on_pointer_down(track_node, move |ui_event: &UiEvent| {
+        ctx.on_pointer_down(track_node, move |ui_event: &Event| {
             if disabled {
                 return;
             }
             drag_down.set(true);
             split_down.set(None);
-            if let UiEventKind::PointerDown(pos) = ui_event.get_kind()
+            if let EventKind::PointerDown(pos) = ui_event.get_kind()
                 && let Some(bounds) = scene_down.node_screen_bounds(track_node)
             {
                 let (track_x, track_w): (f32, f32) = Self::track_span(bounds);
@@ -1600,11 +1600,11 @@ impl EuvRangeSlider {
         let drag_move: Rc<Cell<bool>> = Rc::clone(&dragging);
         let thumb_move: Rc<Cell<bool>> = Rc::clone(&active_thumb_high);
         let split_move: Rc<Cell<Option<f32>>> = Rc::clone(&pending_split);
-        ctx.on_pointer_move(track_node, move |ui_event: &UiEvent| {
+        ctx.on_pointer_move(track_node, move |ui_event: &Event| {
             if disabled || !drag_move.get() {
                 return;
             }
-            if let UiEventKind::PointerMove(pos) = ui_event.get_kind()
+            if let EventKind::PointerMove(pos) = ui_event.get_kind()
                 && let Some(bounds) = scene_move.node_screen_bounds(track_node)
             {
                 let (track_x, track_w): (f32, f32) = Self::track_span(bounds);
@@ -1637,7 +1637,7 @@ impl EuvRangeSlider {
         let scene_up: SceneHandle = ctx.get_scene().clone();
         let drag_up: Rc<Cell<bool>> = Rc::clone(&dragging);
         let split_up: Rc<Cell<Option<f32>>> = Rc::clone(&pending_split);
-        ctx.on_pointer_up(track_node, move |_: &UiEvent| {
+        ctx.on_pointer_up(track_node, move |_: &Event| {
             drag_up.set(false);
             split_up.set(None);
             scene_up.with_write(
@@ -1650,7 +1650,7 @@ impl EuvRangeSlider {
         let scene_cancel: SceneHandle = ctx.get_scene().clone();
         let drag_cancel: Rc<Cell<bool>> = Rc::clone(&dragging);
         let split_cancel: Rc<Cell<Option<f32>>> = Rc::clone(&pending_split);
-        ctx.on_pointer_cancel(track_node, move |_: &UiEvent| {
+        ctx.on_pointer_cancel(track_node, move |_: &Event| {
             drag_cancel.set(false);
             split_cancel.set(None);
             scene_cancel.with_write(
@@ -1662,11 +1662,11 @@ impl EuvRangeSlider {
         });
         let scene_key: SceneHandle = ctx.get_scene().clone();
         let thumb_key: Rc<Cell<bool>> = Rc::clone(&active_thumb_high);
-        ctx.on_key(track_node, move |ui_event: &UiEvent| {
+        ctx.on_key(track_node, move |ui_event: &Event| {
             if disabled {
                 return;
             }
-            let UiEventKind::KeyDown(code, _) = ui_event.get_kind() else {
+            let EventKind::KeyDown(code, _) = ui_event.get_kind() else {
                 return;
             };
             let delta: f32 = if step_v > 0.0 { step_v } else { span * 0.05 };
@@ -1919,7 +1919,7 @@ impl EuvFileUpload {
     #[must_use]
     pub fn on_pick<CallbackFn>(mut self, callback: CallbackFn) -> Self
     where
-        CallbackFn: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&Event) + 'static,
     {
         let _: &mut Self = self.set_on_pick(Some(Rc::new(RefCell::new(callback))));
         self
@@ -2147,38 +2147,38 @@ impl EuvFileUpload {
         let meta_fg: Color = init_palette
             .readable_foreground_with(init_palette.get_muted_foreground(), drop_idle.get_bg());
         let root_base_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_SM)
-            if disabled { Opacity::new(PICKER_DISABLED_OPACITY) } else { Opacity::new(1.0) }
-            if disabled { PointerEvents::None } else { PointerEvents::Auto }
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_SM)
+            if disabled { Paint::Opacity(PICKER_DISABLED_OPACITY) } else { Paint::Opacity(1.0) }
+            Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let dropzone_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_LG))
-            AlignItems::Center
-            JustifyContent::Center
-            Gap::new(SPACE_XS)
-            Background::new(drop_idle.get_bg())
-            Border::new(init_geometry.get_border_width(), drop_idle.get_border())
-            Radius::new(init_geometry.get_radius_lg())
-            CursorIcon::Pointer
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_LG))
+            Flex::AlignItems(Center)
+            Flex::JustifyContent(Center)
+            Space::Gap(SPACE_XS)
+            Paint::Background(drop_idle.get_bg())
+            Paint::Border(Border::new(init_geometry.get_border_width(), drop_idle.get_border()))
+            Paint::Radius(init_geometry.get_radius_lg())
+            Interact::Cursor(Pointer)
         };
         let prompt_style: Style = style! {
-            FontSize::new(13.0)
-            FontWeight::Medium
-            TextColor::new(drop_idle.get_fg())
+            Text::Size(13.0)
+            Text::Weight(Medium)
+            Text::Color(drop_idle.get_fg())
         };
         let meta_style: Style = style! {
-            FontSize::new(12.0)
-            TextColor::new(meta_fg)
+            Text::Size(12.0)
+            Text::Color(meta_fg)
         };
         let list_col_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_XS)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_XS)
         };
-        let on_pick_cb: Option<UiEventHandler> = on_pick.clone();
-        let on_drop_click = move |ui_event: &UiEvent| {
+        let on_pick_cb: Option<EventHandler> = on_pick.clone();
+        let on_drop_click = move |ui_event: &Event| {
             if disabled {
                 return;
             }
@@ -2215,43 +2215,43 @@ impl EuvFileUpload {
                     EuvUploadStatus::Error => (FILE_STATUS_ERROR, EuvTone::Destructive),
                 };
                 let card_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Padding::new(Edges::all(SPACE_SM))
-                    Gap::new(SPACE_XS)
-                    Background::new(c_surf.get_bg())
-                    Border::new(live_g.get_border_width(), c_surf.get_border())
-                    Radius::new(live_g.get_radius_md())
+                    Size::Width(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_SM))
+                    Space::Gap(SPACE_XS)
+                    Paint::Background(c_surf.get_bg())
+                    Paint::Border(Border::new(live_g.get_border_width(), c_surf.get_border()))
+                    Paint::Radius(live_g.get_radius_md())
                 };
                 let top_row_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    JustifyContent::SpaceBetween
-                    AlignItems::Center
-                    Gap::new(SPACE_SM)
+                    Size::Width(Length::Percent(100.0))
+                    Flex::JustifyContent(SpaceBetween)
+                    Flex::AlignItems(Center)
+                    Space::Gap(SPACE_SM)
                 };
                 let info_col_style: Style = style! {
-                    FlexGrow::new(1.0)
-                    FlexShrink::new(1.0)
-                    MinWidth::new(Length::Px(0.0))
-                    Gap::new(2.0)
+                    Flex::Grow(1.0)
+                    Flex::Shrink(1.0)
+                    Size::MinWidth(Length::Number(0.0))
+                    Space::Gap(2.0)
                 };
                 let name_style: Style = style! {
-                    FontSize::new(13.0)
-                    FontWeight::Medium
-                    TextColor::new(c_surf.get_fg())
-                    TextOverflow::Ellipsis
+                    Text::Size(13.0)
+                    Text::Weight(Medium)
+                    Text::Color(c_surf.get_fg())
+                    Text::Overflow(Ellipsis)
                 };
                 let size_style: Style = style! {
-                    FontSize::new(11.0)
-                    TextColor::new(muted_fg)
+                    Text::Size(11.0)
+                    Text::Color(muted_fg)
                 };
                 let actions_row_style: Style = style! {
-                    AlignItems::Center
-                    Gap::new(SPACE_XS)
-                    FlexShrink::new(0.0)
+                    Flex::AlignItems(Center)
+                    Space::Gap(SPACE_XS)
+                    Flex::Shrink(0.0)
                 };
                 let err_style: Style = style! {
-                    FontSize::new(11.0)
-                    TextColor::new(err_fg)
+                    Text::Size(11.0)
+                    Text::Color(err_fg)
                 };
                 let retry_id: String = item_id.clone();
                 let retry_cb_local: Option<EuvFileItemCallback> = on_retry_cb.clone();
@@ -2259,7 +2259,7 @@ impl EuvFileUpload {
                     .outline()
                     .small()
                     .disabled(disabled)
-                    .on_click(move |_: &UiEvent| {
+                    .on_click(move |_: &Event| {
                         let _: bool = Self::retry_file(files_sig, &retry_id);
                         if let Some(cb) = retry_cb_local.as_ref()
                             && let Ok(mut func) = cb.try_borrow_mut()
@@ -2274,7 +2274,7 @@ impl EuvFileUpload {
                     .ghost()
                     .small()
                     .disabled(disabled)
-                    .on_click(move |_: &UiEvent| {
+                    .on_click(move |_: &Event| {
                         let _: bool = Self::remove_file(files_sig, &remove_id);
                         if let Some(cb) = remove_cb_local.as_ref()
                             && let Ok(mut func) = cb.try_borrow_mut()

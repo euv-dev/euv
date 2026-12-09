@@ -135,10 +135,10 @@ impl EuvDescriptions {
                 let pal: ThemePalette = live.get_palette();
                 let geo: ThemeGeometry = live.get_geometry();
                 let mut st: Style = style! {
-                    FlexDirection::Column
-                    Width::new(Length::Percent(100.0))
-                    Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
-                    Gap::new(SPACE_XS)
+                    Flex::Direction(Column)
+                    Size::Width(Length::Percent(100.0))
+                    Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                    Space::Gap(SPACE_XS)
                 };
                 if bordered {
                     let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
@@ -153,37 +153,37 @@ impl EuvDescriptions {
             let lbl_style = move || -> Style {
                 let live: ThemeTokens = use_live_tokens(base_tokens);
                 style! {
-                    Width::new(Length::Percent(100.0))
-                    FontSize::new(12.0)
-                    FontWeight::Medium
-                    TextColor::new(live.get_palette().get_muted_foreground())
+                    Size::Width(Length::Percent(100.0))
+                    Text::Size(12.0)
+                    Text::Weight(Medium)
+                    Text::Color(live.get_palette().get_muted_foreground())
                 }
             };
             let val_row_style: Style = style! {
-                FlexDirection::Row
-                Width::new(Length::Percent(100.0))
-                JustifyContent::SpaceBetween
-                AlignItems::Center
-                Gap::new(SPACE_SM)
+                Flex::Direction(Row)
+                Size::Width(Length::Percent(100.0))
+                Flex::JustifyContent(SpaceBetween)
+                Flex::AlignItems(Center)
+                Space::Gap(SPACE_SM)
             };
             let val_style = move || -> Style {
                 let live: ThemeTokens = use_live_tokens(base_tokens);
                 let card_s: SurfaceColors = live.get_palette().surface(SurfaceRole::Card);
                 style! {
-                    FlexGrow::new(1.0)
-                    FlexShrink::new(1.0)
-                    MinWidth::new(Length::Px(0.0))
-                    FontSize::new(13.5)
-                    FontWeight::SemiBold
-                    TextOverflow::Wrap
-                    TextColor::new(card_s.get_fg())
+                    Flex::Grow(1.0)
+                    Flex::Shrink(1.0)
+                    Size::MinWidth(Length::Number(0.0))
+                    Text::Size(13.5)
+                    Text::Weight(SemiBold)
+                    Text::Overflow(Wrap)
+                    Text::Color(card_s.get_fg())
                 }
             };
             let copy_btn_opt: Option<NodeId> = if is_copyable {
                 let val_for_copy: String = val_txt.clone();
                 let ctx_copy: Context = ctx.clone();
                 let timer_for_copy: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
-                let on_copy_click = move |_: &UiEvent| {
+                let on_copy_click = move |_: &Event| {
                     let _: bool = ctx_copy.copy_to_clipboard(val_for_copy.as_str());
                     let _: bool = copied_idx.set_if_changed(Some(idx));
                     schedule_copy_feedback_reset(&ctx_copy, &timer_for_copy, move || {
@@ -247,47 +247,47 @@ impl EuvDescriptions {
             let geo: ThemeGeometry = live.get_geometry();
             let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
             let st: Style = style! {
-                FlexDirection::Column
-                Width::new(Length::Percent(100.0))
-                Padding::new(Edges::all(SPACE_MD))
-                Gap::new(SPACE_MD)
-                Background::new(card_s.get_bg())
-                Border::new(geo.get_border_width(), card_s.get_border())
-                Radius::new(geo.get_radius_lg())
+                Flex::Direction(Column)
+                Size::Width(Length::Percent(100.0))
+                Space::Padding(Edges::all(SPACE_MD))
+                Space::Gap(SPACE_MD)
+                Paint::Background(card_s.get_bg())
+                Paint::Border(Border::new(geo.get_border_width(), card_s.get_border()))
+                Paint::Radius(geo.get_radius_lg())
             };
             st.with_overrides(opt_style)
         };
         let heading_row_style: Style = style! {
-            FlexDirection::Row
-            Width::new(Length::Percent(100.0))
-            AlignItems::Stretch
-            Gap::new(SPACE_SM)
+            Flex::Direction(Row)
+            Size::Width(Length::Percent(100.0))
+            Flex::AlignItems(Stretch)
+            Space::Gap(SPACE_SM)
         };
         let accent_bar_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                Width::new(Length::Px(4.0))
-                MinHeight::new(Length::Px(18.0))
-                AlignSelf::Stretch
-                FlexShrink::new(0.0)
-                Radius::new(RADIUS_PILL)
-                Background::new(live.get_palette().get_primary())
+                Size::Width(Length::Number(4.0))
+                Size::MinHeight(Length::Number(18.0))
+                Flex::AlignSelf(Stretch)
+                Flex::Shrink(0.0)
+                Paint::Radius(RADIUS_PILL)
+                Paint::Background(live.get_palette().get_primary())
             }
         };
         let heading_txt_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                FontSize::new(live.get_geometry().get_font_heading())
-                FontWeight::SemiBold
-                TextColor::new(live.get_palette().surface(SurfaceRole::Card).get_fg())
+                Text::Size(live.get_geometry().get_font_heading())
+                Text::Weight(SemiBold)
+                Text::Color(live.get_palette().surface(SurfaceRole::Card).get_fg())
             }
         };
         let grid_style = move || -> Style {
             let cols: u16 = Self::resolve_columns(bp_sig.get(), req_cols);
             style! {
-                GridColumns::new(cols)
-                Width::new(Length::Percent(100.0))
-                Gap::new(SPACE_SM)
+                Layout::GridColumns(cols)
+                Size::Width(Length::Percent(100.0))
+                Space::Gap(SPACE_SM)
             }
         };
         let a11y_lbl: String = if has_title {
@@ -447,23 +447,23 @@ impl EuvResult {
             let geo: ThemeGeometry = live.get_geometry();
             let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
             let st: Style = style! {
-                FlexDirection::Column
-                Width::new(Length::Percent(100.0))
-                Padding::new(Edges::all(SPACE_2XL))
-                AlignItems::Center
-                JustifyContent::Center
-                Gap::new(SPACE_MD)
-                Background::new(card_s.get_bg())
-                Border::new(geo.get_border_width(), card_s.get_border())
-                Radius::new(geo.get_radius_xl())
-                geo.get_shadow_sm()
+                Flex::Direction(Column)
+                Size::Width(Length::Percent(100.0))
+                Space::Padding(Edges::all(SPACE_2XL))
+                Flex::AlignItems(Center)
+                Flex::JustifyContent(Center)
+                Space::Gap(SPACE_MD)
+                Paint::Background(card_s.get_bg())
+                Paint::Border(Border::new(geo.get_border_width(), card_s.get_border()))
+                Paint::Radius(geo.get_radius_xl())
+                Paint::Shadow(geo.get_shadow_sm())
             };
             st.with_overrides(opt_style)
         };
         let icon_style: Style = style! {
-            Width::new(Length::Px(RESULT_ICON_SIZE))
-            Height::new(Length::Px(RESULT_ICON_SIZE))
-            FlexShrink::new(0.0)
+            Size::Width(Length::Number(RESULT_ICON_SIZE))
+            Size::Height(Length::Number(RESULT_ICON_SIZE))
+            Flex::Shrink(0.0)
         };
         let paint_status = move |bounds: Rect, display_list: &mut DisplayList| {
             let live: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -472,30 +472,30 @@ impl EuvResult {
         let title_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                FontSize::new(live.get_geometry().get_font_title())
-                FontWeight::Bold
-                TextAlign::Center
-                TextOverflow::Wrap
-                TextColor::new(live.get_palette().surface(SurfaceRole::Card).get_fg())
+                Text::Size(live.get_geometry().get_font_title())
+                Text::Weight(Bold)
+                Text::Align(Center)
+                Text::Overflow(Wrap)
+                Text::Color(live.get_palette().surface(SurfaceRole::Card).get_fg())
             }
         };
         let subtitle_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                MaxWidth::new(Length::Px(520.0))
-                FontSize::new(live.get_geometry().get_font_body())
-                TextAlign::Center
-                TextOverflow::Wrap
-                TextColor::new(live.get_palette().get_muted_foreground())
+                Size::MaxWidth(Length::Number(520.0))
+                Text::Size(live.get_geometry().get_font_body())
+                Text::Align(Center)
+                Text::Overflow(Wrap)
+                Text::Color(live.get_palette().get_muted_foreground())
             }
         };
         let actions_style: Style = style! {
-            FlexDirection::Row
-            FlexWrap::Wrap
-            JustifyContent::Center
-            AlignItems::Center
-            Gap::new(SPACE_SM)
-            Padding::new(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
+            Flex::Direction(Row)
+            Flex::Wrap(Wrap)
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
+            Space::Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
         };
         let a11y_lbl: String = title_owned.clone();
         view! {
@@ -579,22 +579,22 @@ impl EuvEmptyState {
             let geo: ThemeGeometry = live.get_geometry();
             let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
             let st: Style = style! {
-                FlexDirection::Column
-                Width::new(Length::Percent(100.0))
-                Padding::new(Edges::all(SPACE_2XL))
-                AlignItems::Center
-                JustifyContent::Center
-                Gap::new(SPACE_MD)
-                Background::new(card_s.get_bg())
-                Border::new(geo.get_border_width(), card_s.get_border())
-                Radius::new(geo.get_radius_lg())
+                Flex::Direction(Column)
+                Size::Width(Length::Percent(100.0))
+                Space::Padding(Edges::all(SPACE_2XL))
+                Flex::AlignItems(Center)
+                Flex::JustifyContent(Center)
+                Space::Gap(SPACE_MD)
+                Paint::Background(card_s.get_bg())
+                Paint::Border(Border::new(geo.get_border_width(), card_s.get_border()))
+                Paint::Radius(geo.get_radius_lg())
             };
             st.with_overrides(opt_style)
         };
         let illus_style: Style = style! {
-            Width::new(Length::Px(EMPTY_STATE_ICON_SIZE))
-            Height::new(Length::Px(EMPTY_STATE_ICON_SIZE))
-            FlexShrink::new(0.0)
+            Size::Width(Length::Number(EMPTY_STATE_ICON_SIZE))
+            Size::Height(Length::Number(EMPTY_STATE_ICON_SIZE))
+            Flex::Shrink(0.0)
         };
         let paint_illus = move |bounds: Rect, display_list: &mut DisplayList| {
             let live: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -603,21 +603,21 @@ impl EuvEmptyState {
         let title_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                FontSize::new(live.get_geometry().get_font_heading())
-                FontWeight::SemiBold
-                TextAlign::Center
-                TextOverflow::Wrap
-                TextColor::new(live.get_palette().surface(SurfaceRole::Card).get_fg())
+                Text::Size(live.get_geometry().get_font_heading())
+                Text::Weight(SemiBold)
+                Text::Align(Center)
+                Text::Overflow(Wrap)
+                Text::Color(live.get_palette().surface(SurfaceRole::Card).get_fg())
             }
         };
         let desc_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                MaxWidth::new(Length::Px(420.0))
-                FontSize::new(13.0)
-                TextAlign::Center
-                TextOverflow::Wrap
-                TextColor::new(live.get_palette().get_muted_foreground())
+                Size::MaxWidth(Length::Number(420.0))
+                Text::Size(13.0)
+                Text::Align(Center)
+                Text::Overflow(Wrap)
+                Text::Color(live.get_palette().get_muted_foreground())
             }
         };
         let a11y_lbl: String = title_owned.clone();
@@ -759,18 +759,18 @@ impl EuvTour {
                 safe.get_left().max(SPACE_MD),
             );
             style! {
-                Position::Fixed
-                Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                Width::new(Length::Percent(100.0))
-                Height::new(Length::Percent(100.0))
-                Padding::new(pad)
-                JustifyContent::Center
-                AlignItems::Center
-                Background::new(live.get_palette().get_overlay())
-                StopScrollPropagation::new(true)
-                ZIndex::new(Z_INDEX_MODAL)
-                if is_open { Display::Flex } else { Display::None }
-                if is_open { PointerEvents::Auto } else { PointerEvents::None }
+                Layout::Position(Fixed)
+                Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+                Size::Width(Length::Percent(100.0))
+                Size::Height(Length::Percent(100.0))
+                Space::Padding(pad)
+                Flex::JustifyContent(Center)
+                Flex::AlignItems(Center)
+                Paint::Background(live.get_palette().get_overlay())
+                Interact::StopScroll(true)
+                Layout::ZIndex(Z_INDEX_MODAL)
+                Layout::Display(if is_open { Display::Flex } else { Display::None })
+                Interact::PointerEvents(if is_open { PointerEvents::Auto } else { PointerEvents::None })
             }
         };
         let card_style = move || -> Style {
@@ -779,15 +779,15 @@ impl EuvTour {
             let geo: ThemeGeometry = live.get_geometry();
             let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
             let st: Style = style! {
-                FlexDirection::Column
-                Width::new(Length::Percent(92.0))
-                MaxWidth::new(Length::Px(TOUR_MAX_WIDTH))
-                Padding::new(Edges::all(SPACE_XL))
-                Gap::new(SPACE_MD)
-                Background::new(card_s.get_bg())
-                Border::new(geo.get_border_width(), card_s.get_border())
-                Radius::new(geo.get_radius_xl())
-                geo.get_shadow_lg()
+                Flex::Direction(Column)
+                Size::Width(Length::Percent(92.0))
+                Size::MaxWidth(Length::Number(TOUR_MAX_WIDTH))
+                Space::Padding(Edges::all(SPACE_XL))
+                Space::Gap(SPACE_MD)
+                Paint::Background(card_s.get_bg())
+                Paint::Border(Border::new(geo.get_border_width(), card_s.get_border()))
+                Paint::Radius(geo.get_radius_xl())
+                Paint::Shadow(geo.get_shadow_lg())
             };
             st.with_overrides(opt_style)
         };
@@ -819,53 +819,53 @@ impl EuvTour {
                 format!("Step {} / {}", cur_idx + 1, total)
             };
             let top_row_style: Style = style! {
-                FlexDirection::Row
-                Width::new(Length::Percent(100.0))
-                JustifyContent::SpaceBetween
-                AlignItems::Center
-                Gap::new(SPACE_SM)
+                Flex::Direction(Row)
+                Size::Width(Length::Percent(100.0))
+                Flex::JustifyContent(SpaceBetween)
+                Flex::AlignItems(Center)
+                Space::Gap(SPACE_SM)
             };
             let title_row_style: Style = style! {
-                FlexDirection::Row
-                Width::new(Length::Percent(100.0))
-                AlignItems::Stretch
-                Gap::new(SPACE_SM)
+                Flex::Direction(Row)
+                Size::Width(Length::Percent(100.0))
+                Flex::AlignItems(Stretch)
+                Space::Gap(SPACE_SM)
             };
             let bar_style: Style = style! {
-                Width::new(Length::Px(4.0))
-                MinHeight::new(Length::Px(20.0))
-                AlignSelf::Stretch
-                FlexShrink::new(0.0)
-                Radius::new(RADIUS_PILL)
-                Background::new(pal.get_primary())
+                Size::Width(Length::Number(4.0))
+                Size::MinHeight(Length::Number(20.0))
+                Flex::AlignSelf(Stretch)
+                Flex::Shrink(0.0)
+                Paint::Radius(RADIUS_PILL)
+                Paint::Background(pal.get_primary())
             };
             let title_style: Style = style! {
-                FlexGrow::new(1.0)
-                MinWidth::new(Length::Px(0.0))
-                FontSize::new(geo.get_font_heading())
-                FontWeight::Bold
-                TextOverflow::Wrap
-                TextColor::new(card_s.get_fg())
+                Flex::Grow(1.0)
+                Size::MinWidth(Length::Number(0.0))
+                Text::Size(geo.get_font_heading())
+                Text::Weight(Bold)
+                Text::Overflow(Wrap)
+                Text::Color(card_s.get_fg())
             };
             let desc_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FontSize::new(geo.get_font_body())
-                TextOverflow::Wrap
-                TextColor::new(pal.get_muted_foreground())
+                Size::Width(Length::Percent(100.0))
+                Text::Size(geo.get_font_body())
+                Text::Overflow(Wrap)
+                Text::Color(pal.get_muted_foreground())
             };
             let dots_row_style: Style = style! {
-                FlexDirection::Row
-                AlignItems::Center
-                Gap::new(SPACE_XS)
+                Flex::Direction(Row)
+                Flex::AlignItems(Center)
+                Space::Gap(SPACE_XS)
             };
             let mut dot_nodes: Vec<NodeId> = Vec::with_capacity(total);
             for dot_i in 0..total {
                 let active_dot: bool = dot_i == cur_idx;
                 let dot_style: Style = style! {
-                    Width::new(Length::Px(if active_dot { 18.0 } else { 6.0 }))
-                    Height::new(Length::Px(6.0))
-                    Radius::new(RADIUS_PILL)
-                    Background::new(if active_dot { pal.get_primary() } else { pal.get_border() })
+                    Size::Width(Length::Number(if active_dot { 18.0 } else { 6.0 }))
+                    Size::Height(Length::Number(6.0))
+                    Paint::Radius(RADIUS_PILL)
+                    Paint::Background(if active_dot { pal.get_primary() } else { pal.get_border() })
                 };
                 dot_nodes.push(view! {
                     view {
@@ -873,15 +873,15 @@ impl EuvTour {
                     }
                 });
             }
-            let on_skip = move |_: &UiEvent| {
+            let on_skip = move |_: &Event| {
                 let _: bool = open_sig.set_if_changed(false);
             };
-            let on_prev = move |_: &UiEvent| {
+            let on_prev = move |_: &Event| {
                 let prev: usize = Self::previous_step(step_sig.get_untracked());
                 let _: bool = step_sig.set_if_changed(prev);
             };
             let cb_done: Option<EuvFeedbackVoidCallback> = finish_cb.clone();
-            let on_next_or_finish = move |_: &UiEvent| {
+            let on_next_or_finish = move |_: &Event| {
                 if let Some(next_i) = Self::advance_step(step_sig.get_untracked(), total) {
                     let _: bool = step_sig.set_if_changed(next_i);
                 } else {
@@ -892,17 +892,17 @@ impl EuvTour {
                 }
             };
             let footer_style: Style = style! {
-                FlexDirection::Row
-                FlexWrap::Wrap
-                Width::new(Length::Percent(100.0))
-                JustifyContent::SpaceBetween
-                AlignItems::Center
-                Gap::new(SPACE_SM)
+                Flex::Direction(Row)
+                Flex::Wrap(Wrap)
+                Size::Width(Length::Percent(100.0))
+                Flex::JustifyContent(SpaceBetween)
+                Flex::AlignItems(Center)
+                Space::Gap(SPACE_SM)
             };
             let nav_btns_style: Style = style! {
-                FlexDirection::Row
-                AlignItems::Center
-                Gap::new(SPACE_XS)
+                Flex::Direction(Row)
+                Flex::AlignItems(Center)
+                Space::Gap(SPACE_XS)
             };
             let has_target: bool = !target_txt.trim().is_empty();
             let top_node: NodeId = view! {
@@ -997,16 +997,16 @@ impl EuvTour {
                 }
             }
         };
-        ctx.on_click(backdrop, move |ui_event: &UiEvent| {
+        ctx.on_click(backdrop, move |ui_event: &Event| {
             if ui_event.get_target() == backdrop {
                 let _: bool = open_sig.set_if_changed(false);
             }
         });
         for key_target in [backdrop, dialog_node].into_iter() {
-            ctx.on_key(key_target, move |ui_event: &UiEvent| {
+            ctx.on_key(key_target, move |ui_event: &Event| {
                 if matches!(
                     ui_event.get_kind(),
-                    UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+                    EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
                 ) && open_sig.get_untracked()
                 {
                     let _: bool = open_sig.set_if_changed(false);
@@ -1213,13 +1213,13 @@ impl EuvNotificationCenter {
             let all_entries: Vec<EuvNotificationEntry> = entries_sig.get();
             let unread_n: usize = Self::unread_count(&all_entries);
             let only_unread: bool = unread_only_sig.get();
-            let on_all = move |_: &UiEvent| {
+            let on_all = move |_: &Event| {
                 let _: bool = unread_only_sig.set_if_changed(false);
             };
-            let on_unread = move |_: &UiEvent| {
+            let on_unread = move |_: &Event| {
                 let _: bool = unread_only_sig.set_if_changed(true);
             };
-            let on_mark_all = move |_: &UiEvent| {
+            let on_mark_all = move |_: &Event| {
                 let updated: Vec<EuvNotificationEntry> =
                     Self::mark_all_read(&entries_sig.get_untracked());
                 let _: bool = entries_sig.set(updated);
@@ -1291,68 +1291,68 @@ impl EuvNotificationCenter {
                     pal.surface(SurfaceRole::Muted)
                 };
                 let id_toggle: String = entry_id.clone();
-                let on_toggle_read = move |_: &UiEvent| {
+                let on_toggle_read = move |_: &Event| {
                     let updated: Vec<EuvNotificationEntry> =
                         Self::toggle_entry_read(&entries_sig.get_untracked(), &id_toggle);
                     let _: bool = entries_sig.set(updated);
                 };
                 let id_dismiss: String = entry_id;
-                let on_dismiss = move |_: &UiEvent| {
+                let on_dismiss = move |_: &Event| {
                     let updated: Vec<EuvNotificationEntry> =
                         Self::dismiss_entry(&entries_sig.get_untracked(), &id_dismiss);
                     let _: bool = entries_sig.set(updated);
                 };
                 let item_style: Style = style! {
-                    FlexDirection::Column
-                    Width::new(Length::Percent(100.0))
-                    Padding::new(Edges::all(SPACE_MD))
-                    Gap::new(SPACE_XS)
-                    Background::new(card_s.get_bg())
-                    Border::new(geo.get_border_width(), pal.get_border())
-                    Radius::new(geo.get_radius_md())
+                    Flex::Direction(Column)
+                    Size::Width(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_MD))
+                    Space::Gap(SPACE_XS)
+                    Paint::Background(card_s.get_bg())
+                    Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+                    Paint::Radius(geo.get_radius_md())
                 };
                 let top_row_style: Style = style! {
-                    FlexDirection::Row
-                    FlexWrap::Wrap
-                    Width::new(Length::Percent(100.0))
-                    JustifyContent::SpaceBetween
-                    AlignItems::Center
-                    Gap::new(SPACE_SM)
+                    Flex::Direction(Row)
+                    Flex::Wrap(Wrap)
+                    Size::Width(Length::Percent(100.0))
+                    Flex::JustifyContent(SpaceBetween)
+                    Flex::AlignItems(Center)
+                    Space::Gap(SPACE_SM)
                 };
                 let lead_style: Style = style! {
-                    FlexDirection::Row
-                    AlignItems::Center
-                    Gap::new(SPACE_XS)
-                    FlexGrow::new(1.0)
-                    MinWidth::new(Length::Px(0.0))
+                    Flex::Direction(Row)
+                    Flex::AlignItems(Center)
+                    Space::Gap(SPACE_XS)
+                    Flex::Grow(1.0)
+                    Size::MinWidth(Length::Number(0.0))
                 };
                 let dot_style: Style = style! {
-                    Width::new(Length::Px(8.0))
-                    Height::new(Length::Px(8.0))
-                    FlexShrink::new(0.0)
-                    Radius::new(RADIUS_PILL)
-                    Background::new(pal.get_primary())
+                    Size::Width(Length::Number(8.0))
+                    Size::Height(Length::Number(8.0))
+                    Flex::Shrink(0.0)
+                    Paint::Radius(RADIUS_PILL)
+                    Paint::Background(pal.get_primary())
                 };
                 let item_title_style: Style = style! {
-                    FontSize::new(13.5)
-                    if !is_read { FontWeight::SemiBold } else { FontWeight::Medium }
-                    TextColor::new(card_s.get_fg())
+                    Text::Size(13.5)
+                    Text::Weight(if !is_read { FontWeight::SemiBold } else { FontWeight::Medium })
+                    Text::Color(card_s.get_fg())
                 };
                 let ts_style: Style = style! {
-                    FontSize::new(11.5)
-                    TextColor::new(pal.get_muted_foreground())
+                    Text::Size(11.5)
+                    Text::Color(pal.get_muted_foreground())
                 };
                 let msg_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    FontSize::new(12.5)
-                    TextOverflow::Wrap
-                    TextColor::new(pal.get_muted_foreground())
+                    Size::Width(Length::Percent(100.0))
+                    Text::Size(12.5)
+                    Text::Overflow(Wrap)
+                    Text::Color(pal.get_muted_foreground())
                 };
                 let acts_style: Style = style! {
-                    FlexDirection::Row
-                    AlignItems::Center
-                    Gap::new(SPACE_XS)
-                    Padding::new(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
+                    Flex::Direction(Row)
+                    Flex::AlignItems(Center)
+                    Space::Gap(SPACE_XS)
+                    Space::Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
                 };
                 let has_ts: bool = !entry.get_timestamp().trim().is_empty();
                 let toggle_lbl: String = if is_read {
@@ -1423,58 +1423,58 @@ impl EuvNotificationCenter {
             let geo: ThemeGeometry = live.get_geometry();
             let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
             let st: Style = style! {
-                FlexDirection::Column
-                Width::new(Length::Percent(100.0))
-                Padding::new(Edges::all(SPACE_LG))
-                Gap::new(SPACE_MD)
-                Background::new(card_s.get_bg())
-                Border::new(geo.get_border_width(), card_s.get_border())
-                Radius::new(geo.get_radius_lg())
+                Flex::Direction(Column)
+                Size::Width(Length::Percent(100.0))
+                Space::Padding(Edges::all(SPACE_LG))
+                Space::Gap(SPACE_MD)
+                Paint::Background(card_s.get_bg())
+                Paint::Border(Border::new(geo.get_border_width(), card_s.get_border()))
+                Paint::Radius(geo.get_radius_lg())
             };
             st.with_overrides(opt_style)
         };
         let header_row_style: Style = style! {
-            FlexDirection::Row
-            FlexWrap::Wrap
-            Width::new(Length::Percent(100.0))
-            JustifyContent::SpaceBetween
-            AlignItems::Center
-            Gap::new(SPACE_SM)
+            Flex::Direction(Row)
+            Flex::Wrap(Wrap)
+            Size::Width(Length::Percent(100.0))
+            Flex::JustifyContent(SpaceBetween)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
         };
         let title_wrap_style: Style = style! {
-            FlexDirection::Row
-            AlignItems::Stretch
-            Gap::new(SPACE_SM)
+            Flex::Direction(Row)
+            Flex::AlignItems(Stretch)
+            Space::Gap(SPACE_SM)
         };
         let bar_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                Width::new(Length::Px(4.0))
-                MinHeight::new(Length::Px(18.0))
-                AlignSelf::Stretch
-                FlexShrink::new(0.0)
-                Radius::new(RADIUS_PILL)
-                Background::new(live.get_palette().get_primary())
+                Size::Width(Length::Number(4.0))
+                Size::MinHeight(Length::Number(18.0))
+                Flex::AlignSelf(Stretch)
+                Flex::Shrink(0.0)
+                Paint::Radius(RADIUS_PILL)
+                Paint::Background(live.get_palette().get_primary())
             }
         };
         let heading_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                FontSize::new(live.get_geometry().get_font_heading())
-                FontWeight::SemiBold
-                TextColor::new(live.get_palette().surface(SurfaceRole::Card).get_fg())
+                Text::Size(live.get_geometry().get_font_heading())
+                Text::Weight(SemiBold)
+                Text::Color(live.get_palette().surface(SurfaceRole::Card).get_fg())
             }
         };
         let controls_row_style: Style = style! {
-            FlexDirection::Row
-            FlexWrap::Wrap
-            AlignItems::Center
-            Gap::new(SPACE_XS)
+            Flex::Direction(Row)
+            Flex::Wrap(Wrap)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_XS)
         };
         let list_col_style: Style = style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_SM)
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_SM)
         };
         let a11y_region: String = heading.clone();
         view! {

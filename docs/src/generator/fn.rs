@@ -1020,7 +1020,7 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
     for event in parser {
         if let Some((_, _, ref mut heading_html, ref mut heading_plain)) = active_heading {
             match event {
-                Event::End(TagEnd::Heading(_)) => {
+                pulldown_cmark::Event::End(TagEnd::Heading(_)) => {
                     if let Some((level, custom_id, inner_html, plain)) = active_heading.take() {
                         let trimmed_plain: &str = plain.trim();
                         if !trimmed_plain.is_empty() {
@@ -1050,23 +1050,33 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
                         }
                     }
                 }
-                Event::Text(text) => {
+                pulldown_cmark::Event::Text(text) => {
                     heading_plain.push_str(&text);
                     push_escaped_html(heading_html, &text);
                 }
-                Event::Code(text) => {
+                pulldown_cmark::Event::Code(text) => {
                     heading_plain.push_str(&text);
                     heading_html.push_str(HTML_INLINE_CODE_OPEN);
                     push_escaped_html(heading_html, &text);
                     heading_html.push_str(HTML_INLINE_CODE_CLOSE);
                 }
-                Event::Start(Tag::Strong) => heading_html.push_str(HTML_STRONG_OPEN),
-                Event::End(TagEnd::Strong) => heading_html.push_str(HTML_STRONG_CLOSE),
-                Event::Start(Tag::Emphasis) => heading_html.push_str(HTML_EM_OPEN),
-                Event::End(TagEnd::Emphasis) => heading_html.push_str(HTML_EM_CLOSE),
-                Event::Start(Tag::Strikethrough) => heading_html.push_str(HTML_DEL_OPEN),
-                Event::End(TagEnd::Strikethrough) => heading_html.push_str(HTML_DEL_CLOSE),
-                Event::SoftBreak | Event::HardBreak => {
+                pulldown_cmark::Event::Start(Tag::Strong) => {
+                    heading_html.push_str(HTML_STRONG_OPEN)
+                }
+                pulldown_cmark::Event::End(TagEnd::Strong) => {
+                    heading_html.push_str(HTML_STRONG_CLOSE)
+                }
+                pulldown_cmark::Event::Start(Tag::Emphasis) => heading_html.push_str(HTML_EM_OPEN),
+                pulldown_cmark::Event::End(TagEnd::Emphasis) => {
+                    heading_html.push_str(HTML_EM_CLOSE)
+                }
+                pulldown_cmark::Event::Start(Tag::Strikethrough) => {
+                    heading_html.push_str(HTML_DEL_OPEN)
+                }
+                pulldown_cmark::Event::End(TagEnd::Strikethrough) => {
+                    heading_html.push_str(HTML_DEL_CLOSE)
+                }
+                pulldown_cmark::Event::SoftBreak | pulldown_cmark::Event::HardBreak => {
                     heading_plain.push(' ');
                     heading_html.push(' ');
                 }
@@ -1076,7 +1086,7 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
         }
         if let Some((_, ref mut code_buf)) = active_code {
             match event {
-                Event::End(TagEnd::CodeBlock) => {
+                pulldown_cmark::Event::End(TagEnd::CodeBlock) => {
                     if let Some((info, code)) = active_code.take() {
                         let trimmed: &str = code.trim_end_matches('\n');
                         let (lang, title_opt, hl_lines): (String, Option<String>, Vec<usize>) =
@@ -1098,15 +1108,19 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
                         }
                     }
                 }
-                Event::Text(text) | Event::Code(text) => code_buf.push_str(&text),
-                Event::SoftBreak | Event::HardBreak => code_buf.push('\n'),
+                pulldown_cmark::Event::Text(text) | pulldown_cmark::Event::Code(text) => {
+                    code_buf.push_str(&text)
+                }
+                pulldown_cmark::Event::SoftBreak | pulldown_cmark::Event::HardBreak => {
+                    code_buf.push('\n')
+                }
                 _ => {}
             }
             continue;
         }
         if let Some((_, _, ref mut alt_buf)) = active_image {
             match event {
-                Event::End(TagEnd::Image) => {
+                pulldown_cmark::Event::End(TagEnd::Image) => {
                     if let Some((src, title, alt)) = active_image.take()
                         && let Some(resolved) =
                             resolve_asset_src(state.base, state.page.get_route(), &src)
@@ -1122,13 +1136,17 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
                         state.out.push_str(HTML_IMG_LAZY_CLOSE);
                     }
                 }
-                Event::Text(text) | Event::Code(text) => alt_buf.push_str(&text),
-                Event::SoftBreak | Event::HardBreak => alt_buf.push(' '),
+                pulldown_cmark::Event::Text(text) | pulldown_cmark::Event::Code(text) => {
+                    alt_buf.push_str(&text)
+                }
+                pulldown_cmark::Event::SoftBreak | pulldown_cmark::Event::HardBreak => {
+                    alt_buf.push(' ')
+                }
                 _ => {}
             }
             continue;
         }
-        if let Event::Text(text) = event {
+        if let pulldown_cmark::Event::Text(text) = event {
             pending_text.push_str(&text);
             continue;
         }
@@ -1137,7 +1155,7 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
             pending_text.clear();
         }
         match event {
-            Event::Start(Tag::Heading { level, id, .. }) => {
+            pulldown_cmark::Event::Start(Tag::Heading { level, id, .. }) => {
                 active_heading = Some((
                     heading_level_num(level),
                     id.map(CowStr::into_string),
@@ -1145,9 +1163,9 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
                     String::new(),
                 ));
             }
-            Event::Start(Tag::Paragraph) => state.out.push_str(HTML_P_OPEN),
-            Event::End(TagEnd::Paragraph) => state.out.push_str(HTML_P_CLOSE),
-            Event::Start(Tag::BlockQuote(kind_opt)) => {
+            pulldown_cmark::Event::Start(Tag::Paragraph) => state.out.push_str(HTML_P_OPEN),
+            pulldown_cmark::Event::End(TagEnd::Paragraph) => state.out.push_str(HTML_P_CLOSE),
+            pulldown_cmark::Event::Start(Tag::BlockQuote(kind_opt)) => {
                 if let Some(kind) = kind_opt {
                     let (cls, title): (&str, &str) = match kind {
                         BlockQuoteKind::Note => (CALLOUT_KIND_NOTE, CALLOUT_TITLE_NOTE),
@@ -1169,15 +1187,15 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
                     blockquote_alerts.push(false);
                 }
             }
-            Event::End(TagEnd::BlockQuote(_)) => {
+            pulldown_cmark::Event::End(TagEnd::BlockQuote(_)) => {
                 if blockquote_alerts.pop().unwrap_or(false) {
                     state.out.push_str(HTML_DIV_CLOSE);
                 } else {
                     state.out.push_str(HTML_QUOTE_CLOSE);
                 }
             }
-            Event::Start(Tag::List(None)) => state.out.push_str(HTML_UL_OPEN),
-            Event::Start(Tag::List(Some(start))) => {
+            pulldown_cmark::Event::Start(Tag::List(None)) => state.out.push_str(HTML_UL_OPEN),
+            pulldown_cmark::Event::Start(Tag::List(Some(start))) => {
                 if start == 1 {
                     state.out.push_str(HTML_OL_OPEN);
                 } else {
@@ -1186,32 +1204,40 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
                     state.out.push_str(HTML_LINK_MID);
                 }
             }
-            Event::End(TagEnd::List(ordered)) => {
+            pulldown_cmark::Event::End(TagEnd::List(ordered)) => {
                 if ordered {
                     state.out.push_str(HTML_OL_CLOSE);
                 } else {
                     state.out.push_str(HTML_UL_CLOSE);
                 }
             }
-            Event::Start(Tag::Item) => state.out.push_str(HTML_LI_OPEN),
-            Event::End(TagEnd::Item) => state.out.push_str(HTML_LI_CLOSE),
-            Event::Start(Tag::Strong) => state.out.push_str(HTML_STRONG_OPEN),
-            Event::End(TagEnd::Strong) => state.out.push_str(HTML_STRONG_CLOSE),
-            Event::Start(Tag::Emphasis) => state.out.push_str(HTML_EM_OPEN),
-            Event::End(TagEnd::Emphasis) => state.out.push_str(HTML_EM_CLOSE),
-            Event::Start(Tag::Strikethrough) => state.out.push_str(HTML_DEL_OPEN),
-            Event::End(TagEnd::Strikethrough) => state.out.push_str(HTML_DEL_CLOSE),
-            Event::Start(Tag::Superscript) => state.out.push_str(HTML_SUP_OPEN),
-            Event::End(TagEnd::Superscript) => state.out.push_str(HTML_SUP_CLOSE),
-            Event::Start(Tag::Subscript) => state.out.push_str(HTML_SUB_OPEN),
-            Event::End(TagEnd::Subscript) => state.out.push_str(HTML_SUB_CLOSE),
-            Event::Start(Tag::DefinitionList) => state.out.push_str(HTML_DL_OPEN),
-            Event::End(TagEnd::DefinitionList) => state.out.push_str(HTML_DL_CLOSE),
-            Event::Start(Tag::DefinitionListTitle) => state.out.push_str(HTML_DT_OPEN),
-            Event::End(TagEnd::DefinitionListTitle) => state.out.push_str(HTML_DT_CLOSE),
-            Event::Start(Tag::DefinitionListDefinition) => state.out.push_str(HTML_DD_OPEN),
-            Event::End(TagEnd::DefinitionListDefinition) => state.out.push_str(HTML_DD_CLOSE),
-            Event::Start(Tag::CodeBlock(kind)) => {
+            pulldown_cmark::Event::Start(Tag::Item) => state.out.push_str(HTML_LI_OPEN),
+            pulldown_cmark::Event::End(TagEnd::Item) => state.out.push_str(HTML_LI_CLOSE),
+            pulldown_cmark::Event::Start(Tag::Strong) => state.out.push_str(HTML_STRONG_OPEN),
+            pulldown_cmark::Event::End(TagEnd::Strong) => state.out.push_str(HTML_STRONG_CLOSE),
+            pulldown_cmark::Event::Start(Tag::Emphasis) => state.out.push_str(HTML_EM_OPEN),
+            pulldown_cmark::Event::End(TagEnd::Emphasis) => state.out.push_str(HTML_EM_CLOSE),
+            pulldown_cmark::Event::Start(Tag::Strikethrough) => state.out.push_str(HTML_DEL_OPEN),
+            pulldown_cmark::Event::End(TagEnd::Strikethrough) => state.out.push_str(HTML_DEL_CLOSE),
+            pulldown_cmark::Event::Start(Tag::Superscript) => state.out.push_str(HTML_SUP_OPEN),
+            pulldown_cmark::Event::End(TagEnd::Superscript) => state.out.push_str(HTML_SUP_CLOSE),
+            pulldown_cmark::Event::Start(Tag::Subscript) => state.out.push_str(HTML_SUB_OPEN),
+            pulldown_cmark::Event::End(TagEnd::Subscript) => state.out.push_str(HTML_SUB_CLOSE),
+            pulldown_cmark::Event::Start(Tag::DefinitionList) => state.out.push_str(HTML_DL_OPEN),
+            pulldown_cmark::Event::End(TagEnd::DefinitionList) => state.out.push_str(HTML_DL_CLOSE),
+            pulldown_cmark::Event::Start(Tag::DefinitionListTitle) => {
+                state.out.push_str(HTML_DT_OPEN)
+            }
+            pulldown_cmark::Event::End(TagEnd::DefinitionListTitle) => {
+                state.out.push_str(HTML_DT_CLOSE)
+            }
+            pulldown_cmark::Event::Start(Tag::DefinitionListDefinition) => {
+                state.out.push_str(HTML_DD_OPEN)
+            }
+            pulldown_cmark::Event::End(TagEnd::DefinitionListDefinition) => {
+                state.out.push_str(HTML_DD_CLOSE)
+            }
+            pulldown_cmark::Event::Start(Tag::CodeBlock(kind)) => {
                 let info: String = match kind {
                     CodeBlockKind::Fenced(tag) => {
                         let content_text: &str = tag.trim();
@@ -1225,7 +1251,7 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
                 };
                 active_code = Some((info, String::new()));
             }
-            Event::Start(Tag::Link {
+            pulldown_cmark::Event::Start(Tag::Link {
                 dest_url, title, ..
             }) => {
                 let resolved: String =
@@ -1244,38 +1270,38 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
                 }
                 state.out.push('>');
             }
-            Event::End(TagEnd::Link) => state.out.push_str(HTML_LINK_CLOSE),
-            Event::Start(Tag::Image {
+            pulldown_cmark::Event::End(TagEnd::Link) => state.out.push_str(HTML_LINK_CLOSE),
+            pulldown_cmark::Event::Start(Tag::Image {
                 dest_url, title, ..
             }) => {
                 active_image = Some((dest_url.into_string(), title.into_string(), String::new()));
             }
-            Event::Start(Tag::Table(aligns)) => {
+            pulldown_cmark::Event::Start(Tag::Table(aligns)) => {
                 table_alignments = aligns;
                 in_table_head = false;
                 state.out.push_str(HTML_TABLE_OPEN);
             }
-            Event::End(TagEnd::Table) => {
+            pulldown_cmark::Event::End(TagEnd::Table) => {
                 table_alignments.clear();
                 state.out.push_str(HTML_TBODY_CLOSE);
                 state.out.push_str(HTML_TABLE_CLOSE);
             }
-            Event::Start(Tag::TableHead) => {
+            pulldown_cmark::Event::Start(Tag::TableHead) => {
                 in_table_head = true;
                 cell_index = 0;
                 state.out.push_str(HTML_THEAD_OPEN);
             }
-            Event::End(TagEnd::TableHead) => {
+            pulldown_cmark::Event::End(TagEnd::TableHead) => {
                 in_table_head = false;
                 state.out.push_str(HTML_THEAD_CLOSE);
                 state.out.push_str(HTML_TBODY_OPEN);
             }
-            Event::Start(Tag::TableRow) => {
+            pulldown_cmark::Event::Start(Tag::TableRow) => {
                 cell_index = 0;
                 state.out.push_str(HTML_TR_OPEN);
             }
-            Event::End(TagEnd::TableRow) => state.out.push_str(HTML_TR_CLOSE),
-            Event::Start(Tag::TableCell) => {
+            pulldown_cmark::Event::End(TagEnd::TableRow) => state.out.push_str(HTML_TR_CLOSE),
+            pulldown_cmark::Event::Start(Tag::TableCell) => {
                 let align_attr: &str = match table_alignments.get(cell_index).copied() {
                     Some(Alignment::Center) => HTML_ALIGN_CENTER,
                     Some(Alignment::Right) => HTML_ALIGN_RIGHT,
@@ -1290,14 +1316,14 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
                 state.out.push_str(align_attr);
                 state.out.push('>');
             }
-            Event::End(TagEnd::TableCell) => {
+            pulldown_cmark::Event::End(TagEnd::TableCell) => {
                 if in_table_head {
                     state.out.push_str(HTML_TH_CLOSE);
                 } else {
                     state.out.push_str(HTML_TD_CLOSE);
                 }
             }
-            Event::Start(Tag::FootnoteDefinition(label)) => {
+            pulldown_cmark::Event::Start(Tag::FootnoteDefinition(label)) => {
                 let fn_slug: String = slugify(&label);
                 state.out.push_str(HTML_FOOTNOTE_DEF_OPEN);
                 push_escaped_html(state.out, &fn_slug);
@@ -1305,8 +1331,10 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
                 push_escaped_html(state.out, &label);
                 state.out.push_str(HTML_FOOTNOTE_DEF_CLOSE);
             }
-            Event::End(TagEnd::FootnoteDefinition) => state.out.push_str(HTML_QUOTE_CLOSE),
-            Event::FootnoteReference(label) => {
+            pulldown_cmark::Event::End(TagEnd::FootnoteDefinition) => {
+                state.out.push_str(HTML_QUOTE_CLOSE)
+            }
+            pulldown_cmark::Event::FootnoteReference(label) => {
                 let fn_slug: String = slugify(&label);
                 state.out.push_str(HTML_FOOTNOTE_REF_OPEN);
                 push_escaped_html(state.out, &fn_slug);
@@ -1314,34 +1342,34 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
                 push_escaped_html(state.out, &label);
                 state.out.push_str(HTML_FOOTNOTE_REF_CLOSE);
             }
-            Event::TaskListMarker(checked) => {
+            pulldown_cmark::Event::TaskListMarker(checked) => {
                 if checked {
                     state.out.push_str(HTML_TASK_CHECKED);
                 } else {
                     state.out.push_str(HTML_TASK_UNCHECKED);
                 }
             }
-            Event::Rule => state.out.push_str(HTML_HR),
-            Event::Code(text) => {
+            pulldown_cmark::Event::Rule => state.out.push_str(HTML_HR),
+            pulldown_cmark::Event::Code(text) => {
                 state.out.push_str(HTML_INLINE_CODE_OPEN);
                 push_escaped_html(state.out, &text);
                 state.out.push_str(HTML_INLINE_CODE_CLOSE);
             }
-            Event::SoftBreak => state.out.push(' '),
-            Event::HardBreak => state.out.push_str(HTML_BR),
-            Event::InlineMath(math) => {
+            pulldown_cmark::Event::SoftBreak => state.out.push(' '),
+            pulldown_cmark::Event::HardBreak => state.out.push_str(HTML_BR),
+            pulldown_cmark::Event::InlineMath(math) => {
                 let formatted: String = format_latex_math(&math);
                 state.out.push_str(HTML_MATH_INLINE_OPEN);
                 push_escaped_html(state.out, &formatted);
                 state.out.push_str(HTML_MATH_INLINE_CLOSE);
             }
-            Event::DisplayMath(math) => {
+            pulldown_cmark::Event::DisplayMath(math) => {
                 let formatted: String = format_latex_math(&math);
                 state.out.push_str(HTML_MATH_DISPLAY_OPEN);
                 push_escaped_html(state.out, &formatted);
                 state.out.push_str(HTML_MATH_DISPLAY_CLOSE);
             }
-            Event::Html(raw_html) | Event::InlineHtml(raw_html) => {
+            pulldown_cmark::Event::Html(raw_html) | pulldown_cmark::Event::InlineHtml(raw_html) => {
                 if is_safe_raw_html(&raw_html) {
                     state.out.push_str(&raw_html);
                 } else {

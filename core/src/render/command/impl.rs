@@ -1587,24 +1587,49 @@ impl PaintPass {
     #[inline]
     #[must_use]
     fn text_selection_sig(tree: &SceneTree) -> u64 {
-        let Some(sel) = tree.text_selection() else {
-            return 0;
-        };
-        if sel.is_empty() {
-            return 0;
+        let mut height_val: u64 = 0;
+        if let Some(sel) = tree.text_selection()
+            && !sel.is_empty()
+        {
+            let anchor_id: NodeId = sel.get_anchor_node();
+            let focus_id: NodeId = sel.get_focus_node();
+            height_val =
+                ((anchor_id.get_index() as u64) << 32) | (anchor_id.get_generation() as u64);
+            height_val =
+                (height_val ^ (sel.get_anchor_char() as u64)).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
+            let focus_bits: u64 =
+                ((focus_id.get_index() as u64) << 32) | (focus_id.get_generation() as u64);
+            height_val = (height_val ^ focus_bits).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
+            height_val =
+                (height_val ^ (sel.get_focus_char() as u64)).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
+            if height_val == 0 {
+                height_val = 1;
+            }
         }
-        let anchor_id: NodeId = sel.get_anchor_node();
-        let focus_id: NodeId = sel.get_focus_node();
-        let mut height_val: u64 =
-            ((anchor_id.get_index() as u64) << 32) | (anchor_id.get_generation() as u64);
-        height_val =
-            (height_val ^ (sel.get_anchor_char() as u64)).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
-        let focus_bits: u64 =
-            ((focus_id.get_index() as u64) << 32) | (focus_id.get_generation() as u64);
-        height_val = (height_val ^ focus_bits).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
-        height_val =
-            (height_val ^ (sel.get_focus_char() as u64)).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
-        if height_val == 0 { 1 } else { height_val }
+        if tree.is_touch_selection_active() {
+            let touch_flags: u64 = if tree.get_touch_selection_dragging() {
+                0xA55A_0003
+            } else {
+                0xA55A_0001
+            };
+            height_val = (height_val ^ touch_flags).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
+            if let Some(input_id) = tree.touch_selection_input_node() {
+                let in_bits: u64 =
+                    ((input_id.get_index() as u64) << 32) | (input_id.get_generation() as u64);
+                height_val = (height_val ^ in_bits).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
+                if let Some(node) = tree.get_node(input_id)
+                    && let NodeKind::Input(state) = node.get_kind()
+                    && let Some((s, e)) = state.selection_char_range()
+                {
+                    height_val = (height_val ^ (s as u64)).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
+                    height_val = (height_val ^ (e as u64)).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
+                }
+            }
+            if height_val == 0 {
+                height_val = 2;
+            }
+        }
+        height_val
     }
 
     /// Folds one `u64` word into a running FxHash accumulator.
@@ -2679,6 +2704,7 @@ impl PaintPass {
             portals.append(&mut next_portals);
             portal_pass += 1;
         }
+        Self::emit_touch_selection_overlay(tree, viewport, scale_factor, display_list);
         portals.clear();
         next_portals.clear();
         z_sort.clear();
@@ -2689,6 +2715,159 @@ impl PaintPass {
         display_list.arena.z_sort_scratch = z_sort;
         display_list.arena.visible_children_scratch = visible_children;
         display_list.arena.portal_ancestors_scratch = portal_ancestors;
+    }
+
+    /// Emits mobile touch-selection caret stems, teardrop grab handles, and floating Copy / Select All capsule on the top unclipped overlay pass.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `Size` - Active logical viewport size.
+    /// - `f32` - Active display scale factor.
+    /// - `&mut DisplayList` - Target display list.
+    fn emit_touch_selection_overlay(
+        tree: &SceneTree,
+        viewport: Size,
+        scale_factor: f32,
+        display_list: &mut DisplayList,
+    ) {
+        let Some(overlay) = tree.compute_touch_selection_overlay(viewport) else {
+            return;
+        };
+        let scale: f32 = scale_factor.max(0.5);
+        let inv_scale: f32 = 1.0 / scale;
+        let accent: Color = overlay.get_accent_color();
+        let stem_w: f32 = (TOUCH_SELECTION_HANDLE_STEM_WIDTH_DP * scale)
+            .round()
+            .max(1.0)
+            * inv_scale;
+        let handle_r: f32 = TOUCH_SELECTION_HANDLE_RADIUS_DP;
+        let start_stem_x: f32 =
+            ((overlay.get_start_x() - stem_w * 0.5) * scale).round() * inv_scale;
+        let start_stem_y0: f32 = (overlay.get_start_top_y() * scale).round() * inv_scale;
+        let start_stem_y1: f32 = (overlay.get_start_bottom_y() * scale).round() * inv_scale;
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(
+                start_stem_x,
+                start_stem_y0,
+                stem_w,
+                (start_stem_y1 - start_stem_y0).max(inv_scale),
+            ),
+            color: accent,
+            radius: CornerRadius::all(stem_w * 0.5),
+            border: Border::default(),
+        });
+        let start_center: Point = overlay.get_start_handle_center();
+        let start_apex: Point = Point::new(overlay.get_start_x(), overlay.get_start_bottom_y());
+        display_list.push(DrawCommand::Triangle {
+            p0: start_apex,
+            p1: Point::new(
+                start_center.get_x() - handle_r * 0.72,
+                start_center.get_y() - 1.5,
+            ),
+            p2: Point::new(
+                start_center.get_x() + handle_r * 0.78,
+                start_center.get_y() + 1.5,
+            ),
+            color: accent,
+        });
+        display_list.push(DrawCommand::Circle {
+            center: start_center,
+            radius: handle_r,
+            color: accent,
+        });
+        display_list.push(DrawCommand::Circle {
+            center: start_center,
+            radius: handle_r * 0.36,
+            color: TOUCH_SELECTION_HANDLE_CORE,
+        });
+        let end_stem_x: f32 = ((overlay.get_end_x() - stem_w * 0.5) * scale).round() * inv_scale;
+        let end_stem_y0: f32 = (overlay.get_end_top_y() * scale).round() * inv_scale;
+        let end_stem_y1: f32 = (overlay.get_end_bottom_y() * scale).round() * inv_scale;
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(
+                end_stem_x,
+                end_stem_y0,
+                stem_w,
+                (end_stem_y1 - end_stem_y0).max(inv_scale),
+            ),
+            color: accent,
+            radius: CornerRadius::all(stem_w * 0.5),
+            border: Border::default(),
+        });
+        let end_center: Point = overlay.get_end_handle_center();
+        let end_apex: Point = Point::new(overlay.get_end_x(), overlay.get_end_bottom_y());
+        display_list.push(DrawCommand::Triangle {
+            p0: end_apex,
+            p1: Point::new(
+                end_center.get_x() - handle_r * 0.78,
+                end_center.get_y() + 1.5,
+            ),
+            p2: Point::new(
+                end_center.get_x() + handle_r * 0.72,
+                end_center.get_y() - 1.5,
+            ),
+            color: accent,
+        });
+        display_list.push(DrawCommand::Circle {
+            center: end_center,
+            radius: handle_r,
+            color: accent,
+        });
+        display_list.push(DrawCommand::Circle {
+            center: end_center,
+            radius: handle_r * 0.36,
+            color: TOUCH_SELECTION_HANDLE_CORE,
+        });
+        if overlay.get_toolbar_visible() {
+            let tb_rect: Rect = overlay.get_toolbar_rect();
+            let tb_radius: CornerRadius = CornerRadius::all(TOUCH_SELECTION_TOOLBAR_RADIUS_DP);
+            display_list.push(DrawCommand::BoxShadow {
+                rect: tb_rect,
+                radius: tb_radius,
+                shadow: Shadow::new(0.0, 4.0, 14.0, 0.0, TOUCH_SELECTION_TOOLBAR_SHADOW),
+            });
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: tb_rect,
+                color: TOUCH_SELECTION_TOOLBAR_BG,
+                radius: tb_radius,
+                border: Border::new(1.0, TOUCH_SELECTION_TOOLBAR_BORDER),
+            });
+            let copy_rect: Rect = overlay.get_copy_rect();
+            let all_rect: Rect = overlay.get_select_all_rect();
+            let div_x: f32 = (copy_rect.right() * scale).round() * inv_scale;
+            let div_h: f32 = (tb_rect.get_height() - 16.0).max(10.0);
+            let div_y: f32 = ((tb_rect.get_y() + (tb_rect.get_height() - div_h) * 0.5) * scale)
+                .round()
+                * inv_scale;
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(div_x, div_y, inv_scale.max(1.0), div_h),
+                color: TOUCH_SELECTION_TOOLBAR_DIVIDER,
+                radius: CornerRadius::default(),
+                border: Border::default(),
+            });
+            let mut label_style: TextStyle = TextStyle::default();
+            let _: &mut TextStyle = label_style
+                .set_font_size(TOUCH_SELECTION_TOOLBAR_FONT_SIZE_DP)
+                .set_line_height(1.2)
+                .set_weight(FontWeight::SemiBold)
+                .set_align(TextAlign::Center)
+                .set_color(TOUCH_SELECTION_TOOLBAR_TEXT);
+            let text_h: f32 = label_style.get_font_size() * label_style.get_line_height();
+            let text_y: f32 = tb_rect.get_y() + ((tb_rect.get_height() - text_h) * 0.5).max(0.0);
+            let copy_text: String = display_list.alloc_text(TOUCH_SELECTION_LABEL_COPY);
+            display_list.push(DrawCommand::TextRun {
+                rect: Rect::new(copy_rect.get_x(), text_y, copy_rect.get_width(), text_h),
+                text: copy_text,
+                style: label_style,
+            });
+            let select_all_text: String = display_list.alloc_text(TOUCH_SELECTION_LABEL_SELECT_ALL);
+            display_list.push(DrawCommand::TextRun {
+                rect: Rect::new(all_rect.get_x(), text_y, all_rect.get_width(), text_h),
+                text: select_all_text,
+                style: label_style,
+            });
+        }
     }
 
     /// Computes conservative local vertical extent `(min_y, max_y)` for one direct scroll-container child, returning `None` if unsafe for monotonic range culling.
@@ -2936,7 +3115,7 @@ impl PaintPass {
         paint.get_cursor() == CursorIcon::Pointer
             || node
                 .get_handlers()
-                .handler_for(&UiEventKind::Click(Point::default()))
+                .handler_for(&EventKind::Click(Point::default()))
                 .is_some()
     }
 
@@ -3464,12 +3643,24 @@ impl PaintPass {
                             });
                         }
                     }
+                    let clip_text: bool = text_style.get_overflow() == TextOverflow::Clip;
+                    if clip_text {
+                        display_list.push(DrawCommand::PushClip(Rect::new(
+                            shifted_content.get_x(),
+                            shifted_content.get_y() - 2.0,
+                            shifted_content.get_width() + 0.5,
+                            shifted_content.get_height() + 4.0,
+                        )));
+                    }
                     let pooled_text: String = display_list.alloc_text(text.as_str());
                     display_list.push(DrawCommand::TextRun {
                         rect: text_run_rect,
                         text: pooled_text,
                         style: text_style,
                     });
+                    if clip_text {
+                        display_list.push(DrawCommand::PopClip);
+                    }
                 }
                 NodeKind::Input(input_state) => {
                     let mut text_style: TextStyle = style.text;

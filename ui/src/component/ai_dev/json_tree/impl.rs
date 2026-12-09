@@ -116,112 +116,112 @@ impl EuvJsonTree {
         let search_sig: Signal<String> = Signal::new(String::new());
         let collapsed_sig: Signal<HashMap<String, bool>> = Signal::new(HashMap::new());
         let root_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Column
-            Gap::new(0.0)
-            Padding::new(Edges::all(0.0))
-            Background::new(init_eva.get_background())
-            Border::new(border_width, init_pal.get_border())
-            Radius::new(outer_rad)
-            Overflow::Hidden
+            Size::Width(Length::Percent(100.0))
+            Flex::Direction(Column)
+            Space::Gap(0.0)
+            Space::Padding(Edges::all(0.0))
+            Paint::Background(init_eva.get_background())
+            Paint::Border(Border::new(border_width, init_pal.get_border()))
+            Paint::Radius(outer_rad)
+            Layout::Overflow(Hidden)
         }
         .with_overrides(*style);
         let mut header_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Row
-            AlignItems::Center
-            JustifyContent::SpaceBetween
-            FlexWrap::Wrap
-            Gap::new(SPACE_SM)
-            Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
-            Background::new(init_header_surface.get_bg())
-            Overflow::Hidden
+            Size::Width(Length::Percent(100.0))
+            Flex::Direction(Row)
+            Flex::AlignItems(Center)
+            Flex::JustifyContent(SpaceBetween)
+            Flex::Wrap(Wrap)
+            Space::Gap(SPACE_SM)
+            Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+            Paint::Background(init_header_surface.get_bg())
+            Layout::Overflow(Hidden)
         };
         let _: &mut PaintStyle = header_st
             .get_mut_paint()
             .set_radius(CornerRadius::new(inner_rad, inner_rad, 0.0, 0.0));
         let title_row_st: Style = style! {
-            FlexDirection::Row
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            AlignItems::Center
-            Gap::new(SPACE_SM)
-            Overflow::Hidden
+            Flex::Direction(Row)
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
+            Layout::Overflow(Hidden)
         };
         let dots_st: Style = style! {
-            FlexDirection::Row
-            FlexShrink::new(0.0)
-            AlignItems::Center
-            Gap::new(SPACE_XS)
+            Flex::Direction(Row)
+            Flex::Shrink(0.0)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_XS)
         };
         let dot_red_style: Style = style! {
-            Width::new(Length::Px(9.0))
-            Height::new(Length::Px(9.0))
-            Radius::new(RADIUS_PILL)
-            Background::new(Color::hex(CODE_DOT_RED))
+            Size::Width(Length::Number(9.0))
+            Size::Height(Length::Number(9.0))
+            Paint::Radius(RADIUS_PILL)
+            Paint::Background(Color::hex(CODE_DOT_RED))
         };
         let dot_yellow_style: Style = style! {
-            Width::new(Length::Px(9.0))
-            Height::new(Length::Px(9.0))
-            Radius::new(RADIUS_PILL)
-            Background::new(Color::hex(CODE_DOT_YELLOW))
+            Size::Width(Length::Number(9.0))
+            Size::Height(Length::Number(9.0))
+            Paint::Radius(RADIUS_PILL)
+            Paint::Background(Color::hex(CODE_DOT_YELLOW))
         };
         let dot_green_style: Style = style! {
-            Width::new(Length::Px(9.0))
-            Height::new(Length::Px(9.0))
-            Radius::new(RADIUS_PILL)
-            Background::new(Color::hex(CODE_DOT_GREEN))
+            Size::Width(Length::Number(9.0))
+            Size::Height(Length::Number(9.0))
+            Paint::Radius(RADIUS_PILL)
+            Paint::Background(Color::hex(CODE_DOT_GREEN))
         };
         let title_st: Style = style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            AlignSelf::Center
-            FontSize::new(12.0)
-            FontWeight::SemiBold
-            TextColor::new(init_header_surface.get_fg())
-            Overflow::Hidden
-            TextOverflow::Ellipsis
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Flex::AlignSelf(Center)
+            Text::Size(12.0)
+            Text::Weight(SemiBold)
+            Text::Color(init_header_surface.get_fg())
+            Layout::Overflow(Hidden)
+            Text::Overflow(Ellipsis)
         };
         let lang_pill_st: Style = toolbar_action_badge_style(init_tok);
         let lang_txt_st: Style = style! {
-            FontSize::new(10.5)
-            FontWeight::Bold
-            TextColor::new(init_action_surface.get_fg())
-            TextOverflow::Clip
+            Text::Size(10.5)
+            Text::Weight(Bold)
+            Text::Color(init_action_surface.get_fg())
+            Text::Overflow(Clip)
         };
         let btn_group_st: Style = style! {
-            FlexDirection::Row
-            FlexShrink::new(0.0)
-            AlignItems::Center
-            FlexWrap::Wrap
-            Gap::new(SPACE_XS)
+            Flex::Direction(Row)
+            Flex::Shrink(0.0)
+            Flex::AlignItems(Center)
+            Flex::Wrap(Wrap)
+            Space::Gap(SPACE_XS)
         };
         let divider_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(1.0))
-            FlexShrink::new(0.0)
-            Background::new(init_pal.get_border())
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(1.0))
+            Flex::Shrink(0.0)
+            Paint::Background(init_pal.get_border())
         };
         let search_strip_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Column
-            Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
-            Background::new(init_eva.get_header_bg())
+            Size::Width(Length::Percent(100.0))
+            Flex::Direction(Column)
+            Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Paint::Background(init_eva.get_header_bg())
         };
         let rows_host_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Column
-            Gap::new(0.0)
-            Padding::new(Edges::symmetric(SPACE_XS, 0.0))
-            Overflow::Scroll
+            Size::Width(Length::Percent(100.0))
+            Flex::Direction(Column)
+            Space::Gap(0.0)
+            Space::Padding(Edges::symmetric(SPACE_XS, 0.0))
+            Layout::Overflow(Scroll)
         };
         let parsed_expand: Rc<Result<JsonNodeValue, String>> = Rc::clone(&parsed_res);
         let expand_all_btn: NodeId = EuvButton::new(JSON_BTN_EXPAND_ALL.to_string(), base_tokens)
             .outline()
             .small()
-            .on_click(move |_: &UiEvent| {
+            .on_click(move |_: &Event| {
                 if let Ok(root_val) = parsed_expand.as_ref() {
                     let mut all_paths: Vec<String> = Vec::new();
                     collect_expandable_json_paths(JSON_ROOT_PATH, root_val, &mut all_paths);
@@ -238,7 +238,7 @@ impl EuvJsonTree {
             EuvButton::new(JSON_BTN_COLLAPSE_ALL.to_string(), base_tokens)
                 .outline()
                 .small()
-                .on_click(move |_: &UiEvent| {
+                .on_click(move |_: &Event| {
                     if let Ok(root_val) = parsed_collapse.as_ref() {
                         let mut all_paths: Vec<String> = Vec::new();
                         collect_expandable_json_paths(JSON_ROOT_PATH, root_val, &mut all_paths);
@@ -437,9 +437,9 @@ impl EuvJsonTree {
                             );
                             if flat_rows.is_empty() {
                                 let empty_st: Style = style! {
-                                    FontSize::new(12.5)
-                                    TextColor::new(eva.get_line_number())
-                                    Padding::new(Edges::all(SPACE_MD))
+                                    Text::Size(12.5)
+                                    Text::Color(eva.get_line_number())
+                                    Space::Padding(Edges::all(SPACE_MD))
                                 };
                                 return vec![view! {
                                     text {
@@ -502,38 +502,38 @@ impl EuvJsonTree {
                                         pal.readable_foreground_with(tag_accent, tag_bg)
                                     };
                                     let row_st: Style = style! {
-                                        Width::new(Length::Percent(100.0))
-                                        Height::new(Length::Px(JSON_ROW_HEIGHT))
-                                        FlexDirection::Row
-                                        AlignItems::Center
-                                        JustifyContent::SpaceBetween
-                                        Gap::new(SPACE_SM)
-                                        Padding::new(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
-                                        Background::new(eva_bg)
-                                        Overflow::Hidden
+                                        Size::Width(Length::Percent(100.0))
+                                        Size::Height(Length::Number(JSON_ROW_HEIGHT))
+                                        Flex::Direction(Row)
+                                        Flex::AlignItems(Center)
+                                        Flex::JustifyContent(SpaceBetween)
+                                        Space::Gap(SPACE_SM)
+                                        Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
+                                        Paint::Background(eva_bg)
+                                        Layout::Overflow(Hidden)
                                     };
                                     let left_st: Style = style! {
-                                        FlexGrow::new(1.0)
-                                        FlexShrink::new(1.0)
-                                        MinWidth::new(Length::Px(0.0))
-                                        AlignSelf::Stretch
-                                        FlexDirection::Row
-                                        AlignItems::Center
-                                        Gap::new(SPACE_XS)
-                                        Overflow::Hidden
+                                        Flex::Grow(1.0)
+                                        Flex::Shrink(1.0)
+                                        Size::MinWidth(Length::Number(0.0))
+                                        Flex::AlignSelf(Stretch)
+                                        Flex::Direction(Row)
+                                        Flex::AlignItems(Center)
+                                        Space::Gap(SPACE_XS)
+                                        Layout::Overflow(Hidden)
                                     };
                                     let guide_slot_st: Style = style! {
-                                        Width::new(Length::Px(JSON_INDENT_STEP))
-                                        AlignSelf::Stretch
-                                        FlexShrink::new(0.0)
-                                        FlexDirection::Row
-                                        JustifyContent::Center
-                                        AlignItems::Stretch
+                                        Size::Width(Length::Number(JSON_INDENT_STEP))
+                                        Flex::AlignSelf(Stretch)
+                                        Flex::Shrink(0.0)
+                                        Flex::Direction(Row)
+                                        Flex::JustifyContent(Center)
+                                        Flex::AlignItems(Stretch)
                                     };
                                     let guide_bar_st: Style = style! {
-                                        Width::new(Length::Px(1.0))
-                                        AlignSelf::Stretch
-                                        Background::new(guide_col)
+                                        Size::Width(Length::Number(1.0))
+                                        Flex::AlignSelf(Stretch)
+                                        Paint::Background(guide_col)
                                     };
                                     let mut guide_nodes: Vec<NodeId> =
                                         Vec::with_capacity(row.get_depth());
@@ -548,92 +548,92 @@ impl EuvJsonTree {
                                         });
                                     }
                                     let chev_box_st: Style = style! {
-                                        Width::new(Length::Px(TREE_CHEVRON_SIZE))
-                                        Height::new(Length::Px(TREE_CHEVRON_SIZE))
-                                        FlexShrink::new(0.0)
-                                        FlexDirection::Row
-                                        JustifyContent::Center
-                                        AlignItems::Center
-                                        AlignSelf::Center
-                                        CursorIcon::Pointer
+                                        Size::Width(Length::Number(TREE_CHEVRON_SIZE))
+                                        Size::Height(Length::Number(TREE_CHEVRON_SIZE))
+                                        Flex::Shrink(0.0)
+                                        Flex::Direction(Row)
+                                        Flex::JustifyContent(Center)
+                                        Flex::AlignItems(Center)
+                                        Flex::AlignSelf(Center)
+                                        Interact::Cursor(Pointer)
                                     };
                                     let chev_spacer_st: Style = style! {
-                                        Width::new(Length::Px(TREE_CHEVRON_SIZE))
-                                        Height::new(Length::Px(TREE_CHEVRON_SIZE))
-                                        FlexShrink::new(0.0)
-                                        AlignSelf::Center
+                                        Size::Width(Length::Number(TREE_CHEVRON_SIZE))
+                                        Size::Height(Length::Number(TREE_CHEVRON_SIZE))
+                                        Flex::Shrink(0.0)
+                                        Flex::AlignSelf(Center)
                                     };
                                     let chev_canvas_st: Style = style! {
-                                        Width::new(Length::Px(TREE_CHEVRON_SIZE))
-                                        Height::new(Length::Px(TREE_CHEVRON_SIZE))
-                                        AlignSelf::Center
+                                        Size::Width(Length::Number(TREE_CHEVRON_SIZE))
+                                        Size::Height(Length::Number(TREE_CHEVRON_SIZE))
+                                        Flex::AlignSelf(Center)
                                     };
                                     let tag_pill_st: Style = style! {
-                                        Height::new(Length::Px(JSON_TAG_HEIGHT))
-                                        FlexShrink::new(0.0)
-                                        FlexDirection::Row
-                                        JustifyContent::Center
-                                        AlignItems::Center
-                                        AlignSelf::Center
-                                        Padding::new(Edges::symmetric(0.0, 5.0))
-                                        Background::new(tag_bg)
-                                        Radius::new(3.0)
+                                        Size::Height(Length::Number(JSON_TAG_HEIGHT))
+                                        Flex::Shrink(0.0)
+                                        Flex::Direction(Row)
+                                        Flex::JustifyContent(Center)
+                                        Flex::AlignItems(Center)
+                                        Flex::AlignSelf(Center)
+                                        Space::Padding(Edges::symmetric(0.0, 5.0))
+                                        Paint::Background(tag_bg)
+                                        Paint::Radius(3.0)
                                     };
                                     let tag_txt_st: Style = style! {
-                                        AlignSelf::Center
-                                        FontFamily::Monospace
-                                        FontSize::new(10.0)
-                                        FontWeight::Bold
-                                        TextColor::new(tag_fg)
-                                        TextOverflow::Clip
+                                        Flex::AlignSelf(Center)
+                                        Text::Family(Monospace)
+                                        Text::Size(10.0)
+                                        Text::Weight(Bold)
+                                        Text::Color(tag_fg)
+                                        Text::Overflow(Clip)
                                     };
                                     let key_st: Style = style! {
-                                        FlexShrink::new(1.0)
-                                        MinWidth::new(Length::Px(0.0))
-                                        AlignSelf::Center
-                                        FontFamily::Monospace
-                                        FontSize::new(12.0)
-                                        FontWeight::SemiBold
-                                        TextColor::new(safe_key_fg)
-                                        Overflow::Hidden
-                                        TextOverflow::Ellipsis
+                                        Flex::Shrink(1.0)
+                                        Size::MinWidth(Length::Number(0.0))
+                                        Flex::AlignSelf(Center)
+                                        Text::Family(Monospace)
+                                        Text::Size(12.0)
+                                        Text::Weight(SemiBold)
+                                        Text::Color(safe_key_fg)
+                                        Layout::Overflow(Hidden)
+                                        Text::Overflow(Ellipsis)
                                     };
                                     let val_st: Style = style! {
-                                        FlexShrink::new(1.0)
-                                        MinWidth::new(Length::Px(0.0))
-                                        AlignSelf::Center
-                                        FontFamily::Monospace
-                                        FontSize::new(12.0)
-                                        TextColor::new(val_fg)
-                                        Overflow::Hidden
-                                        TextOverflow::Ellipsis
+                                        Flex::Shrink(1.0)
+                                        Size::MinWidth(Length::Number(0.0))
+                                        Flex::AlignSelf(Center)
+                                        Text::Family(Monospace)
+                                        Text::Size(12.0)
+                                        Text::Color(val_fg)
+                                        Layout::Overflow(Hidden)
+                                        Text::Overflow(Ellipsis)
                                     };
                                     let actions_st: Style = style! {
-                                        FlexDirection::Row
-                                        AlignItems::Center
-                                        FlexShrink::new(0.0)
-                                        Gap::new(SPACE_XS)
+                                        Flex::Direction(Row)
+                                        Flex::AlignItems(Center)
+                                        Flex::Shrink(0.0)
+                                        Space::Gap(SPACE_XS)
                                     };
                                     let action_btn_st: Style = style! {
-                                        Height::new(Length::Px(JSON_ROW_BTN_HEIGHT))
-                                        FlexDirection::Row
-                                        JustifyContent::Center
-                                        AlignItems::Center
-                                        AlignSelf::Center
-                                        Padding::new(Edges::symmetric(0.0, 7.0))
-                                        Background::new(eva.get_header_bg())
-                                        Border::new(1.0, eva.get_border())
-                                        Radius::new(geometry.get_radius_sm().min(4.0))
-                                        CursorIcon::Pointer
-                                        Overflow::Hidden
+                                        Size::Height(Length::Number(JSON_ROW_BTN_HEIGHT))
+                                        Flex::Direction(Row)
+                                        Flex::JustifyContent(Center)
+                                        Flex::AlignItems(Center)
+                                        Flex::AlignSelf(Center)
+                                        Space::Padding(Edges::symmetric(0.0, 7.0))
+                                        Paint::Background(eva.get_header_bg())
+                                        Paint::Border(Border::new(1.0, eva.get_border()))
+                                        Paint::Radius(geometry.get_radius_sm().min(4.0))
+                                        Interact::Cursor(Pointer)
+                                        Layout::Overflow(Hidden)
                                     };
                                     let action_txt_st: Style = style! {
-                                        AlignSelf::Center
-                                        FontFamily::Monospace
-                                        FontSize::new(10.5)
-                                        FontWeight::Medium
-                                        TextColor::new(pill_fg)
-                                        TextOverflow::Clip
+                                        Flex::AlignSelf(Center)
+                                        Text::Family(Monospace)
+                                        Text::Size(10.5)
+                                        Text::Weight(Medium)
+                                        Text::Color(pill_fg)
+                                        Text::Overflow(Clip)
                                     };
                                     let toggle_path: String = row.get_path().clone();
                                     let cur_collapsed: bool = row.get_collapsed();
@@ -649,7 +649,7 @@ impl EuvJsonTree {
                                             chev_col,
                                         );
                                     };
-                                    let on_toggle_click = move |_: &UiEvent| {
+                                    let on_toggle_click = move |_: &Event| {
                                         let mut next_map: HashMap<String, bool> =
                                             collapsed_sig.get_untracked();
                                         let _: Option<bool> =
@@ -680,7 +680,7 @@ impl EuvJsonTree {
                                     let ctx_cp_path: Context = ctx_rows.clone();
                                     let cb_path: Option<MarkdownStrCallback> =
                                         on_copy_opt.as_ref().map(Rc::clone);
-                                    let on_copy_path = move |_: &UiEvent| {
+                                    let on_copy_path = move |_: &Event| {
                                         let _: bool =
                                             ctx_cp_path.copy_to_clipboard(copy_path_val.as_str());
                                         if let Some(cb) = &cb_path {
@@ -691,7 +691,7 @@ impl EuvJsonTree {
                                     let ctx_cp_val: Context = ctx_rows.clone();
                                     let cb_val: Option<MarkdownStrCallback> =
                                         on_copy_opt.as_ref().map(Rc::clone);
-                                    let on_copy_val = move |_: &UiEvent| {
+                                    let on_copy_val = move |_: &Event| {
                                         let _: bool =
                                             ctx_cp_val.copy_to_clipboard(copy_raw_val.as_str());
                                         if let Some(cb) = &cb_val {

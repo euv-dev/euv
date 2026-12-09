@@ -7,17 +7,18 @@ fn flexbox_layout_and_cache_skip_clean_subtrees() {
     let row: NodeId = tree.create_view(
         Style::default()
             .row()
-            .width(Length::Px(400.0))
-            .height(Length::Px(100.0))
+            .width(Length::Number(400.0))
+            .height(Length::Number(100.0))
             .gap(20.0)
             .padding(Edges::all(10.0)),
     );
     let left: NodeId = tree.create_view(
         Style::default()
-            .width(Length::Px(100.0))
-            .height(Length::Px(40.0)),
+            .width(Length::Number(100.0))
+            .height(Length::Number(40.0)),
     );
-    let right: NodeId = tree.create_view(Style::default().flex_grow(1.0).height(Length::Px(40.0)));
+    let right: NodeId =
+        tree.create_view(Style::default().flex_grow(1.0).height(Length::Number(40.0)));
     tree.append_child(row, left);
     tree.append_child(row, right);
     tree.append_child(root, row);
@@ -39,16 +40,20 @@ fn flexbox_layout_and_cache_skip_clean_subtrees() {
 fn grid_layout_and_zindex_hit_test_work() {
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
-    let grid: NodeId =
-        tree.create_view(Style::default().grid(2).width(Length::Px(220.0)).gap(20.0));
-    let cell_a: NodeId = tree.create_view(Style::default().height(Length::Px(50.0)));
-    let cell_b: NodeId = tree.create_view(Style::default().height(Length::Px(50.0)));
+    let grid: NodeId = tree.create_view(
+        Style::default()
+            .grid(2)
+            .width(Length::Number(220.0))
+            .gap(20.0),
+    );
+    let cell_a: NodeId = tree.create_view(Style::default().height(Length::Number(50.0)));
+    let cell_b: NodeId = tree.create_view(Style::default().height(Length::Number(50.0)));
     let overlay: NodeId = tree.create_view(
         Style::default()
             .position(Position::Fixed)
             .inset(Some(0.0), None, None, Some(0.0))
-            .width(Length::Px(220.0))
-            .height(Length::Px(50.0))
+            .width(Length::Number(220.0))
+            .height(Length::Number(50.0))
             .z_index(100),
     );
     tree.append_child(grid, cell_a);
@@ -77,7 +82,7 @@ fn flex_grow_sidebar_and_table_cells_never_overflow_viewport() {
     let nav: NodeId = tree.create_view(
         Style::default()
             .column()
-            .width(Length::Px(240.0))
+            .width(Length::Number(240.0))
             .height(Length::Percent(100.0)),
     );
     let main_area: NodeId = tree.create_scroll_view(
@@ -157,14 +162,14 @@ fn top_layer_portal_hit_test_and_overlay_scrollbar_commands_work_when_scrolled()
     let scroller: NodeId = tree.create_scroll_view(
         Style::default()
             .column()
-            .width(Length::Px(400.0))
-            .height(Length::Px(200.0))
+            .width(Length::Number(400.0))
+            .height(Length::Number(200.0))
             .padding(Edges::all(16.0)),
     );
     let tall_child: NodeId = tree.create_view(
         Style::default()
             .width(Length::Percent(100.0))
-            .height(Length::Px(800.0)),
+            .height(Length::Number(800.0)),
     );
     let portal: NodeId = tree.create_portal(
         Style::default()
@@ -178,8 +183,8 @@ fn top_layer_portal_hit_test_and_overlay_scrollbar_commands_work_when_scrolled()
     );
     let dialog_btn: NodeId = tree.create_view(
         Style::default()
-            .width(Length::Px(120.0))
-            .height(Length::Px(40.0))
+            .width(Length::Number(120.0))
+            .height(Length::Number(40.0))
             .background(Color::hex(0x18181B))
             .cursor(CursorIcon::Pointer),
     );
@@ -298,7 +303,7 @@ fn percent_width_flex_child_does_not_resolve_percentage_twice() {
         Style::default()
             .column()
             .width(Length::Percent(64.0))
-            .max_width(Length::Px(232.0))
+            .max_width(Length::Number(232.0))
             .height(Length::Percent(100.0))
             .padding(Edges::all(16.0)),
     );
@@ -306,7 +311,7 @@ fn percent_width_flex_child_does_not_resolve_percentage_twice() {
         NodeKind::View,
         Style::default()
             .width(Length::Percent(100.0))
-            .height(Length::Px(36.0)),
+            .height(Length::Number(36.0)),
     );
     tree.append_child(drawer, item);
     tree.append_child(root, drawer);
@@ -349,14 +354,14 @@ fn scroll_offset_preserved_across_freeze_resume_and_inplace_restyle() {
                 let sa: NodeId = tree.create_scroll_view(
                     Style::default()
                         .column()
-                        .width(Length::Px(400.0))
-                        .height(Length::Px(220.0))
+                        .width(Length::Number(400.0))
+                        .height(Length::Number(220.0))
                         .background(COLOR_WHITE),
                 );
                 let content_a: NodeId = tree.create_view(
                     Style::default()
-                        .width(Length::Px(960.0))
-                        .height(Length::Px(1200.0))
+                        .width(Length::Number(960.0))
+                        .height(Length::Number(1200.0))
                         .background(Color::hex(0xF1F5F9)),
                 );
                 tree.append_child(sa, content_a);
@@ -371,14 +376,14 @@ fn scroll_offset_preserved_across_freeze_resume_and_inplace_restyle() {
                 let sb: NodeId = tree.create_scroll_view(
                     Style::default()
                         .column()
-                        .width(Length::Px(400.0))
-                        .height(Length::Px(220.0))
+                        .width(Length::Number(400.0))
+                        .height(Length::Number(220.0))
                         .background(COLOR_WHITE),
                 );
                 let content_b: NodeId = tree.create_view(
                     Style::default()
                         .width(Length::Percent(100.0))
-                        .height(Length::Px(1000.0)),
+                        .height(Length::Number(1000.0)),
                 );
                 tree.append_child(sb, content_b);
                 tree.append_child(pb, sb);
@@ -504,26 +509,26 @@ fn nested_bidirectional_scroll_container_scrolls_both_axes_and_chains_leftover_t
                 Style::default()
                     .column()
                     .width(Length::Percent(100.0))
-                    .height(Length::Px(400.0))
+                    .height(Length::Number(400.0))
                     .padding(Edges::all(16.0))
                     .gap(12.0),
             );
             let top_pad: NodeId = tree.create_view(
                 Style::default()
                     .width(Length::Percent(100.0))
-                    .height(Length::Px(40.0)),
+                    .height(Length::Number(40.0)),
             );
             let inner: NodeId = tree.create_scroll_view(
                 Style::default()
                     .column()
-                    .width(Length::Px(320.0))
-                    .max_height(Length::Px(160.0))
+                    .width(Length::Number(320.0))
+                    .max_height(Length::Number(160.0))
                     .padding(Edges::all(8.0)),
             );
             let code_sheet: NodeId = tree.create_view(
                 Style::default()
                     .column()
-                    .min_width(Length::Px(900.0))
+                    .min_width(Length::Number(900.0))
                     .gap(4.0),
             );
             for line_idx in 0..16u32 {
@@ -538,7 +543,7 @@ fn nested_bidirectional_scroll_container_scrolls_both_axes_and_chains_leftover_t
             let bottom_pad: NodeId = tree.create_view(
                 Style::default()
                     .width(Length::Percent(100.0))
-                    .height(Length::Px(900.0)),
+                    .height(Length::Number(900.0)),
             );
             tree.append_child(inner, code_sheet);
             tree.append_child(outer, top_pad);
@@ -912,8 +917,8 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
             let root: NodeId = ctx.view(
                 Style::default()
                     .column()
-                    .width(Length::Px(640.0))
-                    .height(Length::Px(480.0))
+                    .width(Length::Number(640.0))
+                    .height(Length::Number(480.0))
                     .padding(Edges::all(16.0))
                     .gap(12.0)
                     .background(Color::rgb(245, 247, 250)),
@@ -921,15 +926,15 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
             let move_row: NodeId = ctx.view(
                 Style::default()
                     .row()
-                    .width(Length::Px(608.0))
-                    .height(Length::Px(80.0))
+                    .width(Length::Number(608.0))
+                    .height(Length::Number(80.0))
                     .gap(10.0)
                     .background(Color::rgb(232, 236, 244)),
             );
             let box_a: NodeId = ctx.view(
                 Style::default()
-                    .width(Length::Px(80.0))
-                    .height(Length::Px(48.0))
+                    .width(Length::Number(80.0))
+                    .height(Length::Number(48.0))
                     .margin(Edges::new(8.0, 0.0, 0.0, 8.0))
                     .background(Color::rgb(59, 130, 246))
                     .border(2.0, Color::rgb(30, 64, 175))
@@ -938,16 +943,16 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
             );
             let box_b: NodeId = ctx.view(
                 Style::default()
-                    .width(Length::Px(90.0))
-                    .height(Length::Px(48.0))
+                    .width(Length::Number(90.0))
+                    .height(Length::Number(48.0))
                     .margin(Edges::new(8.0, 0.0, 0.0, 0.0))
                     .background(Color::rgb(16, 185, 129))
                     .radius(6.0),
             );
             let box_del: NodeId = ctx.view(
                 Style::default()
-                    .width(Length::Px(70.0))
-                    .height(Length::Px(48.0))
+                    .width(Length::Number(70.0))
+                    .height(Length::Number(48.0))
                     .margin(Edges::new(8.0, 0.0, 0.0, 0.0))
                     .background(Color::rgb(239, 68, 68))
                     .shadow(Shadow::new(
@@ -964,8 +969,8 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
             let clip_card: NodeId = ctx.view(
                 Style::default()
                     .row()
-                    .width(Length::Px(260.0))
-                    .height(Length::Px(96.0))
+                    .width(Length::Number(260.0))
+                    .height(Length::Number(96.0))
                     .overflow(Overflow::Hidden)
                     .radius(18.0)
                     .border(2.0, Color::rgb(71, 85, 105))
@@ -974,16 +979,16 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
             );
             let clip_child: NodeId = ctx.view(
                 Style::default()
-                    .width(Length::Px(120.0))
-                    .height(Length::Px(84.0))
+                    .width(Length::Number(120.0))
+                    .height(Length::Number(84.0))
                     .background(Color::rgb(245, 158, 11)),
             );
             ctx.append(clip_card, clip_child);
             let scroll_box: NodeId = ctx.scroll_view(
                 Style::default()
                     .column()
-                    .width(Length::Px(240.0))
-                    .height(Length::Px(120.0))
+                    .width(Length::Number(240.0))
+                    .height(Length::Number(120.0))
                     .gap(6.0)
                     .padding(Edges::all(6.0))
                     .border(1.0, Color::rgb(148, 163, 184))
@@ -992,8 +997,8 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
             for item_index in 0..8usize {
                 let item: NodeId = ctx.view(
                     Style::default()
-                        .width(Length::Px(210.0))
-                        .height(Length::Px(34.0))
+                        .width(Length::Number(210.0))
+                        .height(Length::Number(34.0))
                         .background(if item_index % 2 == 0 {
                             Color::rgb(226, 232, 240)
                         } else {
@@ -1074,7 +1079,7 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
             .mutate_style(target, |computed_style: &mut Style| {
                 let _: &mut LayoutStyle = computed_style
                     .get_mut_layout()
-                    .set_width(Length::Px(140.0))
+                    .set_width(Length::Number(140.0))
                     .set_margin(Edges::new(14.0, 0.0, 0.0, 28.0));
             });
         let _: FrameStats = app.step_frame().expect("move+grow");
@@ -1093,8 +1098,8 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
             .mutate_style(target, |element_style: &mut Style| {
                 let _: &mut LayoutStyle = element_style
                     .get_mut_layout()
-                    .set_width(Length::Px(64.0))
-                    .set_height(Length::Px(32.0))
+                    .set_width(Length::Number(64.0))
+                    .set_height(Length::Number(32.0))
                     .set_margin(Edges::new(4.0, 0.0, 0.0, 6.0));
                 let _: &mut PaintStyle = element_style.get_mut_paint().set_shadow(None);
             });
@@ -1118,7 +1123,7 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
             .mutate_style(target, |resolved_style: &mut Style| {
                 let _: &mut LayoutStyle = resolved_style
                     .get_mut_layout()
-                    .set_width(Length::Px(220.0))
+                    .set_width(Length::Number(220.0))
                     .set_margin(Edges::new(0.0, 0.0, 0.0, 32.0));
             });
         let _: FrameStats = app.step_frame().expect("rounded_clip_move");
@@ -1144,7 +1149,8 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
         let _: bool = app
             .get_scene()
             .mutate_style(target, |node_style: &mut Style| {
-                let _: &mut LayoutStyle = node_style.get_mut_layout().set_width(Length::Px(150.0));
+                let _: &mut LayoutStyle =
+                    node_style.get_mut_layout().set_width(Length::Number(150.0));
             });
         let _: FrameStats = app.step_frame().expect("sibling_resize");
     }
@@ -1161,8 +1167,8 @@ fn layout_telemetry_separates_invalidations_passes_changed_passes_and_composite_
     let root: NodeId = tree.get_root();
     let box_id: NodeId = tree.create_view(
         Style::default()
-            .width(Length::Px(120.0))
-            .height(Length::Px(60.0))
+            .width(Length::Number(120.0))
+            .height(Length::Number(60.0))
             .background(Color::rgb(59, 130, 246)),
     );
     tree.append_child(root, box_id);
@@ -1197,7 +1203,9 @@ fn layout_telemetry_separates_invalidations_passes_changed_passes_and_composite_
     assert_eq!(t2.get_changed_passes(), 1);
     assert_eq!(t2.get_changed_nodes_total(), t1.get_changed_nodes_total());
     let _: bool = tree.mutate_style(box_id, |element_style: &mut Style| {
-        let _: &mut LayoutStyle = element_style.get_mut_layout().set_width(Length::Px(220.0));
+        let _: &mut LayoutStyle = element_style
+            .get_mut_layout()
+            .set_width(Length::Number(220.0));
     });
     assert!(tree.get_layout_invalidations() > inv_after_init);
     let s3: LayoutStats = engine.compute(&mut tree, box_size);
@@ -1238,19 +1246,19 @@ fn deep_nested_multipass_flex_cold_layout_is_strict_on_and_edit_zero_clean_sibli
         let sib_card: NodeId = tree_a.create_view(
             Style::default()
                 .column()
-                .width(Length::Px(48.0))
+                .width(Length::Number(48.0))
                 .padding(Edges::all(2.0))
                 .gap(2.0),
         );
         let sib_a: NodeId = tree_a.create_view(
             Style::default()
-                .width(Length::Px(40.0))
-                .height(Length::Px(12.0)),
+                .width(Length::Number(40.0))
+                .height(Length::Number(12.0)),
         );
         let sib_b: NodeId = tree_a.create_view(
             Style::default()
-                .width(Length::Px(40.0))
-                .height(Length::Px(12.0)),
+                .width(Length::Number(40.0))
+                .height(Length::Number(12.0)),
         );
         tree_a.append_child(sib_card, sib_a);
         tree_a.append_child(sib_card, sib_b);
@@ -1262,8 +1270,8 @@ fn deep_nested_multipass_flex_cold_layout_is_strict_on_and_edit_zero_clean_sibli
     }
     let leaf_a: NodeId = tree_a.create_view(
         Style::default()
-            .width(Length::Px(44.0))
-            .height(Length::Px(20.0)),
+            .width(Length::Number(44.0))
+            .height(Length::Number(20.0)),
     );
     tree_a.append_child(parent_a, leaf_a);
     total_nodes_a += 1;
@@ -1283,7 +1291,9 @@ fn deep_nested_multipass_flex_cold_layout_is_strict_on_and_edit_zero_clean_sibli
         })
         .collect();
     let _: bool = tree_a.mutate_style(leaf_a, |computed_style: &mut Style| {
-        let _: &mut LayoutStyle = computed_style.get_mut_layout().set_width(Length::Px(68.0));
+        let _: &mut LayoutStyle = computed_style
+            .get_mut_layout()
+            .set_width(Length::Number(68.0));
     });
     let edit_a: LayoutStats = engine_a.compute(&mut tree_a, viewport);
     let split_a: SplitCacheStats = engine_a.split_cache_stats();
@@ -1329,13 +1339,13 @@ fn deep_nested_multipass_flex_cold_layout_is_strict_on_and_edit_zero_clean_sibli
         );
         let fixed_sib: NodeId = tree_b.create_view(
             Style::default()
-                .width(Length::Px(24.0))
-                .height(Length::Px(18.0 + (level as f32))),
+                .width(Length::Number(24.0))
+                .height(Length::Number(18.0 + (level as f32))),
         );
         let sib_inner: NodeId = tree_b.create_view(
             Style::default()
-                .width(Length::Px(16.0))
-                .height(Length::Px(12.0)),
+                .width(Length::Number(16.0))
+                .height(Length::Number(12.0)),
         );
         tree_b.append_child(fixed_sib, sib_inner);
         tree_b.append_child(wrapper, fixed_sib);
@@ -1344,7 +1354,7 @@ fn deep_nested_multipass_flex_cold_layout_is_strict_on_and_edit_zero_clean_sibli
         parent_b = wrapper;
     }
     let leaf_b: NodeId =
-        tree_b.create_view(Style::default().flex_grow(1.0).height(Length::Px(32.0)));
+        tree_b.create_view(Style::default().flex_grow(1.0).height(Length::Number(32.0)));
     tree_b.append_child(parent_b, leaf_b);
     total_nodes_b += 1;
     let mut engine_b: LayoutEngine = LayoutEngine::default();
@@ -1355,7 +1365,9 @@ fn deep_nested_multipass_flex_cold_layout_is_strict_on_and_edit_zero_clean_sibli
         cold_b.get_nodes_computed()
     );
     let _: bool = tree_b.mutate_style(leaf_b, |element_style: &mut Style| {
-        let _: &mut LayoutStyle = element_style.get_mut_layout().set_height(Length::Px(42.0));
+        let _: &mut LayoutStyle = element_style
+            .get_mut_layout()
+            .set_height(Length::Number(42.0));
     });
     let edit_b: LayoutStats = engine_b.compute(&mut tree_b, viewport);
     let split_b: SplitCacheStats = engine_b.split_cache_stats();
@@ -1394,7 +1406,7 @@ fn display_none_preserves_frozen_page_split_cache_in_o1_on_resume() {
             let card: NodeId = tree.create_view(
                 Style::default()
                     .column()
-                    .width(Length::Px(110.0))
+                    .width(Length::Number(110.0))
                     .padding(Edges::all(4.0))
                     .gap(2.0),
             );
@@ -1404,8 +1416,8 @@ fn display_none_preserves_frozen_page_split_cache_in_o1_on_resume() {
             );
             let badge: NodeId = tree.create_view(
                 Style::default()
-                    .width(Length::Px(48.0))
-                    .height(Length::Px(14.0)),
+                    .width(Length::Number(48.0))
+                    .height(Length::Number(14.0)),
             );
             tree.append_child(card, title);
             tree.append_child(card, badge);
@@ -1430,7 +1442,7 @@ fn display_none_preserves_frozen_page_split_cache_in_o1_on_resume() {
             Style::default()
                 .row()
                 .width(Length::Percent(100.0))
-                .height(Length::Px(28.0)),
+                .height(Length::Number(28.0)),
         );
         let label: NodeId = tree.create_text(
             format!("Frozen Page B Item {idx}"),
@@ -1514,7 +1526,7 @@ fn generation_stamped_snapshot_dedup_handles_repeated_passes_and_mutations_in_o1
     let grid: NodeId = tree.create_view(
         Style::default()
             .grid(4)
-            .width(Length::Px(440.0))
+            .width(Length::Number(440.0))
             .gap(8.0)
             .padding(Edges::all(8.0)),
     );
@@ -1522,8 +1534,8 @@ fn generation_stamped_snapshot_dedup_handles_repeated_passes_and_mutations_in_o1
     for idx in 0..16usize {
         let cell: NodeId = tree.create_view(
             Style::default()
-                .width(Length::Px(90.0))
-                .height(Length::Px(32.0 + ((idx % 4) as f32) * 4.0)),
+                .width(Length::Number(90.0))
+                .height(Length::Number(32.0 + ((idx % 4) as f32) * 4.0)),
         );
         tree.append_child(grid, cell);
         cells.push(cell);
@@ -1538,7 +1550,7 @@ fn generation_stamped_snapshot_dedup_handles_repeated_passes_and_mutations_in_o1
         let _: bool = tree.mutate_style(target, |computed_style: &mut Style| {
             let _: &mut LayoutStyle = computed_style
                 .get_mut_layout()
-                .set_height(Length::Px(next_h));
+                .set_height(Length::Number(next_h));
         });
         let (node_style, report): (LayoutStats, LayoutDamageReport) =
             engine.compute_with_damage(&mut tree, box_size, 2.0);
@@ -1720,7 +1732,7 @@ fn spatial_hit_test_prunes_overflow_visible_subtrees_and_handles_large_z_lists()
     let wrapper: NodeId = tree.create_view(
         Style::default()
             .column()
-            .width(Length::Px(400.0))
+            .width(Length::Number(400.0))
             .overflow(Overflow::Visible)
             .gap(4.0),
     );
@@ -1732,8 +1744,8 @@ fn spatial_hit_test_prunes_overflow_visible_subtrees_and_handles_large_z_lists()
         let panel: NodeId = tree.create_view(
             Style::default()
                 .column()
-                .width(Length::Px(200.0))
-                .height(Length::Px(30.0))
+                .width(Length::Number(200.0))
+                .height(Length::Number(30.0))
                 .overflow(if p_idx == 1 {
                     Overflow::Hidden
                 } else {
@@ -1743,8 +1755,8 @@ fn spatial_hit_test_prunes_overflow_visible_subtrees_and_handles_large_z_lists()
         for c_idx in 0..20usize {
             let child: NodeId = tree.create_view(
                 Style::default()
-                    .width(Length::Px(40.0))
-                    .height(Length::Px(10.0)),
+                    .width(Length::Number(40.0))
+                    .height(Length::Number(10.0)),
             );
             tree.append_child(panel, child);
             if p_idx == 0 && c_idx == 0 {
@@ -1757,8 +1769,8 @@ fn spatial_hit_test_prunes_overflow_visible_subtrees_and_handles_large_z_lists()
                 Style::default()
                     .position(Position::Absolute)
                     .inset(Some(0.0), None, None, Some(260.0))
-                    .width(Length::Px(40.0))
-                    .height(Length::Px(20.0)),
+                    .width(Length::Number(40.0))
+                    .height(Length::Number(20.0)),
             );
             tree.append_child(panel, clipped_out);
         }
@@ -1768,8 +1780,8 @@ fn spatial_hit_test_prunes_overflow_visible_subtrees_and_handles_large_z_lists()
                 Style::default()
                     .position(Position::Absolute)
                     .inset(Some(4.0), None, None, Some(240.0))
-                    .width(Length::Px(60.0))
-                    .height(Length::Px(20.0)),
+                    .width(Length::Number(60.0))
+                    .height(Length::Number(20.0)),
             );
             tree.append_child(panel, protruding);
             overflow_target = protruding;
@@ -1814,8 +1826,8 @@ fn spatial_hit_test_prunes_overflow_visible_subtrees_and_handles_large_z_lists()
     let z_root: NodeId = z_tree.get_root();
     let z_stage: NodeId = z_tree.create_view(
         Style::default()
-            .width(Length::Px(200.0))
-            .height(Length::Px(200.0)),
+            .width(Length::Number(200.0))
+            .height(Length::Number(200.0)),
     );
     let mut winner_outer: NodeId = NodeId::default();
     let mut winner_inner: NodeId = NodeId::default();
@@ -1825,8 +1837,8 @@ fn spatial_hit_test_prunes_overflow_visible_subtrees_and_handles_large_z_lists()
             Style::default()
                 .position(Position::Absolute)
                 .inset(Some(0.0), None, None, Some(0.0))
-                .width(Length::Px(120.0))
-                .height(Length::Px(120.0))
+                .width(Length::Number(120.0))
+                .height(Length::Number(120.0))
                 .z_index(z_val),
         );
         if idx == 17 {
@@ -1837,8 +1849,8 @@ fn spatial_hit_test_prunes_overflow_visible_subtrees_and_handles_large_z_lists()
                     Style::default()
                         .position(Position::Absolute)
                         .inset(Some(0.0), None, None, Some(0.0))
-                        .width(Length::Px(80.0))
-                        .height(Length::Px(80.0))
+                        .width(Length::Number(80.0))
+                        .height(Length::Number(80.0))
                         .z_index(sub_z),
                 );
                 if sub == 9 {
@@ -1872,23 +1884,23 @@ fn spatial_hit_test_prunes_overflow_visible_subtrees_and_handles_large_z_lists()
     let p_root: NodeId = prefix_tree.get_root();
     let p_box: NodeId = prefix_tree.create_view(
         Style::default()
-            .width(Length::Px(200.0))
-            .height(Length::Px(200.0)),
+            .width(Length::Number(200.0))
+            .height(Length::Number(200.0)),
     );
     let high_early: NodeId = prefix_tree.create_view(
         Style::default()
             .position(Position::Absolute)
             .inset(Some(0.0), None, None, Some(0.0))
-            .width(Length::Px(100.0))
-            .height(Length::Px(100.0))
+            .width(Length::Number(100.0))
+            .height(Length::Number(100.0))
             .z_index(10),
     );
     let zero_late: NodeId = prefix_tree.create_view(
         Style::default()
             .position(Position::Absolute)
             .inset(Some(0.0), None, None, Some(0.0))
-            .width(Length::Px(100.0))
-            .height(Length::Px(100.0))
+            .width(Length::Number(100.0))
+            .height(Length::Number(100.0))
             .z_index(0),
     );
     prefix_tree.append_child(p_box, high_early);
@@ -1913,8 +1925,8 @@ fn spatial_hit_test_prunes_overflow_visible_subtrees_and_handles_large_z_lists()
             Style::default()
                 .position(Position::Fixed)
                 .inset(Some(0.0), None, None, Some(0.0))
-                .width(Length::Px(120.0))
-                .height(Length::Px(120.0))
+                .width(Length::Number(120.0))
+                .height(Length::Number(120.0))
                 .z_index(pz),
         );
         if idx == 21 {
@@ -1954,34 +1966,34 @@ fn overlay_scrollbar_reserves_zero_layout_space_and_preserves_child_clicks() {
         let node_id: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(200.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(200.0)),
         );
         scroller_mount.set(node_id);
         let row: NodeId = ctx.view(
             Style::default()
                 .row()
                 .width(Length::Percent(100.0))
-                .height(Length::Px(44.0))
+                .height(Length::Number(44.0))
                 .justify(JustifyContent::End)
                 .align(AlignItems::Center),
         );
         child_row_mount.set(row);
         let target_node_id: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(60.0))
-                .height(Length::Px(32.0))
+                .width(Length::Number(60.0))
+                .height(Length::Number(32.0))
                 .background(Color::hex(0x2563EB))
                 .cursor(CursorIcon::Pointer),
         );
         edge_btn_mount.set(target_node_id);
-        ctx.on_click(target_node_id, move |_: &UiEvent| {
+        ctx.on_click(target_node_id, move |_: &Event| {
             clicked_cb.set(clicked_cb.get() + 1);
         });
         let filler: NodeId = ctx.view(
             Style::default()
                 .width(Length::Percent(100.0))
-                .height(Length::Px(800.0)),
+                .height(Length::Number(800.0)),
         );
         ctx.append(row, target_node_id);
         ctx.append(node_id, row);
@@ -2103,12 +2115,16 @@ fn length_fit_content_hugs_in_column_and_centers_vertically_in_row() {
     let (col_pill, row_node, row_pill): (NodeId, NodeId, NodeId) = app.get_scene().with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
-            let col: NodeId =
-                tree.create_view(Style::default().column().width(Length::Px(400.0)).gap(8.0));
+            let col: NodeId = tree.create_view(
+                Style::default()
+                    .column()
+                    .width(Length::Number(400.0))
+                    .gap(8.0),
+            );
             let pill_style: Style = Style::default()
                 .row()
                 .width(Length::FitContent)
-                .height(Length::Px(24.0))
+                .height(Length::Number(24.0))
                 .padding(Edges::symmetric(0.0, 8.0))
                 .justify(JustifyContent::Center)
                 .align(AlignItems::Center);
@@ -2119,8 +2135,8 @@ fn length_fit_content_hugs_in_column_and_centers_vertically_in_row() {
             let row: NodeId = tree.create_view(
                 Style::default()
                     .row()
-                    .width(Length::Px(400.0))
-                    .height(Length::Px(44.0))
+                    .width(Length::Number(400.0))
+                    .height(Length::Number(44.0))
                     .align(AlignItems::Center)
                     .gap(8.0),
             );
@@ -2207,8 +2223,8 @@ fn single_line_clip_input_preserves_glyph_spacing_and_pans_long_value() {
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
             let mut input_style: Style = Style::default()
-                .width(Length::Px(140.0))
-                .height(Length::Px(36.0))
+                .width(Length::Number(140.0))
+                .height(Length::Number(36.0))
                 .padding(Edges::symmetric(0.0, 12.0))
                 .font_size(14.0)
                 .overflow(Overflow::Hidden);
@@ -2286,7 +2302,7 @@ fn flex_grow_align_self_stretch_centers_nested_row_and_syncs_window_events() {
             let row_style: Style = Style::default()
                 .row()
                 .width(Length::Percent(100.0))
-                .height(Length::Px(32.0))
+                .height(Length::Number(32.0))
                 .align(AlignItems::Center);
             let row_node: NodeId = tree.create_view(row_style);
             let mut stretch_style: Style = Style::default()
@@ -2296,7 +2312,7 @@ fn flex_grow_align_self_stretch_centers_nested_row_and_syncs_window_events() {
                 .align(AlignItems::Center);
             let _: &mut LayoutStyle = stretch_style
                 .get_mut_layout()
-                .set_min_width(Length::Px(0.0))
+                .set_min_width(Length::Number(0.0))
                 .set_align_self(AlignSelf::Stretch);
             let left_group: NodeId = tree.create_view(stretch_style);
             let text_node: NodeId =
@@ -2363,8 +2379,8 @@ fn indefinite_column_flex_grow_child_preserves_intrinsic_height_serial_and_paral
         let scroll: NodeId = tree.create_scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(800.0))
-                .height(Length::Px(400.0))
+                .width(Length::Number(800.0))
+                .height(Length::Number(400.0))
                 .overflow(Overflow::Scroll),
         );
         let wrapper_col: NodeId =
@@ -2379,7 +2395,7 @@ fn indefinite_column_flex_grow_child_preserves_intrinsic_height_serial_and_paral
         let tall_content: NodeId = tree.create_view(
             Style::default()
                 .width(Length::Percent(100.0))
-                .height(Length::Px(1200.0)),
+                .height(Length::Number(1200.0)),
         );
         tree.append_child(grow_col, tall_content);
         tree.append_child(wrapper_col, grow_col);
@@ -2444,14 +2460,14 @@ fn dirty_leaf_in_large_fixed_row_list_relayouts_in_o_dirty_nodes() {
     let mut root_style: Style = Style::default().column();
     let _: &mut LayoutStyle = root_style
         .get_mut_layout()
-        .set_width(Length::Px(1280.0))
+        .set_width(Length::Number(1280.0))
         .set_row_gap(4.0);
     tree.set_style(root, root_style);
     let mut row_style: Style = Style::default().row();
     let _: &mut LayoutStyle = row_style
         .get_mut_layout()
         .set_width(Length::Percent(100.0))
-        .set_height(Length::Px(24.0));
+        .set_height(Length::Number(24.0));
     let mut text_style: Style = Style::default();
     let _: &mut TextStyle = text_style.get_mut_text().set_font_size(12.0);
     let mut target_label: NodeId = NodeId::default();
@@ -2475,7 +2491,7 @@ fn dirty_leaf_in_large_fixed_row_list_relayouts_in_o_dirty_nodes() {
         .get_layout_box()
         .get_bounds();
     let _: bool = tree.mutate_style(target_label, |style: &mut Style| {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_width(Length::Px(220.0));
+        let _: &mut LayoutStyle = style.get_mut_layout().set_width(Length::Number(220.0));
     });
     let stats: LayoutStats = engine.compute(&mut tree, viewport);
     let label_after: Rect = tree
@@ -2514,15 +2530,15 @@ fn spatial_hit_test_1000_scroll_rows_visits_logarithmic_nodes_even_after_paint_m
     let scroll: NodeId = tree.create_scroll_view(
         Style::default()
             .column()
-            .width(Length::Px(800.0))
-            .height(Length::Px(600.0))
+            .width(Length::Number(800.0))
+            .height(Length::Number(600.0))
             .overflow(Overflow::Scroll),
     );
     tree.append_child(root, scroll);
     let row_style: Style = Style::default()
         .row()
         .width(Length::Percent(100.0))
-        .height(Length::Px(28.0));
+        .height(Length::Number(28.0));
     let mut rows: Vec<NodeId> = Vec::with_capacity(1_000);
     let mut labels: Vec<NodeId> = Vec::with_capacity(1_000);
     for idx in 0..1_000usize {
@@ -2566,39 +2582,52 @@ fn spatial_hit_test_1000_scroll_rows_visits_logarithmic_nodes_even_after_paint_m
 fn parallel_layout_solver_wide_grid_reverse_wrap_stretch_and_overflow_paths() {
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
-    let col: NodeId = tree.create_view(Style::default().column().width(Length::Px(640.0)).gap(4.0));
-    let wide_grid: NodeId =
-        tree.create_view(Style::default().grid(3).width(Length::Px(480.0)).gap(6.0));
+    let col: NodeId = tree.create_view(
+        Style::default()
+            .column()
+            .width(Length::Number(640.0))
+            .gap(4.0),
+    );
+    let wide_grid: NodeId = tree.create_view(
+        Style::default()
+            .grid(3)
+            .width(Length::Number(480.0))
+            .gap(6.0),
+    );
     for idx in 0..36usize {
         let cell: NodeId = tree.create_view(
             Style::default()
                 .width(if idx % 3 == 0 {
-                    Length::Px(100.0)
+                    Length::Number(100.0)
                 } else {
                     Length::Auto
                 })
-                .height(Length::Px(if idx % 2 == 0 { 24.0 } else { 44.0 })),
+                .height(Length::Number(if idx % 2 == 0 { 24.0 } else { 44.0 })),
         );
         tree.append_child(wide_grid, cell);
     }
-    let small_grid: NodeId =
-        tree.create_view(Style::default().grid(2).width(Length::Px(320.0)).gap(4.0));
+    let small_grid: NodeId = tree.create_view(
+        Style::default()
+            .grid(2)
+            .width(Length::Number(320.0))
+            .gap(4.0),
+    );
     for idx in 0..4usize {
         let cell: NodeId = tree.create_view(
             Style::default()
                 .width(if idx == 0 {
-                    Length::Px(90.0)
+                    Length::Number(90.0)
                 } else {
                     Length::Auto
                 })
-                .height(Length::Px(if idx % 2 == 0 { 20.0 } else { 42.0 })),
+                .height(Length::Number(if idx % 2 == 0 { 20.0 } else { 42.0 })),
         );
         tree.append_child(small_grid, cell);
     }
     let wide_stretch_col: NodeId = tree.create_view(
         Style::default()
             .column()
-            .width(Length::Px(180.0))
+            .width(Length::Number(180.0))
             .align(AlignItems::Stretch)
             .gap(2.0),
     );
@@ -2606,11 +2635,11 @@ fn parallel_layout_solver_wide_grid_reverse_wrap_stretch_and_overflow_paths() {
         let child: NodeId = tree.create_view(
             Style::default()
                 .width(if idx == 0 {
-                    Length::Px(260.0)
+                    Length::Number(260.0)
                 } else {
                     Length::Auto
                 })
-                .height(Length::Px(16.0))
+                .height(Length::Number(16.0))
                 .margin(Edges::all(2.0)),
         );
         tree.append_child(wide_stretch_col, child);
@@ -2620,19 +2649,21 @@ fn parallel_layout_solver_wide_grid_reverse_wrap_stretch_and_overflow_paths() {
             .direction(FlexDirection::RowReverse)
             .wrap(FlexWrap::Wrap)
             .align(AlignItems::Stretch)
-            .width(Length::Px(300.0))
+            .width(Length::Number(300.0))
             .gap(4.0),
     );
     for idx in 0..36usize {
         let mut item_style: Style = Style::default()
-            .width(Length::Px(64.0))
-            .height(Length::Px(if idx % 3 == 0 { 30.0 } else { 18.0 }))
+            .width(Length::Number(64.0))
+            .height(Length::Number(if idx % 3 == 0 { 30.0 } else { 18.0 }))
             .flex_grow(if idx % 4 == 0 { 1.0 } else { 0.0 })
             .flex_shrink(1.0)
-            .min_width(Length::Px(32.0))
-            .max_width(Length::Px(140.0));
+            .min_width(Length::Number(32.0))
+            .max_width(Length::Number(140.0));
         if idx % 5 == 0 {
-            let _: &mut LayoutStyle = item_style.get_mut_layout().set_flex_basis(Length::Px(50.0));
+            let _: &mut LayoutStyle = item_style
+                .get_mut_layout()
+                .set_flex_basis(Length::Number(50.0));
         }
         let item: NodeId = tree.create_view(item_style);
         tree.append_child(wide_rev_wrap, item);
@@ -2641,15 +2672,15 @@ fn parallel_layout_solver_wide_grid_reverse_wrap_stretch_and_overflow_paths() {
         Style::default()
             .position(Position::Absolute)
             .inset(Some(4.0), None, None, Some(6.0))
-            .width(Length::Px(24.0))
-            .height(Length::Px(14.0)),
+            .width(Length::Number(24.0))
+            .height(Length::Number(14.0)),
     );
     let fixed_child: NodeId = tree.create_view(
         Style::default()
             .position(Position::Fixed)
             .inset(Some(8.0), None, None, Some(8.0))
-            .width(Length::Px(24.0))
-            .height(Length::Px(14.0)),
+            .width(Length::Number(24.0))
+            .height(Length::Number(14.0)),
     );
     let hidden_child: NodeId = tree.create_view(Style::default().display(Display::None));
     tree.append_child(wide_rev_wrap, abs_child);
@@ -2658,7 +2689,7 @@ fn parallel_layout_solver_wide_grid_reverse_wrap_stretch_and_overflow_paths() {
     let small_rev: NodeId = tree.create_view(
         Style::default()
             .direction(FlexDirection::ColumnReverse)
-            .width(Length::Px(200.0))
+            .width(Length::Number(200.0))
             .gap(2.0),
     );
     for idx in 0..4usize {
@@ -2672,19 +2703,21 @@ fn parallel_layout_solver_wide_grid_reverse_wrap_stretch_and_overflow_paths() {
     tree.append_child(col, small_rev);
     let mut extra_wide_last: NodeId = NodeId::default();
     for g_idx in 0..34usize {
-        let group: NodeId =
-            tree.create_view(Style::default().column().width(Length::Px(200.0)).display(
-                if g_idx == 33 {
+        let group: NodeId = tree.create_view(
+            Style::default()
+                .column()
+                .width(Length::Number(200.0))
+                .display(if g_idx == 33 {
                     Display::None
                 } else {
                     Display::Flex
-                },
-            ));
+                }),
+        );
         for _ in 0..34usize {
             let row: NodeId = tree.create_view(
                 Style::default()
-                    .width(Length::Px(180.0))
-                    .height(Length::Px(10.0)),
+                    .width(Length::Number(180.0))
+                    .height(Length::Number(10.0)),
             );
             tree.append_child(group, row);
         }
@@ -2720,14 +2753,14 @@ fn scene_tree_spatial_index_recycling_halos_dirty_queue_overflow_and_transforms(
     let row_wrap: NodeId = tree.create_view(
         Style::default()
             .row()
-            .width(Length::Px(1600.0))
-            .height(Length::Px(60.0)),
+            .width(Length::Number(1600.0))
+            .height(Length::Number(60.0)),
     );
     let mut row_items: Vec<NodeId> = Vec::new();
     for idx in 0..36usize {
         let mut st: Style = Style::default()
-            .width(Length::Px(40.0))
-            .height(Length::Px(32.0));
+            .width(Length::Number(40.0))
+            .height(Length::Number(32.0));
         if idx == 1 {
             st = st.display(Display::None);
         } else if idx == 2 {
@@ -2748,12 +2781,12 @@ fn scene_tree_spatial_index_recycling_halos_dirty_queue_overflow_and_transforms(
         row_items.push(item);
     }
     let disqualified_col: NodeId =
-        tree.create_view(Style::default().column().width(Length::Px(200.0)));
+        tree.create_view(Style::default().column().width(Length::Number(200.0)));
     for idx in 0..36usize {
         let item: NodeId = tree.create_view(
             Style::default()
-                .width(Length::Px(120.0))
-                .height(Length::Px(12.0))
+                .width(Length::Number(120.0))
+                .height(Length::Number(12.0))
                 .position(if idx == 5 {
                     Position::Fixed
                 } else {
@@ -2762,22 +2795,23 @@ fn scene_tree_spatial_index_recycling_halos_dirty_queue_overflow_and_transforms(
         );
         tree.append_child(disqualified_col, item);
     }
-    let z_col: NodeId = tree.create_view(Style::default().column().width(Length::Px(200.0)));
+    let z_col: NodeId = tree.create_view(Style::default().column().width(Length::Number(200.0)));
     for idx in 0..36usize {
         let item: NodeId = tree.create_view(
             Style::default()
-                .width(Length::Px(120.0))
-                .height(Length::Px(12.0))
+                .width(Length::Number(120.0))
+                .height(Length::Number(12.0))
                 .z_index(if idx == 4 { 2 } else { 0 }),
         );
         tree.append_child(z_col, item);
     }
-    let non_mono_col: NodeId = tree.create_view(Style::default().column().width(Length::Px(200.0)));
+    let non_mono_col: NodeId =
+        tree.create_view(Style::default().column().width(Length::Number(200.0)));
     for idx in 0..36usize {
         let item: NodeId = tree.create_view(
             Style::default()
-                .width(Length::Px(120.0))
-                .height(Length::Px(12.0))
+                .width(Length::Number(120.0))
+                .height(Length::Number(12.0))
                 .margin(Edges::new(
                     if idx == 10 { -40.0 } else { 0.0 },
                     0.0,
@@ -2820,13 +2854,13 @@ fn scene_tree_spatial_index_recycling_halos_dirty_queue_overflow_and_transforms(
     );
     let dead_item: NodeId = row_items[35];
     let _: DisposedSubtreePayload = tree.dispose_subtree_collect(dead_item);
-    let recycled: NodeId = tree.create_view(Style::default().width(Length::Px(20.0)));
+    let recycled: NodeId = tree.create_view(Style::default().width(Length::Number(20.0)));
     assert_eq!(recycled.get_index(), dead_item.get_index());
     tree.append_child(row_wrap, recycled);
     let _: LayoutStats = engine.compute(&mut tree, Size::new(1024.0, 768.0));
     let mut overflow_nodes: Vec<NodeId> = Vec::with_capacity(DIRTY_LAYOUT_QUEUE_MAX + 8);
     for _ in 0..(DIRTY_LAYOUT_QUEUE_MAX + 8) {
-        let node: NodeId = tree.create_view(Style::default().width(Length::Px(10.0)));
+        let node: NodeId = tree.create_view(Style::default().width(Length::Number(10.0)));
         tree.append_child(root, node);
         overflow_nodes.push(node);
     }
@@ -2839,13 +2873,13 @@ fn scene_tree_spatial_index_recycling_halos_dirty_queue_overflow_and_transforms(
     assert!(!tree.get_dirty_layout_overflow());
     let inp: NodeId = tree.create_input(InputNodeState::text("hello"), Style::default());
     tree.append_child(root, inp);
-    let _: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(Some(inp));
+    let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(inp));
     if let Some(node) = tree.get_node_mut(inp)
         && let NodeKind::Input(state) = node.get_mut_kind()
     {
         let _: &mut InputNodeState = state.set_preedit("comp".to_string());
     }
-    let _: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(None);
+    let _: Vec<(EventHandler, Event)> = tree.update_focus(None);
     let cleared_preedit: String = tree
         .get_node(inp)
         .and_then(|n: &SceneNode| match n.get_kind() {
@@ -2892,7 +2926,7 @@ fn flex_row_percent_child_with_grow_sibling_tightly_hugs_content_height_without_
         let gutter: NodeId = tree.create_view(
             Style::default()
                 .row()
-                .width(Length::Px(10.0))
+                .width(Length::Number(10.0))
                 .flex_shrink(0.0),
         );
         let mut second_pane_style: Style = Style::default()
@@ -3036,36 +3070,36 @@ fn layout_engine_sanitizes_nan_inf_negative_and_zero_viewports_scales_and_constr
         let root: NodeId = tree.get_root();
         let mut nan_box_style: Style = Style::default()
             .column()
-            .width(Length::Px(f32::NAN))
-            .height(Length::Px(f32::INFINITY))
+            .width(Length::Number(f32::NAN))
+            .height(Length::Number(f32::INFINITY))
             .padding(Edges::all(f32::NAN))
             .border(f32::NAN, Color::rgba(0, 0, 0, 255));
         let _: &mut LayoutStyle = nan_box_style
             .get_mut_layout()
-            .set_min_width(Length::Px(f32::NAN))
-            .set_max_width(Length::Px(f32::INFINITY))
-            .set_min_height(Length::Px(-25.0))
-            .set_max_height(Length::Px(f32::NAN))
+            .set_min_width(Length::Number(f32::NAN))
+            .set_max_width(Length::Number(f32::INFINITY))
+            .set_min_height(Length::Number(-25.0))
+            .set_max_height(Length::Number(f32::NAN))
             .set_aspect_ratio(Some(f32::NAN));
         let nan_box: NodeId = tree.create_view(nan_box_style);
         let mut inf_ratio_style: Style = Style::default()
-            .width(Length::Px(120.0))
+            .width(Length::Number(120.0))
             .padding(Edges::new(-5.0, f32::INFINITY, f32::NEG_INFINITY, 4.0));
         let _: &mut LayoutStyle = inf_ratio_style
             .get_mut_layout()
             .set_aspect_ratio(Some(f32::INFINITY));
         let inf_ratio_box: NodeId = tree.create_view(inf_ratio_style);
-        let mut neg_ratio_style: Style = Style::default().height(Length::Px(80.0));
+        let mut neg_ratio_style: Style = Style::default().height(Length::Number(80.0));
         let _: &mut LayoutStyle = neg_ratio_style
             .get_mut_layout()
             .set_aspect_ratio(Some(-2.0));
         let neg_ratio_box: NodeId = tree.create_view(neg_ratio_style);
-        let mut valid_ratio_style: Style = Style::default().width(Length::Px(100.0));
+        let mut valid_ratio_style: Style = Style::default().width(Length::Number(100.0));
         let _: &mut LayoutStyle = valid_ratio_style
             .get_mut_layout()
             .set_aspect_ratio(Some(2.0));
         let valid_ratio_box: NodeId = tree.create_view(valid_ratio_style);
-        let mut valid_h_ratio_style: Style = Style::default().height(Length::Px(60.0));
+        let mut valid_h_ratio_style: Style = Style::default().height(Length::Number(60.0));
         let _: &mut LayoutStyle = valid_h_ratio_style
             .get_mut_layout()
             .set_align_self(AlignSelf::Start)
@@ -3166,122 +3200,133 @@ fn layout_engine_sanitizes_nan_inf_negative_and_zero_viewports_scales_and_constr
 }
 
 #[test]
-fn style_wrappers_use_derived_new_and_apply_cleanly() {
+fn style_domain_enums_and_fluent_builders_apply_cleanly_with_full_parity() {
     let accent: Color = Color::hex(0x2563EB);
     let fg: Color = Color::hex(0x111827);
     let sel_bg: Color = Color::rgba(37, 99, 235, 80);
-    let width: Width = Width::new(Length::Px(320.0));
-    let height: Height = Height::new(Length::Px(180.0));
-    let min_width: MinWidth = MinWidth::new(Length::Px(120.0));
-    let min_height: MinHeight = MinHeight::new(Length::Px(64.0));
-    let max_width: MaxWidth = MaxWidth::new(Length::Px(640.0));
-    let max_height: MaxHeight = MaxHeight::new(Length::Px(480.0));
-    let flex_basis: FlexBasis = FlexBasis::new(Length::Percent(50.0));
-    let aspect_ratio: AspectRatio = AspectRatio::new(1.5);
-    let padding: Padding = Padding::new(Edges::all(12.0));
-    let margin: Margin = Margin::new(Edges::symmetric(4.0, 8.0));
-    let gap: Gap = Gap::new(10.0);
-    let row_gap: RowGap = RowGap::new(14.0);
-    let column_gap: ColumnGap = ColumnGap::new(18.0);
-    let flex_grow: FlexGrow = FlexGrow::new(2.0);
-    let flex_shrink: FlexShrink = FlexShrink::new(0.5);
-    let z_index: ZIndex = ZIndex::new(9);
-    let grid_columns: GridColumns = GridColumns::new(3);
+    let grad: LinearGradient = LinearGradient::new(90.0, accent, fg);
+    let shadow: Shadow = Shadow::new(0.0, 4.0, 12.0, 0.0, accent);
+    let border: Border = Border::new(1.5, accent);
+    let focus_ring: Border = Border::new(2.0, accent);
+    let corner_radius: CornerRadius = CornerRadius::new(4.0, 6.0, 8.0, 10.0);
+    let transform: Transform2D = Transform2D::new(5.0, -3.0, 1.1, 0.9, 0.25);
     let inset: Inset = Inset::new(Some(1.0), Some(2.0), Some(3.0), Some(4.0));
-    let background: Background = Background::new(accent);
-    let radius: Radius = Radius::new(8.0);
-    let focus_ring: FocusRing = FocusRing::new(2.0, accent);
-    let opacity: Opacity = Opacity::new(0.75);
-    let stop_scroll: StopScrollPropagation = StopScrollPropagation::new(true);
-    let stop_event: StopEventPropagation = StopEventPropagation::new(true);
-    let text_color: TextColor = TextColor::new(fg);
-    let font_size: FontSize = FontSize::new(16.0);
-    let line_height: LineHeight = LineHeight::new(1.4);
-    let letter_spacing: LetterSpacing = LetterSpacing::new(0.5);
-    let italic: Italic = Italic::new(true);
-    let underline: Underline = Underline::new(true);
-    let strikethrough: Strikethrough = Strikethrough::new(true);
-    let selectable: Selectable = Selectable::new(true);
-    let selection_color: SelectionColor = SelectionColor::new(sel_bg);
-    assert_eq!(width.get_value(), Length::Px(320.0));
-    assert_eq!(height.get_value(), Length::Px(180.0));
-    assert_eq!(min_width.get_value(), Length::Px(120.0));
-    assert_eq!(min_height.get_value(), Length::Px(64.0));
-    assert_eq!(max_width.get_value(), Length::Px(640.0));
-    assert_eq!(max_height.get_value(), Length::Px(480.0));
-    assert_eq!(flex_basis.get_value(), Length::Percent(50.0));
-    assert!((aspect_ratio.get_value() - 1.5).abs() < f32::EPSILON);
-    assert_eq!(padding.get_value(), Edges::all(12.0));
-    assert_eq!(margin.get_value(), Edges::symmetric(4.0, 8.0));
-    assert!((gap.get_value() - 10.0).abs() < f32::EPSILON);
-    assert!((row_gap.get_value() - 14.0).abs() < f32::EPSILON);
-    assert!((column_gap.get_value() - 18.0).abs() < f32::EPSILON);
-    assert!((flex_grow.get_value() - 2.0).abs() < f32::EPSILON);
-    assert!((flex_shrink.get_value() - 0.5).abs() < f32::EPSILON);
-    assert_eq!(z_index.get_value(), 9);
-    assert_eq!(grid_columns.get_value(), 3);
     assert_eq!(inset.try_get_top(), Some(1.0));
     assert_eq!(inset.try_get_right(), Some(2.0));
     assert_eq!(inset.try_get_bottom(), Some(3.0));
     assert_eq!(inset.try_get_left(), Some(4.0));
-    assert_eq!(background.get_value(), accent);
-    assert!((radius.get_value() - 8.0).abs() < f32::EPSILON);
-    assert!((focus_ring.get_width() - 2.0).abs() < f32::EPSILON);
-    assert_eq!(focus_ring.get_color(), accent);
-    assert!((opacity.get_value() - 0.75).abs() < f32::EPSILON);
-    assert!(stop_scroll.get_value());
-    assert!(stop_event.get_value());
-    assert_eq!(text_color.get_value(), fg);
-    assert!((font_size.get_value() - 16.0).abs() < f32::EPSILON);
-    assert!((line_height.get_value() - 1.4).abs() < f32::EPSILON);
-    assert!((letter_spacing.get_value() - 0.5).abs() < f32::EPSILON);
-    assert!(italic.get_value());
-    assert!(underline.get_value());
-    assert!(strikethrough.get_value());
-    assert!(selectable.get_value());
-    assert_eq!(selection_color.get_value(), sel_bg);
     let mut style: Style = Style::default();
-    width.apply_in_place(&mut style);
-    height.apply_in_place(&mut style);
-    min_width.apply_in_place(&mut style);
-    min_height.apply_in_place(&mut style);
-    max_width.apply_in_place(&mut style);
-    max_height.apply_in_place(&mut style);
-    flex_basis.apply_in_place(&mut style);
-    aspect_ratio.apply_in_place(&mut style);
-    padding.apply_in_place(&mut style);
-    margin.apply_in_place(&mut style);
-    gap.apply_in_place(&mut style);
+    Flex::Direction(FlexDirection::Column).apply_in_place(&mut style);
+    Flex::Wrap(FlexWrap::Wrap).apply_in_place(&mut style);
+    Flex::AlignItems(AlignItems::Center).apply_in_place(&mut style);
+    Flex::AlignSelf(AlignSelf::End).apply_in_place(&mut style);
+    Flex::JustifyContent(JustifyContent::SpaceBetween).apply_in_place(&mut style);
+    Flex::Grow(2.0).apply_in_place(&mut style);
+    Flex::Shrink(0.5).apply_in_place(&mut style);
+    Flex::Basis(Length::Percent(50.0)).apply_in_place(&mut style);
+    Layout::Position(Position::Absolute).apply_in_place(&mut style);
+    Layout::Overflow(Overflow::Hidden).apply_in_place(&mut style);
+    Layout::ZIndex(9).apply_in_place(&mut style);
+    Layout::GridColumns(3).apply_in_place(&mut style);
+    Layout::Transform(transform).apply_in_place(&mut style);
+    StyleSize::Width(Length::Number(320.0)).apply_in_place(&mut style);
+    StyleSize::Height(Length::Number(180.0)).apply_in_place(&mut style);
+    StyleSize::MinWidth(Length::Number(120.0)).apply_in_place(&mut style);
+    StyleSize::MinHeight(Length::Number(64.0)).apply_in_place(&mut style);
+    StyleSize::MaxWidth(Length::Number(640.0)).apply_in_place(&mut style);
+    StyleSize::MaxHeight(Length::Number(480.0)).apply_in_place(&mut style);
+    StyleSize::AspectRatio(1.5).apply_in_place(&mut style);
+    Space::Padding(Edges::all(12.0)).apply_in_place(&mut style);
+    Space::Margin(Edges::symmetric(4.0, 8.0)).apply_in_place(&mut style);
+    Space::Gap(10.0).apply_in_place(&mut style);
     assert!((style.get_layout().get_row_gap() - 10.0).abs() < f32::EPSILON);
     assert!((style.get_layout().get_column_gap() - 10.0).abs() < f32::EPSILON);
-    row_gap.apply_in_place(&mut style);
-    column_gap.apply_in_place(&mut style);
-    flex_grow.apply_in_place(&mut style);
-    flex_shrink.apply_in_place(&mut style);
-    z_index.apply_in_place(&mut style);
-    grid_columns.apply_in_place(&mut style);
-    inset.apply_in_place(&mut style);
-    background.apply_in_place(&mut style);
-    radius.apply_in_place(&mut style);
-    focus_ring.apply_in_place(&mut style);
-    opacity.apply_in_place(&mut style);
-    stop_scroll.apply_in_place(&mut style);
-    stop_event.apply_in_place(&mut style);
-    text_color.apply_in_place(&mut style);
-    font_size.apply_in_place(&mut style);
-    line_height.apply_in_place(&mut style);
-    letter_spacing.apply_in_place(&mut style);
-    italic.apply_in_place(&mut style);
-    underline.apply_in_place(&mut style);
-    strikethrough.apply_in_place(&mut style);
-    selectable.apply_in_place(&mut style);
-    selection_color.apply_in_place(&mut style);
-    assert_eq!(style.get_layout().get_width(), Length::Px(320.0));
-    assert_eq!(style.get_layout().get_height(), Length::Px(180.0));
-    assert_eq!(style.get_layout().get_min_width(), Length::Px(120.0));
-    assert_eq!(style.get_layout().get_min_height(), Length::Px(64.0));
-    assert_eq!(style.get_layout().get_max_width(), Length::Px(640.0));
-    assert_eq!(style.get_layout().get_max_height(), Length::Px(480.0));
+    Space::RowGap(14.0).apply_in_place(&mut style);
+    Space::ColumnGap(18.0).apply_in_place(&mut style);
+    Space::Inset(inset).apply_in_place(&mut style);
+    Paint::Background(accent).apply_in_place(&mut style);
+    Paint::Gradient(grad).apply_in_place(&mut style);
+    Paint::Border(border).apply_in_place(&mut style);
+    Paint::FocusRing(focus_ring).apply_in_place(&mut style);
+    Paint::Radius(8.0).apply_in_place(&mut style);
+    assert_eq!(style.get_paint().get_radius(), CornerRadius::all(8.0));
+    Paint::CornerRadius(corner_radius).apply_in_place(&mut style);
+    Paint::Shadow(shadow).apply_in_place(&mut style);
+    Paint::Opacity(0.75).apply_in_place(&mut style);
+    Text::Color(fg).apply_in_place(&mut style);
+    Text::Size(16.0).apply_in_place(&mut style);
+    Text::Weight(FontWeight::SemiBold).apply_in_place(&mut style);
+    Text::Family(FontFamily::Monospace).apply_in_place(&mut style);
+    Text::Align(TextAlign::Center).apply_in_place(&mut style);
+    Text::Overflow(TextOverflow::Ellipsis).apply_in_place(&mut style);
+    Text::LineHeight(1.4).apply_in_place(&mut style);
+    Text::LetterSpacing(0.5).apply_in_place(&mut style);
+    Text::Italic(true).apply_in_place(&mut style);
+    Text::Underline(true).apply_in_place(&mut style);
+    Text::Strikethrough(true).apply_in_place(&mut style);
+    Text::Selectable(true).apply_in_place(&mut style);
+    Text::SelectionColor(sel_bg).apply_in_place(&mut style);
+    Interact::Cursor(CursorIcon::Pointer).apply_in_place(&mut style);
+    Interact::PointerEvents(PointerEvents::None).apply_in_place(&mut style);
+    Interact::StopScroll(true).apply_in_place(&mut style);
+    Interact::StopEvent(true).apply_in_place(&mut style);
+    let fluent: Style = Style::default()
+        .direction(FlexDirection::Column)
+        .wrap(FlexWrap::Wrap)
+        .align(AlignItems::Center)
+        .align_self(AlignSelf::End)
+        .justify(JustifyContent::SpaceBetween)
+        .flex_grow(2.0)
+        .flex_shrink(0.5)
+        .flex_basis(Length::Percent(50.0))
+        .position(Position::Absolute)
+        .overflow(Overflow::Hidden)
+        .z_index(9)
+        .grid(3)
+        .transform(transform)
+        .width(Length::Number(320.0))
+        .height(Length::Number(180.0))
+        .min_width(Length::Number(120.0))
+        .min_height(Length::Number(64.0))
+        .max_width(Length::Number(640.0))
+        .max_height(Length::Number(480.0))
+        .aspect_ratio(1.5)
+        .padding(Edges::all(12.0))
+        .margin(Edges::symmetric(4.0, 8.0))
+        .row_gap(14.0)
+        .column_gap(18.0)
+        .inset(Some(1.0), Some(2.0), Some(3.0), Some(4.0))
+        .background(accent)
+        .gradient(grad)
+        .border(1.5, accent)
+        .focus_ring(focus_ring)
+        .corner_radius(corner_radius)
+        .shadow(shadow)
+        .opacity(0.75)
+        .color(fg)
+        .font_size(16.0)
+        .font_weight(FontWeight::SemiBold)
+        .font_family(FontFamily::Monospace)
+        .text_align(TextAlign::Center)
+        .text_overflow(TextOverflow::Ellipsis)
+        .line_height(1.4)
+        .letter_spacing(0.5)
+        .italic(true)
+        .underline(true)
+        .strikethrough(true)
+        .selectable(true)
+        .selection_color(sel_bg)
+        .cursor(CursorIcon::Pointer)
+        .pointer_events(PointerEvents::None)
+        .stop_scroll_propagation(true)
+        .stop_event_propagation(true);
+    assert_eq!(style, fluent);
+    assert_eq!(style.get_layout().get_width(), Length::Number(320.0));
+    assert_eq!(style.get_layout().get_height(), Length::Number(180.0));
+    assert_eq!(style.get_layout().get_min_width(), Length::Number(120.0));
+    assert_eq!(style.get_layout().get_min_height(), Length::Number(64.0));
+    assert_eq!(style.get_layout().get_max_width(), Length::Number(640.0));
+    assert_eq!(style.get_layout().get_max_height(), Length::Number(480.0));
     assert_eq!(style.get_layout().get_flex_basis(), Length::Percent(50.0));
     assert_eq!(style.get_layout().aspect_ratio_value(), Some(1.5));
     assert_eq!(style.get_layout().get_padding(), Edges::all(12.0));
@@ -3298,11 +3343,8 @@ fn style_wrappers_use_derived_new_and_apply_cleanly() {
     assert_eq!(style.get_layout().bottom_offset(), Some(3.0));
     assert_eq!(style.get_layout().left_offset(), Some(4.0));
     assert_eq!(style.get_paint().background_color(), Some(accent));
-    assert_eq!(style.get_paint().get_radius(), CornerRadius::all(8.0));
-    assert_eq!(
-        style.get_paint().focus_ring_border(),
-        Some(Border::new(2.0, accent))
-    );
+    assert_eq!(style.get_paint().get_radius(), corner_radius);
+    assert_eq!(style.get_paint().focus_ring_border(), Some(focus_ring));
     assert!((style.get_paint().get_opacity() - 0.75).abs() < f32::EPSILON);
     assert!(style.get_paint().get_stop_scroll_propagation());
     assert!(style.get_paint().get_stop_event_propagation());
@@ -3318,4 +3360,111 @@ fn style_wrappers_use_derived_new_and_apply_cleanly() {
         Some(TextSelectMode::SelectAndCopy)
     );
     assert_eq!(style.get_text().selection_color(), Some(sel_bg));
+}
+
+#[test]
+fn layout_native_text_metrics_allocates_exact_non_overlapping_boxes_for_mixed_inline_runs() {
+    let font: NativeSystemFont = NativeSystemFont::system();
+    let tokens: [(&str, FontWeight, FontFamily); 6] = [
+        ("中文说明：", FontWeight::Normal, FontFamily::Sans),
+        ("Euv(Mix)", FontWeight::Bold, FontFamily::Sans),
+        ("→", FontWeight::Normal, FontFamily::Sans),
+        ("code_fn()", FontWeight::Normal, FontFamily::Monospace),
+        ("©™℃㎡", FontWeight::Normal, FontFamily::Sans),
+        ("🚀完成！", FontWeight::Bold, FontFamily::Sans),
+    ];
+    let scale: f32 = 2.0;
+    with_native_text_metrics(true, scale, || {
+        let mut tree: SceneTree = SceneTree::default();
+        let root: NodeId = tree.get_root();
+        let mut row_style: Style = Style::default().row().width(Length::Number(720.0));
+        row_style.layout.set_flex_wrap(FlexWrap::Wrap);
+        let row: NodeId = tree.create_view(row_style);
+        let mut child_ids: Vec<NodeId> = Vec::with_capacity(tokens.len());
+        for &(label, weight, family) in tokens.iter() {
+            let child: NodeId = tree.create_text(
+                label.to_string(),
+                Style::default()
+                    .font_size(14.0)
+                    .font_weight(weight)
+                    .font_family(family)
+                    .flex_shrink(0.0)
+                    .text_overflow(TextOverflow::Clip),
+            );
+            tree.append_child(row, child);
+            child_ids.push(child);
+        }
+        tree.append_child(root, row);
+        let mut engine: LayoutEngine = LayoutEngine::default();
+        let _: LayoutStats = engine.compute(&mut tree, Size::new(800.0, 400.0));
+        let mut prev_right: f32 = 0.0;
+        for (idx, &cid) in child_ids.iter().enumerate() {
+            let node: &SceneNode = tree.get_node(cid).unwrap();
+            let bounds: Rect = node.get_layout_box().get_bounds();
+            let text_style: TextStyle = *node.style_ref().text_ref();
+            let label: &str = tokens[idx].0;
+            let mut sum_phys: f32 = 0.0;
+            for ch in label.chars() {
+                let key: GlyphKey =
+                    GlyphKey::from_text_style(ch, text_style.get_font_size() * scale, text_style);
+                let glyph: RasterizedGlyph =
+                    font.rasterize(key).unwrap_or_else(|| rasterize_glyph(key));
+                sum_phys += glyph.advance_px();
+            }
+            let expected_logical_w: f32 = sum_phys / scale;
+            assert!(
+                (bounds.get_width() - expected_logical_w).abs() <= 0.6,
+                "token {label:?} box_w={} expected_native_w={expected_logical_w}",
+                bounds.get_width()
+            );
+            if idx > 0 {
+                assert!(
+                    bounds.get_x() + 0.01 >= prev_right,
+                    "token {idx} ({label:?}) overlapped previous token: x={} prev_right={prev_right}",
+                    bounds.get_x()
+                );
+            }
+            prev_right = bounds.right();
+        }
+    });
+}
+
+#[test]
+fn text_size_cache_wrap_epsilon_boundary_never_poisons_narrower_wrap_height() {
+    let sample: &str = "AI Schema v2 live JSON tree preview, DevBridge endpoint status, UiAutomator action runner, and layout anomaly checks.";
+    let style: TextStyle = *TextStyle::default().set_font_size(14.0);
+    let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
+    let unwrapped_w: f32 = measurer.measure_size(sample, style, None).get_width();
+    let epsilon_limit: f32 = unwrapped_w - 0.02;
+    let mut cache: TextSizeCache = TextSizeCache::default();
+    let hashes: (u64, u64) = TextSizeCache::hash_text_128(sample.as_bytes());
+    let text_key: (u64, u64, u32) = (hashes.0, hashes.1, sample.len() as u32);
+    let at_boundary: TextSizeMeasurement = cache.get_or_measure_hashed(
+        sample,
+        text_key,
+        style,
+        Some(epsilon_limit),
+        |raw: &str, text_style: TextStyle, limit: Option<f32>| {
+            measurer.measure_size(raw, text_style, limit)
+        },
+    );
+    assert!(at_boundary.unwrapped);
+    let at_mobile: TextSizeMeasurement = cache.get_or_measure_hashed(
+        sample,
+        text_key,
+        style,
+        Some(374.0),
+        |raw: &str, text_style: TextStyle, limit: Option<f32>| {
+            measurer.measure_size(raw, text_style, limit)
+        },
+    );
+    let expected_mobile: Size = measurer.measure_size(sample, style, Some(374.0));
+    assert!(!at_mobile.unwrapped);
+    assert!(
+        (at_mobile.size.get_height() - expected_mobile.get_height()).abs() <= 0.05,
+        "cached mobile height={} expected={}",
+        at_mobile.size.get_height(),
+        expected_mobile.get_height()
+    );
+    assert!(at_mobile.size.get_height() >= 58.0);
 }

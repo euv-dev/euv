@@ -58,8 +58,8 @@ use {
     euv_ui::*,
     lombok_macros::{Data, Getter, New},
     pulldown_cmark::{
-        Alignment, BlockQuoteKind, CodeBlockKind, CowStr, Event, HeadingLevel, Options, Parser,
-        Tag, TagEnd,
+        Alignment, BlockQuoteKind, CodeBlockKind, CowStr, HeadingLevel, Options, Parser, Tag,
+        TagEnd,
     },
     serde::{Deserialize, Serialize},
     serde_json::{Value, to_string, to_string_pretty},

@@ -4,6 +4,7 @@ use super::*;
 // SAFETY: `EngineWorkerPool::parallel_for_chunks` partitions output slices into strictly disjoint pixel ranges.
 unsafe impl Sync for RgbaRowMutView {}
 
+/// Base pointer accessors for parallel RGBA8 scanline row views.
 #[cfg(not(target_arch = "wasm32"))]
 impl RgbaRowMutView {
     /// Returns the base mutable byte pointer while capturing the `Sync` wrapper by reference.
@@ -22,6 +23,7 @@ impl RgbaRowMutView {
 // SAFETY: `EngineWorkerPool::parallel_for_chunks` partitions framebuffers into strictly disjoint scanline bands.
 unsafe impl Sync for RtPassMutView {}
 
+/// Mutable accumulator pointer accessors for parallel ray-trace pass views.
 #[cfg(not(target_arch = "wasm32"))]
 impl RtPassMutView {
     /// Returns base mutable accumulator pointers `(radiance, moment_1, moment_2, sample_counts)`.

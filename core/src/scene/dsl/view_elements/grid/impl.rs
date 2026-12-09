@@ -2,7 +2,7 @@ use super::*;
 
 /// Zero-cost IDE Go-to-Definition schema anchors for `GridElement`.
 impl GridElement {
-    /// Schema anchor for built-in `view!` element `grid` — Uniform CSS Grid container (configure `GridColumns::new(...)` inside a named `style!` function).
+    /// Schema anchor for built-in `view!` element `grid` — Uniform CSS Grid container (configure `Layout::GridColumns(...)` inside a named `style!` function).
     pub const fn element() {}
 
     /// Applies a pre-bound `Style` variable or named `style!` function call to this element.
@@ -17,40 +17,40 @@ impl GridElement {
     /// Controls whether this node can receive keyboard focus (`bool`).
     pub const fn focusable() {}
 
-    /// Registers a click handler (`FnMut(&UiEvent) + 'static`).
+    /// Registers a click handler (`FnMut(&Event) + 'static`).
     pub const fn on_click() {}
 
-    /// Registers a value change handler (`FnMut(&UiEvent) + 'static`).
+    /// Registers a value change handler (`FnMut(&Event) + 'static`).
     pub const fn on_change() {}
 
-    /// Registers a scroll handler (`FnMut(&UiEvent) + 'static`).
+    /// Registers a scroll handler (`FnMut(&Event) + 'static`).
     pub const fn on_scroll() {}
 
-    /// Registers a pointer-down handler (`FnMut(&UiEvent) + 'static`).
+    /// Registers a pointer-down handler (`FnMut(&Event) + 'static`).
     pub const fn on_pointer_down() {}
 
-    /// Registers a pointer-move handler (`FnMut(&UiEvent) + 'static`).
+    /// Registers a pointer-move handler (`FnMut(&Event) + 'static`).
     pub const fn on_pointer_move() {}
 
-    /// Registers a pointer-up handler (`FnMut(&UiEvent) + 'static`).
+    /// Registers a pointer-up handler (`FnMut(&Event) + 'static`).
     pub const fn on_pointer_up() {}
 
-    /// Registers a pointer-enter handler (`FnMut(&UiEvent) + 'static`).
+    /// Registers a pointer-enter handler (`FnMut(&Event) + 'static`).
     pub const fn on_pointer_enter() {}
 
-    /// Registers a pointer-leave handler (`FnMut(&UiEvent) + 'static`).
+    /// Registers a pointer-leave handler (`FnMut(&Event) + 'static`).
     pub const fn on_pointer_leave() {}
 
-    /// Registers a pointer hover enter/leave handler (`FnMut(&UiEvent) + 'static`).
+    /// Registers a pointer hover enter/leave handler (`FnMut(&Event) + 'static`).
     pub const fn on_hover() {}
 
-    /// Registers a keyboard key-down handler (`FnMut(&UiEvent) + 'static`).
+    /// Registers a keyboard key-down handler (`FnMut(&Event) + 'static`).
     pub const fn on_key() {}
 
-    /// Registers a focus-gained handler (`FnMut(&UiEvent) + 'static`).
+    /// Registers a focus-gained handler (`FnMut(&Event) + 'static`).
     pub const fn on_focus() {}
 
-    /// Registers a focus-lost handler (`FnMut(&UiEvent) + 'static`).
+    /// Registers a focus-lost handler (`FnMut(&Event) + 'static`).
     pub const fn on_blur() {}
 
     /// Sets complete `A11yProps` metadata (mutually exclusive with individual a11y fields).

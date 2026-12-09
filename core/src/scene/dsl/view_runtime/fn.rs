@@ -466,20 +466,20 @@ where
     batch.extend(items.into_iter().map(Component::mount));
 }
 
-/// Wraps an event closure into a `UiEventHandler` without emitting local helper functions at every `view!` call site.
+/// Wraps an event closure into a `EventHandler` without emitting local helper functions at every `view!` call site.
 ///
 /// # Arguments
 ///
-/// - `HandlerFn` - Event callback closure receiving `&UiEvent`.
+/// - `HandlerFn` - Event callback closure receiving `&Event`.
 ///
 /// # Returns
 ///
-/// - `UiEventHandler` - Shared boxed event callback.
+/// - `EventHandler` - Shared boxed event callback.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn into_ui_event_handler<HandlerFn>(handler: HandlerFn) -> UiEventHandler
+pub fn into_ui_event_handler<HandlerFn>(handler: HandlerFn) -> EventHandler
 where
-    HandlerFn: FnMut(&UiEvent) + 'static,
+    HandlerFn: FnMut(&Event) + 'static,
 {
     Rc::new(RefCell::new(handler))
 }
@@ -507,9 +507,9 @@ where
 /// # Arguments
 ///
 /// - `NodeId` - Target scene node handle.
-/// - `UiEventHandler` - Click callback handler.
+/// - `EventHandler` - Click callback handler.
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn bind_node_on_click(node: NodeId, handler: UiEventHandler) {
+pub fn bind_node_on_click(node: NodeId, handler: EventHandler) {
     with_current_context(|context: &Context| {
         context.get_scene().with_write(
             |tree: &mut SceneTree| {
@@ -566,14 +566,14 @@ pub fn finish_node_children(parent: NodeId, children: &[NodeId]) -> NodeId {
 /// # Arguments
 ///
 /// - `NodeId` - Target scene node handle.
-/// - `UiEventHandler` - Click callback handler.
+/// - `EventHandler` - Click callback handler.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Unmodified `node` handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn finish_node_on_click(node: NodeId, handler: UiEventHandler) -> NodeId {
+pub fn finish_node_on_click(node: NodeId, handler: EventHandler) -> NodeId {
     bind_node_on_click(node, handler);
     node
 }

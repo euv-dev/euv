@@ -11,7 +11,7 @@ pub(crate) const TEXT_SIZE_CACHE_WAYS: usize = 2;
 pub(crate) const TEXT_SIZE_CACHE_SLOTS: usize = TEXT_SIZE_CACHE_SETS * TEXT_SIZE_CACHE_WAYS;
 
 /// Occupancy bit set in `TextStyleKey::style_flags` for populated cache slots.
-pub(crate) const TEXT_SIZE_ENTRY_OCCUPIED: u16 = 1 << 8;
+pub(crate) const TEXT_SIZE_ENTRY_OCCUPIED: u16 = 1 << 15;
 
 /// Sentinel bit pattern representing `max_width == None` in `TextSizeEntry`.
 pub(crate) const TEXT_SIZE_MAX_WIDTH_NONE_BITS: u32 = u32::MAX;

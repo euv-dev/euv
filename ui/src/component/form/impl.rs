@@ -137,7 +137,7 @@ impl EuvInput {
         style
             .get_mut_layout()
             .set_width(Length::Percent(100.0))
-            .set_height(Length::Px(ctrl_h))
+            .set_height(Length::Number(ctrl_h))
             .set_padding(Edges::symmetric(0.0, pad_x))
             .set_overflow(Overflow::Hidden);
         style
@@ -164,8 +164,8 @@ impl EuvInput {
                 .set_focus_ring(None);
         }
         let style: Style = style.with_overrides(self.get_style());
-        let on_input_change = move |ui_event: &UiEvent| {
-            if let UiEventKind::Change(val) = ui_event.get_kind() {
+        let on_input_change = move |ui_event: &Event| {
+            if let EventKind::Change(val) = ui_event.get_kind() {
                 let _: bool = sig.set_if_changed(val.clone());
             }
         };
@@ -306,13 +306,13 @@ impl EuvField {
         let error_signal_opt: Option<Signal<Option<String>>> = self.get_error_signal();
         let Self { label, error, .. } = self;
         let column_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_XS)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_XS)
         };
         let text_quaternary_style: Style = style! {
-            FontSize::new(13.0)
-            FontWeight::Medium
-            TextColor::new(theme_palette.get_foreground())
+            Text::Size(13.0)
+            Text::Weight(Medium)
+            Text::Color(theme_palette.get_foreground())
         };
         if let Some(error_sig) = error_signal_opt {
             let err_style = move || -> Style {
@@ -325,14 +325,14 @@ impl EuvField {
                     live_palette.get_card(),
                 );
                 style! {
-                    if visible {
+                    Layout::Display(if visible {
                         Display::Flex
-                    } else {
-                        Display::None
-                    }
-                    Width::new(Length::Percent(100.0))
-                    FontSize::new(12.0)
-                    TextColor::new(err_fg)
+                        } else {
+                            Display::None
+                    })
+                    Size::Width(Length::Percent(100.0))
+                    Text::Size(12.0)
+                    Text::Color(err_fg)
                 }
             };
             let err_text = move || -> String { error_sig.get().unwrap_or_default() };
@@ -352,8 +352,8 @@ impl EuvField {
             };
         }
         let text_fifth_style: Style = style! {
-            FontSize::new(12.0)
-            TextColor::new(theme_palette.readable_foreground_with(
+            Text::Size(12.0)
+            Text::Color(theme_palette.readable_foreground_with(
                 theme_palette.get_destructive(),
                 theme_palette.get_card(),
             ))
@@ -407,45 +407,45 @@ impl EuvSwitch {
         let mut track: NodeId = NodeId::default();
         let mut thumb: NodeId = NodeId::default();
         let mut label_node: NodeId = NodeId::default();
-        let on_toggle = move |_: &UiEvent| {
+        let on_toggle = move |_: &Event| {
             let _: bool = checked.set(!checked.get_untracked());
         };
         let has_label: bool = !label_owned.trim().is_empty();
         let row_quaternary_style: Style = style! {
-            AlignItems::Center
-            Padding::new(if has_label {
+            Flex::AlignItems(Center)
+            Space::Padding(if has_label {
                 Edges::symmetric(SPACE_XS, SPACE_SM)
                 } else {
                     Edges::all(SPACE_XS)
             })
-            Radius::new(theme_geometry.get_radius_sm())
-            if has_label { Gap::new(SPACE_SM) } else { Gap::new(0.0) }
-            CursorIcon::Pointer
+            Paint::Radius(theme_geometry.get_radius_sm())
+            if has_label { Space::Gap(SPACE_SM) } else { Space::Gap(0.0) }
+            Interact::Cursor(Pointer)
         };
         let row_fifth_style: Style = style! {
-            Width::new(Length::Px(SWITCH_TRACK_WIDTH))
-            Height::new(Length::Px(SWITCH_TRACK_HEIGHT))
-            FlexShrink::new(0.0)
-            Padding::new(Edges::all(SWITCH_TRACK_INSET))
-            AlignItems::Center
-            if init_on { JustifyContent::End } else { JustifyContent::Start }
-            Radius::new(RADIUS_PILL)
-            Background::new(init_track)
+            Size::Width(Length::Number(SWITCH_TRACK_WIDTH))
+            Size::Height(Length::Number(SWITCH_TRACK_HEIGHT))
+            Flex::Shrink(0.0)
+            Space::Padding(Edges::all(SWITCH_TRACK_INSET))
+            Flex::AlignItems(Center)
+            Flex::JustifyContent(if init_on { JustifyContent::End } else { JustifyContent::Start })
+            Paint::Radius(RADIUS_PILL)
+            Paint::Background(init_track)
         };
         let view_style: Style = style! {
-            Width::new(Length::Px(SWITCH_THUMB_SIZE))
-            Height::new(Length::Px(SWITCH_THUMB_SIZE))
-            Radius::new(RADIUS_PILL)
-            Background::new(init_thumb)
-            theme_geometry.get_shadow_xs()
+            Size::Width(Length::Number(SWITCH_THUMB_SIZE))
+            Size::Height(Length::Number(SWITCH_THUMB_SIZE))
+            Paint::Radius(RADIUS_PILL)
+            Paint::Background(init_thumb)
+            Paint::Shadow(theme_geometry.get_shadow_xs())
         };
         let text_tertiary_style: Style = style! {
-            if has_label { Display::Flex } else { Display::None }
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            FontSize::new(13.5)
-            FontWeight::Medium
-            TextColor::new(theme_palette.get_foreground())
+            Layout::Display(if has_label { Display::Flex } else { Display::None })
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Text::Size(13.5)
+            Text::Weight(Medium)
+            Text::Color(theme_palette.get_foreground())
         };
         let row: NodeId = view! {
             row {
@@ -615,7 +615,7 @@ impl EuvCheckbox {
         let mut indicator: NodeId = NodeId::default();
         let mut mark: NodeId = NodeId::default();
         let mut label_node: NodeId = NodeId::default();
-        let on_toggle = move |_: &UiEvent| {
+        let on_toggle = move |_: &Event| {
             let _: bool = checked.set(!checked.get_untracked());
         };
         let paint_check = move |bounds: Rect, display_list: &mut DisplayList| {
@@ -646,37 +646,37 @@ impl EuvCheckbox {
         };
         let has_label: bool = !label_owned.trim().is_empty();
         let row_secondary_style: Style = style! {
-            AlignItems::Center
-            Padding::new(if has_label {
+            Flex::AlignItems(Center)
+            Space::Padding(if has_label {
                 Edges::symmetric(SPACE_XS, SPACE_SM)
                 } else {
                     Edges::all(SPACE_XS)
             })
-            Radius::new(theme_geometry.get_radius_sm())
-            if has_label { Gap::new(SPACE_SM) } else { Gap::new(0.0) }
-            CursorIcon::Pointer
+            Paint::Radius(theme_geometry.get_radius_sm())
+            if has_label { Space::Gap(SPACE_SM) } else { Space::Gap(0.0) }
+            Interact::Cursor(Pointer)
         };
         let row_tertiary_style: Style = style! {
-            JustifyContent::Center
-            AlignItems::Center
-            Width::new(Length::Px(CHECKBOX_BOX_SIZE))
-            Height::new(Length::Px(CHECKBOX_BOX_SIZE))
-            FlexShrink::new(0.0)
-            Background::new(init_bg)
-            Border::new(theme_geometry.get_border_width(), theme_palette.get_primary())
-            Radius::new(box_radius)
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
+            Size::Width(Length::Number(CHECKBOX_BOX_SIZE))
+            Size::Height(Length::Number(CHECKBOX_BOX_SIZE))
+            Flex::Shrink(0.0)
+            Paint::Background(init_bg)
+            Paint::Border(Border::new(theme_geometry.get_border_width(), theme_palette.get_primary()))
+            Paint::Radius(box_radius)
         };
         let canvas_style: Style = style! {
-            Width::new(Length::Px(12.0))
-            Height::new(Length::Px(12.0))
+            Size::Width(Length::Number(12.0))
+            Size::Height(Length::Number(12.0))
         };
         let text_secondary_style: Style = style! {
-            if has_label { Display::Flex } else { Display::None }
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            FontSize::new(13.5)
-            FontWeight::Medium
-            TextColor::new(theme_palette.get_foreground())
+            Layout::Display(if has_label { Display::Flex } else { Display::None })
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Text::Size(13.5)
+            Text::Weight(Medium)
+            Text::Color(theme_palette.get_foreground())
         };
         let row: NodeId = view! {
             row {
@@ -848,13 +848,13 @@ impl EuvSegmented {
             .enumerate()
             .map(|(idx, opt): (usize, &String)| {
                 let active: bool = init_sel == idx;
-                let on_pick = move |_: &UiEvent| {
+                let on_pick = move |_: &Event| {
                     let _: bool = selected.set_if_changed(idx);
                 };
-                let on_enter = move |_: &UiEvent| {
+                let on_enter = move |_: &Event| {
                     let _: bool = hovered_idx.set_if_changed(Some(idx));
                 };
-                let on_leave = move |_: &UiEvent| {
+                let on_leave = move |_: &Event| {
                     if hovered_idx.get_untracked() == Some(idx) {
                         let _: bool = hovered_idx.set_if_changed(None);
                     }
@@ -872,35 +872,35 @@ impl EuvSegmented {
                 };
                 let segment_font_size: f32 = if options.len() >= 6 { 11.5 } else { 13.0 };
                 let mut tab_style: Style = style! {
-                    FlexDirection::Row
-                    FlexGrow::new(1.0)
-                    FlexShrink::new(1.0)
-                    FlexBasis::new(Length::Px(0.0))
-                    MinWidth::new(Length::Px(0.0))
-                    Height::new(Length::Px(theme_geometry.get_control_sm()))
-                    JustifyContent::Center
-                    AlignItems::Center
-                    Padding::new(Edges::symmetric(0.0, segment_pad_x))
-                    Overflow::Hidden
-                    Radius::new(segment_radius)
-                    CursorIcon::Pointer
+                    Flex::Direction(Row)
+                    Flex::Grow(1.0)
+                    Flex::Shrink(1.0)
+                    Flex::Basis(Length::Number(0.0))
+                    Size::MinWidth(Length::Number(0.0))
+                    Size::Height(Length::Number(theme_geometry.get_control_sm()))
+                    Flex::JustifyContent(Center)
+                    Flex::AlignItems(Center)
+                    Space::Padding(Edges::symmetric(0.0, segment_pad_x))
+                    Layout::Overflow(Hidden)
+                    Paint::Radius(segment_radius)
+                    Interact::Cursor(Pointer)
                 };
                 Self::apply_segment_paint(tab_style.get_mut_paint(), init_tok, active, false);
                 let mut label_id: NodeId = NodeId::default();
                 let text_style: Style = style! {
-                    FlexShrink::new(1.0)
-                    MinWidth::new(Length::Px(0.0))
-                    MaxWidth::new(Length::Percent(100.0))
-                    FontSize::new(segment_font_size)
-                    if active {
+                    Flex::Shrink(1.0)
+                    Size::MinWidth(Length::Number(0.0))
+                    Size::MaxWidth(Length::Percent(100.0))
+                    Text::Size(segment_font_size)
+                    Text::Weight(if active {
                         FontWeight::SemiBold
-                    } else {
-                        FontWeight::Medium
-                    }
-                    TextColor::new(init_surface.get_fg())
-                    TextAlign::Center
-                    TextOverflow::Ellipsis
-                    Overflow::Hidden
+                        } else {
+                            FontWeight::Medium
+                    })
+                    Text::Color(init_surface.get_fg())
+                    Text::Align(Center)
+                    Text::Overflow(Ellipsis)
+                    Layout::Overflow(Hidden)
                 };
                 let tab_id: NodeId = view! {
                     row {
@@ -925,13 +925,13 @@ impl EuvSegmented {
             .map(|&(tab_id, _): &(NodeId, NodeId)| tab_id)
             .collect();
         let row_style: Style = style! {
-            FlexWrap::NoWrap
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(CONTROL_INSET))
-            Gap::new(CONTROL_INSET)
-            Overflow::Hidden
-            Background::new(theme_palette.get_muted())
-            Radius::new(track_radius)
+            Flex::Wrap(NoWrap)
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(CONTROL_INSET))
+            Space::Gap(CONTROL_INSET)
+            Layout::Overflow(Hidden)
+            Paint::Background(theme_palette.get_muted())
+            Paint::Radius(track_radius)
         };
         let root: NodeId = view! {
             row {

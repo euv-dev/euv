@@ -130,7 +130,7 @@ impl EuvHeader {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
             .set_width(Length::Percent(100.0))
-            .set_min_width(Length::Px(0.0))
+            .set_min_width(Length::Number(0.0))
             .set_row_gap(SPACE_XS)
             .set_column_gap(SPACE_XS)
             .set_padding(Edges::new(0.0, 0.0, SPACE_MD, 0.0));
@@ -139,15 +139,15 @@ impl EuvHeader {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_width(Length::Percent(100.0))
-            .set_min_width(Length::Px(0.0))
+            .set_min_width(Length::Number(0.0))
             .set_align_items(AlignItems::Stretch)
             .set_row_gap(SPACE_SM)
             .set_column_gap(SPACE_SM);
         let mut accent_st: Style = Style::default();
         let _: &mut LayoutStyle = accent_st
             .get_mut_layout()
-            .set_width(Length::Px(4.0))
-            .set_min_height(Length::Px(24.0))
+            .set_width(Length::Number(4.0))
+            .set_min_height(Length::Number(24.0))
             .set_align_self(AlignSelf::Stretch)
             .set_flex_shrink(0.0);
         let _: &mut PaintStyle = accent_st
@@ -159,7 +159,7 @@ impl EuvHeader {
             .get_mut_layout()
             .set_flex_grow(1.0)
             .set_flex_shrink(1.0)
-            .set_min_width(Length::Px(0.0));
+            .set_min_width(Length::Number(0.0));
         let _: &mut TextStyle = title_st
             .get_mut_text()
             .set_font_size(geometry.get_font_title())
@@ -258,7 +258,7 @@ impl EuvStatCard {
         let _: &mut LayoutStyle = lbl_st
             .get_mut_layout()
             .set_flex_shrink(1.0)
-            .set_min_width(Length::Px(0.0));
+            .set_min_width(Length::Number(0.0));
         let _: &mut TextStyle = lbl_st
             .get_mut_text()
             .set_font_size(12.0)
@@ -267,8 +267,8 @@ impl EuvStatCard {
         let mut bar_st: Style = Style::default();
         let _: &mut LayoutStyle = bar_st
             .get_mut_layout()
-            .set_width(Length::Px(24.0))
-            .set_height(Length::Px(4.0))
+            .set_width(Length::Number(24.0))
+            .set_height(Length::Number(4.0))
             .set_flex_shrink(0.0);
         let _: &mut PaintStyle = bar_st
             .get_mut_paint()
@@ -308,7 +308,7 @@ impl EuvStatCard {
                         .get_mut_layout()
                         .set_max_width(Length::Percent(100.0))
                         .set_flex_shrink(1.0)
-                        .set_min_width(Length::Px(0.0));
+                        .set_min_width(Length::Number(0.0));
                     let _: &mut TextStyle = cap_txt_st
                         .get_mut_text()
                         .set_font_size(11.0)

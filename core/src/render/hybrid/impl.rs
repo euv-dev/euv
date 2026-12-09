@@ -395,28 +395,38 @@ impl HybridRenderer {
                     );
                 }
                 DrawCommand::TextRun { rect, text, style } => {
-                    let wrap_w: Option<f32> = if style.get_overflow() == TextOverflow::Wrap {
+                    let wrap_w: Option<f32> = if matches!(
+                        style.get_overflow(),
+                        TextOverflow::Wrap | TextOverflow::Ellipsis
+                    ) {
                         Some(rect.get_width().max(1.0))
                     } else {
                         None
                     };
-                    let layout_res: TextLayoutResult =
-                        DeterministicTextMeasurer.measure(text, *style, wrap_w);
-                    let phys_font_px: f32 = (style.get_font_size() * scale).max(6.0);
-                    let letter_sp: f32 = style.get_letter_spacing() * scale;
-                    let line_h_phys: f32 = layout_res.get_line_height_px() * scale;
-                    let run_w_phys: f32 = rect.get_width() * scale;
-                    let text_color_u32: u32 =
-                        GpuPrimitiveInstance::pack_color_rgba8(style.get_color());
                     let Self {
                         software,
                         gpu_glyph_atlas,
                         ..
                     } = self;
                     let font_provider: NativeSystemFont = software.get_font_provider().clone();
+                    let use_native_metrics: bool = !font_provider.get_deterministic_only();
+                    let (layout_res, space_adv_phys, tab_adv_phys): (TextLayoutResult, f32, f32) =
+                        with_native_text_metrics(use_native_metrics, scale, || {
+                            (
+                                DeterministicTextMeasurer.measure(text, *style, wrap_w),
+                                measure_effective_glyph_advance_phys(' ', *style, scale),
+                                measure_effective_glyph_advance_phys('\t', *style, scale),
+                            )
+                        });
+                    let phys_font_px: f32 = (style.get_font_size() * scale).max(6.0);
+                    let letter_sp: f32 = style.get_letter_spacing() * scale;
+                    let line_h_phys: f32 = layout_res.get_line_height_px() * scale;
+                    let run_w_phys: f32 = rect.get_width() * scale;
+                    let text_color_u32: u32 =
+                        GpuPrimitiveInstance::pack_color_rgba8(style.get_color());
                     let cpu_atlas: &mut GlyphAtlas = software.get_mut_glyph_atlas();
                     let base_x_phys: f32 = (rect.get_x() * scale).round();
-                    let mut line_glyphs: Vec<(Option<GpuGlyphPlacement>, f32)> =
+                    let mut line_glyphs: Vec<(Option<GpuGlyphPlacement>, f32, i16)> =
                         Vec::with_capacity(32);
                     for (line_idx, line) in layout_res.get_lines().iter().enumerate() {
                         let line_y: f32 =
@@ -425,39 +435,36 @@ impl HybridRenderer {
                         let mut actual_line_w: f32 = 0.0;
                         for ch in line.get_text().chars() {
                             if ch == ' ' || ch == '\t' {
-                                let space_adv: f32 =
-                                    measure_char_advance(ch, *style) * scale + letter_sp;
+                                let space_adv: f32 = if ch == '\t' {
+                                    tab_adv_phys
+                                } else {
+                                    space_adv_phys
+                                };
                                 actual_line_w += space_adv;
-                                line_glyphs.push((None, space_adv));
+                                line_glyphs.push((None, space_adv, 0));
                             } else {
                                 let key: GlyphKey =
                                     GlyphKey::from_text_style(ch, phys_font_px, *style);
                                 let raster: &RasterizedGlyph =
                                     cpu_atlas.get_or_rasterize_with(key, &font_provider);
-                                let adv_phys: f32 =
-                                    (raster.get_advance() as f32).max(1.0) + letter_sp;
+                                if raster.advance_px() <= 0.0 && raster.get_width() == 0 {
+                                    continue;
+                                }
+                                let adv_phys: f32 = raster.advance_px().max(1.0) + letter_sp;
+                                let bearing_x: i16 = raster.get_bearing_x();
                                 let placement: GpuGlyphPlacement =
                                     gpu_glyph_atlas.insert_or_get(key, raster);
                                 actual_line_w += adv_phys;
-                                line_glyphs.push((Some(placement), adv_phys));
+                                line_glyphs.push((Some(placement), adv_phys, bearing_x));
                             }
                         }
-                        let fit_scale: f32 = if style.get_overflow() != TextOverflow::Clip
-                            && run_w_phys > 1.0
-                            && actual_line_w > run_w_phys + 1.0
-                        {
-                            (run_w_phys / actual_line_w).clamp(0.94, 1.0)
-                        } else {
-                            1.0
-                        };
-                        let fitted_w: f32 = actual_line_w * fit_scale;
                         let align_x: f32 = match style.get_align() {
                             TextAlign::Left => 0.0,
-                            TextAlign::Center => ((run_w_phys - fitted_w) * 0.5).max(0.0),
-                            TextAlign::Right => (run_w_phys - fitted_w).max(0.0),
+                            TextAlign::Center => ((run_w_phys - actual_line_w) * 0.5).max(0.0),
+                            TextAlign::Right => (run_w_phys - actual_line_w).max(0.0),
                         };
                         let mut pen_x: f32 = base_x_phys + align_x.round();
-                        for &(placement_opt, adv_phys) in line_glyphs.iter() {
+                        for &(placement_opt, adv_phys, bearing_x) in line_glyphs.iter() {
                             if let Some(placement) = placement_opt
                                 && placement.get_width() > 0
                                 && placement.get_height() > 0
@@ -472,7 +479,7 @@ impl HybridRenderer {
                                     active_layer_id,
                                 );
                                 let prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
-                                    rect: [pen_x.round(), glyph_y, gw, gh],
+                                    rect: [(pen_x + (bearing_x as f32)).round(), glyph_y, gw, gh],
                                     clip_rect: clip_arr,
                                     color_rgba: text_color_u32,
                                     aux_color_rgba: 0,
@@ -488,7 +495,7 @@ impl HybridRenderer {
                                     prim,
                                 );
                             }
-                            pen_x += adv_phys * fit_scale;
+                            pen_x += adv_phys;
                         }
                     }
                 }

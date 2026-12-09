@@ -240,21 +240,21 @@ pub(crate) const ERR_LOOSE_STYLE_PROP_PREFIX: &str = "style property";
 
 /// Common non-canonical CSS/style alias keys rejected when written directly on a `view!` element.
 pub(crate) const LOOSE_STYLE_ALIAS_PROPS: &[(&str, &str)] = &[
-    ("bg", "Background::new(...)"),
-    ("text_color", "TextColor::new(...)"),
-    ("border_radius", "Radius::new(...)"),
-    ("border_width", "Border::new(...)"),
-    ("border_color", "Border::new(...)"),
-    ("align_items", "AlignItems::..."),
-    ("justify_content", "JustifyContent::..."),
-    ("flex", "FlexGrow::new(...)"),
-    ("top", "Inset::new(...)"),
-    ("right", "Inset::new(...)"),
-    ("bottom", "Inset::new(...)"),
-    ("left", "Inset::new(...)"),
-    ("box_shadow", "Shadow::new(...)"),
-    ("height_px", "Height::new(...)"),
-    ("backdrop_blur", "Shadow::new(...)"),
+    ("bg", "Paint::Background(...)"),
+    ("text_color", "Text::Color(...)"),
+    ("border_radius", "Paint::Radius(...)"),
+    ("border_width", "Paint::Border(Border::new(...))"),
+    ("border_color", "Paint::Border(Border::new(...))"),
+    ("align_items", "Flex::AlignItems(...)"),
+    ("justify_content", "Flex::JustifyContent(...)"),
+    ("flex", "Flex::Grow(...)"),
+    ("top", "Space::Inset(Inset::new(...))"),
+    ("right", "Space::Inset(Inset::new(...))"),
+    ("bottom", "Space::Inset(Inset::new(...))"),
+    ("left", "Space::Inset(Inset::new(...))"),
+    ("box_shadow", "Paint::Shadow(Shadow::new(...))"),
+    ("height_px", "Size::Height(...)"),
+    ("backdrop_blur", "Paint::Shadow(Shadow::new(...))"),
 ];
 
 /// Error message when an unsupported property is placed on a transparent `fragment` element.

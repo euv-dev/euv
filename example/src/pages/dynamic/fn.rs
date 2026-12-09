@@ -101,7 +101,7 @@ pub(crate) fn mount_dynamic_native_banner(
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let success_surface: SurfaceColors = live_tok.get_palette().surface(SurfaceRole::Success);
     let banner_title: String = format!("Native Hot-Swapped Banner v{next_v} (Zero Restart)");
-    let on_claim = move |_: &UiEvent| {
+    let on_claim = move |_: &Event| {
         hub_click.dispatch_action(DynamicActionEvent::new(
             SLOT_PROMO_BANNER.to_string(),
             DYNAMIC_ACTION_CLAIM_OFFER.to_string(),
@@ -109,22 +109,22 @@ pub(crate) fn mount_dynamic_native_banner(
         ));
     };
     let row_quaternary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexWrap::Wrap
-        Padding::new(Edges::all(SPACE_MD))
-        Gap::new(SPACE_MD)
-        AlignItems::Center
-        Background::new(success_surface.get_bg())
-        Radius::new(live_tok.get_geometry().get_radius_md())
-        Overflow::Hidden
+        Size::Width(Length::Percent(100.0))
+        Flex::Wrap(Wrap)
+        Space::Padding(Edges::all(SPACE_MD))
+        Space::Gap(SPACE_MD)
+        Flex::AlignItems(Center)
+        Paint::Background(success_surface.get_bg())
+        Paint::Radius(live_tok.get_geometry().get_radius_md())
+        Layout::Overflow(Hidden)
     };
     let text_twelfth_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        FontSize::new(14.0)
-        FontWeight::Bold
-        TextColor::new(success_surface.get_fg())
+        Flex::Grow(1.0)
+        Flex::Shrink(1.0)
+        Size::MinWidth(Length::Number(0.0))
+        Text::Size(14.0)
+        Text::Weight(Bold)
+        Text::Color(success_surface.get_fg())
     };
     view! {
         row {
@@ -173,10 +173,10 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
     let m_p2: WasmDynamicManager = wasm_mgr.clone();
     let m_prb: WasmDynamicManager = wasm_mgr.clone();
     let m_pun: WasmDynamicManager = wasm_mgr;
-    let on_http = move |_: &UiEvent| {
+    let on_http = move |_: &Event| {
         run_dynamic_http_wasm(&m_http, wasm_status_sig);
     };
-    let on_p1 = move |_: &UiEvent| {
+    let on_p1 = move |_: &Event| {
         let bytes: Vec<u8> = build_partial_widget_wasm(TITLE_WASM_PARTIAL_V1, 1, 0x2563EB);
         let req: WasmDownloadRequest = WasmDownloadRequest::partial(
             URL_WASM_PARTIAL_V1.to_string(),
@@ -197,7 +197,7 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
             }
         }
     };
-    let on_p2 = move |_: &UiEvent| {
+    let on_p2 = move |_: &Event| {
         let bytes: Vec<u8> = build_partial_widget_wasm(DYNAMIC_PARTIAL_V2_TITLE, 2, 0x7C3AED);
         let req: WasmDownloadRequest = WasmDownloadRequest::partial(
             URL_WASM_PARTIAL_V2.to_string(),
@@ -218,7 +218,7 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
             }
         }
     };
-    let on_offline = move |_: &UiEvent| {
+    let on_offline = move |_: &Event| {
         let next: bool = !wasm_offline_sig.get_untracked();
         let _: bool = wasm_offline_sig.set(next);
         wasm_reg.set_offline(next);
@@ -229,18 +229,15 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
         };
         let _: bool = wasm_status_sig.set(msg.to_string());
     };
-    let on_rollback_partial = move |_: &UiEvent| match m_prb
-        .rollback_partial(SLOT_WASM_WIDGET, DYNAMIC_ROLLBACK_REASON)
-    {
-        Ok(bary_v) => {
-            let _: bool =
-                wasm_status_sig.set(format!("Rolled back partial WASM slot to v{bary_v}"));
-        }
-        Err(entry_ref) => {
-            let _: bool = wasm_status_sig.set(format!("Rollback: {entry_ref}"));
-        }
+    let on_rollback_partial = move |_: &Event| {
+        let status: String = match m_prb.rollback_partial(SLOT_WASM_WIDGET, DYNAMIC_ROLLBACK_REASON)
+        {
+            Ok(bary_v) => format!("Rolled back partial WASM slot to v{bary_v}"),
+            Err(entry_ref) => format!("Rollback: {entry_ref}"),
+        };
+        let _: bool = wasm_status_sig.set(status);
     };
-    let on_unmount = move |_: &UiEvent| {
+    let on_unmount = move |_: &Event| {
         m_pun.unmount_partial(SLOT_WASM_WIDGET);
         let _: bool = wasm_status_sig.set(DYNAMIC_UNMOUNT_MSG.to_string());
     };
@@ -262,27 +259,27 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
         )
     };
     let column_eighth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let row_tertiary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Padding::new(Edges::all(SPACE_MD))
-        Background::new(palette.get_muted())
-        Border::new(geometry.get_border_width(), palette.get_border())
-        Radius::new(geometry.get_radius_md())
-        Overflow::Hidden
+        Size::Width(Length::Percent(100.0))
+        Space::Padding(Edges::all(SPACE_MD))
+        Paint::Background(palette.get_muted())
+        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+        Paint::Radius(geometry.get_radius_md())
+        Layout::Overflow(Hidden)
     };
     let text_tenth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(13.0)
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(13.0)
+        Text::Color(palette.get_muted_foreground())
     };
     let text_eleventh_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        FontFamily::Monospace
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Family(Monospace)
+        Text::Color(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -365,7 +362,7 @@ pub(crate) fn mount_dynamic_global_wasm_card(state: &ShowcaseState, tokens: Them
     let m_g2: WasmDynamicManager = wasm_mgr.clone();
     let m_gbad: WasmDynamicManager = wasm_mgr.clone();
     let m_grb: WasmDynamicManager = wasm_mgr;
-    let on_g1 = move |_: &UiEvent| {
+    let on_g1 = move |_: &Event| {
         let bytes: Vec<u8> = build_global_app_wasm(DYNAMIC_GLOBAL_V1_TITLE, 1);
         let req: WasmDownloadRequest =
             WasmDownloadRequest::global(URL_WASM_GLOBAL_V1.to_string(), 1)
@@ -383,7 +380,7 @@ pub(crate) fn mount_dynamic_global_wasm_card(state: &ShowcaseState, tokens: Them
             }
         }
     };
-    let on_g2 = move |_: &UiEvent| {
+    let on_g2 = move |_: &Event| {
         let bytes: Vec<u8> = build_global_app_wasm(DYNAMIC_GLOBAL_V2_TITLE, 2);
         let req: WasmDownloadRequest =
             WasmDownloadRequest::global(URL_WASM_GLOBAL_V2.to_string(), 2)
@@ -400,7 +397,7 @@ pub(crate) fn mount_dynamic_global_wasm_card(state: &ShowcaseState, tokens: Them
             }
         }
     };
-    let on_gbad = move |_: &UiEvent| {
+    let on_gbad = move |_: &Event| {
         let req: WasmDownloadRequest = WasmDownloadRequest::global(URL_WASM_TRAP.to_string(), 99);
         match m_gbad.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
             Ok(bary_v) => {
@@ -413,20 +410,20 @@ pub(crate) fn mount_dynamic_global_wasm_card(state: &ShowcaseState, tokens: Them
             }
         }
     };
-    let on_restore = move |_: &UiEvent| {
+    let on_restore = move |_: &Event| {
         m_grb.restore_native_global();
         let _: bool = wasm_status_sig.set(STATUS_RESTORED_NATIVE_SHELL.to_string());
     };
     let status_text = move || -> String { wasm_status_sig.get() };
     let column_seventh_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let text_ninth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.5)
-        FontWeight::Medium
-        TextColor::new(palette.get_primary())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.5)
+        Text::Weight(Medium)
+        Text::Color(palette.get_primary())
     };
     view! {
         EuvCard {
@@ -484,7 +481,7 @@ pub(crate) fn mount_dynamic_fault_card(state: &ShowcaseState, tokens: ThemeToken
     let wasm_mgr: WasmDynamicManager = state.get_wasm_manager().clone();
     let wasm_status_sig: Signal<String> = state.get_wasm_fault_status();
     let m_retry: WasmDynamicManager = wasm_mgr.clone();
-    let on_retry = move |_: &UiEvent| {
+    let on_retry = move |_: &Event| {
         let req: WasmDownloadRequest = WasmDownloadRequest::partial(
             URL_WASM_TIMEOUT_RETRY.to_string(),
             SLOT_WASM_WIDGET.to_string(),
@@ -503,7 +500,7 @@ pub(crate) fn mount_dynamic_fault_card(state: &ShowcaseState, tokens: ThemeToken
         }
     };
     let m_tamper: WasmDynamicManager = wasm_mgr.clone();
-    let on_tamper = move |_: &UiEvent| {
+    let on_tamper = move |_: &Event| {
         let good: Vec<u8> = build_partial_widget_wasm(TITLE_WASM_PARTIAL_V1, 1, 0x2563EB);
         let req: WasmDownloadRequest = WasmDownloadRequest::partial(
             URL_WASM_TAMPERED.to_string(),
@@ -519,7 +516,7 @@ pub(crate) fn mount_dynamic_fault_card(state: &ShowcaseState, tokens: ThemeToken
         let _: bool = wasm_status_sig.set(res);
     };
     let m_sig: WasmDynamicManager = wasm_mgr.clone();
-    let on_sig = move |_: &UiEvent| {
+    let on_sig = move |_: &Event| {
         let req: WasmDownloadRequest = WasmDownloadRequest::partial(
             URL_WASM_PARTIAL_V1.to_string(),
             SLOT_WASM_WIDGET.to_string(),
@@ -534,7 +531,7 @@ pub(crate) fn mount_dynamic_fault_card(state: &ShowcaseState, tokens: ThemeToken
         let _: bool = wasm_status_sig.set(res);
     };
     let m_cancel: WasmDynamicManager = wasm_mgr.clone();
-    let on_cancel = move |_: &UiEvent| {
+    let on_cancel = move |_: &Event| {
         let gen_id: u64 = m_cancel.cancel_scope(&WasmDynamicScope::Partial {
             slot_id: SLOT_WASM_WIDGET.to_string(),
         });
@@ -590,7 +587,7 @@ pub(crate) fn mount_dynamic_fault_card(state: &ShowcaseState, tokens: ThemeToken
         .into_iter()
         .map(|(label, url, ver, prefix): (&str, &str, u64, &str)| {
             let mgr_c: WasmDynamicManager = wasm_mgr.clone();
-            let on_fault = move |_: &UiEvent| {
+            let on_fault = move |_: &Event| {
                 let req: WasmDownloadRequest = WasmDownloadRequest::partial(
                     url.to_string(),
                     SLOT_WASM_WIDGET.to_string(),
@@ -616,14 +613,14 @@ pub(crate) fn mount_dynamic_fault_card(state: &ShowcaseState, tokens: ThemeToken
         .collect();
     let status_text = move || -> String { wasm_status_sig.get() };
     let column_sixth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let text_eighth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.5)
-        FontWeight::Medium
-        TextColor::new(palette.get_primary())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.5)
+        Text::Weight(Medium)
+        Text::Color(palette.get_primary())
     };
     view! {
         EuvCard {
@@ -696,10 +693,10 @@ pub(crate) fn mount_dynamic_component_card(state: &ShowcaseState, tokens: ThemeT
         let count: i32 = sibling_counter.get();
         format!("Sibling State Preserved: count={count}")
     };
-    let on_inc_sibling = move |_: &UiEvent| {
+    let on_inc_sibling = move |_: &Event| {
         let _: bool = sibling_counter.set(sibling_counter.get_untracked().saturating_add(1));
     };
-    let on_push_banner_v1 = move |_: &UiEvent| {
+    let on_push_banner_v1 = move |_: &Event| {
         let next_v: u64 = hub_v1
             .component_version(SLOT_PROMO_BANNER)
             .saturating_add(1);
@@ -739,7 +736,7 @@ pub(crate) fn mount_dynamic_component_card(state: &ShowcaseState, tokens: ThemeT
             let _: Result<u64, DynamicUpdateError> = hub_v1.apply_component_json(&json);
         }
     };
-    let on_push_banner_v2 = move |_: &UiEvent| {
+    let on_push_banner_v2 = move |_: &Event| {
         let next_v: u64 = hub_v2
             .component_version(SLOT_PROMO_BANNER)
             .saturating_add(1)
@@ -750,10 +747,10 @@ pub(crate) fn mount_dynamic_component_card(state: &ShowcaseState, tokens: ThemeT
                 mount_dynamic_native_banner(next_v, hub_act.clone(), tokens)
             });
     };
-    let on_rollback_banner = move |_: &UiEvent| {
+    let on_rollback_banner = move |_: &Event| {
         let _: Result<u64, DynamicUpdateError> = hub_rb.rollback_component(SLOT_PROMO_BANNER);
     };
-    let on_patch_metrics = move |_: &UiEvent| {
+    let on_patch_metrics = move |_: &Event| {
         let next_v: u64 = hub_m1
             .component_version(SLOT_METRICS_WIDGET)
             .saturating_add(1);
@@ -773,36 +770,36 @@ pub(crate) fn mount_dynamic_component_card(state: &ShowcaseState, tokens: ThemeT
         upd.sign();
         let _: Result<u64, DynamicUpdateError> = hub_m1.apply_component(upd);
     };
-    let on_rollback_metrics = move |_: &UiEvent| {
+    let on_rollback_metrics = move |_: &Event| {
         let _: Result<u64, DynamicUpdateError> = hub_mrb.rollback_component(SLOT_METRICS_WIDGET);
     };
     let column_fifth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let text_fifth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(13.0)
-        FontWeight::SemiBold
-        TextColor::new(palette.get_primary())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(13.0)
+        Text::Weight(SemiBold)
+        Text::Color(palette.get_primary())
     };
     let row_secondary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Padding::new(Edges::all(SPACE_MD))
-        Background::new(palette.get_muted())
-        Border::new(geometry.get_border_width(), palette.get_border())
-        Radius::new(geometry.get_radius_md())
-        Overflow::Hidden
+        Size::Width(Length::Percent(100.0))
+        Space::Padding(Edges::all(SPACE_MD))
+        Paint::Background(palette.get_muted())
+        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+        Paint::Radius(geometry.get_radius_md())
+        Layout::Overflow(Hidden)
     };
     let text_sixth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(13.0)
-        TextColor::new(palette.get_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(13.0)
+        Text::Color(palette.get_foreground())
     };
     let text_seventh_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(13.0)
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(13.0)
+        Text::Color(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -905,7 +902,7 @@ pub(crate) fn mount_dynamic_page_slot_card(state: &ShowcaseState, tokens: ThemeT
     let hub_prb: DynamicUpdateHub = hub.clone();
     let hub_inject: DynamicUpdateHub = hub.clone();
     let hub_for_status: DynamicUpdateHub = hub;
-    let on_update_page = move |_: &UiEvent| {
+    let on_update_page = move |_: &Event| {
         let next_v: u64 = hub_p1.page_version(ROUTE_DYNAMIC_PANEL).saturating_add(1);
         let spec: DynamicNodeSpec =
             DynamicNodeSpec::card(format!("Hot-Updated Dynamic Page Panel v{next_v}"))
@@ -922,7 +919,7 @@ pub(crate) fn mount_dynamic_page_slot_card(state: &ShowcaseState, tokens: ThemeT
         upd.sign();
         let _: Result<u64, DynamicUpdateError> = hub_p1.apply_page(upd);
     };
-    let on_apply_bundle = move |_: &UiEvent| {
+    let on_apply_bundle = move |_: &Event| {
         let next_comp_v: u64 = hub_bundle
             .component_version(SLOT_METRICS_WIDGET)
             .saturating_add(1);
@@ -954,10 +951,10 @@ pub(crate) fn mount_dynamic_page_slot_card(state: &ShowcaseState, tokens: ThemeT
                 hub_bundle.apply_bundle_json(&json);
         }
     };
-    let on_rollback_page = move |_: &UiEvent| {
+    let on_rollback_page = move |_: &Event| {
         let _: Result<u64, DynamicUpdateError> = hub_prb.rollback_page(ROUTE_DYNAMIC_PANEL);
     };
-    let on_inject_route = move |_: &UiEvent| {
+    let on_inject_route = move |_: &Event| {
         let next_v: u64 = hub_inject.page_version(ROUTE_PROMO_LIVE).saturating_add(1);
         let mut back_btn: DynamicNodeSpec = DynamicNodeSpec::button(
             BTN_RETURN_DYNAMIC.to_string(),
@@ -1001,27 +998,27 @@ pub(crate) fn mount_dynamic_page_slot_card(state: &ShowcaseState, tokens: ThemeT
         )
     };
     let column_tertiary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let column_quaternary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Padding::new(Edges::all(SPACE_MD))
-        Background::new(palette.get_muted())
-        Border::new(geometry.get_border_width(), palette.get_border())
-        Radius::new(geometry.get_radius_md())
-        Overflow::Hidden
+        Size::Width(Length::Percent(100.0))
+        Space::Padding(Edges::all(SPACE_MD))
+        Paint::Background(palette.get_muted())
+        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+        Paint::Radius(geometry.get_radius_md())
+        Layout::Overflow(Hidden)
     };
     let text_tertiary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(13.0)
-        TextColor::new(palette.get_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(13.0)
+        Text::Color(palette.get_foreground())
     };
     let text_quaternary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        FontFamily::Monospace
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Family(Monospace)
+        Text::Color(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -1504,7 +1501,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
     let hub_pull: DynamicUpdateHub = hub.clone();
     let ch_pull: String = channel_name.clone();
     let cache_pull: Option<PathBuf> = cache_dir_opt.clone();
-    let on_pull_now = move |_: &UiEvent| {
+    let on_pull_now = move |_: &Event| {
         #[cfg(not(target_arch = "wasm32"))]
         {
             if hub_pull.request_hot_update_reconcile() {
@@ -1562,7 +1559,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
         }
     };
     let hub_rb: DynamicUpdateHub = hub.clone();
-    let on_rollback_hot = move |_: &UiEvent| {
+    let on_rollback_hot = move |_: &Event| {
         let page_rb: bool = hub_rb.rollback_page(ROUTE_DYNAMIC_PANEL).is_ok();
         let comp_rb: bool = hub_rb.rollback_component(SLOT_PROMO_BANNER).is_ok();
         if page_rb || comp_rb {
@@ -1668,7 +1665,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
         let cache_cb: Option<PathBuf> = cache_slot.clone();
         #[cfg(target_arch = "wasm32")]
         let sse_cb: WebDynamicSseSlot = Rc::clone(&web_sse_btn);
-        let on_toggle_click = move |_: &UiEvent| {
+        let on_toggle_click = move |_: &Event| {
             if live_status_sig.get_untracked().get_connected() {
                 #[cfg(target_arch = "wasm32")]
                 if let Ok(mut guard) = sse_cb.try_borrow_mut()
@@ -1762,7 +1759,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
             }
         };
         let btn_fill: Style = style! {
-            Width::new(Length::Percent(100.0))
+            Size::Width(Length::Percent(100.0))
         };
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let node_id: NodeId = view! {
@@ -1776,54 +1773,54 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
         vec![node_id]
     };
     let column_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
-        Overflow::Hidden
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
+        Layout::Overflow(Hidden)
     };
     let row_style: Style = style! {
-        FlexGrow::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        AlignItems::Center
+        Flex::Grow(1.0)
+        Size::MinWidth(Length::Number(0.0))
+        Flex::AlignItems(Center)
     };
     let live_slot_label_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(11.5)
-        FontWeight::SemiBold
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(11.5)
+        Text::Weight(SemiBold)
+        Text::Color(palette.get_muted_foreground())
     };
     let live_slot_box_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Padding::new(Edges::all(SPACE_SM))
-        Background::new(palette.get_muted())
-        Border::new(geometry.get_border_width(), palette.get_border())
-        Radius::new(geometry.get_radius_sm())
-        Overflow::Hidden
+        Size::Width(Length::Percent(100.0))
+        Space::Padding(Edges::all(SPACE_SM))
+        Paint::Background(palette.get_muted())
+        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+        Paint::Radius(geometry.get_radius_sm())
+        Layout::Overflow(Hidden)
     };
     let live_slot_text_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.5)
-        TextColor::new(palette.get_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.5)
+        Text::Color(palette.get_foreground())
     };
     let column_secondary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Padding::new(Edges::all(SPACE_SM))
-        Gap::new(SPACE_XS)
-        Background::new(palette.get_muted())
-        Border::new(geometry.get_border_width(), palette.get_border())
-        Radius::new(geometry.get_radius_sm())
-        Overflow::Hidden
+        Size::Width(Length::Percent(100.0))
+        Space::Padding(Edges::all(SPACE_SM))
+        Space::Gap(SPACE_XS)
+        Paint::Background(palette.get_muted())
+        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+        Paint::Radius(geometry.get_radius_sm())
+        Layout::Overflow(Hidden)
     };
     let text_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        FontWeight::SemiBold
-        FontFamily::Monospace
-        TextColor::new(palette.get_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Weight(SemiBold)
+        Text::Family(Monospace)
+        Text::Color(palette.get_foreground())
     };
     let text_secondary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Color(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -1938,15 +1935,15 @@ pub(crate) fn mount_ai_dynamic_studio_card(tokens: ThemeTokens) -> NodeId {
         }
         let _: bool = json_sig.set(full[..safe_cut].to_string());
     };
-    let on_simulate = move |_: &UiEvent| {
+    let on_simulate = move |_: &Event| {
         let _: bool = preset_sig.set_if_changed(3);
         apply_stream_stage(1);
     };
-    let on_next_chunk = move |_: &UiEvent| {
+    let on_next_chunk = move |_: &Event| {
         let next_stage: usize = (stream_stage_sig.get_untracked() + 1).min(4);
         apply_stream_stage(next_stage);
     };
-    let on_complete = move |_: &UiEvent| {
+    let on_complete = move |_: &Event| {
         apply_stream_stage(4);
     };
     let validator_slot = move || -> Vec<NodeId> {
@@ -1974,21 +1971,21 @@ pub(crate) fn mount_ai_dynamic_studio_card(tokens: ThemeTokens) -> NodeId {
         let live: ThemeTokens = use_live_tokens(tokens);
         let pal: ThemePalette = live.get_palette();
         let lbl_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.0)
-            FontWeight::SemiBold
-            TextColor::new(pal.get_muted_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.0)
+            Text::Weight(SemiBold)
+            Text::Color(pal.get_muted_foreground())
         };
         let editor_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(132.0))
-            FontFamily::Monospace
-            FontSize::new(11.5)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(132.0))
+            Text::Family(Monospace)
+            Text::Size(11.5)
         };
         let box_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            MinWidth::new(Length::Px(0.0))
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Percent(100.0))
+            Size::MinWidth(Length::Number(0.0))
+            Space::Gap(SPACE_SM)
         };
         vec![view! {
             column {
@@ -2048,38 +2045,38 @@ pub(crate) fn mount_ai_dynamic_studio_card(tokens: ThemeTokens) -> NodeId {
         })
         .mount();
     let toolbar_row_st: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexWrap::Wrap
-        AlignItems::Center
-        JustifyContent::SpaceBetween
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Flex::Wrap(Wrap)
+        Flex::AlignItems(Center)
+        Flex::JustifyContent(SpaceBetween)
+        Space::Gap(SPACE_SM)
     };
     let badge_host_st: Style = style! {
-        Width::new(Length::FitContent)
-        AlignItems::Center
+        Size::Width(Length::FitContent)
+        Flex::AlignItems(Center)
     };
     let editor_host_st: Style = style! {
-        Width::new(Length::Percent(100.0))
-        MinWidth::new(Length::Px(0.0))
+        Size::Width(Length::Percent(100.0))
+        Size::MinWidth(Length::Number(0.0))
     };
     let body_col_st: Style = style! {
-        Width::new(Length::Percent(100.0))
-        MinWidth::new(Length::Px(0.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Size::MinWidth(Length::Number(0.0))
+        Space::Gap(SPACE_MD)
     };
     let host_log_st = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let pal: ThemePalette = live.get_palette();
         let geom: ThemeGeometry = live.get_geometry();
         style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
-            Background::new(pal.get_muted())
-            Border::new(geom.get_border_width(), pal.get_border())
-            Radius::new(geom.get_radius_sm())
-            FontSize::new(11.5)
-            FontFamily::Monospace
-            TextColor::new(pal.get_muted_foreground())
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Paint::Background(pal.get_muted())
+            Paint::Border(Border::new(geom.get_border_width(), pal.get_border()))
+            Paint::Radius(geom.get_radius_sm())
+            Text::Size(11.5)
+            Text::Family(Monospace)
+            Text::Color(pal.get_muted_foreground())
         }
     };
     let card_node: NodeId = view! {

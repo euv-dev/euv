@@ -70,9 +70,9 @@ impl EuvBadge {
             .set_flex_direction(FlexDirection::Row)
             .set_flex_shrink(1.0)
             .set_width(Length::FitContent)
-            .set_min_width(Length::Px(0.0))
+            .set_min_width(Length::Number(0.0))
             .set_max_width(Length::Percent(100.0))
-            .set_height(Length::Px(24.0))
+            .set_height(Length::Number(24.0))
             .set_justify_content(JustifyContent::Center)
             .set_align_items(AlignItems::Center)
             .set_padding(Edges::symmetric(0.0, SPACE_SM))
@@ -89,7 +89,7 @@ impl EuvBadge {
         txt_st
             .get_mut_layout()
             .set_flex_shrink(1.0)
-            .set_min_width(Length::Px(0.0))
+            .set_min_width(Length::Number(0.0))
             .set_max_width(Length::Percent(100.0))
             .set_overflow(Overflow::Hidden);
         txt_st
@@ -201,15 +201,17 @@ impl EuvProgress {
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let mut track_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(8.0))
-            Radius::new(RADIUS_PILL)
-            Overflow::Hidden
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(8.0))
+            Paint::Radius(RADIUS_PILL)
+            Layout::Overflow(Hidden)
         };
         track_st = track_st.with_overrides(self.get_style());
-        if let Length::Px(px) = track_st.get_layout().get_height() {
+        if let Length::Number(px) = track_st.get_layout().get_height() {
             let clamped: f32 = if px > 0.0 { px.max(4.0) } else { 8.0 };
-            let _: &mut LayoutStyle = track_st.get_mut_layout().set_height(Length::Px(clamped));
+            let _: &mut LayoutStyle = track_st
+                .get_mut_layout()
+                .set_height(Length::Number(clamped));
         }
         let frac: f32 = self.get_value().clamp(0.0, 1.0);
         let paint_progress = move |bounds: Rect, display_list: &mut DisplayList| {
@@ -700,19 +702,19 @@ impl EuvVirtualList {
         };
         let max_scroll: f32 = (total_h - inner_view_h).max(0.0);
         let max_scroll_range: f32 = self.max_scroll_y();
-        let on_vlist_scroll = move |ui_event: &UiEvent| {
-            if let UiEventKind::Scroll(delta) = ui_event.get_kind() {
+        let on_vlist_scroll = move |ui_event: &Event| {
+            if let EventKind::Scroll(delta) = ui_event.get_kind() {
                 let next: f32 = (scroll_sig.get_untracked() + delta.get_y()).clamp(0.0, max_scroll);
                 let _: bool = scroll_sig.set_if_changed(next);
             }
         };
         let scroll_tertiary_style: Style = style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(view_h))
-            Background::new(theme_palette.get_card())
-            Border::new(border_w, theme_palette.get_border())
-            Radius::new(geometry.get_radius_md())
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(view_h))
+            Paint::Background(theme_palette.get_card())
+            Paint::Border(Border::new(border_w, theme_palette.get_border()))
+            Paint::Radius(geometry.get_radius_md())
         };
         let container: NodeId = view! {
             scroll {
@@ -967,19 +969,19 @@ impl EuvVirtualList {
         let total_h: f32 = (total_items as f32) * item_h;
         let max_scroll: f32 = (total_h - inner_view_h).max(0.0);
         let max_scroll_range: f32 = self.max_scroll_y();
-        let on_vlist_scroll = move |ui_event: &UiEvent| {
-            if let UiEventKind::Scroll(delta) = ui_event.get_kind() {
+        let on_vlist_scroll = move |ui_event: &Event| {
+            if let EventKind::Scroll(delta) = ui_event.get_kind() {
                 let next: f32 = (scroll_sig.get_untracked() + delta.get_y()).clamp(0.0, max_scroll);
                 let _: bool = scroll_sig.set_if_changed(next);
             }
         };
         let scroll_secondary_style: Style = style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(view_h))
-            Background::new(theme_palette.get_card())
-            Border::new(border_w, theme_palette.get_border())
-            Radius::new(geometry.get_radius_md())
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(view_h))
+            Paint::Background(theme_palette.get_card())
+            Paint::Border(Border::new(border_w, theme_palette.get_border()))
+            Paint::Radius(geometry.get_radius_md())
         };
         let container: NodeId = view! {
             scroll {
@@ -1354,7 +1356,7 @@ impl EuvTable {
         inner_col_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
-            .set_min_width(Length::Px(safe_total_w))
+            .set_min_width(Length::Number(safe_total_w))
             .set_width(Length::Percent(100.0))
             .set_flex_shrink(0.0);
         let inner_col: NodeId = tree.create_view(inner_col_st);
@@ -1396,7 +1398,7 @@ impl EuvTable {
                 .get_mut_layout()
                 .set_flex_direction(FlexDirection::Row)
                 .set_width(Length::Percent(pct))
-                .set_min_width(Length::Px(cw))
+                .set_min_width(Length::Number(cw))
                 .set_flex_shrink(0.0)
                 .set_align_items(AlignItems::Center)
                 .set_padding(Edges::symmetric(SPACE_SM, SPACE_MD))
@@ -1418,7 +1420,7 @@ impl EuvTable {
         div_st
             .get_mut_layout()
             .set_width(Length::Percent(100.0))
-            .set_height(Length::Px(border_h));
+            .set_height(Length::Number(border_h));
         div_st
             .get_mut_paint()
             .set_background(Some(theme_palette.get_border()));
@@ -1508,7 +1510,7 @@ impl EuvTable {
             },
             NodeId::default(),
         );
-        let on_close_click = move |_: &UiEvent| {
+        let on_close_click = move |_: &Event| {
             let _: bool = fs_open.set_if_changed(false);
         };
         let close_fs_btn: NodeId = EuvFullscreenButton::exit(tokens)
@@ -1518,55 +1520,55 @@ impl EuvTable {
         let mut top_bar_node: NodeId = NodeId::default();
         let mut body_scroll_node: NodeId = NodeId::default();
         let column_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Margin::new(Edges::all(0.0))
-            Padding::new(Edges::all(0.0))
-            Background::new(live_p.get_card())
-            Radius::new(0.0)
-            Overflow::Hidden
-            StopScrollPropagation::new(true)
-            StopEventPropagation::new(true)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Margin(Edges::all(0.0))
+            Space::Padding(Edges::all(0.0))
+            Paint::Background(live_p.get_card())
+            Paint::Radius(0.0)
+            Layout::Overflow(Hidden)
+            Interact::StopScroll(true)
+            Interact::StopEvent(true)
         };
         let header_surface: SurfaceColors = resolve_toolbar_header_surface(live_p);
         let row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(init_fs.get_header_padding())
-            JustifyContent::SpaceBetween
-            AlignItems::Center
-            Gap::new(SPACE_SM)
-            Background::new(header_surface.get_bg())
-            Overflow::Hidden
-            TextSelectMode::None
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(init_fs.get_header_padding())
+            Flex::JustifyContent(SpaceBetween)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
+            Paint::Background(header_surface.get_bg())
+            Layout::Overflow(Hidden)
+            Text::SelectMode(None)
         };
         let text_style: Style = style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            FontSize::new(13.0)
-            FontWeight::SemiBold
-            TextColor::new(header_surface.get_fg())
-            TextOverflow::Ellipsis
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Text::Size(13.0)
+            Text::Weight(SemiBold)
+            Text::Color(header_surface.get_fg())
+            Text::Overflow(Ellipsis)
         };
         let view_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(live_g.get_border_width().max(1.0)))
-            Background::new(live_p.get_border())
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(live_g.get_border_width().max(1.0)))
+            Paint::Background(live_p.get_border())
         };
         let scroll_style: Style = style! {
-            FlexDirection::Column
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinHeight::new(Length::Px(0.0))
-            Width::new(Length::Percent(100.0))
-            AlignItems::Start
-            Padding::new(Edges::new(
+            Flex::Direction(Column)
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinHeight(Length::Number(0.0))
+            Size::Width(Length::Percent(100.0))
+            Flex::AlignItems(Start)
+            Space::Padding(Edges::new(
                 SPACE_MD,
                 SPACE_MD + init_body.get_right(),
                 SPACE_MD + init_body.get_bottom(),
                 SPACE_MD + init_body.get_left()
             ))
-            StopScrollPropagation::new(true)
+            Interact::StopScroll(true)
         };
         let card: NodeId = view! {
             column {
@@ -1695,7 +1697,7 @@ impl EuvTable {
                 root_st = root_st.with_overrides(table_style);
                 let root: NodeId = tree.create_view(root_st);
                 let mut toolbar_st: Style = style! {
-                    TextSelectMode::None
+                    Text::SelectMode(None)
                 };
                 toolbar_st
                     .get_mut_layout()
@@ -1718,7 +1720,7 @@ impl EuvTable {
                     .get_mut_layout()
                     .set_flex_grow(1.0)
                     .set_flex_shrink(1.0)
-                    .set_min_width(Length::Px(0.0));
+                    .set_min_width(Length::Number(0.0));
                 title_st
                     .get_mut_text()
                     .set_font_size(11.5)
@@ -1730,7 +1732,7 @@ impl EuvTable {
                 div_st
                     .get_mut_layout()
                     .set_width(Length::Percent(100.0))
-                    .set_height(Length::Px(border_w));
+                    .set_height(Length::Number(border_w));
                 div_st
                     .get_mut_paint()
                     .set_background(Some(theme_palette.get_border()));
@@ -1741,7 +1743,7 @@ impl EuvTable {
                     .set_flex_direction(FlexDirection::Column)
                     .set_align_items(AlignItems::Start)
                     .set_width(Length::Percent(100.0))
-                    .set_max_height(Length::Px(TABLE_INLINE_MAX_HEIGHT));
+                    .set_max_height(Length::Number(TABLE_INLINE_MAX_HEIGHT));
                 let scroll_node: NodeId = tree.create_scroll_view(scroll_st);
                 let grid_node: NodeId = Self::mount_table_grid_in_tree(
                     tree,
@@ -1783,7 +1785,7 @@ impl EuvTable {
                 let headers_fs: Rc<[String]> = Rc::clone(&headers_rc);
                 let rows_fs: Rc<[Vec<String>]> = Rc::clone(&rows_rc);
                 let widths_fs: Rc<[f32]> = Rc::clone(&col_widths_rc);
-                let on_open_fs: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+                let on_open_fs: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
                     bind_fullscreen_context(&ctx_fs);
                     if let Some(sig) = fs_open_slot.get() {
                         if sig.get_untracked() {
@@ -1804,16 +1806,15 @@ impl EuvTable {
                     let headers_build: Rc<[String]> = Rc::clone(&headers_fs);
                     let rows_build: Rc<[Vec<String>]> = Rc::clone(&rows_fs);
                     let widths_build: Rc<[f32]> = Rc::clone(&widths_fs);
-                    let on_fs_key: UiEventHandler =
-                        Rc::new(RefCell::new(move |ui_event: &UiEvent| {
-                            if matches!(
-                                ui_event.get_kind(),
-                                UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-                            ) && fs_open.get_untracked()
-                            {
-                                let _: bool = fs_open.set_if_changed(false);
-                            }
-                        }));
+                    let on_fs_key: EventHandler = Rc::new(RefCell::new(move |ui_event: &Event| {
+                        if matches!(
+                            ui_event.get_kind(),
+                            EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+                        ) && fs_open.get_untracked()
+                        {
+                            let _: bool = fs_open.set_if_changed(false);
+                        }
+                    }));
                     ctx_fs.get_scene().with_write(
                         |scene_tree: &mut SceneTree| {
                             if let Some(node) = scene_tree.get_node_mut(fs_portal) {
@@ -1847,8 +1848,8 @@ impl EuvTable {
                                         item_count
                                             .get_mut_style()
                                             .get_mut_layout()
-                                            .set_width(Length::Px(vw))
-                                            .set_height(Length::Px(vh));
+                                            .set_width(Length::Number(vw))
+                                            .set_height(Length::Number(vh));
                                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                         tree_ref.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
                                         notify_frame_needed();
@@ -1937,8 +1938,8 @@ impl EuvTable {
                                                 element_style
                                                     .get_mut_layout()
                                                     .set_display(Display::Flex)
-                                                    .set_width(Length::Px(vw))
-                                                    .set_height(Length::Px(vh));
+                                                    .set_width(Length::Number(vw))
+                                                    .set_height(Length::Number(vh));
                                                 element_style
                                                     .get_mut_paint()
                                                     .set_background(Some(live_bg))
@@ -1948,7 +1949,7 @@ impl EuvTable {
                                                 blend_factor,
                                                 fs_portal,
                                             );
-                                            let _: Vec<(UiEventHandler, UiEvent)> =
+                                            let _: Vec<(EventHandler, Event)> =
                                                 blend_factor.update_focus(Some(fs_portal));
                                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                             blend_factor

@@ -13,13 +13,18 @@ use super::*;
 #[must_use]
 pub fn is_wide_unicode(ch: char) -> bool {
     let cp: u32 = ch as u32;
+    if cp == 0x00A9 {
+        return true;
+    }
     if cp < 0x2013 {
         return false;
     }
     if (0x2013..=0x2026).contains(&cp)
+        || (LETTERLIKE_START..=LETTERLIKE_END).contains(&cp)
         || (0x2190..=0x22FF).contains(&cp)
         || (0x2300..=0x27BF).contains(&cp)
         || (0x2900..=0x2BFF).contains(&cp)
+        || (CJK_RADICALS_START..=CJK_RADICALS_END).contains(&cp)
         || (0x1F000..=0x1FAFF).contains(&cp)
     {
         return true;
@@ -28,11 +33,13 @@ pub fn is_wide_unicode(ch: char) -> bool {
         return false;
     }
     let in_cjk: bool = (CJK_UNIFIED_START..=CJK_UNIFIED_END).contains(&cp)
-        || (CJK_EXT_A_START..=CJK_EXT_A_END).contains(&cp);
+        || (CJK_EXT_A_START..=CJK_EXT_A_END).contains(&cp)
+        || (CJK_COMPAT_IDEO_START..=CJK_COMPAT_IDEO_END).contains(&cp);
     if in_cjk {
         return true;
     }
-    let in_punct: bool = (CJK_PUNCT_START..=CJK_PUNCT_END).contains(&cp)
+    let in_punct: bool = (CJK_PUNCT_START..=CJK_COMPAT_EXT_END).contains(&cp)
+        || (CJK_COMPAT_FORMS_START..=CJK_COMPAT_FORMS_END).contains(&cp)
         || (FULLWIDTH_START..=FULLWIDTH_END).contains(&cp);
     if in_punct {
         return true;
@@ -954,6 +961,26 @@ unsafe extern "C" {
         advances: *mut CtSize,
         count: isize,
     ) -> f64;
+    /// Queries tight ink bounding rectangles for CoreText glyph indices.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Target `CTFontRef`.
+    /// - `u32` - Orientation constant.
+    /// - `*const u16` - Glyph index buffer.
+    /// - `*mut CtRect` - Output per-glyph bounding rectangles.
+    /// - `isize` - Glyph count.
+    ///
+    /// # Returns
+    ///
+    /// - `CtRect` - Aggregate bounding rectangle.
+    fn CTFontGetBoundingRectsForGlyphs(
+        font: *const c_void,
+        orientation: u32,
+        glyphs: *const u16,
+        bounding_rects: *mut CtRect,
+        count: isize,
+    ) -> CtRect;
     /// Draws positioned CoreText glyphs into a CoreGraphics bitmap context.
     ///
     /// # Arguments
@@ -1641,27 +1668,21 @@ fn lookup_or_create_coretext_entry(cache: &mut CoreTextFontCache, key: GlyphKey)
     }
 }
 
-/// Rasterizes a single CoreText glyph into reusable `dst` staging storage, clipping and clearing only the exact `(out_w, out_h)` dirty bbox.
+/// Resolves the active CoreText `CTFontRef` (primary or cached/cascaded fallback) and glyph index for `key`.
 ///
 /// # Arguments
 ///
 /// - `&mut CoreTextFontCache` - Borrowed thread-local CoreText cache.
 /// - `GlyphKey` - Quantized glyph descriptor.
-/// - `&mut Vec<u8>` - Reusable alpha8 coverage buffer overwritten with exact glyph rows.
 ///
 /// # Returns
 ///
-/// - `Option<(u32, u32, u32)>` - Tuple `(out_w, out_h, advance)` on success.
+/// - `Option<(*mut c_void, u16, f64, f64, bool)>` - Tuple `(active_font, glyph_id, base_ascent, base_descent, is_fallback)` on success.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
-fn rasterize_coretext_entry_into(
+fn resolve_coretext_active_font_and_glyph(
     cache: &mut CoreTextFontCache,
     key: GlyphKey,
-    dst: &mut Vec<u8>,
-) -> Option<(u32, u32, u32)> {
-    if is_zero_width_or_combining(key.get_codepoint()) {
-        dst.clear();
-        return Some((0, 0, 0));
-    }
+) -> Option<(*mut c_void, u16, f64, f64, bool)> {
     let mut utf16_buf: [u16; 2] = [0; 2];
     let encoded: &[u16] = key.get_codepoint().encode_utf16(&mut utf16_buf);
     let count: isize = encoded.len() as isize;
@@ -1670,77 +1691,219 @@ fn rasterize_coretext_entry_into(
         let entry: &CoreTextFontCacheEntry = &cache.slots[entry_idx];
         (entry.font, entry.ascent, entry.descent)
     };
-    // SAFETY: `base_font`, cached fallback fonts, and `scratch_ctx` are owned by this thread-local cache.
+    // SAFETY: `base_font` and cached fallback fonts are owned by this thread-local cache.
     unsafe {
         let mut glyphs: [u16; 2] = [0; 2];
         let found_primary: bool =
             CTFontGetGlyphsForCharacters(base_font, encoded.as_ptr(), glyphs.as_mut_ptr(), count);
-        let active_font: *mut c_void = if found_primary && glyphs[0] != 0 {
-            base_font
-        } else {
-            let mut hit_fb: *mut c_void = null_mut();
-            for framebuffer in cache.slots[entry_idx].fallback_fonts.into_iter() {
-                if !framebuffer.is_null()
-                    && CTFontGetGlyphsForCharacters(
-                        framebuffer,
-                        encoded.as_ptr(),
-                        glyphs.as_mut_ptr(),
-                        count,
-                    )
-                    && glyphs[0] != 0
-                {
-                    hit_fb = framebuffer;
-                    break;
-                }
-            }
-            if !hit_fb.is_null() {
-                hit_fb
-            } else {
-                let cf_str: *mut c_void =
-                    CFStringCreateWithCharacters(null(), encoded.as_ptr(), count);
-                if cf_str.is_null() {
-                    return None;
-                }
-                let range: CtRange = CtRange {
-                    location: 0,
-                    length: count,
-                };
-                let cascaded: *mut c_void = CTFontCreateForString(base_font, cf_str, range);
-                CFRelease(cf_str);
-                if cascaded.is_null() {
-                    return None;
-                }
-                let found_fallback: bool = CTFontGetGlyphsForCharacters(
-                    cascaded,
+        if found_primary && glyphs[0] != 0 {
+            return Some((base_font, glyphs[0], base_ascent, base_descent, false));
+        }
+        for framebuffer in cache.slots[entry_idx].fallback_fonts.into_iter() {
+            if !framebuffer.is_null()
+                && CTFontGetGlyphsForCharacters(
+                    framebuffer,
                     encoded.as_ptr(),
                     glyphs.as_mut_ptr(),
                     count,
-                );
-                if !found_fallback || glyphs[0] == 0 {
-                    CFRelease(cascaded);
+                )
+                && glyphs[0] != 0
+            {
+                return Some((framebuffer, glyphs[0], base_ascent, base_descent, true));
+            }
+        }
+        let cf_str: *mut c_void = CFStringCreateWithCharacters(null(), encoded.as_ptr(), count);
+        if cf_str.is_null() {
+            return None;
+        }
+        let range: CtRange = CtRange {
+            location: 0,
+            length: count,
+        };
+        let cascaded: *mut c_void = CTFontCreateForString(base_font, cf_str, range);
+        CFRelease(cf_str);
+        if cascaded.is_null() {
+            return None;
+        }
+        let found_fallback: bool =
+            CTFontGetGlyphsForCharacters(cascaded, encoded.as_ptr(), glyphs.as_mut_ptr(), count);
+        if !found_fallback || glyphs[0] == 0 {
+            CFRelease(cascaded);
+            return None;
+        }
+        record_fallback_font_load();
+        let fb_slots: &mut [*mut c_void; CORETEXT_FALLBACK_SLOTS] =
+            &mut cache.slots[entry_idx].fallback_fonts;
+        let mut stored: bool = false;
+        for slot in fb_slots.iter_mut() {
+            if slot.is_null() {
+                *slot = cascaded;
+                stored = true;
+                break;
+            }
+        }
+        if !stored {
+            let last_idx: usize = CORETEXT_FALLBACK_SLOTS - 1;
+            if !fb_slots[last_idx].is_null() {
+                CFRelease(fb_slots[last_idx]);
+            }
+            fb_slots[last_idx] = cascaded;
+        }
+        Some((cascaded, glyphs[0], base_ascent, base_descent, true))
+    }
+}
+
+/// Queries the exact Q28.4-quantized physical horizontal advance of `key` from Apple CoreText without allocating or rasterizing a bitmap.
+///
+/// # Arguments
+///
+/// - `GlyphKey` - Quantized glyph descriptor.
+///
+/// # Returns
+///
+/// - `Option<f32>` - Exact horizontal advance in physical pixels matching `RasterizedGlyph::advance_px()`.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+fn measure_coretext_glyph_advance_px(key: GlyphKey) -> Option<f32> {
+    if is_zero_width_or_combining(key.get_codepoint()) {
+        return Some(0.0);
+    }
+    CORETEXT_FONT_CACHE
+        .try_with(|cell: &RefCell<CoreTextFontCache>| {
+            let mut cache: RefMut<'_, CoreTextFontCache> = cell.try_borrow_mut().ok()?;
+            let (active_font, glyph_id, _, _, _): (*mut c_void, u16, f64, f64, bool) =
+                resolve_coretext_active_font_and_glyph(&mut cache, key)?;
+            let mut adv_size: CtSize = CtSize {
+                width: 0.0,
+                height: 0.0,
+            };
+            // SAFETY: `active_font` is retained inside `cache` for the duration of this borrow.
+            let adv_f64: f64 = unsafe {
+                CTFontGetAdvancesForGlyphs(
+                    active_font,
+                    CT_FONT_ORIENTATION_DEFAULT,
+                    &glyph_id,
+                    &mut adv_size,
+                    1,
+                )
+            };
+            let adv_q4: u32 = (adv_f64.max(0.0) * (GLYPH_ADVANCE_Q4_SCALE as f64))
+                .round()
+                .max(1.0) as u32;
+            Some((adv_q4 as f32) * GLYPH_ADVANCE_Q4_INV)
+        })
+        .ok()
+        .flatten()
+}
+
+/// Queries the exact Q28.4-quantized physical horizontal advance of a multi-codepoint grapheme cluster via CoreText `CTLine` without rasterizing a bitmap.
+///
+/// # Arguments
+///
+/// - `&str` - Extended grapheme cluster UTF-8 slice.
+/// - `f32` - Effective physical font size in pixels.
+/// - `TextStyle` - Active typography style.
+///
+/// # Returns
+///
+/// - `Option<f32>` - Exact horizontal advance in physical pixels matching `rasterize_coretext_cluster`.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+fn measure_coretext_cluster_advance_px(
+    cluster: &str,
+    physical_size: f32,
+    style: TextStyle,
+) -> Option<f32> {
+    let utf16: Vec<u16> = cluster.encode_utf16().collect();
+    if utf16.is_empty() {
+        return Some(0.0);
+    }
+    let style_key: GlyphKey = GlyphKey::from_text_style('A', physical_size, style);
+    CORETEXT_FONT_CACHE
+        .try_with(|cell: &RefCell<CoreTextFontCache>| {
+            let mut cache: RefMut<'_, CoreTextFontCache> = cell.try_borrow_mut().ok()?;
+            let entry_idx: usize = lookup_or_create_coretext_entry(&mut cache, style_key)?;
+            let base_font: *mut c_void = cache.slots[entry_idx].font;
+            // SAFETY: All temporary CoreFoundation and CoreText objects are explicitly released before returning.
+            unsafe {
+                let cf_str: *mut c_void =
+                    CFStringCreateWithCharacters(null(), utf16.as_ptr(), utf16.len() as isize);
+                if cf_str.is_null() {
                     return None;
                 }
-                record_fallback_font_load();
-                let fb_slots: &mut [*mut c_void; CORETEXT_FALLBACK_SLOTS] =
-                    &mut cache.slots[entry_idx].fallback_fonts;
-                let mut stored: bool = false;
-                for slot in fb_slots.iter_mut() {
-                    if slot.is_null() {
-                        *slot = cascaded;
-                        stored = true;
-                        break;
-                    }
+                let keys: [*const c_void; 1] = [kCTFontAttributeName];
+                let values: [*const c_void; 1] = [base_font as *const c_void];
+                let attrs: *mut c_void = CFDictionaryCreate(
+                    null(),
+                    keys.as_ptr(),
+                    values.as_ptr(),
+                    1,
+                    &raw const kCFTypeDictionaryKeyCallBacks,
+                    &raw const kCFTypeDictionaryValueCallBacks,
+                );
+                if attrs.is_null() {
+                    CFRelease(cf_str);
+                    return None;
                 }
-                if !stored {
-                    let last_idx: usize = CORETEXT_FALLBACK_SLOTS - 1;
-                    if !fb_slots[last_idx].is_null() {
-                        CFRelease(fb_slots[last_idx]);
-                    }
-                    fb_slots[last_idx] = cascaded;
+                let attr_str: *mut c_void = CFAttributedStringCreate(null(), cf_str, attrs);
+                CFRelease(attrs);
+                CFRelease(cf_str);
+                if attr_str.is_null() {
+                    return None;
                 }
-                cascaded
+                let line: *mut c_void = CTLineCreateWithAttributedString(attr_str);
+                CFRelease(attr_str);
+                if line.is_null() {
+                    return None;
+                }
+                let mut line_ascent: f64 = 0.0;
+                let mut line_descent: f64 = 0.0;
+                let mut line_leading: f64 = 0.0;
+                let adv_f64: f64 = CTLineGetTypographicBounds(
+                    line,
+                    &mut line_ascent,
+                    &mut line_descent,
+                    &mut line_leading,
+                );
+                CFRelease(line);
+                let adv_q4: u32 = (adv_f64.max(0.0) * (GLYPH_ADVANCE_Q4_SCALE as f64))
+                    .round()
+                    .max(1.0) as u32;
+                Some((adv_q4 as f32) * GLYPH_ADVANCE_Q4_INV)
             }
-        };
+        })
+        .ok()
+        .flatten()
+}
+
+/// Rasterizes a single CoreText glyph into reusable `dst` staging storage, returning exact dimensions, rounded advance, Q28.4 subpixel advance, and horizontal left-side bearing.
+///
+/// # Arguments
+///
+/// - `&mut CoreTextFontCache` - Borrowed thread-local CoreText cache.
+/// - `GlyphKey` - Quantized glyph descriptor.
+/// - `&mut Vec<u8>` - Reusable alpha8 or RGBA8 coverage buffer overwritten with exact glyph rows.
+///
+/// # Returns
+///
+/// - `Option<(u32, u32, u32, u32, i16)>` - Tuple `(out_w, out_h, advance, advance_q4, bearing_x)` on success.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+fn rasterize_coretext_entry_metrics_into(
+    cache: &mut CoreTextFontCache,
+    key: GlyphKey,
+    dst: &mut Vec<u8>,
+) -> Option<(u32, u32, u32, u32, i16)> {
+    if is_zero_width_or_combining(key.get_codepoint()) {
+        dst.clear();
+        return Some((0, 0, 0, 0, 0));
+    }
+    let (active_font, glyph_id, base_ascent, base_descent, is_fallback): (
+        *mut c_void,
+        u16,
+        f64,
+        f64,
+        bool,
+    ) = resolve_coretext_active_font_and_glyph(cache, key)?;
+    // SAFETY: `active_font` and `scratch_ctx` are owned by this thread-local cache.
+    unsafe {
         let mut adv_size: CtSize = CtSize {
             width: 0.0,
             height: 0.0,
@@ -1748,28 +1911,62 @@ fn rasterize_coretext_entry_into(
         let adv_f64: f64 = CTFontGetAdvancesForGlyphs(
             active_font,
             CT_FONT_ORIENTATION_DEFAULT,
-            glyphs.as_ptr(),
+            &glyph_id,
             &mut adv_size,
             1,
         );
+        let mut bbox: CtRect = CtRect {
+            origin: CtPoint { x: 0.0, y: 0.0 },
+            size: CtSize {
+                width: 0.0,
+                height: 0.0,
+            },
+        };
+        let _: CtRect = CTFontGetBoundingRectsForGlyphs(
+            active_font,
+            CT_FONT_ORIENTATION_DEFAULT,
+            &glyph_id,
+            &mut bbox,
+            1,
+        );
         let advance: u32 = adv_f64.round().max(1.0) as u32;
-        let out_w: u32 = (adv_f64.ceil() + 3.0).max(4.0) as u32;
-        let out_h: u32 = (base_ascent + base_descent).ceil().max(8.0) as u32 + 2;
+        let advance_q4: u32 = (adv_f64.max(0.0) * (GLYPH_ADVANCE_Q4_SCALE as f64))
+            .round()
+            .max(1.0) as u32;
+        let bearing_x: i16 = if bbox.origin.x.is_finite() && bbox.origin.x < 0.0 {
+            (bbox.origin.x.floor() as i32).clamp(i16::MIN as i32, 0) as i16
+        } else {
+            0
+        };
+        let draw_x: f64 = 1.0 - (bearing_x as f64);
+        let ink_right: f64 = if bbox.origin.x.is_finite() && bbox.size.width.is_finite() {
+            (draw_x + bbox.origin.x + bbox.size.width).ceil() + 1.0
+        } else {
+            0.0
+        };
+        let out_w: u32 = (draw_x + adv_f64.ceil() + 2.0).max(ink_right).max(4.0) as u32;
+        let (eff_ascent, eff_descent): (f64, f64) = if is_fallback {
+            (
+                base_ascent.max(CTFontGetAscent(active_font)),
+                base_descent.max(CTFontGetDescent(active_font)),
+            )
+        } else {
+            (base_ascent, base_descent)
+        };
+        let out_h: u32 = (eff_ascent + eff_descent).ceil().max(8.0) as u32 + 2;
         let out_w_usize: usize = out_w as usize;
         let out_h_usize: usize = out_h as usize;
         let pixel_count: usize = out_w_usize * out_h_usize;
         if key.get_codepoint() == ' ' {
             dst.clear();
             dst.resize(pixel_count, 0);
-            return Some((out_w, out_h, advance));
+            return Some((out_w, out_h, advance, advance_q4, 0));
         }
         let is_color_font: bool =
             (CTFontGetSymbolicTraits(active_font) & CT_FONT_TRAIT_COLOR_GLYPHS) != 0;
         if is_color_font {
-            let active_ascent: f64 = CTFontGetAscent(active_font).max(base_ascent);
-            let active_descent: f64 = CTFontGetDescent(active_font).max(base_descent);
-            let color_h: u32 = (active_ascent + active_descent).ceil().max(8.0) as u32 + 2;
-            let color_w: u32 = (adv_f64.ceil() + 4.0).max(color_h as f64) as u32;
+            let color_h: u32 = out_h;
+            let color_w: u32 = (adv_f64.ceil() + 4.0).max(ink_right).max(color_h as f64) as u32;
             let color_w_usize: usize = color_w as usize;
             let color_h_usize: usize = color_h as usize;
             let rgba_ctx: *mut c_void =
@@ -1787,12 +1984,12 @@ fn rasterize_coretext_entry_into(
                 },
             };
             let pos: CtPoint = CtPoint {
-                x: 1.0,
-                y: ((rgba_h - color_h_usize) as f64) + active_descent.ceil() + 1.0,
+                x: draw_x,
+                y: ((rgba_h - color_h_usize) as f64) + eff_descent.ceil() + 1.0,
             };
             CGContextSaveGState(rgba_ctx);
             CGContextClipToRect(rgba_ctx, clip_rect);
-            CTFontDrawGlyphs(active_font, glyphs.as_ptr(), &pos, 1, rgba_ctx);
+            CTFontDrawGlyphs(active_font, &glyph_id, &pos, 1, rgba_ctx);
             CGContextRestoreGState(rgba_ctx);
             dst.clear();
             dst.reserve(color_w_usize * color_h_usize * 4);
@@ -1803,7 +2000,7 @@ fn rasterize_coretext_entry_into(
                     &mut cache.rgba_scratch_buf[src_off..src_off + row_bytes];
                 unpremultiply_coretext_rgba_row(row_slice, dst);
             }
-            return Some((color_w, color_h, advance));
+            return Some((color_w, color_h, advance, advance_q4, bearing_x));
         }
         let cg_ctx: *mut c_void = ensure_coretext_scratch_context(cache, out_w_usize, out_h_usize)?;
         let scratch_w: usize = cache.scratch_w;
@@ -1819,12 +2016,12 @@ fn rasterize_coretext_entry_into(
             },
         };
         let pos: CtPoint = CtPoint {
-            x: 1.0,
-            y: ((scratch_h - out_h_usize) as f64) + base_descent.ceil() + 1.0,
+            x: draw_x,
+            y: ((scratch_h - out_h_usize) as f64) + eff_descent.ceil() + 1.0,
         };
         CGContextSaveGState(cg_ctx);
         CGContextClipToRect(cg_ctx, clip_rect);
-        CTFontDrawGlyphs(active_font, glyphs.as_ptr(), &pos, 1, cg_ctx);
+        CTFontDrawGlyphs(active_font, &glyph_id, &pos, 1, cg_ctx);
         CGContextRestoreGState(cg_ctx);
         dst.clear();
         dst.reserve(pixel_count);
@@ -1834,8 +2031,30 @@ fn rasterize_coretext_entry_into(
             dst.extend_from_slice(row_slice);
             row_slice.fill(0);
         }
-        Some((out_w, out_h, advance))
+        Some((out_w, out_h, advance, advance_q4, bearing_x))
     }
+}
+
+/// Rasterizes a single CoreText glyph into reusable `dst` staging storage, clipping and clearing only the exact `(out_w, out_h)` dirty bbox.
+///
+/// # Arguments
+///
+/// - `&mut CoreTextFontCache` - Borrowed thread-local CoreText cache.
+/// - `GlyphKey` - Quantized glyph descriptor.
+/// - `&mut Vec<u8>` - Reusable alpha8 coverage buffer overwritten with exact glyph rows.
+///
+/// # Returns
+///
+/// - `Option<(u32, u32, u32)>` - Tuple `(out_w, out_h, advance)` on success.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+fn rasterize_coretext_entry_into(
+    cache: &mut CoreTextFontCache,
+    key: GlyphKey,
+    dst: &mut Vec<u8>,
+) -> Option<(u32, u32, u32)> {
+    let (out_w, out_h, advance, _, _): (u32, u32, u32, u32, i16) =
+        rasterize_coretext_entry_metrics_into(cache, key, dst)?;
+    Some((out_w, out_h, advance))
 }
 
 /// Rasterizes a Unicode or ASCII glyph using cached Apple CoreText + persistent CoreGraphics scratch context directly into `dst`.
@@ -1867,10 +2086,16 @@ fn rasterize_coretext_glyph_into(key: GlyphKey, dst: &mut Vec<u8>) -> Option<(u3
 /// - `Option<RasterizedGlyph>` - Anti-aliased coverage bitmap or `None` on FFI failure.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 fn rasterize_coretext_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
-    let mut coverage: Vec<u8> = Vec::new();
-    let (out_w, out_h, advance): (u32, u32, u32) =
-        rasterize_coretext_glyph_into(key, &mut coverage)?;
-    Some(RasterizedGlyph::new(out_w, out_h, advance, coverage))
+    CORETEXT_FONT_CACHE.with(|cell: &RefCell<CoreTextFontCache>| {
+        let mut cache: RefMut<'_, CoreTextFontCache> = cell.try_borrow_mut().ok()?;
+        let mut coverage: Vec<u8> = Vec::new();
+        let (out_w, out_h, advance, advance_q4, bearing_x): (u32, u32, u32, u32, i16) =
+            rasterize_coretext_entry_metrics_into(&mut cache, key, &mut coverage)?;
+        Some(
+            RasterizedGlyph::new(out_w, out_h, advance, coverage)
+                .with_advance_q4_and_bearing(advance_q4, bearing_x),
+        )
+    })
 }
 
 /// Rasterizes a multi-codepoint extended grapheme cluster (ZWJ emoji, flags, skin-tone sequences, VS16 emoji, or combining marks) using Apple CoreText `CTLine`.
@@ -1947,6 +2172,9 @@ fn rasterize_coretext_cluster(
             let eff_ascent: f64 = base_ascent.max(line_ascent);
             let eff_descent: f64 = base_descent.max(line_descent);
             let advance: u32 = adv_f64.round().max(1.0) as u32;
+            let advance_q4: u32 = (adv_f64.max(0.0) * (GLYPH_ADVANCE_Q4_SCALE as f64))
+                .round()
+                .max(1.0) as u32;
             let out_h: u32 = (eff_ascent + eff_descent).ceil().max(8.0) as u32 + 2;
             let out_w: u32 = (adv_f64.ceil() + 4.0).max(4.0) as u32;
             let out_w_usize: usize = out_w as usize;
@@ -2014,7 +2242,10 @@ fn rasterize_coretext_cluster(
                         &mut cache.rgba_scratch_buf[src_off..src_off + row_bytes];
                     unpremultiply_coretext_rgba_row(row_slice, &mut rgba_out);
                 }
-                return Some(RasterizedGlyph::new(out_w, out_h, advance, rgba_out));
+                return Some(
+                    RasterizedGlyph::new(out_w, out_h, advance, rgba_out)
+                        .with_advance_q4_and_bearing(advance_q4, 0),
+                );
             }
             let mut alpha_out: Vec<u8> = Vec::with_capacity(out_w_usize * out_h_usize);
             for row in 0..out_h_usize {
@@ -2026,7 +2257,10 @@ fn rasterize_coretext_cluster(
                     *px = [0, 0, 0, 0];
                 }
             }
-            Some(RasterizedGlyph::new(out_w, out_h, advance, alpha_out))
+            Some(
+                RasterizedGlyph::new(out_w, out_h, advance, alpha_out)
+                    .with_advance_q4_and_bearing(advance_q4, 0),
+            )
         }
     })
 }
@@ -2050,10 +2284,13 @@ fn rasterize_coretext_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>> {
             let mut results: Vec<Option<RasterizedGlyph>> = Vec::with_capacity(keys.len());
             for &key in keys.iter() {
                 let mut coverage: Vec<u8> = Vec::new();
-                if let Some((out_w, out_h, advance)) =
-                    rasterize_coretext_entry_into(&mut cache, key, &mut coverage)
+                if let Some((out_w, out_h, advance, advance_q4, bearing_x)) =
+                    rasterize_coretext_entry_metrics_into(&mut cache, key, &mut coverage)
                 {
-                    results.push(Some(RasterizedGlyph::new(out_w, out_h, advance, coverage)));
+                    results.push(Some(
+                        RasterizedGlyph::new(out_w, out_h, advance, coverage)
+                            .with_advance_q4_and_bearing(advance_q4, bearing_x),
+                    ));
                 } else {
                     results.push(None);
                 }
@@ -2451,16 +2688,16 @@ fn lookup_or_create_win32_font(
 ///
 /// # Returns
 ///
-/// - `Option<(u32, u32, u32)>` - Tuple `(out_w, out_h, advance)` on success.
+/// - `Option<(u32, u32, u32, u32, i16)>` - Tuple `(out_w, out_h, advance, advance_q4, bearing_x)` on success.
 #[cfg(target_os = "windows")]
-fn rasterize_win32_face_into(
+fn rasterize_win32_face_metrics_into(
     cache: &mut Win32FontCache,
     key: GlyphKey,
     face_kind: u32,
     face_utf16: *const u16,
     identity: &WinMat2,
     dst: &mut Vec<u8>,
-) -> Option<(u32, u32, u32)> {
+) -> Option<(u32, u32, u32, u32, i16)> {
     let (hfont, ascent, descent): (*mut c_void, i32, i32) =
         lookup_or_create_win32_font(cache, key, face_kind, face_utf16)?;
     let hdc: *mut c_void = cache.hdc;
@@ -2485,16 +2722,18 @@ fn rasterize_win32_face_into(
         let adv_i32: i32 = (metrics.cell_inc_x as i32).max(2);
         let border_width: i32 = metrics.black_box_x as i32;
         let bh: i32 = metrics.black_box_y as i32;
-        let dst_x0: i32 = metrics.glyph_origin_x.max(0) + 1;
+        let bearing_x: i16 = metrics.glyph_origin_x.min(0).clamp(i16::MIN as i32, 0) as i16;
+        let dst_x0: i32 = metrics.glyph_origin_x.saturating_sub(bearing_x as i32) + 1;
         let dst_y0: i32 = ascent - metrics.glyph_origin_y + 1;
         let out_w: u32 = (adv_i32.max(dst_x0 + border_width) + 3).max(4) as u32;
         let advance: u32 = adv_i32 as u32;
+        let advance_q4: u32 = advance << 4;
         let pixel_count: usize = (out_w as usize) * (out_h as usize);
         if needed == 0 || border_width <= 0 || bh <= 0 {
             let _: *mut c_void = SelectObject(hdc, prev_obj);
             dst.clear();
             dst.resize(pixel_count, 0);
-            return Some((out_w, out_h, advance));
+            return Some((out_w, out_h, advance, advance_q4, bearing_x));
         }
         cache.raw_buf.clear();
         cache.raw_buf.resize(needed as usize, 0);
@@ -2532,11 +2771,11 @@ fn rasterize_win32_face_into(
                 }
             }
         }
-        Some((out_w, out_h, advance))
+        Some((out_w, out_h, advance, advance_q4, bearing_x))
     }
 }
 
-/// Rasterizes a glyph using cached Windows Win32 GDI + lazily initialized DirectWrite factory directly into `dst`.
+/// Rasterizes a glyph using cached Windows Win32 GDI + lazily initialized DirectWrite factory directly into `dst`, returning exact subpixel metrics.
 ///
 /// # Arguments
 ///
@@ -2546,13 +2785,13 @@ fn rasterize_win32_face_into(
 ///
 /// # Returns
 ///
-/// - `Option<(u32, u32, u32)>` - Tuple `(out_w, out_h, advance)` on success.
+/// - `Option<(u32, u32, u32, u32, i16)>` - Tuple `(out_w, out_h, advance, advance_q4, bearing_x)` on success.
 #[cfg(target_os = "windows")]
-fn rasterize_win32_entry_into(
+fn rasterize_win32_entry_metrics_into(
     cache: &mut Win32FontCache,
     key: GlyphKey,
     dst: &mut Vec<u8>,
-) -> Option<(u32, u32, u32)> {
+) -> Option<(u32, u32, u32, u32, i16)> {
     ensure_dwrite_factory(cache);
     // SAFETY: Persistent memory DC is created lazily once per thread and deleted on `Drop`.
     unsafe {
@@ -2576,13 +2815,41 @@ fn rasterize_win32_entry_into(
     } else {
         (0, WIN_FONT_NAME_UTF16.as_ptr())
     };
-    let mut result: Option<(u32, u32, u32)> =
-        rasterize_win32_face_into(cache, key, primary_kind, primary_ptr, &identity, dst);
+    let mut result: Option<(u32, u32, u32, u32, i16)> =
+        rasterize_win32_face_metrics_into(cache, key, primary_kind, primary_ptr, &identity, dst);
     if result.is_none() && primary_kind != 2 {
-        result =
-            rasterize_win32_face_into(cache, key, 2, WIN_FONT_CJK_UTF16.as_ptr(), &identity, dst);
+        result = rasterize_win32_face_metrics_into(
+            cache,
+            key,
+            2,
+            WIN_FONT_CJK_UTF16.as_ptr(),
+            &identity,
+            dst,
+        );
     }
     result
+}
+
+/// Rasterizes a glyph using cached Windows Win32 GDI + lazily initialized DirectWrite factory directly into `dst`.
+///
+/// # Arguments
+///
+/// - `&mut Win32FontCache` - Borrowed thread-local Win32 font cache.
+/// - `GlyphKey` - Quantized glyph descriptor.
+/// - `&mut Vec<u8>` - Reusable alpha8 destination buffer.
+///
+/// # Returns
+///
+/// - `Option<(u32, u32, u32)>` - Tuple `(out_w, out_h, advance)` on success.
+#[cfg(target_os = "windows")]
+fn rasterize_win32_entry_into(
+    cache: &mut Win32FontCache,
+    key: GlyphKey,
+    dst: &mut Vec<u8>,
+) -> Option<(u32, u32, u32)> {
+    let (out_w, out_h, advance, _, _): (u32, u32, u32, u32, i16) =
+        rasterize_win32_entry_metrics_into(cache, key, dst)?;
+    Some((out_w, out_h, advance))
 }
 
 /// Rasterizes a glyph on Windows directly into reusable `dst` storage.
@@ -2614,10 +2881,16 @@ fn rasterize_win32_gdi_glyph_into(key: GlyphKey, dst: &mut Vec<u8>) -> Option<(u
 /// - `Option<RasterizedGlyph>` - Anti-aliased coverage bitmap or `None` when unavailable.
 #[cfg(target_os = "windows")]
 fn rasterize_win32_gdi_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
-    let mut coverage: Vec<u8> = Vec::new();
-    let (out_w, out_h, advance): (u32, u32, u32) =
-        rasterize_win32_gdi_glyph_into(key, &mut coverage)?;
-    Some(RasterizedGlyph::new(out_w, out_h, advance, coverage))
+    WIN32_FONT_CACHE.with(|cell: &RefCell<Win32FontCache>| {
+        let mut cache: RefMut<'_, Win32FontCache> = cell.try_borrow_mut().ok()?;
+        let mut coverage: Vec<u8> = Vec::new();
+        let (out_w, out_h, advance, advance_q4, bearing_x): (u32, u32, u32, u32, i16) =
+            rasterize_win32_entry_metrics_into(&mut cache, key, &mut coverage)?;
+        Some(
+            RasterizedGlyph::new(out_w, out_h, advance, coverage)
+                .with_advance_q4_and_bearing(advance_q4, bearing_x),
+        )
+    })
 }
 
 /// Batch-rasterizes missing Windows glyphs under a single thread-local cache borrow.
@@ -2639,10 +2912,13 @@ fn rasterize_win32_gdi_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>> 
             let mut results: Vec<Option<RasterizedGlyph>> = Vec::with_capacity(keys.len());
             for &key in keys.iter() {
                 let mut coverage: Vec<u8> = Vec::new();
-                if let Some((out_w, out_h, advance)) =
-                    rasterize_win32_entry_into(&mut cache, key, &mut coverage)
+                if let Some((out_w, out_h, advance, advance_q4, bearing_x)) =
+                    rasterize_win32_entry_metrics_into(&mut cache, key, &mut coverage)
                 {
-                    results.push(Some(RasterizedGlyph::new(out_w, out_h, advance, coverage)));
+                    results.push(Some(
+                        RasterizedGlyph::new(out_w, out_h, advance, coverage)
+                            .with_advance_q4_and_bearing(advance_q4, bearing_x),
+                    ));
                 } else {
                     results.push(None);
                 }
@@ -3279,13 +3555,13 @@ fn freetype_ensure_regular_face(runtime_ref: &mut FreeTypeRuntime) -> *mut FtFac
 ///
 /// # Returns
 ///
-/// - `Option<(u32, u32, u32)>` - Tuple `(out_w, out_h, advance)` on success.
+/// - `Option<(u32, u32, u32, u32, i16)>` - Tuple `(out_w, out_h, advance, advance_q4, bearing_x)` on success.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn rasterize_freetype_entry_into(
+fn rasterize_freetype_entry_metrics_into(
     runtime_ref: &mut FreeTypeRuntime,
     key: GlyphKey,
     dst: &mut Vec<u8>,
-) -> Option<(u32, u32, u32)> {
+) -> Option<(u32, u32, u32, u32, i16)> {
     let regular_face: *mut FtFaceRec = freetype_ensure_regular_face(runtime_ref);
     if regular_face.is_null() {
         return None;
@@ -3483,9 +3759,14 @@ fn rasterize_freetype_entry_into(
             .max((size_px_f32 * 0.24).ceil() as isize) as i32;
         let out_h: u32 = ((ascent + descent).max(8) as u32) + 2;
         let adv_px: i32 = (((slot.advance.x + 32) >> 6) as i32).max(1);
+        let advance_q4: u32 = ((slot.advance.x.max(0) + 2) >> 2).max(1) as u32;
         let bmp_w: i32 = slot.bitmap.width as i32;
         let bmp_h: i32 = slot.bitmap.rows as i32;
-        let dst_x0: i32 = slot.bitmap_left.max(0).saturating_add(1);
+        let bearing_x: i16 = slot.bitmap_left.min(0).clamp(i16::MIN as i32, 0) as i16;
+        let dst_x0: i32 = slot
+            .bitmap_left
+            .saturating_sub(bearing_x as i32)
+            .saturating_add(1);
         let dst_y0: i32 = ascent.saturating_sub(slot.bitmap_top).saturating_add(1);
         let out_w: u32 = adv_px
             .max(dst_x0.saturating_add(bmp_w))
@@ -3512,8 +3793,30 @@ fn rasterize_freetype_entry_into(
             (out_w, out_h, dst_x0, dst_y0),
             dst,
         );
-        Some((out_w, out_h, advance))
+        Some((out_w, out_h, advance, advance_q4, bearing_x))
     }
+}
+
+/// Rasterizes one glyph through `runtime_ref` directly into reusable `dst` coverage storage.
+///
+/// # Arguments
+///
+/// - `&mut FreeTypeRuntime` - Per-thread FreeType runtime.
+/// - `GlyphKey` - Quantized glyph descriptor.
+/// - `&mut Vec<u8>` - Reusable alpha8 coverage buffer.
+///
+/// # Returns
+///
+/// - `Option<(u32, u32, u32)>` - Tuple `(out_w, out_h, advance)` on success.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn rasterize_freetype_entry_into(
+    runtime_ref: &mut FreeTypeRuntime,
+    key: GlyphKey,
+    dst: &mut Vec<u8>,
+) -> Option<(u32, u32, u32)> {
+    let (out_w, out_h, advance, _, _): (u32, u32, u32, u32, i16) =
+        rasterize_freetype_entry_metrics_into(runtime_ref, key, dst)?;
+    Some((out_w, out_h, advance))
 }
 
 /// Decodes a FreeType glyph bitmap into `dst` (RGBA8 for `FT_PIXEL_MODE_BGRA`, alpha8 otherwise) with strict `abs_pitch` row-length clamping across all pixel modes.
@@ -3674,10 +3977,24 @@ fn rasterize_freetype_glyph_into(key: GlyphKey, dst: &mut Vec<u8>) -> Option<(u3
 /// - `Option<RasterizedGlyph>` - Anti-aliased coverage bitmap matching CoreText baseline alignment.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn rasterize_freetype_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
-    let mut coverage: Vec<u8> = Vec::new();
-    let (out_w, out_h, advance): (u32, u32, u32) =
-        rasterize_freetype_glyph_into(key, &mut coverage)?;
-    Some(RasterizedGlyph::new(out_w, out_h, advance, coverage))
+    FREETYPE_RUNTIME_CACHE
+        .try_with(|cell: &RefCell<Option<Option<FreeTypeRuntime>>>| {
+            let mut guard: RefMut<'_, Option<Option<FreeTypeRuntime>>> =
+                cell.try_borrow_mut().ok()?;
+            if guard.is_none() {
+                *guard = Some(init_freetype_runtime());
+            }
+            let runtime_ref: &mut FreeTypeRuntime = guard.as_mut()?.as_mut()?;
+            let mut coverage: Vec<u8> = Vec::new();
+            let (out_w, out_h, advance, advance_q4, bearing_x): (u32, u32, u32, u32, i16) =
+                rasterize_freetype_entry_metrics_into(runtime_ref, key, &mut coverage)?;
+            Some(
+                RasterizedGlyph::new(out_w, out_h, advance, coverage)
+                    .with_advance_q4_and_bearing(advance_q4, bearing_x),
+            )
+        })
+        .ok()
+        .flatten()
 }
 
 /// Batch-rasterizes missing Linux / Android glyphs under a single thread-local FreeType borrow.
@@ -3705,10 +4022,13 @@ fn rasterize_freetype_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>> {
             let mut results: Vec<Option<RasterizedGlyph>> = Vec::with_capacity(keys.len());
             for &key in keys.iter() {
                 let mut coverage: Vec<u8> = Vec::new();
-                if let Some((out_w, out_h, advance)) =
-                    rasterize_freetype_entry_into(runtime_ref, key, &mut coverage)
+                if let Some((out_w, out_h, advance, advance_q4, bearing_x)) =
+                    rasterize_freetype_entry_metrics_into(runtime_ref, key, &mut coverage)
                 {
-                    results.push(Some(RasterizedGlyph::new(out_w, out_h, advance, coverage)));
+                    results.push(Some(
+                        RasterizedGlyph::new(out_w, out_h, advance, coverage)
+                            .with_advance_q4_and_bearing(advance_q4, bearing_x),
+                    ));
                 } else {
                     results.push(None);
                 }
@@ -4263,4 +4583,487 @@ fn rasterize_web_canvas_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
     let single: [GlyphKey; 1] = [key];
     let mut batch: Vec<Option<RasterizedGlyph>> = rasterize_web_canvas_batch(&single);
     batch.pop().flatten()
+}
+
+/// Clamps a candidate DPI scale factor into the finite supported range `[0.5, 4.0]`.
+///
+/// # Arguments
+///
+/// - `f32` - Candidate DPI scale factor.
+///
+/// # Returns
+///
+/// - `f32` - Finite clamped scale factor (`1.0` for non-finite or non-positive input).
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[must_use]
+fn sanitize_text_metrics_scale(scale: f32) -> f32 {
+    if scale.is_finite() && scale > 0.0 {
+        scale.clamp(TEXT_METRICS_MIN_SCALE, TEXT_METRICS_MAX_SCALE)
+    } else {
+        1.0
+    }
+}
+
+/// Enables or disables process-wide native OS glyph advance metrics across layout, wrapping, and rendering.
+///
+/// # Arguments
+///
+/// - `bool` - `true` when real OS native fonts are active; `false` for deterministic headless layout.
+pub fn set_native_text_metrics_enabled(enabled: bool) {
+    NATIVE_TEXT_METRICS_ENABLED.store(enabled, Ordering::Release);
+}
+
+/// Updates the process-wide active DPI scale factor used when querying native OS glyph advances during layout.
+///
+/// # Arguments
+///
+/// - `f32` - Active display DPI scale factor (clamped to `[0.5, 4.0]`).
+pub fn set_native_text_metrics_scale(scale: f32) {
+    let clamped: f32 = sanitize_text_metrics_scale(scale);
+    NATIVE_TEXT_METRICS_SCALE_BITS.store(clamped.to_bits(), Ordering::Release);
+}
+
+/// Returns `true` when native OS glyph advance metrics are active on the current thread.
+///
+/// # Returns
+///
+/// - `bool` - `true` when layout, wrapping, and rendering use native OS glyph advances.
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[must_use]
+pub fn native_text_metrics_enabled() -> bool {
+    let local_mode: u8 = THREAD_TEXT_METRICS_MODE
+        .try_with(Cell::get)
+        .unwrap_or(TEXT_METRICS_MODE_INHERIT);
+    match local_mode {
+        TEXT_METRICS_MODE_DETERMINISTIC => false,
+        TEXT_METRICS_MODE_NATIVE => true,
+        _ => NATIVE_TEXT_METRICS_ENABLED.load(Ordering::Acquire),
+    }
+}
+
+/// Returns the active DPI scale factor used for native OS text metric queries on the current thread.
+///
+/// # Returns
+///
+/// - `f32` - Active display scale factor in `[0.5, 4.0]`.
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[must_use]
+pub fn native_text_metrics_scale() -> f32 {
+    let local_bits: u32 = THREAD_TEXT_METRICS_SCALE_BITS
+        .try_with(Cell::get)
+        .unwrap_or(0);
+    if local_bits != 0 {
+        sanitize_text_metrics_scale(f32::from_bits(local_bits))
+    } else {
+        sanitize_text_metrics_scale(f32::from_bits(
+            NATIVE_TEXT_METRICS_SCALE_BITS.load(Ordering::Acquire),
+        ))
+    }
+}
+
+/// Executes `body` with an unwind-safe thread-local native text metrics override without mutating process-wide state.
+///
+/// # Arguments
+///
+/// - `bool` - Whether native OS glyph advance metrics are enabled inside `body`.
+/// - `f32` - Active DPI scale factor inside `body`.
+/// - `BodyFn` - Closure executed under the thread-local text metrics override.
+///
+/// # Returns
+///
+/// - `Ret` - Return value produced by `body`.
+pub fn with_native_text_metrics<Ret, BodyFn>(enabled: bool, scale: f32, body: BodyFn) -> Ret
+where
+    BodyFn: FnOnce() -> Ret,
+{
+    let prev_mode: u8 = THREAD_TEXT_METRICS_MODE
+        .try_with(Cell::get)
+        .unwrap_or(TEXT_METRICS_MODE_INHERIT);
+    let prev_scale_bits: u32 = THREAD_TEXT_METRICS_SCALE_BITS
+        .try_with(Cell::get)
+        .unwrap_or(0);
+    let next_mode: u8 = if enabled {
+        TEXT_METRICS_MODE_NATIVE
+    } else {
+        TEXT_METRICS_MODE_DETERMINISTIC
+    };
+    let next_scale_bits: u32 = sanitize_text_metrics_scale(scale).to_bits();
+    let _: Result<(), _> = THREAD_TEXT_METRICS_MODE.try_with(|cell: &Cell<u8>| {
+        cell.set(next_mode);
+    });
+    let _: Result<(), _> = THREAD_TEXT_METRICS_SCALE_BITS.try_with(|cell: &Cell<u32>| {
+        cell.set(next_scale_bits);
+    });
+    let _guard: NativeTextMetricsGuard = NativeTextMetricsGuard {
+        prev_mode,
+        prev_scale_bits,
+    };
+    body()
+}
+
+/// Packs `(size_tenths, bold, monospace, italic)` into the canonical `NativeAdvanceFaceSlot` style signature.
+///
+/// # Arguments
+///
+/// - `u16` - Physical glyph size in tenths of a pixel.
+/// - `bool` - Whether bold weight is active.
+/// - `bool` - Whether monospace family is active.
+/// - `bool` - Whether italic slant is active.
+///
+/// # Returns
+///
+/// - `u32` - Non-zero packed style signature.
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[must_use]
+fn pack_native_metric_style_sig(
+    size_tenths: u16,
+    bold: bool,
+    monospace: bool,
+    italic: bool,
+) -> u32 {
+    (size_tenths as u32)
+        | ((bold as u32) << 16)
+        | ((monospace as u32) << 17)
+        | ((italic as u32) << 18)
+}
+
+/// Queries the exact physical horizontal advance width of one glyph from the active OS native font engine.
+///
+/// # Arguments
+///
+/// - `GlyphKey` - Quantized physical glyph descriptor.
+///
+/// # Returns
+///
+/// - `Option<f32>` - Exact horizontal advance in physical pixels matching `RasterizedGlyph::advance_px()`.
+#[must_use]
+fn measure_native_glyph_advance_px(key: GlyphKey) -> Option<f32> {
+    if is_zero_width_or_combining(key.get_codepoint()) {
+        return Some(0.0);
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+    {
+        measure_coretext_glyph_advance_px(key)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "watchos")))]
+    {
+        rasterize_native_glyph(key).map(|glyph: RasterizedGlyph| glyph.advance_px())
+    }
+}
+
+/// Queries the exact physical horizontal advance width of a multi-codepoint grapheme cluster from the active OS native font engine.
+///
+/// # Arguments
+///
+/// - `&str` - Extended grapheme cluster UTF-8 slice.
+/// - `f32` - Effective physical font size in pixels.
+/// - `TextStyle` - Active typography style.
+///
+/// # Returns
+///
+/// - `Option<f32>` - Exact horizontal advance in physical pixels matching native cluster rasterization.
+#[must_use]
+fn measure_native_cluster_advance_px(
+    cluster: &str,
+    physical_size: f32,
+    style: TextStyle,
+) -> Option<f32> {
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+    {
+        measure_coretext_cluster_advance_px(cluster, physical_size, style)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "watchos")))]
+    {
+        rasterize_native_cluster(cluster, physical_size, style)
+            .map(|glyph: RasterizedGlyph| glyph.advance_px())
+    }
+}
+
+/// Computes the deterministic fallback logical advance width (without `letter_spacing`) for one scalar under `style`.
+///
+/// # Arguments
+///
+/// - `char` - Unicode scalar value.
+/// - `TextStyle` - Active typography style.
+///
+/// # Returns
+///
+/// - `f32` - Deterministic logical advance width excluding `letter_spacing`.
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[must_use]
+fn deterministic_char_advance_no_spacing(ch: char, style: TextStyle) -> f32 {
+    let mut no_sp: TextStyle = style;
+    no_sp.set_letter_spacing(0.0);
+    measure_char_advance(ch, no_sp)
+}
+
+/// Populates `slot.ascii_adv` with exact logical advances (excluding `letter_spacing`) for all ASCII bytes `0..128`.
+///
+/// # Arguments
+///
+/// - `&mut NativeAdvanceFaceSlot` - Target cache slot.
+/// - `TextStyle` - Typography style describing family, weight, slant, and logical font size.
+/// - `f32` - Active DPI scale factor.
+/// - `u16` - Quantized physical font size in tenths of a pixel.
+fn populate_native_ascii_slot(
+    slot: &mut NativeAdvanceFaceSlot,
+    style: TextStyle,
+    scale: f32,
+    size_tenths: u16,
+) {
+    let bold: bool = style.get_weight().is_bold();
+    let monospace: bool = style.get_family() == FontFamily::Monospace;
+    let italic: bool = style.get_italic();
+    let inv_scale: f32 = 1.0 / scale;
+    for byte in 0u8..128u8 {
+        let ch: char = byte as char;
+        let det_adv: f32 = deterministic_char_advance_no_spacing(ch, style);
+        if (ASCII_FIRST_PRINTABLE..=ASCII_LAST_PRINTABLE).contains(&(byte as u32)) {
+            let key: GlyphKey = GlyphKey {
+                codepoint: ch,
+                size_tenths,
+                bold,
+                monospace,
+                italic,
+            };
+            let logical_adv: f32 = measure_native_glyph_advance_px(key)
+                .map_or(det_adv, |phys_adv: f32| phys_adv * inv_scale);
+            slot.ascii_adv[byte as usize] = logical_adv;
+        } else {
+            slot.ascii_adv[byte as usize] = det_adv;
+        }
+    }
+    slot.ascii_ready = true;
+}
+
+/// Copies the cached 128-entry logical ASCII advance table (including `letter_spacing`) for `style` when native text metrics are active.
+///
+/// # Arguments
+///
+/// - `TextStyle` - Active typography style.
+///
+/// # Returns
+///
+/// - `Option<[f32; 128]>` - Stack-copied logical advance table for ASCII bytes `0..128`, or `None` when deterministic mode is active.
+#[must_use]
+pub(crate) fn copy_effective_ascii_advances(style: TextStyle) -> Option<[f32; 128]> {
+    if !native_text_metrics_enabled() {
+        return None;
+    }
+    let raw_fs: f32 = style.get_font_size();
+    if !raw_fs.is_finite() || raw_fs <= 0.0 {
+        return Some([0.0; 128]);
+    }
+    let scale: f32 = native_text_metrics_scale();
+    let phys_size: f32 = (raw_fs * scale).clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+    let size_tenths: u16 = (phys_size * 10.0 + 0.5) as u16;
+    let style_sig: u32 = pack_native_metric_style_sig(
+        size_tenths,
+        style.get_weight().is_bold(),
+        style.get_family() == FontFamily::Monospace,
+        style.get_italic(),
+    );
+    let scale_bits: u32 = scale.to_bits();
+    let raw_ls: f32 = style.get_letter_spacing();
+    let letter_spacing: f32 = if raw_ls.is_finite() { raw_ls } else { 0.0 };
+    NATIVE_ADVANCE_CACHE
+        .try_with(|cell: &RefCell<NativeAdvanceCache>| {
+            let mut cache: RefMut<'_, NativeAdvanceCache> = cell.try_borrow_mut().ok()?;
+            let slot_idx: usize = cache.get_or_alloc_slot(style_sig, scale_bits);
+            let slot: &mut NativeAdvanceFaceSlot = &mut cache.slots[slot_idx];
+            if !slot.ascii_ready {
+                populate_native_ascii_slot(slot, style, scale, size_tenths);
+            }
+            let mut out: [f32; 128] = slot.ascii_adv;
+            if letter_spacing != 0.0 {
+                for adv in out.iter_mut() {
+                    *adv += letter_spacing;
+                }
+            }
+            Some(out)
+        })
+        .ok()
+        .flatten()
+}
+
+/// Computes the exact logical horizontal advance width of `ch` under `style` using the active single-source-of-truth metric provider (native OS font when enabled, deterministic fallback otherwise).
+///
+/// # Arguments
+///
+/// - `char` - Unicode scalar value to measure.
+/// - `TextStyle` - Active typography style.
+///
+/// # Returns
+///
+/// - `f32` - Exact logical horizontal advance width matching layout, wrapping, and rendering.
+#[must_use]
+pub fn measure_effective_char_advance(ch: char, style: TextStyle) -> f32 {
+    if !native_text_metrics_enabled() {
+        return measure_char_advance(ch, style);
+    }
+    if is_zero_width_or_combining(ch) {
+        return 0.0;
+    }
+    let raw_fs: f32 = style.get_font_size();
+    if !raw_fs.is_finite() || raw_fs <= 0.0 {
+        return 0.0;
+    }
+    let raw_ls: f32 = style.get_letter_spacing();
+    let letter_spacing: f32 = if raw_ls.is_finite() { raw_ls } else { 0.0 };
+    let scale: f32 = native_text_metrics_scale();
+    let phys_size: f32 = (raw_fs * scale).clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+    let size_tenths: u16 = (phys_size * 10.0 + 0.5) as u16;
+    let bold: bool = style.get_weight().is_bold();
+    let monospace: bool = style.get_family() == FontFamily::Monospace;
+    let italic: bool = style.get_italic();
+    let style_sig: u32 = pack_native_metric_style_sig(size_tenths, bold, monospace, italic);
+    let scale_bits: u32 = scale.to_bits();
+    let cp: u32 = ch as u32;
+    let cached_no_sp: Option<f32> = NATIVE_ADVANCE_CACHE
+        .try_with(|cell: &RefCell<NativeAdvanceCache>| {
+            let mut cache: RefMut<'_, NativeAdvanceCache> = cell.try_borrow_mut().ok()?;
+            let slot_idx: usize = cache.get_or_alloc_slot(style_sig, scale_bits);
+            let slot: &mut NativeAdvanceFaceSlot = &mut cache.slots[slot_idx];
+            if cp < 128 {
+                if !slot.ascii_ready {
+                    populate_native_ascii_slot(slot, style, scale, size_tenths);
+                }
+                return Some(slot.ascii_adv[cp as usize]);
+            }
+            let bucket: usize =
+                ((cp.wrapping_mul(2_654_435_761)) >> 24) as usize & NATIVE_NON_ASCII_CACHE_MASK;
+            let (cached_cp, cached_adv): (u32, f32) = slot.non_ascii[bucket];
+            if cached_cp == cp {
+                return Some(cached_adv);
+            }
+            let key: GlyphKey = GlyphKey {
+                codepoint: ch,
+                size_tenths,
+                bold,
+                monospace,
+                italic,
+            };
+            let inv_scale: f32 = 1.0 / scale;
+            let logical_adv: f32 = measure_native_glyph_advance_px(key).map_or_else(
+                || deterministic_char_advance_no_spacing(ch, style),
+                |phys_adv: f32| phys_adv * inv_scale,
+            );
+            slot.non_ascii[bucket] = (cp, logical_adv);
+            Some(logical_adv)
+        })
+        .ok()
+        .flatten();
+    match cached_no_sp {
+        Some(base_adv) => base_adv + letter_spacing,
+        None => measure_char_advance(ch, style),
+    }
+}
+
+/// Computes the exact logical horizontal advance width of one extended grapheme cluster under `style` using the active single-source-of-truth metric provider.
+///
+/// # Arguments
+///
+/// - `&str` - Extended grapheme cluster UTF-8 slice.
+/// - `TextStyle` - Active typography style.
+///
+/// # Returns
+///
+/// - `f32` - Exact logical horizontal advance width matching layout, wrapping, and rendering.
+#[must_use]
+pub fn measure_effective_grapheme_advance(cluster: &str, style: TextStyle) -> f32 {
+    if cluster.is_empty() {
+        return 0.0;
+    }
+    if !native_text_metrics_enabled() {
+        return measure_grapheme_advance(cluster, style);
+    }
+    if cluster.len() == 1 {
+        return measure_effective_char_advance(cluster.as_bytes()[0] as char, style);
+    }
+    let Some(first_ch) = cluster.chars().next() else {
+        return 0.0;
+    };
+    if cluster.len() == first_ch.len_utf8() {
+        return measure_effective_char_advance(first_ch, style);
+    }
+    let raw_fs: f32 = style.get_font_size();
+    if !raw_fs.is_finite() || raw_fs <= 0.0 {
+        return 0.0;
+    }
+    let raw_ls: f32 = style.get_letter_spacing();
+    let letter_spacing: f32 = if raw_ls.is_finite() { raw_ls } else { 0.0 };
+    let scale: f32 = native_text_metrics_scale();
+    let phys_size: f32 = (raw_fs * scale).clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+    let size_tenths: u16 = (phys_size * 10.0 + 0.5) as u16;
+    let style_sig: u32 = pack_native_metric_style_sig(
+        size_tenths,
+        style.get_weight().is_bold(),
+        style.get_family() == FontFamily::Monospace,
+        style.get_italic(),
+    );
+    let face_key: u64 = ((style_sig as u64) << 32) | (scale.to_bits() as u64);
+    let cached_no_sp: Option<f32> = NATIVE_ADVANCE_CACHE
+        .try_with(|cell: &RefCell<NativeAdvanceCache>| {
+            let mut cache: RefMut<'_, NativeAdvanceCache> = cell.try_borrow_mut().ok()?;
+            for entry in cache.clusters.iter() {
+                if entry.face_key == face_key && entry.cluster == cluster {
+                    return Some(entry.logical_adv);
+                }
+            }
+            let inv_scale: f32 = 1.0 / scale;
+            let logical_adv: f32 = measure_native_cluster_advance_px(cluster, phys_size, style)
+                .map_or_else(
+                    || {
+                        let mut no_sp: TextStyle = style;
+                        no_sp.set_letter_spacing(0.0);
+                        measure_grapheme_advance(cluster, no_sp)
+                    },
+                    |phys_adv: f32| phys_adv * inv_scale,
+                );
+            if cache.clusters.len() < NATIVE_CLUSTER_CACHE_CAP {
+                cache.clusters.push(NativeClusterAdvanceEntry {
+                    face_key,
+                    cluster: cluster.to_string(),
+                    logical_adv,
+                });
+            } else {
+                let idx: usize = cache.cluster_cursor % NATIVE_CLUSTER_CACHE_CAP;
+                cache.cluster_cursor = (idx + 1) % NATIVE_CLUSTER_CACHE_CAP;
+                cache.clusters[idx] = NativeClusterAdvanceEntry {
+                    face_key,
+                    cluster: cluster.to_string(),
+                    logical_adv,
+                };
+            }
+            Some(logical_adv)
+        })
+        .ok()
+        .flatten();
+    match cached_no_sp {
+        Some(base_adv) => base_adv + letter_spacing,
+        None => measure_grapheme_advance(cluster, style),
+    }
+}
+
+/// Computes the exact physical-pixel horizontal advance of `ch` under `(style, scale)` for renderer cursor stepping (e.g. spaces and tabs), matching layout metrics 1:1.
+///
+/// # Arguments
+///
+/// - `char` - Unicode scalar value (typically `' '` or `'\t'`).
+/// - `TextStyle` - Active typography style.
+/// - `f32` - Active display DPI scale factor.
+///
+/// # Returns
+///
+/// - `f32` - Exact horizontal advance in physical pixels including `letter_spacing * scale`.
+#[must_use]
+pub fn measure_effective_glyph_advance_phys(ch: char, style: TextStyle, scale: f32) -> f32 {
+    let safe_scale: f32 = sanitize_text_metrics_scale(scale);
+    if !native_text_metrics_enabled() {
+        return measure_char_advance(ch, style) * safe_scale;
+    }
+    let adv_logical: f32 = with_native_text_metrics(true, safe_scale, || {
+        measure_effective_char_advance(ch, style)
+    });
+    adv_logical * safe_scale
 }

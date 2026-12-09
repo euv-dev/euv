@@ -144,7 +144,7 @@ pub struct EuvItem {
     #[debug(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) on_click: Option<UiEventHandler>,
+    pub(crate) on_click: Option<EventHandler>,
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,

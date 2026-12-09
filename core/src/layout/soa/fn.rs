@@ -38,7 +38,7 @@ pub fn soa_kind_from_node_kind(kind: &NodeKind) -> SoaNodeKindTag {
 pub fn encode_gpu_length(length: Length) -> (u32, f32) {
     match length {
         Length::Auto | Length::FitContent => (GPU_SIZE_MODE_AUTO, 0.0),
-        Length::Px(value) => (GPU_SIZE_MODE_PX, value),
+        Length::Number(value) => (GPU_SIZE_MODE_PX, value),
         Length::Percent(value) => (GPU_SIZE_MODE_PERCENT, value),
         Length::Fraction(value) | Length::ViewportWidth(value) | Length::ViewportHeight(value) => {
             (GPU_SIZE_MODE_VIEWPORT, value)

@@ -15,13 +15,13 @@ fn accessibility_tree_compiles_scene_and_maps_roles_across_all_seven_platforms()
         let root: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(240.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(240.0)),
         );
         btn_id = ctx.view(
             Style::default()
-                .width(Length::Px(120.0))
-                .height(Length::Px(40.0)),
+                .width(Length::Number(120.0))
+                .height(Length::Number(40.0)),
         );
         let mut btn_a11y: A11yProps = A11yProps::new(A11yRole::Button, "Save File".to_string());
         btn_a11y.set_hint("Saves active workspace".to_string());
@@ -811,8 +811,8 @@ fn style_and_scene_soa_sizes_and_effect_table_recycling_meet_budgets() {
         .set_align_self(AlignSelf::End)
         .set_overflow(Overflow::Scroll)
         .set_width(Length::Percent(50.0))
-        .set_height(Length::Px(240.0))
-        .set_min_width(Length::Px(100.0))
+        .set_height(Length::Number(240.0))
+        .set_min_width(Length::Number(100.0))
         .set_max_height(Length::Percent(90.0))
         .set_top(Some(12.0))
         .set_bottom(None)
@@ -828,8 +828,8 @@ fn style_and_scene_soa_sizes_and_effect_table_recycling_meet_budgets() {
     assert_eq!(lay.get_align_self(), AlignSelf::End);
     assert_eq!(lay.get_overflow(), Overflow::Scroll);
     assert_eq!(lay.get_width(), Length::Percent(50.0));
-    assert_eq!(lay.get_height(), Length::Px(240.0));
-    assert_eq!(lay.get_min_width(), Length::Px(100.0));
+    assert_eq!(lay.get_height(), Length::Number(240.0));
+    assert_eq!(lay.get_min_width(), Length::Number(100.0));
     assert_eq!(lay.get_max_height(), Length::Percent(90.0));
     assert_eq!(lay.top_offset(), Some(12.0));
     assert_eq!(lay.bottom_offset(), None);
@@ -926,8 +926,8 @@ fn retained_static_canvas_preserves_paint_fragment_whole_list_cache_hits() {
     ));
     let static_cv: NodeId = tree.create_canvas_with_caching(
         Style::default()
-            .width(Length::Px(32.0))
-            .height(Length::Px(32.0)),
+            .width(Length::Number(32.0))
+            .height(Length::Number(32.0)),
         CanvasCaching::RetainedStatic,
         static_painter,
     );
@@ -962,8 +962,8 @@ fn retained_static_canvas_preserves_paint_fragment_whole_list_cache_hits() {
     ));
     let dyn_cv: NodeId = tree.create_canvas_with_caching(
         Style::default()
-            .width(Length::Px(32.0))
-            .height(Length::Px(32.0)),
+            .width(Length::Number(32.0))
+            .height(Length::Number(32.0)),
         CanvasCaching::DynamicPerFrame,
         dyn_painter,
     );

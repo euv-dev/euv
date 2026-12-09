@@ -69,10 +69,10 @@ impl EuvRichTextToolbar {
         let pal: ThemePalette = tokens.get_palette();
         let geom: ThemeGeometry = tokens.get_geometry();
         let div_st: Style = style! {
-            Width::new(Length::Px(geom.get_border_width().max(1.0)))
-            Height::new(Length::Px(RTB_DIVIDER_HEIGHT))
-            FlexShrink::new(0.0)
-            Background::new(pal.get_border())
+            Size::Width(Length::Number(geom.get_border_width().max(1.0)))
+            Size::Height(Length::Number(RTB_DIVIDER_HEIGHT))
+            Flex::Shrink(0.0)
+            Paint::Background(pal.get_border())
         };
         view! {
             view {
@@ -110,7 +110,7 @@ impl EuvRichTextToolbar {
             btn = btn.ghost();
         }
         let node: NodeId = btn
-            .on_click(move |_: &UiEvent| {
+            .on_click(move |_: &Event| {
                 if let Some(cb) = &on_action {
                     cb(action);
                 }
@@ -157,15 +157,15 @@ impl EuvRichTextToolbar {
             style, on_action, ..
         } = self;
         let root_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Row
-            FlexWrap::Wrap
-            AlignItems::Center
-            Gap::new(SPACE_XS)
-            Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
-            Background::new(card_surf.get_bg())
-            Border::new(init_geom.get_border_width(), card_surf.get_border())
-            Radius::new(init_geom.get_radius_md())
+            Size::Width(Length::Percent(100.0))
+            Flex::Direction(Row)
+            Flex::Wrap(Wrap)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_XS)
+            Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Paint::Background(card_surf.get_bg())
+            Paint::Border(Border::new(init_geom.get_border_width(), card_surf.get_border()))
+            Paint::Radius(init_geom.get_radius_md())
         }
         .with_overrides(*style);
         let mut root_node: NodeId = NodeId::default();

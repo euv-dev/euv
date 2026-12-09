@@ -3950,26 +3950,23 @@ fn docs_portable_href_navigation_and_directory_quick_chips_clear_and_toggle_all(
         app_ref.get_scene().with_read(
             |tree: &SceneTree| {
                 if let Some(h) = tree.get_node(target_id).and_then(|n: &SceneNode| {
-                    n.get_handlers().handler_for(&UiEventKind::PointerEnter)
+                    n.get_handlers().handler_for(&EventKind::PointerEnter)
                 }) && let Ok(mut f) = h.try_borrow_mut()
                 {
-                    f(&UiEvent::new(target_id, UiEventKind::PointerEnter));
+                    f(&Event::new(target_id, EventKind::PointerEnter));
                 }
                 if let Some(h) = tree.get_node(target_id).and_then(|n: &SceneNode| {
                     n.get_handlers()
-                        .handler_for(&UiEventKind::Click(Point::default()))
+                        .handler_for(&EventKind::Click(Point::default()))
                 }) && let Ok(mut f) = h.try_borrow_mut()
                 {
-                    f(&UiEvent::new(
-                        target_id,
-                        UiEventKind::Click(Point::default()),
-                    ));
+                    f(&Event::new(target_id, EventKind::Click(Point::default())));
                 }
                 if let Some(h) = tree.get_node(target_id).and_then(|n: &SceneNode| {
-                    n.get_handlers().handler_for(&UiEventKind::PointerLeave)
+                    n.get_handlers().handler_for(&EventKind::PointerLeave)
                 }) && let Ok(mut f) = h.try_borrow_mut()
                 {
-                    f(&UiEvent::new(target_id, UiEventKind::PointerLeave));
+                    f(&Event::new(target_id, EventKind::PointerLeave));
                 }
             },
             (),

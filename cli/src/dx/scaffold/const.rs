@@ -23,10 +23,10 @@ fn main() {
     if let Ok(mut app) = App::new(cfg) {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
         let root_style: Style = style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_LG))
-            Gap::new(SPACE_MD)
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_LG))
+            Space::Gap(SPACE_MD)
         };
         let _: NodeId = app.mount(move || {
             view! {
@@ -53,10 +53,10 @@ pub(crate) const SCAFFOLD_APP_LIB_RS: &str = r#"use {euv::*, euv_ui::*};
 /// Mounts the shared root UI subtree across desktop, mobile, and Web targets.
 pub fn mount_app_root(tokens: ThemeTokens) -> NodeId {
     let root_style: Style = style! {
-        FlexDirection::Column
-        Width::new(Length::Percent(100.0))
-        Padding::new(Edges::all(SPACE_LG))
-        Gap::new(SPACE_MD)
+        Flex::Direction(Column)
+        Size::Width(Length::Percent(100.0))
+        Space::Padding(Edges::all(SPACE_LG))
+        Space::Gap(SPACE_MD)
     };
     view! {
         column {
@@ -87,10 +87,10 @@ pub fn start_web_app() {
     if let Ok(mut app) = App::new(cfg) {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
         let root_style: Style = style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_LG))
-            Gap::new(SPACE_MD)
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_LG))
+            Space::Gap(SPACE_MD)
         };
         let _: NodeId = app.mount(move || {
             view! {

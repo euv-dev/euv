@@ -79,7 +79,7 @@ pub struct EuvSearchBar {
     #[debug(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) on_clear: Option<UiEventHandler>,
+    pub(crate) on_clear: Option<EventHandler>,
     /// Active UI theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,

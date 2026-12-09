@@ -60,8 +60,8 @@ fn find_node_by_role(tree: &SceneTree, id: NodeId, role: A11yRole) -> Option<Nod
     None
 }
 
-fn fire_node_event(app: &App, event: UiEvent) -> bool {
-    let handler_opt: Option<UiEventHandler> = app.get_scene().with_read(
+fn fire_node_event(app: &App, event: Event) -> bool {
+    let handler_opt: Option<EventHandler> = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(event.get_target())
                 .and_then(|node: &SceneNode| node.get_handlers().handler_for(event.get_kind()))
@@ -452,7 +452,7 @@ fn streaming_markdown_widget_mounts_incrementally_handles_citations_and_sticky_s
     let cite_btn: NodeId = cite_btn_opt.expect("citation button");
     let _: bool = fire_node_event(
         &app,
-        UiEvent::new(cite_btn, UiEventKind::Click(Point::default())),
+        Event::new(cite_btn, EventKind::Click(Point::default())),
     );
     let _: FrameStats = app.step_frame().expect("frame 4");
     assert_eq!(clicked_citation.get(), 1);
@@ -475,7 +475,7 @@ fn streaming_markdown_widget_mounts_incrementally_handles_citations_and_sticky_s
     );
     let _: bool = fire_node_event(
         &app,
-        UiEvent::new(scroll_id, UiEventKind::Scroll(Point::new(0.0, -40.0))),
+        Event::new(scroll_id, EventKind::Scroll(Point::new(0.0, -40.0))),
     );
     let _: FrameStats = app.step_frame().expect("frame 5");
     let jump_visible: bool = app.get_scene().with_read(
@@ -558,9 +558,9 @@ fn ai_chat_thread_message_and_composer_mount_and_interact_cleanly() {
                 })
                 .mount();
             let wrap_st: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Column
-                Gap::new(SPACE_MD)
+                Size::Width(Length::Percent(100.0))
+                Flex::Direction(Column)
+                Space::Gap(SPACE_MD)
             };
             view! {
                 column {
@@ -580,17 +580,17 @@ fn ai_chat_thread_message_and_composer_mount_and_interact_cleanly() {
             .expect("composer input");
         let _: bool = fire_node_event(
             &app,
-            UiEvent::new(
+            Event::new(
                 input_node,
-                UiEventKind::KeyDown(KeyCode::Enter, Modifiers::new(true, false, false, false)),
+                EventKind::KeyDown(KeyCode::Enter, Modifiers::new(true, false, false, false)),
             ),
         );
         assert_eq!(draft_sig.get_untracked(), "Hello AI\n");
         let _: bool = fire_node_event(
             &app,
-            UiEvent::new(
+            Event::new(
                 input_node,
-                UiEventKind::KeyDown(KeyCode::Enter, Modifiers::default()),
+                EventKind::KeyDown(KeyCode::Enter, Modifiers::default()),
             ),
         );
         assert_eq!(sent_msgs.borrow().as_slice(), &["Hello AI".to_string()]);
@@ -606,7 +606,7 @@ fn ai_chat_thread_message_and_composer_mount_and_interact_cleanly() {
             .expect("stop button");
         let _: bool = fire_node_event(
             &app,
-            UiEvent::new(stop_btn, UiEventKind::Click(Point::default())),
+            Event::new(stop_btn, EventKind::Click(Point::default())),
         );
         assert_eq!(stop_count.get(), 1);
     }
@@ -642,7 +642,7 @@ fn ai_chat_composer_ime_preedit_commit_and_window_enter_clear_cleanly() {
         .expect("composer input");
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
-            let _: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(Some(input_node));
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_node));
         },
         (),
     );
@@ -812,7 +812,7 @@ fn diff_viewer_computes_word_diffs_passes_34_theme_wcag_and_mounts_modes() {
             .expect("side-by-side button");
         let _: bool = fire_node_event(
             &app,
-            UiEvent::new(sbs_btn, UiEventKind::Click(Point::default())),
+            Event::new(sbs_btn, EventKind::Click(Point::default())),
         );
         let _: FrameStats = app.step_frame().expect("diff frame 2");
     }
@@ -876,7 +876,7 @@ fn json_tree_parses_filters_and_mounts_across_themes() {
             .expect("path copy button");
         let _: bool = fire_node_event(
             &app,
-            UiEvent::new(path_btn, UiEventKind::Click(Point::default())),
+            Event::new(path_btn, EventKind::Click(Point::default())),
         );
         assert_eq!(copied_val.borrow().as_str(), "$");
     }
@@ -941,7 +941,7 @@ fn log_viewer_virtualizes_ten_thousand_entries_and_filters_levels() {
             .expect("error level chip");
         let _: bool = fire_node_event(
             &app,
-            UiEvent::new(err_chip, UiEventKind::Click(Point::default())),
+            Event::new(err_chip, EventKind::Click(Point::default())),
         );
         let _: FrameStats = app.step_frame().expect("log frame 2");
         let clear_btn: NodeId = app
@@ -953,7 +953,7 @@ fn log_viewer_virtualizes_ten_thousand_entries_and_filters_levels() {
             .expect("clear button");
         let _: bool = fire_node_event(
             &app,
-            UiEvent::new(clear_btn, UiEventKind::Click(Point::default())),
+            Event::new(clear_btn, EventKind::Click(Point::default())),
         );
         assert!(entries_sig.get_untracked().is_empty());
     }
@@ -1050,7 +1050,7 @@ fn rich_text_toolbar_formats_markdown_and_keeps_hover_invariant_buttons_across_3
             .expect("bold button");
         let _: bool = fire_node_event(
             &app,
-            UiEvent::new(bold_btn, UiEventKind::Click(Point::default())),
+            Event::new(bold_btn, EventKind::Click(Point::default())),
         );
         assert_eq!(fired.borrow().as_slice(), &[RichFormatAction::Bold]);
     }
@@ -1168,10 +1168,10 @@ fn tree_and_json_tree_vertically_center_disclosure_chevron_with_text_and_row() {
         tree_ref.set(dir_tree);
         json_ref.set(json_tree);
         let col_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexDirection::Column
-            Gap::new(SPACE_MD)
-            Padding::new(Edges::all(SPACE_MD))
+            Size::Width(Length::Percent(100.0))
+            Flex::Direction(Column)
+            Space::Gap(SPACE_MD)
+            Space::Padding(Edges::all(SPACE_MD))
         };
         view! {
             column {
@@ -1311,7 +1311,7 @@ fn log_viewer_smooth_subpixel_scroll_avoids_rebuilds_on_ten_thousand_rows() {
     assert!(!rows_before.is_empty());
     let _: bool = fire_node_event(
         &app,
-        UiEvent::new(viewport_id, UiEventKind::Scroll(Point::new(0.0, 11.5))),
+        Event::new(viewport_id, EventKind::Scroll(Point::new(0.0, 11.5))),
     );
     let _: FrameStats = app.step_frame().expect("log smooth frame 1");
     let (offset_after_sub, rows_after_sub): (Point, Vec<NodeId>) = app.get_scene().with_read(
@@ -1336,7 +1336,7 @@ fn log_viewer_smooth_subpixel_scroll_avoids_rebuilds_on_ten_thousand_rows() {
     );
     let _: bool = fire_node_event(
         &app,
-        UiEvent::new(viewport_id, UiEventKind::Scroll(Point::new(0.0, 260.0))),
+        Event::new(viewport_id, EventKind::Scroll(Point::new(0.0, 260.0))),
     );
     let _: FrameStats = app.step_frame().expect("log smooth frame 2");
     let (offset_mid, rows_mid): (Point, Vec<NodeId>) = app.get_scene().with_read(
@@ -1657,10 +1657,10 @@ fn vscode_explorer_mounts_rows_and_dispatches_clicks_in_light_and_dark() {
                 },
             );
             let col_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Height::new(Length::Percent(100.0))
-                FlexDirection::Column
-                Background::new(palette.get_sidebar_bg())
+                Size::Width(Length::Percent(100.0))
+                Size::Height(Length::Percent(100.0))
+                Flex::Direction(Column)
+                Paint::Background(palette.get_sidebar_bg())
             };
             let container: NodeId = view! {
                 column {
@@ -1694,7 +1694,7 @@ fn vscode_explorer_mounts_rows_and_dispatches_clicks_in_light_and_dark() {
         assert!((row_h - VSCODE_EXPLORER_ROW_HEIGHT).abs() <= 0.5);
         let _: bool = fire_node_event(
             &app,
-            UiEvent::new(child_rows[2], UiEventKind::Click(Point::default())),
+            Event::new(child_rows[2], EventKind::Click(Point::default())),
         );
         assert_eq!(
             *clicked.borrow(),
@@ -1751,10 +1751,10 @@ fn ai_chat_message_containers_auto_fit_text_width_height_and_streaming_growth() 
         *lane_nodes_mount.borrow_mut() =
             vec![user_short, asst_short, asst_rich, asst_long, stream_msg];
         let lane_st: Style = style! {
-            Width::new(Length::Px(900.0))
-            FlexDirection::Column
-            Gap::new(SPACE_MD)
-            Padding::new(Edges::all(SPACE_SM))
+            Size::Width(Length::Number(900.0))
+            Flex::Direction(Column)
+            Space::Gap(SPACE_MD)
+            Space::Padding(Edges::all(SPACE_SM))
         };
         view! {
             column {

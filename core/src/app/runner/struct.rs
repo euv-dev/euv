@@ -8,6 +8,9 @@ pub struct AppConfig {
     /// Clear background color drawn beneath the root scene node.
     #[get(type(copy))]
     pub(crate) clear_color: Color,
+    /// Preserves persistent user preferences across app uninstall and reinstall cycles where supported by the OS.
+    #[get(type(copy))]
+    pub(crate) retain_data_on_uninstall: bool,
 }
 
 /// Opt-in per-phase microsecond breakdown for a single `App::step_frame` execution.
@@ -217,6 +220,24 @@ pub struct App {
     /// Elapsed seconds since the most recent click on a selectable text node.
     #[get(type(copy))]
     pub(crate) text_last_click_age_secs: f32,
+    /// Active mobile touch-selection teardrop handle currently being dragged (`Start` or `End`).
+    #[get(skip)]
+    pub(crate) touch_sel_drag_handle: Option<TouchSelectionHandleKind>,
+    /// Pointer identifier currently driving a mobile selection handle drag or floating toolbar press.
+    #[get(skip)]
+    pub(crate) touch_sel_drag_pointer_id: Option<u64>,
+    /// Stationary opposite endpoint node anchored during a mobile selection handle drag.
+    #[get(skip)]
+    pub(crate) touch_sel_fixed_node: Option<NodeId>,
+    /// Stationary opposite endpoint character index anchored during a mobile selection handle drag.
+    #[get(type(copy))]
+    pub(crate) touch_sel_fixed_char: usize,
+    /// Vertical offset from the grabbed teardrop handle to the text line midpoint for drift-free dragging.
+    #[get(type(copy))]
+    pub(crate) touch_sel_grab_offset_y: f32,
+    /// Floating mobile selection toolbar button currently pressed awaiting release.
+    #[get(skip)]
+    pub(crate) touch_sel_toolbar_pressed: Option<TouchSelectionToolbarAction>,
     /// Active multi-touch / pointer contact map keyed by `pointer_id` for pinch & swipe recognition.
     pub(crate) active_pointers: HashMap<u64, Point>,
     /// Device kind recorded per active `pointer_id` for deterministic touch vs mouse separation.
@@ -455,7 +476,7 @@ pub(crate) struct AppFrameArena {
     pub(crate) scroll_anchors: Vec<ScrollAnchorSnapshot>,
     /// Reusable UI event callback queue avoiding per-pointer-move and per-scroll `Vec` allocations.
     #[debug(skip)]
-    pub(crate) callbacks: Vec<(UiEventHandler, UiEvent)>,
+    pub(crate) callbacks: Vec<(EventHandler, Event)>,
 }
 
 /// Per-node scroll-chain evaluation step separating standard scroll, virtual scroll, parent traversal, and chaining blocks.

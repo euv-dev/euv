@@ -1539,7 +1539,7 @@ impl TerminalRenderer {
                     }
                 }
             };
-            let callbacks: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(Some(next_target));
+            let callbacks: Vec<(EventHandler, Event)> = tree.update_focus(Some(next_target));
             for (handler, ui_event) in callbacks.into_iter() {
                 if let Ok(mut callback_fn) = handler.try_borrow_mut() {
                     callback_fn(&ui_event);
@@ -1565,14 +1565,14 @@ impl TerminalRenderer {
         }
         if code == KeyCode::Enter {
             if let Some(target) = tree.get_focus().focused_node() {
-                let click_kind: UiEventKind = UiEventKind::Click(Point::default());
-                let handler_opt: Option<UiEventHandler> = tree
+                let click_kind: EventKind = EventKind::Click(Point::default());
+                let handler_opt: Option<EventHandler> = tree
                     .get_node(target)
                     .and_then(|node: &SceneNode| node.get_handlers().handler_for(&click_kind));
                 if let Some(handler) = handler_opt
                     && let Ok(mut handler_cb) = handler.try_borrow_mut()
                 {
-                    let click_ev: UiEvent = UiEvent::new(target, click_kind);
+                    let click_ev: Event = Event::new(target, click_kind);
                     handler_cb(&click_ev);
                 }
                 return TerminalNavAction::Activated(target);
@@ -1671,7 +1671,7 @@ impl TerminalRenderer {
     #[must_use]
     fn is_clickable_node(node: &SceneNode) -> bool {
         node.get_handlers()
-            .handler_for(&UiEventKind::Click(Point::default()))
+            .handler_for(&EventKind::Click(Point::default()))
             .is_some()
             || node.style_ref().get_paint().get_cursor() == CursorIcon::Pointer
             || node

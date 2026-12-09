@@ -293,7 +293,7 @@ fn mount_dynamic_spec_in_tree(
             layout.set_overflow(Overflow::Hidden);
             layout.set_justify_content(JustifyContent::Center);
             layout.set_align_items(AlignItems::Center);
-            layout.set_height(Length::Px(DYNAMIC_DEFAULT_BUTTON_HEIGHT));
+            layout.set_height(Length::Number(DYNAMIC_DEFAULT_BUTTON_HEIGHT));
             layout.set_padding(Edges::symmetric(0.0, 14.0));
             let paint: &mut PaintStyle = style.get_mut_paint();
             paint.set_background(Some(Color::hex(DYNAMIC_BUTTON_BG_HEX)));
@@ -360,7 +360,7 @@ fn mount_dynamic_spec_in_tree(
             let mut style: Style = Style::default();
             let layout: &mut LayoutStyle = style.get_mut_layout();
             layout.set_width(Length::Percent(100.0));
-            layout.set_height(Length::Px(1.0));
+            layout.set_height(Length::Number(1.0));
             style
                 .get_mut_paint()
                 .set_background(Some(Color::hex(DYNAMIC_DIVIDER_HEX)));
@@ -373,7 +373,7 @@ fn mount_dynamic_spec_in_tree(
         let src: String = source_id.to_string();
         let act: String = action_name.to_string();
         let pay: String = spec.get_payload().clone();
-        let handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             hub_c.dispatch_action(DynamicActionEvent::new(
                 src.clone(),
                 act.clone(),

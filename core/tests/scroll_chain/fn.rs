@@ -42,25 +42,25 @@ fn nested_scroll_view_without_overflow_passes_full_delta_to_outer() {
         let outer: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(320.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(320.0)),
         );
         let inner: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(140.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(140.0)),
         );
         let short_body: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(360.0))
-                .height(Length::Px(140.4))
+                .width(Length::Number(360.0))
+                .height(Length::Number(140.4))
                 .background(Color::hex(0x334155)),
         );
         let outer_filler: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(400.0))
-                .height(Length::Px(700.0))
+                .width(Length::Number(400.0))
+                .height(Length::Number(700.0))
                 .background(Color::hex(0x1E293B)),
         );
         ctx.append(inner, short_body);
@@ -135,32 +135,32 @@ fn nested_scroll_view_at_top_and_bottom_boundaries_chains_to_outer() {
         let outer: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(320.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(320.0)),
         );
         let top_pad: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(400.0))
-                .height(Length::Px(120.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(120.0)),
         );
         let inner: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(120.0))
+                .width(Length::Number(400.0))
+                .height(Length::Number(120.0))
                 .stop_scroll_propagation(true),
         );
         let inner_body: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(380.0))
-                .height(Length::Px(220.0))
+                .width(Length::Number(380.0))
+                .height(Length::Number(220.0))
                 .background(Color::hex(0x334155)),
         );
         ctx.append(inner, inner_body);
         let bottom_pad: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(400.0))
-                .height(Length::Px(600.0))
+                .width(Length::Number(400.0))
+                .height(Length::Number(600.0))
                 .background(Color::hex(0x1E293B)),
         );
         ctx.append_many(outer, &[top_pad, inner, bottom_pad]);
@@ -254,27 +254,27 @@ fn horizontal_only_inner_chains_vertical_wheel_to_outer_while_consuming_dx() {
         let outer: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(320.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(320.0)),
         );
         let inner: NodeId = ctx.scroll_view(
             Style::default()
                 .row()
-                .width(Length::Px(400.0))
-                .height(Length::Px(120.0))
+                .width(Length::Number(400.0))
+                .height(Length::Number(120.0))
                 .stop_scroll_propagation(true),
         );
         let wide_strip: NodeId = ctx.view(
             Style::default()
-                .min_width(Length::Px(900.0))
-                .height(Length::Px(100.0))
+                .min_width(Length::Number(900.0))
+                .height(Length::Number(100.0))
                 .background(Color::hex(0x334155)),
         );
         ctx.append(inner, wide_strip);
         let tall_filler: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(400.0))
-                .height(Length::Px(700.0))
+                .width(Length::Number(400.0))
+                .height(Length::Number(700.0))
                 .background(Color::hex(0x1E293B)),
         );
         ctx.append_many(outer, &[inner, tall_filler]);
@@ -341,19 +341,19 @@ fn portal_backdrop_with_stop_scroll_propagation_blocks_background_scroll() {
         let root: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(320.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(320.0)),
         );
         let outer: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(320.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(320.0)),
         );
         let page_content: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(400.0))
-                .height(Length::Px(900.0))
+                .width(Length::Number(400.0))
+                .height(Length::Number(900.0))
                 .background(Color::hex(0x0F172A)),
         );
         ctx.append(outer, page_content);
@@ -364,8 +364,8 @@ fn portal_backdrop_with_stop_scroll_propagation_blocks_background_scroll() {
             .set_position(Position::Fixed)
             .set_top(Some(0.0))
             .set_left(Some(0.0))
-            .set_width(Length::Px(400.0))
-            .set_height(Length::Px(320.0))
+            .set_width(Length::Number(400.0))
+            .set_height(Length::Number(320.0))
             .set_z_index(100);
         portal_st
             .get_mut_paint()
@@ -378,14 +378,14 @@ fn portal_backdrop_with_stop_scroll_propagation_blocks_background_scroll() {
         let modal_scroll: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(260.0))
-                .height(Length::Px(120.0))
+                .width(Length::Number(260.0))
+                .height(Length::Number(120.0))
                 .stop_scroll_propagation(true),
         );
         let modal_body: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(240.0))
-                .height(Length::Px(200.0))
+                .width(Length::Number(240.0))
+                .height(Length::Number(200.0))
                 .background(Color::hex(0x334155)),
         );
         ctx.append(modal_scroll, modal_body);
@@ -472,13 +472,13 @@ fn keyboard_home_end_and_page_keys_scroll_container_when_no_input_focused() {
         let scroll_id: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(480.0))
-                .height(Length::Px(320.0)),
+                .width(Length::Number(480.0))
+                .height(Length::Number(320.0)),
         );
         let tall_child: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(480.0))
-                .height(Length::Px(1200.0))
+                .width(Length::Number(480.0))
+                .height(Length::Number(1200.0))
                 .flex_shrink(0.0),
         );
         ctx.append(scroll_id, tall_child);
@@ -534,14 +534,14 @@ fn wheel_and_touch_drag_scroll_smoothly_during_per_frame_text_and_child_refresh(
         let outer: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(320.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(320.0)),
         );
         let header: NodeId = ctx.text(
             "tick-0".to_string(),
             Style::default()
                 .width(Length::Percent(100.0))
-                .height(Length::Px(24.0))
+                .height(Length::Number(24.0))
                 .flex_shrink(0.0),
         );
         let list_box: NodeId = ctx.view(
@@ -552,8 +552,8 @@ fn wheel_and_touch_drag_scroll_smoothly_during_per_frame_text_and_child_refresh(
         );
         let filler: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(400.0))
-                .height(Length::Px(1200.0))
+                .width(Length::Number(400.0))
+                .height(Length::Number(1200.0))
                 .flex_shrink(0.0)
                 .background(Color::hex(0x1E293B)),
         );
@@ -572,7 +572,7 @@ fn wheel_and_touch_drag_scroll_smoothly_during_per_frame_text_and_child_refresh(
                         row_label,
                         Style::default()
                             .width(Length::Percent(100.0))
-                            .height(Length::Px(22.0))
+                            .height(Length::Number(22.0))
                             .flex_shrink(0.0),
                     );
                     rows.push(row_node);
@@ -698,27 +698,27 @@ fn scroll_anchoring_and_non_destructive_clamping_across_dynamic_height_changes()
         let outer: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(320.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(320.0)),
         );
         let top_dynamic: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(400.0))
-                .height(Length::Px(160.0))
+                .width(Length::Number(400.0))
+                .height(Length::Number(160.0))
                 .flex_shrink(0.0)
                 .background(Color::hex(0x334155)),
         );
         let anchor_card: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(400.0))
-                .height(Length::Px(240.0))
+                .width(Length::Number(400.0))
+                .height(Length::Number(240.0))
                 .flex_shrink(0.0)
                 .background(Color::hex(0x475569)),
         );
         let bottom_card: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(400.0))
-                .height(Length::Px(600.0))
+                .width(Length::Number(400.0))
+                .height(Length::Number(600.0))
                 .flex_shrink(0.0)
                 .background(Color::hex(0x1E293B)),
         );
@@ -731,10 +731,10 @@ fn scroll_anchoring_and_non_destructive_clamping_across_dynamic_height_changes()
                 scene_h.with_write(
                     |tree: &mut SceneTree| {
                         let _: bool = tree.mutate_style(top_dynamic, |st: &mut Style| {
-                            st.get_mut_layout().set_height(Length::Px(top_h));
+                            st.get_mut_layout().set_height(Length::Number(top_h));
                         });
                         let _: bool = tree.mutate_style(bottom_card, |st: &mut Style| {
-                            st.get_mut_layout().set_height(Length::Px(bottom_h));
+                            st.get_mut_layout().set_height(Length::Number(bottom_h));
                         });
                     },
                     (),
@@ -858,13 +858,13 @@ fn mobile_and_compact_viewports_hide_all_scrollbars_and_block_track_grab_while_d
             let sc: NodeId = ctx.scroll_view(
                 Style::default()
                     .column()
-                    .width(Length::Px((vw as f32).min(360.0)))
-                    .height(Length::Px((vh as f32).min(320.0))),
+                    .width(Length::Number((vw as f32).min(360.0)))
+                    .height(Length::Number((vh as f32).min(320.0))),
             );
             let big_body: NodeId = ctx.view(
                 Style::default()
-                    .width(Length::Px(1200.0))
-                    .height(Length::Px(1200.0))
+                    .width(Length::Number(1200.0))
+                    .height(Length::Number(1200.0))
                     .flex_shrink(0.0)
                     .background(Color::hex(0x334155)),
             );
@@ -960,13 +960,13 @@ fn mobile_and_compact_viewports_hide_all_scrollbars_and_block_track_grab_while_d
         let sc: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(500.0))
-                .height(Length::Px(400.0)),
+                .width(Length::Number(500.0))
+                .height(Length::Number(400.0)),
         );
         let big_body: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(1200.0))
-                .height(Length::Px(1200.0))
+                .width(Length::Number(1200.0))
+                .height(Length::Number(1200.0))
                 .flex_shrink(0.0),
         );
         ctx.append(sc, big_body);
@@ -1013,13 +1013,13 @@ fn mobile_and_compact_viewports_hide_all_scrollbars_and_block_track_grab_while_d
         let sc: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(500.0))
-                .height(Length::Px(400.0)),
+                .width(Length::Number(500.0))
+                .height(Length::Number(400.0)),
         );
         let big_body: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(1200.0))
-                .height(Length::Px(1200.0))
+                .width(Length::Number(1200.0))
+                .height(Length::Number(1200.0))
                 .flex_shrink(0.0),
         );
         ctx.append(sc, big_body);
@@ -1091,7 +1091,7 @@ fn hidden_or_non_interactive_scroll_target_cancels_fling_without_leaking_to_sibl
             body_st
                 .get_mut_layout()
                 .set_width(Length::Percent(100.0))
-                .set_height(Length::Px(3200.0));
+                .set_height(Length::Number(3200.0));
             let body: NodeId = ctx_ref.view(body_st);
             ctx_ref.append(sc, body);
             sc
@@ -1197,22 +1197,22 @@ fn focused_input_lifts_above_soft_keyboard_with_clearance_and_clamps_on_hide() {
         let _: &mut LayoutStyle = scroll_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
-            .set_width(Length::Px(390.0))
-            .set_height(Length::Px(800.0))
+            .set_width(Length::Number(390.0))
+            .set_height(Length::Number(800.0))
             .set_overflow(Overflow::Scroll);
         let scroll_id: NodeId = ctx.scroll_view(scroll_st);
         let mut spacer_st: Style = Style::default();
         let _: &mut LayoutStyle = spacer_st
             .get_mut_layout()
-            .set_width(Length::Px(390.0))
-            .set_height(Length::Px(1040.0))
+            .set_width(Length::Number(390.0))
+            .set_height(Length::Number(1040.0))
             .set_flex_shrink(0.0);
         let spacer_id: NodeId = ctx.view(spacer_st);
         let mut input_st: Style = Style::default();
         let _: &mut LayoutStyle = input_st
             .get_mut_layout()
-            .set_width(Length::Px(350.0))
-            .set_height(Length::Px(44.0))
+            .set_width(Length::Number(350.0))
+            .set_height(Length::Number(44.0))
             .set_flex_shrink(0.0);
         let input_a: NodeId = ctx.input(InputNodeState::default(), input_st);
         let input_b: NodeId = ctx.input(InputNodeState::default(), input_st);

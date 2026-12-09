@@ -14,8 +14,8 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let host: GameEngineHost = state.get_game_host().clone();
     let fs_2d_open: Signal<bool> = state.get_game_fullscreen_open();
     let viewport: NodeId = host.mount_viewport(style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
+        Size::Width(Length::Percent(100.0))
+        Size::Height(Length::Percent(100.0))
     });
     let fs_enter_btn: NodeId = mount_game_fullscreen_enter_button(fs_2d_open, tokens);
     let vp_sig: Signal<Size> = use_viewport_size();
@@ -23,12 +23,12 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         let live: ThemeTokens = use_live_tokens(tokens);
         let height_val: f32 = adaptive_viewport_height(vp_sig.get().get_height());
         style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(height_val))
-            Overflow::Hidden
-            Border::new(live.get_geometry().get_border_width(), live.get_palette().get_border())
-            Radius::new(live.get_geometry().get_radius_md())
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(height_val))
+            Layout::Overflow(Hidden)
+            Paint::Border(Border::new(live.get_geometry().get_border_width(), live.get_palette().get_border()))
+            Paint::Radius(live.get_geometry().get_radius_md())
         }
     };
     let viewport_frame: NodeId = view! {
@@ -42,8 +42,8 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let audio_bar: NodeId =
         mount_game_audio_controls_row(state, viewport, ROUTE_GAME, GAME_HUD_CONTROLS_HINT, tokens);
     let card_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_SM)
     };
     let arena_card: NodeId = view! {
         EuvCard {
@@ -83,9 +83,9 @@ pub(crate) fn mount_game_fullscreen_enter_button(
     tokens: ThemeTokens,
 ) -> NodeId {
     let corner_style: Style = style! {
-        Position::Absolute
-        Inset::new(Some(SPACE_SM), Some(SPACE_SM), None, None)
-        ZIndex::new(2)
+        Layout::Position(Absolute)
+        Space::Inset(Inset::new(Some(SPACE_SM), Some(SPACE_SM), None, None))
+        Layout::ZIndex(2)
     };
     EuvFullscreenButton::enter(tokens)
         .fullscreen_sig(open)
@@ -117,13 +117,13 @@ pub(crate) fn mount_game_fullscreen_portal(
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let fs_viewport: NodeId = host.mount_viewport(style! {
-        Position::Absolute
-        Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
-        Overflow::Hidden
-        StopScrollPropagation::new(true)
-        StopEventPropagation::new(true)
+        Layout::Position(Absolute)
+        Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+        Size::Width(Length::Percent(100.0))
+        Size::Height(Length::Percent(100.0))
+        Layout::Overflow(Hidden)
+        Interact::StopScroll(true)
+        Interact::StopEvent(true)
     });
     let init_dark: ThemeTokens =
         ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark);
@@ -135,28 +135,28 @@ pub(crate) fn mount_game_fullscreen_portal(
         let (top_inset, right_inset): (f32, f32) =
             resolve_fullscreen_corner_insets(vp_sig.get(), safe_sig.get());
         style! {
-            Position::Absolute
-            Inset::new(Some(top_inset), Some(right_inset), None, None)
-            ZIndex::new(2)
+            Layout::Position(Absolute)
+            Space::Inset(Inset::new(Some(top_inset), Some(right_inset), None, None))
+            Layout::ZIndex(2)
         }
     };
     let portal_style: Style = style! {
-        FlexDirection::Column
-        Display::None
-        Position::Fixed
-        Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
-        Padding::new(Edges::all(0.0))
-        Margin::new(Edges::all(0.0))
-        Background::new(init_dark_p.get_background())
-        Border::new(0.0, COLOR_TRANSPARENT)
-        Radius::new(0.0)
-        Overflow::Hidden
-        PointerEvents::None
-        StopScrollPropagation::new(true)
-        StopEventPropagation::new(true)
-        ZIndex::new(Z_INDEX_FULLSCREEN)
+        Flex::Direction(Column)
+        Layout::Display(None)
+        Layout::Position(Fixed)
+        Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+        Size::Width(Length::Percent(100.0))
+        Size::Height(Length::Percent(100.0))
+        Space::Padding(Edges::all(0.0))
+        Space::Margin(Edges::all(0.0))
+        Paint::Background(init_dark_p.get_background())
+        Paint::Border(Border::new(0.0, COLOR_TRANSPARENT))
+        Paint::Radius(0.0)
+        Layout::Overflow(Hidden)
+        Interact::PointerEvents(None)
+        Interact::StopScroll(true)
+        Interact::StopEvent(true)
+        Layout::ZIndex(Z_INDEX_FULLSCREEN)
     };
     let portal: NodeId = view! {
         portal {
@@ -168,10 +168,10 @@ pub(crate) fn mount_game_fullscreen_portal(
             }
         }
     };
-    ctx.on_key(portal, move |ui_event: &UiEvent| {
+    ctx.on_key(portal, move |ui_event: &Event| {
         if matches!(
             ui_event.get_kind(),
-            UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+            EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
         ) && open.get_untracked()
         {
             let _: bool = open.set_if_changed(false);
@@ -276,16 +276,16 @@ pub(crate) fn mount_game_audio_controls_row(
     let route_sig: Signal<String> = state.get_route();
     let app_state_sig: Signal<AppState> = ctx.get_app_state();
     let unlock_ptr: GameAudioSession = audio_session.clone();
-    ctx.on_pointer_down(viewport, move |_: &UiEvent| {
+    ctx.on_pointer_down(viewport, move |_: &Event| {
         unlock_ptr.unlock_from_user_gesture();
     });
     let unlock_key: GameAudioSession = audio_session.clone();
     let mute_key_sig: Signal<bool> = muted_sig;
-    ctx.on_key(viewport, move |ui_event: &UiEvent| {
+    ctx.on_key(viewport, move |ui_event: &Event| {
         unlock_key.unlock_from_user_gesture();
         if matches!(
             ui_event.get_kind(),
-            UiEventKind::KeyDown(KeyCode::Character('m') | KeyCode::Character('M'), _)
+            EventKind::KeyDown(KeyCode::Character('m') | KeyCode::Character('M'), _)
         ) {
             let next_muted: bool = !mute_key_sig.get_untracked();
             let _: bool = mute_key_sig.set_if_changed(next_muted);
@@ -310,16 +310,16 @@ pub(crate) fn mount_game_audio_controls_row(
             pal.surface(SurfaceRole::Primary)
         };
         style! {
-            FlexDirection::Row
-            AlignItems::Center
-            JustifyContent::Center
-            FlexShrink::new(0.0)
-            Height::new(Length::Px(geo.get_control_sm()))
-            Padding::new(Edges::symmetric(0.0, SPACE_SM))
-            Radius::new(geo.get_radius_sm())
-            Background::new(surf.get_bg())
-            Border::new(geo.get_border_width(), surf.get_border())
-            CursorIcon::Pointer
+            Flex::Direction(Row)
+            Flex::AlignItems(Center)
+            Flex::JustifyContent(Center)
+            Flex::Shrink(0.0)
+            Size::Height(Length::Number(geo.get_control_sm()))
+            Space::Padding(Edges::symmetric(0.0, SPACE_SM))
+            Paint::Radius(geo.get_radius_sm())
+            Paint::Background(surf.get_bg())
+            Paint::Border(Border::new(geo.get_border_width(), surf.get_border()))
+            Interact::Cursor(Pointer)
         }
     };
     let mute_text_style = move || -> Style {
@@ -331,12 +331,12 @@ pub(crate) fn mount_game_audio_controls_row(
             pal.surface(SurfaceRole::Primary)
         };
         style! {
-            FontSize::new(11.5)
-            FontWeight::SemiBold
-            TextColor::new(surf.get_fg())
+            Text::Size(11.5)
+            Text::Weight(SemiBold)
+            Text::Color(surf.get_fg())
         }
     };
-    let on_mute_click = move |_: &UiEvent| {
+    let on_mute_click = move |_: &Event| {
         audio_toggle.unlock_from_user_gesture();
         let next_muted: bool = !muted_sig.get_untracked();
         let _: bool = muted_sig.set_if_changed(next_muted);
@@ -345,19 +345,19 @@ pub(crate) fn mount_game_audio_controls_row(
     let hint_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            FontSize::new(12.0)
-            FontFamily::Monospace
-            TextColor::new(live.get_palette().get_muted_foreground())
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Text::Size(12.0)
+            Text::Family(Monospace)
+            Text::Color(live.get_palette().get_muted_foreground())
         }
     };
     let row_style: Style = style! {
-        FlexDirection::Row
-        Width::new(Length::Percent(100.0))
-        AlignItems::Center
-        Gap::new(SPACE_SM)
+        Flex::Direction(Row)
+        Size::Width(Length::Percent(100.0))
+        Flex::AlignItems(Center)
+        Space::Gap(SPACE_SM)
     };
     let row_node: NodeId = view! {
         row {

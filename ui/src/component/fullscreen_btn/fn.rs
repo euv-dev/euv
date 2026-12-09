@@ -295,20 +295,20 @@ pub fn fullscreen_button_base_style(
     let btn_sz: f32 = geometry.get_control_sm();
     let surface: SurfaceColors = resolve_fullscreen_button_surface(palette, mode, hovered, pressed);
     style! {
-        FlexDirection::Row
-        Width::new(Length::Px(btn_sz))
-        Height::new(Length::Px(btn_sz))
-        FlexShrink::new(0.0)
-        JustifyContent::Center
-        AlignItems::Center
-        Radius::new(geometry.get_radius_sm())
-        Background::new(surface.get_bg())
-        Border::new(geometry.get_border_width(), surface.get_border())
-        geometry.get_shadow_xs()
-        Overflow::Hidden
-        CursorIcon::Pointer
-        PointerEvents::Auto
-        StopEventPropagation::new(true)
+        Flex::Direction(Row)
+        Size::Width(Length::Number(btn_sz))
+        Size::Height(Length::Number(btn_sz))
+        Flex::Shrink(0.0)
+        Flex::JustifyContent(Center)
+        Flex::AlignItems(Center)
+        Paint::Radius(geometry.get_radius_sm())
+        Paint::Background(surface.get_bg())
+        Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
+        Paint::Shadow(geometry.get_shadow_xs())
+        Layout::Overflow(Hidden)
+        Interact::Cursor(Pointer)
+        Interact::PointerEvents(Auto)
+        Interact::StopEvent(true)
     }
 }
 
@@ -403,16 +403,16 @@ pub fn toolbar_action_badge_style(tokens: ThemeTokens) -> Style {
     let geometry: ThemeGeometry = tokens.get_geometry();
     let surface: SurfaceColors = resolve_toolbar_action_surface(palette, false, false);
     style! {
-        FlexDirection::Row
-        Height::new(Length::Px(geometry.get_control_sm()))
-        FlexShrink::new(0.0)
-        Padding::new(Edges::symmetric(0.0, SPACE_SM))
-        JustifyContent::Center
-        AlignItems::Center
-        Radius::new(geometry.get_radius_sm())
-        Background::new(surface.get_bg())
-        Border::new(geometry.get_border_width(), surface.get_border())
-        Overflow::Hidden
+        Flex::Direction(Row)
+        Size::Height(Length::Number(geometry.get_control_sm()))
+        Flex::Shrink(0.0)
+        Space::Padding(Edges::symmetric(0.0, SPACE_SM))
+        Flex::JustifyContent(Center)
+        Flex::AlignItems(Center)
+        Paint::Radius(geometry.get_radius_sm())
+        Paint::Background(surface.get_bg())
+        Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
+        Layout::Overflow(Hidden)
     }
 }
 
@@ -440,22 +440,22 @@ pub fn toolbar_action_button_style(
     let btn_sz: f32 = geometry.get_control_sm();
     let surface: SurfaceColors = resolve_toolbar_action_surface(palette, hovered, pressed);
     let mut base: Style = style! {
-        FlexDirection::Row
-        Height::new(Length::Px(btn_sz))
-        FlexShrink::new(0.0)
-        JustifyContent::Center
-        AlignItems::Center
-        Radius::new(geometry.get_radius_sm())
-        Background::new(surface.get_bg())
-        Border::new(geometry.get_border_width(), surface.get_border())
-        geometry.get_shadow_xs()
-        Overflow::Hidden
-        CursorIcon::Pointer
-        PointerEvents::Auto
-        StopEventPropagation::new(true)
+        Flex::Direction(Row)
+        Size::Height(Length::Number(btn_sz))
+        Flex::Shrink(0.0)
+        Flex::JustifyContent(Center)
+        Flex::AlignItems(Center)
+        Paint::Radius(geometry.get_radius_sm())
+        Paint::Background(surface.get_bg())
+        Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
+        Paint::Shadow(geometry.get_shadow_xs())
+        Layout::Overflow(Hidden)
+        Interact::Cursor(Pointer)
+        Interact::PointerEvents(Auto)
+        Interact::StopEvent(true)
     };
     if square {
-        let _: &mut LayoutStyle = base.get_mut_layout().set_width(Length::Px(btn_sz));
+        let _: &mut LayoutStyle = base.get_mut_layout().set_width(Length::Number(btn_sz));
     } else {
         let _: &mut LayoutStyle = base
             .get_mut_layout()
@@ -486,7 +486,7 @@ pub fn mount_toolbar_label_button<LabelStr, CallbackFn>(
 ) -> (NodeId, NodeId)
 where
     LabelStr: Into<String>,
-    CallbackFn: FnMut(&UiEvent) + 'static,
+    CallbackFn: FnMut(&Event) + 'static,
 {
     let (monospace, square): (bool, bool) = layout_flags;
     let label_owned: String = label.into();
@@ -495,20 +495,20 @@ where
         resolve_toolbar_action_surface(init_tok.get_palette(), false, false);
     let hovered_sig: Signal<bool> = Signal::new(false);
     let pressed_sig: Signal<bool> = Signal::new(false);
-    let on_enter = move |_: &UiEvent| {
+    let on_enter = move |_: &Event| {
         let _: bool = hovered_sig.set_if_changed(true);
     };
-    let on_leave = move |_: &UiEvent| {
+    let on_leave = move |_: &Event| {
         let _: bool = hovered_sig.set_if_changed(false);
         let _: bool = pressed_sig.set_if_changed(false);
     };
-    let on_down = move |_: &UiEvent| {
+    let on_down = move |_: &Event| {
         let _: bool = pressed_sig.set_if_changed(true);
     };
-    let on_up = move |_: &UiEvent| {
+    let on_up = move |_: &Event| {
         let _: bool = pressed_sig.set_if_changed(false);
     };
-    let on_cancel: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+    let on_cancel: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
         let _: bool = hovered_sig.set_if_changed(false);
         let _: bool = pressed_sig.set_if_changed(false);
     }));
@@ -520,10 +520,10 @@ where
         let live_palette: ThemePalette = use_live_tokens(tokens).get_palette();
         let surf: SurfaceColors = resolve_toolbar_action_surface(live_palette, false, false);
         let mut label_style: Style = style! {
-            FontSize::new(if monospace { 11.0 } else { 14.0 })
-            if monospace { FontWeight::SemiBold } else { FontWeight::Bold }
-            TextColor::new(surf.get_fg())
-            TextOverflow::Clip
+            Text::Size(if monospace { 11.0 } else { 14.0 })
+            Text::Weight(if monospace { FontWeight::SemiBold } else { FontWeight::Bold })
+            Text::Color(surf.get_fg())
+            Text::Overflow(Clip)
         };
         if monospace {
             let _: &mut TextStyle = label_style.get_mut_text().set_family(FontFamily::Monospace);
@@ -596,7 +596,7 @@ where
 /// - `SceneHandle` - Scene handle used by reactive hover, press, and live theme updates.
 /// - `ThemeTokens` - Base theme tokens.
 /// - `LabelStr` - Initial accessible button label.
-/// - `UiEventHandler` - Shared click event handler.
+/// - `EventHandler` - Shared click event handler.
 /// - `PaintFn` - Vector icon canvas draw callback.
 ///
 /// # Returns
@@ -607,7 +607,7 @@ pub fn mount_toolbar_icon_button_in_tree<LabelStr, PaintFn>(
     scene: SceneHandle,
     base_tokens: ThemeTokens,
     a11y_label: LabelStr,
-    on_click: UiEventHandler,
+    on_click: EventHandler,
     paint_icon: PaintFn,
 ) -> (NodeId, NodeId)
 where
@@ -620,9 +620,9 @@ where
         toolbar_action_button_style(init_tok, true, true, false).get_paint();
     let btn_node: NodeId = tree.create_view(init_style);
     let canvas_style: Style = style! {
-        Width::new(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
-        Height::new(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
-        FlexShrink::new(0.0)
+        Size::Width(Length::Number(FULLSCREEN_BTN_ICON_SIZE))
+        Size::Height(Length::Number(FULLSCREEN_BTN_ICON_SIZE))
+        Flex::Shrink(0.0)
     };
     let paint_cb: CanvasDrawCallback = Rc::new(RefCell::new(paint_icon));
     let icon_canvas: NodeId =
@@ -630,20 +630,20 @@ where
     tree.append_child(btn_node, icon_canvas);
     let hovered_sig: Signal<bool> = Signal::new(false);
     let pressed_sig: Signal<bool> = Signal::new(false);
-    let enter_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+    let enter_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
         let _: bool = hovered_sig.set_if_changed(true);
     }));
-    let leave_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+    let leave_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
         let _: bool = hovered_sig.set_if_changed(false);
         let _: bool = pressed_sig.set_if_changed(false);
     }));
-    let down_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+    let down_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
         let _: bool = pressed_sig.set_if_changed(true);
     }));
-    let up_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+    let up_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
         let _: bool = pressed_sig.set_if_changed(false);
     }));
-    let cancel_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+    let cancel_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
         let _: bool = hovered_sig.set_if_changed(false);
         let _: bool = pressed_sig.set_if_changed(false);
     }));
@@ -728,13 +728,13 @@ pub fn mount_toolbar_icon_button<LabelStr, ClickFn, PaintFn>(
 ) -> (NodeId, NodeId)
 where
     LabelStr: Into<String>,
-    ClickFn: FnMut(&UiEvent) + 'static,
+    ClickFn: FnMut(&Event) + 'static,
     PaintFn: FnMut(Rect, &mut DisplayList) + 'static,
 {
     let ctx: Context = current_context();
     let scene: SceneHandle = ctx.get_scene().clone();
     let label_owned: String = a11y_label.into();
-    let click_handler: UiEventHandler = Rc::new(RefCell::new(on_click));
+    let click_handler: EventHandler = Rc::new(RefCell::new(on_click));
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             mount_toolbar_icon_button_in_tree(

@@ -38,7 +38,7 @@ pub struct EuvTextarea {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional style overrides controlling textarea dimensions and appearance (defaults to `height: Length::Px(96.0)`).
+    /// Optional style overrides controlling textarea dimensions and appearance (defaults to `height: Length::Number(96.0)`).
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,

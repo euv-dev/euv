@@ -306,11 +306,11 @@ fn ensure_markdown_scroll_observer(
     if attached_slot.get() == Some(scroll_id) {
         return;
     }
-    let prev_opt: Option<UiEventHandler> = tree.get_node(scroll_id).and_then(|node: &SceneNode| {
+    let prev_opt: Option<EventHandler> = tree.get_node(scroll_id).and_then(|node: &SceneNode| {
         node.get_handlers()
-            .handler_for(&UiEventKind::Scroll(Point::default()))
+            .handler_for(&EventKind::Scroll(Point::default()))
     });
-    let wrapped: UiEventHandler = Rc::new(RefCell::new(move |ev: &UiEvent| {
+    let wrapped: EventHandler = Rc::new(RefCell::new(move |ev: &Event| {
         if let Some(prev) = prev_opt.as_ref()
             && let Ok(mut guard) = prev.try_borrow_mut()
         {
@@ -365,37 +365,37 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_eva: CodeThemePalette = CodeThemePalette::resolve(live.get_mode());
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.0)
-            FontFamily::Monospace
-            FontWeight::SemiBold
-            TextColor::new(live_eva.get_keyword())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.0)
+            Text::Family(Monospace)
+            Text::Weight(SemiBold)
+            Text::Color(live_eva.get_keyword())
         }
     };
     let mode_label_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.0)
-            FontWeight::SemiBold
-            TextColor::new(live.get_palette().get_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.0)
+            Text::Weight(SemiBold)
+            Text::Color(live.get_palette().get_foreground())
         }
     };
     let mode_desc_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.0)
-            TextColor::new(live.get_palette().get_muted_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.0)
+            Text::Color(live.get_palette().get_muted_foreground())
         }
     };
     let telemetry_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.0)
-            FontFamily::Monospace
-            TextColor::new(live.get_palette().get_primary())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.0)
+            Text::Family(Monospace)
+            Text::Color(live.get_palette().get_primary())
         }
     };
     let active_mode_desc = move || -> String {
@@ -416,11 +416,11 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     _ => live_eva.get_property(),
                 };
                 style! {
-                    Width::new(Length::Px(24.0))
-                    Height::new(Length::Px(24.0))
-                    Radius::new(live_g.get_radius_sm())
-                    Background::new(col)
-                    Border::new(live_g.get_border_width(), live_eva.get_border())
+                    Size::Width(Length::Number(24.0))
+                    Size::Height(Length::Number(24.0))
+                    Paint::Radius(live_g.get_radius_sm())
+                    Paint::Background(col)
+                    Paint::Border(Border::new(live_g.get_border_width(), live_eva.get_border()))
                 }
             };
             view! {
@@ -430,10 +430,10 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             }
         })
         .collect();
-    let on_toggle_eva = move |_: &UiEvent| {
+    let on_toggle_eva = move |_: &Event| {
         st_toggle.toggle_theme_mode();
     };
-    let on_emit_pulse = move |_: &UiEvent| {
+    let on_emit_pulse = move |_: &Event| {
         emit!(ShowcasePulseEvent {
             source: ROUTE_MARKDOWN.to_string(),
             seq: 1,
@@ -450,6 +450,12 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             1 => (MD_SAMPLE_TS, EuvCodeLanguage::TypeScript, MD_FILE_TS),
             2 => (MD_SAMPLE_JSON, EuvCodeLanguage::Json, MD_FILE_JSON),
             3 => (MD_SAMPLE_DIFF, EuvCodeLanguage::Diff, MD_FILE_DIFF),
+            4 => (
+                MD_SAMPLE_MARKDOWN,
+                EuvCodeLanguage::Markdown,
+                MD_FILE_MARKDOWN,
+            ),
+            5 => (MD_SAMPLE_HTML, EuvCodeLanguage::Html, MD_FILE_HTML),
             _ => (MD_SAMPLE_RUST, EuvCodeLanguage::Rust, MD_FILE_RUST),
         };
         let lang_name: String = lang.as_str().to_string();
@@ -489,7 +495,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         };
         if mode == EuvCodeBlockSizeMode::AutoExpandWidth {
             let scroll_style: Style = style! {
-                Width::new(Length::Percent(100.0))
+                Size::Width(Length::Percent(100.0))
             };
             let wrapped: NodeId = view! {
                 scroll {
@@ -515,7 +521,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let live_tok_doc: ThemeTokens = live_tokens_untracked(tokens);
     let md_doc_node: NodeId = EuvMarkdown::new(MD_FULL_DOCUMENT.to_string(), live_tok_doc)
         .style(style! {
-            TextSelectMode::SelectAndCopy
+            Text::SelectMode(SelectAndCopy)
         })
         .on_link(move |url: &str| {
             if link_open_mode_sig.get_untracked() == 0 {
@@ -537,16 +543,16 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         .mount();
     let mut code_host_id: NodeId = NodeId::default();
     let column_tertiary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
+        Size::Width(Length::Percent(100.0))
     };
     let row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        AlignItems::Center
-        FlexWrap::Wrap
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Flex::AlignItems(Center)
+        Flex::Wrap(Wrap)
+        Space::Gap(SPACE_SM)
     };
     let column_secondary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
+        Size::Width(Length::Percent(100.0))
     };
     let theme_card: NodeId = view! {
         EuvCard {
@@ -605,6 +611,8 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     MD_TAB_TS.to_string(),
                     MD_TAB_JSON.to_string(),
                     MD_TAB_DIFF.to_string(),
+                    MD_TAB_MARKDOWN.to_string(),
+                    MD_TAB_HTML.to_string(),
                 ]
                 selected: lang_tab
                 tokens: tokens
@@ -634,7 +642,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             }
         }
     };
-    let on_open_webview_sheet = move |_: &UiEvent| {
+    let on_open_webview_sheet = move |_: &Event| {
         let _: bool = webview_sheet_url_sig.set(MD_TEST_WEBVIEW_URL.to_string());
         let _: bool = webview_sheet_open_sig.set(true);
         let _: bool = link_log_wv_btn.set(format!("WebView Sheet: {MD_TEST_WEBVIEW_URL}"));
@@ -758,38 +766,38 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let wide_row_style = move || -> Style {
         let wide: bool = vp_sig.get().get_width() >= DESKTOP_WIDE_LAYOUT_BREAKPOINT;
         let base: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_LG)
-            AlignItems::Start
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_LG)
+            Flex::AlignItems(Start)
         };
         if wide { base.row() } else { base.column() }
     };
     let article_col_style = move || -> Style {
         let wide: bool = vp_sig.get().get_width() >= DESKTOP_WIDE_LAYOUT_BREAKPOINT;
         let base: Style = style! {
-            FlexDirection::Column
-            Gap::new(SPACE_MD)
-            MinWidth::new(Length::Px(0.0))
+            Flex::Direction(Column)
+            Space::Gap(SPACE_MD)
+            Size::MinWidth(Length::Number(0.0))
         };
         if wide {
             base.flex_grow(1.0)
                 .flex_shrink(1.0)
-                .max_width(Length::Px(DOCS_PROSE_MAX_WIDTH))
+                .max_width(Length::Number(DOCS_PROSE_MAX_WIDTH))
         } else {
             base.width(Length::Percent(100.0))
         }
     };
     let sticky_toc_host_style: Style = style! {
-        if init_wide { Display::Flex } else { Display::None }
-        FlexDirection::Column
-        Width::new(Length::Px(DOCS_TOC_WIDTH))
-        FlexShrink::new(0.0)
+        Layout::Display(if init_wide { Display::Flex } else { Display::None })
+        Flex::Direction(Column)
+        Size::Width(Length::Number(DOCS_TOC_WIDTH))
+        Flex::Shrink(0.0)
     };
     let sticky_toc_scroll_style: Style = style! {
-        FlexDirection::Column
-        Width::new(Length::Percent(100.0))
-        MaxHeight::new(Length::Px(init_toc_max_h))
-        Overflow::Scroll
+        Flex::Direction(Column)
+        Size::Width(Length::Percent(100.0))
+        Size::MaxHeight(Length::Number(init_toc_max_h))
+        Layout::Overflow(Scroll)
     };
     let docs_layout_node: NodeId = view! {
         view {
@@ -825,7 +833,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let docs_page_style: Style = style! {
-        MaxWidth::new(Length::Px(DOCS_SHELL_MAX_WIDTH))
+        Size::MaxWidth(Length::Number(DOCS_SHELL_MAX_WIDTH))
     };
     let page_node: NodeId = view! {
         EuvPage {
@@ -846,7 +854,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let move_scene: SceneHandle = md_ctx.get_scene().clone();
     let scroll_scene: SceneHandle = md_ctx.get_scene().clone();
     let mut ctx_hooks: Context = md_ctx.clone();
-    ctx_hooks.on_pointer_enter(page_node, move |_: &UiEvent| {
+    ctx_hooks.on_pointer_enter(page_node, move |_: &Event| {
         if attached_enter.get().is_some() {
             return;
         }
@@ -864,7 +872,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             (),
         );
     });
-    ctx_hooks.on_pointer_move(page_node, move |_: &UiEvent| {
+    ctx_hooks.on_pointer_move(page_node, move |_: &Event| {
         if attached_move.get().is_some() {
             return;
         }
@@ -882,7 +890,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             (),
         );
     });
-    ctx_hooks.on_scroll(page_node, move |_: &UiEvent| {
+    ctx_hooks.on_scroll(page_node, move |_: &Event| {
         scroll_scene.with_write(
             |tree: &mut SceneTree| {
                 if let Some(scroll_id) = find_enclosing_scroll_view(tree, page_node) {
@@ -960,14 +968,14 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     if let Some(sc_node) = tree.get_node_mut(sticky_toc_scroll) {
                         let cur_max: Length = sc_node.style_ref().get_layout().get_max_height();
                         let needs_update: bool = match cur_max {
-                            Length::Px(px) => (px - avail_h).abs() > 1.0,
+                            Length::Number(px) => (px - avail_h).abs() > 1.0,
                             _ => true,
                         };
                         if needs_update {
                             sc_node
                                 .get_mut_style()
                                 .get_mut_layout()
-                                .set_max_height(Length::Px(avail_h));
+                                .set_max_height(Length::Number(avail_h));
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(sticky_toc_scroll, dirty_l | DIRTY_PAINT);
                         }

@@ -57,7 +57,7 @@ pub(crate) fn mount_window_viewport_card(
     };
     let clip_status_text = move || -> String { clip_status.get() };
     let ctx_for_copy: Context = ctx_win.clone();
-    let on_copy = move |_: &UiEvent| {
+    let on_copy = move |_: &Event| {
         let payload: String = clip_draft.get_untracked();
         let accepted: bool = ctx_for_copy.copy_to_clipboard(&payload);
         let tag: &str = if accepted {
@@ -68,31 +68,31 @@ pub(crate) fn mount_window_viewport_card(
         let _: bool = clip_status.set(format!("Clipboard ({tag}): {} bytes", payload.len()));
     };
     let column_seventh_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_SM)
     };
     let text_eleventh_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(13.5)
-        FontWeight::SemiBold
-        TextColor::new(palette.get_primary())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(13.5)
+        Text::Weight(SemiBold)
+        Text::Color(palette.get_primary())
     };
     let text_twelfth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.5)
-        FontFamily::Monospace
-        TextColor::new(palette.get_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.5)
+        Text::Family(Monospace)
+        Text::Color(palette.get_foreground())
     };
     let text_thirteenth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.5)
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.5)
+        Text::Color(palette.get_muted_foreground())
     };
     let text_fourteenth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        FontFamily::Monospace
-        TextColor::new(palette.get_card_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Family(Monospace)
+        Text::Color(palette.get_card_foreground())
     };
     view! {
         EuvCard {
@@ -168,20 +168,20 @@ pub(crate) fn mount_window_hardware_card(tokens: ThemeTokens) -> NodeId {
         caps.get_accessibility_bridge()
     );
     let column_sixth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_SM)
     };
     let text_ninth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(13.5)
-        FontWeight::SemiBold
-        TextColor::new(palette.get_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(13.5)
+        Text::Weight(SemiBold)
+        Text::Color(palette.get_foreground())
     };
     let text_tenth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.5)
-        FontFamily::Monospace
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.5)
+        Text::Family(Monospace)
+        Text::Color(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -253,20 +253,20 @@ pub(crate) fn mount_window_fps_card(state: &ShowcaseState, tokens: ThemeTokens) 
         }
     };
     let column_fifth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_SM)
     };
     let text_seventh_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(13.0)
-        FontWeight::SemiBold
-        TextColor::new(palette.get_primary())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(13.0)
+        Text::Weight(SemiBold)
+        Text::Color(palette.get_primary())
     };
     let text_eighth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.5)
-        FontWeight::Medium
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.5)
+        Text::Weight(Medium)
+        Text::Color(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -354,7 +354,7 @@ pub(crate) fn mount_window_services_card(
             haptic_count.get()
         )
     };
-    let on_toggle_island = move |_: &UiEvent| {
+    let on_toggle_island = move |_: &Event| {
         let next_active: bool = !island_active.get_untracked();
         let _: bool = island_active.set_if_changed(next_active);
         let next_pct: u8 = if next_active {
@@ -385,7 +385,7 @@ pub(crate) fn mount_window_services_card(
             let _: bool = native_feedback.set(WINDOW_ISLAND_ENDED.to_string());
         }
     };
-    let on_register_proto = move |_: &UiEvent| {
+    let on_register_proto = move |_: &Event| {
         let mut reg: ProtocolRegistry = ProtocolRegistry::new();
         let spec: ProtocolRegistration = ProtocolRegistration::new(
             "euv".to_string(),
@@ -405,7 +405,7 @@ pub(crate) fn mount_window_services_card(
             let _: bool = native_feedback.set(msg);
         }
     };
-    let on_request_cam = move |_: &UiEvent| {
+    let on_request_cam = move |_: &Event| {
         let mut mgr: PermissionManager = PermissionManager::new();
         let desc: PermissionDescriptor = mgr.request(
             SystemPermission::Camera,
@@ -416,7 +416,7 @@ pub(crate) fn mount_window_services_card(
         let _: bool = cam_status.set_if_changed(msg.clone());
         let _: bool = native_feedback.set(format!("Permission requested: {msg}"));
     };
-    let on_a11y_haptic = move |_: &UiEvent| {
+    let on_a11y_haptic = move |_: &Event| {
         let mut svc: PlatformServiceHub = PlatformServiceHub::new(platform);
         let fired: bool = svc.trigger_haptic(HapticStyle::Medium);
         svc.announce_a11y(WINDOW_A11Y_PULSE_MSG.to_string(), A11yLiveRegion::Polite);
@@ -429,24 +429,24 @@ pub(crate) fn mount_window_services_card(
     };
     let mut body_id: NodeId = NodeId::default();
     let column_quaternary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_SM)
     };
     let text_quaternary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(13.0)
-        FontWeight::SemiBold
-        TextColor::new(palette.get_card_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(13.0)
+        Text::Weight(SemiBold)
+        Text::Color(palette.get_card_foreground())
     };
     let text_fifth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(13.0)
-        TextColor::new(palette.get_primary())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(13.0)
+        Text::Color(palette.get_primary())
     };
     let text_sixth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.5)
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.5)
+        Text::Color(palette.get_muted_foreground())
     };
     let card: NodeId = view! {
         EuvCard {
@@ -536,7 +536,7 @@ pub(crate) fn mount_window_island_card(state: &ShowcaseState, tokens: ThemeToken
             "[{state_tag}] Dynamic Island ({tp:?}) | Mode: {im:?} (OS Default: {def_im:?}) | Progress: {pct}%"
         )
     };
-    let on_alert_notif = move |_: &UiEvent| {
+    let on_alert_notif = move |_: &Event| {
         let tp: PlatformKind = WINDOW_ALL_PLATFORMS[target_plat_idx.get_untracked() % 7];
         let mut svc: PlatformServiceHub = PlatformServiceHub::new(tp);
         let item_count: SystemNotification = SystemNotification::new(
@@ -564,7 +564,7 @@ pub(crate) fn mount_window_island_card(state: &ShowcaseState, tokens: ThemeToken
             }
         };
     };
-    let on_silent_notif = move |_: &UiEvent| {
+    let on_silent_notif = move |_: &Event| {
         let tp: PlatformKind = WINDOW_ALL_PLATFORMS[target_plat_idx.get_untracked() % 7];
         let mut svc: PlatformServiceHub = PlatformServiceHub::new(tp);
         let mut node_entry: SystemNotification = SystemNotification::new(
@@ -594,12 +594,12 @@ pub(crate) fn mount_window_island_card(state: &ShowcaseState, tokens: ThemeToken
             }
         };
     };
-    let on_clear_notifs = move |_: &UiEvent| {
+    let on_clear_notifs = move |_: &Event| {
         let _: bool = sys_notifs.set_if_changed(Vec::new());
     };
     let column_secondary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_SM)
     };
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let live_p: ThemePalette = live_tok.get_palette();
@@ -607,18 +607,18 @@ pub(crate) fn mount_window_island_card(state: &ShowcaseState, tokens: ThemeToken
     let media_bg: Color = live_p.get_media_surface();
     let media_fg: Color = live_p.readable_foreground_on(media_bg);
     let column_tertiary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Padding::new(Edges::all(SPACE_MD))
-        Gap::new(SPACE_XS)
-        Background::new(media_bg)
-        Radius::new(live_g.get_radius_xl())
-        Overflow::Hidden
+        Size::Width(Length::Percent(100.0))
+        Space::Padding(Edges::all(SPACE_MD))
+        Space::Gap(SPACE_XS)
+        Paint::Background(media_bg)
+        Paint::Radius(live_g.get_radius_xl())
+        Layout::Overflow(Hidden)
     };
     let text_tertiary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        FontWeight::SemiBold
-        TextColor::new(media_fg)
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Weight(SemiBold)
+        Text::Color(media_fg)
     };
     view! {
         EuvCard {
@@ -713,9 +713,9 @@ pub(crate) fn mount_window_permissions_card(
     let matrix_grid_style = move || -> Style {
         let cols: u16 = responsive_grid_columns(vp_sig.get().get_width(), 2);
         style! {
-            GridColumns::new(cols)
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_SM)
+            Layout::GridColumns(cols)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_SM)
         }
     };
     let live: ThemeTokens = live_tokens_untracked(tokens);
@@ -738,7 +738,7 @@ pub(crate) fn mount_window_permissions_card(
                 let tp: PlatformKind = WINDOW_ALL_PLATFORMS[target_plat_idx.get() % 7];
                 perm.native_key(tp).to_string()
             };
-            let on_req = move |_: &UiEvent| {
+            let on_req = move |_: &Event| {
                 let mut mgr: PermissionManager = PermissionManager::new();
                 let desc: PermissionDescriptor =
                     mgr.request(perm, format!("Test {perm:?} access"), platform);
@@ -761,7 +761,7 @@ pub(crate) fn mount_window_permissions_card(
                     desc.get_status()
                 ));
             };
-            let on_deny = move |_: &UiEvent| {
+            let on_deny = move |_: &Event| {
                 let _: bool = {
                     if let Some(mut updated_value) = perm_statuses.try_get_untracked() {
                         {
@@ -778,25 +778,25 @@ pub(crate) fn mount_window_permissions_card(
                 let _: bool = native_feedback.set(format!("Marked {perm:?} as Denied"));
             };
             let column_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Padding::new(Edges::all(SPACE_MD))
-                Gap::new(SPACE_XS)
-                Background::new(live_p.get_card())
-                Border::new(live_g.get_border_width(), live_p.get_border())
-                Radius::new(live_g.get_radius_sm())
-                Overflow::Hidden
+                Size::Width(Length::Percent(100.0))
+                Space::Padding(Edges::all(SPACE_MD))
+                Space::Gap(SPACE_XS)
+                Paint::Background(live_p.get_card())
+                Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
+                Paint::Radius(live_g.get_radius_sm())
+                Layout::Overflow(Hidden)
             };
             let text_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FontSize::new(12.5)
-                FontWeight::SemiBold
-                TextColor::new(live_p.get_card_foreground())
+                Size::Width(Length::Percent(100.0))
+                Text::Size(12.5)
+                Text::Weight(SemiBold)
+                Text::Color(live_p.get_card_foreground())
             };
             let text_secondary_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FontSize::new(11.5)
-                FontFamily::Monospace
-                TextColor::new(live_p.get_muted_foreground())
+                Size::Width(Length::Percent(100.0))
+                Text::Size(11.5)
+                Text::Family(Monospace)
+                Text::Color(live_p.get_muted_foreground())
             };
             view! {
                 column {

@@ -26,19 +26,19 @@ pub fn mount_media_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let status_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.5)
-            FontWeight::Medium
-            TextColor::new(live.get_palette().get_primary())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.5)
+            Text::Weight(Medium)
+            Text::Color(live.get_palette().get_primary())
         }
     };
     let link_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.0)
-            FontFamily::Monospace
-            TextColor::new(live.get_palette().get_muted_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.0)
+            Text::Family(Monospace)
+            Text::Color(live.get_palette().get_muted_foreground())
         }
     };
     let on_html_link = move |href: String| {
@@ -48,7 +48,7 @@ pub fn mount_media_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let media_cards: Vec<NodeId> = vec![
         {
             let euv_image_style: Style = style! {
-                Height::new(Length::Px(MEDIA_PHOTO_HEIGHT))
+                Size::Height(Length::Number(MEDIA_PHOTO_HEIGHT))
             };
             view! {
                 EuvImage {

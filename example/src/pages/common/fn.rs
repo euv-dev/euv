@@ -2,16 +2,16 @@ use super::*;
 
 style! {
     pub(crate) c_full_col {
-        FlexDirection::Column
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
+        Flex::Direction(Column)
+        Size::Width(Length::Percent(100.0))
+        Size::Height(Length::Percent(100.0))
     }
     pub(crate) c_action_row {
-        FlexDirection::Row
-        FlexWrap::Wrap
-        AlignItems::Center
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
+        Flex::Direction(Row)
+        Flex::Wrap(Wrap)
+        Flex::AlignItems(Center)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_SM)
     }
 }
 
@@ -97,17 +97,17 @@ pub(crate) fn mount_studio_layout(main: NodeId, rail: NodeId) -> NodeId {
     let shell_style = move || -> Style {
         let wide: bool = vp_sig.get().get_width() >= GRID_BP_STUDIO_SPLIT;
         let base: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_MD)
-            AlignItems::Start
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_MD)
+            Flex::AlignItems(Start)
         };
         if wide { base.row() } else { base.column() }
     };
     let main_style = move || -> Style {
         let wide: bool = vp_sig.get().get_width() >= GRID_BP_STUDIO_SPLIT;
         let base: Style = style! {
-            FlexDirection::Column
-            MinWidth::new(Length::Px(0.0))
+            Flex::Direction(Column)
+            Size::MinWidth(Length::Number(0.0))
         };
         if wide {
             base.flex_grow(1.0).flex_shrink(1.0)
@@ -118,11 +118,11 @@ pub(crate) fn mount_studio_layout(main: NodeId, rail: NodeId) -> NodeId {
     let rail_style = move || -> Style {
         let wide: bool = vp_sig.get().get_width() >= GRID_BP_STUDIO_SPLIT;
         let base: Style = style! {
-            FlexDirection::Column
-            FlexShrink::new(0.0)
+            Flex::Direction(Column)
+            Flex::Shrink(0.0)
         };
         if wide {
-            base.width(Length::Px(STUDIO_RAIL_WIDTH))
+            base.width(Length::Number(STUDIO_RAIL_WIDTH))
         } else {
             base.width(Length::Percent(100.0))
         }

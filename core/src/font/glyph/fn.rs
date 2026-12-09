@@ -768,7 +768,8 @@ pub fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
     let total_pixels: usize = out_w_usize * (out_h as usize);
     let mut coverage: Vec<u8> = vec![0; total_pixels];
     if rows == [0; BITMAP_GLYPH_HEIGHT] {
-        return RasterizedGlyph::new(out_w, out_h, advance, coverage);
+        return RasterizedGlyph::new(out_w, out_h, advance, coverage)
+            .with_subpixel_metrics(target_adv, 0);
     }
     let bold: bool = key.get_bold();
     let italic: bool = key.get_italic();
@@ -816,7 +817,8 @@ pub fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
                 }
             }
         }
-        return RasterizedGlyph::new(out_w, out_h, advance, coverage);
+        return RasterizedGlyph::new(out_w, out_h, advance, coverage)
+            .with_subpixel_metrics(target_adv, 0);
     }
     let inv_dst_h_italic: f32 = 1.0 / dst_h.max(1.0);
     for py in 0..out_h {
@@ -850,5 +852,5 @@ pub fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
             }
         }
     }
-    RasterizedGlyph::new(out_w, out_h, advance, coverage)
+    RasterizedGlyph::new(out_w, out_h, advance, coverage).with_subpixel_metrics(target_adv, 0)
 }

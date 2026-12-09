@@ -90,7 +90,7 @@ pub(crate) struct GestureArena {
 #[derive(Default)]
 pub(crate) struct PointerDownPlan {
     /// Callbacks (`PointerEnter`, `PointerLeave`, `Focus`, `Blur`, `PointerDown`, virtual `Scroll`) to invoke outside the tree borrow.
-    pub(crate) callbacks: Vec<(UiEventHandler, UiEvent)>,
+    pub(crate) callbacks: Vec<(EventHandler, Event)>,
     /// Scrollbar drag axis when a desktop scrollbar track was grabbed (`SCROLLBAR_AXIS_NONE` otherwise).
     pub(crate) scrollbar_axis: u8,
     /// Scrollbar container node handle when `scrollbar_axis != SCROLLBAR_AXIS_NONE`.

@@ -35,9 +35,10 @@ pub(crate) fn web_attach_dark_mode_listener() {
     let Ok(Some(mql)) = win.match_media(WEB_DARK_MEDIA_QUERY) else {
         return;
     };
-    let on_change: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(|_ev: Event| {
-        notify_frame_needed();
-    }) as Box<dyn FnMut(Event)>);
+    let on_change: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(|_ev: web_sys::Event| {
+            notify_frame_needed();
+        }) as Box<dyn FnMut(web_sys::Event)>);
     if mql
         .add_event_listener_with_callback(WEB_EVENT_CHANGE, on_change.as_ref().unchecked_ref())
         .is_ok()
@@ -56,9 +57,10 @@ pub(crate) fn web_attach_viewport_listeners() {
     let Some(win) = window() else {
         return;
     };
-    let on_viewport: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(|_ev: Event| {
-        notify_frame_needed();
-    }) as Box<dyn FnMut(Event)>);
+    let on_viewport: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(|_ev: web_sys::Event| {
+            notify_frame_needed();
+        }) as Box<dyn FnMut(web_sys::Event)>);
     let cb: &Function = on_viewport.as_ref().unchecked_ref();
     let attached_orient: bool = win
         .add_event_listener_with_callback(WEB_EVENT_ORIENTATION_CHANGE, cb)
@@ -191,6 +193,31 @@ pub(crate) fn web_local_storage_clear() -> bool {
         return false;
     };
     clr_fn.call0(&storage).is_ok()
+}
+
+/// Requests best-effort persistent browser storage via `navigator.storage.persist()` without eval, silently ignoring rejection.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `navigator.storage.persist` was available and invoked.
+#[must_use]
+pub(crate) fn web_request_persistent_storage() -> bool {
+    let Some(win) = window() else {
+        return false;
+    };
+    let Ok(nav) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_NAVIGATOR)) else {
+        return false;
+    };
+    if nav.is_null() || nav.is_undefined() {
+        return false;
+    }
+    let Ok(storage_mgr) = Reflect::get(&nav, &JsValue::from_str(WEB_PROP_STORAGE)) else {
+        return false;
+    };
+    if storage_mgr.is_null() || storage_mgr.is_undefined() {
+        return false;
+    }
+    web_invoke_promise_method(&storage_mgr, WEB_METHOD_PERSIST)
 }
 
 /// Queries the browser's `window.devicePixelRatio`, clamped to `[WEB_DPR_MIN, WEB_DPR_MAX]` so mobile/web canvases never downscale below 1x physical pixels.
@@ -1367,19 +1394,21 @@ pub(crate) fn web_attach_gl2_context_listeners(
     let restored_flag: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let lost_on_lost: Rc<Cell<bool>> = Rc::clone(&lost_flag);
     let restored_on_lost: Rc<Cell<bool>> = Rc::clone(&restored_flag);
-    let on_lost: WebDomEventListener = Rc::new(Closure::wrap(Box::new(move |ui_event: Event| {
-        ui_event.prevent_default();
-        lost_on_lost.set(true);
-        restored_on_lost.set(false);
-        notify_frame_needed();
-    }) as Box<dyn FnMut(Event)>));
+    let on_lost: WebDomEventListener =
+        Rc::new(Closure::wrap(Box::new(move |ui_event: web_sys::Event| {
+            ui_event.prevent_default();
+            lost_on_lost.set(true);
+            restored_on_lost.set(false);
+            notify_frame_needed();
+        }) as Box<dyn FnMut(web_sys::Event)>));
     let lost_on_restored: Rc<Cell<bool>> = Rc::clone(&lost_flag);
     let restored_on_restored: Rc<Cell<bool>> = Rc::clone(&restored_flag);
-    let on_restored: WebDomEventListener = Rc::new(Closure::wrap(Box::new(move |_ev: Event| {
-        lost_on_restored.set(false);
-        restored_on_restored.set(true);
-        notify_frame_needed();
-    }) as Box<dyn FnMut(Event)>));
+    let on_restored: WebDomEventListener =
+        Rc::new(Closure::wrap(Box::new(move |_ev: web_sys::Event| {
+            lost_on_restored.set(false);
+            restored_on_restored.set(true);
+            notify_frame_needed();
+        }) as Box<dyn FnMut(web_sys::Event)>));
     let lost_attached: bool = canvas
         .add_event_listener_with_callback(
             WEB_EVENT_GL_CONTEXT_LOST,
@@ -5018,8 +5047,8 @@ fn web_monotonic_now_ns() -> u64 {
 ///
 /// # Arguments
 ///
-/// - `&Event` - Incoming DOM `DeviceOrientationEvent`.
-fn web_handle_device_orientation(event: &Event) {
+/// - `&web_sys::Event` - Incoming DOM `DeviceOrientationEvent`.
+fn web_handle_device_orientation(event: &web_sys::Event) {
     let ev_val: &JsValue = event.as_ref();
     let Some(beta_deg) = web_read_opt_f32(ev_val, WEB_PROP_BETA) else {
         return;
@@ -5086,8 +5115,8 @@ fn web_apply_sensor_deadzone(item_val: f32, dz: f32) -> f32 {
 ///
 /// # Arguments
 ///
-/// - `&Event` - Incoming DOM `DeviceMotionEvent`.
-fn web_handle_device_motion(event: &Event) {
+/// - `&web_sys::Event` - Incoming DOM `DeviceMotionEvent`.
+fn web_handle_device_motion(event: &web_sys::Event) {
     let ev_val: &JsValue = event.as_ref();
     let accel_incl: Option<[f32; 3]> = web_read_vec3_prop(ev_val, WEB_PROP_ACCEL_INCLUDING_GRAVITY);
     let accel_lin: Option<[f32; 3]> = web_read_vec3_prop(ev_val, WEB_PROP_ACCELERATION);
@@ -5203,9 +5232,10 @@ pub fn web_attach_device_motion_listeners() -> bool {
     let Some(win) = window() else {
         return false;
     };
-    let on_motion: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(|ui_event: Event| {
-        web_handle_device_motion(&ui_event);
-    }) as Box<dyn FnMut(Event)>);
+    let on_motion: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(|ui_event: web_sys::Event| {
+            web_handle_device_motion(&ui_event);
+        }) as Box<dyn FnMut(web_sys::Event)>);
     let motion_ok: bool = win
         .add_event_listener_with_callback(
             WEB_EVENT_DEVICE_MOTION,
@@ -5213,9 +5243,10 @@ pub fn web_attach_device_motion_listeners() -> bool {
         )
         .is_ok();
     on_motion.forget();
-    let on_orient: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(|dispatched_event: Event| {
-        web_handle_device_orientation(&dispatched_event);
-    }) as Box<dyn FnMut(Event)>);
+    let on_orient: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(|dispatched_event: web_sys::Event| {
+            web_handle_device_orientation(&dispatched_event);
+        }) as Box<dyn FnMut(web_sys::Event)>);
     let orient_ok: bool = win
         .add_event_listener_with_callback(
             WEB_EVENT_DEVICE_ORIENTATION,
@@ -5421,15 +5452,17 @@ pub(crate) fn web_load_network_image(url: &str) {
     let url_load: String = url.to_string();
     let img_load: Element = img.clone();
     let doc_load: Document = doc.clone();
-    let on_load: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        let decoded: Option<ImageBuffer> =
-            web_rasterize_loaded_img(&doc_load, &img_load, &url_load);
-        complete_network_image_load(&url_load, decoded);
-    }) as Box<dyn FnMut(Event)>);
+    let on_load: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            let decoded: Option<ImageBuffer> =
+                web_rasterize_loaded_img(&doc_load, &img_load, &url_load);
+            complete_network_image_load(&url_load, decoded);
+        }) as Box<dyn FnMut(web_sys::Event)>);
     let url_err: String = url.to_string();
-    let on_err: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        complete_network_image_load(&url_err, None);
-    }) as Box<dyn FnMut(Event)>);
+    let on_err: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            complete_network_image_load(&url_err, None);
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(img.add_event_listener_with_callback(WEB_EVENT_LOAD, on_load.as_ref().unchecked_ref()));
     drop(img.add_event_listener_with_callback(WEB_EVENT_ERROR, on_err.as_ref().unchecked_ref()));
     on_load.forget();

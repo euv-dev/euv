@@ -36,14 +36,14 @@ pub(crate) fn mount_stable_log_box(
             Display::None
         };
         let slot_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(SYSTEM_LOG_ROW_HEIGHT))
-            FontSize::new(12.0)
-            FontFamily::Monospace
-            TextColor::new(initial_color)
-            Overflow::Hidden
-            TextOverflow::Ellipsis
-            initial_display
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(SYSTEM_LOG_ROW_HEIGHT))
+            Text::Size(12.0)
+            Text::Family(Monospace)
+            Text::Color(initial_color)
+            Layout::Overflow(Hidden)
+            Text::Overflow(Ellipsis)
+            Layout::Display(initial_display)
         };
         let slot_node: NodeId = view! {
             text {
@@ -54,13 +54,13 @@ pub(crate) fn mount_stable_log_box(
         slot_ids.push(slot_node);
     }
     let container_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Padding::new(Edges::all(SPACE_SM))
-        Gap::new(SPACE_XS)
-        Background::new(palette.get_muted())
-        Border::new(geometry.get_border_width(), palette.get_border())
-        Radius::new(geometry.get_radius_md())
-        Overflow::Hidden
+        Size::Width(Length::Percent(100.0))
+        Space::Padding(Edges::all(SPACE_SM))
+        Space::Gap(SPACE_XS)
+        Paint::Background(palette.get_muted())
+        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+        Paint::Radius(geometry.get_radius_md())
+        Layout::Overflow(Hidden)
     };
     let box_node: NodeId = view! {
         column {
@@ -268,50 +268,50 @@ pub(crate) fn mount_system_event_card(
             sys_count_sig.get()
         )
     };
-    let on_sim_lifecycle = move |_: &UiEvent| {
+    let on_sim_lifecycle = move |_: &Event| {
         push_simulated_system_event(sys_count_sig, sys_log_sig, SYSTEM_SIM_LIFECYCLE_ENTRY);
     };
-    let on_sim_battery = move |_: &UiEvent| {
+    let on_sim_battery = move |_: &Event| {
         push_simulated_system_event(sys_count_sig, sys_log_sig, SYSTEM_SIM_BATTERY_ENTRY);
     };
-    let on_sim_thermal = move |_: &UiEvent| {
+    let on_sim_thermal = move |_: &Event| {
         push_simulated_system_event(sys_count_sig, sys_log_sig, SYSTEM_SIM_THERMAL_ENTRY);
     };
-    let on_sim_memory = move |_: &UiEvent| {
+    let on_sim_memory = move |_: &Event| {
         push_simulated_system_event(sys_count_sig, sys_log_sig, SYSTEM_SIM_MEMORY_ENTRY);
     };
-    let on_sim_network = move |_: &UiEvent| {
+    let on_sim_network = move |_: &Event| {
         push_simulated_system_event(sys_count_sig, sys_log_sig, SYSTEM_SIM_NETWORK_ENTRY);
     };
-    let on_clear_log = move |_: &UiEvent| {
+    let on_clear_log = move |_: &Event| {
         let _: bool = sys_log_sig.set_if_changed(Vec::new());
     };
     let sys_log_box: NodeId =
         mount_stable_log_box(sys_log_sig, SYSTEM_LOG_EMPTY, SYSTEM_LOG_MAX, tokens);
     let euv_card_style: Style = style! {
-        TextSelectMode::SelectAndCopy
+        Text::SelectMode(SelectAndCopy)
     };
     let column_fifth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_SM)
     };
     let text_eighth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(13.5)
-        FontWeight::SemiBold
-        TextColor::new(palette.get_primary())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(13.5)
+        Text::Weight(SemiBold)
+        Text::Color(palette.get_primary())
     };
     let text_ninth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.5)
-        FontWeight::Medium
-        TextColor::new(palette.get_card_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.5)
+        Text::Weight(Medium)
+        Text::Color(palette.get_card_foreground())
     };
     let text_tenth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        FontFamily::Monospace
-        TextColor::new(palette.get_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Family(Monospace)
+        Text::Color(palette.get_foreground())
     };
     let card: NodeId = view! {
         EuvCard {
@@ -418,14 +418,14 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
     let mut ctx: Context = current_context();
     let scene_handle: SceneHandle = ctx.get_scene().clone();
     let empty_text_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Px(SYSTEM_LOG_ROW_HEIGHT))
-        FontSize::new(12.0)
-        FontFamily::Monospace
-        TextColor::new(palette.get_muted_foreground())
-        Overflow::Hidden
-        TextOverflow::Ellipsis
-        Display::Flex
+        Size::Width(Length::Percent(100.0))
+        Size::Height(Length::Number(SYSTEM_LOG_ROW_HEIGHT))
+        Text::Size(12.0)
+        Text::Family(Monospace)
+        Text::Color(palette.get_muted_foreground())
+        Layout::Overflow(Hidden)
+        Text::Overflow(Ellipsis)
+        Layout::Display(Flex)
     };
     let empty_text_id: NodeId = view! {
         text {
@@ -443,42 +443,42 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
         let mut badge_box_id: NodeId = NodeId::default();
         let mut badge_text_id: NodeId = NodeId::default();
         let row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
-            AlignItems::Center
-            JustifyContent::SpaceBetween
-            Gap::new(SPACE_SM)
-            Background::new(palette.get_card())
-            Border::new(geometry.get_border_width(), palette.get_border())
-            Radius::new(geometry.get_radius_sm())
-            Overflow::Hidden
-            Display::None
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Flex::AlignItems(Center)
+            Flex::JustifyContent(SpaceBetween)
+            Space::Gap(SPACE_SM)
+            Paint::Background(palette.get_card())
+            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+            Paint::Radius(geometry.get_radius_sm())
+            Layout::Overflow(Hidden)
+            Layout::Display(None)
         };
         let path_style: Style = style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            Height::new(Length::Px(SYSTEM_LOG_ROW_HEIGHT))
-            FontSize::new(12.0)
-            FontFamily::Monospace
-            TextColor::new(palette.get_card_foreground())
-            Overflow::Hidden
-            TextOverflow::Ellipsis
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Size::Height(Length::Number(SYSTEM_LOG_ROW_HEIGHT))
+            Text::Size(12.0)
+            Text::Family(Monospace)
+            Text::Color(palette.get_card_foreground())
+            Layout::Overflow(Hidden)
+            Text::Overflow(Ellipsis)
         };
         let badge_box_style: Style = style! {
-            FlexShrink::new(0.0)
-            Padding::new(Edges::symmetric(2.0, SPACE_SM))
-            AlignItems::Center
-            JustifyContent::Center
-            Background::new(primary_badge_colors.get_bg())
-            Radius::new(geometry.get_radius_sm())
-            Overflow::Hidden
+            Flex::Shrink(0.0)
+            Space::Padding(Edges::symmetric(2.0, SPACE_SM))
+            Flex::AlignItems(Center)
+            Flex::JustifyContent(Center)
+            Paint::Background(primary_badge_colors.get_bg())
+            Paint::Radius(geometry.get_radius_sm())
+            Layout::Overflow(Hidden)
         };
         let badge_text_style: Style = style! {
-            FontSize::new(11.0)
-            FontWeight::SemiBold
-            TextColor::new(primary_badge_colors.get_fg())
-            TextOverflow::Clip
+            Text::Size(11.0)
+            Text::Weight(SemiBold)
+            Text::Color(primary_badge_colors.get_fg())
+            Text::Overflow(Clip)
         };
         let row_id: NodeId = view! {
             row {
@@ -503,13 +503,13 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
         slot_nodes.push(row_id);
     }
     let column_quaternary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Padding::new(Edges::all(SPACE_SM))
-        Gap::new(SPACE_XS)
-        Background::new(palette.get_muted())
-        Border::new(geometry.get_border_width(), palette.get_border())
-        Radius::new(geometry.get_radius_md())
-        Overflow::Hidden
+        Size::Width(Length::Percent(100.0))
+        Space::Padding(Edges::all(SPACE_SM))
+        Space::Gap(SPACE_XS)
+        Paint::Background(palette.get_muted())
+        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+        Paint::Radius(geometry.get_radius_md())
+        Layout::Overflow(Hidden)
     };
     let list_col: NodeId = view! {
         column {
@@ -594,20 +594,20 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
         (),
     );
     let column_tertiary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_SM)
     };
     let text_quaternary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(13.5)
-        FontWeight::SemiBold
-        TextColor::new(palette.get_primary())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(13.5)
+        Text::Weight(SemiBold)
+        Text::Color(palette.get_primary())
     };
     let text_fifth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        FontFamily::Monospace
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Family(Monospace)
+        Text::Color(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -691,17 +691,17 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
             lp.get_border()
         };
         style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(112.0))
-            Padding::new(Edges::all(SPACE_MD))
-            JustifyContent::Center
-            Gap::new(SPACE_XS)
-            Background::new(bg)
-            Border::new(lg.get_border_width().max(1.0), border_col)
-            Radius::new(lg.get_radius_md())
-            CursorIcon::Pointer
-            Overflow::Hidden
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(112.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Flex::JustifyContent(Center)
+            Space::Gap(SPACE_XS)
+            Paint::Background(bg)
+            Paint::Border(Border::new(lg.get_border_width().max(1.0), border_col))
+            Paint::Radius(lg.get_radius_md())
+            Interact::Cursor(Pointer)
+            Layout::Overflow(Hidden)
         }
     };
     let pad_text_style = move || -> Style {
@@ -713,10 +713,10 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
             lp.get_foreground()
         };
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(13.0)
-            FontWeight::SemiBold
-            TextColor::new(fg)
+            Size::Width(Length::Percent(100.0))
+            Text::Size(13.0)
+            Text::Weight(SemiBold)
+            Text::Color(fg)
         }
     };
     let pad_coords_style = move || -> Style {
@@ -728,10 +728,10 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
             lp.get_muted_foreground()
         };
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.0)
-            FontFamily::Monospace
-            TextColor::new(fg)
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.0)
+            Text::Family(Monospace)
+            Text::Color(fg)
         }
     };
     let pad_coords_text = move || -> String {
@@ -742,7 +742,7 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
             key_draft.get().len()
         )
     };
-    let on_pad_down = move |ui_event: &UiEvent| {
+    let on_pad_down = move |ui_event: &Event| {
         let _: bool = pointer_down.set_if_changed(true);
         let _: bool = pointer_state.set_if_changed(SYSTEM_PAD_PRESSED.to_string());
         let _: bool = {
@@ -756,15 +756,15 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
                 false
             }
         };
-        if let UiEventKind::PointerDown(sample_point) = ui_event.get_kind() {
+        if let EventKind::PointerDown(sample_point) = ui_event.get_kind() {
             let coords: String =
                 format!("{:.0}, {:.0}", sample_point.get_x(), sample_point.get_y());
             let _: bool = pointer_pos.set_if_changed(coords.clone());
             push_input_log(format!("PointerDown @ ({coords})"));
         }
     };
-    let on_pad_move = move |interaction_event: &UiEvent| {
-        if let UiEventKind::PointerMove(target_point) = interaction_event.get_kind() {
+    let on_pad_move = move |interaction_event: &Event| {
+        if let EventKind::PointerMove(target_point) = interaction_event.get_kind() {
             let coords: String =
                 format!("{:.0}, {:.0}", target_point.get_x(), target_point.get_y());
             let _: bool = pointer_pos.set_if_changed(coords);
@@ -773,26 +773,26 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
             }
         }
     };
-    let on_pad_up = move |event_payload: &UiEvent| {
+    let on_pad_up = move |event_payload: &Event| {
         let _: bool = pointer_down.set_if_changed(false);
         let _: bool = pointer_state.set_if_changed(SYSTEM_PAD_IDLE.to_string());
-        if let UiEventKind::PointerUp(vertex_point) = event_payload.get_kind() {
+        if let EventKind::PointerUp(vertex_point) = event_payload.get_kind() {
             let coords: String =
                 format!("{:.0}, {:.0}", vertex_point.get_x(), vertex_point.get_y());
             let _: bool = pointer_pos.set_if_changed(coords.clone());
             push_input_log(format!("PointerUp @ ({coords})"));
         }
     };
-    let on_pad_leave = move |_: &UiEvent| {
+    let on_pad_leave = move |_: &Event| {
         let _: bool = pointer_down.set_if_changed(false);
         let _: bool = pointer_state.set_if_changed(SYSTEM_PAD_IDLE.to_string());
     };
-    let on_pad_cancel = move |_: &UiEvent| {
+    let on_pad_cancel = move |_: &Event| {
         let _: bool = pointer_down.set_if_changed(false);
         let _: bool = pointer_state.set_if_changed(SYSTEM_PAD_IDLE.to_string());
     };
-    let on_pad_key = move |dispatched_event: &UiEvent| {
-        if let UiEventKind::KeyDown(code, mods) = dispatched_event.get_kind() {
+    let on_pad_key = move |dispatched_event: &Event| {
+        if let EventKind::KeyDown(code, mods) = dispatched_event.get_kind() {
             let desc: String = format!("{code:?} (mods={mods:?})");
             let _: bool = last_key.set_if_changed(desc.clone());
             let _: bool = {
@@ -809,7 +809,7 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
             push_input_log(format!("KeyDown: {desc}"));
         }
     };
-    let on_reset_pad = move |_: &UiEvent| {
+    let on_reset_pad = move |_: &Event| {
         let _: bool = pointer_down.set_if_changed(false);
         let _: bool = pointer_state.set_if_changed(SYSTEM_PAD_IDLE.to_string());
         let _: bool = pointer_pos.set_if_changed(SYSTEM_COORDS_ORIGIN.to_string());
@@ -826,14 +826,14 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
         tokens,
     );
     let column_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_SM)
     };
     let text_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.5)
-        FontWeight::SemiBold
-        TextColor::new(palette.get_primary())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.5)
+        Text::Weight(SemiBold)
+        Text::Color(palette.get_primary())
     };
     let mut pad_node: NodeId = NodeId::default();
     let card_node: NodeId = view! {

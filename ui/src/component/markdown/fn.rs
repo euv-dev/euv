@@ -749,13 +749,13 @@ pub(crate) fn build_code_split_nodes_in_tree(
         .set_family(FontFamily::Monospace)
         .set_overflow(TextOverflow::Clip);
     let mut base_gutter_row_style: Style = style! {
-        TextSelectMode::None
+        Text::SelectMode(None)
     };
     base_gutter_row_style
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Row)
         .set_width(Length::Percent(100.0))
-        .set_height(Length::Px(line_h))
+        .set_height(Length::Number(line_h))
         .set_flex_shrink(0.0)
         .set_padding(Edges::new(
             0.0,
@@ -769,7 +769,7 @@ pub(crate) fn build_code_split_nodes_in_tree(
         .get_mut_paint()
         .set_background(Some(COLOR_TRANSPARENT));
     let mut base_gutter_text_style: Style = style! {
-        TextSelectMode::None
+        Text::SelectMode(None)
     };
     base_gutter_text_style
         .get_mut_text()
@@ -782,7 +782,7 @@ pub(crate) fn build_code_split_nodes_in_tree(
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Row)
         .set_min_width(Length::Percent(100.0))
-        .set_height(Length::Px(line_h))
+        .set_height(Length::Number(line_h))
         .set_flex_shrink(0.0)
         .set_align_items(AlignItems::Center);
     base_code_row_style
@@ -941,14 +941,14 @@ pub(crate) fn mount_code_split_body_in_tree(
     }
     let body_row: NodeId = tree.create_view(body_row_st);
     let mut code_h_st: Style = style! {
-        select_mode
+        Text::SelectMode(select_mode)
     };
     code_h_st
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Column)
         .set_flex_grow(1.0)
         .set_flex_shrink(1.0)
-        .set_min_width(Length::Px(0.0))
+        .set_min_width(Length::Number(0.0))
         .set_align_items(AlignItems::Start)
         .set_padding(Edges::new(CODE_BODY_PAD_Y, 0.0, CODE_BODY_PAD_Y + 4.0, 0.0));
     if fill_height {
@@ -958,7 +958,7 @@ pub(crate) fn mount_code_split_body_in_tree(
     }
     let code_h_scroll: NodeId = tree.create_scroll_view(code_h_st);
     let mut code_col_st: Style = style! {
-        select_mode
+        Text::SelectMode(select_mode)
     };
     code_col_st
         .get_mut_layout()
@@ -980,12 +980,12 @@ pub(crate) fn mount_code_split_body_in_tree(
     tree.append_child(code_h_scroll, code_col);
     if show_nums && !gutter_nodes.is_empty() {
         let mut gutter_col_st: Style = style! {
-            TextSelectMode::None
+            Text::SelectMode(None)
         };
         gutter_col_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
-            .set_width(Length::Px(gutter_w))
+            .set_width(Length::Number(gutter_w))
             .set_flex_shrink(0.0)
             .set_padding(Edges::new(CODE_BODY_PAD_Y, 0.0, CODE_BODY_PAD_Y, 0.0))
             .set_row_gap(CODE_LINE_GAP)
@@ -993,11 +993,11 @@ pub(crate) fn mount_code_split_body_in_tree(
         let gutter_col: NodeId = tree.create_view(gutter_col_st);
         tree.append_children(gutter_col, &gutter_nodes);
         let mut div_st: Style = style! {
-            TextSelectMode::None
+            Text::SelectMode(None)
         };
         div_st
             .get_mut_layout()
-            .set_width(Length::Px(1.0))
+            .set_width(Length::Number(1.0))
             .set_flex_shrink(0.0);
         div_st
             .get_mut_paint()
@@ -2567,6 +2567,74 @@ fn make_inline_text_variant(tag: u8, text_value: String) -> EuvMarkdownInline {
 }
 
 /// Splits a styled text span into word and CJK cluster tokens for flex-wrap inline flow.
+/// Returns whether an extended grapheme cluster should break individually inside wrapped inline rows (CJK, wide symbols, or emoji clusters).
+///
+/// # Arguments
+///
+/// - `&str` - Single extended grapheme cluster slice.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the cluster is a CJK/fullwidth/emoji/wide typographic symbol break unit.
+#[must_use]
+fn is_breakable_wide_cluster(cluster: &str) -> bool {
+    if is_emoji_presentation_cluster(cluster) {
+        return true;
+    }
+    let Some(first_ch) = cluster.chars().next() else {
+        return false;
+    };
+    let cp: u32 = first_ch as u32;
+    is_wide_unicode(first_ch)
+        || cp >= 0x2E80
+        || matches!(
+            first_ch,
+            '—' | '–'
+                | '…'
+                | '“'
+                | '”'
+                | '‘'
+                | '’'
+                | '→'
+                | '←'
+                | '↔'
+                | '⇒'
+                | '⇐'
+                | '•'
+                | '·'
+        )
+}
+
+/// Returns whether a single-scalar cluster is closing CJK/typographic punctuation that should remain attached to the preceding cluster.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate trailing grapheme cluster.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the cluster should stay glued to the preceding wide unit.
+#[must_use]
+fn is_closing_inline_punct(cluster: &str) -> bool {
+    matches!(
+        cluster,
+        "，" | "。"
+            | "；"
+            | "："
+            | "！"
+            | "？"
+            | "）"
+            | "】"
+            | "》"
+            | "」"
+            | "』"
+            | "、"
+            | "”"
+            | "’"
+    )
+}
+
+/// Splits a text slice into grapheme-safe word/CJK/emoji segments while preserving spaces and preventing mid-cluster splits.
 ///
 /// # Arguments
 ///
@@ -2588,38 +2656,33 @@ fn push_word_split_inline(text_value: &str, tag: u8, out: &mut Vec<EuvMarkdownIn
     }
     while pos < len {
         let start: usize = pos;
-        let first_ch: char = text_value[pos..].chars().next().unwrap_or(' ');
-        pos += first_ch.len_utf8();
-        if (first_ch as u32) >= 0x2E80 {
+        let first_end: usize = next_grapheme_boundary(text_value, pos)
+            .max(pos + 1)
+            .min(len);
+        let first_cluster: &str = &text_value[pos..first_end];
+        pos = first_end;
+        if is_breakable_wide_cluster(first_cluster) {
             while pos < len {
-                let next_ch: char = text_value[pos..].chars().next().unwrap_or(' ');
-                let is_closing_cjk: bool = matches!(
-                    next_ch,
-                    '，' | '。'
-                        | '；'
-                        | '：'
-                        | '！'
-                        | '？'
-                        | '）'
-                        | '】'
-                        | '》'
-                        | '」'
-                        | '』'
-                        | '、'
-                );
-                if is_closing_cjk || next_ch == ' ' {
-                    pos += next_ch.len_utf8();
+                let next_end: usize = next_grapheme_boundary(text_value, pos)
+                    .max(pos + 1)
+                    .min(len);
+                let next_cluster: &str = &text_value[pos..next_end];
+                if is_closing_inline_punct(next_cluster) || next_cluster == " " {
+                    pos = next_end;
                 } else {
                     break;
                 }
             }
         } else {
             while pos < len {
-                let next_ch: char = text_value[pos..].chars().next().unwrap_or(' ');
-                if next_ch == ' ' || (next_ch as u32) >= 0x2E80 {
+                let next_end: usize = next_grapheme_boundary(text_value, pos)
+                    .max(pos + 1)
+                    .min(len);
+                let next_cluster: &str = &text_value[pos..next_end];
+                if next_cluster == " " || is_breakable_wide_cluster(next_cluster) {
                     break;
                 }
-                pos += next_ch.len_utf8();
+                pos = next_end;
             }
             while pos < len && bytes[pos] == CODE_BYTE_SPACE {
                 pos += 1;
@@ -4877,7 +4940,7 @@ pub(crate) fn create_image_lightbox_portal(tree: &mut SceneTree) -> NodeId {
 /// - `&mut SceneTree` - Mutable scene tree.
 /// - `&str` - Accessible button label.
 /// - `CanvasDrawCallback` - Vector icon draw callback.
-/// - `UiEventHandler` - Click handler.
+/// - `EventHandler` - Click handler.
 ///
 /// # Returns
 ///
@@ -4886,14 +4949,14 @@ fn build_lightbox_icon_button(
     tree: &mut SceneTree,
     a11y_label: &str,
     painter: CanvasDrawCallback,
-    on_click: UiEventHandler,
+    on_click: EventHandler,
 ) -> NodeId {
     let mut btn_st: Style = Style::default();
     btn_st
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Row)
-        .set_width(Length::Px(MD_LIGHTBOX_BUTTON_SIZE))
-        .set_height(Length::Px(MD_LIGHTBOX_BUTTON_SIZE))
+        .set_width(Length::Number(MD_LIGHTBOX_BUTTON_SIZE))
+        .set_height(Length::Number(MD_LIGHTBOX_BUTTON_SIZE))
         .set_flex_shrink(0.0)
         .set_justify_content(JustifyContent::Center)
         .set_align_items(AlignItems::Center)
@@ -4917,8 +4980,8 @@ fn build_lightbox_icon_button(
     let mut icon_st: Style = Style::default();
     icon_st
         .get_mut_layout()
-        .set_width(Length::Px(MD_LIGHTBOX_ICON_SIZE))
-        .set_height(Length::Px(MD_LIGHTBOX_ICON_SIZE));
+        .set_width(Length::Number(MD_LIGHTBOX_ICON_SIZE))
+        .set_height(Length::Number(MD_LIGHTBOX_ICON_SIZE));
     let icon_id: NodeId =
         tree.create_canvas_with_caching(icon_st, CanvasCaching::RetainedStatic, painter);
     tree.append_child(btn_id, icon_id);
@@ -4951,7 +5014,7 @@ pub(crate) fn attach_image_lightbox_trigger(
         node.get_mut_interaction().set_focusable(true);
     }
     let lb_state_slot: LightboxSignalSlot = Rc::new(Cell::new(None));
-    let on_open_lightbox: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+    let on_open_lightbox: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
         let Some(buf) = buf_slot
             .try_borrow()
             .ok()
@@ -4987,7 +5050,7 @@ pub(crate) fn attach_image_lightbox_trigger(
         let last_click_info: Rc<Cell<Option<(u64, Point)>>> = Rc::new(Cell::new(None));
         let fg_col: Color = Color::hex(MD_LIGHTBOX_FG_RGB);
         let caption_fg: Color = Color::hex(MD_LIGHTBOX_CAPTION_FG_RGB);
-        let on_zoom_out: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let on_zoom_out: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             let next_z: f32 = clamp_lightbox_zoom(zoom_sig.get_untracked() - MD_LIGHTBOX_ZOOM_STEP);
             let _: bool = zoom_sig.set_if_changed(next_z);
             let vp_now: Size = vp_sig.get_untracked();
@@ -4997,7 +5060,7 @@ pub(crate) fn attach_image_lightbox_trigger(
                 clamp_lightbox_pan(pan_sig.get_untracked(), fit_now, next_z, vp_now);
             let _: bool = pan_sig.set_if_changed(clamped);
         }));
-        let on_zoom_in: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let on_zoom_in: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             let next_z: f32 = clamp_lightbox_zoom(zoom_sig.get_untracked() + MD_LIGHTBOX_ZOOM_STEP);
             let _: bool = zoom_sig.set_if_changed(next_z);
             let vp_now: Size = vp_sig.get_untracked();
@@ -5007,15 +5070,15 @@ pub(crate) fn attach_image_lightbox_trigger(
                 clamp_lightbox_pan(pan_sig.get_untracked(), fit_now, next_z, vp_now);
             let _: bool = pan_sig.set_if_changed(clamped);
         }));
-        let on_zoom_reset: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let on_zoom_reset: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             let _: bool = zoom_sig.set_if_changed(1.0);
             let _: bool = pan_sig.set_if_changed(Point::default());
         }));
-        let on_close_btn: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let on_close_btn: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             let _: bool = open_sig.set_if_changed(false);
         }));
-        let on_wheel_zoom: UiEventHandler = Rc::new(RefCell::new(move |ui_event: &UiEvent| {
-            let UiEventKind::Scroll(delta) = ui_event.get_kind() else {
+        let on_wheel_zoom: EventHandler = Rc::new(RefCell::new(move |ui_event: &Event| {
+            let EventKind::Scroll(delta) = ui_event.get_kind() else {
                 return;
             };
             let dy: f32 = delta.get_y();
@@ -5035,27 +5098,26 @@ pub(crate) fn attach_image_lightbox_trigger(
         let dm_down: Rc<Cell<bool>> = Rc::clone(&drag_moved);
         let ds_pt_down: Rc<Cell<Point>> = Rc::clone(&drag_start_pt);
         let ds_pan_down: Rc<Cell<Point>> = Rc::clone(&drag_start_pan);
-        let on_img_down: UiEventHandler =
-            Rc::new(RefCell::new(move |interaction_event: &UiEvent| {
-                let UiEventKind::PointerDown(sample_point) = interaction_event.get_kind() else {
-                    return;
-                };
-                if zoom_sig.get_untracked() > 1.001 {
-                    da_down.set(true);
-                    dm_down.set(false);
-                    ds_pt_down.set(*sample_point);
-                    ds_pan_down.set(pan_sig.get_untracked());
-                }
-            }));
+        let on_img_down: EventHandler = Rc::new(RefCell::new(move |interaction_event: &Event| {
+            let EventKind::PointerDown(sample_point) = interaction_event.get_kind() else {
+                return;
+            };
+            if zoom_sig.get_untracked() > 1.001 {
+                da_down.set(true);
+                dm_down.set(false);
+                ds_pt_down.set(*sample_point);
+                ds_pan_down.set(pan_sig.get_untracked());
+            }
+        }));
         let da_move: Rc<Cell<bool>> = Rc::clone(&drag_active);
         let dm_move: Rc<Cell<bool>> = Rc::clone(&drag_moved);
         let ds_pt_move: Rc<Cell<Point>> = Rc::clone(&drag_start_pt);
         let ds_pan_move: Rc<Cell<Point>> = Rc::clone(&drag_start_pan);
-        let on_img_move: UiEventHandler = Rc::new(RefCell::new(move |event_payload: &UiEvent| {
+        let on_img_move: EventHandler = Rc::new(RefCell::new(move |event_payload: &Event| {
             if !da_move.get() {
                 return;
             }
-            let UiEventKind::PointerMove(target_point) = event_payload.get_kind() else {
+            let EventKind::PointerMove(target_point) = event_payload.get_kind() else {
                 return;
             };
             let start: Point = ds_pt_move.get();
@@ -5082,7 +5144,7 @@ pub(crate) fn attach_image_lightbox_trigger(
         let da_up: Rc<Cell<bool>> = Rc::clone(&drag_active);
         let dm_up: Rc<Cell<bool>> = Rc::clone(&drag_moved);
         let sup_up: Rc<Cell<bool>> = Rc::clone(&suppress_next_click);
-        let on_drag_end: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let on_drag_end: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             da_up.set(false);
             if dm_up.replace(false) {
                 sup_up.set(true);
@@ -5091,43 +5153,42 @@ pub(crate) fn attach_image_lightbox_trigger(
         let sup_img_click: Rc<Cell<bool>> = Rc::clone(&suppress_next_click);
         let last_click_img: Rc<Cell<Option<(u64, Point)>>> = Rc::clone(&last_click_info);
         let ctx_dbl: Context = ctx_open.clone();
-        let on_img_click: UiEventHandler =
-            Rc::new(RefCell::new(move |dispatched_event: &UiEvent| {
-                if sup_img_click.replace(false) {
-                    return;
-                }
-                let point_coords: Point = match dispatched_event.get_kind() {
-                    UiEventKind::Click(point_val) => *point_val,
-                    _ => Point::default(),
-                };
-                let now_ms: u64 = ctx_dbl.elapsed_ms();
-                let is_dbl: bool =
-                    last_click_img
-                        .get()
-                        .is_some_and(|(prev_ms, prev_pt): (u64, Point)| {
-                            now_ms.saturating_sub(prev_ms) <= MD_LIGHTBOX_DBLCLICK_MS
-                                && (point_coords.get_x() - prev_pt.get_x())
-                                    .hypot(point_coords.get_y() - prev_pt.get_y())
-                                    <= MD_LIGHTBOX_DBLCLICK_DIST_PX
-                        });
-                if is_dbl {
-                    last_click_img.set(None);
-                    let cur_z: f32 = zoom_sig.get_untracked();
-                    if (cur_z - 1.0).abs() < 0.05 {
-                        let _: bool = zoom_sig.set_if_changed(MD_LIGHTBOX_DBLCLICK_ZOOM);
-                    } else {
-                        let _: bool = zoom_sig.set_if_changed(1.0);
-                        let _: bool = pan_sig.set_if_changed(Point::default());
-                    }
+        let on_img_click: EventHandler = Rc::new(RefCell::new(move |dispatched_event: &Event| {
+            if sup_img_click.replace(false) {
+                return;
+            }
+            let point_coords: Point = match dispatched_event.get_kind() {
+                EventKind::Click(point_val) => *point_val,
+                _ => Point::default(),
+            };
+            let now_ms: u64 = ctx_dbl.elapsed_ms();
+            let is_dbl: bool =
+                last_click_img
+                    .get()
+                    .is_some_and(|(prev_ms, prev_pt): (u64, Point)| {
+                        now_ms.saturating_sub(prev_ms) <= MD_LIGHTBOX_DBLCLICK_MS
+                            && (point_coords.get_x() - prev_pt.get_x())
+                                .hypot(point_coords.get_y() - prev_pt.get_y())
+                                <= MD_LIGHTBOX_DBLCLICK_DIST_PX
+                    });
+            if is_dbl {
+                last_click_img.set(None);
+                let cur_z: f32 = zoom_sig.get_untracked();
+                if (cur_z - 1.0).abs() < 0.05 {
+                    let _: bool = zoom_sig.set_if_changed(MD_LIGHTBOX_DBLCLICK_ZOOM);
                 } else {
-                    last_click_img.set(Some((now_ms, point_coords)));
+                    let _: bool = zoom_sig.set_if_changed(1.0);
+                    let _: bool = pan_sig.set_if_changed(Point::default());
                 }
-            }));
-        let on_portal_key: UiEventHandler = Rc::new(RefCell::new(move |event_item: &UiEvent| {
+            } else {
+                last_click_img.set(Some((now_ms, point_coords)));
+            }
+        }));
+        let on_portal_key: EventHandler = Rc::new(RefCell::new(move |event_item: &Event| {
             if !open_sig.get_untracked() {
                 return;
             }
-            let UiEventKind::KeyDown(code, _) = event_item.get_kind() else {
+            let EventKind::KeyDown(code, _) = event_item.get_kind() else {
                 return;
             };
             match code {
@@ -5196,8 +5257,8 @@ pub(crate) fn attach_image_lightbox_trigger(
                 let mut img_st: Style = Style::default();
                 img_st
                     .get_mut_layout()
-                    .set_width(Length::Px(init_fit_w))
-                    .set_height(Length::Px(init_fit_h))
+                    .set_width(Length::Number(init_fit_w))
+                    .set_height(Length::Number(init_fit_h))
                     .set_flex_shrink(0.0);
                 img_st
                     .get_mut_paint()
@@ -5236,8 +5297,8 @@ pub(crate) fn attach_image_lightbox_trigger(
                     .set_column_gap(SPACE_SM);
                 let chrome_id: NodeId = scene_tree.create_view(chrome_st);
                 let sup_scrim: Rc<Cell<bool>> = Rc::clone(&suppress_next_click);
-                let on_scrim_click: UiEventHandler =
-                    Rc::new(RefCell::new(move |ui_event_primary: &UiEvent| {
+                let on_scrim_click: EventHandler =
+                    Rc::new(RefCell::new(move |ui_event_primary: &Event| {
                         let target: NodeId = ui_event_primary.get_target();
                         if (target == lb_portal || target == stage_node || target == chrome_id)
                             && !sup_scrim.replace(false)
@@ -5293,8 +5354,8 @@ pub(crate) fn attach_image_lightbox_trigger(
                 reset_btn_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
-                    .set_min_width(Length::Px(56.0))
-                    .set_height(Length::Px(MD_LIGHTBOX_BUTTON_SIZE))
+                    .set_min_width(Length::Number(56.0))
+                    .set_height(Length::Number(MD_LIGHTBOX_BUTTON_SIZE))
                     .set_flex_shrink(0.0)
                     .set_padding(Edges::symmetric(0.0, 10.0))
                     .set_justify_content(JustifyContent::Center)
@@ -5340,8 +5401,8 @@ pub(crate) fn attach_image_lightbox_trigger(
                 let mut div_st: Style = Style::default();
                 div_st
                     .get_mut_layout()
-                    .set_width(Length::Px(1.0))
-                    .set_height(Length::Px(18.0))
+                    .set_width(Length::Number(1.0))
+                    .set_height(Length::Number(18.0))
                     .set_margin(Edges::symmetric(0.0, 2.0));
                 div_st.get_mut_paint().set_background(Some(
                     Color::hex(MD_LIGHTBOX_FG_RGB).with_alpha(MD_LIGHTBOX_DIVIDER_ALPHA),
@@ -5364,7 +5425,7 @@ pub(crate) fn attach_image_lightbox_trigger(
                     cap_box_st
                         .get_mut_layout()
                         .set_flex_direction(FlexDirection::Row)
-                        .set_max_width(Length::Px(max_cap_w))
+                        .set_max_width(Length::Number(max_cap_w))
                         .set_padding(Edges::symmetric(4.0, 12.0))
                         .set_justify_content(JustifyContent::Center)
                         .set_align_items(AlignItems::Center)
@@ -5440,8 +5501,8 @@ pub(crate) fn attach_image_lightbox_trigger(
                             let computed_style: &mut Style = item_count.get_mut_style();
                             computed_style
                                 .get_mut_layout()
-                                .set_width(Length::Px(disp_w))
-                                .set_height(Length::Px(disp_h));
+                                .set_width(Length::Number(disp_w))
+                                .set_height(Length::Number(disp_h));
                             computed_style
                                 .get_mut_paint()
                                 .set_transform(Transform2D::new(
@@ -5472,7 +5533,7 @@ pub(crate) fn attach_image_lightbox_trigger(
                             normal_vec
                                 .get_mut_style()
                                 .get_mut_layout()
-                                .set_max_width(Length::Px(max_cap_w));
+                                .set_max_width(Length::Number(max_cap_w));
                             tree_ref.mark_dirty(cap_id, dirty_l | DIRTY_PAINT);
                         }
                     },
@@ -5507,7 +5568,7 @@ pub(crate) fn attach_image_lightbox_trigger(
                                     .set_opacity(from_op)
                                     .set_transform(Transform2D::default());
                             }
-                            let _: Vec<(UiEventHandler, UiEvent)> =
+                            let _: Vec<(EventHandler, Event)> =
                                 blend_factor.update_focus(Some(lb_portal));
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             blend_factor.mark_dirty(lb_portal, dirty_l | DIRTY_PAINT);

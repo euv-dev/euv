@@ -1646,7 +1646,7 @@ impl AiSchemaProtocol {
         match len {
             Length::Auto => LENGTH_AUTO_LABEL.to_string(),
             Length::FitContent => LENGTH_FIT_CONTENT_LABEL.to_string(),
-            Length::Px(item_val) => format!("{item_val:.1}px"),
+            Length::Number(item_val) => format!("{item_val:.1}px"),
             Length::Percent(tex_v) => format!("{tex_v:.1}%"),
             Length::Fraction(bary_v) => format!("{bary_v:.2}fr"),
             Length::ViewportWidth(sample_val) => format!("{sample_val:.1}vw"),
@@ -1970,7 +1970,7 @@ impl AiSchemaProtocol {
         }
         let clickable: bool = node
             .get_handlers()
-            .handler_for(&UiEventKind::Click(Point::default()))
+            .handler_for(&EventKind::Click(Point::default()))
             .is_some()
             || node.style_ref().get_paint().get_cursor() == CursorIcon::Pointer;
         match node.get_kind() {
@@ -2200,7 +2200,7 @@ impl AiSchemaProtocol {
             || matches!(node.get_kind(), NodeKind::Input(_))
             || node
                 .get_handlers()
-                .handler_for(&UiEventKind::Click(Point::default()))
+                .handler_for(&EventKind::Click(Point::default()))
                 .is_some();
         let a11y_label_ref: Option<&str> = a11y_opt
             .map(|alpha_val: &A11yProps| alpha_val.get_label().as_str())
@@ -2564,7 +2564,7 @@ impl AiSchemaProtocol {
                     || matches!(node.get_kind(), NodeKind::Input(_))
                     || node
                         .get_handlers()
-                        .handler_for(&UiEventKind::Click(Point::default()))
+                        .handler_for(&EventKind::Click(Point::default()))
                         .is_some()
             }
             UiSelector::Nth { inner, .. } => {

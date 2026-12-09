@@ -98,7 +98,7 @@ pub fn mount_ai_studio_page(_state: &ShowcaseState, tokens: ThemeTokens) -> Node
     let thinking_ms: Signal<u64> = Signal::new(1420);
     let citations_sig: Signal<Vec<CitationSource>> = Signal::new(build_ai_citations());
     let last_cite_sig: Signal<String> = Signal::new(AI_DESC_CITE_INIT.to_string());
-    let on_step_stream = move |_: &UiEvent| {
+    let on_step_stream = move |_: &Event| {
         let cur: usize = stream_cursor.get_untracked();
         let next: usize = if cur >= total_chars {
             AI_STREAM_PARTIAL_CHARS.min(total_chars)
@@ -111,12 +111,12 @@ pub fn mount_ai_studio_page(_state: &ShowcaseState, tokens: ThemeTokens) -> Node
         let _: bool = is_streaming.set_if_changed(next < total_chars);
         let _: bool = thinking_ms.set_if_changed(480 + (next as u64) * 2);
     };
-    let on_complete_stream = move |_: &UiEvent| {
+    let on_complete_stream = move |_: &Event| {
         let _: bool = stream_cursor.set_if_changed(total_chars);
         let _: bool = stream_content.set_if_changed(AI_STREAM_FULL_MARKDOWN.to_string());
         let _: bool = is_streaming.set_if_changed(false);
     };
-    let on_reset_stream = move |_: &UiEvent| {
+    let on_reset_stream = move |_: &Event| {
         let partial: usize = AI_STREAM_PARTIAL_CHARS.min(total_chars);
         let _: bool = stream_cursor.set_if_changed(partial);
         let _: bool =

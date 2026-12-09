@@ -63,24 +63,24 @@ impl CounterCard {
         let geometry: ThemeGeometry = tokens.get_geometry();
 
         let container_style: Style = style! {
-            FlexDirection::Column
-            Overflow::Hidden
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_XL))
-            Gap::new(SPACE_MD)
-            Background::new(palette.get_card())
-            Border::new(geometry.get_border_width(), palette.get_border())
-            Radius::new(geometry.get_radius_lg())
+            Flex::Direction(Column)
+            Layout::Overflow(Hidden)
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_XL))
+            Space::Gap(SPACE_MD)
+            Paint::Background(palette.get_card())
+            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+            Paint::Radius(geometry.get_radius_lg())
         };
         let text_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(20.0)
-            FontWeight::Bold
-            TextColor::new(palette.get_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(20.0)
+            Text::Weight(Bold)
+            Text::Color(palette.get_foreground())
         };
 
         let count_text = move || -> String { format!("Count: {}", count.get()) };
-        let on_increment = move |_: &UiEvent| {
+        let on_increment = move |_: &Event| {
             let _: bool = count.set(count.get_untracked() + 1);
         };
 

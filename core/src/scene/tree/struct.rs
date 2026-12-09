@@ -107,6 +107,17 @@ pub struct SceneTree {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) text_selection_spans: Vec<(NodeId, usize, usize)>,
+    /// Whether mobile touch-selection handles and floating Copy / Select All toolbar are currently active.
+    #[get(type(copy))]
+    pub(crate) touch_selection_active: bool,
+    /// Whether a mobile touch-selection teardrop handle is actively being dragged (hides floating toolbar during drag).
+    #[get(type(copy))]
+    pub(crate) touch_selection_dragging: bool,
+    /// Active `NodeKind::Input` node targeted by mobile touch selection when selecting inside an editable input.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) touch_selection_input_node: Option<NodeId>,
     /// Registry of live nodes with active backdrop-blur radii `(node_id, blur_radius)` for effect-dependency damage propagation.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]
@@ -227,7 +238,7 @@ pub struct SceneTree {
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) pending_interaction_events: Vec<(UiEventHandler, UiEvent)>,
+    pub(crate) pending_interaction_events: Vec<(EventHandler, Event)>,
 }
 
 /// Compact zero-allocation-on-query spatial child index for monotonic large containers (`child_count >= SPATIAL_INDEX_MIN_CHILDREN`).

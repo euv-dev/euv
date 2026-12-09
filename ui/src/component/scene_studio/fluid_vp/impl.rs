@@ -647,9 +647,9 @@ impl EuvFluidViewport {
         let _: bool = active_status.set_if_changed(init_telemetry);
         let runtime: Rc<RefCell<FluidViewportRuntime>> = Rc::new(RefCell::new(runtime_init));
         let canvas_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            CursorIcon::Crosshair
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Interact::Cursor(Crosshair)
         };
         let rt_paint: Rc<RefCell<FluidViewportRuntime>> = Rc::clone(&runtime);
         let paint_fluid = move |bounds: Rect, display_list: &mut DisplayList| {
@@ -689,8 +689,8 @@ impl EuvFluidViewport {
         };
         let rt_down: Rc<RefCell<FluidViewportRuntime>> = Rc::clone(&runtime);
         let scene_down: SceneHandle = ctx.get_scene().clone();
-        ctx.on_pointer_down(canvas_node, move |ev: &UiEvent| {
-            if let UiEventKind::PointerDown(pos) = ev.get_kind() {
+        ctx.on_pointer_down(canvas_node, move |ev: &Event| {
+            if let EventKind::PointerDown(pos) = ev.get_kind() {
                 let status_opt: Option<String> = rt_down.try_borrow_mut().ok().map(
                     |mut guard: RefMut<'_, FluidViewportRuntime>| {
                         let cur: Point = *pos;
@@ -715,8 +715,8 @@ impl EuvFluidViewport {
         });
         let rt_move: Rc<RefCell<FluidViewportRuntime>> = Rc::clone(&runtime);
         let scene_move: SceneHandle = ctx.get_scene().clone();
-        ctx.on_pointer_move(canvas_node, move |ev: &UiEvent| {
-            if let UiEventKind::PointerMove(pos) = ev.get_kind() {
+        ctx.on_pointer_move(canvas_node, move |ev: &Event| {
+            if let EventKind::PointerMove(pos) = ev.get_kind() {
                 let status_opt: Option<String> = rt_move.try_borrow_mut().ok().and_then(
                     |mut guard: RefMut<'_, FluidViewportRuntime>| {
                         if !guard.get_dragging() {
@@ -750,15 +750,15 @@ impl EuvFluidViewport {
             }
         });
         let rt_up: Rc<RefCell<FluidViewportRuntime>> = Rc::clone(&runtime);
-        ctx.on_pointer_up(canvas_node, move |_: &UiEvent| {
+        ctx.on_pointer_up(canvas_node, move |_: &Event| {
             if let Ok(mut guard) = rt_up.try_borrow_mut() {
                 guard.set_dragging(false);
             }
         });
         let rt_key: Rc<RefCell<FluidViewportRuntime>> = Rc::clone(&runtime);
         let scene_key: SceneHandle = ctx.get_scene().clone();
-        ctx.on_key(canvas_node, move |ev: &UiEvent| {
-            let UiEventKind::KeyDown(code, _) = ev.get_kind() else {
+        ctx.on_key(canvas_node, move |ev: &Event| {
+            let EventKind::KeyDown(code, _) = ev.get_kind() else {
                 return;
             };
             match code {

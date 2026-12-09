@@ -297,7 +297,7 @@ pub(crate) struct PreparedFlexItemMeta {
     pub(crate) explicit_max_main: Option<f32>,
     /// Whether child is a `Text` node with `TextOverflow::Clip`.
     pub(crate) is_unwrapped_clip_text: bool,
-    /// Whether child specifies a `Length::Px` main-axis dimension.
+    /// Whether child specifies a `Length::Number` main-axis dimension.
     pub(crate) has_px_main: bool,
 }
 

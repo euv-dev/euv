@@ -800,3 +800,113 @@ fn mobile_templates_harden_rotation_surface_rebind_and_crash_guards() {
     assert!(web_html.contains("if(!resp.ok)throw new Error('HTTP '+resp.status)"));
     let _: io::Result<()> = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn android_ios_and_harmony_uninstall_data_retention_config_and_artifacts() {
+    let root: PathBuf = create_temp_workspace("uninstall-retention", "0.68.0");
+    let icon_cb = |path: &Path, _size_px: u32| -> io::Result<()> { fs::write(path, b"PNG_STUB") };
+    let mut android_on: AndroidBuildConfig = AndroidBuildConfig::default();
+    assert!(android_on.get_retain_data_on_uninstall());
+    let _: &mut AndroidBuildConfig = android_on
+        .set_workspace_root(root.clone())
+        .set_build_dir(Some(root.join("android-on")))
+        .set_shell_only(true);
+    let on_report: AndroidBuildReport = build_android_apk(&android_on, Some(&icon_cb)).unwrap();
+    let on_manifest: String =
+        fs::read_to_string(on_report.get_build_dir().join("AndroidManifest.xml")).unwrap();
+    assert!(on_manifest.contains("android:hasFragileUserData=\"true\""));
+    assert!(on_manifest.contains("android:allowBackup=\"true\""));
+    assert!(on_manifest.contains("android:fullBackupContent=\"@xml/backup_rules\""));
+    assert!(on_manifest.contains("android:dataExtractionRules=\"@xml/data_extraction_rules\""));
+    let backup_rules: String =
+        fs::read_to_string(on_report.get_build_dir().join("res/xml/backup_rules.xml")).unwrap();
+    assert!(backup_rules.contains("<include domain=\"sharedpref\" path=\".\" />"));
+    assert!(backup_rules.contains("<include domain=\"file\" path=\"euv_prefs/\" />"));
+    let extraction_rules: String = fs::read_to_string(
+        on_report
+            .get_build_dir()
+            .join("res/xml/data_extraction_rules.xml"),
+    )
+    .unwrap();
+    assert!(extraction_rules.contains("<cloud-backup>"));
+    assert!(extraction_rules.contains("<device-transfer>"));
+    assert!(extraction_rules.contains("<include domain=\"sharedpref\" path=\".\" />"));
+    assert!(extraction_rules.contains("<include domain=\"file\" path=\"euv_prefs/\" />"));
+    let mut android_off: AndroidBuildConfig = AndroidBuildConfig::default();
+    let _: &mut AndroidBuildConfig = android_off
+        .set_workspace_root(root.clone())
+        .set_build_dir(Some(root.join("android-off")))
+        .set_retain_data_on_uninstall(false)
+        .set_shell_only(true);
+    let off_report: AndroidBuildReport = build_android_apk(&android_off, Some(&icon_cb)).unwrap();
+    let off_manifest: String =
+        fs::read_to_string(off_report.get_build_dir().join("AndroidManifest.xml")).unwrap();
+    assert!(off_manifest.contains("android:hasFragileUserData=\"false\""));
+    assert!(off_manifest.contains("android:allowBackup=\"false\""));
+    assert!(!off_manifest.contains("android:fullBackupContent"));
+    assert!(!off_manifest.contains("android:dataExtractionRules"));
+    assert!(
+        !off_report
+            .get_build_dir()
+            .join("res/xml/backup_rules.xml")
+            .exists()
+    );
+    assert!(APPLE_IOS_FRAMEWORKS.contains(&"Security"));
+    let mut ios_cfg: AppleBuildConfig = AppleBuildConfig::default();
+    let _: &mut AppleBuildConfig = ios_cfg
+        .set_workspace_root(root.clone())
+        .set_target_kind(AppleTargetKind::IosSim)
+        .set_shell_only(true)
+        .set_no_launch(true);
+    let ios_report: AppleBuildReport = build_apple_bundle(&ios_cfg, Some(&icon_cb)).unwrap();
+    let ios_main_m: String = fs::read_to_string(ios_report.get_build_dir().join("main.m")).unwrap();
+    assert!(ios_main_m.contains("#import <Security/Security.h>"));
+    assert!(ios_main_m.contains("kSecClassGenericPassword"));
+    assert!(ios_main_m.contains("kSecAttrAccessibleAfterFirstUnlock"));
+    assert!(ios_main_m.contains("euvRehydrateUserDefaultsFromKeychainIfEmpty()"));
+    let mut harmony_on: HarmonyBuildConfig = HarmonyBuildConfig::default();
+    assert!(harmony_on.get_retain_data_on_uninstall());
+    let _: &mut HarmonyBuildConfig = harmony_on
+        .set_workspace_root(root.clone())
+        .set_out_dir(Some(root.join("harmony-on")))
+        .set_shell_only(true);
+    let h_on_report: HarmonyBuildReport = build_harmony_app(&harmony_on, Some(&icon_cb)).unwrap();
+    let h_on_app: String =
+        fs::read_to_string(h_on_report.get_out_dir().join("AppScope/app.json5")).unwrap();
+    let h_on_mod: String = fs::read_to_string(
+        h_on_report
+            .get_out_dir()
+            .join("entry/src/main/module.json5"),
+    )
+    .unwrap();
+    assert!(h_on_app.contains("\"allowBackup\": true"));
+    assert!(h_on_mod.contains("\"name\": \"allowBackup\""));
+    assert!(h_on_mod.contains("\"value\": \"true\""));
+    let h_on_mod_json: Value = from_str(&h_on_mod).unwrap();
+    assert_eq!(
+        h_on_mod_json["module"]["metadata"][0]["name"].as_str(),
+        Some("allowBackup")
+    );
+    assert_eq!(
+        h_on_mod_json["module"]["metadata"][0]["value"].as_str(),
+        Some("true")
+    );
+    let mut harmony_off: HarmonyBuildConfig = HarmonyBuildConfig::default();
+    let _: &mut HarmonyBuildConfig = harmony_off
+        .set_workspace_root(root.clone())
+        .set_out_dir(Some(root.join("harmony-off")))
+        .set_retain_data_on_uninstall(false)
+        .set_shell_only(true);
+    let h_off_report: HarmonyBuildReport = build_harmony_app(&harmony_off, Some(&icon_cb)).unwrap();
+    let h_off_app: String =
+        fs::read_to_string(h_off_report.get_out_dir().join("AppScope/app.json5")).unwrap();
+    let h_off_mod: String = fs::read_to_string(
+        h_off_report
+            .get_out_dir()
+            .join("entry/src/main/module.json5"),
+    )
+    .unwrap();
+    assert!(h_off_app.contains("\"allowBackup\": false"));
+    assert!(h_off_mod.contains("\"value\": \"false\""));
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+}

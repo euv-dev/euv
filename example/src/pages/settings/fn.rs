@@ -92,58 +92,58 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
         style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_XS)
-            Background::new(live_p.get_background())
-            Border::new(live_g.get_border_width(), live_p.get_border())
-            Radius::new(live_g.get_radius_md())
-            Overflow::Hidden
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_XS)
+            Paint::Background(live_p.get_background())
+            Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
+            Paint::Radius(live_g.get_radius_md())
+            Layout::Overflow(Hidden)
         }
     };
     let contrast_head_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(13.0)
-            FontWeight::SemiBold
-            TextColor::new(live.get_palette().get_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(13.0)
+            Text::Weight(SemiBold)
+            Text::Color(live.get_palette().get_foreground())
         }
     };
     let contrast_body_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.0)
-            TextColor::new(live.get_palette().get_muted_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.0)
+            Text::Color(live.get_palette().get_muted_foreground())
         }
     };
     let column_block_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_SM)
     };
     let section_heading_style = move || -> Style {
         let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(13.5)
-            FontWeight::SemiBold
-            TextColor::new(live_p.surface(SurfaceRole::Card).get_fg())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(13.5)
+            Text::Weight(SemiBold)
+            Text::Color(live_p.surface(SurfaceRole::Card).get_fg())
         }
     };
     let section_sub_style = move || -> Style {
         let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.0)
-            TextColor::new(live_p.get_muted_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.0)
+            Text::Color(live_p.get_muted_foreground())
         }
     };
     let row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexWrap::Wrap
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Flex::Wrap(Wrap)
+        Space::Gap(SPACE_SM)
     };
     let mut mode_head_node: NodeId = NodeId::default();
     let mut mode_sub_node: NodeId = NodeId::default();
@@ -450,19 +450,19 @@ pub(crate) fn mount_settings_runtime_card(
     .bordered(true)
     .mount();
     let action_log_text = move || -> String { action_log.get() };
-    let on_open_github = move |_: &UiEvent| {
+    let on_open_github = move |_: &Event| {
         let _: bool = open_external_url(PROJECT_GITHUB_URL);
         let _: bool = action_log.set(SETTINGS_ACTION_LOG_GITHUB.to_string());
     };
-    let on_reset_defaults = move |_: &UiEvent| {
+    let on_reset_defaults = move |_: &Event| {
         state_reset.reset_preferences_to_defaults();
         let _: bool = action_log.set(SETTINGS_ACTION_LOG_RESET.to_string());
     };
     let text_log_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        FontFamily::Monospace
-        TextColor::new(palette.get_primary())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Family(Monospace)
+        Text::Color(palette.get_primary())
     };
     view! {
         EuvCard {
@@ -581,29 +581,29 @@ pub(crate) fn mount_settings_adaptive_render_card(
         )
     };
     let grid_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        GridColumns::new(2)
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Layout::GridColumns(2)
+        Space::Gap(SPACE_SM)
     };
     let cell_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Padding::new(Edges::all(SPACE_SM))
-        Gap::new(SPACE_XS)
-        Background::new(palette.get_background())
-        Border::new(geometry.get_border_width(), palette.get_border())
-        Radius::new(geometry.get_radius_sm())
-        Overflow::Hidden
+        Size::Width(Length::Percent(100.0))
+        Space::Padding(Edges::all(SPACE_SM))
+        Space::Gap(SPACE_XS)
+        Paint::Background(palette.get_background())
+        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+        Paint::Radius(geometry.get_radius_sm())
+        Layout::Overflow(Hidden)
     };
     let kpi_label_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(11.5)
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(11.5)
+        Text::Color(palette.get_muted_foreground())
     };
     let kpi_val_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(13.0)
-        FontWeight::SemiBold
-        TextColor::new(palette.get_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(13.0)
+        Text::Weight(SemiBold)
+        Text::Color(palette.get_foreground())
     };
     let card_node: NodeId = view! {
         EuvCard {
@@ -747,7 +747,7 @@ pub(crate) fn mount_settings_hot_update_card(state: &ShowcaseState, tokens: Them
     .bordered(true)
     .mount();
     let route_sig: Signal<String> = state.get_route();
-    let on_open_dynamic = move |_: &UiEvent| {
+    let on_open_dynamic = move |_: &Event| {
         let _: bool = route_sig.set_if_changed(ROUTE_DYNAMIC.to_string());
     };
     view! {

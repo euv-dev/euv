@@ -851,12 +851,12 @@ pub(crate) fn resolve_diff_available_width(
     let mut cap: Option<f32> = None;
     if let Some(st) = style_override {
         let lay: LayoutStyle = st.get_layout();
-        if let Length::Px(px) = lay.get_width()
+        if let Length::Number(px) = lay.get_width()
             && px > 0.0
         {
             cap = Some(cap.map_or(px, |prev: f32| prev.min(px)));
         }
-        if let Length::Px(px) = lay.get_max_width()
+        if let Length::Number(px) = lay.get_max_width()
             && px > 0.0
         {
             cap = Some(cap.map_or(px, |prev: f32| prev.min(px)));

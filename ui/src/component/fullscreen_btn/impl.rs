@@ -195,24 +195,24 @@ impl EuvFullscreenButton {
     #[must_use]
     pub fn on_click<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        CallbackFn: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&Event) + 'static,
     {
         let _: &mut Self = self.set_on_click(Some(Rc::new(RefCell::new(handler))));
         self
     }
 
-    /// Registers a pre-wrapped shared `UiEventHandler` click callback.
+    /// Registers a pre-wrapped shared `EventHandler` click callback.
     ///
     /// # Arguments
     ///
     /// - `Self` - Source fullscreen button descriptor.
-    /// - `UiEventHandler` - Shared click handler handle.
+    /// - `EventHandler` - Shared click handler handle.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated fullscreen button descriptor.
     #[must_use]
-    pub(crate) fn on_click_handler(mut self, handler: UiEventHandler) -> Self {
+    pub(crate) fn on_click_handler(mut self, handler: EventHandler) -> Self {
         let _: &mut Self = self.set_on_click(Some(handler));
         self
     }
@@ -298,7 +298,7 @@ impl EuvFullscreenButton {
         let hide_opt: Option<Signal<bool>> = *hide_when_fullscreen;
         let custom_label_rc: Option<Rc<str>> = a11y_label.as_deref().map(Rc::from);
         let custom_hint_rc: Option<Rc<str>> = a11y_hint.as_deref().map(Rc::from);
-        let user_click_opt: Option<UiEventHandler> = on_click.as_ref().map(Rc::clone);
+        let user_click_opt: Option<EventHandler> = on_click.as_ref().map(Rc::clone);
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_mode: EuvFullscreenButtonMode =
             Self::resolve_mode_untracked(static_mode, fs_opt, reactive_mode);
@@ -314,9 +314,9 @@ impl EuvFullscreenButton {
                 .get_paint();
         let btn_node: NodeId = tree.create_view(init_style);
         let canvas_style: Style = style! {
-            Width::new(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
-            Height::new(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
-            FlexShrink::new(0.0)
+            Size::Width(Length::Number(FULLSCREEN_BTN_ICON_SIZE))
+            Size::Height(Length::Number(FULLSCREEN_BTN_ICON_SIZE))
+            Flex::Shrink(0.0)
         };
         let paint_icon: CanvasDrawCallback = Rc::new(RefCell::new(
             move |bounds: Rect, display_list: &mut DisplayList| {
@@ -336,9 +336,9 @@ impl EuvFullscreenButton {
         tree.append_child(btn_node, icon_canvas);
         let hovered_sig: Signal<bool> = Signal::new(false);
         let pressed_sig: Signal<bool> = Signal::new(false);
-        let click_action: UiEventHandler = {
-            let user_cb: Option<UiEventHandler> = user_click_opt.as_ref().map(Rc::clone);
-            Rc::new(RefCell::new(move |ui_event: &UiEvent| {
+        let click_action: EventHandler = {
+            let user_cb: Option<EventHandler> = user_click_opt.as_ref().map(Rc::clone);
+            Rc::new(RefCell::new(move |ui_event: &Event| {
                 if let Some(fs_sig) = fs_opt {
                     let next_open: bool = if reactive_mode {
                         !fs_sig.get_untracked()
@@ -354,26 +354,26 @@ impl EuvFullscreenButton {
                 }
             }))
         };
-        let enter_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let enter_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             let _: bool = hovered_sig.set_if_changed(true);
         }));
-        let leave_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let leave_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             let _: bool = hovered_sig.set_if_changed(false);
             let _: bool = pressed_sig.set_if_changed(false);
         }));
-        let down_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let down_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             let _: bool = pressed_sig.set_if_changed(true);
         }));
-        let up_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let up_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             let _: bool = pressed_sig.set_if_changed(false);
         }));
-        let cancel_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let cancel_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             let _: bool = hovered_sig.set_if_changed(false);
             let _: bool = pressed_sig.set_if_changed(false);
         }));
-        let key_user_ref: Option<UiEventHandler> = user_click_opt;
-        let key_handler: UiEventHandler = Rc::new(RefCell::new(move |ui_event: &UiEvent| {
-            let UiEventKind::KeyDown(code, _) = ui_event.get_kind() else {
+        let key_user_ref: Option<EventHandler> = user_click_opt;
+        let key_handler: EventHandler = Rc::new(RefCell::new(move |ui_event: &Event| {
+            let EventKind::KeyDown(code, _) = ui_event.get_kind() else {
                 return;
             };
             if matches!(code, KeyCode::Escape | KeyCode::Back) {
@@ -478,8 +478,8 @@ impl EuvFullscreenButton {
                                 let btn_sz: f32 = live_g.get_control_sm();
                                 let _: &mut LayoutStyle = st
                                     .get_mut_layout()
-                                    .set_width(Length::Px(btn_sz))
-                                    .set_height(Length::Px(btn_sz));
+                                    .set_width(Length::Number(btn_sz))
+                                    .set_height(Length::Number(btn_sz));
                             }
                             if hidden_changed {
                                 let next_display: Display = if is_hidden {

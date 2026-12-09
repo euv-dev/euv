@@ -29,8 +29,8 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         let _: bool = stats_sig.set_if_changed(existing_scene.stats());
     }
     let viewport: NodeId = host.mount_viewport(style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
+        Size::Width(Length::Percent(100.0))
+        Size::Height(Length::Percent(100.0))
     });
     #[cfg(target_arch = "wasm32")]
     {
@@ -38,7 +38,7 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         let perm_status_sig: Signal<String> = state.get_water_sensor_perm_status();
         let cell_perm: Rc<RefCell<Option<GyroLiquidGameScene>>> = Rc::clone(&scene_cell);
         let requested_once: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-        ctx_perm.on_pointer_down(viewport, move |_: &UiEvent| {
+        ctx_perm.on_pointer_down(viewport, move |_: &Event| {
             if requested_once.replace(true) {
                 return;
             }
@@ -66,12 +66,12 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         let live: ThemeTokens = use_live_tokens(tokens);
         let height_val: f32 = adaptive_viewport_height(vp_sig.get().get_height());
         style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(height_val))
-            Overflow::Hidden
-            Border::new(live.get_geometry().get_border_width(), live.get_palette().get_border())
-            Radius::new(live.get_geometry().get_radius_md())
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(height_val))
+            Layout::Overflow(Hidden)
+            Paint::Border(Border::new(live.get_geometry().get_border_width(), live.get_palette().get_border()))
+            Paint::Radius(live.get_geometry().get_radius_md())
         }
     };
     let viewport_frame: NodeId = view! {
@@ -235,12 +235,12 @@ fn mount_water_viewport_card(
     let telemetry_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(20.0))
-            Overflow::Hidden
-            FontSize::new(12.0)
-            FontFamily::Monospace
-            TextColor::new(live.get_palette().get_muted_foreground())
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(20.0))
+            Layout::Overflow(Hidden)
+            Text::Size(12.0)
+            Text::Family(Monospace)
+            Text::Color(live.get_palette().get_muted_foreground())
         }
     };
     let telemetry_text = move || -> String {
@@ -263,9 +263,9 @@ fn mount_water_viewport_card(
         )
     };
     let column_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
-        Overflow::Hidden
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_SM)
+        Layout::Overflow(Hidden)
     };
     view! {
         EuvCard {
@@ -309,13 +309,13 @@ fn mount_water_fullscreen_portal(
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let fs_viewport: NodeId = host.mount_viewport(style! {
-        Position::Absolute
-        Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
-        Overflow::Hidden
-        StopScrollPropagation::new(true)
-        StopEventPropagation::new(true)
+        Layout::Position(Absolute)
+        Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+        Size::Width(Length::Percent(100.0))
+        Size::Height(Length::Percent(100.0))
+        Layout::Overflow(Hidden)
+        Interact::StopScroll(true)
+        Interact::StopEvent(true)
     });
     let hud_telemetry = move || -> String {
         let source_val: GyroLiquidStats = stats_sig.get();
@@ -335,17 +335,17 @@ fn mount_water_fullscreen_portal(
             resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
         let hp: Edges = fs_lay.get_header_padding();
         style! {
-            Position::Absolute
-            Inset::new(Some(hp.get_top()), None, None, Some(hp.get_left()))
-            FlexDirection::Row
-            Height::new(Length::Px(live_geometry.get_control_sm()))
-            Padding::new(Edges::symmetric(0.0, SPACE_MD))
-            Radius::new(live_geometry.get_radius_sm())
-            Background::new(chip_surface.get_bg())
-            Border::new(live_geometry.get_border_width(), chip_surface.get_border())
-            live_geometry.get_shadow_xs()
-            AlignItems::Center
-            PointerEvents::None
+            Layout::Position(Absolute)
+            Space::Inset(Inset::new(Some(hp.get_top()), None, None, Some(hp.get_left())))
+            Flex::Direction(Row)
+            Size::Height(Length::Number(live_geometry.get_control_sm()))
+            Space::Padding(Edges::symmetric(0.0, SPACE_MD))
+            Paint::Radius(live_geometry.get_radius_sm())
+            Paint::Background(chip_surface.get_bg())
+            Paint::Border(Border::new(live_geometry.get_border_width(), chip_surface.get_border()))
+            Paint::Shadow(live_geometry.get_shadow_xs())
+            Flex::AlignItems(Center)
+            Interact::PointerEvents(None)
         }
     };
     let hud_chip_text_style = move || -> Style {
@@ -353,10 +353,10 @@ fn mount_water_fullscreen_portal(
         let chip_surface: SurfaceColors =
             resolve_toolbar_action_surface(live_palette, false, false);
         style! {
-            FontSize::new(12.5)
-            FontWeight::SemiBold
-            TextColor::new(chip_surface.get_fg())
-            TextOverflow::Clip
+            Text::Size(12.5)
+            Text::Weight(SemiBold)
+            Text::Color(chip_surface.get_fg())
+            Text::Overflow(Clip)
         }
     };
     let exit_btn: NodeId = EuvFullscreenButton::exit(tokens)
@@ -366,31 +366,31 @@ fn mount_water_fullscreen_portal(
         let (top_inset, right_inset): (f32, f32) =
             resolve_fullscreen_corner_insets(vp_sig.get(), safe_sig.get());
         style! {
-            Position::Absolute
-            Inset::new(Some(top_inset), Some(right_inset), None, None)
-            ZIndex::new(2)
+            Layout::Position(Absolute)
+            Space::Inset(Inset::new(Some(top_inset), Some(right_inset), None, None))
+            Layout::ZIndex(2)
         }
     };
     let init_dark_p: ThemePalette =
         ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark)
             .get_palette();
     let portal_style: Style = style! {
-        FlexDirection::Column
-        Display::None
-        Position::Fixed
-        Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
-        Padding::new(Edges::all(0.0))
-        Margin::new(Edges::all(0.0))
-        Background::new(init_dark_p.get_media_surface())
-        Border::new(0.0, COLOR_TRANSPARENT)
-        Radius::new(0.0)
-        Overflow::Hidden
-        PointerEvents::None
-        StopScrollPropagation::new(true)
-        StopEventPropagation::new(true)
-        ZIndex::new(Z_INDEX_FULLSCREEN)
+        Flex::Direction(Column)
+        Layout::Display(None)
+        Layout::Position(Fixed)
+        Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+        Size::Width(Length::Percent(100.0))
+        Size::Height(Length::Percent(100.0))
+        Space::Padding(Edges::all(0.0))
+        Space::Margin(Edges::all(0.0))
+        Paint::Background(init_dark_p.get_media_surface())
+        Paint::Border(Border::new(0.0, COLOR_TRANSPARENT))
+        Paint::Radius(0.0)
+        Layout::Overflow(Hidden)
+        Interact::PointerEvents(None)
+        Interact::StopScroll(true)
+        Interact::StopEvent(true)
+        Layout::ZIndex(Z_INDEX_FULLSCREEN)
     };
     let portal: NodeId = view! {
         portal {
@@ -409,10 +409,10 @@ fn mount_water_fullscreen_portal(
             }
         }
     };
-    ctx.on_key(portal, move |ui_event: &UiEvent| {
+    ctx.on_key(portal, move |ui_event: &Event| {
         if matches!(
             ui_event.get_kind(),
-            UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+            EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
         ) && open.get_untracked()
         {
             let _: bool = open.set_if_changed(false);

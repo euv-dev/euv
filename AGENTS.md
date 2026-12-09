@@ -28,7 +28,8 @@ Mandatory architectural, verification, coverage, panic-forensics, and governance
 
 ### 2.1 Macros, UI Assembly & Semantic Hygiene
 
-- **Pure Component Assembly & Keyless Style Macros**: Compose pages from `euv-ui` components rather than raw layout boilerplate; pre-bind keyless styles outside view trees with one typed rule per line and zero semicolons; keep multi-statement closures outside macros.
+- **Pure Component Assembly & Keyless Style Macros**: Compose pages from `euv-ui` components rather than raw layout boilerplate; pre-bind keyless styles outside view trees with one typed 7-domain enum rule per line (`Flex`, `Layout`, `Size`, `Space`, `Paint`, `Text`, `Interact`, e.g. `Flex::Direction(Column)`, `Size::Width(Length::Number(120.0))`) and zero semicolons; place `#[component]` on `struct` declarations (never on `impl`); keep multi-statement closures outside macros.
+- **Syntax & Public API Documentation Sync**: Whenever macro/DSL syntax or public APIs change, synchronously update root and all crate `README.md` files, `docs/docs/` guides and component references, crate rustdoc examples, and `~/.agents/skills/euv` references so zero stale pre-refactor syntax remains (keeping human-facing `README.md` files strictly free of AI/agent governance).
 - **Reactive State, Accessors & Rust Hygiene**: Mutate reactive state through setter methods rather than direct field writes, prefer generated accessors, keep pure-English identifiers and docstrings, and enforce `~/.agents/skills/rust-standards` without exception.
 
 ### 2.2 Verification, Coverage, Panic Forensics & Devtools Isolation

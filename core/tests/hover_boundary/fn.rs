@@ -46,16 +46,16 @@ fn test_hover_clears_when_pointer_moves_outside_viewport_all_edges() {
     let _: NodeId = app.mount(move || -> NodeId {
         let mut ctx: Context = current_context();
         let mut style: Style = Style::default()
-            .width(Length::Px(400.0))
-            .height(Length::Px(300.0))
+            .width(Length::Number(400.0))
+            .height(Length::Number(300.0))
             .background(Color::hex(0x1E293B));
         style.get_mut_paint().set_cursor(CursorIcon::Pointer);
         let box_id: NodeId = ctx.view(style);
-        ctx.on_hover(box_id, move |ev: &UiEvent| match ev.get_kind() {
-            UiEventKind::PointerEnter => {
+        ctx.on_hover(box_id, move |ev: &Event| match ev.get_kind() {
+            EventKind::PointerEnter => {
                 enters_c.set(enters_c.get().saturating_add(1));
             }
-            UiEventKind::PointerLeave => {
+            EventKind::PointerLeave => {
                 leaves_c.set(leaves_c.get().saturating_add(1));
             }
             _ => {}
@@ -139,19 +139,19 @@ fn test_hover_outside_viewport_never_hits_overflowing_or_edge_nodes() {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(300.0))
-                .height(Length::Px(200.0)),
+                .width(Length::Number(300.0))
+                .height(Length::Number(200.0)),
         );
         let mut wide_style: Style = Style::default()
-            .width(Length::Px(600.0))
-            .height(Length::Px(400.0))
+            .width(Length::Number(600.0))
+            .height(Length::Number(400.0))
             .background(Color::hex(0x2563EB));
         wide_style.get_mut_layout().set_position(Position::Absolute);
         wide_style.get_mut_paint().set_cursor(CursorIcon::Pointer);
         let wide_id: NodeId = ctx.view(wide_style);
         let mut neg_style: Style = Style::default()
-            .width(Length::Px(120.0))
-            .height(Length::Px(120.0))
+            .width(Length::Number(120.0))
+            .height(Length::Number(120.0))
             .background(Color::hex(0x0EA5E9));
         neg_style.get_mut_layout().set_position(Position::Absolute);
         neg_style
@@ -159,13 +159,13 @@ fn test_hover_outside_viewport_never_hits_overflowing_or_edge_nodes() {
             .set_transform(Transform2D::new(-60.0, -30.0, 1.0, 1.0, 0.0));
         neg_style.get_mut_paint().set_cursor(CursorIcon::Pointer);
         let neg_id: NodeId = ctx.view(neg_style);
-        ctx.on_hover(wide_id, move |ev: &UiEvent| {
-            if matches!(ev.get_kind(), UiEventKind::PointerEnter) {
+        ctx.on_hover(wide_id, move |ev: &Event| {
+            if matches!(ev.get_kind(), EventKind::PointerEnter) {
                 enters_wide.set(enters_wide.get().saturating_add(1));
             }
         });
-        ctx.on_hover(neg_id, move |ev: &UiEvent| {
-            if matches!(ev.get_kind(), UiEventKind::PointerEnter) {
+        ctx.on_hover(neg_id, move |ev: &Event| {
+            if matches!(ev.get_kind(), EventKind::PointerEnter) {
                 enters_neg.set(enters_neg.get().saturating_add(1));
             }
         });
@@ -215,28 +215,28 @@ fn test_pointer_leave_clears_hover_and_scroll_does_not_rehover() {
         let scroll: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(300.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(300.0)),
         );
         let mut item_style: Style = Style::default()
-            .width(Length::Px(380.0))
-            .height(Length::Px(200.0))
+            .width(Length::Number(380.0))
+            .height(Length::Number(200.0))
             .background(Color::hex(0x1E293B));
         item_style.get_mut_paint().set_cursor(CursorIcon::Pointer);
         let item_id: NodeId = ctx.view(item_style);
-        ctx.on_hover(item_id, move |ev: &UiEvent| match ev.get_kind() {
-            UiEventKind::PointerEnter => {
+        ctx.on_hover(item_id, move |ev: &Event| match ev.get_kind() {
+            EventKind::PointerEnter => {
                 enters_c.set(enters_c.get().saturating_add(1));
             }
-            UiEventKind::PointerLeave => {
+            EventKind::PointerLeave => {
                 leaves_c.set(leaves_c.get().saturating_add(1));
             }
             _ => {}
         });
         let filler: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(380.0))
-                .height(Length::Px(800.0)),
+                .width(Length::Number(380.0))
+                .height(Length::Number(800.0)),
         );
         ctx.append_many(scroll, &[item_id, filler]);
         item_c.set(item_id);
@@ -288,12 +288,12 @@ fn test_focus_lost_clears_hover_and_resets_cursor() {
     let _: NodeId = app.mount(move || -> NodeId {
         let mut ctx: Context = current_context();
         let mut style: Style = Style::default()
-            .width(Length::Px(320.0))
-            .height(Length::Px(240.0));
+            .width(Length::Number(320.0))
+            .height(Length::Number(240.0));
         style.get_mut_paint().set_cursor(CursorIcon::Pointer);
         let btn_id: NodeId = ctx.view(style);
-        ctx.on_hover(btn_id, move |ev: &UiEvent| {
-            if matches!(ev.get_kind(), UiEventKind::PointerLeave) {
+        ctx.on_hover(btn_id, move |ev: &Event| {
+            if matches!(ev.get_kind(), EventKind::PointerLeave) {
                 leaves_c.set(leaves_c.get().saturating_add(1));
             }
         });
@@ -322,22 +322,22 @@ fn test_active_drag_continues_outside_viewport_without_spurious_hover() {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(300.0))
-                .height(Length::Px(200.0)),
+                .width(Length::Number(300.0))
+                .height(Length::Number(200.0)),
         );
         let drag_id: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(200.0))
-                .height(Length::Px(120.0))
+                .width(Length::Number(200.0))
+                .height(Length::Number(120.0))
                 .background(Color::hex(0x0EA5E9)),
         );
-        ctx.on_pointer_down(drag_id, |_: &UiEvent| {});
-        ctx.on_pointer_move(drag_id, move |_: &UiEvent| {
+        ctx.on_pointer_down(drag_id, |_: &Event| {});
+        ctx.on_pointer_move(drag_id, move |_: &Event| {
             drag_moves_c.set(drag_moves_c.get().saturating_add(1));
         });
         let mut overflow_style: Style = Style::default()
-            .width(Length::Px(200.0))
-            .height(Length::Px(120.0))
+            .width(Length::Number(200.0))
+            .height(Length::Number(120.0))
             .background(Color::hex(0x22C55E));
         overflow_style
             .get_mut_layout()
@@ -346,8 +346,8 @@ fn test_active_drag_continues_outside_viewport_without_spurious_hover() {
             .get_mut_paint()
             .set_transform(Transform2D::new(320.0, 0.0, 1.0, 1.0, 0.0));
         let overflow_id: NodeId = ctx.view(overflow_style);
-        ctx.on_hover(overflow_id, move |ev: &UiEvent| {
-            if matches!(ev.get_kind(), UiEventKind::PointerEnter) {
+        ctx.on_hover(overflow_id, move |ev: &Event| {
+            if matches!(ev.get_kind(), EventKind::PointerEnter) {
                 outside_enters_c.set(outside_enters_c.get().saturating_add(1));
             }
         });
@@ -507,14 +507,14 @@ fn mount_scrollable_hover_list(
         let scroll_id: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(list_w))
-                .height(Length::Px(list_h)),
+                .width(Length::Number(list_w))
+                .height(Length::Number(list_h)),
         );
         let mut mounted: Vec<NodeId> = Vec::with_capacity(item_count);
         for idx in 0..item_count {
             let mut row_style: Style = Style::default()
-                .width(Length::Px(item_w))
-                .height(Length::Px(80.0))
+                .width(Length::Number(item_w))
+                .height(Length::Number(80.0))
                 .flex_shrink(0.0)
                 .background(Color::hex(0x1E293B));
             row_style.get_mut_paint().set_cursor(CursorIcon::Pointer);
@@ -523,12 +523,12 @@ fn mount_scrollable_hover_list(
             let p_sig: Signal<bool> = prs_c[idx];
             let ec: Rc<Cell<u32>> = Rc::clone(&enters_c);
             let lc: Rc<Cell<u32>> = Rc::clone(&leaves_c);
-            ctx.on_hover(item_id, move |ev: &UiEvent| match ev.get_kind() {
-                UiEventKind::PointerEnter => {
+            ctx.on_hover(item_id, move |ev: &Event| match ev.get_kind() {
+                EventKind::PointerEnter => {
                     let _: bool = h_sig.set_if_changed(true);
                     ec.set(ec.get().saturating_add(1));
                 }
-                UiEventKind::PointerLeave => {
+                EventKind::PointerLeave => {
                     let _: bool = h_sig.set_if_changed(false);
                     let _: bool = p_sig.set_if_changed(false);
                     lc.set(lc.get().saturating_add(1));
@@ -536,11 +536,11 @@ fn mount_scrollable_hover_list(
                 _ => {}
             });
             let p_down: Signal<bool> = prs_c[idx];
-            ctx.on_pointer_down(item_id, move |_: &UiEvent| {
+            ctx.on_pointer_down(item_id, move |_: &Event| {
                 let _: bool = p_down.set_if_changed(true);
             });
             let p_up: Signal<bool> = prs_c[idx];
-            ctx.on_pointer_up(item_id, move |_: &UiEvent| {
+            ctx.on_pointer_up(item_id, move |_: &Event| {
                 let _: bool = p_up.set_if_changed(false);
             });
             mounted.push(item_id);
@@ -794,26 +794,26 @@ fn test_hover_clears_and_fires_leave_on_freeze_route_switch_hide_and_dispose() {
         let root: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(300.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(300.0)),
         );
         let page: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(300.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(300.0)),
         );
         let item: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(300.0))
-                .height(Length::Px(80.0))
+                .width(Length::Number(300.0))
+                .height(Length::Number(80.0))
                 .background(Color::hex(0x1E293B)),
         );
-        ctx.on_hover(item, move |ev: &UiEvent| match ev.get_kind() {
-            UiEventKind::PointerEnter => {
+        ctx.on_hover(item, move |ev: &Event| match ev.get_kind() {
+            EventKind::PointerEnter => {
                 let _: bool = hovered_sig.set_if_changed(true);
             }
-            UiEventKind::PointerLeave => {
+            EventKind::PointerLeave => {
                 let _: bool = hovered_sig.set_if_changed(false);
                 leaves_c.set(leaves_c.get().saturating_add(1));
             }
@@ -875,7 +875,7 @@ fn test_window_resize_and_live_resize_always_render_non_blank_pixels() {
             let card: NodeId = ctx.view(
                 Style::default()
                     .width(Length::Percent(60.0))
-                    .height(Length::Px(180.0))
+                    .height(Length::Number(180.0))
                     .background(Color::hex(0x2563EB)),
             );
             ctx.append(root, card);

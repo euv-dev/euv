@@ -11,7 +11,26 @@ impl Default for AppConfig {
         Self {
             window: WindowConfig::default(),
             clear_color: COLOR_WHITE,
+            retain_data_on_uninstall: true,
         }
+    }
+}
+
+/// Fluent builder helpers for `AppConfig`.
+impl AppConfig {
+    /// Configures whether persistent user preferences should survive app uninstall and reinstall cycles where supported by the OS.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to enable OS data retention on uninstall (default), `false` to opt out.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated application configuration.
+    #[must_use]
+    pub fn retain_data_on_uninstall(mut self, retain: bool) -> Self {
+        let _: &mut Self = self.set_retain_data_on_uninstall(retain);
+        self
     }
 }
 
@@ -265,6 +284,17 @@ impl App {
         let _: bool = context.get_theme_mode().set(initial_system_theme);
         let _: bool = context.get_system_prefers_dark().set(initial_system_dark);
         context.set_storage(platform.persistent_storage());
+        #[cfg(target_arch = "wasm32")]
+        if config.get_retain_data_on_uninstall() {
+            let _: bool = web_request_persistent_storage();
+        }
+        #[cfg(target_os = "ios")]
+        {
+            ios_set_retain_data_on_uninstall(config.get_retain_data_on_uninstall());
+            if config.get_retain_data_on_uninstall() {
+                let _: bool = ios_rehydrate_user_defaults_from_keychain();
+            }
+        }
         let _: bool = context.get_safe_area().set(window_state.get_safe_area());
         let _: bool = context.get_orientation().set(ScreenOrientation::from_size(
             window_state.get_logical_width(),
@@ -341,6 +371,12 @@ impl App {
             text_last_click_node: None,
             text_last_click_pos: None,
             text_last_click_age_secs: 10.0,
+            touch_sel_drag_handle: None,
+            touch_sel_drag_pointer_id: None,
+            touch_sel_fixed_node: None,
+            touch_sel_fixed_char: 0,
+            touch_sel_grab_offset_y: 0.0,
+            touch_sel_toolbar_pressed: None,
             active_pointers: HashMap::new(),
             active_pointer_devices: HashMap::new(),
             gesture_origin: None,
@@ -1523,7 +1559,7 @@ impl App {
         if hover_stale && !cancel_pointers {
             self.clear_hover_chain();
         }
-        let pending_teardown: Vec<(UiEventHandler, UiEvent)> =
+        let pending_teardown: Vec<(EventHandler, Event)> =
             self.get_scene().take_pending_interaction_events();
         if !pending_teardown.is_empty() {
             Self::invoke_callbacks(pending_teardown);
@@ -2717,6 +2753,16 @@ impl App {
         if smooth.get_x().hypot(smooth.get_y()) > SMOOTH_SCROLL_SETTLE_EPS {
             return true;
         }
+        if self.get_gesture_arena().get_active() == ActiveGesture::Pending
+            && !self.get_long_press_fired()
+            && self.get_active_pointers().len() == 1
+            && matches!(
+                self.get_gesture_arena().get_primary_device(),
+                PointerDevice::Touch | PointerDevice::Stylus
+            )
+        {
+            return true;
+        }
         self.get_scene().with_read(
             |tree: &SceneTree| {
                 tree.get_focus()
@@ -3467,7 +3513,7 @@ impl App {
         for _ in 0..MAX_FLUSH_ITERATIONS {
             flush_effects();
             let drained: usize = self.get_scene().flush_deferred_writes();
-            let pending_events: Vec<(UiEventHandler, UiEvent)> =
+            let pending_events: Vec<(EventHandler, Event)> =
                 self.get_scene().take_pending_interaction_events();
             let had_events: bool = !pending_events.is_empty();
             if had_events {
@@ -4040,6 +4086,7 @@ impl App {
         let mut webview_sync_rect: Option<(Rect, f32)> = None;
         let mut webview_sync_close: bool = false;
         let mut programmatic_scroll_moved: bool = false;
+        let use_native_text_metrics: bool = self.platform_kind() != PlatformKind::Headless;
         let (
             scene_rev,
             has_transitions_after,
@@ -4238,12 +4285,14 @@ impl App {
                     let track_layout_damage: bool =
                         allow_partial_layout && !damage.get_full_damage();
                     let (l_stats, l_report): (LayoutStats, LayoutDamageReport) =
-                        if track_layout_damage {
-                            layout_engine.compute_with_damage(tree, viewport, scale)
-                        } else {
-                            let node_style: LayoutStats = layout_engine.compute(tree, viewport);
-                            (node_style, LayoutDamageReport::default())
-                        };
+                        with_native_text_metrics(use_native_text_metrics, scale, || {
+                            if track_layout_damage {
+                                layout_engine.compute_with_damage(tree, viewport, scale)
+                            } else {
+                                let node_style: LayoutStats = layout_engine.compute(tree, viewport);
+                                (node_style, LayoutDamageReport::default())
+                            }
+                        });
                     let mut scroll_adjusted_after_layout: bool = false;
                     if !clamp_after_resize && !frame_arena.scroll_anchors.is_empty() {
                         scroll_adjusted_after_layout |=
@@ -5254,7 +5303,7 @@ impl App {
         }
     }
 
-    /// Clears the pressed scene node, marks it dirty, and emits `UiEventKind::PointerCancel` (or `PointerLeave` fallback when unhovered) outside the scene borrow.
+    /// Clears the pressed scene node, marks it dirty, and emits `EventKind::PointerCancel` (or `PointerLeave` fallback when unhovered) outside the scene borrow.
     ///
     /// # Arguments
     ///
@@ -5262,9 +5311,9 @@ impl App {
     fn cancel_pressed_node_with_event(&mut self) {
         self.get_mut_gesture_arena().set_pressed_target(None);
         let scene: SceneHandle = self.get_scene().clone();
-        let callbacks: Vec<(UiEventHandler, UiEvent)> = scene.with_write(
+        let callbacks: Vec<(EventHandler, Event)> = scene.with_write(
             |tree: &mut SceneTree| {
-                let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
+                let mut out: Vec<(EventHandler, Event)> = Vec::new();
                 if let Some(prev_id) = tree.get_focus().pressed_node() {
                     let hovered_now: Option<NodeId> = tree.get_focus().hovered_node();
                     let in_hover_chain: bool = Self::has_ancestor(tree, hovered_now, prev_id);
@@ -5272,20 +5321,14 @@ impl App {
                     if let Some(node) = tree.get_node_mut(prev_id) {
                         node.get_mut_interaction().set_pressed(false);
                         if let Some(height_val) =
-                            node.get_handlers().handler_for(&UiEventKind::PointerCancel)
+                            node.get_handlers().handler_for(&EventKind::PointerCancel)
                         {
-                            out.push((
-                                height_val,
-                                UiEvent::new(prev_id, UiEventKind::PointerCancel),
-                            ));
+                            out.push((height_val, Event::new(prev_id, EventKind::PointerCancel)));
                         } else if !in_hover_chain
                             && let Some(leave_handler) =
-                                node.get_handlers().handler_for(&UiEventKind::PointerLeave)
+                                node.get_handlers().handler_for(&EventKind::PointerLeave)
                         {
-                            out.push((
-                                leave_handler,
-                                UiEvent::new(prev_id, UiEventKind::PointerLeave),
-                            ));
+                            out.push((leave_handler, Event::new(prev_id, EventKind::PointerLeave)));
                         }
                     }
                     tree.mark_dirty(prev_id, DIRTY_PAINT);
@@ -5301,9 +5344,9 @@ impl App {
     fn clear_hover_chain(&mut self) {
         let show_desktop_scrollbar: bool = self.shows_desktop_scrollbars();
         let scene: SceneHandle = self.get_scene().clone();
-        let callbacks: Vec<(UiEventHandler, UiEvent)> = scene.with_write(
+        let callbacks: Vec<(EventHandler, Event)> = scene.with_write(
             |tree: &mut SceneTree| {
-                let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
+                let mut out: Vec<(EventHandler, Event)> = Vec::new();
                 Self::sync_hover_chain(tree, None, show_desktop_scrollbar, &mut out);
                 out
             },
@@ -5333,7 +5376,7 @@ impl App {
             && !self.get_scrollbar_dragging()
             && self.get_last_pointer_device() == PointerDevice::Mouse;
         let scene: SceneHandle = self.get_scene().clone();
-        let callbacks: Vec<(UiEventHandler, UiEvent)> = scene.with_write(
+        let callbacks: Vec<(EventHandler, Event)> = scene.with_write(
             |tree: &mut SceneTree| {
                 let prev: Option<NodeId> = tree.get_focus().hovered_node();
                 if prev.is_none() {
@@ -5350,7 +5393,7 @@ impl App {
                             && node.hover_paint().is_none()
                             && node
                                 .get_handlers()
-                                .handler_for(&UiEventKind::PointerLeave)
+                                .handler_for(&EventKind::PointerLeave)
                                 .is_none()
                         {
                             anchor = Some(nid);
@@ -5362,7 +5405,7 @@ impl App {
                 } else {
                     None
                 };
-                let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
+                let mut out: Vec<(EventHandler, Event)> = Vec::new();
                 Self::sync_hover_chain(tree, next_hover, show_desktop_scrollbar, &mut out);
                 out
             },
@@ -5907,7 +5950,7 @@ impl App {
     ///
     /// - `&Self` - Mutable app.
     fn invoke_reused_callbacks(&mut self) {
-        let mut callbacks: Vec<(UiEventHandler, UiEvent)> = {
+        let mut callbacks: Vec<(EventHandler, Event)> = {
             let Self { frame_arena, .. } = self;
             take(&mut frame_arena.callbacks)
         };
@@ -6330,12 +6373,12 @@ impl App {
     /// - `&mut SceneTree` - Active scene tree.
     /// - `Option<NodeId>` - Newly hovered leaf node (`None` clears all hover states).
     /// - `bool` - Whether desktop overlay scrollbars are visible for the active platform and viewport.
-    /// - `&mut Vec<(UiEventHandler, UiEvent)>` - Output enter/leave callback queue.
+    /// - `&mut Vec<(EventHandler, Event)>` - Output enter/leave callback queue.
     fn sync_hover_chain(
         tree: &mut SceneTree,
         next_hit: Option<NodeId>,
         show_desktop_scrollbar: bool,
-        out: &mut Vec<(UiEventHandler, UiEvent)>,
+        out: &mut Vec<(EventHandler, Event)>,
     ) {
         let prev: Option<NodeId> = tree.get_focus().hovered_node();
         if prev == next_hit {
@@ -6353,10 +6396,9 @@ impl App {
             if let Some(node) = tree.get_node_mut(old_id) {
                 node.get_mut_interaction().set_hovered(false);
                 visual_hover = Self::node_has_visual_hover_change(node, show_desktop_scrollbar);
-                if let Some(height_val) =
-                    node.get_handlers().handler_for(&UiEventKind::PointerLeave)
+                if let Some(height_val) = node.get_handlers().handler_for(&EventKind::PointerLeave)
                 {
-                    out.push((height_val, UiEvent::new(old_id, UiEventKind::PointerLeave)));
+                    out.push((height_val, Event::new(old_id, EventKind::PointerLeave)));
                 }
             }
             if visual_hover {
@@ -6372,10 +6414,9 @@ impl App {
             if let Some(node) = tree.get_node_mut(new_id) {
                 node.get_mut_interaction().set_hovered(true);
                 visual_hover = Self::node_has_visual_hover_change(node, show_desktop_scrollbar);
-                if let Some(span_height) =
-                    node.get_handlers().handler_for(&UiEventKind::PointerEnter)
+                if let Some(span_height) = node.get_handlers().handler_for(&EventKind::PointerEnter)
                 {
-                    out.push((span_height, UiEvent::new(new_id, UiEventKind::PointerEnter)));
+                    out.push((span_height, Event::new(new_id, EventKind::PointerEnter)));
                 }
             }
             if visual_hover {
@@ -6461,8 +6502,519 @@ impl App {
                     self.set_long_press_fired(true);
                     let dev: PointerDevice = self.get_gesture_arena().get_primary_device();
                     self.emit_gesture(GestureEventKind::LongPress, origin, cur, 1.0, 1, dev);
+                    if dev == PointerDevice::Touch || dev == PointerDevice::Stylus {
+                        let _: bool = self.activate_touch_selection_at(origin);
+                    }
                 }
             }
+        }
+    }
+
+    /// Activates mobile touch-selection handle mode after a touch or stylus long-press over selectable text or an editable input.
+    ///
+    /// # Arguments
+    ///
+    /// - `Point` - Logical press origin coordinates.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when non-empty touch selection was activated.
+    fn activate_touch_selection_at(&mut self, origin: Point) -> bool {
+        let origin_hit: Option<NodeId> = self.get_gesture_arena().origin_hit_node();
+        let scene: SceneHandle = self.get_scene().clone();
+        let (owner_node, focus_callbacks, activated_input): (
+            Option<NodeId>,
+            Vec<(EventHandler, Event)>,
+            bool,
+        ) = scene.with_write(
+            |tree: &mut SceneTree| {
+                let hit: Option<NodeId> = origin_hit
+                    .filter(|id: &NodeId| tree.is_node_visible(*id))
+                    .or_else(|| hit_test(tree, origin));
+                let Some(hit_id) = hit else {
+                    return (None, Vec::new(), false);
+                };
+                let mut walk: Option<NodeId> = Some(hit_id);
+                let mut input_hit: Option<NodeId> = None;
+                while let Some(nid) = walk {
+                    let Some(node) = tree.get_node(nid) else {
+                        break;
+                    };
+                    if let NodeKind::Input(state) = node.get_kind() {
+                        if !state.get_disabled() && !state.get_value().is_empty() {
+                            input_hit = Some(nid);
+                        }
+                        break;
+                    }
+                    walk = node.parent_id();
+                }
+                if let Some(input_id) = input_hit {
+                    let callbacks: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_id));
+                    let ch: usize = Self::hit_test_input_node_char(tree, input_id, origin);
+                    let applied: bool = tree
+                        .get_node_mut(input_id)
+                        .and_then(|node: &mut SceneNode| match node.get_mut_kind() {
+                            NodeKind::Input(state) => {
+                                let (ws, we): (usize, usize) =
+                                    word_bounds_at_char(state.get_value().as_str(), ch);
+                                if we > ws {
+                                    state.set_caret_char_index(ws, false);
+                                    state.set_caret_char_index(we, true);
+                                    Some(true)
+                                } else {
+                                    Some(false)
+                                }
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or(false);
+                    if applied {
+                        tree.clear_text_selection();
+                        tree.set_touch_selection_input_node(Some(input_id));
+                        let _: &mut SceneTree = tree.set_touch_selection_active(true);
+                        let _: &mut SceneTree = tree.set_touch_selection_dragging(false);
+                        tree.mark_dirty(input_id, DIRTY_PAINT | DIRTY_TEXT);
+                        let next_rev: u64 = tree.get_paint_only_revision().wrapping_add(1);
+                        let _: &mut SceneTree = tree.set_paint_only_revision(next_rev);
+                        let _: &mut SceneTree = tree.set_full_damage_pending(true);
+                        return (Some(input_id), callbacks, true);
+                    }
+                    return (None, callbacks, false);
+                }
+                if !tree.is_node_selectable(hit_id) {
+                    return (None, Vec::new(), false);
+                }
+                let resolved_text: Option<(NodeId, String, usize)> =
+                    tree.get_node(hit_id).and_then(|node: &SceneNode| {
+                        if let NodeKind::Text(content) = node.get_kind() {
+                            let ch: usize = Self::hit_test_text_node_char(tree, hit_id, origin);
+                            Some((hit_id, content.clone(), ch))
+                        } else {
+                            let (scoped_id, ch): (NodeId, usize) =
+                                tree.hit_test_selectable_scope(hit_id, origin)?;
+                            let scoped_node: &SceneNode = tree.get_node(scoped_id)?;
+                            if let NodeKind::Text(content) = scoped_node.get_kind() {
+                                Some((scoped_id, content.clone(), ch))
+                            } else {
+                                None
+                            }
+                        }
+                    });
+                let Some((target_text_id, content, char_idx)) = resolved_text else {
+                    return (None, Vec::new(), false);
+                };
+                if content.is_empty() {
+                    return (None, Vec::new(), false);
+                }
+                let effective_mode: TextSelectMode =
+                    tree.effective_text_select_mode(target_text_id);
+                let selected_ok: bool = if effective_mode == TextSelectMode::All {
+                    tree.select_all_text(target_text_id)
+                } else {
+                    let (ws, we): (usize, usize) = word_bounds_at_char(content.as_str(), char_idx);
+                    if we > ws {
+                        tree.set_text_selection(Some(SelectionState::single(
+                            target_text_id,
+                            ws,
+                            we,
+                        )));
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if !selected_ok {
+                    return (None, Vec::new(), false);
+                }
+                tree.set_touch_selection_input_node(None);
+                let _: &mut SceneTree = tree.set_touch_selection_active(true);
+                let _: &mut SceneTree = tree.set_touch_selection_dragging(false);
+                let next_rev: u64 = tree.get_paint_only_revision().wrapping_add(1);
+                let _: &mut SceneTree = tree.set_paint_only_revision(next_rev);
+                let _: &mut SceneTree = tree.set_full_damage_pending(true);
+                (Some(target_text_id), Vec::new(), false)
+            },
+            (None, Vec::new(), false),
+        );
+        for (handler, event) in focus_callbacks {
+            if let Ok(mut func) = handler.try_borrow_mut() {
+                func(&event);
+            }
+        }
+        let Some(owner_id) = owner_node else {
+            return false;
+        };
+        self.get_mut_gesture_arena()
+            .claim(ActiveGesture::TextSelection(owner_id), true);
+        self.get_mut_gesture_arena().cancel_pending_focus();
+        self.cancel_pressed_node_with_event();
+        self.clear_hover_chain();
+        self.set_touch_drag_pointer_id(None);
+        self.set_touch_drag_origin(None);
+        self.set_touch_drag_last(None);
+        self.set_touch_dragging(false);
+        self.set_touch_drag_travel(0.0);
+        self.set_touch_scroll_axis(0);
+        self.set_touch_scroll_target(None);
+        self.set_pending_damage(DamageRegion::full());
+        if activated_input {
+            self.sync_ime_focus();
+        }
+        true
+    }
+
+    /// Intercepts `PointerDown` while mobile touch selection is active for floating toolbar buttons, start/end handles, or outside dismissal.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Active pointer identifier.
+    /// - `PointerDevice` - Originating pointer device.
+    /// - `Point` - Logical press coordinates.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the press was consumed by the touch selection overlay.
+    fn try_handle_touch_selection_down(
+        &mut self,
+        pid: u64,
+        device: PointerDevice,
+        pos: Point,
+    ) -> bool {
+        if !self.get_scene().is_touch_selection_active() {
+            return false;
+        }
+        let viewport_size: Size = self.get_window_state().logical_size();
+        let scene: SceneHandle = self.get_scene().clone();
+        let outcome: Option<TouchSelectionDownOutcome> = scene.with_write(
+            |tree: &mut SceneTree| {
+                let root_id: NodeId = tree.get_root();
+                let Some(overlay) = tree.compute_touch_selection_overlay(viewport_size) else {
+                    tree.dismiss_touch_selection();
+                    return None;
+                };
+                if let Some(action) =
+                    overlay.hit_test_toolbar(pos, TOUCH_SELECTION_TOOLBAR_HIT_PADDING_DP)
+                {
+                    return Some((Some(action), None, false, root_id));
+                }
+                if let Some(handle_kind) = overlay.hit_test_handle(pos) {
+                    let line_mid_y: f32 = match handle_kind {
+                        TouchSelectionHandleKind::Start => {
+                            (overlay.get_start_top_y() + overlay.get_start_bottom_y()) * 0.5
+                        }
+                        TouchSelectionHandleKind::End => {
+                            (overlay.get_end_top_y() + overlay.get_end_bottom_y()) * 0.5
+                        }
+                    };
+                    let max_offset: f32 = TOUCH_SELECTION_HANDLE_DROP_OFFSET_DP
+                        + TOUCH_SELECTION_HANDLE_HIT_RADIUS_DP;
+                    let grab_offset_y: f32 = (pos.get_y() - line_mid_y).clamp(0.0, max_offset);
+                    let fixed: Option<(NodeId, usize)> =
+                        if let Some(input_id) = tree.touch_selection_input_node() {
+                            tree.get_node(input_id).and_then(|node: &SceneNode| {
+                                if let NodeKind::Input(state) = node.get_kind() {
+                                    let (sel_s, sel_e): (usize, usize) =
+                                        state.selection_char_range()?;
+                                    let fixed_c: usize = match handle_kind {
+                                        TouchSelectionHandleKind::Start => sel_e,
+                                        TouchSelectionHandleKind::End => sel_s,
+                                    };
+                                    Some((input_id, fixed_c))
+                                } else {
+                                    None
+                                }
+                            })
+                        } else if let Some((s_node, s_char, e_node, e_char)) =
+                            tree.ordered_text_selection_endpoints()
+                        {
+                            match handle_kind {
+                                TouchSelectionHandleKind::Start => Some((e_node, e_char)),
+                                TouchSelectionHandleKind::End => Some((s_node, s_char)),
+                            }
+                        } else {
+                            None
+                        };
+                    if let Some((fixed_node, fixed_char)) = fixed {
+                        let _: &mut SceneTree = tree.set_touch_selection_dragging(true);
+                        let next_rev: u64 = tree.get_paint_only_revision().wrapping_add(1);
+                        let _: &mut SceneTree = tree.set_paint_only_revision(next_rev);
+                        let _: &mut SceneTree = tree.set_full_damage_pending(true);
+                        return Some((
+                            None,
+                            Some((handle_kind, Some(fixed_node), fixed_char, grab_offset_y)),
+                            false,
+                            fixed_node,
+                        ));
+                    }
+                }
+                if tree.is_point_inside_active_selection(pos) && device != PointerDevice::Mouse {
+                    return Some((None, None, true, root_id));
+                }
+                tree.dismiss_touch_selection();
+                None
+            },
+            None,
+        );
+        let Some((toolbar_action, handle_drag, inside_sel, owner_id)) = outcome else {
+            self.set_touch_sel_drag_handle(None);
+            self.set_touch_sel_drag_pointer_id(None);
+            self.set_touch_sel_fixed_node(None);
+            self.set_touch_sel_fixed_char(0);
+            self.set_touch_sel_grab_offset_y(0.0);
+            self.set_touch_sel_toolbar_pressed(None);
+            self.set_pending_damage(DamageRegion::full());
+            return false;
+        };
+        let started_ms: u64 = self.get_context().elapsed_ms();
+        self.get_mut_gesture_arena()
+            .begin_primary(pid, device, pos, started_ms, false);
+        self.get_mut_gesture_arena()
+            .claim(ActiveGesture::TextSelection(owner_id), true);
+        self.set_gesture_origin(None);
+        self.set_gesture_hold_secs(0.0);
+        self.set_long_press_fired(false);
+        self.set_touch_drag_pointer_id(None);
+        self.set_touch_dragging(false);
+        self.set_touch_scroll_target(None);
+        self.set_touch_sel_drag_pointer_id(Some(pid));
+        if let Some(action) = toolbar_action {
+            self.set_touch_sel_toolbar_pressed(Some(action));
+            self.set_touch_sel_drag_handle(None);
+            self.set_touch_sel_fixed_node(None);
+            return true;
+        }
+        if let Some((handle_kind, fixed_node, fixed_char, grab_offset_y)) = handle_drag {
+            self.set_touch_sel_toolbar_pressed(None);
+            self.set_touch_sel_drag_handle(Some(handle_kind));
+            self.set_touch_sel_fixed_node(fixed_node);
+            self.set_touch_sel_fixed_char(fixed_char);
+            self.set_touch_sel_grab_offset_y(grab_offset_y);
+            self.set_pending_damage(DamageRegion::full());
+            return true;
+        }
+        if inside_sel {
+            self.set_touch_sel_toolbar_pressed(None);
+            self.set_touch_sel_drag_handle(None);
+            self.set_touch_sel_fixed_node(None);
+            return true;
+        }
+        false
+    }
+
+    /// Updates active text or input selection boundaries smoothly while dragging a mobile start or end teardrop handle, swapping handle roles seamlessly on crossover.
+    ///
+    /// # Arguments
+    ///
+    /// - `Point` - Current logical pointer coordinates.
+    /// - `TouchSelectionHandleKind` - Currently active dragged handle role.
+    fn update_touch_selection_handle_drag(
+        &mut self,
+        pos: Point,
+        active_handle: TouchSelectionHandleKind,
+    ) {
+        let fixed_node_opt: Option<NodeId> = {
+            let Self {
+                touch_sel_fixed_node,
+                ..
+            } = self;
+            *touch_sel_fixed_node
+        };
+        let Some(fixed_node) = fixed_node_opt else {
+            return;
+        };
+        let fixed_char: usize = self.get_touch_sel_fixed_char();
+        let grab_offset_y: f32 = self.get_touch_sel_grab_offset_y();
+        let scene: SceneHandle = self.get_scene().clone();
+        let next_handle: TouchSelectionHandleKind = scene.with_write(
+            |tree: &mut SceneTree| {
+                if let Some(input_id) = tree.touch_selection_input_node() {
+                    let probe_pos: Point = if let Some((screen_content, _, _, _)) =
+                        tree.input_node_text_layout_rect(input_id)
+                        && pos.get_y() >= screen_content.get_y()
+                        && pos.get_y() <= screen_content.bottom()
+                    {
+                        pos
+                    } else {
+                        Point::new(pos.get_x(), pos.get_y() - grab_offset_y)
+                    };
+                    let drag_char: usize =
+                        Self::hit_test_input_node_char(tree, input_id, probe_pos);
+                    if drag_char == fixed_char {
+                        return active_handle;
+                    }
+                    let swapped: TouchSelectionHandleKind = if drag_char < fixed_char {
+                        TouchSelectionHandleKind::Start
+                    } else {
+                        TouchSelectionHandleKind::End
+                    };
+                    if let Some(node) = tree.get_node_mut(input_id)
+                        && let NodeKind::Input(state) = node.get_mut_kind()
+                    {
+                        state.set_caret_char_index(fixed_char, false);
+                        state.set_caret_char_index(drag_char, true);
+                    }
+                    tree.mark_dirty(input_id, DIRTY_PAINT | DIRTY_TEXT);
+                    let next_rev: u64 = tree.get_paint_only_revision().wrapping_add(1);
+                    let _: &mut SceneTree = tree.set_paint_only_revision(next_rev);
+                    let _: &mut SceneTree = tree.set_full_damage_pending(true);
+                    return swapped;
+                }
+                let direct_inside_text: bool = tree
+                    .selectable_scope_text_nodes(fixed_node)
+                    .iter()
+                    .any(|&nid: &NodeId| {
+                        tree.text_node_screen_content_rect(nid)
+                            .is_some_and(|r: Rect| {
+                                pos.get_y() >= r.get_y() && pos.get_y() <= r.bottom()
+                            })
+                    });
+                let probe_pos: Point = if direct_inside_text {
+                    pos
+                } else {
+                    Point::new(pos.get_x(), pos.get_y() - grab_offset_y)
+                };
+                let Some((drag_node, drag_char)) =
+                    tree.hit_test_selectable_scope(fixed_node, probe_pos)
+                else {
+                    return active_handle;
+                };
+                let cmp: i8 = tree.compare_text_positions(
+                    fixed_node,
+                    (drag_node, drag_char),
+                    (fixed_node, fixed_char),
+                );
+                if cmp == 0 {
+                    return active_handle;
+                }
+                let (next_sel, next_role): (SelectionState, TouchSelectionHandleKind) = if cmp < 0 {
+                    (
+                        SelectionState::new(drag_node, drag_char, fixed_node, fixed_char),
+                        TouchSelectionHandleKind::Start,
+                    )
+                } else {
+                    (
+                        SelectionState::new(fixed_node, fixed_char, drag_node, drag_char),
+                        TouchSelectionHandleKind::End,
+                    )
+                };
+                tree.set_text_selection(Some(next_sel));
+                let next_rev: u64 = tree.get_paint_only_revision().wrapping_add(1);
+                let _: &mut SceneTree = tree.set_paint_only_revision(next_rev);
+                let _: &mut SceneTree = tree.set_full_damage_pending(true);
+                next_role
+            },
+            active_handle,
+        );
+        self.set_touch_sel_drag_handle(Some(next_handle));
+        self.set_pending_damage(DamageRegion::full());
+    }
+
+    /// Completes a mobile selection handle drag or floating Copy / Select All toolbar tap on pointer release.
+    ///
+    /// # Arguments
+    ///
+    /// - `Point` - Logical pointer release coordinates.
+    fn finish_touch_selection_pointer_up(&mut self, pos: Point) {
+        let toolbar_action: Option<TouchSelectionToolbarAction> = {
+            let Self {
+                touch_sel_toolbar_pressed,
+                ..
+            } = self;
+            *touch_sel_toolbar_pressed
+        };
+        let drag_handle: Option<TouchSelectionHandleKind> = {
+            let Self {
+                touch_sel_drag_handle,
+                ..
+            } = self;
+            *touch_sel_drag_handle
+        };
+        self.set_touch_sel_toolbar_pressed(None);
+        self.set_touch_sel_drag_handle(None);
+        self.set_touch_sel_drag_pointer_id(None);
+        self.set_touch_sel_fixed_node(None);
+        self.set_touch_sel_fixed_char(0);
+        self.set_touch_sel_grab_offset_y(0.0);
+        self.get_mut_gesture_arena().reset_sequence();
+        self.set_gesture_origin(None);
+        self.set_gesture_hold_secs(0.0);
+        self.set_long_press_fired(false);
+        self.set_touch_drag_pointer_id(None);
+        self.set_touch_dragging(false);
+        self.set_touch_scroll_target(None);
+        let viewport_size: Size = self.get_window_state().logical_size();
+        if let Some(pressed_action) = toolbar_action {
+            let release_action: Option<TouchSelectionToolbarAction> = self
+                .get_scene()
+                .touch_selection_overlay(viewport_size)
+                .and_then(|ov: TouchSelectionOverlayGeometry| {
+                    ov.hit_test_toolbar(pos, TOUCH_SELECTION_TOOLBAR_HIT_PADDING_DP * 2.0)
+                });
+            if release_action == Some(pressed_action) {
+                match pressed_action {
+                    TouchSelectionToolbarAction::Copy => {
+                        if let Some(selected) = self.get_scene().get_selected_text() {
+                            let _: Result<(), PlatformError> =
+                                self.write_clipboard(selected.as_str());
+                        }
+                        self.get_scene().dismiss_touch_selection();
+                    }
+                    TouchSelectionToolbarAction::SelectAll => {
+                        self.get_scene().with_write(
+                            |tree: &mut SceneTree| {
+                                if let Some(input_id) = tree.touch_selection_input_node() {
+                                    let selected: bool = tree
+                                        .get_node_mut(input_id)
+                                        .and_then(|node: &mut SceneNode| {
+                                            match node.get_mut_kind() {
+                                                NodeKind::Input(state) => Some(state.select_all()),
+                                                _ => None,
+                                            }
+                                        })
+                                        .unwrap_or(false);
+                                    if selected {
+                                        let _: &mut SceneTree =
+                                            tree.set_touch_selection_active(true);
+                                        let _: &mut SceneTree =
+                                            tree.set_touch_selection_dragging(false);
+                                        tree.mark_dirty(input_id, DIRTY_PAINT | DIRTY_TEXT);
+                                        let next_rev: u64 =
+                                            tree.get_paint_only_revision().wrapping_add(1);
+                                        let _: &mut SceneTree =
+                                            tree.set_paint_only_revision(next_rev);
+                                        let _: &mut SceneTree = tree.set_full_damage_pending(true);
+                                    }
+                                } else if let Some(sel) = tree.text_selection()
+                                    && tree.select_all_text(sel.get_anchor_node())
+                                {
+                                    let _: &mut SceneTree = tree.set_touch_selection_active(true);
+                                    let _: &mut SceneTree =
+                                        tree.set_touch_selection_dragging(false);
+                                    let next_rev: u64 =
+                                        tree.get_paint_only_revision().wrapping_add(1);
+                                    let _: &mut SceneTree = tree.set_paint_only_revision(next_rev);
+                                    let _: &mut SceneTree = tree.set_full_damage_pending(true);
+                                }
+                            },
+                            (),
+                        );
+                    }
+                }
+            }
+            self.set_pending_damage(DamageRegion::full());
+            return;
+        }
+        if drag_handle.is_some() {
+            self.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    let _: &mut SceneTree = tree.set_touch_selection_dragging(false);
+                    let next_rev: u64 = tree.get_paint_only_revision().wrapping_add(1);
+                    let _: &mut SceneTree = tree.set_paint_only_revision(next_rev);
+                    let _: &mut SceneTree = tree.set_full_damage_pending(true);
+                },
+                (),
+            );
+            self.set_pending_damage(DamageRegion::full());
         }
     }
 
@@ -6578,6 +7130,27 @@ impl App {
             self.get_mut_gesture_arena().record_pointer_activity(pid);
             if moved_enough {
                 self.publish_active_touches();
+            }
+            let touch_sel_pid: Option<u64> = {
+                let Self {
+                    touch_sel_drag_pointer_id,
+                    ..
+                } = self;
+                *touch_sel_drag_pointer_id
+            };
+            if touch_sel_pid == Some(pid) {
+                let active_handle: Option<TouchSelectionHandleKind> = {
+                    let Self {
+                        touch_sel_drag_handle,
+                        ..
+                    } = self;
+                    *touch_sel_drag_handle
+                };
+                if let Some(handle_kind) = active_handle {
+                    self.update_touch_selection_handle_drag(pos, handle_kind);
+                }
+                self.get_mut_gesture_arena().set_last_pos(pos);
+                return;
             }
             if self.get_active_pointers().len() >= 2 {
                 if let Some((cur_dist, mid)) = self.active_pinch_span() {
@@ -7042,7 +7615,7 @@ impl App {
                 scene, frame_arena, ..
             } = self;
             frame_arena.callbacks.clear();
-            let out: &mut Vec<(UiEventHandler, UiEvent)> = &mut frame_arena.callbacks;
+            let out: &mut Vec<(EventHandler, Event)> = &mut frame_arena.callbacks;
             scene.with_write(
                 |tree: &mut SceneTree| {
                     let pressed_opt: Option<NodeId> = tree.get_focus().pressed_node();
@@ -7098,10 +7671,9 @@ impl App {
                                 let prev_x: f32 = layout_box.get_scroll_offset().get_x();
                                 let next_x: f32 = frac * max_x;
                                 let delta_x: f32 = next_x - prev_x;
-                                let scroll_handler: Option<UiEventHandler> = if delta_x.abs() > 0.05
-                                {
+                                let scroll_handler: Option<EventHandler> = if delta_x.abs() > 0.05 {
                                     node.get_handlers()
-                                        .handler_for(&UiEventKind::Scroll(Point::new(delta_x, 0.0)))
+                                        .handler_for(&EventKind::Scroll(Point::new(delta_x, 0.0)))
                                 } else {
                                     None
                                 };
@@ -7112,9 +7684,9 @@ impl App {
                                 if let Some(handler_val) = scroll_handler {
                                     out.push((
                                         handler_val,
-                                        UiEvent::new(
+                                        Event::new(
                                             pressed_id,
-                                            UiEventKind::Scroll(Point::new(delta_x, 0.0)),
+                                            EventKind::Scroll(Point::new(delta_x, 0.0)),
                                         ),
                                     ));
                                 }
@@ -7137,14 +7709,14 @@ impl App {
                                     let delta_y: f32 = frac * max_y - cur_vy;
                                     if delta_y.abs() > 0.05
                                         && let Some(height_val) = node.get_handlers().handler_for(
-                                            &UiEventKind::Scroll(Point::new(0.0, delta_y)),
+                                            &EventKind::Scroll(Point::new(0.0, delta_y)),
                                         )
                                     {
                                         out.push((
                                             height_val,
-                                            UiEvent::new(
+                                            Event::new(
                                                 pressed_id,
-                                                UiEventKind::Scroll(Point::new(0.0, delta_y)),
+                                                EventKind::Scroll(Point::new(0.0, delta_y)),
                                             ),
                                         ));
                                     }
@@ -7164,9 +7736,9 @@ impl App {
                                     let prev_y: f32 = layout_box.get_scroll_offset().get_y();
                                     let next_y: f32 = frac * max_y;
                                     let delta_y: f32 = next_y - prev_y;
-                                    let scroll_handler: Option<UiEventHandler> =
+                                    let scroll_handler: Option<EventHandler> =
                                         if delta_y.abs() > 0.05 {
-                                            node.get_handlers().handler_for(&UiEventKind::Scroll(
+                                            node.get_handlers().handler_for(&EventKind::Scroll(
                                                 Point::new(0.0, delta_y),
                                             ))
                                         } else {
@@ -7179,9 +7751,9 @@ impl App {
                                     if let Some(handler_val) = scroll_handler {
                                         out.push((
                                             handler_val,
-                                            UiEvent::new(
+                                            Event::new(
                                                 pressed_id,
-                                                UiEventKind::Scroll(Point::new(0.0, delta_y)),
+                                                EventKind::Scroll(Point::new(0.0, delta_y)),
                                             ),
                                         ));
                                     }
@@ -7266,12 +7838,9 @@ impl App {
                         && let Some(node) = tree.get_node(pid)
                         && let Some(span_height) = node
                             .get_handlers()
-                            .handler_for(&UiEventKind::PointerMove(pos))
+                            .handler_for(&EventKind::PointerMove(pos))
                     {
-                        out.push((
-                            span_height,
-                            UiEvent::new(pid, UiEventKind::PointerMove(pos)),
-                        ));
+                        out.push((span_height, Event::new(pid, EventKind::PointerMove(pos))));
                     }
                     if !is_touch
                         && let Some(target_id) = hit
@@ -7279,11 +7848,11 @@ impl App {
                         && let Some(node) = tree.get_node(target_id)
                         && let Some(half_extent) = node
                             .get_handlers()
-                            .handler_for(&UiEventKind::PointerMove(pos))
+                            .handler_for(&EventKind::PointerMove(pos))
                     {
                         out.push((
                             half_extent,
-                            UiEvent::new(target_id, UiEventKind::PointerMove(pos)),
+                            Event::new(target_id, EventKind::PointerMove(pos)),
                         ));
                     }
                     resolved_cursor
@@ -7443,6 +8012,9 @@ impl App {
                 .set_if_changed(0.0);
             return;
         }
+        if self.try_handle_touch_selection_down(pid, ptr.get_device(), pos) {
+            return;
+        }
         let started_ms: u64 = self.get_context().elapsed_ms();
         self.get_mut_gesture_arena()
             .begin_primary(pid, ptr.get_device(), pos, started_ms, false);
@@ -7527,7 +8099,7 @@ impl App {
                                 break;
                             }
                             if item_count.get_handlers()
-                                .handler_for(&UiEventKind::Click(pos))
+                                .handler_for(&EventKind::Click(pos))
                                 .is_some()
                                 || item_count.get_interaction().get_focusable()
                                 || matches!(item_count.get_kind(), NodeKind::Input(_))
@@ -7689,7 +8261,7 @@ impl App {
                         sb_walk = next_parent;
                     }
                 }
-                let mut hover_out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
+                let mut hover_out: Vec<(EventHandler, Event)> = Vec::new();
                 let next_down_hover: Option<NodeId> = if scrollbar_target.is_some()
                     || ptr.get_device() == PointerDevice::Touch
                     || ptr.get_device() == PointerDevice::Stylus
@@ -7699,7 +8271,7 @@ impl App {
                     hit
                 };
                 Self::sync_hover_chain(tree, next_down_hover, show_desktop_scrollbar, &mut hover_out);
-                let sb_callbacks: Vec<(UiEventHandler, UiEvent)> = hover_out;
+                let sb_callbacks: Vec<(EventHandler, Event)> = hover_out;
                 if let Some((sb_id, sb_axis)) = scrollbar_target {
                     tree.get_mut_focus().set_pressed(Some(sb_id));
                     if let Some(sb_node) = tree.get_node_mut(sb_id) {
@@ -7738,11 +8310,11 @@ impl App {
                         let is_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas(_));
                         let has_ptr_down: bool = node
                             .get_handlers()
-                            .handler_for(&UiEventKind::PointerDown(pos))
+                            .handler_for(&EventKind::PointerDown(pos))
                             .is_some();
                         let has_ptr_move: bool = node
                             .get_handlers()
-                            .handler_for(&UiEventKind::PointerMove(pos))
+                            .handler_for(&EventKind::PointerMove(pos))
                             .is_some();
                         let stops_scroll: bool =
                             node.get_style().get_paint().get_stop_scroll_propagation();
@@ -7778,7 +8350,7 @@ impl App {
                             && (has_ptr_down
                                 || node
                                     .get_handlers()
-                                    .handler_for(&UiEventKind::Click(pos))
+                                    .handler_for(&EventKind::Click(pos))
                                     .is_some()
                                 || node.get_style().get_paint().get_cursor() == CursorIcon::Pointer)
                         {
@@ -7801,7 +8373,7 @@ impl App {
                 let mut started_sel: Option<(NodeId, usize, u8, bool)> = None;
                 if !arrested_fling
                     && ptr.get_button() == PointerButton::Primary
-                    && ptr.get_device() != PointerDevice::Touch
+                    && ptr.get_device() == PointerDevice::Mouse
                     && let Some(hit_id) = hit
                     && tree.is_node_selectable(hit_id)
                 {
@@ -7882,7 +8454,7 @@ impl App {
                 } else if press_target.is_none() || hit_enabled_input {
                     tree.clear_text_selection();
                 }
-                let mut out: Vec<(UiEventHandler, UiEvent)> = sb_callbacks;
+                let mut out: Vec<(EventHandler, Event)> = sb_callbacks;
                 let deferred_focus_active: bool =
                     !arrested_fling && defer_focus_for_scroll_priority;
                 if !arrested_fling && !deferred_focus_active {
@@ -7934,9 +8506,9 @@ impl App {
                         node.get_mut_interaction().set_pressed(true);
                         if let Some(span_height) = node
                             .get_handlers()
-                            .handler_for(&UiEventKind::PointerDown(pos))
+                            .handler_for(&EventKind::PointerDown(pos))
                         {
-                            out.push((span_height, UiEvent::new(id, UiEventKind::PointerDown(pos))));
+                            out.push((span_height, Event::new(id, EventKind::PointerDown(pos))));
                         }
                     }
                     tree.mark_dirty(id, DIRTY_PAINT);
@@ -8078,6 +8650,17 @@ impl App {
         self.publish_active_touches();
         if !self.get_active_pointers().is_empty() {
             self.sync_remaining_pointer_state();
+            return;
+        }
+        let touch_sel_pid: Option<u64> = {
+            let Self {
+                touch_sel_drag_pointer_id,
+                ..
+            } = self;
+            *touch_sel_drag_pointer_id
+        };
+        if touch_sel_pid == Some(pid) {
+            self.finish_touch_selection_pointer_up(pos);
             return;
         }
         let active_before: ActiveGesture = self.get_gesture_arena().get_active();
@@ -8258,7 +8841,7 @@ impl App {
         let show_desktop_scrollbar: bool = self.shows_desktop_scrollbars();
         let scene: SceneHandle = self.get_scene().clone();
         let (callbacks, tapped_focused_input, hover_cleared): (
-            Vec<(UiEventHandler, UiEvent)>,
+            Vec<(EventHandler, Event)>,
             bool,
             bool,
         ) = scene.with_write(
@@ -8270,16 +8853,16 @@ impl App {
                 };
                     let pressed: Option<NodeId> = tree.get_focus().pressed_node();
                     tree.get_mut_focus().set_pressed(None);
-                    let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
+                    let mut out: Vec<(EventHandler, Event)> = Vec::new();
                     if let Some(prev_id) = pressed {
                         if let Some(node) = tree.get_node_mut(prev_id) {
                             node.get_mut_interaction().set_pressed(false);
                             if !is_non_click_winner
                                 && let Some(height_val) = node
                                     .get_handlers()
-                                    .handler_for(&UiEventKind::PointerUp(pos))
+                                    .handler_for(&EventKind::PointerUp(pos))
                             {
-                                out.push((height_val, UiEvent::new(prev_id, UiEventKind::PointerUp(pos))));
+                                out.push((height_val, Event::new(prev_id, EventKind::PointerUp(pos))));
                             }
                         }
                         tree.mark_dirty(prev_id, DIRTY_PAINT);
@@ -8313,17 +8896,17 @@ impl App {
                     if ptr.get_device() == PointerDevice::Touch {
                         for leave_id in [origin_hit, hit].into_iter().flatten() {
                             let duplicate: bool = origin_hit == hit
-                                && out.iter().any(|(_, ui_event): &(UiEventHandler, UiEvent)| {
+                                && out.iter().any(|(_, ui_event): &(EventHandler, Event)| {
                                     ui_event.get_target() == leave_id
-                                        && matches!(ui_event.get_kind(), UiEventKind::PointerLeave)
+                                        && matches!(ui_event.get_kind(), EventKind::PointerLeave)
                                 });
                             if !duplicate
                                 && let Some(node) = tree.get_node(leave_id)
                                 && let Some(span_height) = node
                                     .get_handlers()
-                                    .handler_for(&UiEventKind::PointerLeave)
+                                    .handler_for(&EventKind::PointerLeave)
                             {
-                                out.push((span_height, UiEvent::new(leave_id, UiEventKind::PointerLeave)));
+                                out.push((span_height, Event::new(leave_id, EventKind::PointerLeave)));
                             }
                         }
                     }
@@ -8333,9 +8916,9 @@ impl App {
                             && let Some(node) = tree.get_node(target_id)
                             && let Some(half_extent) = node
                                 .get_handlers()
-                                .handler_for(&UiEventKind::PointerUp(pos))
+                                .handler_for(&EventKind::PointerUp(pos))
                         {
-                            out.push((half_extent, UiEvent::new(target_id, UiEventKind::PointerUp(pos))));
+                            out.push((half_extent, Event::new(target_id, EventKind::PointerUp(pos))));
                         }
                         if !suppress_click && (had_active_pointer || pressed.is_some()) {
                             let focused_now: Option<NodeId> = tree.get_focus().focused_node();
@@ -8353,7 +8936,7 @@ impl App {
                                         || node.style_ref().layout_ref().get_position()
                                             == Position::Fixed;
                                     if let Some(height_val_primary) =
-                                        node.get_handlers().handler_for(&UiEventKind::Click(pos))
+                                        node.get_handlers().handler_for(&EventKind::Click(pos))
                                     {
                                         let matches_origin: bool = origin_hit.is_none()
                                             || Self::has_ancestor(tree, origin_hit, id)
@@ -8361,7 +8944,7 @@ impl App {
                                         if matches_origin {
                                             out.push((
                                                 height_val_primary,
-                                                UiEvent::new(target_id, UiEventKind::Click(pos)),
+                                                Event::new(target_id, EventKind::Click(pos)),
                                             ));
                                         }
                                         break;
@@ -8717,7 +9300,7 @@ impl App {
                 scene, frame_arena, ..
             } = self;
             frame_arena.callbacks.clear();
-            let out: &mut Vec<(UiEventHandler, UiEvent)> = &mut frame_arena.callbacks;
+            let out: &mut Vec<(EventHandler, Event)> = &mut frame_arena.callbacks;
             scene.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(tid) = locked_target
@@ -8817,16 +9400,15 @@ impl App {
                                     let step_moved: bool = consumed_x.abs() > SCROLL_DELTA_EPS
                                         || consumed_y.abs() > SCROLL_DELTA_EPS;
                                     if step_moved
-                                        && let Some(height_val) =
-                                            node.get_handlers().handler_for(&UiEventKind::Scroll(
-                                                Point::new(consumed_x, consumed_y),
-                                            ))
+                                        && let Some(height_val) = node.get_handlers().handler_for(
+                                            &EventKind::Scroll(Point::new(consumed_x, consumed_y)),
+                                        )
                                     {
                                         out.push((
                                             height_val,
-                                            UiEvent::new(
+                                            Event::new(
                                                 id,
-                                                UiEventKind::Scroll(Point::new(
+                                                EventKind::Scroll(Point::new(
                                                     consumed_x, consumed_y,
                                                 )),
                                             ),
@@ -8879,14 +9461,15 @@ impl App {
                                 } else {
                                     let blocks: bool =
                                         node_blocks_scroll_chaining(node, metrics, rem_dx, rem_dy);
-                                    if let Some(span_height) = node.get_handlers().handler_for(
-                                        &UiEventKind::Scroll(Point::new(rem_dx, rem_dy)),
-                                    ) {
+                                    if let Some(span_height) = node
+                                        .get_handlers()
+                                        .handler_for(&EventKind::Scroll(Point::new(rem_dx, rem_dy)))
+                                    {
                                         out.push((
                                             span_height,
-                                            UiEvent::new(
+                                            Event::new(
                                                 id,
-                                                UiEventKind::Scroll(Point::new(rem_dx, rem_dy)),
+                                                EventKind::Scroll(Point::new(rem_dx, rem_dy)),
                                             ),
                                         ));
                                     }
@@ -9016,7 +9599,7 @@ impl App {
         self.set_caret_blink_secs(0.0);
         let scene: SceneHandle = self.get_scene().clone();
         if key.get_code() == KeyCode::Tab {
-            let focus_callbacks: Vec<(UiEventHandler, UiEvent)> = scene.with_write(
+            let focus_callbacks: Vec<(EventHandler, Event)> = scene.with_write(
                 |tree: &mut SceneTree| {
                     let mut focusables: Vec<NodeId> = Vec::new();
                     Self::collect_focusable_nodes(tree, tree.get_root(), &mut focusables);
@@ -9096,14 +9679,14 @@ impl App {
             && cmd_or_ctrl
             && matches!(key.get_code(), KeyCode::Character('x' | 'X'))
         {
-            let (cut_text, cut_cbs): (Option<String>, Vec<(UiEventHandler, UiEvent)>) = scene
+            let (cut_text, cut_cbs): (Option<String>, Vec<(EventHandler, Event)>) = scene
                 .with_write(
                     |tree: &mut SceneTree| {
                         tree.set_caret_visible(true);
                         let Some(focused_id) = tree.get_focus().focused_node() else {
                             return (None, Vec::new());
                         };
-                        let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
+                        let mut out: Vec<(EventHandler, Event)> = Vec::new();
                         let mut cut: Option<String> = None;
                         if let Some(node) = tree.get_node_mut(focused_id)
                             && let NodeKind::Input(state) = node.get_mut_kind()
@@ -9113,11 +9696,11 @@ impl App {
                             cut = Some(removed);
                             if let Some(height_val) = node
                                 .get_handlers()
-                                .handler_for(&UiEventKind::Change(String::new()))
+                                .handler_for(&EventKind::Change(String::new()))
                             {
                                 out.push((
                                     height_val,
-                                    UiEvent::new(focused_id, UiEventKind::Change(updated)),
+                                    Event::new(focused_id, EventKind::Change(updated)),
                                 ));
                             }
                         }
@@ -9151,13 +9734,13 @@ impl App {
         {
             let is_redo: bool = matches!(key.get_code(), KeyCode::Character('y' | 'Y'))
                 || key.get_modifiers().get_shift();
-            let (changed, hist_cbs): (bool, Vec<(UiEventHandler, UiEvent)>) = scene.with_write(
+            let (changed, hist_cbs): (bool, Vec<(EventHandler, Event)>) = scene.with_write(
                 |tree: &mut SceneTree| {
                     tree.set_caret_visible(true);
                     let Some(focused_id) = tree.get_focus().focused_node() else {
                         return (false, Vec::new());
                     };
-                    let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
+                    let mut out: Vec<(EventHandler, Event)> = Vec::new();
                     let mut did_change: bool = false;
                     if let Some(node) = tree.get_node_mut(focused_id)
                         && let NodeKind::Input(state) = node.get_mut_kind()
@@ -9167,11 +9750,11 @@ impl App {
                             let updated: String = state.get_value().clone();
                             if let Some(handler) = node
                                 .get_handlers()
-                                .handler_for(&UiEventKind::Change(String::new()))
+                                .handler_for(&EventKind::Change(String::new()))
                             {
                                 out.push((
                                     handler,
-                                    UiEvent::new(focused_id, UiEventKind::Change(updated)),
+                                    Event::new(focused_id, EventKind::Change(updated)),
                                 ));
                             }
                         }
@@ -9239,7 +9822,7 @@ impl App {
             if cleared_input_sel {
                 return;
             }
-            let blur_cbs: Vec<(UiEventHandler, UiEvent)> =
+            let blur_cbs: Vec<(EventHandler, Event)> =
                 scene.with_write(|tree: &mut SceneTree| tree.update_focus(None), Vec::new());
             self.sync_ime_focus();
             Self::invoke_callbacks(blur_cbs);
@@ -9281,13 +9864,13 @@ impl App {
                 self.dispatch_keyboard_scroll(Point::new(0.0, key_scroll_y), allow_large_extent);
             }
         }
-        let callbacks: Vec<(UiEventHandler, UiEvent)> = scene.with_write(
+        let callbacks: Vec<(EventHandler, Event)> = scene.with_write(
             |tree: &mut SceneTree| {
                 tree.set_caret_visible(true);
                 let Some(focused_id) = tree.get_focus().focused_node() else {
                     return Vec::new();
                 };
-                let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
+                let mut out: Vec<(EventHandler, Event)> = Vec::new();
                 let mut dirty_input_layout: bool = false;
                 let mut dirty_input_caret: bool = false;
                 let mut blur_single_line: bool = false;
@@ -9298,11 +9881,11 @@ impl App {
                 if let Some(node) = tree.get_node_mut(focused_id) {
                     let has_key_handler: bool = if let Some(span_height) = node
                         .get_handlers()
-                        .handler_for(&UiEventKind::KeyDown(key.get_code(), mods))
+                        .handler_for(&EventKind::KeyDown(key.get_code(), mods))
                     {
                         out.push((
                             span_height,
-                            UiEvent::new(focused_id, UiEventKind::KeyDown(key.get_code(), mods)),
+                            Event::new(focused_id, EventKind::KeyDown(key.get_code(), mods)),
                         ));
                         true
                     } else {
@@ -9326,11 +9909,11 @@ impl App {
                                     dirty_input_layout = true;
                                     if let Some(half_extent) = node
                                         .get_handlers()
-                                        .handler_for(&UiEventKind::Change(String::new()))
+                                        .handler_for(&EventKind::Change(String::new()))
                                     {
                                         out.push((
                                             half_extent,
-                                            UiEvent::new(focused_id, UiEventKind::Change(updated)),
+                                            Event::new(focused_id, EventKind::Change(updated)),
                                         ));
                                     }
                                 }
@@ -9350,11 +9933,11 @@ impl App {
                                     dirty_input_layout = true;
                                     if let Some(height_val_primary) = node
                                         .get_handlers()
-                                        .handler_for(&UiEventKind::Change(String::new()))
+                                        .handler_for(&EventKind::Change(String::new()))
                                     {
                                         out.push((
                                             height_val_primary,
-                                            UiEvent::new(focused_id, UiEventKind::Change(updated)),
+                                            Event::new(focused_id, EventKind::Change(updated)),
                                         ));
                                     }
                                 }
@@ -9399,14 +9982,11 @@ impl App {
                                         dirty_input_layout = true;
                                         if let Some(height_val_secondary) = node
                                             .get_handlers()
-                                            .handler_for(&UiEventKind::Change(String::new()))
+                                            .handler_for(&EventKind::Change(String::new()))
                                         {
                                             out.push((
                                                 height_val_secondary,
-                                                UiEvent::new(
-                                                    focused_id,
-                                                    UiEventKind::Change(updated),
-                                                ),
+                                                Event::new(focused_id, EventKind::Change(updated)),
                                             ));
                                         }
                                     }
@@ -9420,7 +10000,7 @@ impl App {
                         && matches!(key.get_code(), KeyCode::Enter | KeyCode::Space)
                         && let Some(height_val_next) = node
                             .get_handlers()
-                            .handler_for(&UiEventKind::Click(Point::default()))
+                            .handler_for(&EventKind::Click(Point::default()))
                     {
                         let rect_bounds: Rect = node.get_layout_box().get_bounds();
                         let center: Point = Point::new(
@@ -9429,7 +10009,7 @@ impl App {
                         );
                         out.push((
                             height_val_next,
-                            UiEvent::new(focused_id, UiEventKind::Click(center)),
+                            Event::new(focused_id, EventKind::Click(center)),
                         ));
                     }
                 }
@@ -9481,7 +10061,7 @@ impl App {
         );
     }
 
-    /// Commits text into the focused `NodeKind::Input` and fires `UiEventKind::Change`.
+    /// Commits text into the focused `NodeKind::Input` and fires `EventKind::Change`.
     ///
     /// # Arguments
     ///
@@ -9493,13 +10073,13 @@ impl App {
         }
         self.set_caret_blink_secs(0.0);
         let scene: SceneHandle = self.get_scene().clone();
-        let callbacks: Vec<(UiEventHandler, UiEvent)> = scene.with_write(
+        let callbacks: Vec<(EventHandler, Event)> = scene.with_write(
             |tree: &mut SceneTree| {
                 tree.set_caret_visible(true);
                 let Some(focused_id) = tree.get_focus().focused_node() else {
                     return Vec::new();
                 };
-                let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
+                let mut out: Vec<(EventHandler, Event)> = Vec::new();
                 let mut changed: bool = false;
                 if let Some(node) = tree.get_node_mut(focused_id)
                     && let NodeKind::Input(state) = node.get_mut_kind()
@@ -9528,11 +10108,11 @@ impl App {
                         changed = true;
                         if let Some(height_val) = node
                             .get_handlers()
-                            .handler_for(&UiEventKind::Change(String::new()))
+                            .handler_for(&EventKind::Change(String::new()))
                         {
                             out.push((
                                 height_val,
-                                UiEvent::new(focused_id, UiEventKind::Change(updated)),
+                                Event::new(focused_id, EventKind::Change(updated)),
                             ));
                         }
                     }
@@ -9553,8 +10133,8 @@ impl App {
     ///
     /// # Arguments
     ///
-    /// - `Vec<(UiEventHandler, UiEvent)>` - Collected callback/event pairs.
-    fn invoke_callbacks(callbacks: Vec<(UiEventHandler, UiEvent)>) {
+    /// - `Vec<(EventHandler, Event)>` - Collected callback/event pairs.
+    fn invoke_callbacks(callbacks: Vec<(EventHandler, Event)>) {
         for (handler, event) in callbacks.into_iter() {
             if let Ok(mut func) = handler.try_borrow_mut() {
                 func(&event);

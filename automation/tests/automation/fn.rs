@@ -15,25 +15,25 @@ fn mount_test_app() -> (App, Signal<i32>, Signal<String>) {
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.scroll_view(style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(20.0))
-            Gap::new(12.0)
-            Background::new(COLOR_WHITE)
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(20.0))
+            Space::Gap(12.0)
+            Paint::Background(COLOR_WHITE)
         });
         let node_id: NodeId = ctx.view(style! {
-            FlexDirection::Row
-            Padding::new(Edges::symmetric(8.0, 14.0))
-            Background::new(Color::hex(0x18181B))
-            Radius::new(6.0)
-            CursorIcon::Pointer
+            Flex::Direction(Row)
+            Space::Padding(Edges::symmetric(8.0, 14.0))
+            Paint::Background(Color::hex(0x18181B))
+            Paint::Radius(6.0)
+            Interact::Cursor(Pointer)
         });
         let btn_lbl: NodeId = ctx.text(
             "Increment Counter".to_string(),
             style! {
-                FontSize::new(14.0)
-                TextColor::new(COLOR_WHITE)
+                Text::Size(14.0)
+                Text::Color(COLOR_WHITE)
             },
         );
         ctx.append(node_id, btn_lbl);
@@ -41,14 +41,14 @@ fn mount_test_app() -> (App, Signal<i32>, Signal<String>) {
             node_id,
             A11yProps::new(A11yRole::Button, "Increment Action".to_string()),
         );
-        ctx.on_click(node_id, move |_: &UiEvent| {
+        ctx.on_click(node_id, move |_: &Event| {
             let _: bool = c_click.set(c_click.get_untracked() + 1);
         });
         let status: NodeId = ctx.text(
             "Count=0".to_string(),
             style! {
-                FontSize::new(14.0)
-                TextColor::new(Color::hex(0x18181B))
+                Text::Size(14.0)
+                Text::Color(Color::hex(0x18181B))
             },
         );
         let scene_h: SceneHandle = ctx.get_scene().clone();
@@ -71,14 +71,14 @@ fn mount_test_app() -> (App, Signal<i32>, Signal<String>) {
                 false,
             ),
             style! {
-                Width::new(Length::Px(260.0))
-                Height::new(Length::Px(36.0))
-                Padding::new(Edges::symmetric(6.0, 10.0))
-                Border::new(1.0, Color::hex(0xD4D4D8))
+                Size::Width(Length::Number(260.0))
+                Size::Height(Length::Number(36.0))
+                Space::Padding(Edges::symmetric(6.0, 10.0))
+                Paint::Border(Border::new(1.0, Color::hex(0xD4D4D8)))
             },
         );
-        ctx.on_change(target_node_id, move |ui_event: &UiEvent| {
-            if let UiEventKind::Change(val) = ui_event.get_kind() {
+        ctx.on_change(target_node_id, move |ui_event: &Event| {
+            if let EventKind::Change(val) = ui_event.get_kind() {
                 let _: bool = t_in.set_if_changed(val.clone());
             }
         });
@@ -364,16 +364,16 @@ fn ai_schema_v2_direct_query_parity_same_frame_layout_state_and_redaction() {
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(16.0))
-            Gap::new(8.0)
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(16.0))
+            Space::Gap(8.0)
         });
         let title: NodeId = ctx.text(
             "Account Settings".to_string(),
             style! {
-                FontSize::new(16.0)
+                Text::Size(16.0)
             },
         );
         let mut title_a11y: A11yProps =
@@ -390,13 +390,13 @@ fn ai_schema_v2_direct_query_parity_same_frame_layout_state_and_redaction() {
                 false,
             ),
             style! {
-                Width::new(Length::Px(220.0))
-                Height::new(Length::Px(32.0))
+                Size::Width(Length::Number(220.0))
+                Size::Height(Length::Number(32.0))
             },
         );
         let token_text: NodeId = ctx.text("ghp_live_token_abc".to_string(), Style::default());
         let hidden_panel: NodeId = ctx.view(style! {
-            Display::None
+            Layout::Display(None)
         });
         let hidden_text: NodeId = ctx.text("Hidden Detail".to_string(), Style::default());
         ctx.append(hidden_panel, hidden_text);

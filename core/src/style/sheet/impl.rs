@@ -236,7 +236,7 @@ impl Style {
         self
     }
 
-    /// Applies any strongly-typed `StyleApply` value (e.g. `AlignItems::Center`, `Overflow::Hidden`, `Shadow`) to this style.
+    /// Applies any strongly-typed `StyleApply` value (e.g. `Flex::Direction(FlexDirection::Column)`, `Layout::Overflow(Overflow::Hidden)`, `Paint::Shadow(shadow)`) to this style.
     ///
     /// # Arguments
     ///
@@ -1037,6 +1037,176 @@ impl Style {
         self
     }
 
+    /// Sets per-item cross-axis alignment override (`AlignSelf`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source style.
+    /// - `AlignSelf` - Per-item cross-axis alignment override.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated style.
+    #[must_use]
+    #[inline(always)]
+    pub fn align_self(mut self, align_self: AlignSelf) -> Self {
+        let _: &mut LayoutStyle = self.get_mut_layout().set_align_self(align_self);
+        self
+    }
+
+    /// Sets initial flex main-axis basis length.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source style.
+    /// - `Length` - Flex basis length.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated style.
+    #[must_use]
+    #[inline(always)]
+    pub fn flex_basis(mut self, basis: Length) -> Self {
+        let _: &mut LayoutStyle = self.get_mut_layout().set_flex_basis(basis);
+        self
+    }
+
+    /// Sets vertical row gap in logical pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source style.
+    /// - `f32` - Row gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated style.
+    #[must_use]
+    #[inline(always)]
+    pub fn row_gap(mut self, gap: f32) -> Self {
+        let _: &mut LayoutStyle = self.get_mut_layout().set_row_gap(gap.max(0.0));
+        self
+    }
+
+    /// Sets horizontal column gap in logical pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source style.
+    /// - `f32` - Column gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated style.
+    #[must_use]
+    #[inline(always)]
+    pub fn column_gap(mut self, gap: f32) -> Self {
+        let _: &mut LayoutStyle = self.get_mut_layout().set_column_gap(gap.max(0.0));
+        self
+    }
+
+    /// Sets per-corner border radii in logical pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source style.
+    /// - `CornerRadius` - Per-corner border radii.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated style.
+    #[must_use]
+    #[inline(always)]
+    pub fn corner_radius(mut self, radius: CornerRadius) -> Self {
+        let _: &mut PaintStyle = self.get_mut_paint().set_radius(radius);
+        self
+    }
+
+    /// Sets line-height multiplier relative to font size (clamped to at least `0.5`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source style.
+    /// - `f32` - Line-height multiplier.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated style.
+    #[must_use]
+    #[inline(always)]
+    pub fn line_height(mut self, line_height: f32) -> Self {
+        let _: &mut TextStyle = self.get_mut_text().set_line_height(line_height.max(0.5));
+        self
+    }
+
+    /// Sets inter-glyph letter spacing in logical pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source style.
+    /// - `f32` - Letter spacing in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated style.
+    #[must_use]
+    #[inline(always)]
+    pub fn letter_spacing(mut self, letter_spacing: f32) -> Self {
+        let _: &mut TextStyle = self.get_mut_text().set_letter_spacing(letter_spacing);
+        self
+    }
+
+    /// Enables or disables text underline decoration.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source style.
+    /// - `bool` - Whether underline decoration is enabled.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated style.
+    #[must_use]
+    #[inline(always)]
+    pub fn underline(mut self, underline: bool) -> Self {
+        let _: &mut TextStyle = self.get_mut_text().set_underline(underline);
+        self
+    }
+
+    /// Enables or disables text strikethrough decoration.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source style.
+    /// - `bool` - Whether strikethrough decoration is enabled.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated style.
+    #[must_use]
+    #[inline(always)]
+    pub fn strikethrough(mut self, strikethrough: bool) -> Self {
+        let _: &mut TextStyle = self.get_mut_text().set_strikethrough(strikethrough);
+        self
+    }
+
+    /// Sets 2D paint-time affine transform.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source style.
+    /// - `Transform2D` - 2D affine transform.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated style.
+    #[must_use]
+    #[inline(always)]
+    pub fn transform(mut self, transform: Transform2D) -> Self {
+        let _: &mut PaintStyle = self.get_mut_paint().set_transform(transform);
+        self
+    }
+
     /// Merges all non-default layout, paint, and text properties from `overrides` onto `self`.
     ///
     /// # Arguments
@@ -1270,283 +1440,280 @@ impl ResponsiveStyle {
     }
 }
 
-/// `StyleApply` implementation for `Display`.
-impl StyleApply for Display {
-    /// Applies `Display` directly in place onto `style`.
+/// `StyleApply` implementation for `Flex` domain rules.
+impl StyleApply for Flex {
+    /// Applies a `Flex` domain rule directly in place onto `style`.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Target display mode.
+    /// - `Self` - Flexbox domain rule variant.
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_display(self);
+        match self {
+            Self::Direction(direction) => {
+                let _: &mut Style = style.set_direction_in_place(direction);
+            }
+            Self::Wrap(wrap) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_flex_wrap(wrap);
+            }
+            Self::AlignItems(align) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_align_items(align);
+            }
+            Self::AlignSelf(align_self) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_align_self(align_self);
+            }
+            Self::JustifyContent(justify) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_justify_content(justify);
+            }
+            Self::Grow(grow) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_flex_grow(grow.max(0.0));
+            }
+            Self::Shrink(shrink) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_flex_shrink(shrink.max(0.0));
+            }
+            Self::Basis(basis) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_flex_basis(basis);
+            }
+        }
     }
 }
 
-/// `StyleApply` implementation for `Position`.
-impl StyleApply for Position {
-    /// Applies `Position` directly in place onto `style`.
+/// `StyleApply` implementation for `Layout` domain rules.
+impl StyleApply for Layout {
+    /// Applies a `Layout` domain rule directly in place onto `style`.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Target positioning mode.
+    /// - `Self` - Box layout domain rule variant.
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_position(self);
+        match self {
+            Self::Display(display) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_display(display);
+            }
+            Self::Position(position) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_position(position);
+            }
+            Self::Overflow(overflow) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_overflow(overflow);
+            }
+            Self::ZIndex(z_index) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_z_index(z_index);
+            }
+            Self::GridColumns(columns) => {
+                let _: &mut Style = style.set_grid_in_place(columns);
+            }
+            Self::Transform(transform) => {
+                let _: &mut PaintStyle = style.get_mut_paint().set_transform(transform);
+            }
+        }
     }
 }
 
-/// `StyleApply` implementation for `FlexDirection`.
-impl StyleApply for FlexDirection {
-    /// Applies `FlexDirection` directly in place onto `style`.
+/// `StyleApply` implementation for `StyleSize` (`Size::...` inside `style!`) domain rules.
+impl StyleApply for StyleSize {
+    /// Applies a `StyleSize` dimension rule directly in place onto `style`.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Target flex axis direction.
+    /// - `Self` - Box sizing domain rule variant.
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut Style = style.set_direction_in_place(self);
+        match self {
+            Self::Width(width) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_width(width);
+            }
+            Self::Height(height) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_height(height);
+            }
+            Self::MinWidth(min_width) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_min_width(min_width);
+            }
+            Self::MinHeight(min_height) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_min_height(min_height);
+            }
+            Self::MaxWidth(max_width) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_max_width(max_width);
+            }
+            Self::MaxHeight(max_height) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_max_height(max_height);
+            }
+            Self::AspectRatio(ratio) => {
+                if ratio > 0.0 && ratio.is_finite() {
+                    let _: &mut LayoutStyle = style.get_mut_layout().set_aspect_ratio(Some(ratio));
+                }
+            }
+        }
     }
 }
 
-/// `StyleApply` implementation for `FlexWrap`.
-impl StyleApply for FlexWrap {
-    /// Applies `FlexWrap` directly in place onto `style`.
+/// `StyleApply` implementation for `Space` domain rules.
+impl StyleApply for Space {
+    /// Applies a `Space` spacing or inset rule directly in place onto `style`.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Target flex wrap mode.
+    /// - `Self` - Spacing domain rule variant.
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_flex_wrap(self);
+        match self {
+            Self::Padding(padding) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_padding(padding);
+            }
+            Self::Margin(margin) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_margin(margin);
+            }
+            Self::Gap(gap) => {
+                let _: &mut Style = style.set_gap_in_place(gap);
+            }
+            Self::RowGap(gap) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_row_gap(gap.max(0.0));
+            }
+            Self::ColumnGap(gap) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_column_gap(gap.max(0.0));
+            }
+            Self::Inset(inset) => {
+                let _: &mut LayoutStyle = style
+                    .get_mut_layout()
+                    .set_top(inset.try_get_top())
+                    .set_right(inset.try_get_right())
+                    .set_bottom(inset.try_get_bottom())
+                    .set_left(inset.try_get_left());
+            }
+        }
     }
 }
 
-/// `StyleApply` implementation for `JustifyContent`.
-impl StyleApply for JustifyContent {
-    /// Applies `JustifyContent` directly in place onto `style`.
+/// `StyleApply` implementation for `Paint` domain rules.
+impl StyleApply for Paint {
+    /// Applies a `Paint` visual rule directly in place onto `style`.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Target main-axis justification.
+    /// - `Self` - Paint domain rule variant.
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_justify_content(self);
+        match self {
+            Self::Background(color) => {
+                let _: &mut Style = style.set_background_in_place(color);
+            }
+            Self::Gradient(gradient) => {
+                let _: &mut PaintStyle = style.get_mut_paint().set_gradient(Some(gradient));
+            }
+            Self::Border(border) => {
+                let _: &mut PaintStyle = style.get_mut_paint().set_border(border);
+            }
+            Self::FocusRing(ring) => {
+                let border: Border = Border::new(ring.get_width().max(0.0), ring.get_color());
+                let _: &mut PaintStyle = style.get_mut_paint().set_focus_ring(Some(border));
+            }
+            Self::Radius(radius) => {
+                let _: &mut Style = style.set_radius_in_place(radius);
+            }
+            Self::CornerRadius(corner_radius) => {
+                let _: &mut PaintStyle = style.get_mut_paint().set_radius(corner_radius);
+            }
+            Self::Shadow(shadow) => {
+                let _: &mut PaintStyle = style.get_mut_paint().set_shadow(Some(shadow));
+            }
+            Self::Opacity(opacity) => {
+                let _: &mut Style = style.set_opacity_in_place(opacity);
+            }
+        }
     }
 }
 
-/// `StyleApply` implementation for `AlignItems`.
-impl StyleApply for AlignItems {
-    /// Applies `AlignItems` directly in place onto `style`.
+/// `StyleApply` implementation for `Text` domain rules.
+impl StyleApply for Text {
+    /// Applies a `Text` typography or selection rule directly in place onto `style`.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Target cross-axis alignment.
+    /// - `Self` - Typography domain rule variant.
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_align_items(self);
+        match self {
+            Self::Color(color) => {
+                let _: &mut Style = style.set_color_in_place(color);
+            }
+            Self::Size(size) => {
+                let _: &mut Style = style.set_font_size_in_place(size);
+            }
+            Self::Weight(weight) => {
+                let _: &mut TextStyle = style.get_mut_text().set_weight(weight);
+            }
+            Self::Family(family) => {
+                let _: &mut TextStyle = style.get_mut_text().set_family(family);
+            }
+            Self::Align(align) => {
+                let _: &mut TextStyle = style.get_mut_text().set_align(align);
+            }
+            Self::Overflow(overflow) => {
+                let _: &mut TextStyle = style.get_mut_text().set_overflow(overflow);
+            }
+            Self::LineHeight(line_height) => {
+                let _: &mut TextStyle = style.get_mut_text().set_line_height(line_height.max(0.5));
+            }
+            Self::LetterSpacing(letter_spacing) => {
+                let _: &mut TextStyle = style.get_mut_text().set_letter_spacing(letter_spacing);
+            }
+            Self::Italic(italic) => {
+                let _: &mut TextStyle = style.get_mut_text().set_italic(italic);
+            }
+            Self::Underline(underline) => {
+                let _: &mut TextStyle = style.get_mut_text().set_underline(underline);
+            }
+            Self::Strikethrough(strikethrough) => {
+                let _: &mut TextStyle = style.get_mut_text().set_strikethrough(strikethrough);
+            }
+            Self::Selectable(selectable) => {
+                let mode: TextSelectMode = if selectable {
+                    TextSelectMode::SelectAndCopy
+                } else {
+                    TextSelectMode::None
+                };
+                let _: &mut TextStyle = style.get_mut_text().set_text_select(Some(mode));
+            }
+            Self::SelectMode(mode) => {
+                let _: &mut TextStyle = style.get_mut_text().set_text_select(Some(mode));
+            }
+            Self::SelectionColor(color) => {
+                let _: &mut TextStyle = style.get_mut_text().set_selection_color(Some(color));
+            }
+        }
     }
 }
 
-/// `StyleApply` implementation for `AlignSelf`.
-impl StyleApply for AlignSelf {
-    /// Applies `AlignSelf` directly in place onto `style`.
+/// `StyleApply` implementation for `Interact` domain rules.
+impl StyleApply for Interact {
+    /// Applies an `Interact` pointer or propagation rule directly in place onto `style`.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Target self alignment override.
+    /// - `Self` - Interaction domain rule variant.
     /// - `&mut Style` - Style accumulator mutated in place.
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_align_self(self);
-    }
-}
-
-/// `StyleApply` implementation for `Overflow`.
-impl StyleApply for Overflow {
-    /// Applies `Overflow` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Target overflow behavior.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_overflow(self);
-    }
-}
-
-/// `StyleApply` implementation for `CursorIcon`.
-impl StyleApply for CursorIcon {
-    /// Applies `CursorIcon` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Target cursor hint.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut PaintStyle = style.get_mut_paint().set_cursor(self);
-    }
-}
-
-/// `StyleApply` implementation for `PointerEvents`.
-impl StyleApply for PointerEvents {
-    /// Applies `PointerEvents` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Target pointer-events mode.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut PaintStyle = style.get_mut_paint().set_pointer_events(self);
-    }
-}
-
-/// `StyleApply` implementation for `FontWeight`.
-impl StyleApply for FontWeight {
-    /// Applies `FontWeight` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Target font weight.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut TextStyle = style.get_mut_text().set_weight(self);
-    }
-}
-
-/// `StyleApply` implementation for `FontFamily`.
-impl StyleApply for FontFamily {
-    /// Applies `FontFamily` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Target font family.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut TextStyle = style.get_mut_text().set_family(self);
-    }
-}
-
-/// `StyleApply` implementation for `TextAlign`.
-impl StyleApply for TextAlign {
-    /// Applies `TextAlign` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Target horizontal text alignment.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut TextStyle = style.get_mut_text().set_align(self);
-    }
-}
-
-/// `StyleApply` implementation for `TextOverflow`.
-impl StyleApply for TextOverflow {
-    /// Applies `TextOverflow` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Target text overflow strategy.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut TextStyle = style.get_mut_text().set_overflow(self);
-    }
-}
-
-/// `StyleApply` implementation for `TextSelectMode`.
-impl StyleApply for TextSelectMode {
-    /// Applies `TextSelectMode` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Target text selection mode.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut TextStyle = style.get_mut_text().set_text_select(Some(self));
-    }
-}
-
-/// `StyleApply` implementation for `Border`.
-impl StyleApply for Border {
-    /// Applies `Border` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Stroke width and color.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut PaintStyle = style.get_mut_paint().set_border(self);
-    }
-}
-
-/// `StyleApply` implementation for `Shadow`.
-impl StyleApply for Shadow {
-    /// Applies `Shadow` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Drop shadow specification.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut PaintStyle = style.get_mut_paint().set_shadow(Some(self));
-    }
-}
-
-/// `StyleApply` implementation for `LinearGradient`.
-impl StyleApply for LinearGradient {
-    /// Applies `LinearGradient` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Linear gradient fill.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut PaintStyle = style.get_mut_paint().set_gradient(Some(self));
-    }
-}
-
-/// `StyleApply` implementation for `CornerRadius`.
-impl StyleApply for CornerRadius {
-    /// Applies `CornerRadius` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Corner radius specification.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut PaintStyle = style.get_mut_paint().set_radius(self);
-    }
-}
-
-/// `StyleApply` implementation for `Transform2D`.
-impl StyleApply for Transform2D {
-    /// Applies `Transform2D` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - 2D affine transform.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut PaintStyle = style.get_mut_paint().set_transform(self);
+        match self {
+            Self::Cursor(cursor) => {
+                let _: &mut PaintStyle = style.get_mut_paint().set_cursor(cursor);
+            }
+            Self::PointerEvents(pointer_events) => {
+                let _: &mut PaintStyle = style.get_mut_paint().set_pointer_events(pointer_events);
+            }
+            Self::StopScroll(stop) => {
+                let _: &mut PaintStyle = style.get_mut_paint().set_stop_scroll_propagation(stop);
+            }
+            Self::StopEvent(stop) => {
+                let _: &mut PaintStyle = style.get_mut_paint().set_stop_event_propagation(stop);
+            }
+        }
     }
 }
 
@@ -1591,497 +1758,5 @@ impl StyleApply for Option<Style> {
         if let Some(extra) = self {
             *style = (*style).merge_overrides(&extra);
         }
-    }
-}
-
-/// `StyleApply` implementation for `Width`.
-impl StyleApply for Width {
-    /// Applies `Width` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Target width wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_width(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `Height`.
-impl StyleApply for Height {
-    /// Applies `Height` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Target height wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_height(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `MinWidth`.
-impl StyleApply for MinWidth {
-    /// Applies `MinWidth` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Minimum width wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_min_width(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `MinHeight`.
-impl StyleApply for MinHeight {
-    /// Applies `MinHeight` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Minimum height wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_min_height(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `MaxWidth`.
-impl StyleApply for MaxWidth {
-    /// Applies `MaxWidth` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Maximum width wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_max_width(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `MaxHeight`.
-impl StyleApply for MaxHeight {
-    /// Applies `MaxHeight` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Maximum height wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_max_height(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `FlexBasis`.
-impl StyleApply for FlexBasis {
-    /// Applies `FlexBasis` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Flex basis length wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_flex_basis(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `AspectRatio`.
-impl StyleApply for AspectRatio {
-    /// Applies `AspectRatio` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Positive aspect ratio wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let ratio: f32 = self.get_value();
-        if ratio > 0.0 && ratio.is_finite() {
-            let _: &mut LayoutStyle = style.get_mut_layout().set_aspect_ratio(Some(ratio));
-        }
-    }
-}
-
-/// `StyleApply` implementation for `Padding`.
-impl StyleApply for Padding {
-    /// Applies `Padding` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Inner padding wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_padding(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `Margin`.
-impl StyleApply for Margin {
-    /// Applies `Margin` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Outer margin wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_margin(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `Gap`.
-impl StyleApply for Gap {
-    /// Applies uniform `Gap` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Uniform gap wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut Style = style.set_gap_in_place(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `RowGap`.
-impl StyleApply for RowGap {
-    /// Applies `RowGap` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Vertical row gap wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style
-            .get_mut_layout()
-            .set_row_gap(self.get_value().max(0.0));
-    }
-}
-
-/// `StyleApply` implementation for `ColumnGap`.
-impl StyleApply for ColumnGap {
-    /// Applies `ColumnGap` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Horizontal column gap wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style
-            .get_mut_layout()
-            .set_column_gap(self.get_value().max(0.0));
-    }
-}
-
-/// `StyleApply` implementation for `FlexGrow`.
-impl StyleApply for FlexGrow {
-    /// Applies `FlexGrow` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Flex grow factor wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style
-            .get_mut_layout()
-            .set_flex_grow(self.get_value().max(0.0));
-    }
-}
-
-/// `StyleApply` implementation for `FlexShrink`.
-impl StyleApply for FlexShrink {
-    /// Applies `FlexShrink` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Flex shrink factor wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style
-            .get_mut_layout()
-            .set_flex_shrink(self.get_value().max(0.0));
-    }
-}
-
-/// `StyleApply` implementation for `ZIndex`.
-impl StyleApply for ZIndex {
-    /// Applies `ZIndex` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Stacking order wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_z_index(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `GridColumns`.
-impl StyleApply for GridColumns {
-    /// Applies `GridColumns` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Grid column count wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut Style = style.set_grid_in_place(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `Inset`.
-impl StyleApply for Inset {
-    /// Applies `Inset::new(top, right, bottom, left)` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Four-edge inset wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut LayoutStyle = style
-            .get_mut_layout()
-            .set_top(self.try_get_top())
-            .set_right(self.try_get_right())
-            .set_bottom(self.try_get_bottom())
-            .set_left(self.try_get_left());
-    }
-}
-
-/// `StyleApply` implementation for `Background`.
-impl StyleApply for Background {
-    /// Applies `Background` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Solid background fill color wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut Style = style.set_background_in_place(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `Radius`.
-impl StyleApply for Radius {
-    /// Applies uniform `Radius` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Uniform corner radius wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut Style = style.set_radius_in_place(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `FocusRing`.
-impl StyleApply for FocusRing {
-    /// Applies `FocusRing` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Focus ring width and color wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let border: Border = Border::new(self.get_width().max(0.0), self.get_color());
-        let _: &mut PaintStyle = style.get_mut_paint().set_focus_ring(Some(border));
-    }
-}
-
-/// `StyleApply` implementation for `Opacity`.
-impl StyleApply for Opacity {
-    /// Applies `Opacity` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Opacity factor wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut Style = style.set_opacity_in_place(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `StopScrollPropagation`.
-impl StyleApply for StopScrollPropagation {
-    /// Applies `StopScrollPropagation` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Scroll propagation blocking wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut PaintStyle = style
-            .get_mut_paint()
-            .set_stop_scroll_propagation(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `StopEventPropagation`.
-impl StyleApply for StopEventPropagation {
-    /// Applies `StopEventPropagation` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Event propagation blocking wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut PaintStyle = style
-            .get_mut_paint()
-            .set_stop_event_propagation(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `TextColor`.
-impl StyleApply for TextColor {
-    /// Applies `TextColor` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Foreground text color wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut Style = style.set_color_in_place(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `FontSize`.
-impl StyleApply for FontSize {
-    /// Applies `FontSize` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Font size wrapper in logical pixels.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut Style = style.set_font_size_in_place(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `LineHeight`.
-impl StyleApply for LineHeight {
-    /// Applies `LineHeight` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Line-height multiplier wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut TextStyle = style
-            .get_mut_text()
-            .set_line_height(self.get_value().max(0.5));
-    }
-}
-
-/// `StyleApply` implementation for `LetterSpacing`.
-impl StyleApply for LetterSpacing {
-    /// Applies `LetterSpacing` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Inter-glyph letter spacing wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut TextStyle = style.get_mut_text().set_letter_spacing(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `Italic`.
-impl StyleApply for Italic {
-    /// Applies `Italic` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Italic slant wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut TextStyle = style.get_mut_text().set_italic(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `Underline`.
-impl StyleApply for Underline {
-    /// Applies `Underline` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Underline decoration wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut TextStyle = style.get_mut_text().set_underline(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `Strikethrough`.
-impl StyleApply for Strikethrough {
-    /// Applies `Strikethrough` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Strikethrough decoration wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut TextStyle = style.get_mut_text().set_strikethrough(self.get_value());
-    }
-}
-
-/// `StyleApply` implementation for `Selectable`.
-impl StyleApply for Selectable {
-    /// Applies `Selectable` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Interactive text selection boolean wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let mode: TextSelectMode = if self.get_value() {
-            TextSelectMode::SelectAndCopy
-        } else {
-            TextSelectMode::None
-        };
-        let _: &mut TextStyle = style.get_mut_text().set_text_select(Some(mode));
-    }
-}
-
-/// `StyleApply` implementation for `SelectionColor`.
-impl StyleApply for SelectionColor {
-    /// Applies `SelectionColor` directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Text selection tint color wrapper.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        let _: &mut TextStyle = style
-            .get_mut_text()
-            .set_selection_color(Some(self.get_value()));
     }
 }

@@ -14,24 +14,24 @@ fn mount_orders_app(button_test_id: &str, button_works: bool, duplicate_button: 
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(16.0))
-            Gap::new(10.0)
-            Background::new(COLOR_WHITE)
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(16.0))
+            Space::Gap(10.0)
+            Paint::Background(COLOR_WHITE)
         });
         let nav_btn: NodeId = ctx.view(style! {
-            FlexDirection::Row
-            Padding::new(Edges::symmetric(8.0, 14.0))
-            Background::new(Color::hex(0x18181B))
-            CursorIcon::Pointer
+            Flex::Direction(Row)
+            Space::Padding(Edges::symmetric(8.0, 14.0))
+            Paint::Background(Color::hex(0x18181B))
+            Interact::Cursor(Pointer)
         });
         let nav_lbl: NodeId = ctx.text(
             "Open Orders".to_string(),
             style! {
-                FontSize::new(14.0)
-                TextColor::new(COLOR_WHITE)
+                Text::Size(14.0)
+                Text::Color(COLOR_WHITE)
             },
         );
         ctx.append(nav_btn, nav_lbl);
@@ -39,15 +39,15 @@ fn mount_orders_app(button_test_id: &str, button_works: bool, duplicate_button: 
         nav_a11y.set_hint(format!("test_id:{btn_id_str}"));
         ctx.set_a11y(nav_btn, nav_a11y);
         if button_works {
-            ctx.on_click(nav_btn, move |_: &UiEvent| {
+            ctx.on_click(nav_btn, move |_: &Event| {
                 let _: bool = title_click.set_if_changed("Orders".to_string());
             });
         }
         let heading: NodeId = ctx.text(
             "Home".to_string(),
             style! {
-                FontSize::new(16.0)
-                TextColor::new(Color::hex(0x18181B))
+                Text::Size(16.0)
+                Text::Color(Color::hex(0x18181B))
             },
         );
         let mut head_a11y: A11yProps =
@@ -66,16 +66,16 @@ fn mount_orders_app(button_test_id: &str, button_works: bool, duplicate_button: 
         ctx.append(root, nav_btn);
         if duplicate_button {
             let dup_btn: NodeId = ctx.view(style! {
-                FlexDirection::Row
-                Padding::new(Edges::symmetric(8.0, 14.0))
-                Background::new(Color::hex(0x27272A))
-                CursorIcon::Pointer
+                Flex::Direction(Row)
+                Space::Padding(Edges::symmetric(8.0, 14.0))
+                Paint::Background(Color::hex(0x27272A))
+                Interact::Cursor(Pointer)
             });
             let dup_lbl: NodeId = ctx.text(
                 "Open Orders Copy".to_string(),
                 style! {
-                    FontSize::new(14.0)
-                    TextColor::new(COLOR_WHITE)
+                    Text::Size(14.0)
+                    Text::Color(COLOR_WHITE)
                 },
             );
             ctx.append(dup_btn, dup_lbl);
@@ -408,13 +408,13 @@ fn all_14_platforms_ai_protocol_introspection_actions_uri_and_ui_parity_pass() {
             let status_for_text: Signal<String> = status_signal;
             let mut context: Context = current_context();
             let root_node: NodeId = context.view(style! {
-                FlexDirection::Column
-                Width::new(Length::Percent(100.0))
-                Height::new(Length::Percent(100.0))
-                Padding::new(Edges::all(12.0))
-                Gap::new(8.0)
-                Overflow::Scroll
-                Background::new(COLOR_WHITE)
+                Flex::Direction(Column)
+                Size::Width(Length::Percent(100.0))
+                Size::Height(Length::Percent(100.0))
+                Space::Padding(Edges::all(12.0))
+                Space::Gap(8.0)
+                Layout::Overflow(Scroll)
+                Paint::Background(COLOR_WHITE)
             });
             let mut root_a11y: A11yProps =
                 A11yProps::new(A11yRole::Group, "Parity Scroll Root".to_string());
@@ -423,8 +423,8 @@ fn all_14_platforms_ai_protocol_introspection_actions_uri_and_ui_parity_pass() {
             let heading_node: NodeId = context.text(
                 "Cross Platform Suite".to_string(),
                 style! {
-                    FontSize::new(14.0)
-                    TextColor::new(Color::hex(0x18181B))
+                    Text::Size(14.0)
+                    Text::Color(Color::hex(0x18181B))
                 },
             );
             let mut heading_a11y: A11yProps =
@@ -432,16 +432,16 @@ fn all_14_platforms_ai_protocol_introspection_actions_uri_and_ui_parity_pass() {
             heading_a11y.set_hint("test_id:parity.heading".to_string());
             context.set_a11y(heading_node, heading_a11y);
             let action_button: NodeId = context.view(style! {
-                FlexDirection::Row
-                Padding::new(Edges::symmetric(8.0, 12.0))
-                Background::new(Color::hex(0x2563EB))
-                CursorIcon::Pointer
+                Flex::Direction(Row)
+                Space::Padding(Edges::symmetric(8.0, 12.0))
+                Paint::Background(Color::hex(0x2563EB))
+                Interact::Cursor(Pointer)
             });
             let button_label: NodeId = context.text(
                 "Confirm".to_string(),
                 style! {
-                    FontSize::new(13.0)
-                    TextColor::new(COLOR_WHITE)
+                    Text::Size(13.0)
+                    Text::Color(COLOR_WHITE)
                 },
             );
             context.append(action_button, button_label);
@@ -449,14 +449,14 @@ fn all_14_platforms_ai_protocol_introspection_actions_uri_and_ui_parity_pass() {
                 A11yProps::new(A11yRole::Button, "Confirm Action".to_string());
             button_a11y.set_hint("test_id:parity.confirm".to_string());
             context.set_a11y(action_button, button_a11y);
-            context.on_click(action_button, move |_: &UiEvent| {
+            context.on_click(action_button, move |_: &Event| {
                 let _: bool = status_for_click.set("Confirmed".to_string());
             });
             let status_node: NodeId = context.text(
                 "Ready".to_string(),
                 style! {
-                    FontSize::new(13.0)
-                    TextColor::new(Color::hex(0x0F766E))
+                    Text::Size(13.0)
+                    Text::Color(Color::hex(0x0F766E))
                 },
             );
             let mut status_a11y: A11yProps =

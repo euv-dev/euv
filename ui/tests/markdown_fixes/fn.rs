@@ -1520,7 +1520,7 @@ fn button_and_toggle_hover_press_click_keep_constant_width_border_and_scale() {
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         let target_node_id: NodeId = EuvButton::new("Save Changes".to_string(), tokens)
-            .on_click(move |_: &UiEvent| {
+            .on_click(move |_: &Event| {
                 let _: bool = clicked.set(clicked.get_untracked() + 1);
             })
             .mount();
@@ -1528,10 +1528,10 @@ fn button_and_toggle_hover_press_click_keep_constant_width_border_and_scale() {
         btn_c.set(target_node_id);
         tog_c.set(element_id);
         let row_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(20.0))
-            Gap::new(SPACE_MD)
-            AlignItems::Center
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(20.0))
+            Space::Gap(SPACE_MD)
+            Flex::AlignItems(Center)
         };
         view! {
             row {
@@ -1655,7 +1655,7 @@ fn wheel_scroll_burst_keeps_mouse_hover_and_click_responsive() {
     let _: NodeId = app.mount(move || {
         let mut rows: Vec<NodeId> = Vec::with_capacity(24);
         let target_node_id: NodeId = EuvButton::new("Scroll Target".to_string(), tokens)
-            .on_click(move |_: &UiEvent| {
+            .on_click(move |_: &Event| {
                 let _: bool = clicks.set(clicks.get_untracked() + 1);
             })
             .mount();
@@ -1664,9 +1664,9 @@ fn wheel_scroll_burst_keeps_mouse_hover_and_click_responsive() {
         for idx in 0..23_usize {
             rows.push({
                 let row_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Height::new(Length::Px(44.0))
-                    FlexShrink::new(0.0)
+                    Size::Width(Length::Percent(100.0))
+                    Size::Height(Length::Number(44.0))
+                    Flex::Shrink(0.0)
                 };
                 view! {
                     row {
@@ -1677,12 +1677,12 @@ fn wheel_scroll_burst_keeps_mouse_hover_and_click_responsive() {
             });
         }
         let scroll_style: Style = style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Overflow::Scroll
-            Padding::new(Edges::all(16.0))
-            Gap::new(8.0)
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Layout::Overflow(Scroll)
+            Space::Padding(Edges::all(16.0))
+            Space::Gap(8.0)
         };
         view! {
             scroll {
@@ -1819,8 +1819,8 @@ fn markdown_inline_code_paragraph_has_no_double_gap_and_consistent_badge_padding
         para_c.set(p_node);
         badge_c.set(b_node);
         let column_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_SM)
         };
         view! {
             column {
@@ -1872,9 +1872,9 @@ fn input_and_textarea_have_no_focus_ring_or_dynamic_border_on_focus_click_hover(
         input_c.set(target_node_id);
         area_c.set(area);
         let column_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(16.0))
-            Gap::new(SPACE_MD)
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(16.0))
+            Space::Gap(SPACE_MD)
         };
         view! {
             column {
@@ -1965,9 +1965,9 @@ fn code_block_single_border_radius_md_zero_corner_bleed_and_hover_padding_spec()
             let cb_capture: Rc<Cell<NodeId>> = Rc::clone(&cb_ref);
             let _: NodeId = app.mount(move || {
                 let pad_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Padding::new(Edges::all(20.0))
-                    Background::new(clear_bg)
+                    Size::Width(Length::Percent(100.0))
+                    Space::Padding(Edges::all(20.0))
+                    Paint::Background(clear_bg)
                 };
                 let cb_node: NodeId = EuvCodeBlock::new(
                     "fn main() {\n    let count: usize = 42;\n    println!(\"{count}\");\n}"
@@ -2063,9 +2063,9 @@ fn code_block_single_border_radius_md_zero_corner_bleed_and_hover_padding_spec()
     let ids_capture: Rc<RefCell<[NodeId; 4]>> = Rc::clone(&ids_ref);
     let _: NodeId = app_hover.mount(move || {
         let host_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_SM)
         };
         let body_txt: NodeId = view! {
             text {
@@ -2186,9 +2186,9 @@ fn inline_links_highlights_pills_and_standalone_components_hug_text_across_theme
                 ];
                 para_write.set(para_n);
                 let host_st: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Padding::new(Edges::all(SPACE_MD))
-                    Gap::new(SPACE_SM)
+                    Size::Width(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_MD))
+                    Space::Gap(SPACE_SM)
                 };
                 view! {
                     column {
@@ -2266,8 +2266,8 @@ fn multi_word_and_cjk_hyperlink_hover_highlights_entire_link_uniformly_with_seam
         let p_node: NodeId = EuvMarkdownParagraph::new(inlines, tokens).mount();
         para_write.set(p_node);
         let host_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
         };
         view! {
             column {
@@ -2424,8 +2424,8 @@ fn adjacent_footnote_citations_have_token_separation_and_markdown_blocks_share_4
         let md_n: NodeId = EuvMarkdown::new(doc.to_string(), tokens).mount();
         md_write.set(md_n);
         let host_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
         };
         view! {
             column {
@@ -2520,16 +2520,16 @@ fn markdown_image_lightbox_mouse_sweep_has_zero_scrim_color_shift() {
     );
     let _: NodeId = app.mount(move || {
         let root_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Background::new(Color::rgb(37, 99, 235))
-            Padding::new(Edges::all(24.0))
-            Gap::new(16.0)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Paint::Background(Color::rgb(37, 99, 235))
+            Space::Padding(Edges::all(24.0))
+            Space::Gap(16.0)
         };
         let band_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(72.0))
-            Background::new(Color::rgb(16, 185, 129))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(72.0))
+            Paint::Background(Color::rgb(16, 185, 129))
         };
         let md_node: NodeId = EuvMarkdown::new(doc, tokens).mount();
         view! {
@@ -2828,9 +2828,9 @@ fn code_block_collapsed_by_default_toggles_cleanly_and_preserves_copy_and_fullsc
                 .mount();
             cb_set.set(block_id);
             let wrap_st: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Column
-                Padding::new(Edges::all(12.0))
+                Size::Width(Length::Percent(100.0))
+                Flex::Direction(Column)
+                Space::Padding(Edges::all(12.0))
             };
             view! {
                 column {
@@ -3069,7 +3069,7 @@ fn markdown_image_loading_state_renders_zero_buttons_or_button_chrome() {
                     }
                     assert!(
                         node.get_handlers()
-                            .handler_for(&UiEventKind::Click(Point::default()))
+                            .handler_for(&EventKind::Click(Point::default()))
                             .is_none(),
                         "image loading state must not attach clickable button handlers"
                     );
@@ -3226,10 +3226,10 @@ fn markdown_code_block_fill_height_collapse_expand_and_inline_badge_placeholder_
             .asset_base("./")
             .mount();
         let host_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(500.0))
-            FlexDirection::Column
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(500.0))
+            Flex::Direction(Column)
+            Space::Gap(SPACE_SM)
         };
         view! {
             column {
@@ -3276,7 +3276,7 @@ fn markdown_code_block_fill_height_collapse_expand_and_inline_badge_placeholder_
                 tree.get_node(left_id)
                     .and_then(|n: &SceneNode| {
                         n.get_handlers()
-                            .handler_for(&UiEventKind::Click(Point::default()))
+                            .handler_for(&EventKind::Click(Point::default()))
                     })
                     .is_some()
             },
@@ -3310,8 +3310,8 @@ fn code_block_only_right_toggle_button_controls_collapse_not_left_header() {
         .language("rust")
         .mount();
         let host_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
         };
         view! {
             column {
@@ -3336,7 +3336,7 @@ fn code_block_only_right_toggle_button_controls_collapse_not_left_header() {
             let cursor: CursorIcon = left_node.style_ref().paint_ref().get_cursor();
             let has_click: bool = left_node
                 .get_handlers()
-                .handler_for(&UiEventKind::Click(Point::default()))
+                .handler_for(&EventKind::Click(Point::default()))
                 .is_some();
             let canvas_count: usize = tree
                 .children_vec(left_row)
@@ -3700,8 +3700,8 @@ fn eva_light_dark_bold_normal_and_diff_align_strictly_with_vscode_extension() {
         let mut app: App = App::headless(cfg).expect("headless app");
         let root_id: NodeId = app.mount(move || {
             let col_st: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Gap::new(SPACE_MD)
+                Size::Width(Length::Percent(100.0))
+                Space::Gap(SPACE_MD)
             };
             view! {
                 column {
@@ -3916,8 +3916,8 @@ fn euv_code_language_enum_aliases_and_custom_passthrough_work_across_code_and_di
         )
         .mount();
         let col_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_MD)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_MD)
         };
         *ids_mount.borrow_mut() = vec![
             code_enum_root,
@@ -4098,7 +4098,7 @@ fn diff_viewer_responsive_columns_and_single_scrollbar_per_pane() {
             .mode(DiffViewMode::Unified)
             .mount();
         let narrow_st: Style = style! {
-            Width::new(Length::Px(460.0))
+            Size::Width(Length::Number(460.0))
         };
         let narrow_auto_diff: NodeId =
             EuvDiffViewer::new(old_narrow_style.clone(), new_narrow_style.clone(), tokens)
@@ -4108,8 +4108,8 @@ fn diff_viewer_responsive_columns_and_single_scrollbar_per_pane() {
                 .mount();
         *slots_mount.borrow_mut() = vec![auto_diff, unified_diff, narrow_auto_diff];
         let col_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_MD)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_MD)
         };
         view! {
             column {
@@ -4205,8 +4205,8 @@ fn markdown_code_tokenizer_covers_comments_inner_attrs_nested_params_diff_header
             .language(EuvCodeLanguage::Diff)
             .mount();
         let col_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_MD)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_MD)
         };
         view! {
             column {
@@ -4241,5 +4241,238 @@ fn markdown_code_tokenizer_covers_comments_inner_attrs_nested_params_diff_header
     assert!(joined.contains("extern"));
     assert!(joined.contains("dyn"));
     assert!(joined.contains("@@ -1,2 +1,2 @@"));
+    reset_reactive_runtime();
+}
+
+#[test]
+fn markdown_and_streaming_md_mixed_cjk_english_symbols_and_emoji_never_overlap() {
+    reset_reactive_runtime();
+    let probe: &str = "中英文(Mix)与符号：—…【测试】→ 🚀👨‍💻⚠️ 100%完成！";
+    let pieces: Vec<String> = split_inline_wrap_pieces(probe);
+    assert_eq!(pieces.concat(), probe);
+    assert!(pieces.iter().any(|p: &String| p.contains("👨‍💻")));
+    assert!(pieces.iter().any(|p: &String| p.contains("⚠️")));
+    assert!(pieces.iter().any(|p: &String| p.contains("🚀")));
+    let md_src: String = concat!(
+        "# 中英文(Mix)标题 — `EuvMarkdown` 与 🚀 符号\n\n",
+        "支持 **中英文加粗(Bold)**、*斜体Italic*、`inline_code()`、[中文链接 Mix—测试](https://euv.dev)、==高亮Highlight== 与符号：—…【测试】→ 🚀👨‍💻⚠️ 100%！\n\n",
+        "- 第一项：**CJK+English** 与 `code` 符号（测试）→ 100%\n",
+        "- [x] 第二项：完成 *Mixed* 渲染—无重叠\n\n",
+        "| 列名(Column) | 说明(Description) | 状态 |\n",
+        "| --- | --- | --- |\n",
+        "| **中英混合** | 支持 `CJK` + English — 符号… | ✅ 100% |\n"
+    )
+    .to_string();
+    let stream_src: String =
+        "支持 **中英文(Mix)** 与符号：—…【测试】→ $E = mc^2$ 并附带引用[1]和 `inline_code` 🚀👨‍💻！"
+            .to_string();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    for width in [390u32, 960u32] {
+        let mut wcfg: WindowConfig = WindowConfig::default();
+        wcfg.set_size(width, 900)
+            .set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        cfg.set_window(wcfg);
+        let mut app: App = App::headless(cfg).expect("headless app");
+        let md_clone: String = md_src.clone();
+        let stream_clone: String = stream_src.clone();
+        let _: NodeId = app.mount(move || {
+            let md_node: NodeId = EuvMarkdown::new(md_clone.clone(), tokens).mount();
+            let stream_sig: Signal<String> = Signal::new(stream_clone.clone());
+            let done_sig: Signal<bool> = Signal::new(true);
+            let stream_node: NodeId =
+                EuvStreamingMarkdown::new(stream_sig, done_sig, tokens).mount();
+            let col_st: Style = style! {
+                Size::Width(Length::Percent(100.0))
+                Space::Gap(SPACE_MD)
+                Space::Padding(Edges::all(SPACE_SM))
+            };
+            view! {
+                column {
+                    style: col_st
+                    { md_node }
+                    { stream_node }
+                }
+            }
+        });
+        let stats: FrameStats = app.step_frame().expect("mixed cjk frame");
+        assert_ne!(stats.get_frame_hash(), 0);
+        let overlaps: Vec<(String, Rect, String, Rect)> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut text_boxes: Vec<(String, Rect)> = Vec::new();
+                let mut stack: Vec<NodeId> = vec![tree.get_root()];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if !node.get_alive()
+                            || node.style_ref().get_layout().get_display() == Display::None
+                        {
+                            continue;
+                        }
+                        if let NodeKind::Text(content) = node.get_kind()
+                            && !content.trim().is_empty()
+                        {
+                            let b: Rect = node.get_layout_box().get_bounds();
+                            if b.get_width() > 0.5 && b.get_height() > 0.5 {
+                                text_boxes.push((content.clone(), b));
+                            }
+                        }
+                        stack.extend(tree.children_iter(nid));
+                    }
+                }
+                let mut found: Vec<(String, Rect, String, Rect)> = Vec::new();
+                for i in 0..text_boxes.len() {
+                    let (ref ta, ra): (String, Rect) = text_boxes[i];
+                    for (tb, rb) in text_boxes.iter().skip(i + 1) {
+                        let inter_w: f32 = ra.right().min(rb.right()) - ra.get_x().max(rb.get_x());
+                        let inter_h: f32 =
+                            ra.bottom().min(rb.bottom()) - ra.get_y().max(rb.get_y());
+                        if inter_w > 1.0 && inter_h > 1.0 {
+                            found.push((ta.clone(), ra, tb.clone(), *rb));
+                        }
+                    }
+                }
+                found
+            },
+            Vec::new(),
+        );
+        assert!(
+            overlaps.is_empty(),
+            "width={width}: detected {} overlapping text boxes: {overlaps:?}",
+            overlaps.len()
+        );
+    }
+    reset_reactive_runtime();
+}
+
+#[test]
+fn code_block_preview_toggle_supports_markdown_html_recursion_guard_and_hides_for_other_langs() {
+    fn collect_visible_texts(app: &App) -> Vec<String> {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut out: Vec<String> = Vec::new();
+                let mut stack: Vec<NodeId> = vec![tree.get_root()];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if !node.get_alive()
+                            || node.style_ref().get_layout().get_display() == Display::None
+                        {
+                            continue;
+                        }
+                        if let NodeKind::Text(content) = node.get_kind() {
+                            out.push(content.clone());
+                        }
+                        stack.extend(tree.children_iter(nid));
+                    }
+                }
+                out
+            },
+            Vec::new(),
+        )
+    }
+    fn count_a11y_buttons(app: &App, label: &str) -> usize {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut count: usize = 0;
+                for node in tree.get_nodes().iter() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    if let Some(a11y) = node.a11y_props_ref()
+                        && a11y.get_role() == A11yRole::Button
+                        && a11y.get_label() == label
+                    {
+                        count += 1;
+                    }
+                }
+                count
+            },
+            0,
+        )
+    }
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut cfg_rust: AppConfig = AppConfig::default();
+    cfg_rust.set_window(WindowConfig::default().set_size(840, 640).clone());
+    let mut app_rust: App = App::headless(cfg_rust).expect("rust app");
+    let _: NodeId = app_rust.mount(move || {
+        EuvCodeBlock::new("fn main() {}".to_string(), tokens)
+            .language(EuvCodeLanguage::Rust)
+            .mount()
+    });
+    let _: FrameStats = app_rust.step_frame().expect("rust frame");
+    assert_eq!(count_a11y_buttons(&app_rust, "Preview"), 0);
+    assert_eq!(count_a11y_buttons(&app_rust, "Code"), 0);
+    let md_with_nested: String = concat!(
+        "# Outer Preview Heading\n\n",
+        "Live **Markdown** preview body.\n\n",
+        "```markdown\n",
+        "## Nested Fenced Markdown\n",
+        "```\n"
+    )
+    .to_string();
+    let mut cfg_md: AppConfig = AppConfig::default();
+    cfg_md.set_window(WindowConfig::default().set_size(840, 720).clone());
+    let mut app_md: App = App::headless(cfg_md).expect("md app");
+    let md_src_mount: String = md_with_nested.clone();
+    let _: NodeId = app_md.mount(move || {
+        EuvCodeBlock::new(md_src_mount.clone(), tokens)
+            .language(EuvCodeLanguage::Markdown)
+            .filename("README.md")
+            .mount()
+    });
+    let _: FrameStats = app_md.step_frame().expect("md code frame");
+    assert_eq!(count_a11y_buttons(&app_md, "Preview"), 1);
+    let preview_pt: Point =
+        find_a11y_center_in_app(&app_md, A11yRole::Button, "Preview").expect("Preview button");
+    click_in_app(&mut app_md, preview_pt);
+    let _: FrameStats = app_md.step_frame().expect("md preview frame");
+    assert_eq!(count_a11y_buttons(&app_md, "Code"), 1);
+    assert_eq!(
+        count_a11y_buttons(&app_md, "Preview"),
+        0,
+        "Nested fenced markdown block inside Markdown preview must have preview disabled by recursion guard"
+    );
+    let md_preview_texts: String = collect_visible_texts(&app_md).join(" ");
+    assert!(md_preview_texts.contains("Outer Preview Heading"));
+    assert!(md_preview_texts.contains("Markdown"));
+    let code_pt: Point =
+        find_a11y_center_in_app(&app_md, A11yRole::Button, "Code").expect("Code button");
+    click_in_app(&mut app_md, code_pt);
+    let _: FrameStats = app_md.step_frame().expect("md back to code frame");
+    assert_eq!(count_a11y_buttons(&app_md, "Preview"), 1);
+    let html_src: String = concat!(
+        "<!DOCTYPE html><html><head><style>.h{color:#2563eb;}</style>",
+        "<script>alert('hidden')</script></head>",
+        "<body><h1 class=\"h\">Native HTML Title</h1><p>Rendered safely.</p></body></html>"
+    )
+    .to_string();
+    let mut cfg_html: AppConfig = AppConfig::default();
+    cfg_html.set_window(WindowConfig::default().set_size(840, 720).clone());
+    let mut app_html: App = App::headless(cfg_html).expect("html app");
+    let html_src_mount: String = html_src.clone();
+    let _: NodeId = app_html.mount(move || {
+        EuvCodeBlock::new(html_src_mount.clone(), tokens)
+            .language(EuvCodeLanguage::Html)
+            .default_preview(true)
+            .mount()
+    });
+    let _: FrameStats = app_html.step_frame().expect("html default preview frame");
+    assert_eq!(count_a11y_buttons(&app_html, "Code"), 1);
+    let html_texts: String = collect_visible_texts(&app_html).join(" ");
+    assert!(html_texts.contains("Native HTML Title"));
+    assert!(html_texts.contains("Rendered safely."));
+    assert!(!html_texts.contains("alert('hidden')"));
+    let mut cfg_disabled: AppConfig = AppConfig::default();
+    cfg_disabled.set_window(WindowConfig::default().set_size(840, 640).clone());
+    let mut app_disabled: App = App::headless(cfg_disabled).expect("disabled app");
+    let _: NodeId = app_disabled.mount(move || {
+        EuvCodeBlock::new(html_src.clone(), tokens)
+            .language(EuvCodeLanguage::Html)
+            .allow_preview(false)
+            .mount()
+    });
+    let _: FrameStats = app_disabled.step_frame().expect("disabled frame");
+    assert_eq!(count_a11y_buttons(&app_disabled, "Preview"), 0);
+    assert_eq!(count_a11y_buttons(&app_disabled, "Code"), 0);
     reset_reactive_runtime();
 }

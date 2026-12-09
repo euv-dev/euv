@@ -14,6 +14,8 @@ pub const ANOMALY_DEFAULT_MIN_CONTRAST_NORMAL_TEXT: f32 = 4.5;
 pub const ANOMALY_DEFAULT_SIBLING_OVERLAP_TOLERANCE: f32 = 1.0;
 /// Default tolerance in logical pixels for child protrusion beyond a bordered parent card.
 pub const ANOMALY_DEFAULT_EDGE_PROTRUSION_TOLERANCE: f32 = 1.0;
+/// Default tolerance in logical pixels for painted display-list `TextRun` overlap checks.
+pub const ANOMALY_DEFAULT_PAINTED_TEXT_OVERLAP_TOLERANCE: f32 = 2.0;
 
 pub(crate) const RULE_CODE_CONTRAST_FLOOR: &str = "contrast_floor";
 pub(crate) const RULE_CODE_SIBLING_OVERLAP: &str = "sibling_overlap";
@@ -21,6 +23,7 @@ pub(crate) const RULE_CODE_EDGE_FLUSH_INSET: &str = "edge_flush_inset";
 pub(crate) const RULE_CODE_SAFE_AREA_COLLISION: &str = "safe_area_collision";
 pub(crate) const RULE_CODE_DUAL_SCROLL_REGION: &str = "dual_scroll_region";
 pub(crate) const RULE_CODE_DISPLAY_LIST_Z_ORDER: &str = "display_list_z_order";
+pub(crate) const RULE_CODE_PAINTED_TEXT_OVERLAP: &str = "painted_text_overlap";
 pub(crate) const RULE_CODE_REACTIVE_RENDER_COHERENCY: &str = "reactive_render_coherency";
 pub(crate) const RULE_CODE_SCROLL_TRAP_WITHOUT_CHAINING: &str = "scroll_trap_without_chaining";
 pub(crate) const RULE_CODE_CLIPPED_OR_OVERFLOWING_CONTENT: &str = "clipped_or_overflowing_content";

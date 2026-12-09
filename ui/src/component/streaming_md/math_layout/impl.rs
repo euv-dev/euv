@@ -56,32 +56,32 @@ impl EuvMathCanvas {
         let a11y_label: String = format!("{MATH_A11Y_PREFIX}{expression}");
         let container_st: Style = if display_mode {
             style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Row
-                JustifyContent::Center
-                AlignItems::Center
-                Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
-                Background::new(init_surface.get_bg())
-                Border::new(init_geom.get_border_width(), init_surface.get_border())
-                Radius::new(init_geom.get_radius_md())
-                Overflow::Scroll
+                Size::Width(Length::Percent(100.0))
+                Flex::Direction(Row)
+                Flex::JustifyContent(Center)
+                Flex::AlignItems(Center)
+                Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                Paint::Background(init_surface.get_bg())
+                Paint::Border(Border::new(init_geom.get_border_width(), init_surface.get_border()))
+                Paint::Radius(init_geom.get_radius_md())
+                Layout::Overflow(Scroll)
             }
             .with_overrides(*style)
         } else {
             style! {
-                FlexDirection::Row
-                AlignItems::Center
-                Padding::new(Edges::symmetric(1.0, 3.0))
-                Background::new(init_surface.get_bg())
-                Radius::new(init_geom.get_radius_sm())
-                Overflow::Hidden
+                Flex::Direction(Row)
+                Flex::AlignItems(Center)
+                Space::Padding(Edges::symmetric(1.0, 3.0))
+                Paint::Background(init_surface.get_bg())
+                Paint::Radius(init_geom.get_radius_sm())
+                Layout::Overflow(Hidden)
             }
             .with_overrides(*style)
         };
         let canvas_st: Style = style! {
-            Width::new(Length::Px(canvas_w))
-            Height::new(Length::Px(canvas_h))
-            FlexShrink::new(0.0)
+            Size::Width(Length::Number(canvas_w))
+            Size::Height(Length::Number(canvas_h))
+            Flex::Shrink(0.0)
         };
         let parsed_paint: Rc<MathNode> = Rc::clone(&parsed);
         let paint_math = move |bounds: Rect, display_list: &mut DisplayList| {

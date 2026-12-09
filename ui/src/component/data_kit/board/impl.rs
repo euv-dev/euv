@@ -348,18 +348,18 @@ impl EuvKanbanBoard {
         let scroll_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let st: Style = style! {
-                FlexDirection::Column
-                Width::new(Length::Percent(100.0))
-                TextColor::new(live.get_palette().surface(SurfaceRole::Background).get_fg())
+                Flex::Direction(Column)
+                Size::Width(Length::Percent(100.0))
+                Text::Color(live.get_palette().surface(SurfaceRole::Background).get_fg())
             };
             st.with_overrides(opt_style)
         };
         let lanes_row_style = move || -> Style {
             let expanded: bool = matches!(bp_sig.get(), Breakpoint::Expanded);
             let mut st: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Gap::new(SPACE_MD)
-                Padding::new(Edges::all(SPACE_XS))
+                Size::Width(Length::Percent(100.0))
+                Space::Gap(SPACE_MD)
+                Space::Padding(Edges::all(SPACE_XS))
             };
             let lay: &mut LayoutStyle = st.get_mut_layout();
             if expanded {
@@ -397,10 +397,10 @@ impl EuvKanbanBoard {
                 let mut card_nodes: Vec<NodeId> = Vec::with_capacity(card_count.max(1));
                 if column.get_cards().is_empty() {
                     let empty_style: Style = style! {
-                        Width::new(Length::Percent(100.0))
-                        Padding::new(Edges::all(SPACE_MD))
-                        FontSize::new(12.5)
-                        TextColor::new(pal.get_muted_foreground())
+                        Size::Width(Length::Percent(100.0))
+                        Space::Padding(Edges::all(SPACE_MD))
+                        Text::Size(12.5)
+                        Text::Color(pal.get_muted_foreground())
                     };
                     let empty_node: NodeId = view! {
                         text {
@@ -426,7 +426,7 @@ impl EuvKanbanBoard {
                         };
                         let id_sel: String = card_id.clone();
                         let cb_sel: Option<EuvKanbanSelectCallback> = on_select_cb.clone();
-                        let on_card_click = move |_: &UiEvent| {
+                        let on_card_click = move |_: &Event| {
                             let _: bool = sel_sig.set_if_changed(Some(id_sel.clone()));
                             if let Some(cb) = cb_sel.as_ref() {
                                 cb(&id_sel);
@@ -436,7 +436,7 @@ impl EuvKanbanBoard {
                         let can_right: bool = col_idx + 1 < col_count;
                         let id_left: String = card_id.clone();
                         let cb_left: Option<EuvKanbanMoveCallback> = on_move_cb.clone();
-                        let on_left = move |_: &UiEvent| {
+                        let on_left = move |_: &Event| {
                             if !can_left {
                                 return;
                             }
@@ -455,7 +455,7 @@ impl EuvKanbanBoard {
                         };
                         let id_right: String = card_id.clone();
                         let cb_right: Option<EuvKanbanMoveCallback> = on_move_cb.clone();
-                        let on_right = move |_: &UiEvent| {
+                        let on_right = move |_: &Event| {
                             if !can_right {
                                 return;
                             }
@@ -473,50 +473,50 @@ impl EuvKanbanBoard {
                             }
                         };
                         let card_box_style: Style = style! {
-                            FlexDirection::Column
-                            Width::new(Length::Percent(100.0))
-                            Padding::new(Edges::all(SPACE_MD))
-                            Gap::new(SPACE_SM)
-                            Background::new(card_surface.get_bg())
-                            Border::new(border_w, border_col)
-                            Radius::new(geo.get_radius_md())
-                            geo.get_shadow_xs()
-                            CursorIcon::Pointer
+                            Flex::Direction(Column)
+                            Size::Width(Length::Percent(100.0))
+                            Space::Padding(Edges::all(SPACE_MD))
+                            Space::Gap(SPACE_SM)
+                            Paint::Background(card_surface.get_bg())
+                            Paint::Border(Border::new(border_w, border_col))
+                            Paint::Radius(geo.get_radius_md())
+                            Paint::Shadow(geo.get_shadow_xs())
+                            Interact::Cursor(Pointer)
                         };
                         let card_title_style: Style = style! {
-                            Width::new(Length::Percent(100.0))
-                            FontSize::new(13.5)
-                            FontWeight::SemiBold
-                            TextOverflow::Wrap
-                            TextColor::new(card_surface.get_fg())
+                            Size::Width(Length::Percent(100.0))
+                            Text::Size(13.5)
+                            Text::Weight(SemiBold)
+                            Text::Overflow(Wrap)
+                            Text::Color(card_surface.get_fg())
                         };
                         let card_desc_style: Style = style! {
-                            Width::new(Length::Percent(100.0))
-                            FontSize::new(12.5)
-                            TextOverflow::Wrap
-                            TextColor::new(pal.get_muted_foreground())
+                            Size::Width(Length::Percent(100.0))
+                            Text::Size(12.5)
+                            Text::Overflow(Wrap)
+                            Text::Color(pal.get_muted_foreground())
                         };
                         let meta_row_style: Style = style! {
-                            FlexDirection::Row
-                            FlexWrap::Wrap
-                            Width::new(Length::Percent(100.0))
-                            JustifyContent::SpaceBetween
-                            AlignItems::Center
-                            Gap::new(SPACE_XS)
+                            Flex::Direction(Row)
+                            Flex::Wrap(Wrap)
+                            Size::Width(Length::Percent(100.0))
+                            Flex::JustifyContent(SpaceBetween)
+                            Flex::AlignItems(Center)
+                            Space::Gap(SPACE_XS)
                         };
                         let tags_row_style: Style = style! {
-                            FlexDirection::Row
-                            FlexWrap::Wrap
-                            AlignItems::Center
-                            Gap::new(SPACE_XS)
+                            Flex::Direction(Row)
+                            Flex::Wrap(Wrap)
+                            Flex::AlignItems(Center)
+                            Space::Gap(SPACE_XS)
                         };
                         let move_row_style: Style = style! {
-                            FlexDirection::Row
-                            FlexWrap::Wrap
-                            Width::new(Length::Percent(100.0))
-                            JustifyContent::SpaceBetween
-                            AlignItems::Center
-                            Gap::new(SPACE_XS)
+                            Flex::Direction(Row)
+                            Flex::Wrap(Wrap)
+                            Size::Width(Length::Percent(100.0))
+                            Flex::JustifyContent(SpaceBetween)
+                            Flex::AlignItems(Center)
+                            Space::Gap(SPACE_XS)
                         };
                         let mut tag_nodes: Vec<NodeId> = Vec::with_capacity(card.get_tags().len());
                         for tag_txt in card.get_tags().iter() {
@@ -600,53 +600,53 @@ impl EuvKanbanBoard {
                 }
                 let muted_surface: SurfaceColors = pal.surface(SurfaceRole::Muted);
                 let mut col_box_style: Style = style! {
-                    FlexDirection::Column
-                    MinWidth::new(Length::Px(0.0))
-                    Padding::new(Edges::all(SPACE_MD))
-                    Gap::new(SPACE_SM)
-                    Background::new(muted_surface.get_bg())
-                    Border::new(geo.get_border_width(), if over_wip { pal.get_destructive() } else { pal.get_border() })
-                    Radius::new(geo.get_radius_lg())
-                    Overflow::Hidden
+                    Flex::Direction(Column)
+                    Size::MinWidth(Length::Number(0.0))
+                    Space::Padding(Edges::all(SPACE_MD))
+                    Space::Gap(SPACE_SM)
+                    Paint::Background(muted_surface.get_bg())
+                    Paint::Border(Border::new(geo.get_border_width(), if over_wip { pal.get_destructive() } else { pal.get_border() }))
+                    Paint::Radius(geo.get_radius_lg())
+                    Layout::Overflow(Hidden)
                 };
                 if expanded {
                     let _: &mut LayoutStyle = col_box_style
                         .get_mut_layout()
                         .set_flex_grow(1.0)
                         .set_flex_shrink(1.0)
-                        .set_flex_basis(Length::Px(0.0));
+                        .set_flex_basis(Length::Number(0.0));
                 } else {
                     let _: &mut LayoutStyle = col_box_style
                         .get_mut_layout()
                         .set_width(Length::Percent(100.0));
                 }
                 let col_header_style: Style = style! {
-                    FlexDirection::Row
-                    Width::new(Length::Percent(100.0))
-                    JustifyContent::SpaceBetween
-                    AlignItems::Center
-                    Gap::new(SPACE_SM)
+                    Flex::Direction(Row)
+                    Size::Width(Length::Percent(100.0))
+                    Flex::JustifyContent(SpaceBetween)
+                    Flex::AlignItems(Center)
+                    Space::Gap(SPACE_SM)
                 };
                 let col_lead_style: Style = style! {
-                    FlexDirection::Row
-                    AlignItems::Center
-                    Gap::new(SPACE_SM)
-                    FlexGrow::new(1.0)
-                    MinWidth::new(Length::Px(0.0))
+                    Flex::Direction(Row)
+                    Flex::AlignItems(Center)
+                    Space::Gap(SPACE_SM)
+                    Flex::Grow(1.0)
+                    Size::MinWidth(Length::Number(0.0))
                 };
                 let col_bar_style: Style = style! {
-                    Width::new(Length::Px(4.0))
-                    MinHeight::new(Length::Px(18.0))
-                    AlignSelf::Stretch
-                    FlexShrink::new(0.0)
-                    Radius::new(RADIUS_PILL)
-                    Background::new(if over_wip { pal.get_destructive() } else { pal.get_primary() })
+                    Size::Width(Length::Number(4.0))
+                    Size::MinHeight(Length::Number(18.0))
+                    Flex::AlignSelf(Stretch)
+                    Flex::Shrink(0.0)
+                    Paint::Radius(RADIUS_PILL)
+                    Paint::Background(if over_wip { pal.get_destructive() } else { pal.get_primary() })
                 };
                 let col_title_style: Style = style! {
-                    FontSize::new(14.0)
-                    FontWeight::SemiBold
-                    TextColor::new(muted_surface.get_fg())
-                    TextOverflow::Ellipsis
+                    Text::Size(14.0)
+                    Text::Weight(SemiBold)
+                    Text::Color(muted_surface.get_fg())
+                    Text::Overflow(Ellipsis)
                 };
                 let col_title_txt: String = column.get_title().clone();
                 let a11y_col: String = col_title_txt.clone();

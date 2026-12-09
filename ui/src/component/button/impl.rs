@@ -15,7 +15,7 @@ impl EuvButton {
     #[must_use]
     pub fn on_click<CallbackFn>(mut self, callback: CallbackFn) -> Self
     where
-        CallbackFn: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&Event) + 'static,
     {
         self.set_on_click(Some(Rc::new(RefCell::new(callback))));
         self
@@ -324,18 +324,18 @@ impl EuvButton {
             .set_flex_direction(FlexDirection::Row)
             .set_justify_content(JustifyContent::Center)
             .set_align_items(AlignItems::Center)
-            .set_height(Length::Px(height))
+            .set_height(Length::Number(height))
             .set_padding(Edges::symmetric(0.0, pad_x))
             .set_overflow(Overflow::Hidden);
         if size == EuvButtonSize::Icon {
-            let _: &mut LayoutStyle = layout.set_width(Length::Px(height));
+            let _: &mut LayoutStyle = layout.set_width(Length::Number(height));
         } else if self.get_fill() {
             let _: &mut LayoutStyle = layout
                 .set_flex_grow(1.0)
                 .set_flex_shrink(1.0)
-                .set_flex_basis(Length::Px(0.0))
-                .set_min_width(Length::Px(72.0))
-                .set_min_height(Length::Px(height));
+                .set_flex_basis(Length::Number(0.0))
+                .set_min_width(Length::Number(72.0))
+                .set_min_height(Length::Number(height));
         } else if variant == EuvButtonVariant::Link {
             let _: &mut LayoutStyle = layout.set_width(Length::FitContent);
         }
@@ -405,21 +405,21 @@ impl EuvButton {
         } = self;
         let mut a11y: A11yProps = A11yProps::new(A11yRole::Button, label.clone());
         let _: &mut A11yProps = a11y.set_disabled(disabled);
-        let handler_opt: Option<UiEventHandler> = if !disabled {
+        let handler_opt: Option<EventHandler> = if !disabled {
             on_click.as_ref().map(Rc::clone)
         } else {
             None
         };
         let txt_st: Style = style! {
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            MaxWidth::new(Length::Percent(100.0))
-            Overflow::Hidden
-            TextColor::new(text_color)
-            FontSize::new(font_sz)
-            font_wt
-            TextAlign::Center
-            TextOverflow::Ellipsis
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Size::MaxWidth(Length::Percent(100.0))
+            Layout::Overflow(Hidden)
+            Text::Color(text_color)
+            Text::Size(font_sz)
+            Text::Weight(font_wt)
+            Text::Align(Center)
+            Text::Overflow(Ellipsis)
         };
         let (btn_node, txt_node): (NodeId, NodeId) = ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
@@ -453,25 +453,25 @@ impl EuvButton {
         let hovered_sig: Signal<bool> = Signal::new(false);
         let pressed_sig: Signal<bool> = Signal::new(false);
         if !disabled {
-            ctx.on_hover(btn_node, move |ui_event: &UiEvent| {
+            ctx.on_hover(btn_node, move |ui_event: &Event| {
                 match ui_event.get_kind() {
-                    UiEventKind::PointerEnter => {
+                    EventKind::PointerEnter => {
                         let _: bool = hovered_sig.set_if_changed(true);
                     }
-                    UiEventKind::PointerLeave => {
+                    EventKind::PointerLeave => {
                         let _: bool = hovered_sig.set_if_changed(false);
                         let _: bool = pressed_sig.set_if_changed(false);
                     }
                     _ => {}
                 }
             });
-            ctx.on_pointer_down(btn_node, move |_: &UiEvent| {
+            ctx.on_pointer_down(btn_node, move |_: &Event| {
                 let _: bool = pressed_sig.set_if_changed(true);
             });
-            ctx.on_pointer_up(btn_node, move |_: &UiEvent| {
+            ctx.on_pointer_up(btn_node, move |_: &Event| {
                 let _: bool = pressed_sig.set_if_changed(false);
             });
-            ctx.on_pointer_cancel(btn_node, move |_: &UiEvent| {
+            ctx.on_pointer_cancel(btn_node, move |_: &Event| {
                 let _: bool = hovered_sig.set_if_changed(false);
                 let _: bool = pressed_sig.set_if_changed(false);
             });

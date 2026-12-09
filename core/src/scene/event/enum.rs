@@ -2,7 +2,7 @@ use super::*;
 
 /// Unified UI interaction event dispatched identically across all target platforms.
 #[derive(Clone, Debug, PartialEq)]
-pub enum UiEventKind {
+pub enum EventKind {
     /// Primary click or tap activation.
     Click(Point),
     /// Pointer contact down (mouse press, finger touch, stylus down).

@@ -312,8 +312,8 @@ fn shell_and_router_outlet_enforce_frameless_right_rail_top_safe_header_and_clip
     let router: EuvRouter = EuvRouter::new("/home")
         .route("/home", "Home", |_: &EuvRouteMatch| {
             let page_st: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Height::new(Length::Percent(100.0))
+                Size::Width(Length::Percent(100.0))
+                Size::Height(Length::Percent(100.0))
             };
             view! {
                 column {
@@ -324,8 +324,8 @@ fn shell_and_router_outlet_enforce_frameless_right_rail_top_safe_header_and_clip
         })
         .route("/explore", "Explore", |_: &EuvRouteMatch| {
             let page_st: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Height::new(Length::Percent(100.0))
+                Size::Width(Length::Percent(100.0))
+                Size::Height(Length::Percent(100.0))
             };
             view! {
                 column {
@@ -610,8 +610,8 @@ fn safe_area_dock_and_top_safe_header_never_auto_hide_on_scroll() {
         for idx in 0..40 {
             let lbl: String = format!("Row {idx}");
             let r_st: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Height::new(Length::Px(64.0))
+                Size::Width(Length::Percent(100.0))
+                Size::Height(Length::Number(64.0))
             };
             tall_rows.push(view! {
                 row {
@@ -621,8 +621,8 @@ fn safe_area_dock_and_top_safe_header_never_auto_hide_on_scroll() {
             });
         }
         let body_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(8.0)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(8.0)
         };
         let content: NodeId = view! {
             column {
@@ -713,8 +713,8 @@ fn chrome_show_and_hide_never_jumps_content_position_across_postures() {
         for idx in 0..48 {
             let lbl: String = format!("ZeroJump Row {idx}");
             let r_st: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Height::new(Length::Px(56.0))
+                Size::Width(Length::Percent(100.0))
+                Size::Height(Length::Number(56.0))
             };
             let row_id: NodeId = view! {
                 row {
@@ -728,8 +728,8 @@ fn chrome_show_and_hide_never_jumps_content_position_across_postures() {
             rows.push(row_id);
         }
         let body_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(8.0)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(8.0)
         };
         let content: NodeId = view! {
             column {
@@ -1445,8 +1445,8 @@ fn standard_mobile_immersive_scroll_renders_behind_top_status_and_bottom_system_
                 let mut rows: Vec<NodeId> = Vec::with_capacity(40);
                 for idx in 0..40usize {
                     let row_style: Style = style! {
-                        Width::new(Length::Percent(100.0))
-                        Height::new(Length::Px(56.0))
+                        Size::Width(Length::Percent(100.0))
+                        Size::Height(Length::Number(56.0))
                     };
                     let label_str: String = format!("Immersive Item {idx}");
                     let row_node: NodeId = view! {
@@ -1461,8 +1461,8 @@ fn standard_mobile_immersive_scroll_renders_behind_top_status_and_bottom_system_
                     rows.push(row_node);
                 }
                 let col_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Gap::new(SPACE_SM)
+                    Size::Width(Length::Percent(100.0))
+                    Space::Gap(SPACE_SM)
                 };
                 view! {
                     column {
@@ -1644,8 +1644,8 @@ fn brand_logo_targets_have_symmetric_padding_centering_and_pc_topbar_never_auto_
         ];
         let sb: NodeId = EuvSidebarNav::new(items, route_sig, tokens).mount();
         let body_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(2600.0))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(2600.0))
         };
         let body: NodeId = view! {
             column {
@@ -1860,20 +1860,20 @@ fn pc_docs_right_toc_stays_sticky_below_persistent_navbar_on_scroll() {
         let mut prose_col: NodeId = NodeId::default();
         let mut toc_host: NodeId = NodeId::default();
         let row_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            AlignItems::Start
-            Gap::new(SPACE_LG)
+            Size::Width(Length::Percent(100.0))
+            Flex::AlignItems(Start)
+            Space::Gap(SPACE_LG)
         };
         let prose_st: Style = style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            MaxWidth::new(Length::Px(DOCS_PROSE_MAX_WIDTH))
-            Height::new(Length::Px(2600.0))
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Size::MaxWidth(Length::Number(DOCS_PROSE_MAX_WIDTH))
+            Size::Height(Length::Number(2600.0))
         };
         let toc_host_st: Style = style! {
-            Width::new(Length::Px(DOCS_TOC_WIDTH))
-            FlexShrink::new(0.0)
+            Size::Width(Length::Number(DOCS_TOC_WIDTH))
+            Flex::Shrink(0.0)
         };
         let docs_body: NodeId = view! {
             row {
@@ -1895,7 +1895,7 @@ fn pc_docs_right_toc_stays_sticky_below_persistent_navbar_on_scroll() {
         prose_write.set(prose_col);
         toc_host_write.set(toc_host);
         let page_st: Style = style! {
-            MaxWidth::new(Length::Px(DOCS_SHELL_MAX_WIDTH))
+            Size::MaxWidth(Length::Number(DOCS_SHELL_MAX_WIDTH))
         };
         let page: NodeId = EuvPage::new("Docs".to_string(), "Sticky TOC".to_string(), tokens)
             .style(page_st)
@@ -1903,7 +1903,7 @@ fn pc_docs_right_toc_stays_sticky_below_persistent_navbar_on_scroll() {
             .mount();
         let attached_scroll: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
         let enter_scene: SceneHandle = ctx.get_scene().clone();
-        ctx.on_pointer_enter(page, move |_: &UiEvent| {
+        ctx.on_pointer_enter(page, move |_: &Event| {
             if attached_scroll.get().is_some() {
                 return;
             }
@@ -1914,11 +1914,11 @@ fn pc_docs_right_toc_stays_sticky_below_persistent_navbar_on_scroll() {
                     while let Some(nid) = cur {
                         if let Some(n) = tree.get_node(nid) {
                             if matches!(n.get_kind(), NodeKind::ScrollView) {
-                                let prev_opt: Option<UiEventHandler> = n
+                                let prev_opt: Option<EventHandler> = n
                                     .get_handlers()
-                                    .handler_for(&UiEventKind::Scroll(Point::default()));
-                                let wrapped: UiEventHandler =
-                                    Rc::new(RefCell::new(move |ev: &UiEvent| {
+                                    .handler_for(&EventKind::Scroll(Point::default()));
+                                let wrapped: EventHandler =
+                                    Rc::new(RefCell::new(move |ev: &Event| {
                                         if let Some(prev) = prev_opt.as_ref()
                                             && let Ok(mut guard) = prev.try_borrow_mut()
                                         {
@@ -2068,8 +2068,8 @@ fn brand_target_hover_and_press_apply_symmetric_padding_across_logo_and_text_in_
         ];
         let sb: NodeId = EuvSidebarNav::new(items, route_sig, tokens).mount();
         let body_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(1200.0))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(1200.0))
         };
         let body: NodeId = view! {
             column {
@@ -2077,7 +2077,7 @@ fn brand_target_hover_and_press_apply_symmetric_padding_across_logo_and_text_in_
                 text { "Brand Hover Body" }
             }
         };
-        let on_brand = move |_: &UiEvent| {
+        let on_brand = move |_: &Event| {
             let _: bool = route_sig.set_if_changed("/home".to_string());
         };
         EuvAppShell::new("Euv Studio".to_string(), sb, body, tokens)
@@ -2302,8 +2302,8 @@ fn route_switch_always_reveals_hidden_top_and_bottom_chrome_across_all_triggers(
             .outlet(move |matched: &EuvRouteMatch| {
                 let label: String = format!("Route {}", matched.get_path());
                 let body_st: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Height::new(Length::Px(2600.0))
+                    Size::Width(Length::Percent(100.0))
+                    Size::Height(Length::Number(2600.0))
                 };
                 view! {
                     column {
@@ -2476,8 +2476,8 @@ fn active_touch_fling_route_switch_cancels_inertia_and_keeps_chrome_revealed() {
             .outlet(move |matched: &EuvRouteMatch| {
                 let label: String = format!("Route {}", matched.get_path());
                 let body_st: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Height::new(Length::Px(3200.0))
+                    Size::Width(Length::Percent(100.0))
+                    Size::Height(Length::Number(3200.0))
                 };
                 view! {
                     column {
@@ -2655,8 +2655,8 @@ fn route_switch_chrome_reveal_preserves_bottom_nav_indicator_transition() {
             .outlet(move |matched: &EuvRouteMatch| {
                 let label: String = format!("Route {}", matched.get_path());
                 let body_st: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Height::new(Length::Px(2800.0))
+                    Size::Width(Length::Percent(100.0))
+                    Size::Height(Length::Number(2800.0))
                 };
                 view! {
                     column {
@@ -2836,8 +2836,8 @@ fn app_shell_hides_mobile_bottom_nav_while_soft_keyboard_visible_and_restores_on
         };
         nav_capture.set(bottom_nav_node);
         let body_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_MD)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_MD)
         };
         let main_node: NodeId = view! {
             column {
@@ -3177,8 +3177,8 @@ fn route_switch_pre_reveals_top_and_bottom_chrome_before_destination_builder_exe
                 }
                 let label: String = format!("Route {}", matched.get_path());
                 let body_st: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Height::new(Length::Px(2800.0))
+                    Size::Width(Length::Percent(100.0))
+                    Size::Height(Length::Number(2800.0))
                 };
                 view! {
                     column {
@@ -3345,8 +3345,8 @@ fn horizontal_swipe_drag_pre_reveals_chrome_before_route_commits_and_ignores_inv
                 }
                 let label: String = format!("Swipe {}", matched.get_path());
                 let body_st: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Height::new(Length::Px(2800.0))
+                    Size::Width(Length::Percent(100.0))
+                    Size::Height(Length::Number(2800.0))
                 };
                 view! {
                     column {
@@ -3470,8 +3470,8 @@ fn standalone_shell_swipe_drag_and_swipe_gesture_pre_reveal_chrome_without_route
         let bnav: NodeId = EuvBottomNav::new(items, route_sig, tokens).mount();
         bnav_write.set(bnav);
         let body_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(2800.0))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(2800.0))
         };
         let body: NodeId = view! {
             column {
@@ -3578,8 +3578,8 @@ fn chrome_pre_reveal_respects_fullscreen_soft_keyboard_and_keeps_same_page_scrol
             .outlet(move |matched: &EuvRouteMatch| {
                 let label: String = format!("Guard {}", matched.get_path());
                 let body_st: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Height::new(Length::Px(2800.0))
+                    Size::Width(Length::Percent(100.0))
+                    Size::Height(Length::Number(2800.0))
                 };
                 view! {
                     column {
@@ -3859,13 +3859,13 @@ fn outside_tap_dispatches_ime_hide_even_after_hardware_kb_hide() {
         let root: NodeId = ctx.view(
             Style::default()
                 .direction(FlexDirection::Column)
-                .width(Length::Px(400.0))
-                .height(Length::Px(800.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(800.0)),
         );
         let header: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(400.0))
-                .height(Length::Px(80.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(80.0)),
         );
         let input_sig: Signal<String> = Signal::new(String::new());
         let input_node: NodeId =

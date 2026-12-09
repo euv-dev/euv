@@ -7,34 +7,34 @@ var! {
 
 style! {
     c_card {
-        FlexDirection::Column
-        Padding::new(Edges::all(12.0))
-        Gap::new(8.0)
-        Radius::new(8.0)
-        AlignItems::Start
-        JustifyContent::Start
-        Background::new(TEST_BG)
-        Border::new(1.0, TEST_FG)
+        Flex::Direction(Column)
+        Space::Padding(Edges::all(12.0))
+        Space::Gap(8.0)
+        Paint::Radius(8.0)
+        Flex::AlignItems(Start)
+        Flex::JustifyContent(Start)
+        Paint::Background(TEST_BG)
+        Paint::Border(Border::new(1.0, TEST_FG))
     }
     c_panel {
-        FlexDirection::Column
-        Padding::new(Edges::all(12.0))
-        Gap::new(8.0)
-        Radius::new(8.0)
-        Overflow::Hidden
-        Background::new(TEST_BG)
-        Border::new(1.0, TEST_FG)
+        Flex::Direction(Column)
+        Space::Padding(Edges::all(12.0))
+        Space::Gap(8.0)
+        Paint::Radius(8.0)
+        Layout::Overflow(Hidden)
+        Paint::Background(TEST_BG)
+        Paint::Border(Border::new(1.0, TEST_FG))
     }
 }
 
 fn demo_badge() -> NodeId {
     let row_secondary_style: Style = style! {
-        Padding::new(Edges::symmetric(4.0, 8.0))
-        Background::new(TEST_BG)
-        Radius::new(6.0)
+        Space::Padding(Edges::symmetric(4.0, 8.0))
+        Paint::Background(TEST_BG)
+        Paint::Radius(6.0)
     };
     let text_seventeenth_style: Style = style! {
-        TextColor::new(TEST_FG)
+        Text::Color(TEST_FG)
     };
     view! {
         row {
@@ -68,10 +68,10 @@ fn view_style_tokens_watch_and_computed_macros_work_end_to_end() {
     let _: NodeId = app.mount(|| {
         let column_tenth_style: Style = style! {
             c_card()
-            Width::new(Length::Px(300.0))
+            Size::Width(Length::Number(300.0))
         };
         let text_sixteenth_style: Style = style! {
-            TextColor::new(TEST_FG)
+            Text::Color(TEST_FG)
         };
         view! {
             column {
@@ -103,10 +103,10 @@ fn style_macro_supports_full_layout_rules_and_matches_builder_api() {
     let _: NodeId = app_macro.mount(|| {
         let column_ninth_style: Style = style! {
             c_panel()
-            Width::new(Length::Px(240.0))
+            Size::Width(Length::Number(240.0))
         };
         let text_fifteenth_style: Style = style! {
-            TextColor::new(TEST_FG)
+            Text::Color(TEST_FG)
         };
         view! {
             column {
@@ -128,7 +128,7 @@ fn style_macro_supports_full_layout_rules_and_matches_builder_api() {
             .overflow(Overflow::Hidden)
             .background(TEST_BG)
             .border(1.0, TEST_FG)
-            .width(Length::Px(240.0));
+            .width(Length::Number(240.0));
         let mut ctx: Context = current_context();
         let col: NodeId = ctx.view(panel_style);
         let txt: NodeId = ctx.text(
@@ -155,11 +155,11 @@ fn view_slot_and_page_slot_macros_support_live_component_and_page_updates() {
     let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
     let _: NodeId = app.mount(|| {
         let column_eighth_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(8.0)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(8.0)
         };
         let text_fourteenth_style: Style = style! {
-            TextColor::new(TEST_FG)
+            Text::Color(TEST_FG)
         };
         view! {
             column {
@@ -206,17 +206,17 @@ fn view_slot_and_page_slot_macros_support_live_component_and_page_updates() {
 
 style! {
     c_extended {
-        FlexDirection::Row
-        MinWidth::new(Length::Px(120.0))
-        MinHeight::new(Length::Px(40.0))
-        MaxHeight::new(Length::Px(160.0))
-        FlexShrink::new(0.0)
-        AspectRatio::new(2.0)
-        CursorIcon::Pointer
-        TextAlign::Center
-        FontFamily::Monospace
-        LinearGradient::new(90.0, TEST_BG, TEST_FG)
-        Shadow::new(0.0, 2.0, 6.0, 0.0, Color::rgba(0, 0, 0, 40))
+        Flex::Direction(Row)
+        Size::MinWidth(Length::Number(120.0))
+        Size::MinHeight(Length::Number(40.0))
+        Size::MaxHeight(Length::Number(160.0))
+        Flex::Shrink(0.0)
+        Size::AspectRatio(2.0)
+        Interact::Cursor(Pointer)
+        Text::Align(Center)
+        Text::Family(Monospace)
+        Paint::Gradient(LinearGradient::new(90.0, TEST_BG, TEST_FG))
+        Paint::Shadow(Shadow::new(0.0, 2.0, 6.0, 0.0, Color::rgba(0, 0, 0, 40)))
     }
 }
 
@@ -241,20 +241,20 @@ fn reactive_shorthand_and_extended_view_style_macros_work() {
     let _: NodeId = app.mount(|| {
         let column_seventh_style: Style = style! {
             c_extended()
-            MinWidth::new(Length::Px(160.0))
-            FlexShrink::new(0.0)
-            CursorIcon::Pointer
+            Size::MinWidth(Length::Number(160.0))
+            Flex::Shrink(0.0)
+            Interact::Cursor(Pointer)
         };
         let text_thirteenth_style: Style = style! {
-            FontFamily::Monospace
-            TextAlign::Center
-            TextColor::new(TEST_FG)
+            Text::Family(Monospace)
+            Text::Align(Center)
+            Text::Color(TEST_FG)
         };
         view! {
             column {
                 style: column_seventh_style
-                on_hover: |_ev: &UiEvent| {}
-                on_key: |_ev: &UiEvent| {}
+                on_hover: |_ev: &Event| {}
+                on_key: |_ev: &Event| {}
                 text {
                     style: text_thirteenth_style
                     "Shorthand Ready"
@@ -268,13 +268,13 @@ fn reactive_shorthand_and_extended_view_style_macros_work() {
 
 style! {
     c_param_pill(bg: Color, radius: f32) {
-        FlexDirection::Row
-        Padding::new(Edges::symmetric(6.0, 12.0))
-        Background::new(bg)
-        Radius::new(radius)
-        PointerEvents::Auto
-        StopScrollPropagation::new(true)
-        StopEventPropagation::new(true)
+        Flex::Direction(Row)
+        Space::Padding(Edges::symmetric(6.0, 12.0))
+        Paint::Background(bg)
+        Paint::Radius(radius)
+        Interact::PointerEvents(Auto)
+        Interact::StopScroll(true)
+        Interact::StopEvent(true)
     }
 }
 
@@ -320,13 +320,13 @@ impl Component for MockCard {
         let elevated: bool = self.elevated;
         let children: Vec<NodeId> = self.children.clone();
         let column_sixth_style: Style = style! {
-            Padding::new(Edges::all(12.0))
-            Gap::new(6.0)
-            Background::new(TEST_BG)
-            Radius::new(if elevated { 12.0 } else { 6.0 })
+            Space::Padding(Edges::all(12.0))
+            Space::Gap(6.0)
+            Paint::Background(TEST_BG)
+            Paint::Radius(if elevated { 12.0 } else { 6.0 })
         };
         let text_twelfth_style: Style = style! {
-            TextColor::new(TEST_FG)
+            Text::Color(TEST_FG)
         };
         view! {
             column {
@@ -372,7 +372,7 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
         let mode: u8 = 2;
         let extra: Vec<NodeId> = vec![{
             let text_eleventh_style: Style = style! {
-                TextColor::new(TEST_FG)
+                Text::Color(TEST_FG)
             };
             view! {
                 text {
@@ -382,7 +382,7 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
             }
         }];
         let text_tenth_style: Style = style! {
-            TextColor::new(TEST_FG)
+            Text::Color(TEST_FG)
         };
         let sibling_after_bare_comp: NodeId = view! {
             text {
@@ -393,11 +393,11 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
         let mut local_input: NodeId = NodeId::default();
         let mut local_card: NodeId = NodeId::default();
         let column_fifth_style: Style = style! {
-            Width::new(Length::Px(340.0))
-            Gap::new(8.0)
+            Size::Width(Length::Number(340.0))
+            Space::Gap(8.0)
         };
         let text_ninth_style: Style = style! {
-            TextColor::new(TEST_FG)
+            Text::Color(TEST_FG)
         };
         let root: NodeId = view! {
             column {
@@ -450,7 +450,7 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
                         .into_iter()
                         .map(|label: &str| {
                             let text_eighth_style: Style = style! {
-                                TextColor::new(TEST_FG)
+                                Text::Color(TEST_FG)
                             };
                             view! {
                                 text {
@@ -483,10 +483,10 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
                     a11y_value: "hello"
                     a11y_disabled: false
                     a11y_checked: Some(true)
-                    on_pointer_enter: |_ev: &UiEvent| {}
-                    on_pointer_leave: |_ev: &UiEvent| {}
-                    on_focus: |_ev: &UiEvent| {}
-                    on_blur: |_ev: &UiEvent| {}
+                    on_pointer_enter: |_ev: &Event| {}
+                    on_pointer_leave: |_ev: &Event| {}
+                    on_focus: |_ev: &Event| {}
+                    on_blur: |_ev: &Event| {}
                 }
             }
         };
@@ -505,13 +505,13 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
     let mut app_in_ctx: App = App::headless(cfg_b.clone()).unwrap();
     let _: NodeId = app_in_ctx.mount(|| {
         let row_style: Style = style! {
-            Padding::new(Edges::all(8.0))
-            Gap::new(6.0)
-            Background::new(TEST_BG)
-            Inset::new(Some(0.0), None, None, Some(0.0))
+            Space::Padding(Edges::all(8.0))
+            Space::Gap(6.0)
+            Paint::Background(TEST_BG)
+            Space::Inset(Inset::new(Some(0.0), None, None, Some(0.0)))
         };
         let text_seventh_style: Style = style! {
-            TextColor::new(TEST_FG)
+            Text::Color(TEST_FG)
         };
         view! {
             row {
@@ -586,15 +586,15 @@ impl Lifecycle for MacroFreezeCard {
 impl MacroFreezeCard {
     fn render(&self) -> NodeId {
         let card_style: Style = style! {
-            FlexDirection::Column
-            AlignItems::Center
-            Overflow::Hidden
-            Width::new(Length::Px(180.0))
-            Padding::new(Edges::all(12.0))
-            Background::new(TEST_BG)
+            Flex::Direction(Column)
+            Flex::AlignItems(Center)
+            Layout::Overflow(Hidden)
+            Size::Width(Length::Number(180.0))
+            Space::Padding(Edges::all(12.0))
+            Paint::Background(TEST_BG)
         };
         let text_sixth_style: Style = style! {
-            TextColor::new(TEST_FG)
+            Text::Color(TEST_FG)
         };
         view! {
             view {
@@ -612,10 +612,10 @@ impl MacroFreezeCard {
 fn inline_style_event_global_local_state_and_component_macros_work_end_to_end() {
     reset_reactive_runtime();
     let inline_st: Style = style! {
-        AlignItems::Center
-        Overflow::Hidden
-        FlexDirection::Row
-        Width::new(Length::Px(120.0))
+        Flex::AlignItems(Center)
+        Layout::Overflow(Hidden)
+        Flex::Direction(Row)
+        Size::Width(Length::Number(120.0))
     };
     assert_eq!(inline_st.get_layout().get_align_items(), AlignItems::Center);
     assert_eq!(inline_st.get_layout().get_overflow(), Overflow::Hidden);
@@ -623,7 +623,7 @@ fn inline_style_event_global_local_state_and_component_macros_work_end_to_end() 
         inline_st.get_layout().get_flex_direction(),
         FlexDirection::Row
     );
-    assert_eq!(inline_st.get_layout().get_width(), Length::Px(120.0));
+    assert_eq!(inline_st.get_layout().get_width(), Length::Number(120.0));
     let store_sig: Signal<MacroTestStore> =
         state!(global MacroTestStore = MacroTestStore { total: 5 });
     let looked_up_store: Option<Signal<MacroTestStore>> = state!(global MacroTestStore);
@@ -682,8 +682,8 @@ fn selectable_and_selection_color_work_in_style_and_view_macros() {
     reset_reactive_runtime();
     let tint: Color = Color::rgba(37, 99, 235, 96);
     let styled: Style = style! {
-        Selectable::new(true)
-        SelectionColor::new(tint)
+        Text::Selectable(true)
+        Text::SelectionColor(tint)
     };
     assert!(styled.get_text().get_selectable());
     assert_eq!(styled.get_text().selection_color(), Some(tint));
@@ -697,11 +697,11 @@ fn selectable_and_selection_color_work_in_style_and_view_macros() {
     let _: NodeId = app.mount(move || {
         let mut txt_id: NodeId = NodeId::default();
         let column_quaternary_style: Style = style! {
-            Selectable::new(true)
-            SelectionColor::new(tint)
+            Text::Selectable(true)
+            Text::SelectionColor(tint)
         };
         let text_fifth_style: Style = style! {
-            TextColor::new(TEST_FG)
+            Text::Color(TEST_FG)
         };
         let root: NodeId = view! {
             column {
@@ -734,13 +734,13 @@ fn selectable_and_selection_color_work_in_style_and_view_macros() {
             let mut all_id: NodeId = NodeId::default();
             let mut none_id: NodeId = NodeId::default();
             let column_tertiary_style: Style = style! {
-                TextSelectMode::SelectAndCopy
+                Text::SelectMode(SelectAndCopy)
             };
             let text_tertiary_style: Style = style! {
-                TextSelectMode::All
+                Text::SelectMode(All)
             };
             let text_quaternary_style: Style = style! {
-                TextSelectMode::None
+                Text::SelectMode(None)
             };
             let root: NodeId = view! {
                 column {
@@ -840,10 +840,10 @@ impl Lifecycle for MacroSystemLifecycleCard {
 impl MacroSystemLifecycleCard {
     fn render(&self) -> NodeId {
         let column_secondary_style: Style = style! {
-            Width::new(Length::Px(200.0))
+            Size::Width(Length::Number(200.0))
         };
         let text_secondary_style: Style = style! {
-            TextColor::new(TEST_FG)
+            Text::Color(TEST_FG)
         };
         view! {
             column {
@@ -940,11 +940,11 @@ fn euv_attr_macro_and_dsl_schemas_work_end_to_end() {
         )]
         fn app() -> NodeId {
             let column_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Padding::new(Edges::all(8.0))
+                Size::Width(Length::Percent(100.0))
+                Space::Padding(Edges::all(8.0))
             };
             let text_style: Style = style! {
-                TextColor::new(TEST_FG)
+                Text::Color(TEST_FG)
             };
             view! {
                 column {
@@ -1032,8 +1032,8 @@ fn component_needs_lifecycle_fast_path_and_canvas_caching_dsl_work() {
         let draw_anim: fn(Rect, &mut DisplayList) =
             |_rect: Rect, _draw_commands: &mut DisplayList| {};
         let canvas_style: Style = style! {
-            Width::new(Length::Px(24.0))
-            Height::new(Length::Px(24.0))
+            Size::Width(Length::Number(24.0))
+            Size::Height(Length::Number(24.0))
         };
         let root: NodeId = view! {
             column {
@@ -1087,8 +1087,8 @@ impl MacroStyledCard {
     fn render(&self) -> NodeId {
         let Self { title, style } = self;
         let card_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(8.0))
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(8.0))
         }
         .with_overrides(*style);
         view! {
@@ -1121,13 +1121,13 @@ fn custom_component_accepts_inline_style_block_and_merges_overrides() {
         let mut expr_id: NodeId = NodeId::default();
         let mut none_id: NodeId = NodeId::default();
         let preset: Style = style! {
-            MaxWidth::new(Length::Px(260.0))
-            Gap::new(10.0)
+            Size::MaxWidth(Length::Number(260.0))
+            Space::Gap(10.0)
         };
         let macro_styled_card_style: Style = style! {
-            Width::new(Length::Px(180.0))
-            Padding::new(Edges::all(16.0))
-            TextSelectMode::SelectAndCopy
+            Size::Width(Length::Number(180.0))
+            Space::Padding(Edges::all(16.0))
+            Text::SelectMode(SelectAndCopy)
         };
         let root: NodeId = view! {
             column {
@@ -1160,7 +1160,7 @@ fn custom_component_accepts_inline_style_block_and_merges_overrides() {
     app.get_scene().with_read(
         |tree: &SceneTree| {
             let st_inline: Style = tree.get_node(inline_id).unwrap().get_style();
-            assert_eq!(st_inline.get_layout().get_width(), Length::Px(180.0));
+            assert_eq!(st_inline.get_layout().get_width(), Length::Number(180.0));
             assert_eq!(st_inline.get_layout().get_padding(), Edges::all(16.0));
             assert_eq!(
                 st_inline.get_text().text_select_mode(),
@@ -1168,7 +1168,7 @@ fn custom_component_accepts_inline_style_block_and_merges_overrides() {
             );
             let st_expr: Style = tree.get_node(expr_id).unwrap().get_style();
             assert_eq!(st_expr.get_layout().get_width(), Length::Percent(100.0));
-            assert_eq!(st_expr.get_layout().get_max_width(), Length::Px(260.0));
+            assert_eq!(st_expr.get_layout().get_max_width(), Length::Number(260.0));
             assert!((st_expr.get_layout().get_row_gap() - 10.0).abs() < 0.01);
             let st_none: Style = tree.get_node(none_id).unwrap().get_style();
             assert_eq!(st_none.get_layout().get_width(), Length::Percent(100.0));
@@ -1488,4 +1488,113 @@ fn struct_component_attr_supports_retention_lifecycle_and_generics() {
         texts,
         (Some("ephemeral".to_string()), Some("42".to_string()))
     );
+}
+
+#[test]
+fn style_macro_seven_domain_enums_shorthands_dynamic_exprs_and_size_coexistence() {
+    let geometry_box: Size = Size::new(640.0, 360.0);
+    let dyn_dir: FlexDirection = FlexDirection::Column;
+    let dyn_overflow: Overflow = Overflow::Hidden;
+    let use_fixed: bool = true;
+    let bg: Color = Color::hex(0x1E293B);
+    let fg: Color = Color::hex(0xF8FAFC);
+    let border: Border = Border::new(1.0, fg);
+    let ring: Border = Border::new(2.0, Color::hex(0x38BDF8));
+    let tf: Transform2D = Transform2D::new(2.0, 4.0, 1.0, 1.0, 0.0);
+    let macro_style: Style = style! {
+        Flex::Direction(dyn_dir)
+        Flex::Wrap(Wrap)
+        Flex::AlignItems(Center)
+        Flex::AlignSelf(Stretch)
+        Flex::JustifyContent(SpaceBetween)
+        Flex::Grow(1.5)
+        Flex::Shrink(0.0)
+        Flex::Basis(Auto)
+        Layout::Display(Flex)
+        Layout::Position(Relative)
+        Layout::Overflow(dyn_overflow)
+        Layout::ZIndex(5)
+        Layout::Transform(tf)
+        if use_fixed { Size::Width(Length::Number(geometry_box.get_width())) } else { Size::Width(Auto) }
+        Size::Height(FitContent)
+        Size::MinWidth(Length::Number(120.0))
+        Size::MinHeight(Length::Number(40.0))
+        Size::MaxWidth(Length::Percent(100.0))
+        Size::MaxHeight(Length::Number(geometry_box.get_height()))
+        Size::AspectRatio(1.75)
+        Space::Padding(Edges::all(12.0))
+        Space::Margin(Edges::symmetric(4.0, 8.0))
+        Space::RowGap(6.0)
+        Space::ColumnGap(10.0)
+        Space::Inset(Inset::new(Some(2.0), None, Some(4.0), None))
+        Paint::Background(bg)
+        Paint::Border(border)
+        Paint::FocusRing(ring)
+        Paint::Radius(8.0)
+        Paint::Opacity(0.9)
+        Text::Color(fg)
+        Text::Size(14.0)
+        Text::Weight(Medium)
+        Text::Family(Monospace)
+        Text::Align(Center)
+        Text::Overflow(Ellipsis)
+        Text::LineHeight(1.5)
+        Text::LetterSpacing(0.25)
+        Text::Italic(true)
+        Text::Underline(true)
+        Text::Strikethrough(false)
+        Text::SelectMode(None)
+        Interact::Cursor(Pointer)
+        Interact::PointerEvents(None)
+        Interact::StopScroll(true)
+        Interact::StopEvent(true)
+    };
+    let fluent_style: Style = Style::default()
+        .direction(FlexDirection::Column)
+        .wrap(FlexWrap::Wrap)
+        .align(AlignItems::Center)
+        .align_self(AlignSelf::Stretch)
+        .justify(JustifyContent::SpaceBetween)
+        .flex_grow(1.5)
+        .flex_shrink(0.0)
+        .flex_basis(Length::Auto)
+        .display(Display::Flex)
+        .position(Position::Relative)
+        .overflow(Overflow::Hidden)
+        .z_index(5)
+        .transform(tf)
+        .width(Length::Number(640.0))
+        .height(Length::FitContent)
+        .min_width(Length::Number(120.0))
+        .min_height(Length::Number(40.0))
+        .max_width(Length::Percent(100.0))
+        .max_height(Length::Number(360.0))
+        .aspect_ratio(1.75)
+        .padding(Edges::all(12.0))
+        .margin(Edges::symmetric(4.0, 8.0))
+        .row_gap(6.0)
+        .column_gap(10.0)
+        .inset(Some(2.0), None, Some(4.0), None)
+        .background(bg)
+        .border(1.0, fg)
+        .focus_ring(ring)
+        .radius(8.0)
+        .opacity(0.9)
+        .color(fg)
+        .font_size(14.0)
+        .font_weight(FontWeight::Medium)
+        .font_family(FontFamily::Monospace)
+        .text_align(TextAlign::Center)
+        .text_overflow(TextOverflow::Ellipsis)
+        .line_height(1.5)
+        .letter_spacing(0.25)
+        .italic(true)
+        .underline(true)
+        .strikethrough(false)
+        .text_select(TextSelectMode::None)
+        .cursor(CursorIcon::Pointer)
+        .pointer_events(PointerEvents::None)
+        .stop_scroll_propagation(true)
+        .stop_event_propagation(true);
+    assert_eq!(macro_style, fluent_style);
 }

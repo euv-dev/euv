@@ -1013,3 +1013,106 @@ fn decode_freetype_bitmap_into_enforces_abs_pitch_bounds_across_all_pixel_modes(
     );
     assert_eq!(dst, vec![0, 0, 0, 0]);
 }
+
+#[test]
+fn native_text_metrics_single_source_matches_rasterized_advances_for_mixed_cjk_latin_symbols() {
+    for wide_ch in [
+        '©', '™', '℃', '℉', '№', '㎡', '【', '】', '（', '）', '—', '…', '→', '🚀', '中',
+    ] {
+        assert!(
+            is_wide_unicode(wide_ch),
+            "expected {wide_ch:?} (U+{:04X}) to be classified as wide",
+            wide_ch as u32
+        );
+    }
+    let font: NativeSystemFont = NativeSystemFont::system();
+    let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
+    let regular_14: TextStyle = *TextStyle::default().set_font_size(14.0);
+    let bold_14: TextStyle = *TextStyle::default()
+        .set_font_size(14.0)
+        .set_weight(FontWeight::Bold);
+    let italic_14: TextStyle = *TextStyle::default().set_font_size(14.0).set_italic(true);
+    let mono_13: TextStyle = *TextStyle::default()
+        .set_font_size(13.0)
+        .set_family(FontFamily::Monospace);
+    let samples: [&str; 4] = [
+        "中英文(Mix)与符号：—…【测试】→ 100% ©™℃℉№㎡ 🚀",
+        "Euv 框架（Zero-WebView）支持 CJK/English & 符号—测试！",
+        "let msg: &str = \"Hello! 中文(OK)\"; // 100%",
+        "Emoji 组合 👨‍💻✨ 与 [链接] + **加粗**",
+    ];
+    let styles: [TextStyle; 4] = [regular_14, bold_14, italic_14, mono_13];
+    for scale in [1.0_f32, 2.0_f32] {
+        with_native_text_metrics(true, scale, || {
+            assert!(native_text_metrics_enabled());
+            assert!((native_text_metrics_scale() - scale).abs() < 1e-4);
+            for style in styles.into_iter() {
+                for text in samples.into_iter() {
+                    let measured_sz: Size = measurer.measure_size(text, style, None);
+                    let measured_full: TextLayoutResult = measurer.measure(text, style, None);
+                    assert!(
+                        (measured_sz.get_width() - measured_full.get_size().get_width()).abs()
+                            <= 0.05
+                    );
+                    let wrapped_sz: Size = measurer.measure_size(text, style, Some(180.0));
+                    let wrapped_full: TextLayoutResult = measurer.measure(text, style, Some(180.0));
+                    assert!(
+                        (wrapped_sz.get_width() - wrapped_full.get_size().get_width()).abs()
+                            <= 0.05
+                    );
+                    assert!(
+                        (wrapped_sz.get_height() - wrapped_full.get_size().get_height()).abs()
+                            <= 0.05
+                    );
+                    let mut sum_phys: f32 = 0.0;
+                    let mut byte_idx: usize = 0;
+                    let phys_fs: f32 = style.get_font_size() * scale;
+                    while byte_idx < text.len() {
+                        let next_idx: usize = next_grapheme_boundary(text, byte_idx);
+                        let cluster: &str = &text[byte_idx..next_idx];
+                        byte_idx = next_idx;
+                        let Some(first_ch) = cluster.chars().next() else {
+                            continue;
+                        };
+                        if cluster.len() == first_ch.len_utf8() {
+                            if is_zero_width_or_combining(first_ch) {
+                                continue;
+                            }
+                            if first_ch == ' ' {
+                                sum_phys += measure_effective_glyph_advance_phys(' ', style, scale);
+                            } else {
+                                let key: GlyphKey =
+                                    GlyphKey::from_text_style(first_ch, phys_fs, style);
+                                let glyph: RasterizedGlyph =
+                                    font.rasterize(key).unwrap_or_else(|| rasterize_glyph(key));
+                                sum_phys += glyph.advance_px();
+                            }
+                        } else {
+                            let glyph: RasterizedGlyph = font
+                                .rasterize_cluster(cluster, phys_fs, style)
+                                .unwrap_or_else(|| {
+                                    let fallback_key: GlyphKey =
+                                        GlyphKey::from_text_style(first_ch, phys_fs, style);
+                                    rasterize_glyph(fallback_key)
+                                });
+                            sum_phys += glyph.advance_px();
+                        }
+                    }
+                    let measured_phys: f32 = measured_sz.get_width() * scale;
+                    assert!(
+                        (measured_phys - sum_phys).abs() <= 0.75,
+                        "native metric vs rasterized mismatch for {text:?} scale={scale}: measured_phys={measured_phys} sum_phys={sum_phys}"
+                    );
+                }
+            }
+        });
+    }
+    assert!(!native_text_metrics_enabled());
+    let italic_slash_key: GlyphKey = GlyphKey::from_text_style('/', 28.0, italic_14);
+    let italic_slash: RasterizedGlyph = font
+        .rasterize(italic_slash_key)
+        .unwrap_or_else(|| rasterize_glyph(italic_slash_key));
+    assert!(italic_slash.advance_px() > 0.0);
+    assert!(italic_slash.get_width() >= italic_slash.get_advance());
+    assert!(italic_slash.get_bearing_x() <= 0);
+}

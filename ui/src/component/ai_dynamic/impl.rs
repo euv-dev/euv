@@ -1001,14 +1001,14 @@ impl EuvAiDynamicUi {
             let pal: ThemePalette = live.get_palette();
             let geom: ThemeGeometry = live.get_geometry();
             let base: Style = style! {
-                Width::new(Length::Percent(100.0))
-                MinWidth::new(Length::Px(0.0))
-                Padding::new(Edges::all(SPACE_MD))
-                Gap::new(SPACE_MD)
-                Background::new(pal.get_card())
-                Border::new(geom.get_border_width(), pal.get_border())
-                Radius::new(geom.get_radius_lg())
-                Overflow::Hidden
+                Size::Width(Length::Percent(100.0))
+                Size::MinWidth(Length::Number(0.0))
+                Space::Padding(Edges::all(SPACE_MD))
+                Space::Gap(SPACE_MD)
+                Paint::Background(pal.get_card())
+                Paint::Border(Border::new(geom.get_border_width(), pal.get_border()))
+                Paint::Radius(geom.get_radius_lg())
+                Layout::Overflow(Hidden)
             };
             base.with_overrides(custom_style)
         };

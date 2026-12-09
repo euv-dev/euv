@@ -2,12 +2,12 @@ use super::*;
 
 /// Dispatched UI event envelope carrying target node and event payload.
 #[derive(Clone, Data, Debug, New, PartialEq)]
-pub struct UiEvent {
+pub struct Event {
     /// Scene node receiving this event.
     #[get(type(copy))]
     pub(crate) target: NodeId,
     /// Specific event variant and payload.
-    pub(crate) kind: UiEventKind,
+    pub(crate) kind: EventKind,
 }
 
 /// Attached event listener slots on a `SceneNode`.
@@ -16,51 +16,51 @@ pub struct EventHandlers {
     /// Click / tap callback.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) on_click: Option<UiEventHandler>,
+    pub(crate) on_click: Option<EventHandler>,
     /// Pointer down callback.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) on_pointer_down: Option<UiEventHandler>,
+    pub(crate) on_pointer_down: Option<EventHandler>,
     /// Pointer move callback.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) on_pointer_move: Option<UiEventHandler>,
+    pub(crate) on_pointer_move: Option<EventHandler>,
     /// Pointer up callback.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) on_pointer_up: Option<UiEventHandler>,
+    pub(crate) on_pointer_up: Option<EventHandler>,
     /// Pointer cancel callback invoked when OS or gesture arbitration aborts an active press.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) on_pointer_cancel: Option<UiEventHandler>,
+    pub(crate) on_pointer_cancel: Option<EventHandler>,
     /// Pointer enter callback.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) on_pointer_enter: Option<UiEventHandler>,
+    pub(crate) on_pointer_enter: Option<EventHandler>,
     /// Pointer leave callback.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) on_pointer_leave: Option<UiEventHandler>,
+    pub(crate) on_pointer_leave: Option<EventHandler>,
     /// Scroll callback.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) on_scroll: Option<UiEventHandler>,
+    pub(crate) on_scroll: Option<EventHandler>,
     /// Key down callback.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) on_key_down: Option<UiEventHandler>,
+    pub(crate) on_key_down: Option<EventHandler>,
     /// Text change callback for input widgets.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) on_change: Option<UiEventHandler>,
+    pub(crate) on_change: Option<EventHandler>,
     /// Focus gained callback.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) on_focus: Option<UiEventHandler>,
+    pub(crate) on_focus: Option<EventHandler>,
     /// Focus lost callback.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) on_blur: Option<UiEventHandler>,
+    pub(crate) on_blur: Option<EventHandler>,
 }
 
 /// Normalized scroll bounds and current offsets for a single scene node across standard and virtualized scroll views.

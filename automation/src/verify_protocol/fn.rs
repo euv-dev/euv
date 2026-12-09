@@ -456,58 +456,58 @@ fn probe_ui_consistency_suite(
         if let Ok(mut app) = create_probe_app(kind, width, height, 2.0, safe_area) {
             let _: NodeId = app.mount(move || {
                 let root_style: Style = style! {
-                    FlexDirection::Column
-                    Width::new(Length::Percent(100.0))
-                    Height::new(Length::Percent(100.0))
-                    Padding::new(Edges::new(
+                    Flex::Direction(Column)
+                    Size::Width(Length::Percent(100.0))
+                    Size::Height(Length::Percent(100.0))
+                    Space::Padding(Edges::new(
                         safe_area.get_top() + 12.0,
                         16.0,
                         safe_area.get_bottom() + 12.0,
                         16.0,
                     ))
-                    Gap::new(SPACE_MD)
-                    Background::new(palette.get_background())
+                    Space::Gap(SPACE_MD)
+                    Paint::Background(palette.get_background())
                 };
                 let header_style: Style = style! {
-                    FlexDirection::Row
-                    Width::new(Length::Percent(100.0))
-                    Height::new(Length::Px(48.0))
-                    Padding::new(Edges::symmetric(6.0, 12.0))
-                    AlignItems::Center
-                    JustifyContent::SpaceBetween
-                    Background::new(palette.get_card())
-                    Border::new(geometry.get_border_width(), palette.get_border())
-                    Radius::new(geometry.get_radius_md())
-                    ZIndex::new(60)
+                    Flex::Direction(Row)
+                    Size::Width(Length::Percent(100.0))
+                    Size::Height(Length::Number(48.0))
+                    Space::Padding(Edges::symmetric(6.0, 12.0))
+                    Flex::AlignItems(Center)
+                    Flex::JustifyContent(SpaceBetween)
+                    Paint::Background(palette.get_card())
+                    Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+                    Paint::Radius(geometry.get_radius_md())
+                    Layout::ZIndex(60)
                 };
                 let title_style: Style = style! {
-                    FontSize::new(15.0)
-                    TextColor::new(palette.get_card_foreground())
+                    Text::Size(15.0)
+                    Text::Color(palette.get_card_foreground())
                 };
                 let fs_btn_style: Style = style! {
-                    Width::new(Length::Px(32.0))
-                    Height::new(Length::Px(32.0))
-                    AlignItems::Center
-                    JustifyContent::Center
-                    Background::new(palette.get_secondary())
-                    Border::new(geometry.get_border_width(), palette.get_border())
-                    Radius::new(geometry.get_radius_sm())
-                    CursorIcon::Pointer
+                    Size::Width(Length::Number(32.0))
+                    Size::Height(Length::Number(32.0))
+                    Flex::AlignItems(Center)
+                    Flex::JustifyContent(Center)
+                    Paint::Background(palette.get_secondary())
+                    Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+                    Paint::Radius(geometry.get_radius_sm())
+                    Interact::Cursor(Pointer)
                 };
                 let card_style: Style = style! {
-                    FlexDirection::Column
-                    Width::new(Length::Percent(100.0))
-                    Padding::new(Edges::all(SPACE_MD))
-                    Gap::new(SPACE_SM)
-                    Background::new(palette.get_card())
-                    Border::new(geometry.get_border_width(), palette.get_border())
-                    Radius::new(geometry.get_radius_lg())
-                    Overflow::Hidden
+                    Flex::Direction(Column)
+                    Size::Width(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_MD))
+                    Space::Gap(SPACE_SM)
+                    Paint::Background(palette.get_card())
+                    Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+                    Paint::Radius(geometry.get_radius_lg())
+                    Layout::Overflow(Hidden)
                 };
                 let body_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    FontSize::new(13.0)
-                    TextColor::new(palette.get_card_foreground())
+                    Size::Width(Length::Percent(100.0))
+                    Text::Size(13.0)
+                    Text::Color(palette.get_card_foreground())
                 };
                 let mut ctx: Context = current_context();
                 let fs_btn: NodeId = ctx.view(fs_btn_style);
@@ -561,7 +561,9 @@ fn probe_ui_consistency_suite(
             for finding in report.get_findings().iter() {
                 if finding.get_severity() == UiAnomalySeverity::Error {
                     match finding.get_rule() {
-                        UiAnomalyRule::SiblingOverlap | UiAnomalyRule::DisplayListZOrder => {
+                        UiAnomalyRule::SiblingOverlap
+                        | UiAnomalyRule::DisplayListZOrder
+                        | UiAnomalyRule::PaintedTextOverlap => {
                             total_overlaps += 1;
                         }
                         UiAnomalyRule::ClippedOrOverflowingContent
@@ -590,8 +592,8 @@ fn probe_ui_consistency_suite(
     let mut blur_root_style: Style = Style::default();
     let _: &mut LayoutStyle = blur_root_style
         .get_mut_layout()
-        .set_width(Length::Px(360.0))
-        .set_height(Length::Px(240.0));
+        .set_width(Length::Number(360.0))
+        .set_height(Length::Number(240.0));
     blur_tree.set_style(blur_root, blur_root_style);
     let mut nav_bar_style: Style = Style::default();
     let _: &mut LayoutStyle = nav_bar_style
@@ -599,8 +601,8 @@ fn probe_ui_consistency_suite(
         .set_position(Position::Absolute)
         .set_top(Some(0.0))
         .set_left(Some(0.0))
-        .set_width(Length::Px(360.0))
-        .set_height(Length::Px(52.0))
+        .set_width(Length::Number(360.0))
+        .set_height(Length::Number(52.0))
         .set_z_index(60);
     let nav_id: NodeId = blur_tree.create_node(NodeKind::View, nav_bar_style);
     blur_tree.append_child(blur_root, nav_id);
@@ -771,13 +773,13 @@ fn probe_smooth_scroll_and_thumb_grab() -> (u64, f64) {
         let sc: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(500.0))
-                .height(Length::Px(400.0)),
+                .width(Length::Number(500.0))
+                .height(Length::Number(400.0)),
         );
         let body: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(1500.0))
-                .height(Length::Px(2400.0))
+                .width(Length::Number(1500.0))
+                .height(Length::Number(2400.0))
                 .flex_shrink(0.0),
         );
         ctx.append(sc, body);
@@ -840,13 +842,13 @@ fn probe_smooth_scroll_and_thumb_grab() -> (u64, f64) {
         let scroll_node: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(500.0))
-                .height(Length::Px(400.0)),
+                .width(Length::Number(500.0))
+                .height(Length::Number(400.0)),
         );
         let body: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(1500.0))
-                .height(Length::Px(2400.0))
+                .width(Length::Number(1500.0))
+                .height(Length::Number(2400.0))
                 .flex_shrink(0.0),
         );
         ctx.append(scroll_node, body);
@@ -931,8 +933,8 @@ fn probe_route_pre_reveal() -> u64 {
                     let mut rows: Vec<NodeId> = Vec::with_capacity(28);
                     for idx in 0..28usize {
                         let row_style: Style = style! {
-                            Width::new(Length::Percent(100.0))
-                            Height::new(Length::Px(56.0))
+                            Size::Width(Length::Percent(100.0))
+                            Size::Height(Length::Number(56.0))
                         };
                         let label_str: String = format!("{VERIFY_PROBE_ITEM_PREFIX} {idx}");
                         let row_node: NodeId = view! {
@@ -944,8 +946,8 @@ fn probe_route_pre_reveal() -> u64 {
                         rows.push(row_node);
                     }
                     let col_style: Style = style! {
-                        Width::new(Length::Percent(100.0))
-                        Gap::new(SPACE_SM)
+                        Size::Width(Length::Percent(100.0))
+                        Space::Gap(SPACE_SM)
                     };
                     view! {
                         column {
@@ -960,8 +962,8 @@ fn probe_route_pre_reveal() -> u64 {
                 VERIFY_PROBE_DOCS_LABEL,
                 move |_: &EuvRouteMatch| {
                     let docs_style: Style = style! {
-                        Width::new(Length::Percent(100.0))
-                        Height::new(Length::Px(420.0))
+                        Size::Width(Length::Percent(100.0))
+                        Size::Height(Length::Number(420.0))
                     };
                     view! {
                         column {
@@ -1101,27 +1103,27 @@ fn probe_portal_pointer_move_drift() -> f64 {
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(16.0))
-            Background::new(Color::hex(0x0F172A))
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(16.0))
+            Paint::Background(Color::hex(0x0F172A))
         });
         let base_card: NodeId = ctx.view(style! {
-            Width::new(Length::Px(220.0))
-            Height::new(Length::Px(120.0))
-            Background::new(Color::hex(0x1E293B))
-            Border::new(1.0, Color::hex(0x334155))
-            Radius::new(10.0)
+            Size::Width(Length::Number(220.0))
+            Size::Height(Length::Number(120.0))
+            Paint::Background(Color::hex(0x1E293B))
+            Paint::Border(Border::new(1.0, Color::hex(0x334155)))
+            Paint::Radius(10.0)
         });
         let mut portal_style: Style = style! {
-            Position::Fixed
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            AlignItems::Center
-            JustifyContent::Center
-            Background::new(Color::rgba(0, 0, 0, 140))
-            ZIndex::new(200)
+            Layout::Position(Fixed)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Flex::AlignItems(Center)
+            Flex::JustifyContent(Center)
+            Paint::Background(Color::rgba(0, 0, 0, 140))
+            Layout::ZIndex(200)
         };
         let _: &mut LayoutStyle = portal_style
             .get_mut_layout()
@@ -1129,19 +1131,19 @@ fn probe_portal_pointer_move_drift() -> f64 {
             .set_left(Some(0.0));
         let portal: NodeId = ctx.portal(portal_style);
         let dialog: NodeId = ctx.view(style! {
-            Width::new(Length::Px(180.0))
-            Height::new(Length::Px(100.0))
-            AlignItems::Center
-            JustifyContent::Center
-            Background::new(Color::hex(0x111827))
-            Border::new(1.0, Color::hex(0x475569))
-            Radius::new(12.0)
+            Size::Width(Length::Number(180.0))
+            Size::Height(Length::Number(100.0))
+            Flex::AlignItems(Center)
+            Flex::JustifyContent(Center)
+            Paint::Background(Color::hex(0x111827))
+            Paint::Border(Border::new(1.0, Color::hex(0x475569)))
+            Paint::Radius(12.0)
         });
         let label: NodeId = ctx.text(
             VERIFY_PROBE_PORTAL_TXT.to_string(),
             style! {
-                FontSize::new(14.0)
-                TextColor::new(COLOR_WHITE)
+                Text::Size(14.0)
+                Text::Color(COLOR_WHITE)
             },
         );
         ctx.append(dialog, label);
@@ -1430,30 +1432,30 @@ fn mount_perf_probe_scene(app: &mut App, tick_sig: Signal<u32>) {
     let geometry: ThemeGeometry = tokens.get_geometry();
     let _: NodeId = app.mount(move || {
         let root_style: Style = style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_SM))
-            Gap::new(SPACE_SM)
-            Background::new(palette.get_background())
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_SM))
+            Space::Gap(SPACE_SM)
+            Paint::Background(palette.get_background())
         };
         let grid_style: Style = style! {
-            GridColumns::new(3)
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_SM)
+            Layout::GridColumns(3)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_SM)
         };
         let card_style: Style = style! {
-            FlexDirection::Column
-            Padding::new(Edges::all(SPACE_SM))
-            Gap::new(SPACE_XS)
-            Background::new(palette.get_card())
-            Border::new(geometry.get_border_width(), palette.get_border())
-            Radius::new(geometry.get_radius_md())
-            Overflow::Hidden
+            Flex::Direction(Column)
+            Space::Padding(Edges::all(SPACE_SM))
+            Space::Gap(SPACE_XS)
+            Paint::Background(palette.get_card())
+            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+            Paint::Radius(geometry.get_radius_md())
+            Layout::Overflow(Hidden)
         };
         let label_style: Style = style! {
-            FontSize::new(13.0)
-            TextColor::new(palette.get_card_foreground())
+            Text::Size(13.0)
+            Text::Color(palette.get_card_foreground())
         };
         let derived_label: Box<dyn Fn() -> String> =
             Box::new(move || format!("{VERIFY_PROBE_CARD_PREFIX} #{}", tick_sig.get()));
@@ -1635,8 +1637,8 @@ fn probe_perf_non_regression_suite(
         let mut steady_style: Style = Style::default();
         let _: &mut LayoutStyle = steady_style
             .get_mut_layout()
-            .set_width(Length::Px(320.0))
-            .set_height(Length::Px(180.0));
+            .set_width(Length::Number(320.0))
+            .set_height(Length::Number(180.0));
         steady_tree.set_style(steady_root, steady_style);
         let mut layout_eng: LayoutEngine = LayoutEngine::default();
         let _: LayoutStats = layout_eng.compute(&mut steady_tree, Size::new(320.0, 180.0));
@@ -1666,15 +1668,15 @@ fn probe_perf_non_regression_suite(
             let _: NodeId = idle_app.mount(move || {
                 let idle_sig: Signal<bool> = current_context().get_is_idle();
                 let root_style: Style = style! {
-                    FlexDirection::Column
-                    Width::new(Length::Percent(100.0))
-                    Height::new(Length::Percent(100.0))
-                    Padding::new(Edges::all(SPACE_MD))
-                    Background::new(palette.get_background())
+                    Flex::Direction(Column)
+                    Size::Width(Length::Percent(100.0))
+                    Size::Height(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_MD))
+                    Paint::Background(palette.get_background())
                 };
                 let badge_style: Style = style! {
-                    FontSize::new(13.0)
-                    TextColor::new(palette.get_foreground())
+                    Text::Size(13.0)
+                    Text::Color(palette.get_foreground())
                 };
                 let badge_text: Box<dyn Fn() -> String> = Box::new(move || {
                     if idle_sig.get() {
@@ -1820,29 +1822,29 @@ fn render_hidpi_visual_probe_framebuffer() -> Option<Framebuffer> {
     let geometry: ThemeGeometry = tokens.get_geometry();
     let _: NodeId = app.mount(move || {
         let root_style: Style = style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_SM)
-            Background::new(palette.get_background())
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_SM)
+            Paint::Background(palette.get_background())
         };
         let card_style: Style = style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_SM)
-            Background::new(palette.get_card())
-            Border::new(geometry.get_border_width(), palette.get_border())
-            Radius::new(geometry.get_radius_lg())
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_SM)
+            Paint::Background(palette.get_card())
+            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+            Paint::Radius(geometry.get_radius_lg())
         };
         let heading_style: Style = style! {
-            FontSize::new(18.0)
-            TextColor::new(palette.get_card_foreground())
+            Text::Size(18.0)
+            Text::Color(palette.get_card_foreground())
         };
         let body_style: Style = style! {
-            FontSize::new(13.0)
-            TextColor::new(palette.get_card_foreground())
+            Text::Size(13.0)
+            Text::Color(palette.get_card_foreground())
         };
         view! {
             column {

@@ -121,8 +121,8 @@ fn build_grid_text_scene(
             let title_id: NodeId = tree.create_text(title_text, title_style);
             let badge_id: NodeId = tree.create_view(
                 Style::default()
-                    .width(Length::Px(48.0 + ((card_index % 4) as f32) * 10.0))
-                    .height(Length::Px(16.0 + ((card_index % 3) as f32) * 6.0)),
+                    .width(Length::Number(48.0 + ((card_index % 4) as f32) * 10.0))
+                    .height(Length::Number(16.0 + ((card_index % 3) as f32) * 6.0)),
             );
             tree.append_child(card_id, title_id);
             tree.append_child(card_id, badge_id);
@@ -189,23 +189,23 @@ fn build_complex_flex_overlay_scene() -> (SceneTree, Vec<NodeId>) {
                 .column()
                 .padding(Edges::all(4.0))
                 .gap(2.0)
-                .min_width(Length::Px(50.0))
-                .max_width(Length::Px(240.0));
+                .min_width(Length::Number(50.0))
+                .max_width(Length::Number(240.0));
             if item_index % 3 == 0 {
                 let _: &mut LayoutStyle = item_style
                     .get_mut_layout()
                     .set_flex_grow(1.0)
-                    .set_flex_basis(Length::Px(80.0));
+                    .set_flex_basis(Length::Number(80.0));
             } else if item_index % 3 == 1 {
                 let _: &mut LayoutStyle = item_style
                     .get_mut_layout()
-                    .set_width(Length::Px(130.0))
+                    .set_width(Length::Number(130.0))
                     .set_flex_shrink(1.0)
                     .set_overflow(Overflow::Hidden);
             } else {
                 let _: &mut LayoutStyle = item_style
                     .get_mut_layout()
-                    .set_width(Length::Px(96.0))
+                    .set_width(Length::Number(96.0))
                     .set_aspect_ratio(Some(2.0));
             }
             if item_index == 4 {
@@ -227,7 +227,7 @@ fn build_complex_flex_overlay_scene() -> (SceneTree, Vec<NodeId>) {
         Style::default()
             .column()
             .width(Length::Percent(100.0))
-            .height(Length::Px(120.0))
+            .height(Length::Number(120.0))
             .overflow(Overflow::Scroll)
             .gap(4.0),
     );
@@ -237,7 +237,7 @@ fn build_complex_flex_overlay_scene() -> (SceneTree, Vec<NodeId>) {
         let entry_id: NodeId = tree.create_view(
             Style::default()
                 .width(Length::Percent(100.0))
-                .height(Length::Px(24.0)),
+                .height(Length::Number(24.0)),
         );
         let text_id: NodeId = tree.create_text(
             format!("Scroll row entry {scroll_item_index}"),
@@ -252,16 +252,16 @@ fn build_complex_flex_overlay_scene() -> (SceneTree, Vec<NodeId>) {
         Style::default()
             .column()
             .display(Display::None)
-            .width(Length::Px(200.0))
-            .height(Length::Px(100.0)),
+            .width(Length::Number(200.0))
+            .height(Length::Number(100.0)),
     );
     let hidden_child_id: NodeId = tree.create_text("Hidden node".to_string(), Style::default());
     tree.append_child(hidden_panel_id, hidden_child_id);
     tree.append_child(shell_id, hidden_panel_id);
     tracked_nodes.push(hidden_panel_id);
     let mut abs_style: Style = Style::default()
-        .width(Length::Px(140.0))
-        .height(Length::Px(48.0))
+        .width(Length::Number(140.0))
+        .height(Length::Number(48.0))
         .z_index(12);
     let _: &mut LayoutStyle = abs_style
         .get_mut_layout()
@@ -272,8 +272,8 @@ fn build_complex_flex_overlay_scene() -> (SceneTree, Vec<NodeId>) {
     tree.append_child(shell_id, abs_id);
     tracked_nodes.push(abs_id);
     let mut fixed_style: Style = Style::default()
-        .width(Length::Px(110.0))
-        .height(Length::Px(36.0))
+        .width(Length::Number(110.0))
+        .height(Length::Number(36.0))
         .z_index(24);
     let _: &mut LayoutStyle = fixed_style
         .get_mut_layout()
@@ -383,7 +383,7 @@ fn flat_bfs_topology_invariants_and_incremental_soa_sync() {
     let text_bytes_before: usize = soa.get_text_bytes().len();
     tree.set_text(target_text_id, "Short".to_string());
     let _: bool = tree.mutate_style(target_text_id, |node_style: &mut Style| {
-        let _: &mut LayoutStyle = node_style.get_mut_layout().set_width(Length::Px(92.0));
+        let _: &mut LayoutStyle = node_style.get_mut_layout().set_width(Length::Number(92.0));
     });
     assert_eq!(tree.get_topology_revision(), topo_rev_before);
     let inc_mode: SoaSyncMode = soa.sync_from_tree(&tree);
@@ -395,8 +395,8 @@ fn flat_bfs_topology_invariants_and_incremental_soa_sync() {
     assert!(dirty_bytes > 0 && dirty_bytes < total_input_bytes);
     let extra_node: NodeId = tree.create_view(
         Style::default()
-            .width(Length::Px(40.0))
-            .height(Length::Px(20.0)),
+            .width(Length::Number(40.0))
+            .height(Length::Number(20.0)),
     );
     tree.append_child(tree.get_root(), extra_node);
     assert!(tree.get_topology_revision() > topo_rev_before);
@@ -716,7 +716,7 @@ fn build_dual_route_parallel_scene() -> (SceneTree, NodeId, NodeId, Vec<NodeId>)
                     .display(Display::Flex)
                     .direction(FlexDirection::Row)
                     .width(Length::Percent(100.0))
-                    .height(Length::Px(32.0)),
+                    .height(Length::Number(32.0)),
             );
             let label_id: NodeId = tree.create_text(
                 format!("Route {route_index} Item {card_index}"),

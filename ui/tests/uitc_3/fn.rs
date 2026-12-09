@@ -182,9 +182,9 @@ fn uitc_3_all_34_themes_fresh_mount_radii_and_contrast() {
                 dt_c.set(dt);
                 ds_c.set(ds);
                 let row_secondary_style: Style = style! {
-                    Width::new(Length::Px(360.0))
-                    Height::new(Length::Px(SHELL_BOTTOM_NAV_HEIGHT))
-                    Padding::new(Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5))
+                    Size::Width(Length::Number(360.0))
+                    Size::Height(Length::Number(SHELL_BOTTOM_NAV_HEIGHT))
+                    Space::Padding(Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5))
                 };
                 let bnav_host: NodeId = view! {
                     row {
@@ -481,14 +481,14 @@ fn uitc_3_shell_topbar_uniform_32px_and_fluid_page_and_padding() {
             EuvPage::new("Fluid".to_string(), "Full width".to_string(), tokens).mount();
         let capped: NodeId = EuvPage::new("Capped".to_string(), "Opt-in".to_string(), tokens)
             .style(style! {
-                MaxWidth::new(Length::Px(720.0))
+                Size::MaxWidth(Length::Number(720.0))
             })
             .mount();
         f_c.set(fluid);
         c_c.set(capped);
         let column_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_MD)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_MD)
         };
         let content: NodeId = view! {
             column {
@@ -546,7 +546,10 @@ fn uitc_3_shell_topbar_uniform_32px_and_fluid_page_and_padding() {
                 if matches!(label_text, Some("Live FPS" | "Menu" | "Euv Studio")) {
                     let lay: LayoutStyle = item_count.style_ref().get_layout();
                     let paint: PaintStyle = item_count.style_ref().get_paint();
-                    assert_eq!(lay.get_height(), Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT));
+                    assert_eq!(
+                        lay.get_height(),
+                        Length::Number(SHELL_TOPBAR_CONTROL_HEIGHT)
+                    );
                     assert_eq!(paint.get_radius().get_top_left(), geometry.get_radius_md());
                     assert_eq!(paint.background_color(), Some(palette.get_background()));
                     assert_eq!(paint.get_border().get_color(), palette.get_border());
@@ -801,9 +804,9 @@ fn uitc_3_live_theme_switch_then_interact_no_stale_colors() {
         dt_c.set(dt);
         ds_c.set(ds);
         let row_style: Style = style! {
-            Width::new(Length::Px(320.0))
-            Height::new(Length::Px(SHELL_BOTTOM_NAV_HEIGHT))
-            Padding::new(Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5))
+            Size::Width(Length::Number(320.0))
+            Size::Height(Length::Number(SHELL_BOTTOM_NAV_HEIGHT))
+            Space::Padding(Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5))
         };
         let bn_host: NodeId = view! {
             row {
@@ -812,8 +815,8 @@ fn uitc_3_live_theme_switch_then_interact_no_stale_colors() {
             }
         };
         let column_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_SM)
         };
         view! {
             column {

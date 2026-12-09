@@ -316,7 +316,7 @@ pub(crate) fn mount_automation_schema_card(
         let _: u32 = ai_tick.get();
         build_automation_schema_json(&json_ctx, &json_state)
     };
-    let on_refresh = move |_: &UiEvent| {
+    let on_refresh = move |_: &Event| {
         let _: bool = {
             if let Some(mut updated_value) = ai_tick.try_get_untracked() {
                 {
@@ -330,31 +330,31 @@ pub(crate) fn mount_automation_schema_card(
         };
     };
     let euv_card_style: Style = style! {
-        TextSelectMode::SelectAndCopy
+        Text::SelectMode(SelectAndCopy)
     };
     let column_eighth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_SM)
     };
     let text_ninth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.5)
-        FontWeight::SemiBold
-        TextColor::new(palette.get_primary())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.5)
+        Text::Weight(SemiBold)
+        Text::Color(palette.get_primary())
     };
     let column_ninth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Padding::new(Edges::all(SPACE_MD))
-        Background::new(palette.get_muted())
-        Border::new(geometry.get_border_width(), palette.get_border())
-        Radius::new(geometry.get_radius_md())
-        Overflow::Hidden
+        Size::Width(Length::Percent(100.0))
+        Space::Padding(Edges::all(SPACE_MD))
+        Paint::Background(palette.get_muted())
+        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+        Paint::Radius(geometry.get_radius_md())
+        Layout::Overflow(Hidden)
     };
     let text_tenth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(11.5)
-        FontFamily::Monospace
-        TextColor::new(palette.get_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(11.5)
+        Text::Family(Monospace)
+        Text::Color(palette.get_foreground())
     };
     view! {
         EuvCard {
@@ -406,7 +406,7 @@ pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
     let anomaly_runs: Signal<u32> = Signal::new(0);
     let summary_text = move || -> String { anomaly_summary.get() };
     let ctx_scan: Context = ctx.clone();
-    let on_run_check = move |_: &UiEvent| {
+    let on_run_check = move |_: &Event| {
         let (checked, findings): (usize, Vec<String>) = scan_automation_layout_anomalies(&ctx_scan);
         let run_no: u32 = anomaly_runs.get_untracked().saturating_add(1);
         let _: bool = anomaly_runs.set(run_no);
@@ -440,10 +440,10 @@ pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
             };
             return vec![{
                 let text_eighth_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    FontSize::new(12.0)
-                    FontFamily::Monospace
-                    TextColor::new(live_p.get_foreground())
+                    Size::Width(Length::Percent(100.0))
+                    Text::Size(12.0)
+                    Text::Family(Monospace)
+                    Text::Color(live_p.get_foreground())
                 };
                 view! {
                     text {
@@ -457,10 +457,10 @@ pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
             .into_iter()
             .map(|item: String| {
                 let text_seventh_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    FontSize::new(12.0)
-                    FontFamily::Monospace
-                    TextColor::new(live_p.get_foreground())
+                    Size::Width(Length::Percent(100.0))
+                    Text::Size(12.0)
+                    Text::Family(Monospace)
+                    Text::Color(live_p.get_foreground())
                 };
                 view! {
                     text {
@@ -472,23 +472,23 @@ pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
             .collect()
     };
     let column_sixth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_SM)
     };
     let text_sixth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(13.0)
-        FontWeight::SemiBold
-        TextColor::new(palette.get_card_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(13.0)
+        Text::Weight(SemiBold)
+        Text::Color(palette.get_card_foreground())
     };
     let column_seventh_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Padding::new(Edges::all(SPACE_SM))
-        Gap::new(SPACE_XS)
-        Background::new(palette.get_muted())
-        Border::new(geometry.get_border_width(), palette.get_border())
-        Radius::new(geometry.get_radius_md())
-        Overflow::Hidden
+        Size::Width(Length::Percent(100.0))
+        Space::Padding(Edges::all(SPACE_SM))
+        Space::Gap(SPACE_XS)
+        Paint::Background(palette.get_muted())
+        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+        Paint::Radius(geometry.get_radius_md())
+        Layout::Overflow(Hidden)
     };
     view! {
         EuvCard {
@@ -541,20 +541,20 @@ pub(crate) fn mount_automation_bridge_card(tokens: ThemeTokens) -> NodeId {
         automation_compat_protocol_label()
     );
     let column_fifth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_SM)
     };
     let row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexWrap::Wrap
-        AlignItems::Center
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Flex::Wrap(Wrap)
+        Flex::AlignItems(Center)
+        Space::Gap(SPACE_SM)
     };
     let text_fifth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        FontFamily::Monospace
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Family(Monospace)
+        Text::Color(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -637,13 +637,13 @@ pub(crate) fn mount_automation_runner_card(
         )
     };
     let ctx_query: Context = ctx.clone();
-    let on_query = move |_: &UiEvent| {
+    let on_query = move |_: &Event| {
         let text_value: String = query_sig.get_untracked();
         let res: String = query_automation_scene_nodes(&ctx_query, &text_value);
         let _: bool = query_result.set(res.clone());
         push_trace(format!("Query(`{text_value}`) -> {res}"));
     };
-    let on_sandbox_click = move |_: &UiEvent| {
+    let on_sandbox_click = move |_: &Event| {
         let next: u32 = sandbox_clicks.get_untracked().saturating_add(1);
         let _: bool = sandbox_clicks.set(next);
         let _: bool = {
@@ -660,7 +660,7 @@ pub(crate) fn mount_automation_runner_card(
         push_trace(format!("Action::Click(sandbox) -> OK (hits={next})"));
     };
     let state_theme: ShowcaseState = state.clone();
-    let on_toggle_theme = move |_: &UiEvent| {
+    let on_toggle_theme = move |_: &Event| {
         state_theme.toggle_theme_mode();
         let mode: ThemeMode = state_theme.get_theme().get_mode().get_untracked();
         let _: bool = {
@@ -676,7 +676,7 @@ pub(crate) fn mount_automation_runner_card(
         };
         push_trace(format!("Action::SetTheme(mode={mode:?}) -> OK"));
     };
-    let on_clear_log = move |_: &UiEvent| {
+    let on_clear_log = move |_: &Event| {
         let _: bool = action_log.set_if_changed(Vec::new());
     };
     let build_trace_rows = move || -> Vec<NodeId> {
@@ -686,10 +686,10 @@ pub(crate) fn mount_automation_runner_card(
         if items.is_empty() {
             return vec![{
                 let text_quaternary_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    FontSize::new(12.0)
-                    FontFamily::Monospace
-                    TextColor::new(live_p.get_muted_foreground())
+                    Size::Width(Length::Percent(100.0))
+                    Text::Size(12.0)
+                    Text::Family(Monospace)
+                    Text::Color(live_p.get_muted_foreground())
                 };
                 view! {
                     text {
@@ -703,10 +703,10 @@ pub(crate) fn mount_automation_runner_card(
             .into_iter()
             .map(|entry: String| {
                 let text_tertiary_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    FontSize::new(11.5)
-                    FontFamily::Monospace
-                    TextColor::new(live_p.get_foreground())
+                    Size::Width(Length::Percent(100.0))
+                    Text::Size(11.5)
+                    Text::Family(Monospace)
+                    Text::Color(live_p.get_foreground())
                 };
                 view! {
                     text {
@@ -718,29 +718,29 @@ pub(crate) fn mount_automation_runner_card(
             .collect()
     };
     let column_tertiary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_SM)
     };
     let text_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        FontWeight::Medium
-        TextColor::new(palette.get_primary())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Weight(Medium)
+        Text::Color(palette.get_primary())
     };
     let text_secondary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        FontFamily::Monospace
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Family(Monospace)
+        Text::Color(palette.get_muted_foreground())
     };
     let column_quaternary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Padding::new(Edges::all(SPACE_SM))
-        Gap::new(SPACE_XS)
-        Background::new(palette.get_muted())
-        Border::new(geometry.get_border_width(), palette.get_border())
-        Radius::new(geometry.get_radius_md())
-        Overflow::Hidden
+        Size::Width(Length::Percent(100.0))
+        Space::Padding(Edges::all(SPACE_SM))
+        Space::Gap(SPACE_XS)
+        Paint::Background(palette.get_muted())
+        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+        Paint::Radius(geometry.get_radius_md())
+        Layout::Overflow(Hidden)
     };
     view! {
         EuvCard {
@@ -817,8 +817,8 @@ pub fn mount_automation_page(state: &ShowcaseState, tokens: ThemeTokens) -> Node
     let bridge_card: NodeId = mount_automation_bridge_card(tokens);
     let runner_card: NodeId = mount_automation_runner_card(state, ai_tick, tokens);
     let column_secondary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let main: NodeId = view! {
         column {
@@ -828,8 +828,8 @@ pub fn mount_automation_page(state: &ShowcaseState, tokens: ThemeTokens) -> Node
         }
     };
     let column_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let rail: NodeId = view! {
         column {

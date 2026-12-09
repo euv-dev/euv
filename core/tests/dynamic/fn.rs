@@ -1301,7 +1301,7 @@ fn steady_state_scroll_frames_perform_zero_dynamic_calls_serializations_or_manif
             Style::default()
                 .column()
                 .width(Length::Percent(100.0))
-                .height(Length::Px(300.0)),
+                .height(Length::Number(300.0)),
         );
         let dyn_slot: NodeId = cx.mount_dynamic::<ProductCardContract, _>(
             SlotKey::new(SlotKey::from_str_key("product-card").scoped_for_route("/route-a")),
@@ -1312,7 +1312,7 @@ fn steady_state_scroll_frames_perform_zero_dynamic_calls_serializations_or_manif
         for idx in 0..30 {
             let item: NodeId = cx.text(
                 format!("Row item {idx}"),
-                Style::default().height(Length::Px(32.0)),
+                Style::default().height(Length::Number(32.0)),
             );
             cx.append(scroller, item);
         }

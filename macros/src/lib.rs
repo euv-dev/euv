@@ -21,14 +21,17 @@ pub(crate) use {
     view::*,
 };
 
-use std::{collections::HashSet, mem::take};
+use std::{
+    collections::HashSet,
+    mem::{replace, take},
+};
 
 use {
     proc_macro::TokenStream,
     proc_macro2::Span,
     quote::{quote, quote_spanned},
     syn::{
-        Attribute, Data, DeriveInput, Error, Expr, ExprRange, Field, Fields, FnArg,
+        Attribute, Data, DeriveInput, Error, Expr, ExprPath, ExprRange, Field, Fields, FnArg,
         GenericArgument, Ident, ImplGenerics, Item, ItemFn, ItemStruct, LitBool, LitInt, LitStr,
         Meta, Pat, Path, PathArguments, PathSegment, RangeLimits, Result, ReturnType, Stmt, Token,
         Type, TypeGenerics, Visibility, WhereClause, braced, parenthesized,
@@ -75,7 +78,7 @@ use {
 ///     view! {
 ///         column {
 ///             style: {
-///                 Width::new(Length::Px(100.0))
+///                 Size::Width(Length::Number(100.0))
 ///             }
 ///         }
 ///     }
@@ -88,7 +91,7 @@ use {
 /// fn invalid_loose_style() -> NodeId {
 ///     view! {
 ///         column {
-///             width: Length::Px(100.0)
+///             width: Length::Number(100.0)
 ///         }
 ///     }
 /// }
@@ -135,7 +138,7 @@ use {
 ///     view! {
 ///         StyledCard {
 ///             title: "Demo"
-///             width: Length::Px(200.0)
+///             width: Length::Number(200.0)
 ///         }
 ///     }
 /// }
@@ -154,15 +157,47 @@ pub fn view(input: TokenStream) -> TokenStream {
     expand_view(parsed).into()
 }
 
-/// Keyless compile-time style macro compiling newline-separated typed `StyleApply` structs and enums directly into zero-copy `Style` constructor functions or `Style` expressions.
+/// Keyless compile-time style macro compiling newline-separated 7-domain enum rules (`Flex`, `Layout`, `Size`, `Space`, `Paint`, `Text`, `Interact`) directly into zero-copy `Style` constructor functions or `Style` expressions.
 ///
-/// Parameterized style wrappers must use `Type::new(...)`; bare tuple construction is rejected at compile time:
+/// Legacy bare enum rules, legacy `Type::new(...)` single-field wrappers, and bare tuple calls are rejected at compile time:
+///
+/// ```compile_fail
+/// use euv::*;
+///
+/// let _legacy_bare_enum: Style = style! {
+///     FlexDirection::Column
+/// };
+/// ```
+///
+/// ```compile_fail
+/// use euv::*;
+///
+/// let _legacy_wrapper: Style = style! {
+///     Width::new(Length::Number(10.0))
+/// };
+/// ```
 ///
 /// ```compile_fail
 /// use euv::*;
 ///
 /// let _bare_tuple: Style = style! {
-///     Width(Length::Px(10.0))
+///     Width(Length::Number(10.0))
+/// };
+/// ```
+///
+/// ```compile_fail
+/// use euv::*;
+///
+/// let _bare_struct: Style = style! {
+///     Border::new(1.0, Color::hex(0xFFFFFF))
+/// };
+/// ```
+///
+/// ```compile_fail
+/// use euv::*;
+///
+/// let _empty_domain_arg: Style = style! {
+///     Flex::Direction()
 /// };
 /// ```
 ///
@@ -172,7 +207,7 @@ pub fn view(input: TokenStream) -> TokenStream {
 /// use euv::*;
 ///
 /// let _legacy: Style = style! {
-///     width: Length::Px(120.0)
+///     width: Length::Number(120.0)
 /// };
 /// ```
 ///
@@ -182,7 +217,7 @@ pub fn view(input: TokenStream) -> TokenStream {
 /// use euv::*;
 ///
 /// let _same_line: Style = style! {
-///     AlignItems::Center Overflow::Hidden
+///     Flex::AlignItems(Center) Layout::Overflow(Hidden)
 /// };
 /// ```
 ///
@@ -190,8 +225,8 @@ pub fn view(input: TokenStream) -> TokenStream {
 /// use euv::*;
 ///
 /// let _semicolons: Style = style! {
-///     AlignItems::Center;
-///     Overflow::Hidden;
+///     Flex::AlignItems(Center);
+///     Layout::Overflow(Hidden);
 /// };
 /// ```
 ///

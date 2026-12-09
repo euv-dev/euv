@@ -941,3 +941,7 @@ pub(crate) const ERR_HARMONY_MODULE_JSON_INVALID: &str =
     "HarmonyOS module.json5 does not contain a valid module object";
 /// Common `--version` probe flag used when checking external tool availability.
 pub(crate) const ECO_ARG_PROBE_VERSION: &str = "--version";
+/// HarmonyOS `module.json5` metadata value enabling uninstall/reinstall backup retention.
+pub(crate) const HARMONY_ALLOW_BACKUP_TRUE: &str = "true";
+/// HarmonyOS `module.json5` metadata value disabling uninstall/reinstall backup retention.
+pub(crate) const HARMONY_ALLOW_BACKUP_FALSE: &str = "false";

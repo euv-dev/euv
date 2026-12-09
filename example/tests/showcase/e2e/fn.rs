@@ -469,7 +469,7 @@ fn fast_wheel_scroll_scrollbar_slider_drag_animations_touch_scroll_and_game_keys
                     && matches!(node_entry.get_kind(), NodeKind::Canvas(_))
                     && node_entry
                         .get_handlers()
-                        .handler_for(&UiEventKind::PointerMove(Point::default()))
+                        .handler_for(&EventKind::PointerMove(Point::default()))
                         .is_some()
                 {
                     let nid: NodeId = NodeId::new(idx as u32, node_entry.get_generation());
@@ -2084,7 +2084,7 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
                         .get_stop_scroll_propagation()
                     && normal_vec
                         .get_handlers()
-                        .handler_for(&UiEventKind::PointerDown(Point::default()))
+                        .handler_for(&EventKind::PointerDown(Point::default()))
                         .is_some()
                     && normal_vec.get_layout_box().get_bounds().get_height() >= 240.0
                 {
@@ -4077,21 +4077,21 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
     let mut shrink_tree: SceneTree = SceneTree::default();
     let shrink_root: NodeId = shrink_tree.get_root();
     let mut modal_st: Style = style! {
-        FlexDirection::Column
+        Flex::Direction(Column)
     };
     modal_st
         .get_mut_layout()
-        .set_width(Length::Px(320.0))
-        .set_max_height(Length::Px(240.0));
+        .set_width(Length::Number(320.0))
+        .set_max_height(Length::Number(240.0));
     let modal_id: NodeId = shrink_tree.create_view(modal_st);
     let mut hdr_st: Style = Style::default();
     hdr_st
         .get_mut_layout()
         .set_width(Length::Percent(100.0))
-        .set_height(Length::Px(48.0));
+        .set_height(Length::Number(48.0));
     let hdr_id: NodeId = shrink_tree.create_view(hdr_st);
     let mut sc_st: Style = style! {
-        FlexDirection::Column
+        Flex::Direction(Column)
     };
     sc_st
         .get_mut_layout()
@@ -4102,7 +4102,7 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
     tall_st
         .get_mut_layout()
         .set_width(Length::Percent(100.0))
-        .set_height(Length::Px(600.0))
+        .set_height(Length::Number(600.0))
         .set_flex_shrink(0.0);
     let tall_id: NodeId = shrink_tree.create_view(tall_st);
     shrink_tree.append_child(sc_id, tall_id);
@@ -4120,12 +4120,12 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
         "max_height modal ScrollView must flex-shrink to 192px while keeping 600px scrollable content: {sc_box:?}"
     );
     let mut inner_sc_st: Style = style! {
-        FlexDirection::Column
+        Flex::Direction(Column)
     };
     inner_sc_st
         .get_mut_layout()
         .set_width(Length::Percent(100.0))
-        .set_height(Length::Px(120.0))
+        .set_height(Length::Number(120.0))
         .set_overflow(Overflow::Scroll)
         .set_flex_shrink(0.0);
     let inner_sc_id: NodeId = shrink_tree.create_scroll_view(inner_sc_st);
@@ -4133,7 +4133,7 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
     inner_tall_st
         .get_mut_layout()
         .set_width(Length::Percent(100.0))
-        .set_height(Length::Px(300.0))
+        .set_height(Length::Number(300.0))
         .set_flex_shrink(0.0);
     let inner_tall_id: NodeId = shrink_tree.create_view(inner_tall_st);
     shrink_tree.append_child(inner_sc_id, inner_tall_id);

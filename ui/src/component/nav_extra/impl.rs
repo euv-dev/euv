@@ -80,29 +80,29 @@ impl EuvBreadcrumb {
                     Self::segment_colors(theme_palette, is_cur, false);
                 let mut row_id: NodeId = NodeId::default();
                 let mut txt_id: NodeId = NodeId::default();
-                let on_pick = move |_: &UiEvent| {
+                let on_pick = move |_: &Event| {
                     let _: bool = active_sig.set_if_changed(idx);
                 };
-                let on_enter = move |_: &UiEvent| {
+                let on_enter = move |_: &Event| {
                     let _: bool = hovered_idx.set_if_changed(Some(idx));
                 };
-                let on_leave = move |_: &UiEvent| {
+                let on_leave = move |_: &Event| {
                     if hovered_idx.get_untracked() == Some(idx) {
                         let _: bool = hovered_idx.set_if_changed(None);
                     }
                 };
                 let row_ninth_style: Style = style! {
-                    AlignItems::Center
-                    Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
-                    Radius::new(geometry.get_radius_sm())
-                    Background::new(init_bg)
-                    Overflow::Hidden
-                    CursorIcon::Pointer
+                    Flex::AlignItems(Center)
+                    Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                    Paint::Radius(geometry.get_radius_sm())
+                    Paint::Background(init_bg)
+                    Layout::Overflow(Hidden)
+                    Interact::Cursor(Pointer)
                 };
                 let text_tenth_style: Style = style! {
-                    FontSize::new(13.0)
-                    if is_cur { FontWeight::SemiBold } else { FontWeight::Normal }
-                    TextColor::new(init_fg)
+                    Text::Size(13.0)
+                    Text::Weight(if is_cur { FontWeight::SemiBold } else { FontWeight::Normal })
+                    Text::Color(init_fg)
                 };
                 let item: NodeId = view! {
                     row {
@@ -125,8 +125,8 @@ impl EuvBreadcrumb {
             } else {
                 row_items.push({
                     let text_ninth_style: Style = style! {
-                        FontSize::new(13.0)
-                        TextColor::new(if idx == last_idx { fg_active } else { fg_muted })
+                        Text::Size(13.0)
+                        Text::Color(if idx == last_idx { fg_active } else { fg_muted })
                     };
                     view! {
                         text {
@@ -139,8 +139,8 @@ impl EuvBreadcrumb {
             if idx < last_idx {
                 row_items.push({
                     let text_eighth_style: Style = style! {
-                        FontSize::new(12.0)
-                        TextColor::new(fg_muted)
+                        Text::Size(12.0)
+                        Text::Color(fg_muted)
                     };
                     view! {
                         text {
@@ -152,10 +152,10 @@ impl EuvBreadcrumb {
             }
         }
         let row_eighth_style: Style = style! {
-            FlexWrap::Wrap
-            Width::new(Length::Percent(100.0))
-            AlignItems::Center
-            Gap::new(SPACE_XS)
+            Flex::Wrap(Wrap)
+            Size::Width(Length::Percent(100.0))
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_XS)
         };
         let root: NodeId = view! {
             row {
@@ -260,7 +260,7 @@ impl EuvPagination {
         let current: Signal<usize> = self.get_current();
         let total: usize = self.get_total_pages().max(1);
         let bar_h: f32 = geometry.get_control_sm();
-        let on_prev = move |_: &UiEvent| {
+        let on_prev = move |_: &Event| {
             let _: bool = {
                 if let Some(mut updated_value) = current.try_get_untracked() {
                     {
@@ -273,7 +273,7 @@ impl EuvPagination {
                 }
             };
         };
-        let on_next = move |_: &UiEvent| {
+        let on_next = move |_: &Event| {
             let _: bool = {
                 if let Some(mut updated_value) = current.try_get_untracked() {
                     {
@@ -288,20 +288,20 @@ impl EuvPagination {
         };
         let page_text = move || -> String { format!("{} / {total}", current.get()) };
         let row_sixth_style: Style = style! {
-            FlexWrap::Wrap
-            AlignItems::Center
-            Gap::new(SPACE_SM)
+            Flex::Wrap(Wrap)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
         };
         let row_seventh_style: Style = style! {
-            Height::new(Length::Px(bar_h))
-            Padding::new(Edges::symmetric(0.0, SPACE_SM))
-            JustifyContent::Center
-            AlignItems::Center
+            Size::Height(Length::Number(bar_h))
+            Space::Padding(Edges::symmetric(0.0, SPACE_SM))
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
         };
         let text_seventh_style: Style = style! {
-            FontSize::new(13.0)
-            FontWeight::Medium
-            TextColor::new(theme_palette.get_foreground())
+            Text::Size(13.0)
+            Text::Weight(Medium)
+            Text::Color(theme_palette.get_foreground())
         };
         view! {
             row {
@@ -394,36 +394,36 @@ impl EuvSteps {
                 Self::step_colors(init_tok, done);
             let mut circle_id: NodeId = NodeId::default();
             let mut num_id: NodeId = NodeId::default();
-            let on_pick = move |_: &UiEvent| {
+            let on_pick = move |_: &Event| {
                 let _: bool = active.set_if_changed(idx);
             };
             let row_quaternary_style: Style = style! {
-                AlignItems::Center
-                Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
-                Radius::new(init_tok.get_geometry().get_radius_md())
-                Gap::new(SPACE_SM)
-                CursorIcon::Pointer
+                Flex::AlignItems(Center)
+                Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                Paint::Radius(init_tok.get_geometry().get_radius_md())
+                Space::Gap(SPACE_SM)
+                Interact::Cursor(Pointer)
             };
             let row_fifth_style: Style = style! {
-                Width::new(Length::Px(24.0))
-                Height::new(Length::Px(24.0))
-                FlexShrink::new(0.0)
-                JustifyContent::Center
-                AlignItems::Center
-                Radius::new(RADIUS_PILL)
-                Overflow::Hidden
-                Border::new(init_border.get_width(), init_border.get_color())
-                Background::new(init_bg)
+                Size::Width(Length::Number(24.0))
+                Size::Height(Length::Number(24.0))
+                Flex::Shrink(0.0)
+                Flex::JustifyContent(Center)
+                Flex::AlignItems(Center)
+                Paint::Radius(RADIUS_PILL)
+                Layout::Overflow(Hidden)
+                Paint::Border(Border::new(init_border.get_width(), init_border.get_color()))
+                Paint::Background(init_bg)
             };
             let text_fifth_style: Style = style! {
-                FontSize::new(12.0)
-                FontWeight::Bold
-                TextColor::new(init_fg)
+                Text::Size(12.0)
+                Text::Weight(Bold)
+                Text::Color(init_fg)
             };
             let text_sixth_style: Style = style! {
-                FontSize::new(13.0)
-                FontWeight::Medium
-                TextColor::new(theme_palette.get_foreground())
+                Text::Size(13.0)
+                Text::Weight(Medium)
+                Text::Color(theme_palette.get_foreground())
             };
             let item: NodeId = view! {
                 row {
@@ -450,9 +450,9 @@ impl EuvSteps {
             row_items.push(item);
         }
         let row_tertiary_style: Style = style! {
-            FlexWrap::Wrap
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_MD)
+            Flex::Wrap(Wrap)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_MD)
         };
         let root: NodeId = view! {
             row {
@@ -576,7 +576,7 @@ impl EuvAccordion {
             let mut title_id: NodeId = NodeId::default();
             let mut chev_id: NodeId = NodeId::default();
             let mut body_id: NodeId = NodeId::default();
-            let on_toggle = move |_: &UiEvent| {
+            let on_toggle = move |_: &Event| {
                 let _: bool = {
                     if let Some(mut updated_value) = open_index.try_get_untracked() {
                         {
@@ -589,10 +589,10 @@ impl EuvAccordion {
                     }
                 };
             };
-            let on_enter = move |_: &UiEvent| {
+            let on_enter = move |_: &Event| {
                 let _: bool = hovered_idx.set_if_changed(Some(idx));
             };
-            let on_leave = move |_: &UiEvent| {
+            let on_leave = move |_: &Event| {
                 if hovered_idx.get_untracked() == Some(idx) {
                     let _: bool = hovered_idx.set_if_changed(None);
                 }
@@ -607,46 +607,46 @@ impl EuvAccordion {
                 draw_euv_icon(icon, bounds, display_list, live_p.get_muted_foreground());
             };
             let column_tertiary_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Background::new(theme_palette.get_card())
-                Border::new(geometry.get_border_width(), theme_palette.get_border())
-                Radius::new(geometry.get_radius_md())
-                Overflow::Hidden
+                Size::Width(Length::Percent(100.0))
+                Paint::Background(theme_palette.get_card())
+                Paint::Border(Border::new(geometry.get_border_width(), theme_palette.get_border()))
+                Paint::Radius(geometry.get_radius_md())
+                Layout::Overflow(Hidden)
             };
             let row_secondary_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                JustifyContent::SpaceBetween
-                AlignItems::Center
-                Gap::new(SPACE_SM)
-                Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
-                Radius::new(concentric_radius(geometry.get_radius_md(), geometry.get_border_width()))
-                Background::new(init_hdr_bg)
-                CursorIcon::Pointer
-                Overflow::Hidden
+                Size::Width(Length::Percent(100.0))
+                Flex::JustifyContent(SpaceBetween)
+                Flex::AlignItems(Center)
+                Space::Gap(SPACE_SM)
+                Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                Paint::Radius(concentric_radius(geometry.get_radius_md(), geometry.get_border_width()))
+                Paint::Background(init_hdr_bg)
+                Interact::Cursor(Pointer)
+                Layout::Overflow(Hidden)
             };
             let text_tertiary_style: Style = style! {
-                FlexGrow::new(1.0)
-                FlexShrink::new(1.0)
-                MinWidth::new(Length::Px(0.0))
-                FontSize::new(14.0)
-                FontWeight::SemiBold
-                TextColor::new(init_title_fg)
+                Flex::Grow(1.0)
+                Flex::Shrink(1.0)
+                Size::MinWidth(Length::Number(0.0))
+                Text::Size(14.0)
+                Text::Weight(SemiBold)
+                Text::Color(init_title_fg)
             };
             let canvas_style: Style = style! {
-                Width::new(Length::Px(12.0))
-                Height::new(Length::Px(12.0))
-                FlexShrink::new(0.0)
+                Size::Width(Length::Number(12.0))
+                Size::Height(Length::Number(12.0))
+                Flex::Shrink(0.0)
             };
             let column_quaternary_style: Style = style! {
-                if is_open { Display::Flex } else { Display::None }
-                Width::new(Length::Percent(100.0))
-                Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
-                Overflow::Hidden
+                Layout::Display(if is_open { Display::Flex } else { Display::None })
+                Size::Width(Length::Percent(100.0))
+                Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                Layout::Overflow(Hidden)
             };
             let text_quaternary_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FontSize::new(13.0)
-                TextColor::new(theme_palette.get_muted_foreground())
+                Size::Width(Length::Percent(100.0))
+                Text::Size(13.0)
+                Text::Color(theme_palette.get_muted_foreground())
             };
             let card: NodeId = view! {
                 column {
@@ -687,8 +687,8 @@ impl EuvAccordion {
             cards.push(card);
         }
         let column_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_XS)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_XS)
         };
         let root: NodeId = view! {
             column {
@@ -833,34 +833,34 @@ impl EuvToc {
             let (init_bg, init_fg): (Color, Color) = Self::row_colors(theme_palette, is_cur, false);
             let mut row_id: NodeId = NodeId::default();
             let mut lbl_id: NodeId = NodeId::default();
-            let on_pick = move |_: &UiEvent| {
+            let on_pick = move |_: &Event| {
                 let _: bool = active.set_if_changed(idx);
             };
-            let on_enter = move |_: &UiEvent| {
+            let on_enter = move |_: &Event| {
                 let _: bool = hovered_idx.set_if_changed(Some(idx));
             };
-            let on_leave = move |_: &UiEvent| {
+            let on_leave = move |_: &Event| {
                 if hovered_idx.get_untracked() == Some(idx) {
                     let _: bool = hovered_idx.set_if_changed(None);
                 }
             };
             let row_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                AlignItems::Center
-                Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
-                Radius::new(row_radius)
-                Background::new(init_bg)
-                Overflow::Hidden
-                CursorIcon::Pointer
+                Size::Width(Length::Percent(100.0))
+                Flex::AlignItems(Center)
+                Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                Paint::Radius(row_radius)
+                Paint::Background(init_bg)
+                Layout::Overflow(Hidden)
+                Interact::Cursor(Pointer)
             };
             let text_secondary_style: Style = style! {
-                FlexGrow::new(1.0)
-                FlexShrink::new(1.0)
-                MinWidth::new(Length::Px(0.0))
-                FontSize::new(13.0)
-                TextColor::new(init_fg)
-                Overflow::Hidden
-                TextOverflow::Ellipsis
+                Flex::Grow(1.0)
+                Flex::Shrink(1.0)
+                Size::MinWidth(Length::Number(0.0))
+                Text::Size(13.0)
+                Text::Color(init_fg)
+                Layout::Overflow(Hidden)
+                Text::Overflow(Ellipsis)
             };
             let row_node: NodeId = view! {
                 row {
@@ -882,19 +882,19 @@ impl EuvToc {
             row_nodes.push(row_node);
         }
         let column_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(CONTROL_INSET)
-            Background::new(theme_palette.get_muted())
-            Border::new(geometry.get_border_width(), theme_palette.get_border())
-            Radius::new(outer_radius)
-            Overflow::Hidden
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(CONTROL_INSET)
+            Paint::Background(theme_palette.get_muted())
+            Paint::Border(Border::new(geometry.get_border_width(), theme_palette.get_border()))
+            Paint::Radius(outer_radius)
+            Layout::Overflow(Hidden)
         };
         let text_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.0)
-            FontWeight::Bold
-            TextColor::new(theme_palette.get_muted_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.0)
+            Text::Weight(Bold)
+            Text::Color(theme_palette.get_muted_foreground())
         };
         let root: NodeId = view! {
             column {

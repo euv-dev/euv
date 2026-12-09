@@ -93,7 +93,7 @@ pub struct EuvSkeleton {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional style overrides controlling dimensions and shape (`style: { width: Length::Px(180.0) height: Length::Px(16.0) }`).
+    /// Optional style overrides controlling dimensions and shape (`style: { width: Length::Number(180.0) height: Length::Number(16.0) }`).
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
